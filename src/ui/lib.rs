@@ -34,9 +34,13 @@
 pub mod ui;
 
 // The layers below, as `crate::...` the way the client names them.
-use vera20k_core::{assets, map, rules, sim, skirmish_launch, skirmish_modes, util};
 use vera20k_i18n::i18n;
+use vera20k_map::{map, rules, skirmish_modes};
+use vera20k_rules::assets;
+use vera20k_sim::sim;
+use vera20k_skirmish_launch::skirmish_launch;
+use vera20k_util::util;
 
 // Fixture files that library tests read from the checkout.
 #[cfg(any(test, feature = "test-support"))]
-use vera20k_core::test_fixture;
+use vera20k_rules::test_fixture;

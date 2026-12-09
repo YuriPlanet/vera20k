@@ -307,7 +307,7 @@ pub(crate) enum StageCall {
 /// What the unit's per-frame firing update (`0x00736DF0`) found ahead of its
 /// gattling tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnitFireOutcome {
+pub enum UnitFireOutcome {
     /// No target (`+0x2B4`), or `GetWeapon(0)` names no WeaponType: the
     /// early arm, `UpdateGattlingStage(1)` at `0x00737116`.
     NoTarget,
@@ -406,8 +406,8 @@ pub const fn gattling_sound_techno(owner: u64) -> Option<u64> {
 impl crate::sim::world::Simulation {
     /// The tail of the unit's per-frame firing update: the gattling call
     /// (`0x00737063`, or `0x00737116` with no target) and the `+0x148` count.
-    #[cfg(test)]
-    pub(crate) fn unit_fire_update_tail(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unit_fire_update_tail(
         &mut self,
         id: u64,
         outcome: UnitFireOutcome,

@@ -119,7 +119,7 @@ use crate::sim::world::{SimSoundEvent, Simulation};
 /// load installs them, and an old save's entity caches are moved into the list
 /// by the layout converter.
 #[derive(Debug, Clone)]
-pub(crate) struct BombList {
+pub struct BombList {
     /// The authoritative BombClass records, keyed by carrier stable id.
     records: BTreeMap<u64, Bomb>,
     /// The carriers of `records`. This module's writers (attach, defuse,

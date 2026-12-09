@@ -338,6 +338,7 @@ pub(crate) fn unit_damage_response(
     };
     if !(object.harvester || object.weeder)
         || unit.techno_pip_fill_level(
+            substrate.miners.get(id),
             object,
             rules,
             capture_effective_count(&substrate.entities, interner, id, rules),
@@ -395,6 +396,7 @@ pub(crate) fn unit_damage_response(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             interner,
             houses,
             terrain,

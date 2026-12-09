@@ -34,7 +34,9 @@
 //! attach/remove lists and blocks on a TechnoType, WarheadType and WeaponType,
 //! and a WarheadType's `Crit.*` block with `[CombatDamage]`'s crit globals),
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
-//! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix).
+//! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), and the optional
+//! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
+//! a SuperWeaponType's sidebar keys).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! Retail data holds none of these keys, so a retail game plays as gamemd.
 //!

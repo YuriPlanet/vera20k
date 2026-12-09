@@ -15,8 +15,13 @@ use crate::util::direction_tables::lepton::LEPTON_DELTAS;
 /// physical owner X/Y (Z is ignored). Read the selected instance even when a
 /// caller is testing a suspended Drive. Orders, power and track cursors are
 /// not inputs. Original comparisons: locomotor_moving.{py,json,meta.json}.
-pub(crate) fn motion_state(entity: &GameEntity, family: TrackFamily) -> (bool, bool) {
-    let (destination, head) = entity.locomotor.as_ref().map_or((None, None), |loco| {
+#[inline]
+pub(crate) fn motion_state_with_loco(
+    entity: &GameEntity,
+    loco: Option<&LocomotorState>,
+    family: TrackFamily,
+) -> (bool, bool) {
+    let (destination, head) = loco.map_or((None, None), |loco| {
         (loco.track_destination(family), loco.track_head(family))
     });
     let nonnull = |c: &DriveCoord| c.x != 0 || c.y != 0 || c.z != 0;
@@ -26,6 +31,11 @@ pub(crate) fn motion_state(entity: &GameEntity, family: TrackFamily) -> (bool, b
         destination.is_some_and(|c| nonnull(&c)) || head.is_some_and(|c| [c.x, c.y] != current),
         head.is_some(),
     )
+}
+
+#[inline]
+pub(crate) fn motion_state(entity: &GameEntity, family: TrackFamily) -> (bool, bool) {
+    motion_state_with_loco(entity, entity.locomotor.as_ref(), family)
 }
 
 /// One original direction-table addition; no terrain or cell-center sampling.

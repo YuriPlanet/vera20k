@@ -121,7 +121,7 @@ pub(super) fn brutal_vera_bans_civilian(
 /// owner, whose Ares signed-capacity branch has executed component controls in
 /// `tools/rules_oracle/ares_factory_owners.json`. This does not claim the whole
 /// Ares qualification prefix, every additional prerequisite policy or hijacking.
-pub(crate) fn can_build(
+pub fn can_build(
     entities: &EntityStore,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
@@ -337,7 +337,7 @@ pub(crate) fn player_factory_for_new_order(
 /// no human controls is answered Yes there without its prerequisites, so a
 /// module's order adds the human arm's requirements and prerequisites
 /// (`0x004F7BF1..0x004F7F52`) to CanBuild's own answer.
-pub(crate) fn buildable_by_player(
+pub fn buildable_by_player(
     entities: &EntityStore,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
@@ -550,7 +550,7 @@ pub(crate) fn requirements_met(
 /// `ObjectType::ares_prerequisite_lists`) and is met by any one; the same
 /// `PrerequisitesMet @ 10021CA0` is CanBuild's human arm under Ares
 /// (PrereqValidate10021B00).
-pub(crate) fn owns_prerequisites(
+pub fn owns_prerequisites(
     entities: &EntityStore,
     interner: &StringInterner,
     rules: &RuleSet,

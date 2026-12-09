@@ -76,8 +76,8 @@ impl SinkingState {
         self.sound_edge_seen
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_ice(self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_ice(self) -> bool {
         self.ice
     }
 }
@@ -243,7 +243,7 @@ impl Simulation {
     /// Every reached visit lowers raw Z by five; GetHeight subtracts the live
     /// floor (and OnBridge height). Strictly below -400 records another kill
     /// with no attacker, then UnInit, before the frame-mod-four wake gate.
-    pub(crate) fn tick_ship_sinking(
+    pub fn tick_ship_sinking(
         &mut self,
         id: u64,
         rules: &RuleSet,

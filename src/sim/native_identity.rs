@@ -117,7 +117,7 @@ impl NativeUniqueIdCursor {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_at_current_value(value: u32) -> Self {
+    pub fn test_at_current_value(value: u32) -> Self {
         Self {
             value,
             saved_after_fresh_prefix: value.wrapping_sub(MAP_READ_NATIVE_ID_RESERVATION),
@@ -159,7 +159,7 @@ impl NativeUniqueIdCursor {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn current_raw(&self) -> u32 {
+    pub fn current_raw(&self) -> u32 {
         self.value
     }
 
@@ -323,7 +323,7 @@ impl Simulation {
 /// Apply the one gameplay map-read reservation and construct every raw
 /// `[Tubes]` row in source order. This runs only after fallible asset-root
 /// discovery, so an earlier asset error leaves the saved prefix untouched.
-pub(crate) fn construct_native_map_tubes(
+pub fn construct_native_map_tubes(
     native_unique_ids_slot: &mut Option<crate::sim::native_identity::NativeUniqueIdCursor>,
     native_map_tubes: &mut NativeMapTubes,
     map_ini: &IniFile,

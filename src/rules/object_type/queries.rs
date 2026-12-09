@@ -20,6 +20,7 @@ impl ObjectType {
     /// replaces. An absent key keeps the original class default: Infantry and
     /// organic Units use the infantry arm; other Units use the unit arm;
     /// Buildings and Aircraft get no house self-heal. `NoHeal` refuses both.
+    #[inline]
     pub fn self_heal_gain_type(&self) -> Option<SelfHealGainType> {
         match self.self_heal_gain_type {
             Some(SelfHealGainType::NoHeal) => None,
@@ -33,6 +34,7 @@ impl ObjectType {
         }
     }
 
+    #[inline]
     pub fn threat_coefficients(&self) -> super::threat_coefficients::ThreatCoefficients {
         self.threat_coefficients
     }
@@ -73,6 +75,7 @@ impl ObjectType {
     }
 
     /// GetFLH6F3B28 after GetWeapon has qualified the base or elite record.
+    #[inline]
     pub fn weapon_flh(&self, index: i32, use_elite: bool) -> crate::rules::flh::Flh {
         self.weapon_offsets.weapon(index, use_elite)
     }
@@ -83,6 +86,7 @@ impl ObjectType {
     }
 
     /// Kratos' frozen status inputs for this type (`kratos_freeze`).
+    #[inline]
     pub fn kratos_freeze(&self) -> &crate::rules::kratos_freeze::FreezeRules {
         &self.kratos_freeze
     }
@@ -199,15 +203,19 @@ impl ObjectType {
     pub(crate) fn project_ore_gathering(&mut self, gathering: &PhobosOreGathering) {
         self.ore_gathering = gathering.clone();
     }
+    #[inline]
     pub fn emp_rules(&self) -> Option<&crate::rules::ares_emp::EmpTypeRules> {
         self.emp.as_ref()
     }
+    #[inline]
     pub fn promotion_abilities(&self) -> Option<&crate::rules::ares_abilities::PromotionAbilities> {
         self.promotion_abilities.as_ref()
     }
+    #[inline]
     pub fn self_attach_effect(&self) -> Option<&crate::rules::ares_warhead::AttachEffectRules> {
         self.self_attach_effect.as_ref()
     }
+    #[inline]
     pub fn cloak_allowed(&self) -> bool {
         self.cloak_allowed
     }
@@ -269,6 +277,7 @@ impl ObjectType {
     }
 
     /// The type's TechnoTypeExt combat and movement keys.
+    #[inline]
     pub fn techno_combat(&self) -> &crate::rules::ares_techno_type::AresTechnoTypeRules {
         &self.techno_combat
     }
@@ -493,6 +502,7 @@ impl ObjectType {
     }
 
     /// Ares BuildingTypeExt rubble and repair keys (`rules::ares_building_type`).
+    #[inline]
     pub fn building_type_ext(&self) -> &crate::rules::ares_building_type::BuildingTypeExtRules {
         &self.building_type_ext
     }
@@ -712,6 +722,7 @@ impl ObjectType {
         self.explicit_factory.clone_from(state);
     }
 
+    #[inline]
     pub fn armor_id(&self) -> crate::rules::armor::ArmorId {
         self.armor_id
     }
@@ -737,6 +748,7 @@ impl ObjectType {
     }
 
     /// Phobos extension rank abilities (`ReadAdditionalAbilities`).
+    #[inline]
     pub fn phobos_abilities(&self) -> &crate::rules::phobos_crit::PhobosAbilityFlags {
         &self.phobos_abilities
     }
@@ -755,6 +767,7 @@ impl ObjectType {
     }
 
     /// Phobos `AutoDeath.*`; `Behavior=` absent disables the mechanism.
+    #[inline]
     pub fn phobos_auto_death(&self) -> &crate::rules::phobos_auto_death::AutoDeathTypeSettings {
         &self.phobos_auto_death
     }
@@ -1537,6 +1550,7 @@ impl ObjectType {
     /// `WEAPON_SLOT_COUNT`. Ares TechnoTypeClass_LoadFromINI_Weapons1
     /// (10042570, hook 0x7128C0) replaces the stock WeaponN block with
     /// LoadWeapons 10040020, which `native_processing::WeaponSlots` ports.
+    #[inline]
     pub fn weapon_record_count(&self) -> usize {
         self.weapon_list.len()
     }
@@ -1547,11 +1561,13 @@ impl ObjectType {
     /// `Primary=` to the same `+0x898`, so the `TurretCount` branch is decided
     /// while Rules are processed (`native_processing::WeaponSlots`); no reader
     /// has to know which INI keys a type authored.
+    #[inline]
     pub fn weapon_at(&self, index: usize) -> Option<&str> {
         self.weapon_list.get(index).and_then(|slot| slot.as_deref())
     }
 
     /// `EliteWeapon[index]` (`TechnoTypeClass+0xA94 + index*0x1C`).
+    #[inline]
     pub fn elite_weapon_at(&self, index: usize) -> Option<&str> {
         self.elite_weapon_list
             .get(index)
@@ -1564,6 +1580,7 @@ impl ObjectType {
     /// `native_processing::WeaponSlots`. Read it as the native field, not as
     /// "the `Primary=` key": for `[SREF]` and `[YAGGUN]` it holds the
     /// `Weapon1=` weapon even though neither section authors a live `Primary=`.
+    #[inline]
     pub fn primary(&self) -> Option<&str> {
         self.weapon_at(WEAPON_SLOT_PRIMARY)
     }
@@ -1725,12 +1742,14 @@ impl ObjectType {
     /// Whether occupants fire from this building: `CanOccupyFire=`
     /// (`+0x157C`), or in RA2 Mode, which has no such key, always
     /// ([`Self::ra2_occupy_fire`]). `IsOccupied` and GetFireError's B1 read it.
+    #[inline]
     pub fn occupants_fire(&self) -> bool {
         self.can_occupy_fire || self.ra2_occupy_fire
     }
 
     /// An infantry garrison built as a base defense. The stock YR rules
     /// give this combination to the Soviet Battle Bunker.
+    #[inline]
     pub fn is_battle_bunker(&self) -> bool {
         self.is_base_defense
             && self.can_be_occupied

@@ -377,6 +377,9 @@ impl App {
         // A `-SPAWN` launch file's `[Settings] Ares=`, which this launch plays
         // instead of VERA.INI's.
         spawn_ares: Option<crate::util::ares_launch::AresSetting>,
+        // An online room's pinned edition (`[Relay] Room`), which this launch
+        // plays instead of `-ra2` or VERA.INI's `[VERA] RA2Mode=`.
+        spawn_ra2: Option<bool>,
     ) -> Result<InitializationStep> {
         // One parsed retail profile snapshot yields two ordered products: the
         // independent frontend size selected after the early Video read, and the later
@@ -455,13 +458,21 @@ impl App {
             options_load.startup_shell_screen,
         );
         let options_profile = options_load.retained_profile;
-        // RA2 mode holds for the whole launch, as the mod does: the `-ra2`
-        // switch or the saved edition, before any archive or CSF opens.
+        // RA2 mode holds for the whole launch, as the mod does: an online room's
+        // pinned edition overrides `-ra2` and VERA.INI's saved edition; outside
+        // a room, the `-ra2` switch or saved edition applies before any archive
+        // or CSF opens.
         if let Some(config) = game_config.as_mut() {
-            config.use_ra2_mode(
-                options_profile.ra2_mode()
-                    && !cfg!(all(target_arch = "wasm32", target_os = "unknown")),
-            );
+            if let Some(ra2) = spawn_ra2 {
+                config.force_ra2_mode(
+                    ra2 && !cfg!(all(target_arch = "wasm32", target_os = "unknown")),
+                );
+            } else {
+                config.use_ra2_mode(
+                    options_profile.ra2_mode()
+                        && !cfg!(all(target_arch = "wasm32", target_os = "unknown")),
+                );
+            }
         }
         if crate::util::ra2_launch::enabled() {
             log::info!("RA2 mode for this start");
@@ -1386,13 +1397,11 @@ impl App {
                                     .show_power_plant_enhancer_range,
                                 #[cfg(feature = "phobos")]
                                 placement_preview_art: Default::default(),
-                                #[cfg(feature = "phobos")]
                                 sw_sidebar: crate::app::presentation::sw_sidebar::SwSidebarState {
                                     required_significance: phobos_client
                                         .superweapon_sidebar_required_significance,
                                     ..Default::default()
                                 },
-                                #[cfg(feature = "phobos")]
                                 sw_sidebar_art: None,
                                 left_sw_bar: Default::default(),
                                 beacon_art: None,

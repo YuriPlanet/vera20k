@@ -275,6 +275,7 @@ fn magnetron_aircraft_hit_and_release_match_original_composition() {
                 assert!(!try_end_piggyback(
                     &scene.sim.substrate.occupancy,
                     &mut scene.sim.substrate.entities,
+            &scene.sim.substrate.miners,
                     &scene.sim.interner,
                     &scene.sim.houses,
                     scene.sim.map.resolved_terrain.as_ref(),
@@ -302,6 +303,7 @@ fn magnetron_aircraft_hit_and_release_match_original_composition() {
                 assert!(try_end_piggyback(
                     &scene.sim.substrate.occupancy,
                     &mut scene.sim.substrate.entities,
+            &scene.sim.substrate.miners,
                     &scene.sim.interner,
                     &scene.sim.houses,
                     scene.sim.map.resolved_terrain.as_ref(),

@@ -76,8 +76,9 @@ fn run_mission(sim: &mut Simulation, rules: &RuleSet, hunter: u64) -> Option<Tar
 }
 
 /// An object whose scan cannot be due ([`scan_may_be_due`]) costs the pass's
-/// look-ahead one lookup by id: a guarding tank whose targeting timer still
-/// runs is passed before the Area Guard and Hunt handlers look it up again.
+/// look-ahead zero id-index lookups when `LogicVector` carries its cached
+/// `EntitySlot`: a guarding tank whose targeting timer still runs is passed
+/// before the Area Guard and Hunt handlers look it up again.
 #[test]
 fn a_tank_whose_scan_cannot_be_due_is_looked_up_once() {
     let Some(fixture) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -99,7 +100,7 @@ fn a_tank_whose_scan_cannot_be_due_is_looked_up_once() {
     batch_target_scans(&mut sim.scan_batch);
     let before = sim.substrate.entities.lookups().0;
     sim.answer_batched_work(rules, None);
-    assert_eq!(sim.substrate.entities.lookups().0 - before, 1);
+    assert_eq!(sim.substrate.entities.lookups().0 - before, 0);
 }
 
 /// The module's sim-scale deviation: Foot::Mission_Hunt scans at its turn
@@ -212,9 +213,9 @@ fn a_hunter_whose_house_changes_enemy_during_the_pass_scans_live() {
     batch_target_scans(&mut batched.scan_batch);
     batched.answer_batched_work(rules, None);
     let batch = batched.scan_batch.as_ref().unwrap();
-    let answered = batch.answers.iter().find(|(id, _)| *id == hunter);
+    let answered = batch.answer_for(hunter);
     assert_eq!(
-        answered.and_then(|(_, answer)| answer.as_ref()?.outcome.object()),
+        answered.and_then(|answer| answer.outcome.object()),
         Some(west),
         "the pass-start answer picks the Russians' tank"
     );
@@ -291,10 +292,8 @@ fn a_deployed_gi_rescans_live_beside_its_slots_answer() {
     sim.answer_batched_work(rules, None);
     let slot_answer = |sim: &Simulation| {
         let batch = sim.scan_batch.as_ref().unwrap();
-        let (_, answer) = batch.answers.iter().find(|(id, _)| *id == gi)?;
-        answer
-            .as_ref()
-            .map(|answer| (answer.call, answer.mask, answer.scan_coord))
+        let answer = batch.answer_for(gi)?;
+        Some((answer.call, answer.mask, answer.scan_coord))
     };
     let waiting = Some((ScanCall::Turn, ScanMission::Guard, None));
     assert_eq!(slot_answer(&sim), waiting, "the slot's answer");
@@ -328,7 +327,7 @@ fn a_save_keeps_the_setting_and_drops_the_answers() {
     let (mut sim, _) = hunting_tank_scene(rules);
     batch_target_scans(&mut sim.scan_batch);
     sim.answer_batched_work(rules, None);
-    assert!(!sim.scan_batch.as_ref().unwrap().answers.is_empty());
+    assert!(sim.scan_batch.as_ref().unwrap().has_answers());
     assert_eq!(
         crate::util::save_codec::serialize(&sim.scan_batch).unwrap(),
         vec![1]
@@ -343,7 +342,7 @@ fn a_save_keeps_the_setting_and_drops_the_answers() {
     };
     let restored = load(&sim);
     let batch = restored.scan_batch.as_ref().expect("still batching");
-    assert!(batch.answers.is_empty());
+    assert!(!batch.has_answers());
     let serial = crate::sim::arena_fixture::rival_arena(rules, 626);
     assert!(
         load(&serial).scan_batch.is_none(),

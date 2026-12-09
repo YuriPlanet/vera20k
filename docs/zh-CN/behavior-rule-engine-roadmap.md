@@ -8,7 +8,7 @@ lang: zh-CN
 
 本文档说明 VERA20k 原生行为与规则引擎（Behavior & Rule Engine）的整体结构、配置语法、与现有 Phobos `AttachEffect` 及原版地图触发器的关系，以及从 `main` 分阶段落地的开发计划（`Phase 0 – Phase 6`，步骤 `B01–B20`）。这套系统解决两个问题：让单位身上的持续效果、事件触发、历史记录与数值改写能通过 INI 自由组合，同时把触发宿主从单一单位扩展到全局、阵营、空间区域与对象组。
 
-当前 `main` 主干上的相关代码分布在两处：Phobos `AttachEffect` 位于 [rules/attach_effect.rs](../../src/rules/attach_effect.rs)（`1,644` 行）、[sim/attach_effect.rs](../../src/sim/attach_effect.rs)（`6,087` 行）和 [game_entity/attach_effect.rs](../../src/sim/game_entity/attach_effect.rs)（`1,095` 行），全仓共有 `59` 个文件引用它（其中生产代码 `43` 个）；原版与 Ares 地图触发器位于 [trigger_runtime.rs](../../src/sim/trigger_runtime.rs)（`6,508` 行）。开发约束参见 [项目规则](../../AGENTS.md)、[联机规范](../en/Networking.md)、[Wasm 构建说明](../en/wasm.md)、[扩展开关说明](../en/capabilities.md) 与 [依赖检查守卫](../../src/architecture_guards.rs)。
+当前 `main` 主干上的相关代码分布在两处：Phobos `AttachEffect` 位于 [rules/attach_effect.rs](../../src/rules/attach_effect.rs)（`1,644` 行）、[sim/attach_effect.rs](../../src/sim/attach_effect.rs)（`6,087` 行）和 [game_entity/attach_effect.rs](../../src/sim/game_entity/attach_effect.rs)（`1,095` 行），全仓共有 `59` 个文件引用它（其中生产代码 `43` 个）；原版与 Ares 地图触发器位于 [trigger_runtime.rs](../../src/sim/trigger_runtime.rs)（`6,508` 行）。开发约束参见 [项目规则](../../AGENTS.md)、[联机规范](../en/Networking.md)、[Wasm 构建说明](../en/wasm.md)、[扩展开关说明](../en/capabilities.md) 与 [依赖检查守卫](../../src/architecture_guards/mod.rs)。
 
 ---
 
@@ -25,7 +25,7 @@ lang: zh-CN
 
 ### 1.2 模块放在哪一层
 
-各模块位置严格遵守 [architecture_guards.rs](../../src/architecture_guards.rs) 的依赖方向（`rules/` 不依赖 `sim/` 和 `map/`；`map/` 不依赖 `sim/`、`render/` 和 `app/`；`sim/` 不依赖 `render/`、`ui/`、`audio/` 和 `net/`）：
+各模块位置严格遵守 [architecture_guards.rs](../../src/architecture_guards/mod.rs) 的依赖方向（`rules/` 不依赖 `sim/` 和 `map/`；`map/` 不依赖 `sim/`、`render/` 和 `app/`；`sim/` 不依赖 `render/`、`ui/`、`audio/` 和 `net/`）：
 
 | 所属层次 | 模块位置 | 职责 |
 |---|---|---|
@@ -581,7 +581,7 @@ flowchart LR
 |---|---|---|---|---|---|
 | **B01** | 在 `src/rules/behavior_catalog.rs` 和 `vera_behavior_switch.rs` 建立 7 张开放表和 `ParamSlot`，用 `ini_value.rs` 读取，在 `RuleSet` 暴露 `vera_behaviors()`。 | `rules`、[ruleset.rs](../../src/rules/ruleset.rs) | 无 | 不用 `cfg(feature)`；`rules/` 不引 `sim/`/`map/`；读表不 `unwrap`。 | 原版 INI 加载下开关为 `false`；格式错乱的 INI 输出定位报错并安全跳过。 |
 | **B02** | 建立 `src/sim/behavior_engine/mod.rs` 的 `BehaviorWorld`，接入 [world/mod.rs](../../src/sim/world/mod.rs)、[snapshot.rs](../../src/sim/snapshot.rs) 和 [world_hash.rs](../../src/sim/world/world_hash.rs)。 | `sim::behavior_engine` | `B01` | 不使用 `#[serde(flatten)]`；未启用时零分配、不改原版哈希。 | [snapshot-layout.rs](../../src/bin/snapshot-layout.rs) 正常出布局号；读档前后 `state_hash()` 一致。 |
-| **B03** | 在 [architecture_guards.rs](../../src/architecture_guards.rs) 加依赖与禁浮点守卫；跑 20k × 30 `--release` [sim-bench.rs](../../src/bin/sim-bench.rs) 留基准；`group_tests tag` 登记新测试组。 | [architecture_guards.rs](../../src/architecture_guards.rs) | `B02` | 不改变原版活动对象执行顺序。 | 原版基准哈希与改前一致，帧耗时无上升。 |
+| **B03** | 在 [architecture_guards.rs](../../src/architecture_guards/mod.rs) 加依赖与禁浮点守卫；跑 20k × 30 `--release` [sim-bench.rs](../../src/bin/sim-bench.rs) 留基准；`group_tests tag` 登记新测试组。 | [architecture_guards.rs](../../src/architecture_guards/mod.rs) | `B02` | 不改变原版活动对象执行顺序。 | 原版基准哈希与改前一致，帧耗时无上升。 |
 | **B04** | 实现 `LiveBehavior` 生命周期、`TimingWheel`、延迟、冷却、叠层上限、`Groups`/`Mark`，以及 `OnBehaviorStart` / `OnBehavior` / `OnBehaviorExpire`。 | `sim::behavior_engine` | `B03` | 没挂行为的单位不分配堆内存也不进时间轮。 | 回归测试验证延迟、冷却、过期原因与叠层上限；20k 空载零开销。 |
 | **B05** | 实现约束求值器（全部 21 项条件）和 `ComputedStatBlock` 缓存（只在行为增删或断电切换时重算）。 | `sim::behavior_engine` | `B04` | 不在移动和索敌内循环每次扫行为列表。 | 全部条件求值与停电暂停/复电恢复测试通过。 |
 | **B06** | 实现首批持续状态：`Status`、`Mark`、`Silence`、`DisableThreatSearch`、`SearchOnAllies`、`ImmuneTo`、`DamageModifier`、`PreventDeath`、`NoSelect`/`NoCommand`/`NoLegalTarget`/`PowerOff`。 | `sim` 战斗与命令入口 | `B05` | 不改动无行为单位的默认战斗逻辑。 | 测试覆盖 `PreventDeath` 留 1 血、`ImmuneTo` 挡 `OnHitBy`、`DamageModifier` 改伤和 `PowerOff` 断电。 |

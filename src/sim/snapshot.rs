@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 mod manager_stores;
 pub mod migration;
 mod object_references;
+pub mod player_restore;
+pub mod repository;
 pub(super) mod retired_driver;
 mod saved_ids;
 #[path = "snapshot/saved_local_view.rs"]
@@ -155,7 +157,6 @@ pub struct SavedSidebarOrder {
     active_tab: u8,
     /// Phobos `ScenarioExt::SWSidebar_Enable`, false while the left sidebar is
     /// collapsed. Companion state to this local presentation envelope.
-    #[cfg(feature = "phobos")]
     sw_sidebar_expanded: bool,
 }
 
@@ -174,21 +175,19 @@ impl SavedSidebarOrder {
             prediction_categories: Vec::new(),
             active_tab: 0,
             // `ScenarioExt::SWSidebar_Enable { true }` in Phobos's constructor.
-            #[cfg(feature = "phobos")]
             sw_sidebar_expanded: true,
         }
     }
 
     /// Phobos stores `SWSidebar_Enable` in the scenario extension, outside the
     /// strips; this envelope carries it beside them for the same save.
-    #[cfg(feature = "phobos")]
     pub fn sw_sidebar_expanded(&self) -> bool {
         self.sw_sidebar_expanded
     }
 
-    #[cfg(feature = "phobos")]
-    pub fn set_sw_sidebar_expanded(&mut self, expanded: bool) {
+    pub fn with_sw_sidebar_expanded(mut self, expanded: bool) -> Self {
         self.sw_sidebar_expanded = expanded;
+        self
     }
 
     pub fn with_flash(mut self, deadlines: [Vec<i32>; 4], redraw_until: i32) -> Self {
@@ -270,7 +269,6 @@ impl SavedSidebarOrder {
             factory_links: self.factory_links,
             prediction_categories: self.prediction_categories,
             active_tab: self.active_tab,
-            #[cfg(feature = "phobos")]
             sw_sidebar_expanded: self.sw_sidebar_expanded,
         }
     }
@@ -286,7 +284,6 @@ pub struct SavedSidebarOrderParts {
     pub factory_links: [Vec<Option<crate::sim::production::ProductionFactoryVisit>>; 4],
     pub prediction_categories: Vec<crate::sim::production::ProductionCategory>,
     pub active_tab: u8,
-    #[cfg(feature = "phobos")]
     pub sw_sidebar_expanded: bool,
 }
 
@@ -339,7 +336,7 @@ pub struct GameSnapshot {
     // Core fixtures inspect individual stages of this same wire field.
     #[cfg(any(test, feature = "test-support"))]
     #[serde(deserialize_with = "deserialize_simulation")]
-    pub(crate) sim: Simulation,
+    pub sim: Simulation,
     /// Presentation-owned Techno+3CA waterline shorts by stable entity ID.
     /// Original AbstractLoad410380 reads the raw object, then FootLoad4DB60D
     /// and no-init Foot4D3540 preserve this short (naval_lifetime_controls).
@@ -1171,6 +1168,7 @@ impl GameSnapshot {
     pub(crate) fn load_unchecked(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
         let _ = Self::read_header(bytes)?;
         crate::sim::game_entity::clear_legacy_bomb_decode();
+        crate::sim::game_entity::clear_legacy_miner_decode();
         crate::sim::game_entity::clear_legacy_slave_manager_decode();
         let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
         snapshot.install_manager_stores();
@@ -1307,6 +1305,7 @@ impl GameSnapshot {
 
     fn deserialize_admitted(bytes: &[u8]) -> Result<GameSnapshot, SnapshotError> {
         crate::sim::game_entity::clear_legacy_bomb_decode();
+        crate::sim::game_entity::clear_legacy_miner_decode();
         crate::sim::game_entity::clear_legacy_slave_manager_decode();
         let mut snapshot: GameSnapshot = save_codec::deserialize(bytes)?;
         Self::validate_admitted(&mut snapshot)?;
@@ -1491,3 +1490,12 @@ impl GameSnapshotHeader {
 
 #[cfg(all(test, tests_sim_p_s))]
 mod tests;
+
+// These files were written by the stock desktop release configurations.
+#[cfg(all(
+    test,
+    tests_release_save_tests,
+    not(any(feature = "phobos", feature = "verax"))
+))]
+#[path = "snapshot/release_save_tests.rs"]
+mod release_save_tests;

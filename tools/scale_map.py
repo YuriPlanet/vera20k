@@ -45,6 +45,11 @@ scene: a green Desolator variant on the stock weapon plus blue, violet and amber
 variants, each bound to a different `[RadiationTypes]` entry, with overlapping
 fields, a detonating site warhead and high-strength neutral targets. Its
 committed entry is `tests/maps/radiation.map`; see `tests/maps/radiation.md`.
+
+`--sw-sidebar` (with exactly two starts) writes the Phobos superweapon-sidebar
+scene: a human MCV and six engineers beside four neutral superweapon buildings
+and two power plants, with map-level Phobos and sidebar rules. The UIMD switch
+stays local; see `tests/maps/sw-sidebar.md`.
 """
 
 import argparse
@@ -224,6 +229,7 @@ def build_map(
     battle: int | None = None,
     airstrike: bool = False,
     radiation: bool = False,
+    sw_sidebar: bool = False,
 ) -> str:
     if cell_array_width is None:
         cell_array_width = 512 if size <= 256 else 1024
@@ -245,6 +251,10 @@ def build_map(
         raise ValueError('a radiation map cannot also be a battle')
     if radiation and airstrike:
         raise ValueError('a radiation map cannot also be an airstrike map')
+    if sw_sidebar and starts != 2:
+        raise ValueError('a superweapon-sidebar map needs exactly two starts')
+    if sw_sidebar and (battle is not None or airstrike or radiation):
+        raise ValueError('a superweapon-sidebar map cannot also be a battle or colour scene')
     cells = bytearray()
     for y in range(1, 2 * size):
         for x in range(1, 2 * size):
@@ -506,7 +516,86 @@ Armor=none
 [GAPOWR]
 Strength=100000
 '''
-    if cell_array_width > 512 and not airstrike and not radiation:
+    sidebar_text = ''
+    if sw_sidebar:
+        sx, sy = start_cells[0]
+        placements = (
+            ('GACSPH', sx + 10, sy),
+            ('GAWEAT', sx + 14, sy - 4),
+            ('NAIRON', sx + 14, sy + 4),
+            ('YAGNTC', sx + 8, sy - 8),
+            ('GAPOWR', sx + 4, sy + 8),
+            ('GAPOWR', sx + 18, sy - 8),
+        )
+        engineers = (
+            (sx + 10, sy + 4),
+            (sx + 14, sy),
+            (sx + 14, sy + 8),
+            (sx + 8, sy - 4),
+            (sx + 4, sy + 4),
+            (sx + 18, sy - 4),
+        )
+        if not all(in_diamond(size, x, y) for _, x, y in placements):
+            raise ValueError('superweapon-sidebar scene needs clear cells to the right of start 0')
+        if not all(in_diamond(size, x, y) for x, y in engineers):
+            raise ValueError('superweapon-sidebar engineers need clear cells beside the buildings')
+        name = 'VERA SuperWeapon Sidebar Test'
+        home_cell = 'HomeCell=0\n'
+        sidebar_text = f'''
+[Header]
+Width={2 * size}
+Height={2 * size}
+StartX={sx}
+StartY={sy}
+NumberStartingPoints=2
+
+[General]
+Phobos=yes
+
+[GlobalControls]
+ToggleSuperWeaponSidebarKeyEnabled=yes
+SuperWeaponSidebarKeysEnabled=yes
+
+[AudioVisual]
+SuperWeaponSidebar.AllowByDefault=yes
+
+[Structures]
+0=Neutral,GACSPH,256,{sx + 10},{sy},64,None,1,0,1,0,0,None,None,None,0,0
+1=Neutral,GAWEAT,256,{sx + 14},{sy - 4},64,None,1,0,1,0,0,None,None,None,0,0
+2=Neutral,NAIRON,256,{sx + 14},{sy + 4},64,None,1,0,1,0,0,None,None,None,0,0
+3=Neutral,YAGNTC,256,{sx + 8},{sy - 8},64,None,1,0,1,0,0,None,None,None,0,0
+4=Neutral,GAPOWR,256,{sx + 4},{sy + 8},64,None,1,0,1,0,0,None,None,None,0,0
+5=Neutral,GAPOWR,256,{sx + 18},{sy - 8},64,None,1,0,1,0,0,None,None,None,0,0
+
+[Units]
+0=<human player>,AMCV,256,{sx - 6},{sy},64,Guard,None,0,-1,0,-1,1,0
+
+[Infantry]
+0=<human player>,ENGINEER,256,{sx + 10},{sy + 4},64,Guard,None,0,-1,0,0,0
+1=<human player>,ENGINEER,256,{sx + 14},{sy},64,Guard,None,0,-1,0,0,0
+2=<human player>,ENGINEER,256,{sx + 14},{sy + 8},64,Guard,None,0,-1,0,0,0
+3=<human player>,ENGINEER,256,{sx + 8},{sy - 4},64,Guard,None,0,-1,0,0,0
+4=<human player>,ENGINEER,256,{sx + 4},{sy + 4},64,Guard,None,0,-1,0,0,0
+5=<human player>,ENGINEER,256,{sx + 18},{sy - 4},64,Guard,None,0,-1,0,0,0
+
+[GACSPH]
+Capturable=true
+Strength=100000
+[GAWEAT]
+Capturable=true
+Strength=100000
+[NAIRON]
+Capturable=true
+Strength=100000
+[YAGNTC]
+Capturable=true
+Strength=100000
+[GAPOWR]
+Capturable=true
+Power=1000
+Strength=100000
+'''
+    if cell_array_width > 512 and not airstrike and not radiation and not sw_sidebar:
         name = f'Large Size {size}x{size} - {len(start_cells)} Starts'
     waypoints = '\n'.join(
         f'{index}={ry * 1000 + rx}'
@@ -545,7 +634,7 @@ Level=0.032
 
 [IsoMapPack5]
 {pack_lzo(bytes(cells))}
-{battle_text}{airstrike_text}{radiation_text}'''
+{battle_text}{airstrike_text}{radiation_text}{sidebar_text}'''
 
 
 def main() -> None:
@@ -561,6 +650,8 @@ def main() -> None:
                         help='with exactly two starts: the Phobos airstrike-colour scene')
     parser.add_argument('--radiation', action='store_true',
                         help='with exactly two starts: the Phobos multi-radiation-type scene')
+    parser.add_argument('--sw-sidebar', action='store_true',
+                        help='with exactly two starts: the Phobos superweapon-sidebar scene')
     parser.add_argument('--cell-array-width', type=int, choices=(512, 1024), default=None,
                         help='overlay encoding width (default: select from map Size)')
     parser.add_argument('--ore-fields', type=int, default=1,
@@ -580,6 +671,10 @@ def main() -> None:
         parser.error('--radiation cannot be combined with --battle')
     if args.radiation and args.airstrike:
         parser.error('--radiation cannot be combined with --airstrike')
+    if args.sw_sidebar and args.starts != 2:
+        parser.error('--sw-sidebar needs exactly two starts')
+    if args.sw_sidebar and (args.battle is not None or args.airstrike or args.radiation):
+        parser.error('--sw-sidebar cannot be combined with --battle or colour scenes')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     # Explicit LF: the map is committed and regenerated byte-identically, so
     # the writer must not follow the host platform's newline translation.
@@ -593,6 +688,7 @@ def main() -> None:
             battle=args.battle,
             airstrike=args.airstrike,
             radiation=args.radiation,
+            sw_sidebar=args.sw_sidebar,
         ),
         encoding='ascii',
         newline='\n',

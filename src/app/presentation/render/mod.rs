@@ -1813,10 +1813,10 @@ fn upload_to_gpu(
         &sidebar.left_sw_bar.badge_text,
         ui_camera,
     );
-    #[cfg(feature = "phobos")]
     {
         pool.upload("sw_sidebar_chrome", &sidebar.sw_sidebar_chrome);
         pool.upload("sw_sidebar_cameo", &sidebar.sw_sidebar_cameo);
+        pool.upload("sw_sidebar_darken", &sidebar.sw_sidebar_darken);
         pool.upload("sw_sidebar_gclock", &sidebar.sw_sidebar_gclock);
         pool.upload("sw_sidebar_hover", &sidebar.sw_sidebar_hover);
         pool.upload("sw_sidebar_overlay", &sidebar.sw_sidebar_overlay);

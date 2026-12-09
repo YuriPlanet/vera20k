@@ -463,11 +463,12 @@ fn render_superweapon_cameo(
 ) -> Option<RenderedCameo> {
     let key = &sw.id;
     let ares = rules.ares();
+    let extension = ares || rules.phobos();
     // VERA-only, experimental (docs/en/picture-model-art.md, "Interface art"):
     // `NAME.png` beside the PCX or SHP a superweapon names, sized by
     // `PictureSize=` of the art section `NAME`.
     let sizes = PictureSizes::Art(rules.art());
-    if ares
+    if extension
         && let Some(name) = sw.sidebar_pcx()
         && let Some(mut cameo) = render_pcx_cameo(key, name, asset_manager, Some(sizes))
     {

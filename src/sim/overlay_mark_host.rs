@@ -754,7 +754,7 @@ pub(crate) fn tint_overlay_cell_anim(
 impl Simulation {
     /// The Mark body alone at a cell's center, outside any constructor or
     /// Unlimbo: fixtures that stamp an Overlay through the production owner.
-    pub(crate) fn mark_overlay_for_test(
+    pub fn mark_overlay_for_test(
         &mut self,
         rules: &RuleSet,
         registry: &OverlayTypeRegistry,

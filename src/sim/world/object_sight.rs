@@ -460,7 +460,7 @@ impl Simulation {
     /// ReReveal70B1D0 clears its retained latch before its final1 walk. The
     /// cached XYZ/radius are transported; LOS and map geometry are re-read
     /// now, rather than replaying the derived admission's old cell vector.
-    pub(crate) fn release_object_sight_with_context(
+    pub fn release_object_sight_with_context(
         &mut self,
         id: u64,
         context: UninitContext<'_>,
@@ -492,7 +492,7 @@ impl Simulation {
 /// ReReveal70B1D0 clears its retained latch before its final1 walk. The
 /// cached XYZ/radius are transported; LOS and map geometry are re-read
 /// now, rather than replaying the derived admission's old cell vector.
-pub(crate) fn release_object_sight_with_context(
+pub fn release_object_sight_with_context(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,
@@ -945,7 +945,7 @@ impl Simulation {
     /// Map567DA0: ground-frame storage only, with no discovery callback.
     /// Shared by arrival, uncached reveal and both FireAt routes. Renderer
     /// view generations replace6DA7D0's dirty queue, not retained Cell120.
-    pub(crate) fn refresh_sight_border(
+    pub fn refresh_sight_border(
         fog: &mut FogState,
         resolved_terrain: &Option<ResolvedTerrainGrid>,
         viewer: crate::sim::intern::InternedId,
@@ -1005,7 +1005,7 @@ impl Simulation {
 /// Aircraft41ADF0 uses a Map5678E0 pair; Techno70ADC0 uses conditional
 /// Map5673A0 plus its border. Neither replaces250/254/260 source state.
 /// Active slots: Aircraft7E23C4=41ADF0, Unit7F5D90=70ADC0.
-pub(crate) fn reveal_uncached_object_sight(
+pub fn reveal_uncached_object_sight(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,
@@ -1259,7 +1259,7 @@ pub(crate) fn reveal_uncached_object_sight(
 /// then takes the admission its Unlimbo (`0x006F6D27`) would have made
 /// (`admit_sight_on_sized_fog`). A launched scenario sizes its fog
 /// at construction and never gets there, so only test builds keep it.
-pub(crate) fn refresh_sight_sources(
+pub fn refresh_sight_sources(
     object_placement_scope_depth: u32,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
@@ -1404,7 +1404,7 @@ fn admit_sight_on_sized_fog(
 /// stored playfield byte gates a Techno's, as a `MultiplayPassive=`
 /// house does, the map's `Size=` diamond bounds them, and the rules'
 /// sight keys and `AllyReveal=` shape them.
-pub(crate) fn sight_reveal_config(
+pub fn sight_reveal_config(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     houses: &Houses,
@@ -1453,8 +1453,8 @@ impl Simulation {
     /// Carryall_Pickup's pair (`0x00416C6D`/`0x00416C81`) is dormant, as the
     /// pickup is: it needs an AircraftType with `Carryall=`, which no retail
     /// type sets (`retail_aircraft_types_are_not_carryalls`).
-    #[cfg(test)]
-    pub(crate) fn refresh_object_sight(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn refresh_object_sight(
         &mut self,
         stable_id: u64,
         rules: &RuleSet,

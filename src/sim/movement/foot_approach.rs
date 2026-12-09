@@ -92,7 +92,7 @@ type ApproachThreatMemoKey = (
 /// unchanged). Invalidated automatically whenever `ZoneHierarchy::generation()`
 /// or `HouseState::spatial_threat_generation()` changes, and cleared at pass end.
 #[derive(Debug, Default)]
-pub(crate) struct ApproachThreatMemoCache {
+pub struct ApproachThreatMemoCache {
     hierarchy_generation: (u64, u64),
     entries: LookupMap<ApproachThreatMemoKey, ThreatPrecheckMemo>,
 }
@@ -116,6 +116,12 @@ impl ApproachThreatMemoCache {
         hierarchy_generation: (u64, u64),
         key: ApproachThreatMemoKey,
     ) -> &ThreatPrecheckMemo {
+        debug_assert!(
+            crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(
+                crate::util::native_x87::NativeF64Bits::from_bits(key.3)
+            ),
+            "inactive threat coefficient should use ZoneHierarchy::memo directly"
+        );
         if self.hierarchy_generation != hierarchy_generation {
             self.entries.clear();
             self.hierarchy_generation = hierarchy_generation;
@@ -139,6 +145,12 @@ impl ApproachThreatMemoCache {
             self.hierarchy_generation = hierarchy_generation;
         }
         for key in keys {
+            debug_assert!(
+                crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(
+                    crate::util::native_x87::NativeF64Bits::from_bits(key.3)
+                ),
+                "inactive threat coefficient should not pollute ApproachThreatMemoCache"
+            );
             if !self.entries.contains_key(&key) {
                 if self.entries.len() >= Self::MAX_ENTRIES {
                     break;
@@ -231,7 +243,7 @@ struct BatchedApproach {
 /// Transient per-pass parallel cache of `approach_foot_target` ring searches
 /// (VERA-only, never serialized or hashed; cleared at pass end).
 #[derive(Debug, Default)]
-pub(crate) struct ApproachBatch {
+pub struct ApproachBatch {
     answers: Vec<(u64, Option<BatchedApproach>)>,
     hierarchy_gen: (u64, u64),
     building_changes: u64,
@@ -1347,7 +1359,7 @@ impl Simulation {
     /// (`0x004D68E7..0x004D6A58`) drops the Target and sets the passable cell
     /// nearest it. Retail's slotless movers (the Chrono Miner, an MCV) take
     /// no attack order; engineers, spies and the War Miner carry a weapon.
-    pub(crate) fn approach_foot_target(
+    pub fn approach_foot_target(
         &mut self,
         id: u64,
         rules: &RuleSet,
@@ -1739,7 +1751,7 @@ impl Simulation {
         let approach_movement_zone = object.movement_zone;
         let approach_speed_type = object.speed_type;
         let playfield_bounds = self.playfield_bounds();
-        let (owner, coeff_bits, actor_on_bridge, actor_in_tube) = {
+        let (owner, coeff, actor_on_bridge, actor_in_tube) = {
             let actor = self
                 .substrate
                 .entities
@@ -1749,17 +1761,21 @@ impl Simulation {
                 actor.owner(),
                 actor
                     .navigation
-                    .path_threat_coefficient_for_team(self.team_script_vm.member_avoids_threats(id))
-                    .bits(),
+                    .path_threat_coefficient_for_team(self.team_script_vm.member_avoids_threats(id)),
                 actor.on_bridge(),
                 actor.active_tube().is_some(),
             )
         };
-        let threat_gen = self
-            .houses
-            .get(&owner)
-            .map_or(0, |house| house.spatial_threat_generation());
-        let memo_key = (owner, threat_gen, approach_movement_zone, coeff_bits);
+        let memo_key =
+            crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff).then(
+                || {
+                    let threat_gen = self
+                        .houses
+                        .get(&owner)
+                        .map_or(0, |house| house.spatial_threat_generation());
+                    (owner, threat_gen, approach_movement_zone, coeff.bits())
+                },
+            );
         // Lazily hoisted once per ring search on first candidate that reaches
         // passability / zone-cost checks, preserving exact error semantics when
         // no candidate reaches them.
@@ -1970,7 +1986,8 @@ impl Simulation {
                     .zone_grid
                     .as_ref()
                     .map_or((0, 0), |zones| zones.hierarchy_generation());
-                let zone_costs = self.approach_threat_memos.memo_for(hierarchy_gen, memo_key);
+                let zone_costs = memo_key
+                    .map(|key| self.approach_threat_memos.memo_for(hierarchy_gen, key));
                 let cells = NativeCellQuery::canonical(self.map.resolved_terrain.as_ref().unwrap());
                 let candidate_bridge = cells.flags(cells.lookup(candidate)) & 0x100 != 0;
                 if estimate_zone_cost(
@@ -1987,7 +2004,7 @@ impl Simulation {
                     candidate_bridge,
                     target_bridge,
                     rules,
-                    Some(zone_costs),
+                    zone_costs,
                 )? <= chebyshev(candidate, target_cell) + 8
                 {
                     chosen = Some(candidate);
@@ -2027,7 +2044,7 @@ impl Simulation {
                     hoisted_source_bridge,
                     candidate_bridge,
                     rules,
-                    Some(zone_costs),
+                    zone_costs,
                 )? <= chebyshev(hoisted_start, candidate) + 8
                 {
                     chosen = Some(candidate);
@@ -3036,18 +3053,18 @@ fn plan_foot_approach_readonly(
         actor.on_bridge(),
         Some(&cells),
     )?;
-    let owner = actor.owner();
-    let threat_gen = houses
-        .get(&owner)
-        .map_or(0, |house| house.spatial_threat_generation());
-    let coeff_bits = actor
+    let coeff = actor
         .navigation
-        .path_threat_coefficient_for_team(teams.member_avoids_threats(id))
-        .bits();
-    let zone_costs = memos.get_prepared(
-        hierarchy_gen,
-        &(owner, threat_gen, approach_movement_zone, coeff_bits),
-    );
+        .path_threat_coefficient_for_team(teams.member_avoids_threats(id));
+    let zone_costs =
+        crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff).then(|| {
+            let owner = actor.owner();
+            let threat_gen = houses
+                .get(&owner)
+                .map_or(0, |house| house.spatial_threat_generation());
+            (owner, threat_gen, approach_movement_zone, coeff.bits())
+        })
+        .and_then(|key| memos.get_prepared(hierarchy_gen, &key));
     'rings: while chosen.is_none() && radius > 204 {
         for offset in OFFSETS {
             let direction = (i16::from(facing_byte).wrapping_add(offset) as u16) << 8;
@@ -3349,17 +3366,18 @@ pub(crate) fn answer_batched_approaches(
         if matches!(target, TargetKind::Cell(rx, ry) if terrain.is_destroyable_cliff(rx, ry)) {
             continue;
         }
-        let owner = entity.owner();
-        let threat_gen = houses
-            .get(&owner)
-            .map_or(0, |house| house.spatial_threat_generation());
-        let coeff_bits = entity
+        let coeff = entity
             .navigation
-            .path_threat_coefficient_for_team(teams.member_avoids_threats(id))
-            .bits();
-        let memo_key = (owner, threat_gen, object.movement_zone, coeff_bits);
-        if !memo_keys.contains(&memo_key) {
-            memo_keys.push(memo_key);
+            .path_threat_coefficient_for_team(teams.member_avoids_threats(id));
+        if crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
+            let owner = entity.owner();
+            let threat_gen = houses
+                .get(&owner)
+                .map_or(0, |house| house.spatial_threat_generation());
+            let memo_key = (owner, threat_gen, object.movement_zone, coeff.bits());
+            if !memo_keys.contains(&memo_key) {
+                memo_keys.push(memo_key);
+            }
         }
         jobs.push((slot, id));
     }

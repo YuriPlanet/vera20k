@@ -15,6 +15,7 @@ fn atlas_covers_anim_remaps(
     atlas_covers_changes(
         atlas,
         &[],
+        sim.has_any_miner(),
         &anims,
         std::iter::empty(),
         sim.interner(),
@@ -268,6 +269,7 @@ fn retail_gapowr_atlas_registers_native_embedded_shadow_frames() {
         &gpu.queue,
         &batch,
         scenario.runtime.simulation.entities(),
+        false,
         &assets,
         &theater.unit_palette,
         theater.extension,
@@ -876,6 +878,7 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
                 &gpu.queue,
                 &batch,
                 &entities,
+                false,
                 &assets,
                 &unit,
                 "tem",
@@ -1071,6 +1074,7 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
                 &gpu.queue,
                 &batch,
                 sim.entities(),
+                false,
                 &assets,
                 &unit,
                 "tem",
@@ -1245,6 +1249,7 @@ fn building_type_bounds_publish_with_color_growth_type_growth_and_abort() {
         prepare_sprite_atlas(
             limit,
             &entities,
+            false,
             &assets,
             &theater.unit_palette,
             "ubn",
@@ -1344,6 +1349,7 @@ fn a_4x_picture_is_paged_at_game_pixels_and_streams_its_resolution() {
     let PreparedSpriteAtlas::Raster(_, upload) = prepare_sprite_atlas(
         8192,
         &entities,
+        false,
         &assets,
         &Palette::from_rgb(|i| [i, i, i]),
         "tem",

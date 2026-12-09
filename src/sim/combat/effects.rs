@@ -178,46 +178,46 @@ pub struct AresUnitLost {
 /// One ordered accumulator for weapon emission and recursive receiver effects.
 /// DamageConsequences consumes its deferred work at the world delivery boundary.
 #[derive(Default)]
-pub(crate) struct DeathEffects {
+pub struct DeathEffects {
     /// Fatal receivers, including SHP deaths that remain represented for animation.
-    pub(crate) despawned_ids: Vec<u64>,
+    pub despawned_ids: Vec<u64>,
     /// Remaining world UnInit requests; distinct from all fatal receiver IDs.
-    pub(crate) immediate_uninit_ids: Vec<u64>,
-    pub(crate) structure_destroyed: bool,
-    pub(crate) explosion_effects: Vec<ExplosionEffect>,
+    pub immediate_uninit_ids: Vec<u64>,
+    pub structure_destroyed: bool,
+    pub explosion_effects: Vec<ExplosionEffect>,
     /// Already-constructed, identified `VoxelAnimClass` pieces retained only
     /// by callback-disabled damage fixtures. Live Bullet and Techno constructors
     /// register synchronously; delivering these packets never allocates IDs.
-    pub(crate) voxel_debris: Vec<crate::sim::voxel_anim::VoxelDebrisSpawn>,
-    pub(crate) combat_light_requests: Vec<CombatLightRequest>,
+    pub voxel_debris: Vec<crate::sim::voxel_anim::VoxelDebrisSpawn>,
+    pub combat_light_requests: Vec<CombatLightRequest>,
     /// Receipt of synchronous Apply_area_damage bridge callbacks. Gameplay
     /// already ran before the detonation's animation and cluster successor.
-    pub(crate) bridge_state_changed: bool,
+    pub bridge_state_changed: bool,
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) wall_mutations: Vec<WallMutation>,
+    pub wall_mutations: Vec<WallMutation>,
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) cell_target_detaches: Vec<combat_aoe::CellTargetDetach>,
+    pub cell_target_detaches: Vec<combat_aoe::CellTargetDetach>,
     /// The receiver fixture's deferred reductions. Production reduces each
     /// admitted cell inline, before the cell's damage.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) tiberium_reduction_requests: Vec<TiberiumReductionRequest>,
-    pub(crate) death_sounds: Vec<(
+    pub tiberium_reduction_requests: Vec<TiberiumReductionRequest>,
+    pub death_sounds: Vec<(
         crate::rules::ruleset::SoundName,
         crate::sim::anim_class::AnimWorldCoord,
     )>,
-    pub(crate) smudge_spawn_requests: Vec<SmudgeSpawnRequest>,
-    pub(crate) rad_detonations: Vec<crate::sim::radiation::RadDetonation>,
-    pub(crate) under_attack_events: Vec<UnderAttackEvent>,
+    pub smudge_spawn_requests: Vec<SmudgeSpawnRequest>,
+    pub rad_detonations: Vec<crate::sim::radiation::RadDetonation>,
+    pub under_attack_events: Vec<UnderAttackEvent>,
     /// `Death_Announcement` inputs from this tick's damage kills; the world
     /// applies the human-owner gate and the radar type-7 dedupe.
-    pub(crate) unit_lost_events: Vec<UnitLostEvent>,
+    pub unit_lost_events: Vec<UnitLostEvent>,
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) receiver_stage_trace: Vec<ReceiverStageTrace>,
+    pub receiver_stage_trace: Vec<ReceiverStageTrace>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ReceiverStageTrace {
+pub enum ReceiverStageTrace {
     HouseThreat { target_id: u64, delta: i32 },
     PostMortem { target_id: u64 },
     ShouldRetaliate { target_id: u64 },

@@ -1,13 +1,15 @@
-export type UiLang = 'en' | 'de' | 'zh-CN' | 'th' | 'vi';
+export type UiLang = 'zh-CN' | 'en' | 'de' | 'th' | 'vi';
+
+export const DEFAULT_UI_LANG: UiLang = 'zh-CN';
 
 export const UI_LANG_OPTIONS: ReadonlyArray<{
   code: UiLang;
   shortLabel: string;
   nativeLabel: string;
 }> = [
+  { code: 'zh-CN', shortLabel: '中文', nativeLabel: '简体中文' },
   { code: 'en', shortLabel: 'EN', nativeLabel: 'English' },
   { code: 'de', shortLabel: 'DE', nativeLabel: 'Deutsch' },
-  { code: 'zh-CN', shortLabel: '中文', nativeLabel: '简体中文' },
   { code: 'th', shortLabel: 'ไทย', nativeLabel: 'ไทย' },
   { code: 'vi', shortLabel: 'VI', nativeLabel: 'Tiếng Việt' },
 ];
@@ -129,6 +131,9 @@ export interface Translations {
     optSuperweapons: string;
     optMcvRepacks: string;
     optNoHarv: string;
+    optExtraUpgradeCrates: string;
+    upgradeCrateLimit: string;
+    upgradeCrateLimitOff: string;
     optTerrainDeform: string;
     optBuildingQueue: string;
     startMatch: string;
@@ -546,6 +551,9 @@ export const I18N: Record<UiLang, Translations> = {
       optSuperweapons: 'Superweapons',
       optMcvRepacks: 'MCV Repacks',
       optNoHarv: 'No Harv Auto-Attack',
+      optExtraUpgradeCrates: 'Extra Upgrade Crates',
+      upgradeCrateLimit: 'Upgrade Crate Limit',
+      upgradeCrateLimitOff: 'Off',
       optTerrainDeform: 'Terrain Deformation',
       optBuildingQueue: 'Building Queue',
       startMatch: 'START MATCH',
@@ -855,8 +863,8 @@ export const I18N: Record<UiLang, Translations> = {
       connectedWs: 'LIVE WS',
       connectedPoll: 'LIVE POLL',
       offlineLabel: 'OFFLINE',
-      serverUrlLabel: 'VERA Online Lobby URL (Cloudflare)',
-      authTitle: 'VERA Online — Cloudflare Lobby v4',
+      serverUrlLabel: 'VERA 20 000 Online Lobby URL (Cloudflare)',
+      authTitle: 'VERA 20 000 Online — Cloudflare Lobby v4',
       tabSignIn: 'Sign In',
       tabRegister: 'Create Account',
       tabForgot: 'Recover',
@@ -871,7 +879,7 @@ export const I18N: Record<UiLang, Translations> = {
       sendCodeBtn: 'Send Code',
       verifyBtn: 'Verify & Create',
       resetBtn: 'Reset Password',
-      chatSignInPrompt: 'Sign in to VERA Online (lobby.vera20k.org) to join live global chat.',
+      chatSignInPrompt: 'Sign in to VERA 20 000 Online (lobby.vera20k.org) to join live global chat.',
       onlineLibraryTab: 'Online Library',
       loadingCatalog: 'Loading online map catalog from lobby.vera20k.org…',
       installedTag: 'Installed ✓',
@@ -1055,6 +1063,9 @@ export const I18N: Record<UiLang, Translations> = {
       optSuperweapons: 'Superwaffen',
       optMcvRepacks: 'MBF neu einpacken',
       optNoHarv: 'Sammler nicht autom. angreifen',
+      optExtraUpgradeCrates: 'Zusätzliche Upgrade-Kisten',
+      upgradeCrateLimit: 'Upgrade-Kisten-Limit',
+      upgradeCrateLimitOff: 'Aus',
       optTerrainDeform: 'Terrainverformung',
       optBuildingQueue: 'Bauschleife',
       startMatch: 'MATCH STARTEN',
@@ -1364,8 +1375,8 @@ export const I18N: Record<UiLang, Translations> = {
       connectedWs: 'LIVE WS',
       connectedPoll: 'LIVE POLL',
       offlineLabel: 'OFFLINE',
-      serverUrlLabel: 'VERA Online-Lobby-URL (Cloudflare)',
-      authTitle: 'VERA Online — Cloudflare-Lobby v4',
+      serverUrlLabel: 'Lobby-URL für VERA 20 000 Online (Cloudflare)',
+      authTitle: 'VERA 20 000 Online — Cloudflare-Lobby v4',
       tabSignIn: 'Anmelden',
       tabRegister: 'Konto erstellen',
       tabForgot: 'Wiederherstellen',
@@ -1380,7 +1391,7 @@ export const I18N: Record<UiLang, Translations> = {
       sendCodeBtn: 'Code senden',
       verifyBtn: 'Bestätigen & Erstellen',
       resetBtn: 'Passwort zurücksetzen',
-      chatSignInPrompt: 'Melde dich bei VERA Online (lobby.vera20k.org) an, um am globalen Live-Chat teilzunehmen.',
+      chatSignInPrompt: 'Melde dich bei VERA 20 000 Online (lobby.vera20k.org) an, um am globalen Live-Chat teilzunehmen.',
       onlineLibraryTab: 'Online-Bibliothek',
       loadingCatalog: 'Lade Online-Kartenkatalog von lobby.vera20k.org…',
       installedTag: 'Installiert ✓',
@@ -1564,6 +1575,9 @@ export const I18N: Record<UiLang, Translations> = {
       optSuperweapons: '超级武器',
       optMcvRepacks: '基地车重新部署',
       optNoHarv: '矿车不被自动攻击',
+      optExtraUpgradeCrates: '额外升级宝箱',
+      upgradeCrateLimit: '升级宝箱上限',
+      upgradeCrateLimitOff: '关闭',
       optTerrainDeform: '地形变形',
       optBuildingQueue: '建筑生产队列',
       startMatch: '开始对局',
@@ -1873,8 +1887,8 @@ export const I18N: Record<UiLang, Translations> = {
       connectedWs: '实时 WS',
       connectedPoll: '实时轮询',
       offlineLabel: '未登录',
-      serverUrlLabel: 'VERA 在线大厅地址 (Cloudflare)',
-      authTitle: 'VERA Online — Cloudflare 大厅协议 v4',
+      serverUrlLabel: 'VERA 20 000 Online 大厅地址 (Cloudflare)',
+      authTitle: 'VERA 20 000 Online — Cloudflare 大厅协议 v4',
       tabSignIn: '账号登录',
       tabRegister: '注册账号',
       tabForgot: '找回密码',
@@ -1889,7 +1903,7 @@ export const I18N: Record<UiLang, Translations> = {
       sendCodeBtn: '发送验证码',
       verifyBtn: '验证并创建',
       resetBtn: '重置密码',
-      chatSignInPrompt: '登录 VERA Online (lobby.vera20k.org) 即可加入实时全球大厅聊天。',
+      chatSignInPrompt: '登录 VERA 20 000 Online (lobby.vera20k.org) 即可加入实时全球大厅聊天。',
       onlineLibraryTab: '官方在线图库',
       loadingCatalog: '正在从 lobby.vera20k.org 加载在线地图目录…',
       installedTag: '已安装 ✓',
@@ -2073,6 +2087,9 @@ export const I18N: Record<UiLang, Translations> = {
       optSuperweapons: 'อาวุธพิเศษ',
       optMcvRepacks: 'พับรถฐานทัพได้',
       optNoHarv: 'ไม่โจมตีรถเก็บแร่อัตโนมัติ',
+      optExtraUpgradeCrates: 'กล่องอัปเกรดเพิ่มเติม',
+      upgradeCrateLimit: 'ขีดจำกัดกล่องอัปเกรด',
+      upgradeCrateLimitOff: 'ปิด',
       optTerrainDeform: 'การเปลี่ยนรูปภูมิประเทศ',
       optBuildingQueue: 'คิวสร้างสิ่งก่อสร้าง',
       startMatch: 'เริ่มแมตช์',
@@ -2382,8 +2399,8 @@ export const I18N: Record<UiLang, Translations> = {
       connectedWs: 'เชื่อมต่อสด WS',
       connectedPoll: 'เชื่อมต่อ POLL',
       offlineLabel: 'ออฟไลน์',
-      serverUrlLabel: 'URL เซิร์ฟเวอร์ VERA Online (Cloudflare)',
-      authTitle: 'VERA Online — Cloudflare ล็อบบี้ v4',
+      serverUrlLabel: 'URL เซิร์ฟเวอร์ VERA 20 000 Online (Cloudflare)',
+      authTitle: 'VERA 20 000 Online — Cloudflare ล็อบบี้ v4',
       tabSignIn: 'เข้าสู่ระบบ',
       tabRegister: 'สร้างบัญชี',
       tabForgot: 'กู้คืนรหัสผ่าน',
@@ -2398,7 +2415,7 @@ export const I18N: Record<UiLang, Translations> = {
       sendCodeBtn: 'ส่งรหัส',
       verifyBtn: 'ยืนยัน & สร้างบัญชี',
       resetBtn: 'ตั้งรหัสผ่านใหม่',
-      chatSignInPrompt: 'เข้าสู่ระบบ VERA Online (lobby.vera20k.org) เพื่อร่วมแชตสดกับผู้เล่นทั่วโลก',
+      chatSignInPrompt: 'เข้าสู่ระบบ VERA 20 000 Online (lobby.vera20k.org) เพื่อร่วมแชตสดกับผู้เล่นทั่วโลก',
       onlineLibraryTab: 'คลังออนไลน์',
       loadingCatalog: 'กำลังโหลดรายการแผนที่ออนไลน์จาก lobby.vera20k.org…',
       installedTag: 'ติดตั้งแล้ว ✓',
@@ -2582,6 +2599,9 @@ export const I18N: Record<UiLang, Translations> = {
       optSuperweapons: 'Siêu vũ khí',
       optMcvRepacks: 'Thu gọn xe MCV',
       optNoHarv: 'Không tự tấn công xe khai thác',
+      optExtraUpgradeCrates: 'Thùng nâng cấp thêm',
+      upgradeCrateLimit: 'Giới hạn thùng nâng cấp',
+      upgradeCrateLimitOff: 'Tắt',
       optTerrainDeform: 'Biến dạng địa hình',
       optBuildingQueue: 'Hàng chờ xây công trình',
       startMatch: 'BẮT ĐẦU TRẬN',
@@ -2891,8 +2911,8 @@ export const I18N: Record<UiLang, Translations> = {
       connectedWs: 'TRỰC TIẾP WS',
       connectedPoll: 'TRỰC TIẾP POLL',
       offlineLabel: 'NGOẠI TUYẾN',
-      serverUrlLabel: 'Địa chỉ máy chủ VERA Online (Cloudflare)',
-      authTitle: 'VERA Online — Sảnh Cloudflare v4',
+      serverUrlLabel: 'Địa chỉ máy chủ VERA 20 000 Online (Cloudflare)',
+      authTitle: 'VERA 20 000 Online — Sảnh Cloudflare v4',
       tabSignIn: 'Đăng nhập',
       tabRegister: 'Tạo tài khoản',
       tabForgot: 'Khôi phục',
@@ -2907,7 +2927,7 @@ export const I18N: Record<UiLang, Translations> = {
       sendCodeBtn: 'Gửi mã',
       verifyBtn: 'Xác minh & Tạo',
       resetBtn: 'Đặt lại mật khẩu',
-      chatSignInPrompt: 'Đăng nhập VERA Online (lobby.vera20k.org) để tham gia kênh chat toàn cầu trực tiếp.',
+      chatSignInPrompt: 'Đăng nhập VERA 20 000 Online (lobby.vera20k.org) để tham gia kênh chat toàn cầu trực tiếp.',
       onlineLibraryTab: 'Thư viện trực tuyến',
       loadingCatalog: 'Đang tải danh mục bản đồ trực tuyến từ lobby.vera20k.org…',
       installedTag: 'Đã cài đặt ✓',

@@ -122,7 +122,7 @@ impl Simulation {
     /// AircraftTracker::Add4134A0 appends the current Cell's bucket and invokes
     /// Foot's virtual+2F8 callback41C160 at4134CA, retaining that Cell in+560.
     /// BeginTakeoff4CF9B9 and Jumpjet State0 call this for an untracked Foot.
-    pub(crate) fn aircraft_tracker_add(
+    pub fn aircraft_tracker_add(
         session: &ScenarioSession,
         substrate: &mut ObjectSubstrate,
         id: u64,
@@ -189,7 +189,7 @@ impl crate::sim::world::ObjectSubstrate {
     /// A successful claim writes Cell+E0 at487DC8, then directly notifies the
     /// Foot at487DD9. Release notifies the prior Foot at487DA5 before clearing
     /// Cell+E0 at487DAA; an empty release performs no notification.
-    pub(crate) fn set_cell_air_slot(&mut self, cell: (i16, i16), owner: Option<u64>) -> bool {
+    pub fn set_cell_air_slot(&mut self, cell: (i16, i16), owner: Option<u64>) -> bool {
         let held = self.air_slots.holder(cell.0 as u16, cell.1 as u16);
         if let Some(owner) = owner {
             if held.is_some_and(|held| held != owner) {

@@ -1,4 +1,4 @@
-use super::EstimatedHealth;
+use crate::sim::estimated_health::EstimatedHealth;
 use crate::map::entities::EntityCategory;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::world::Simulation;
@@ -112,7 +112,7 @@ fn active_tube_bypasses_recovery_until_ordinary_ai_resumes() {
         let mut entity = GameEntity::test_default(1, "ESTIMATE", "Americans", 2, 2);
         entity.set_category_for_test(category);
         entity.lifecycle.set_in_limbo_for_test(false);
-        entity.low_bridge_tube_state = Some(LowBridgeTubeMovementState::for_test(
+        entity.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
             TubeId(0),
             1,
             DriveCoord {
@@ -120,7 +120,7 @@ fn active_tube_bypasses_recovery_until_ordinary_ai_resumes() {
                 y: 128,
                 z: 17,
             },
-        ));
+        )));
         sim.substrate.entities.insert(entity);
         *sim.substrate
             .entities

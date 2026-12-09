@@ -375,6 +375,7 @@ impl Simulation {
         queue_order_mission(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.miners,
             &self.interner,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
@@ -396,6 +397,7 @@ impl Simulation {
 pub fn queue_order_mission(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -410,6 +412,7 @@ pub fn queue_order_mission(
     let _ = mission_queue_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -515,6 +518,7 @@ pub(crate) fn queue_megamission(
     queue_order_mission(
         &substrate.occupancy,
         &mut substrate.entities,
+        &substrate.miners,
         interner,
         houses,
         map.resolved_terrain.as_ref(),
@@ -563,7 +567,7 @@ pub fn commit_stop_miner_guard(
     rules: &crate::rules::ruleset::RuleSet,
 ) {
     let is_stoppable_miner = substrate.entities.get(id).is_some_and(|entity| {
-        entity.is_harvester()
+        entity.is_harvester(substrate.miners.get(id))
             && matches!(
                 entity.mission.current().known(),
                 Some(MissionType::Harvest) | Some(MissionType::Return)
@@ -576,6 +580,7 @@ pub fn commit_stop_miner_guard(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         houses,
         terrain,

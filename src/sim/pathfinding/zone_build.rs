@@ -25,7 +25,7 @@ use crate::util::lookup_hash::LookupSet;
 
 /// Shared persistent topology projected through all 13 MovementZone rows.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct BaseZoneTopology {
+pub struct BaseZoneTopology {
     /// Derived record source Size, shared by full and incremental hierarchy use.
     pub(super) native_bridge_source_size: Option<(i32, i32)>,
     pub(super) movement_classes: Vec<u8>,
@@ -41,27 +41,27 @@ pub(crate) struct BaseZoneTopology {
 }
 
 impl BaseZoneTopology {
-    pub(crate) fn native_bridge_source_size(&self) -> Option<(i32, i32)> {
+    pub fn native_bridge_source_size(&self) -> Option<(i32, i32)> {
         self.native_bridge_source_size
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn movement_classes(&self) -> &[u8] {
+    pub fn movement_classes(&self) -> &[u8] {
         &self.movement_classes
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn levels(&self) -> &[u8] {
+    pub fn levels(&self) -> &[u8] {
         &self.levels
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn zone_ids(&self) -> &[ZoneId] {
+    pub fn zone_ids(&self) -> &[ZoneId] {
         &self.zone_ids
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn raw_zone_ids_by_row(&self) -> &[Vec<ZoneId>; passability::ZONE_LAYER_COUNT] {
+    pub fn raw_zone_ids_by_row(&self) -> &[Vec<ZoneId>; passability::ZONE_LAYER_COUNT] {
         &self.raw_zone_ids_by_row
     }
 
@@ -71,7 +71,7 @@ impl BaseZoneTopology {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn movement_classes_mut_for_test(&mut self) -> &mut Vec<u8> {
+    pub fn movement_classes_mut_for_test(&mut self) -> &mut Vec<u8> {
         &mut self.movement_classes
     }
 
@@ -81,7 +81,7 @@ impl BaseZoneTopology {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn zone_ids_mut_for_test(&mut self) -> &mut Vec<ZoneId> {
+    pub fn zone_ids_mut_for_test(&mut self) -> &mut Vec<ZoneId> {
         &mut self.zone_ids
     }
 

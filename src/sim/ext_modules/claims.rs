@@ -185,7 +185,7 @@ impl HouseClaim {
 /// The claim store (module docs). A house never claimed has no entry; one
 /// whose claims were all released keeps an entry with [`SEAT_SIGHT`] alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct DomainClaims {
+pub struct DomainClaims {
     /// By house array index.
     houses: BTreeMap<u32, HouseClaim>,
 }
@@ -196,7 +196,7 @@ impl DomainClaims {
     }
 
     /// House `index`'s `ControlDomains`: every claimed bit, whoever holds it.
-    pub(crate) fn mask(&self, index: usize) -> i64 {
+    pub fn mask(&self, index: usize) -> i64 {
         u32::try_from(index)
             .ok()
             .and_then(|index| self.houses.get(&index))
@@ -269,8 +269,8 @@ impl Simulation {
     /// Whether a module claimed `domain` (a `Domain` bit, e.g.
     /// `vera20k_wasm_ext::DOMAIN_PRODUCTION`) of house `house`, so the native
     /// AI yields that decision (module docs).
-    #[cfg(test)]
-    pub(crate) fn module_claims(&self, house: InternedId, domain: i64) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn module_claims(&self, house: InternedId, domain: i64) -> bool {
         module_claims(&self.houses, &self.ext_modules, house, domain)
     }
 }
@@ -298,6 +298,7 @@ pub(crate) fn module_claims(
 fn write_claim(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -316,6 +317,7 @@ fn write_claim(
         crate::sim::mcv_deploy::yield_base_hunts(
             occupancy,
             entities,
+            miners,
             interner,
             houses,
             terrain,
@@ -329,10 +331,11 @@ fn write_claim(
 
 /// The mod module claims `bits` of house `name`, as its `ControlDomains`
 /// write does.
-#[cfg(test)]
-pub(crate) fn claim_for_test(
+#[cfg(any(test, feature = "test-support"))]
+pub fn claim_for_test(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &mut Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -347,6 +350,7 @@ pub(crate) fn claim_for_test(
     let status = write_claim(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -523,6 +527,7 @@ impl Host<'_, '_> {
         let status = write_claim(
             &self.sim.substrate.occupancy,
             &mut self.sim.substrate.entities,
+            &self.sim.substrate.miners,
             &self.sim.interner,
             &self.sim.houses,
             self.sim.map.resolved_terrain.as_ref(),

@@ -82,7 +82,7 @@ export function openPostMatchModal(
   const mapTitle = meta?.mapName || meta?.campaignScenario || ev.label;
   const modLabel =
     meta?.modFolder ||
-    L("Vanilla Yuri's Revenge", '官方原版尤里的复仇', 'Original Yuris Rache', "Yuri's Revenge ต้นฉบับ", "Yuri's Revenge Gốc");
+    L("Retail Yuri's Revenge", '官方原版尤里的复仇', 'Original Yuris Rache', "Yuri's Revenge ต้นฉบับ", "Yuri's Revenge Gốc");
   const durationLabel = formatDuration(ev.durationSeconds);
 
   const root = ctx.openModal(`

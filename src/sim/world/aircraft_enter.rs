@@ -126,6 +126,7 @@ impl EnterHost for WorldEnter<'_> {
         let _ = mission_queue_exact(
             &self.sim.substrate.occupancy,
             &mut self.sim.substrate.entities,
+            &mut self.sim.substrate.miners,
             &self.sim.interner,
             &self.sim.houses,
             self.sim.map.resolved_terrain.as_ref(),

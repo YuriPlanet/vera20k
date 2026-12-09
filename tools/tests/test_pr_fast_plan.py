@@ -20,7 +20,7 @@ app = ["app"]
 app-frontend = ["app::frontend"]
 render-a-r = ["render::a", "render::b"]
 render-s-z = ["render"]
-root = ["architecture_guards", "browser_", "i18n"]
+root = ["browser_", "i18n"]
 ui = ["ui"]
 
 [features]
@@ -33,7 +33,23 @@ tests-root = []
 tests-ui = []
 
 [workspace]
-members = ["src", "src/util"]
+members = ["src", "src/architecture_guards", "src/util"]
+'''
+
+ARCH_GUARDS_MANIFEST = '''
+[package]
+name = "vera20k-arch-guards"
+build = "../groups_build.rs"
+
+[lib]
+path = "lib.rs"
+
+[package.metadata.test-groups]
+architecture-guards = ["architecture_guards"]
+
+[features]
+test-focus = []
+tests-architecture-guards = []
 '''
 
 UTIL_MANIFEST = '''
@@ -55,13 +71,14 @@ tests-util = []
 
 CORE_MANIFEST = '''
 [package]
-name = "vera20k-core"
+name = "vera20k-sim"
 
 [lib]
 path = "core_lib.rs"
 
 [package.metadata.test-groups]
 assets = ["assets"]
+release-save-tests = ["sim::snapshot::release_save_tests"]
 rules-a-n = ["rules::a", "rules::i"]
 rules-o-z = ["rules"]
 sim = ["sim"]
@@ -71,8 +88,11 @@ sim-world = ["sim::world"]
 sim-world-techno = ["sim::world::techno"]
 
 [features]
+dev-overlays = []
+test-support = []
 test-focus = []
 tests-assets = []
+tests-release-save-tests = []
 tests-rules-a-n = []
 tests-rules-o-z = []
 tests-sim = []
@@ -85,10 +105,12 @@ tests-sim-world-techno = []
 SOURCES = {
     'Cargo.toml': CLIENT_MANIFEST,
     'src/Cargo.toml': CORE_MANIFEST,
+    'src/architecture_guards/Cargo.toml': ARCH_GUARDS_MANIFEST,
+    'src/architecture_guards/lib.rs': '#[cfg(all(test, tests_architecture_guards))]\n#[path = "mod.rs"]\nmod architecture_guards;\n',
     'src/util/Cargo.toml': UTIL_MANIFEST,
     'src/util/lib.rs': '#[path = "mod.rs"]\npub mod util;\n',
     'src/groups_build.rs': '#[path = "util/sha256.rs"]\nmod sha256;\n',
-    'src/lib.rs': 'pub mod app;\npub mod render;\npub mod ui;\npub mod architecture_guards;\npub mod i18n;\n',
+    'src/lib.rs': 'pub mod app;\npub mod render;\npub mod ui;\npub mod i18n;\n',
     'src/core_lib.rs': 'pub mod assets;\npub mod rules;\npub mod sim;\n',
     'src/rules/object_type.rs': (
         '#[cfg(all(test, tests_rules_o_z))]\n'
@@ -121,17 +143,23 @@ class TestPrFastPlan(unittest.TestCase):
         self.assertTrue(plan.run_rust)
         self.assertFalse(plan.run_python_tools)
         self.assertEqual(plan.crate_runs, (pr_fast_plan.CrateRun(
-            'vera20k-core', ('sim-combat',), 'dev-overlays,test-support,test-focus,tests-sim-combat',
+            'vera20k-sim', ('sim-combat',), 'dev-overlays,test-support,test-focus,tests-sim-combat',
             ('sim::combat',)),))
-        self.assertEqual(plan.client_guard_features, 'test-focus,tests-root,tests-app')
+        self.assertEqual(plan.client_guard_features, '')
         self.assertEqual(plan.client_diff_filters, ())
+        self.assertEqual(plan.save_guard_package, pr_fast_plan.SAVE_GUARD_PACKAGE)
+        self.assertEqual(
+            plan.save_guard_features,
+            'dev-overlays,test-support,test-focus,tests-release-save-tests',
+        )
+        self.assertEqual(plan.save_guard_filters, pr_fast_plan.SAVE_GUARD_FAST_FILTERS)
 
     def test_partial_submodule_prefixes_keep_plain_prefix_for_libtest(self):
         plan = pr_fast_plan.plan_for_files(
             self.root,
             ['src/sim/trigger_runtime/mod.rs', 'src/sim/world/techno_ai/mod.rs'],
         )
-        run = plan.run_for('vera20k-core')
+        run = plan.run_for('vera20k-sim')
         self.assertEqual(run.groups, ('sim-trigger', 'sim-world-techno'))
         # Must NOT append `::`, which would miss `sim::trigger_runtime::*` and `sim::world::techno_ai::*`.
         self.assertEqual(run.filters, ('sim::trigger', 'sim::world::techno'))
@@ -141,7 +169,7 @@ class TestPrFastPlan(unittest.TestCase):
         # A split crate's run enables what the crates above it enable on it.
         self.assertEqual(plan.run_for('vera20k-util'), pr_fast_plan.CrateRun(
             'vera20k-util', ('util',), 'test-support,test-focus,tests-util', ('util::',)))
-        self.assertEqual(plan.run_for('vera20k-core').groups, ('sim-combat',))
+        self.assertEqual(plan.run_for('vera20k-sim').groups, ('sim-combat',))
         # A file a build script includes belongs to its own crate's group.
         plan = pr_fast_plan.plan_for_files(self.root, ['src/util/sha256.rs'])
         self.assertEqual([run.package for run in plan.crate_runs], ['vera20k-util'])
@@ -160,15 +188,15 @@ class TestPrFastPlan(unittest.TestCase):
         self.assertEqual(plan.client_groups, ('app-frontend', 'ui'))
         self.assertEqual(
             plan.client_guard_features,
-            'test-focus,tests-root,tests-app,tests-app-frontend,tests-ui',
+            'test-focus,tests-app-frontend,tests-ui',
         )
         self.assertEqual(plan.client_diff_filters, ('app::frontend', 'ui::'))
 
     def test_path_attribute_maps_included_file_to_declaring_modules_group(self):
         plan = pr_fast_plan.plan_for_files(self.root, ['src/rules/infantry_pip_tests.rs'])
         # Path stem starts with `i` (rules-a-n), but `src/rules/object_type.rs` includes it in rules-o-z.
-        self.assertEqual(plan.run_for('vera20k-core').groups, ('rules-o-z',))
-        self.assertEqual(plan.run_for('vera20k-core').features,
+        self.assertEqual(plan.run_for('vera20k-sim').groups, ('rules-o-z',))
+        self.assertEqual(plan.run_for('vera20k-sim').features,
                          'dev-overlays,test-support,test-focus,tests-rules-o-z')
 
     def test_more_than_two_groups_caps_diff_tests_to_keep_ci_fast(self):
@@ -182,7 +210,7 @@ class TestPrFastPlan(unittest.TestCase):
         )
         self.assertTrue(plan.run_rust)
         self.assertEqual(plan.crate_runs, ())
-        self.assertTrue(any('skipping diff-scoped vera20k-core tests' in note for note in plan.notes))
+        self.assertTrue(any('skipping diff-scoped vera20k-sim tests' in note for note in plan.notes))
 
     def test_cargo_manifest_edit_runs_rust_gate_and_python_tools_without_narrow_groups(self):
         for manifest in ('Cargo.toml', 'src/Cargo.toml', 'Cargo.lock'):
@@ -190,7 +218,7 @@ class TestPrFastPlan(unittest.TestCase):
             self.assertTrue(plan.run_rust, manifest)
             self.assertTrue(plan.run_python_tools, manifest)
             self.assertEqual(plan.crate_runs, (), manifest)
-            self.assertEqual(plan.client_guard_features, 'test-focus,tests-root,tests-app', manifest)
+            self.assertEqual(plan.client_guard_features, '', manifest)
 
     def test_toolchain_terrain_and_tests_fixtures_trigger_rust_gate(self):
         for path in ('rust-toolchain.toml', 'data/Terrain/ice.bin', 'tests/maps/battle.map',
@@ -203,9 +231,39 @@ class TestPrFastPlan(unittest.TestCase):
         plan = pr_fast_plan.plan_for_files(self.root, ['tools/save_compatibility/fixtures/v0.4.0.sav'])
         self.assertTrue(plan.run_rust)
         self.assertTrue(plan.run_python_tools)
+        self.assertEqual(plan.client_diff_filters, ())
         self.assertEqual(
-            plan.client_diff_filters, ('app::persistence::resource_load::release_save_tests::',)
+            plan.save_guard_filters, ('sim::snapshot::release_save_tests::',)
         )
+
+    def test_release_save_tests_edit_promotes_save_guard_without_duplicating_or_tripping_cap(self):
+        # Editing release_save_tests alone promotes the save guard and emits no duplicate crate_run.
+        alone = pr_fast_plan.plan_for_files(self.root, ['src/sim/snapshot/release_save_tests.rs'])
+        self.assertTrue(alone.run_rust)
+        self.assertEqual(alone.crate_runs, ())
+        self.assertEqual(alone.client_diff_filters, ())
+        self.assertEqual(alone.save_guard_filters, (pr_fast_plan.RELEASE_SAVE_TESTS_FILTER,))
+
+        # Editing release_save_tests alongside 2 sim groups keeps both sim groups under MAX_DIFF_GROUPS.
+        combined = pr_fast_plan.plan_for_files(
+            self.root,
+            [
+                'src/sim/combat/world_fire.rs',
+                'src/sim/snapshot/migration.rs',
+                'src/sim/snapshot/release_save_tests.rs',
+                'tools/save_compatibility/fixtures/v0.4.0.sav',
+            ],
+        )
+        self.assertEqual(combined.run_for('vera20k-sim').groups, ('sim', 'sim-combat'))
+        self.assertEqual(combined.save_guard_filters, (pr_fast_plan.RELEASE_SAVE_TESTS_FILTER,))
+        self.assertEqual(combined.client_diff_filters, ())
+
+    def test_architecture_guards_crate_edit_does_not_compile_client_or_duplicate_guard_step(self):
+        plan = pr_fast_plan.plan_for_files(self.root, ['src/architecture_guards/client_layers.rs'])
+        self.assertTrue(plan.run_rust)
+        self.assertEqual(plan.crate_runs, ())
+        self.assertEqual(plan.client_diff_filters, ())
+        self.assertEqual(plan.client_guard_features, '')
 
     def test_release_save_filter_reaches_the_frozen_save_tests(self):
         # A filter that misses the module path selects no test, and the
@@ -214,14 +272,18 @@ class TestPrFastPlan(unittest.TestCase):
         modules = [
             f'{mod.module}::'
             for mod in group_tests.test_modules(REPO_ROOT, crates)
-            if mod.package == 'vera20k' and mod.module.rsplit('::', 1)[-1] == 'release_save_tests'
+            if mod.package == pr_fast_plan.SAVE_GUARD_PACKAGE
+            and mod.module.rsplit('::', 1)[-1] == 'release_save_tests'
         ]
         self.assertEqual(modules, [pr_fast_plan.RELEASE_SAVE_TESTS_FILTER])
-        tests = (REPO_ROOT / 'src/app/persistence/release_save_tests.rs').read_text(encoding='utf-8')
+        tests = (REPO_ROOT / 'src/sim/snapshot/release_save_tests.rs').read_text(encoding='utf-8')
         workflow = (REPO_ROOT / '.github/workflows/pr-fast.yml').read_text(encoding='utf-8')
+        self.assertIn('-p vera20k-arch-guards --lib', workflow)
+        self.assertIn('SAVE_GUARD_PACKAGE:', workflow)
+        self.assertIn('SAVE_GUARD_FILTERS:', workflow)
         for test in ('every_frozen_save_has_a_load_case', 'current_writer_has_a_frozen_player_save'):
             self.assertIn(f'\nfn {test}() {{', tests)
-            self.assertIn(f' {pr_fast_plan.RELEASE_SAVE_TESTS_FILTER}{test}', workflow)
+            self.assertIn(f'{pr_fast_plan.RELEASE_SAVE_TESTS_FILTER}{test}', pr_fast_plan.SAVE_GUARD_FAST_FILTERS)
 
     def test_python_tool_only_edit_runs_python_tests_without_rust(self):
         plan = pr_fast_plan.plan_for_files(self.root, ['tools/map_observation.py'])
@@ -247,7 +309,7 @@ class TestPrFastPlan(unittest.TestCase):
             self.assertTrue(plan.run_rust)
             self.assertTrue(plan.run_python_tools)
             self.assertEqual(plan.crate_runs, ())
-            self.assertEqual(plan.client_guard_features, 'test-focus,tests-root,tests-app')
+            self.assertEqual(plan.client_guard_features, '')
 
     def test_git_diffs_preserve_both_rename_paths_and_non_ascii_names(self):
         def git(*args):
@@ -293,8 +355,9 @@ class TestPrFastPlan(unittest.TestCase):
         pr_fast_plan.write_github_outputs(out_file, plan.github_outputs())
         text = out_file.read_text(encoding='utf-8')
         self.assertIn('run_rust=true\n', text)
-        self.assertIn('client_guard_features=test-focus,tests-root,tests-app,tests-ui\n', text)
+        self.assertIn('client_guard_features=test-focus,tests-ui\n', text)
         self.assertIn('client_diff_filters=ui::\n', text)
+        self.assertIn(f'save_guard_package={pr_fast_plan.SAVE_GUARD_PACKAGE}\n', text)
         with self.assertRaises(ValueError):
             pr_fast_plan.write_github_outputs(out_file, {'bad': 'line1\nline2'})
 
@@ -305,8 +368,8 @@ class TestPrFastPlan(unittest.TestCase):
             code = pr_fast_plan.main(['--files', 'src/net/mod.rs', '--github-output', str(out_file)])
         self.assertEqual(code, 0)
         parsed = json.loads(buf.getvalue())
-        run = {'package': 'vera20k-core', 'groups': ['net'],
-               'features': 'dev-overlays,test-support,test-focus,tests-net', 'filters': ['net::']}
+        run = {'package': 'vera20k-net', 'groups': ['net'],
+               'features': 'test-support,test-focus,tests-net', 'filters': ['net::']}
         self.assertEqual(parsed['crate_test_runs'], [run])
         self.assertIn(f'crate_test_runs={json.dumps([run], separators=(",", ":"))}\n',
                       out_file.read_text(encoding='utf-8'))
@@ -333,7 +396,7 @@ class TestPrFastPlan(unittest.TestCase):
         )
         self.assertEqual(
             {run.package: run.groups for run in plan.crate_runs},
-            {'vera20k-rules': ('rules-o-z',), 'vera20k-core': ('rules-in-core',)},
+            {'vera20k-rules': ('rules-o-z',), 'vera20k-headless': ('rules-in-core',)},
         )
         self.assertEqual(plan.client_groups, ('app-input-a-c',))
 
@@ -341,7 +404,7 @@ class TestPrFastPlan(unittest.TestCase):
         plan = pr_fast_plan.plan_for_files(REPO_ROOT, ['src/rules/process_owner.rs'])
         self.assertEqual(
             {run.package: run.groups for run in plan.crate_runs},
-            {'vera20k-rules': ('rules-o-z',), 'vera20k-core': ('rules-in-core',)},
+            {'vera20k-rules': ('rules-o-z',), 'vera20k-headless': ('rules-in-core',)},
         )
 
     def test_real_repo_map_change_also_runs_the_map_tests_that_need_the_engine(self):
@@ -350,7 +413,25 @@ class TestPrFastPlan(unittest.TestCase):
                 plan = pr_fast_plan.plan_for_files(REPO_ROOT, [path])
                 self.assertEqual(
                     {run.package: run.groups for run in plan.crate_runs},
-                    {'vera20k-map': ('map',), 'vera20k-core': ('map-in-core',)},
+                    {'vera20k-map': ('map',), 'vera20k-headless': ('map-in-core',)},
+                )
+
+    def test_real_repo_split_engine_crates_route_edits_to_their_own_crate(self):
+        cases = (
+            ('src/sim/rng.rs', {'vera20k-sim-base': ('sim-base',)}),
+            ('src/sim/base_plan_generation.rs', {'vera20k-sim': ('sim-a-b',)}),
+            ('src/net/lockstep.rs', {'vera20k-net': ('net',)}),
+            ('src/skirmish_launch/mod.rs', {'vera20k-skirmish-launch': ('skirmish-launch',)}),
+            ('src/play_cli/mod.rs', {'vera20k-play-cli': ('play-cli',)}),
+            ('src/headless_scenario/mod.rs', {'vera20k-headless': ('scenario',)}),
+            ('src/sim_in_headless/world/ice_tests.rs', {'vera20k-headless': ('sim-headless-world',)}),
+        )
+        for path, expected in cases:
+            with self.subTest(path=path):
+                plan = pr_fast_plan.plan_for_files(REPO_ROOT, [path])
+                self.assertEqual(
+                    {run.package: run.groups for run in plan.crate_runs},
+                    expected,
                 )
 
 

@@ -115,7 +115,7 @@ impl Simulation {
         if tube? {
             return Ok(None);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.export_bridge_engineer_entry_inputs(id, rules, "walk-prehead");
         let actor = self
             .substrate

@@ -38,7 +38,7 @@ use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 const PEER_MARKER_REPLAY_LIMIT: usize = 24;
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct BridgeMarkerPeer {
+pub struct BridgeMarkerPeer {
     category: EntityCategory,
     foot_derived: bool,
     type_ref: InternedId,
@@ -87,7 +87,7 @@ impl BridgeMarkerPeerLookup for BridgeMarkerPeerSnapshot {
 /// at the marker boundary ([`bridge_marker_peer`]); all other peer facts are
 /// resolved by the entity store's canonical stable-ID lookup.
 #[derive(Clone, Copy)]
-pub(super) struct LiveBridgeMarkerPeers<'a> {
+pub struct LiveBridgeMarkerPeers<'a> {
     pub mover_id: u64,
     pub mover: Option<&'a BridgeMarkerPeer>,
     pub entities: &'a EntityStore,
@@ -130,7 +130,7 @@ pub(super) struct BridgeMarkerMover {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct BridgeMarkerSearch {
+pub struct BridgeMarkerSearch {
     pub overlay: SearchMarkerOverlay,
     /// Urgency actually supplied to A*.  Retail downgrades urgency 1 to zero
     /// when no eligible peer path was replayed, before the raw-byte phase.
@@ -138,7 +138,7 @@ pub(super) struct BridgeMarkerSearch {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct BridgeMarkerContext<'a> {
+pub struct BridgeMarkerContext<'a> {
     pub enabled: bool,
     pub peers: LiveBridgeMarkerPeers<'a>,
     pub raw_occupation: &'a RawCellOccupationGrid,
@@ -151,7 +151,7 @@ pub(super) struct BridgeMarkerContext<'a> {
 /// The Foot search attaches its immutable entity store after Mark0; no
 /// whole-world fact snapshot or split entity-store view is needed.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct DeferredBridgeMarker<'a> {
+pub struct DeferredBridgeMarker<'a> {
     pub mover_id: u64,
     pub mover: Option<&'a BridgeMarkerPeer>,
     pub rules: &'a crate::rules::ruleset::RuleSet,
@@ -343,7 +343,7 @@ fn peer_from_entity(
 
 /// One entity's peer facts as they stand now: the mover's own entry, taken
 /// before its turn mutates it.
-pub(super) fn bridge_marker_peer(
+pub fn bridge_marker_peer(
     entities: &EntityStore,
     entity_id: u64,
     rules: &crate::rules::ruleset::RuleSet,

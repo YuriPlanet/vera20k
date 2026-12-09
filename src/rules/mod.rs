@@ -155,7 +155,6 @@ pub mod phobos_crit;
 pub mod phobos_power_plant_enhancer;
 #[cfg(feature = "phobos")]
 pub mod phobos_selection_flash;
-#[cfg(feature = "phobos")]
 pub mod phobos_sw_sidebar;
 #[cfg(feature = "phobos")]
 pub mod phobos_warhead_anim;
@@ -215,6 +214,7 @@ pub mod compatibility;
 pub mod animation_sequence;
 pub mod art_data;
 pub mod art_problems;
+pub mod asset_binding;
 pub mod bridge_warheads;
 pub mod building_extra_power;
 pub mod building_light;

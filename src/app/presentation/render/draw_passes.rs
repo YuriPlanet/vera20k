@@ -1454,7 +1454,6 @@ pub(super) fn dispatch_draw_passes(
     pass.set_scissor_rect(0, 0, target_width, target_height);
     // Phobos SuperWeaponSidebar: left-edge screen-fixed layers. Drawn after
     // the right sidebar blit and before messages, like Phobos' own gadgets.
-    #[cfg(feature = "phobos")]
     {
         let presentation = &match_state.match_presentation;
         let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
@@ -1481,6 +1480,15 @@ pub(super) fn dispatch_draw_passes(
                 .as_ref()
                 .map(|atlas| &atlas.texture),
             "sw_sidebar_cameo",
+        );
+        draw_pooled_ui(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            chrome
+                .and_then(|atlas| atlas.darken.as_ref())
+                .map(|mask| &mask.texture),
+            "sw_sidebar_darken",
         );
         draw_pooled_ui(
             &mut pass,

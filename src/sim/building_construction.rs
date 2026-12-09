@@ -53,7 +53,7 @@ impl BuildingBodyMode {
 /// cache is bound by the shared type initializer (or explicit oracle fixture);
 /// it is not an animation clock or a second mission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct BuildingBody {
+pub struct BuildingBody {
     state: i32,
     queued: i32,
     construction_control: [i32; 3],

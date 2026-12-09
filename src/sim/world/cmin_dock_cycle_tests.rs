@@ -45,7 +45,7 @@ fn frame(s: &mut Scene) -> Sample {
     let sounds_before = s.sim.sound_events.len();
     let transmits = step(s);
     let miner = s.sim.substrate.entities.get(s.miner).unwrap();
-    let state = miner.miner().unwrap();
+    let state = s.sim.miner_of(miner).unwrap();
     Sample {
         cell: (miner.position.rx(), miner.position.ry()),
         mission: miner.mission.current(),
@@ -370,16 +370,7 @@ fn selling_the_refinery_mid_unload_hands_the_chrono_miner_to_harvest() {
         }
     }
     assert!(unloading, "the miner starts unloading");
-    let before = s
-        .sim
-        .substrate
-        .entities
-        .get(s.miner)
-        .unwrap()
-        .miner()
-        .unwrap()
-        .cargo()
-        .len();
+    let before = s.sim.miner(s.miner).unwrap().cargo().len();
     let refinery = s.refinery;
     let type_id = s
         .sim
@@ -407,19 +398,12 @@ fn selling_the_refinery_mid_unload_hands_the_chrono_miner_to_harvest() {
     );
     assert_eq!(tick.executed_commands, 1);
     assert!(
-        s.sim
-            .substrate
-            .entities
-            .get(s.miner)
-            .unwrap()
-            .miner()
-            .unwrap()
-            .unload_active(),
+        s.sim.miner(s.miner).unwrap().unload_active(),
         "the order's frame changes nothing"
     );
     step(&mut s);
     let miner = s.sim.substrate.entities.get(s.miner).unwrap();
-    let state = miner.miner().unwrap();
+    let state = s.sim.miner_of(miner).unwrap();
     assert!(!state.unload_active(), "RUN_AWAY dropped the latch");
     assert!(miner.seldom.tether.partner().is_some());
     assert_eq!(
@@ -445,5 +429,5 @@ fn selling_the_refinery_mid_unload_hands_the_chrono_miner_to_harvest() {
         "OVER_OUT released the miner"
     );
     assert_eq!(miner.seldom.radio_contacts.slot(0), None);
-    assert_eq!(miner.miner().unwrap().cargo().len(), before);
+    assert_eq!(s.sim.miner_of(miner).unwrap().cargo().len(), before);
 }

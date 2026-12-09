@@ -111,7 +111,7 @@ impl Simulation {
     /// VERA answer: native Fire_SW returns 1 either way.
     /// Manual commands and AI share this transaction; `automatic` selects
     /// the extension target requirements before any charge is consumed.
-    pub(crate) fn fire_super_weapon(
+    pub fn fire_super_weapon(
         &mut self,
         rules: &RuleSet,
         owner: InternedId,
@@ -371,8 +371,8 @@ impl Simulation {
         // PostClick takes SOURCE settings (Ares SWTypeExt::Launch), even when
         // the destination has a different fee or grant. No second wallet exists.
         let payment = paid_final.unwrap_or((sw_type_id, sw));
-        let guarded =
-            ares && (paid_source.is_some() || paid_final.is_some() || sw.money_amount != 0);
+        let guarded = (ares || rules.phobos())
+            && (paid_source.is_some() || paid_final.is_some() || sw.money_amount != 0);
         // Explicit extension only: all admission precedes paired-Super writes.
         // Stock zero-cost Fire_SW retains its native refused-click tail.
         if guarded
@@ -427,7 +427,7 @@ impl Simulation {
                 .expect("retained fired Super")
                 .chrono_cell = cell;
         }
-        let click_payment = (ares && paid_source.is_none()).then_some(payment);
+        let click_payment = ((ares || rules.phobos()) && paid_source.is_none()).then_some(payment);
         let selecting_paid_source = paid_source.is_some();
         let called_launch = click_fire(
             self,

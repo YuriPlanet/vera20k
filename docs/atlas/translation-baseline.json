@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-08",
+  "generated": "2026-12-09",
   "schema": 1,
   "translations": {
     "ar/aarch64-linux.md": {
@@ -1239,8 +1239,8 @@
     },
     "zh-CN/index.md": {
       "source": "en/index.md",
-      "sourceHash": "d0d9a6a407dbf172d7dde7fad5f33bd57bec336e270738d0071a7c7810af10cf",
-      "translationHash": "87f5929e1d50dc7d9e51335bec87994630f6e41fffcb1c333ae2d534c2fe4316"
+      "sourceHash": "cea3edb6ba58be937379739fcba0df488c678c907d7b5b9eeb36fb5c91e80f8d",
+      "translationHash": "2ca54759cd6c7f7342b0b8de1f2d0bb74616a915e74f4ee8cd477ac289f8a61b"
     },
     "zh-CN/ini-commander-personalities.md": {
       "source": "en/ini-commander-personalities.md",

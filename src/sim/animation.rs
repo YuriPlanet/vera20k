@@ -429,7 +429,7 @@ pub(crate) fn commit_unit_firing_counter(counter: &mut UnitFiringCounter, firing
 /// Aircraft414DA3. Only the HoverAttack arm asks for a Unit; the ordinary
 /// moving/idle/DeployToLand arms serve every Foot. Original concrete-class
 /// controls: tools/spatial_oracle/unit_simple_deploy.json.
-pub(crate) fn tick_foot_body_frame_counter(counter: &mut BodyFrameCounter, due: bool) {
+pub fn tick_foot_body_frame_counter(counter: &mut BodyFrameCounter, due: bool) {
     if due {
         counter.advance();
     }
@@ -444,7 +444,7 @@ pub(crate) fn tick_foot_body_frame_counter(counter: &mut BodyFrameCounter, due: 
 /// division.
 ///
 /// `air_rate` is the type's Ares `AirRate` (0 in a stock game).
-pub(crate) fn foot_body_frame_due(
+pub fn foot_body_frame_due(
     entity: &crate::sim::game_entity::GameEntity,
     rules: crate::sim::movement::SpeedRules<'_>,
     cadence: FootBodyCadence,

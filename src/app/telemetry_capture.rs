@@ -799,14 +799,14 @@ fn capture_selected(
         (0, false, None, Vec::new())
     };
 
-    let miner = entity.miner().map(|miner| {
+    let miner = sim.miner(entity.stable_id()).map(|miner| {
         let stage = sim.entities().stage(entity.stable_id()).unwrap_or_default();
         MinerDebug {
             kind: format!("{:?}", miner.kind()),
             state: format!(
                 "{:?}",
                 entity
-                    .miner_state()
+                    .miner_state(Some(miner))
                     .unwrap_or(crate::sim::miner::MinerState::SearchOre)
             ),
             cargo: miner.cargo().len() as u32,

@@ -68,7 +68,7 @@ const PERCENT_SCALE: NativeF64Bits = NativeF64Bits::from_bits(0x3F84_7AE1_47AE_1
 
 /// One of the house's mobile production choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnitChoiceKind {
+pub enum UnitChoiceKind {
     Unit,
     NavalUnit,
     Infantry,
@@ -136,7 +136,7 @@ impl Default for HouseAiUnitChoices {
 }
 
 impl HouseAiUnitChoices {
-    pub(crate) const fn get(&self, kind: UnitChoiceKind) -> i32 {
+    pub const fn get(&self, kind: UnitChoiceKind) -> i32 {
         match kind {
             UnitChoiceKind::Unit => self.unit,
             UnitChoiceKind::NavalUnit => self.naval_unit,

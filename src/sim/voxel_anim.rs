@@ -203,7 +203,7 @@ pub(crate) enum VoxelAnimAiStep {
 /// The sparse values follow that type across pieces, save/load and scene
 /// retirement; the processed Rules owner resumes authority after transfer.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(crate) struct VoxelTypeDamage {
+pub struct VoxelTypeDamage {
     // Identity metadata follows the sole mutable value through retirement,
     // where the outgoing RuleSet is no longer available.
     changed: BTreeMap<VoxelAnimTypeId, (String, i32)>,
@@ -270,7 +270,7 @@ impl VoxelAnimStore {
         self.0.values_mut()
     }
 
-    pub(crate) fn get_mut(&mut self, id: u64) -> Option<&mut VoxelAnimObject> {
+    pub fn get_mut(&mut self, id: u64) -> Option<&mut VoxelAnimObject> {
         self.0.get_mut(&id)
     }
 

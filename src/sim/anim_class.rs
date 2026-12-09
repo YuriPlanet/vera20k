@@ -82,7 +82,7 @@ pub(crate) use lifecycle::anim_absolute_coord;
 pub(crate) use lifecycle::anim_display_layer;
 pub(crate) use lifecycle::anim_owner_coords;
 pub(crate) use lifecycle::destroy_anim;
-pub(crate) use lifecycle::destroy_anim_with_context;
+pub use lifecycle::destroy_anim_with_context;
 pub(crate) use lifecycle::presentation_anim_orphaned;
 #[cfg(test)]
 pub(crate) use lifecycle::presentation_anims;
@@ -115,7 +115,7 @@ pub(crate) use spawn::trigger_play_anim_at_waypoint;
 pub(crate) use spawn::{AnimConstructorInput, anim_constructor_draws};
 pub use store::AnimStore;
 pub(crate) use store::effect_anims_presented;
-pub(crate) use store::present_effect_anims;
+pub use store::present_effect_anims;
 pub(crate) use store::{AnimTouchReader, EffectAnims, is_local_anim_id};
 
 #[cfg(all(test, tests_sim_a_b))]

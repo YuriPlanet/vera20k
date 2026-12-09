@@ -69,15 +69,23 @@ def main():
 
     staged = ROOT / "target" / "save-fixture-writer"
     staged.mkdir(parents=True, exist_ok=True)
-    helpers = (ROOT / "src/app/loading/init_helpers.rs").read_text(encoding="utf-8")
-    begin = helpers.index("pub(crate) fn bind_rules_art_metadata(")
-    end = helpers.index("/// Palette variants", helpers.index("pub(crate) fn bind_rules_asset_closure("))
-    imports = (
-        "use vera20k_core::assets::asset_manager::AssetManager;\n"
-        "use vera20k_core::rules::{ini_parser::IniFile, ruleset::RuleSet,"
-        "effect_asset_catalog::tolerant_anim_class_roots};\n"
-    )
-    (staged / "bindings.rs").write_text(imports + helpers[begin:end], encoding="utf-8")
+    if (ROOT / "src/rules/asset_binding.rs").is_file():
+        (staged / "bindings.rs").write_text(
+            "pub(crate) use vera20k_core::rules::asset_binding::{\n"
+            "    bind_rules_art_metadata, bind_rules_asset_closure,\n"
+            "};\n",
+            encoding="utf-8",
+        )
+    else:
+        helpers = (ROOT / "src/app/loading/init_helpers.rs").read_text(encoding="utf-8")
+        begin = helpers.index("pub(crate) fn bind_rules_art_metadata(")
+        end = helpers.index("/// Palette variants", helpers.index("pub(crate) fn bind_rules_asset_closure("))
+        imports = (
+            "use vera20k_core::assets::asset_manager::AssetManager;\n"
+            "use vera20k_core::rules::{ini_parser::IniFile, ruleset::RuleSet,"
+            "effect_asset_catalog::tolerant_anim_class_roots};\n"
+        )
+        (staged / "bindings.rs").write_text(imports + helpers[begin:end], encoding="utf-8")
     (staged / "scenario.rs").write_bytes((HERE / "scenario.rs").read_bytes())
     assets = staged / "assets"
     assets.mkdir(exist_ok=True)

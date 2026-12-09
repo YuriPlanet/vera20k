@@ -119,7 +119,7 @@ impl PassiveScan {
     }
 
     /// The frame of the last scan.
-    pub(crate) const fn last_scan_frame(self) -> u32 {
+    pub const fn last_scan_frame(self) -> u32 {
         self.last_scan_frame
     }
 
@@ -159,19 +159,19 @@ impl PassiveScan {
 
     /// Install a fixture's timer.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_passive_scan_timer_for_test(&mut self, timer: MissionTimer) {
+    pub fn set_passive_scan_timer_for_test(&mut self, timer: MissionTimer) {
         self.timer = timer;
     }
 
     /// A fixture's handle on the timer.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn timer_mut_for_test(&mut self) -> &mut MissionTimer {
+    pub fn timer_mut_for_test(&mut self) -> &mut MissionTimer {
         &mut self.timer
     }
 
     /// Install a fixture's last scan frame.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_last_target_scan_frame_for_test(&mut self, frame: u32) {
+    pub fn set_last_target_scan_frame_for_test(&mut self, frame: u32) {
         self.last_scan_frame = frame;
     }
 
@@ -331,7 +331,7 @@ pub(crate) fn scan(
 ///
 /// The block has no Health gate: an infantry corpse, still IsAlive, scans
 /// too.
-pub(super) fn passive_acquire_step(
+pub fn passive_acquire_step(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,

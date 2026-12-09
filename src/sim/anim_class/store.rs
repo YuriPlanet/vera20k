@@ -58,7 +58,7 @@ pub struct AnimStore {
 /// once [`Simulation::present_effect_anims`] has asked. The choice decides
 /// the unique ids later objects take, so a save carries it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct EffectAnims {
+pub struct EffectAnims {
     presentation: bool,
 }
 

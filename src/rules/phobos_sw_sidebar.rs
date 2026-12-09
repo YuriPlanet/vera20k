@@ -14,6 +14,7 @@
 //! - Part of rules/ — no dependencies on app/, render/, ui/, sim/ or audio/.
 
 use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::phobos_switch::phobos_read;
 
 /// Phobos registers ten positional superweapon commands.
 pub const SUPER_WEAPON_SIDEBAR_KEYS: usize = 10;
@@ -120,9 +121,13 @@ impl SuperWeaponSidebarGlobals {
         let globals = ini.section_or_empty("GlobalControls");
         let audio_visual = ini.section_or_empty("AudioVisual");
         Self {
-            toggle_key_enabled: globals.read_bool("ToggleSuperWeaponSidebarKeyEnabled", true),
-            keys_enabled: globals.read_bool("SuperWeaponSidebarKeysEnabled", false),
-            allow_by_default: audio_visual.read_bool("SuperWeaponSidebar.AllowByDefault", false),
+            toggle_key_enabled: phobos_read(|| {
+                globals.read_bool("ToggleSuperWeaponSidebarKeyEnabled", true)
+            }),
+            keys_enabled: phobos_read(|| globals.read_bool("SuperWeaponSidebarKeysEnabled", false)),
+            allow_by_default: phobos_read(|| {
+                audio_visual.read_bool("SuperWeaponSidebar.AllowByDefault", false)
+            }),
         }
     }
 }
@@ -141,20 +146,15 @@ pub struct SuperWeaponSidebarSideArt {
 impl SuperWeaponSidebarSideArt {
     pub fn from_section(section: &IniSection) -> Self {
         Self {
-            on_pcx: section
-                .read_name("SuperWeaponSidebar.OnPCX", 0x100)
+            on_pcx: phobos_read(|| section.read_name("SuperWeaponSidebar.OnPCX", 0x100))
                 .map(str::to_string),
-            off_pcx: section
-                .read_name("SuperWeaponSidebar.OffPCX", 0x100)
+            off_pcx: phobos_read(|| section.read_name("SuperWeaponSidebar.OffPCX", 0x100))
                 .map(str::to_string),
-            top_pcx: section
-                .read_name("SuperWeaponSidebar.TopPCX", 0x100)
+            top_pcx: phobos_read(|| section.read_name("SuperWeaponSidebar.TopPCX", 0x100))
                 .map(str::to_string),
-            center_pcx: section
-                .read_name("SuperWeaponSidebar.CenterPCX", 0x100)
+            center_pcx: phobos_read(|| section.read_name("SuperWeaponSidebar.CenterPCX", 0x100))
                 .map(str::to_string),
-            bottom_pcx: section
-                .read_name("SuperWeaponSidebar.BottomPCX", 0x100)
+            bottom_pcx: phobos_read(|| section.read_name("SuperWeaponSidebar.BottomPCX", 0x100))
                 .map(str::to_string),
         }
     }

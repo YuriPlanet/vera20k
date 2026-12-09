@@ -177,6 +177,7 @@ pub(crate) fn mission_unload(
         commence_if_ready(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -216,7 +217,7 @@ pub(crate) fn mission_unload(
         return 5;
     }
     // C 0x0073DFBD: the first pass arms the stage and the latch.
-    let unloading = entity.miner().is_some_and(|miner| miner.unload_active);
+    let unloading = sim.miner(id).is_some_and(|miner| miner.unload_active());
     if !unloading {
         sim.substrate
             .entities
@@ -380,6 +381,7 @@ fn unload_dumping(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             &*interner,
             &*houses,
             map.resolved_terrain.as_ref(),
@@ -601,6 +603,7 @@ fn unload_finishing(
         commence_if_ready(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             &*interner,
             houses,
             resolved_terrain.as_ref(),
@@ -612,6 +615,7 @@ fn unload_finishing(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             &*interner,
             houses,
             resolved_terrain.as_ref(),
@@ -630,6 +634,7 @@ fn unload_finishing(
         if mission_ready_to_commence(
             &substrate.occupancy,
             &substrate.entities,
+            &substrate.miners,
             &*interner,
             houses,
             resolved_terrain.as_ref(),
@@ -700,7 +705,10 @@ pub(crate) fn per_cell_release_dock_contact(
             && entity.mission.effective() != unload
             && entity.mission.current() != enter
             && entity.mission.queued() != enter
-            && !entity.miner().is_some_and(|miner| miner.unload_active);
+            && !substrate
+                .miners
+                .get(id)
+                .is_some_and(|miner| miner.unload_active());
         let dock = armed
             && entity
                 .seldom
@@ -932,6 +940,7 @@ fn stop_if_moving(
 fn commence_if_ready(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -942,6 +951,7 @@ fn commence_if_ready(
     mission_host_promote(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -994,8 +1004,9 @@ pub(crate) fn drain_first_slot(
 /// slot's amount, then the purifier bonus
 /// `P × PurifierBonus × amount` when it is above zero, where P counts the
 /// owner's purifiers plus `AIVirtualPurifiers[difficulty]` for a computer
-/// house outside the campaign (`0x0073E3D5..0x0073E408`). A slave's deposit
-/// pays its master the same way (`0x00522D71..0x00522E36`). The unloader's
+/// house outside the campaign (`0x0073E3D5..0x0073E408`) — or `[VeraAIBrain]
+/// VirtualPurifiers=` for a Brutal VERA commander (`effective_purifier_count`).
+/// A slave's deposit pays its master the same way (`0x00522D71..0x00522E36`). The unloader's
 /// `Weeder=` arm (`0x0073E474`) is not ported; no retail unit sets it.
 ///
 /// In a game read the Ares way (`RuleSet::ares_form`) both payments are

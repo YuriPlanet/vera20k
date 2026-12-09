@@ -161,7 +161,7 @@ impl Simulation {
     /// Phobos `ScriptExt::ForceGlobalOnlyTargetHouseEnemy` (action 14004):
     /// write the house-wide override for Phobos attack actions. `-1` (or any
     /// other invalid argument) disables it; `2` draws its boolean once.
-    pub(super) fn team_action_phobos_force_only_target_house_enemy(
+    pub fn team_action_phobos_force_only_target_house_enemy(
         &mut self,
         team_id: u64,
         argument: i32,
@@ -184,7 +184,7 @@ impl Simulation {
         }
     }
 
-    pub(super) fn team_action_phobos_attack(
+    pub fn team_action_phobos_attack(
         &mut self,
         team_id: u64,
         action_id: i32,
@@ -304,6 +304,7 @@ impl Simulation {
                         self.playfield_bounds(),
                         &self.substrate.occupancy,
                         &mut self.substrate.entities,
+                        &self.substrate.miners,
                         &mut self.substrate.call_follow_ups,
                         &self.substrate.voxel_anims,
                         &self.interner,
@@ -556,6 +557,7 @@ impl Simulation {
             super::team_member_queue_mission(
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
+                &self.substrate.miners,
                 &self.interner,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
@@ -645,6 +647,7 @@ impl Simulation {
                 super::team_member_queue_mission(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
+                    &self.substrate.miners,
                     &self.interner,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
@@ -678,6 +681,7 @@ impl Simulation {
                 super::team_member_queue_mission(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
+                    &self.substrate.miners,
                     &self.interner,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
@@ -693,6 +697,7 @@ impl Simulation {
                     super::team_member_queue_mission(
                         &self.substrate.occupancy,
                         &mut self.substrate.entities,
+                        &self.substrate.miners,
                         &self.interner,
                         &self.houses,
                         self.map.resolved_terrain.as_ref(),
@@ -707,6 +712,7 @@ impl Simulation {
                     super::team_member_queue_mission(
                         &self.substrate.occupancy,
                         &mut self.substrate.entities,
+                        &self.substrate.miners,
                         &self.interner,
                         &self.houses,
                         self.map.resolved_terrain.as_ref(),
@@ -722,6 +728,7 @@ impl Simulation {
                 super::team_member_queue_mission(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
+                    &self.substrate.miners,
                     &self.interner,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),

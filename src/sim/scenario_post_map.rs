@@ -87,7 +87,7 @@ pub(crate) enum ScenarioPostMapStep {
     SpecialAllies,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// A test's one read of the simulation before the Special-House pass
     /// ([`observe_before_special_allies`]).
@@ -99,8 +99,8 @@ thread_local! {
 /// first Special-House pass inside it
 /// ([`ally_special_house_with_every_house`]), which walks every
 /// starting unit's sight again. `None` when `load` reaches no such pass.
-#[cfg(test)]
-pub(crate) fn observe_before_special_allies<R: 'static, T>(
+#[cfg(any(test, feature = "test-support"))]
+pub fn observe_before_special_allies<R: 'static, T>(
     observe: impl FnOnce(&Simulation) -> R + 'static,
     load: impl FnOnce() -> T,
 ) -> (T, Option<R>) {
@@ -273,7 +273,7 @@ impl Simulation {
             {
                 skirmish_order[3] = Some(ScenarioPostMapStep::SpecialAllies);
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 let observe = BEFORE_SPECIAL_ALLIES.with_borrow_mut(Option::take);
                 if let Some(observe) = observe {
@@ -1581,7 +1581,7 @@ mod tests {
 
         // Both launch seats share Team 0, so the launch alliance map turns
         // the tagged French enemy into an ally while its sight walk runs.
-        let mut session = crate::headless_scenario::battle_session("launch-tag.map", &[]);
+        let mut session = crate::skirmish_launch::battle_session("launch-tag.map", &[]);
         session.humans[0].name = "Americans".to_string();
         session.humans[0].slot.team = crate::skirmish_launch::LaunchTeam::Team(0);
         let mut french = session.humans[0].clone();

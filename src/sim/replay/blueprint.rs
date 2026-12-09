@@ -86,7 +86,7 @@ struct MatchMode {
 }
 
 impl MatchStartBlueprint {
-    pub(super) fn capture(
+    pub fn capture(
         launch: ReplayLaunchInput<'_>,
         admitted: &ScenarioSession,
         options: ReplayStartOptions,
@@ -155,7 +155,7 @@ impl MatchStartBlueprint {
         }
     }
 
-    pub(super) fn map_houses(&self) -> Option<&AuthoredCampaignStart> {
+    pub fn map_houses(&self) -> Option<&AuthoredCampaignStart> {
         match self.launch() {
             ReplayLaunch::Campaign(CampaignReplayStart::MapHouses(start)) => {
                 Some(&start.map_houses)
@@ -170,7 +170,7 @@ impl MatchStartBlueprint {
         &self.launch
     }
 
-    pub(super) fn admitted(&self) -> &ScenarioSession {
+    pub fn admitted(&self) -> &ScenarioSession {
         &self.admitted
     }
 
@@ -178,7 +178,7 @@ impl MatchStartBlueprint {
         self.slot_facts()?.campaign_carry_over.as_ref()
     }
 
-    pub(super) fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         if let Some(start) = self.map_houses() {
             start.validate()?;
             anyhow::ensure!(

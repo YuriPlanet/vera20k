@@ -1,0 +1,68 @@
+[package]
+name = "vera20k-net"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k multiplayer lockstep transport, command exchange, reliable delivery and LAN/relay protocols"
+publish = false
+# The manifest sits in `src/net/` and the library root declares `pub mod net;`
+# from `mod.rs`, keeping `src/net/...` file paths and `net::...` test paths.
+build = "../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+net = ["net"]
+
+[features]
+wasm = [
+    "vera20k-util/wasm",
+    "vera20k-skirmish-launch/wasm",
+    "vera20k-sim/wasm",
+    "dep:web-time",
+    "dep:js-sys",
+]
+wasm-net = ["wasm", "vera20k-util/wasm-net", "dep:wasm-bindgen"]
+wasm-lan = ["wasm-net"]
+test-support = [
+    "vera20k-util/test-support",
+    "vera20k-skirmish-launch/test-support",
+    "vera20k-sim/test-support",
+]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-net = []
+
+[dependencies]
+vera20k-util = { path = "../util" }
+vera20k-skirmish-launch = { path = "../skirmish_launch" }
+vera20k-sim = { path = "../sim" }
+vera20k-relay-protocol = { path = "../../services/relay-protocol" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+log = { workspace = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+web-time = { version = "1", optional = true }
+js-sys = { version = "0.3", optional = true }
+wasm-bindgen = { version = "0.2", optional = true }
+
+[dev-dependencies]
+vera20k-util = { path = "../util", features = ["test-support"] }
+vera20k-rules = { path = "../rules", features = ["test-support"] }
+vera20k-map = { path = "../map", features = ["test-support"] }
+vera20k-skirmish-launch = { path = "../skirmish_launch", features = ["test-support"] }
+vera20k-sim = { path = "../sim", features = ["dev-overlays", "test-support"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

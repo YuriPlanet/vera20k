@@ -68,7 +68,7 @@ impl NavTargetRef {
     /// Compare retained Abstract pointers without querying or restamping Map.
     /// Distinct missing-coordinate tokens name the one CellClass Dummy;
     /// packed fixed-stride aliases also name the same allocated Cell.
-    pub(crate) fn same_pointer(
+    pub fn same_pointer(
         self,
         other: Self,
         terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -162,12 +162,12 @@ impl FootPathRuntime {
     }
 
     /// `Foot+0x640`/`+0x648`, the movement timer.
-    pub(crate) const fn movement_timer(&self) -> crate::sim::timer::CdTimer {
+    pub const fn movement_timer(&self) -> crate::sim::timer::CdTimer {
         self.movement_timer
     }
 
     /// `Foot+0x668`/`+0x670`, the blockage timer.
-    pub(crate) const fn blocked_timer(&self) -> crate::sim::timer::CdTimer {
+    pub const fn blocked_timer(&self) -> crate::sim::timer::CdTimer {
         self.blocked_timer
     }
 
@@ -209,7 +209,7 @@ impl FootPathRuntime {
     }
 
     /// `Foot+0x64C`, the path retries left.
-    pub(crate) const fn retries_left(&self) -> u32 {
+    pub const fn retries_left(&self) -> u32 {
         self.retries_left
     }
 
@@ -327,17 +327,17 @@ pub struct FootPathQueue {
 impl FootPathQueue {
     /// `Foot+0x5E0`, every direction word, consumed prefix included.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn directions(&self) -> &[u8] {
+    pub fn directions(&self) -> &[u8] {
         &self.directions
     }
 
     /// The index of the first unconsumed word.
-    pub(crate) fn cursor(&self) -> u16 {
+    pub fn cursor(&self) -> u16 {
         self.cursor
     }
 
     /// `Foot+0x558`, the reference cell.
-    pub(crate) fn reference_cell(&self) -> Option<(i16, i16)> {
+    pub fn reference_cell(&self) -> Option<(i16, i16)> {
         self.reference_cell
     }
 
@@ -361,7 +361,7 @@ impl FootPathQueue {
 
     /// Build a fixture's queue and reference from a coordinate path.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn install(
+    pub fn install(
         &mut self,
         reference: (u16, u16),
         path: &[(u16, u16)],
@@ -500,7 +500,7 @@ impl FootPathQueue {
 
     /// The reference cell followed by the unpaid cells walked from it.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn route_cells(&self) -> Vec<(u16, u16)> {
+    pub fn route_cells(&self) -> Vec<(u16, u16)> {
         self.reference_cell
             .into_iter()
             .chain(self.remaining_cells_from(self.reference_cell.unwrap_or((0, 0))))
@@ -512,7 +512,7 @@ impl FootPathQueue {
     /// through from it: the route one Find_Path installed from `start`, while
     /// the queue still holds that install's words.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn installed_cells(&self, start: (u16, u16)) -> Vec<(u16, u16)> {
+    pub fn installed_cells(&self, start: (u16, u16)) -> Vec<(u16, u16)> {
         std::iter::once((start.0 as i16, start.1 as i16))
             .chain(Self::walk_words(
                 (start.0 as i16, start.1 as i16),
@@ -533,7 +533,7 @@ impl FootPathQueue {
 
     /// Drive4B224F/Ship6A1899 overwrites the live queue head with -1 after
     /// terminal PerCell2, preserving the backing suffix and reference cell.
-    pub(crate) fn clear_live_head(&mut self) {
+    pub fn clear_live_head(&mut self) {
         let cursor = usize::from(self.cursor).min(self.directions.len());
         if cursor == self.directions.len() {
             self.directions.push(u8::MAX);
@@ -680,7 +680,7 @@ impl FootSpeedState {
     /// `FootClass::SetSpeedFraction @ 0x004D3710` for a fixed-point request:
     /// at least 1 stores 1, at most 0 stores 0, and anything between is
     /// stored as given ([`Self::stored_speed_fraction`]).
-    pub(crate) fn set_speed_fraction(&mut self, fraction: SimFixed) {
+    pub fn set_speed_fraction(&mut self, fraction: SimFixed) {
         let fraction = fraction.clamp(
             crate::util::fixed_math::SIM_ZERO,
             crate::util::fixed_math::SIM_ONE,

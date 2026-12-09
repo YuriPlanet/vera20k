@@ -294,6 +294,7 @@ pub(crate) struct AttachEffectAnimOwners<'a> {
 /// when no effect on the object reads inrange/outofrange.
 fn phobos_discard_facts(
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -405,7 +406,7 @@ fn phobos_discard_facts(
     });
     let mission = entity.mission.current().known();
     let harvesting = is_foot
-        && (entity.miner().is_some_and(|miner| miner.is_harvesting())
+        && (miners.get(id).is_some_and(|miner| miner.is_harvesting())
             || entity.animation.as_ref().is_some_and(|animation| {
                 animation.sequence() == crate::rules::animation_sequence::SequenceKind::Shovel
             }));
@@ -659,9 +660,7 @@ pub(crate) fn phobos_attach_effects_on_owner_change(
             incoming_factors,
         );
     }
-    let entity = entities
-        .get_mut(id)
-        .expect("the gated entity still exists");
+    let entity = entities.get_mut(id).expect("the gated entity still exists");
     entity.set_phobos_attach_effects(list);
     entity.recalculate_phobos_stat_multipliers(effects);
 }
@@ -883,6 +882,7 @@ impl Simulation {
         });
         let facts = phobos_discard_facts(
             &self.substrate.entities,
+            &self.substrate.miners,
             &self.interner,
             &self.terrain_objects,
             &self.session,

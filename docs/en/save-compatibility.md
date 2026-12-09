@@ -42,7 +42,7 @@ Keep the published writers' inputs in the
 frozen file from the new writer whenever the envelope or layout changes.
 Record the release or pre-release revision, build configuration and
 reproduction command. Register that file and its wire identity in
-[the matrix](../../src/app/persistence/release_save_tests.rs). Keep the older rows
+[the matrix](../../src/sim/snapshot/release_save_tests.rs). Keep the older rows
 and verify each against the new build. Give each release its own row even
 when its writer shares a layout with a previous release.
 
@@ -201,10 +201,19 @@ how often each object took the Range, Rate of Fire, HP and Healing crates. A
 `0xECEBF24E` save converts with the option off and no counts, as those games
 played.
 
+Layout `0xB868EF26` combines the Phobos AttachEffect list with the Extra
+Upgrade Crates writer. Layout `0xE0D664DC` adds the Phobos superweapon
+sidebar's collapsed flag (`SavedSidebarOrder::sw_sidebar_expanded`). A
+`0xB868EF26` save, or any older layout that stored a sidebar order, converts
+with the column expanded; the converter inserts the missing flag instead of
+guessing a collapsed state. A save without a retained sidebar order keeps
+starting a new scenario's column expanded.
+
 Run the menu and compatibility tests with this command.
 
 ```sh
-python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::resource_load::release_save_tests:: -- app::persistence::save_write_tests::
+python -m tools.cargo_run -- test --locked -p vera20k-sim --no-default-features --features test-support --lib sim::snapshot::release_save_tests::
+python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::save_write_tests::
 python -m tools.cargo_run -- test --locked -p vera20k-ui -p vera20k-i18n --lib -- ui::shell::saved_file_input:: i18n::tests::shipped_languages_are_complete
 ```
 

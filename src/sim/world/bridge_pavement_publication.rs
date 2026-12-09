@@ -3,7 +3,7 @@ use super::*;
 use crate::map::bridge_pavement::{self, PavementHost};
 
 impl LivePublication<'_> {
-    pub(super) fn pavement_at(&mut self, requested: CellCoord, state: bool) {
+    pub fn pavement_at(&mut self, requested: CellCoord, state: bool) {
         bridge_pavement::set_connected(&mut LivePavement { live: self }, requested, state);
     }
 }

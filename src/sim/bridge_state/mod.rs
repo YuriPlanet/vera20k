@@ -38,13 +38,13 @@
 //!   0x004AF4A0 is a one-shot constant initializer and is bound in
 //!   `sim::movement::movement_bridge`; this one cannot be bound without a
 //!   reference.
-pub(crate) mod damage_dispatch;
+pub mod damage_dispatch;
 pub(crate) mod gap_restamp;
 pub(crate) mod occupants;
 pub mod ordinary;
-pub(crate) mod ordinary_damage;
+pub mod ordinary_damage;
 pub(crate) mod ordinary_repair;
-pub(crate) mod publication;
+pub mod publication;
 pub mod ramp_repair;
 mod record_scan;
 pub(crate) mod repair_query;
@@ -62,6 +62,7 @@ const HIGH_BRIDGE_END_SUBTILE: [i32; 16] = [-1, -1, 4, -1, -1, 2, 4, 4, 4, 4, 4,
 // Static bridge axis/anchor vocabulary is map-owned (map::bridge_facts, F05);
 // sim re-exports so runtime and serialized consumers keep their paths.
 pub use crate::map::bridge_facts::Axis;
+pub use ramp_repair::Rect;
 
 /// Stateless decode of the CellClass+0x11E bridge state byte.
 ///

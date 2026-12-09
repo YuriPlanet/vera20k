@@ -887,7 +887,7 @@ fn descriptor(seed: u32) -> ScenarioDescriptor {
 }
 
 fn one_player_battle_launch(selected_map_file: &str) -> MatchLaunchDescriptor {
-    MatchLaunchDescriptor::from_resolved(crate::headless_scenario::battle_session(
+    MatchLaunchDescriptor::from_resolved(crate::skirmish_launch::battle_session(
         selected_map_file,
         &[],
     ))

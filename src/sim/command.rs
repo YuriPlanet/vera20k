@@ -262,18 +262,18 @@ impl BuildingOnLineRecord {
 
 // MEGAMISSION payload layout. Each TargetClass token is a value DWORD and
 // then its kind byte.
-pub(crate) const MEGAMISSION_SOURCE_VALUE_OFFSET: usize = 0;
-pub(crate) const MEGAMISSION_SOURCE_KIND_OFFSET: usize = 4;
-pub(crate) const MEGAMISSION_ACTION_OFFSET: usize = 5;
-pub(crate) const MEGAMISSION_SECONDARY_VALUE_OFFSET: usize = 7;
-pub(crate) const MEGAMISSION_SECONDARY_KIND_OFFSET: usize = 11;
-pub(crate) const MEGAMISSION_DESTINATION_VALUE_OFFSET: usize = 12;
-pub(crate) const MEGAMISSION_DESTINATION_KIND_OFFSET: usize = 16;
-pub(crate) const MEGAMISSION_AUXILIARY_VALUE_OFFSET: usize = 17;
-pub(crate) const MEGAMISSION_AUXILIARY_KIND_OFFSET: usize = 21;
+pub const MEGAMISSION_SOURCE_VALUE_OFFSET: usize = 0;
+pub const MEGAMISSION_SOURCE_KIND_OFFSET: usize = 4;
+pub const MEGAMISSION_ACTION_OFFSET: usize = 5;
+pub const MEGAMISSION_SECONDARY_VALUE_OFFSET: usize = 7;
+pub const MEGAMISSION_SECONDARY_KIND_OFFSET: usize = 11;
+pub const MEGAMISSION_DESTINATION_VALUE_OFFSET: usize = 12;
+pub const MEGAMISSION_DESTINATION_KIND_OFFSET: usize = 16;
+pub const MEGAMISSION_AUXILIARY_VALUE_OFFSET: usize = 17;
+pub const MEGAMISSION_AUXILIARY_KIND_OFFSET: usize = 21;
 /// PlanMgr's flag: 0 an ordinary order, 1 a plan append, 2 a plan dispatch.
-pub(crate) const MEGAMISSION_PLANNING_OFFSET: usize = 22;
-pub(crate) const MEGAMISSION_OWNED_PAYLOAD_LEN: usize = 23;
+pub const MEGAMISSION_PLANNING_OFFSET: usize = 22;
+pub const MEGAMISSION_OWNED_PAYLOAD_LEN: usize = 23;
 
 pub(crate) const ABSTRACT_OBJECT_TARGET_KIND: u8 = 0x34;
 pub(crate) const CELL_TARGET_KIND: u8 = 0x0b;
@@ -574,7 +574,7 @@ const NATIVE_EVENT_BODY_LENGTHS: [u8; 47] = [
 /// or Ares record's fixed length; `None` for an opcode nothing defines. The
 /// packet codec (`net::event_packet`) and `TargetHouseRecord` both size a
 /// body from here.
-pub(crate) fn event_body_len(opcode: u8) -> Option<u8> {
+pub fn event_body_len(opcode: u8) -> Option<u8> {
     match opcode {
         VERA_PAID_SUPER_OPCODE => Some(VERA_PAID_SUPER_PAYLOAD_LEN),
         // Constructor4C65E0's object token, as SELL carries.
@@ -1660,7 +1660,7 @@ impl TryFrom<&[u8]> for CommandRecord {
 /// Who sent a command the receiver
 /// ([`crate::sim::world::Simulation::apply_command_with_overlays`]) executes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CommandSender {
+pub enum CommandSender {
     /// A player's command (or a module write acting as a player's click):
     /// the network source of its DoList entry, if it has one.
     Player(Option<i8>),

@@ -602,7 +602,7 @@ impl CloakRuntime {
 /// World-owned entity→CloakRuntime records. The entity's cloak box is a
 /// derived read/save cache; this table is the only gameplay writer.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct CloakStore {
+pub struct CloakStore {
     records: BTreeMap<u64, CloakRuntime>,
 }
 

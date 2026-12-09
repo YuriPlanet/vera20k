@@ -197,7 +197,7 @@ fn any_wall_overlay(
 /// Ordinary TIRE motion crosses neighboring cells. Native indexes beyond this
 /// nine-dword table for larger raw displacements; those unrelated image bytes
 /// are outside the represented domain and produce no reflection here.
-pub(crate) fn cliff_face_direction(
+pub fn cliff_face_direction(
     cells: &NativeCellQuery<'_>,
     receiver: NativeCellIdentity,
     previous_world_xy: (i32, i32),
@@ -370,7 +370,7 @@ pub fn cell_center(cell: CellCoordinate, floor_z: i32) -> WorldCoordinate {
 /// the deck offset belongs to whoever is standing on the deck, and
 /// `TechnoClass::CanFireAt` adds it separately from the object's own OnBridge
 /// byte at 0x006F7887.
-pub(crate) fn native_cell_own_coords(
+pub fn native_cell_own_coords(
     cell: NativeCellIdentity,
     cells: &NativeCellQuery<'_>,
 ) -> Option<(i64, i64, i64)> {

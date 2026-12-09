@@ -158,6 +158,34 @@ fn the_airstrike_target_keys_are_phobos_inputs() {
     );
 }
 
+#[test]
+fn the_superweapon_sidebar_keys_are_phobos_inputs() {
+    let global = rules_with("[GlobalControls]\nSuperWeaponSidebarKeysEnabled=yes\n");
+    assert!(global.phobos(), "the keys switch turns Phobos on");
+    assert!(global.sw_sidebar.keys_enabled);
+
+    let audio = rules_with("[AudioVisual]\nSuperWeaponSidebar.AllowByDefault=yes\n");
+    assert!(audio.phobos(), "AllowByDefault turns Phobos on");
+    assert!(audio.sw_sidebar.allow_by_default);
+
+    let type_key = rules_with(
+        "[SuperWeaponTypes]\n0=SUPER\n[SUPER]\nType=MultiMissile\n\
+         SuperWeaponSidebar.Allow=yes\n",
+    );
+    assert!(type_key.phobos(), "a per-type Allow turns Phobos on");
+    assert_eq!(
+        type_key.super_weapon("SUPER").unwrap().sw_sidebar_allow,
+        Some(true)
+    );
+
+    let off = rules_with_phobos(
+        "[General]\nPhobos=no\n[GlobalControls]\nSuperWeaponSidebarKeysEnabled=yes\n",
+        PhobosSetting::Auto,
+    );
+    assert!(!off.phobos(), "[General] Phobos=no keeps it dormant");
+    assert!(off.sw_sidebar.keys_enabled, "the parsed value remains");
+}
+
 /// The launch setting is the stronger, outer answer: On plays an extension the
 /// data keeps off, Off plays none of one the data turns on, and the processed
 /// rules carry it into a save, so a loaded game reaches the same answer.

@@ -35,7 +35,6 @@ const ID_TACTICAL_TIP: u32 = 500;
 
 /// Phobos left superweapon sidebar cameo tips, one id per visible slot. Kept
 /// clear of the right sidebar's cameo range.
-#[cfg(feature = "phobos")]
 pub(crate) const SW_SIDEBAR_TIP_ID_BASE: u32 = 2000;
 
 /// Experimental Left Support Powers bar cameo tips, one id per visible slot
@@ -1050,7 +1049,6 @@ fn in_game_regions(
     }
     // Phobos left superweapon sidebar: `SWButtonClass` shows the same super
     // weapon name/cost tip as the right cameo.
-    #[cfg(feature = "phobos")]
     {
         let presentation = &match_state.match_presentation;
         let sw = &presentation.sw_sidebar;

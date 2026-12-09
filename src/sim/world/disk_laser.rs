@@ -591,7 +591,7 @@ pub(crate) fn validate_disk_lasers_after_restore(
     if disk_lasers.shots.is_empty() {
         return Ok(());
     }
-    let logic_ids: BTreeSet<_> = logic.as_slice().iter().copied().collect();
+    let logic_ids: BTreeSet<_> = logic.iter().collect();
     for (&id, shot) in &disk_lasers.shots {
         if logic_ids.contains(&id) || display.layer_of(id).is_some() {
             return Err((id, "DiskLaser registered in Logic or Display"));

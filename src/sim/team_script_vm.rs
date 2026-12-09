@@ -40,22 +40,22 @@ use crate::sim::timer::CdTimer;
 use crate::util::lookup_hash::LookupMap;
 use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF64Bits};
 
-mod actions;
+pub mod actions;
 mod definitions;
 mod follow_friendlies;
 #[cfg(all(test, tests_sim_t_z))]
 mod follow_friendlies_tests;
 mod membership;
-mod orders;
+pub mod orders;
 mod parallel_team;
 mod registry_install;
 mod reinforcements;
 mod super_actions;
-mod team_ai;
+pub mod team_ai;
 mod team_array;
 
 pub(crate) use actions::member_team_is_moving_outside_playfield;
-pub(crate) use actions::team_assign_mission_target;
+pub use actions::team_assign_mission_target;
 pub(crate) use actions::team_fire_once_complete;
 pub(crate) use actions::team_leader;
 pub(crate) use actions::team_scan_limit;
@@ -69,14 +69,11 @@ pub(crate) use membership::team_can_add;
 pub(crate) use membership::team_has_entered_map;
 pub(crate) use membership::team_remove_member;
 pub(crate) use membership::team_type_can_recruit;
-pub(crate) use reinforcements::create_team;
+pub use reinforcements::create_team;
 pub(crate) use reinforcements::trigger_create_team;
 pub(crate) use team_ai::team_stray;
 pub(crate) use team_ai::team_took_damage;
 use team_array::TeamArray;
-
-#[cfg(all(test, tests_sim_t_z))]
-mod ground_strike_tests;
 
 /// One resolved ScriptType action record.
 ///
@@ -246,7 +243,7 @@ pub struct TeamTypeIniMetadata {
     /// constructor 0 at `0x006F07F7`): action 0's scan, and the building
     /// actions 46 and 47 look for, take only the house's current enemy's.
     #[serde(default)]
-    only_target_house_enemy: bool,
+    pub only_target_house_enemy: bool,
     /// `Loadable=` (`+0xA4`, ReadBool at `0x006F115F`, constructor 0 at
     /// `0x006F070B`): a member is a carrier the player's infantry may board
     /// (`0x0051EDD8..0x0051EDED`). No retail TeamType sets it.
@@ -549,7 +546,7 @@ pub enum TeamTarget {
 
 impl TeamTarget {
     /// The target as a member's TarCom (`+0x2B4`) holds it.
-    pub(crate) const fn target_kind(self) -> crate::sim::combat::TargetKind {
+    pub const fn target_kind(self) -> crate::sim::combat::TargetKind {
         match self {
             Self::Cell { x, y } => crate::sim::combat::TargetKind::Cell(x as u16, y as u16),
             Self::Object(id) => crate::sim::combat::TargetKind::Entity(id),
@@ -677,7 +674,7 @@ pub struct TeamScriptState {
 impl TeamScriptState {
     /// The saved `TeamExt::CloseEnough` bits; `None` means use the rules.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn phobos_move_close_enough(&self) -> Option<NativeF64Bits> {
+    pub fn phobos_move_close_enough(&self) -> Option<NativeF64Bits> {
         self.phobos_move_close_enough
     }
 
@@ -735,7 +732,7 @@ impl TeamScriptState {
         self.cursor
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn advance_pending(&self) -> bool {
         self.advance_pending
     }
@@ -755,7 +752,7 @@ impl TeamScriptState {
             .map(|pair| pair[1].id)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn member_count(&self) -> usize {
         self.members.len()
     }
@@ -783,20 +780,115 @@ impl TeamScriptState {
         self.succeeded
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn refusal(&self) -> Option<TeamScriptRefusal> {
         self.refusal
     }
 
-    #[cfg(any(test, feature = "telemetry"))]
+    #[cfg(any(test, feature = "telemetry", feature = "test-support"))]
     pub fn formed(&self) -> bool {
         self.formed
     }
 
     /// The team's mission target, for cross-module script tests.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn mission_target_for_test(&self) -> Option<TeamTarget> {
+    pub fn mission_target_for_test(&self) -> Option<TeamTarget> {
         self.mission_target
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_mission_target_for_test(&mut self, target: Option<TeamTarget>) {
+        self.mission_target = target;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn focus_for_test(&self) -> Option<TeamTarget> {
+        self.focus
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_focus_for_test(&mut self, focus: Option<TeamTarget>) {
+        self.focus = focus;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_advance_pending_for_test(&mut self, value: bool) {
+        self.advance_pending = value;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_cursor_for_test(&mut self, cursor: i32) {
+        self.cursor = cursor;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_team_type_id_for_test(&mut self, id: Option<InternedId>) {
+        self.team_type_id = id;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn guard_timer_for_test(&self) -> crate::sim::timer::CdTimer {
+        self.guard_timer
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn zone_for_test(&self) -> Option<TeamTarget> {
+        self.zone
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_zone_for_test(&mut self, zone: Option<TeamTarget>) {
+        self.zone = zone;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn scout_house_for_test(&self) -> Option<InternedId> {
+        self.scout_house
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_scout_house_for_test(&mut self, house: Option<InternedId>) {
+        self.scout_house = house;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn altered_for_test(&self) -> bool {
+        self.altered
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn phobos_attack_item_for_test(&self) -> Option<usize> {
+        self.phobos_attack_item
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn phobos_move_mission_end_mode_for_test(&self) -> i32 {
+        self.phobos_move_mission_end_mode
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_phobos_move_mission_end_mode_for_test(&mut self, mode: i32) {
+        self.phobos_move_mission_end_mode = mode;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_phobos_move_close_enough_for_test(&mut self, value: Option<NativeF64Bits>) {
+        self.phobos_move_close_enough = value;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_member_initiated_for_test(&mut self, idx: usize, initiated: bool) {
+        self.members[idx].initiated = initiated;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn phobos_wait_no_target_attempts_for_test(&self) -> i32 {
+        self.phobos_wait_no_target_attempts
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn phobos_wait_no_target_counter_for_test(&self) -> i32 {
+        self.phobos_wait_no_target_counter
     }
 
     pub(crate) const fn created_frame(&self) -> i32 {
@@ -912,6 +1004,16 @@ impl<'de> Deserialize<'de> for MemberTeams {
 /// TaskForce reader (`rules::team_ai_ini`) reads keys 0 to 5 only.
 pub(crate) const TASK_FORCE_SLOTS: usize = 6;
 
+/// Derived cache of live formed teams currently positioned on script action 3
+/// (`MoveToWaypoint`), stamped by `(teams.writes(), scripts.writes())` so hot
+/// reachability checks avoid `member_team` / `teams` / `scripts` lookups when
+/// no team is on action 3. Never serialized or hashed.
+#[derive(Debug, Clone, Default)]
+struct Action3Cache {
+    stamp: Option<(u64, u64)>,
+    teams: Vec<(u64, i32)>,
+}
+
 /// Owns resolved TeamType/TaskForce/ScriptType definitions and live TeamClass
 /// state.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -959,9 +1061,68 @@ pub struct TeamScriptVm {
     /// saves and the state hash leave it out.
     #[serde(skip)]
     member_ids: Vec<u64>,
+    #[serde(skip)]
+    action3_cache: Action3Cache,
 }
 
 impl TeamScriptVm {
+    /// Refresh the derived cache of live formed teams currently on script
+    /// action 3 (`MoveToWaypoint`). O(1) no-op when neither `teams` nor
+    /// `scripts` has been mutated since the last sync.
+    pub(crate) fn sync_action3_cache(&mut self) {
+        let stamp = (self.teams.writes(), self.scripts.writes());
+        if self.action3_cache.stamp == Some(stamp) {
+            return;
+        }
+        self.action3_cache.teams.clear();
+        for (&team_id, team) in self.teams.iter() {
+            if team.formed
+                && let Some(action) =
+                    script_action_at(self.scripts.get(&team.script_id), team.cursor)
+                && action.action_id == 3
+            {
+                self.action3_cache.teams.push((team_id, action.argument));
+            }
+        }
+        debug_assert!(
+            self.action3_cache
+                .teams
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0)
+        );
+        self.action3_cache.stamp = Some(stamp);
+    }
+
+    /// Cached [`Self::team_step_waypoint`] for `member`'s team, avoiding map
+    /// lookups when no live team is on action 3.
+    #[inline]
+    pub(super) fn member_action3_waypoint(&self, member: u64) -> Option<i32> {
+        let stamp = (self.teams.writes(), self.scripts.writes());
+        let out = if self.action3_cache.stamp == Some(stamp) {
+            if self.action3_cache.teams.is_empty() {
+                None
+            } else {
+                let &team_id = self.member_team.get(&member)?;
+                self.action3_cache
+                    .teams
+                    .binary_search_by_key(&team_id, |&(id, _)| id)
+                    .ok()
+                    .map(|idx| self.action3_cache.teams[idx].1)
+            }
+        } else {
+            self.member_team
+                .get(&member)
+                .and_then(|&team_id| self.team_step_waypoint(team_id))
+        };
+        debug_assert_eq!(
+            out,
+            self.member_team
+                .get(&member)
+                .and_then(|&team_id| self.team_step_waypoint(team_id)),
+            "Action3Cache disagreed with live team_step_waypoint for member {member}"
+        );
+        out
+    }
     /// Team `team_id`'s member ids in list order (none for a missing team),
     /// copied for a walk whose callbacks can change the list: a member's
     /// join, move or death. The copy is the VM's scratch buffer, taken out
@@ -1098,7 +1259,7 @@ impl TeamScriptVm {
 
     /// TeamType6F1F70: first live registry entry of this exact type, without
     /// owner, member, formed, health or limbo filtering. Steam gamemd.
-    pub(crate) fn first_team_of_type(&self, id: InternedId) -> Option<&TeamScriptState> {
+    pub fn first_team_of_type(&self, id: InternedId) -> Option<&TeamScriptState> {
         self.teams_in_order()
             .find(|team| team.team_type_id() == Some(id))
     }
@@ -1230,10 +1391,43 @@ impl TeamScriptVm {
         self.teams.get(&id)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn team_mut_for_test(&mut self, id: u64) -> Option<&mut TeamScriptState> {
+        self.teams.get_mut(&id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn script_order_for_test(&self) -> &[InternedId] {
+        &self.script_order
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn script_for_test(&self, id: InternedId) -> Option<&TeamScriptDefinition> {
+        self.scripts.get(&id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn scripts_values_for_test(&self) -> impl Iterator<Item = &TeamScriptDefinition> {
+        self.scripts.values()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn team_types_values_for_test(&self) -> impl Iterator<Item = &TeamTypeDefinition> {
+        self.team_types.values()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn team_type_ini_mut_for_test(
+        &mut self,
+        id: InternedId,
+    ) -> Option<&mut TeamTypeIniMetadata> {
+        self.team_type_ini.get_mut(&id)
+    }
+
     /// Puts team `id` on script line `line` (0-based) as action 6 does
     /// (`0x006E98AE`): its next step runs that line with `first` set.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn seek_line_for_test(&mut self, id: u64, line: i32) {
+    pub fn seek_line_for_test(&mut self, id: u64, line: i32) {
         if let Some(team) = self.teams.get_mut(&id) {
             team.cursor = line.wrapping_sub(1);
             team.advance_pending = true;
@@ -1270,7 +1464,7 @@ impl TeamScriptVm {
     /// `entity_id`'s team (`FootClass+0x5D4`) and whether its TeamType is
     /// `IsBaseDefense=` (`+0xF6`). [`Self::team_of`] answers the team alone
     /// without reading the TeamType.
-    pub(crate) fn team_for_member(&self, entity_id: u64) -> Option<(u64, bool)> {
+    pub fn team_for_member(&self, entity_id: u64) -> Option<(u64, bool)> {
         let team_id = self.team_of(entity_id)?;
         let is_base_defense = self
             .teams
@@ -1920,7 +2114,7 @@ impl TeamScriptVm {
 
 /// An object's TechnoType identity (`vt+0x88`), as TaskForce entries name
 /// types.
-pub(crate) fn member_type_identity(
+pub fn member_type_identity(
     entity: &crate::sim::game_entity::GameEntity,
 ) -> TeamMemberTypeIdentity {
     use crate::map::entities::EntityCategory;
@@ -1999,13 +2193,9 @@ pub(crate) fn join_team_for_test(
 }
 
 #[cfg(all(test, tests_sim_t_z))]
-mod firesale_retail_tests;
-#[cfg(all(test, tests_sim_t_z))]
 mod group_recruitment_tests;
 #[cfg(all(test, tests_sim_t_z))]
 mod oracle_tests;
-#[cfg(all(test, tests_sim_t_z))]
-mod packed_cell_tests;
 #[cfg(all(test, tests_sim_t_z))]
 mod path_threat_input_tests;
 #[cfg(all(test, tests_sim_t_z))]
@@ -2325,5 +2515,64 @@ mod tests {
             Some(expected),
             "category-distinct AITrigger identity survives registry serialization"
         );
+    }
+
+    #[test]
+    fn action3_cache_matches_live_team_step_waypoint_across_mutations() {
+        let owner = InternedId::from_index(1);
+        let script = InternedId::from_index(2);
+        let mut vm = TeamScriptVm::default();
+        vm.register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![
+                TeamScriptAction {
+                    action_id: 3,
+                    argument: 42,
+                },
+                TeamScriptAction {
+                    action_id: 0,
+                    argument: 0,
+                },
+            ],
+        });
+        let team_id = vm.create_team(owner, script, vec![10, 20], 0);
+        assert_eq!(vm.member_action3_waypoint(10), Some(42));
+        vm.sync_action3_cache();
+        assert_eq!(vm.member_action3_waypoint(10), Some(42));
+        assert_eq!(vm.member_action3_waypoint(20), Some(42));
+        assert_eq!(vm.member_action3_waypoint(99), None);
+
+        // Mutating cursor away from action 3 invalidates the cached waypoint immediately.
+        vm.teams.get_mut(&team_id).unwrap().cursor = 1;
+        assert_eq!(vm.member_action3_waypoint(10), None);
+        vm.sync_action3_cache();
+        assert_eq!(vm.member_action3_waypoint(10), None);
+
+        // Returning cursor to action 3 restores the cached waypoint; unforming hides it.
+        vm.teams.get_mut(&team_id).unwrap().cursor = 0;
+        vm.sync_action3_cache();
+        assert_eq!(vm.member_action3_waypoint(20), Some(42));
+        vm.teams.get_mut(&team_id).unwrap().formed = false;
+        vm.sync_action3_cache();
+        assert_eq!(vm.member_action3_waypoint(20), None);
+
+        // Re-forming and editing the script definition updates the cached waypoint.
+        vm.teams.get_mut(&team_id).unwrap().formed = true;
+        vm.sync_action3_cache();
+        assert_eq!(vm.member_action3_waypoint(10), Some(42));
+        vm.scripts.get_mut(&script).unwrap().actions[0].argument = 77;
+        assert_eq!(vm.member_action3_waypoint(10), Some(77));
+        vm.sync_action3_cache();
+        assert_eq!(vm.member_action3_waypoint(10), Some(77));
+
+        // Removing the team bumps TeamArray::writes and invalidates Action3Cache.
+        let writes_before = vm.teams.writes();
+        assert!(vm.teams.remove(&team_id).is_some());
+        assert_ne!(vm.teams.writes(), writes_before);
+        assert_eq!(vm.member_action3_waypoint(10), None);
+        vm.sync_action3_cache();
+        assert!(vm.action3_cache.teams.is_empty());
+        assert_eq!(vm.member_action3_waypoint(10), None);
     }
 }

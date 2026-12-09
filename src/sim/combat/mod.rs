@@ -30,8 +30,8 @@ mod ares_warhead_effects;
 mod attack_target;
 pub(crate) mod base_defense_response;
 pub mod burst;
-pub(crate) mod cell_spread;
-pub(crate) mod combat_aoe;
+pub mod cell_spread;
+pub mod combat_aoe;
 pub(crate) mod combat_targeting;
 pub mod combat_weapon;
 pub(crate) mod crit;
@@ -40,13 +40,14 @@ mod crit_tests;
 pub(crate) mod damage;
 mod damage_incoming;
 mod death_plan;
-pub(crate) mod destruction_effects;
+pub mod destruction_effects;
+pub use destruction_effects::aircraft_death_explosion;
 pub(crate) mod detonation_anim;
 mod effects;
 pub mod electric_bolt;
 pub mod fire_coord;
 pub mod fire_error;
-pub(crate) mod fire_error_world;
+pub mod fire_error_world;
 mod fire_plan;
 pub mod gattling;
 pub(crate) mod greatest_threat;
@@ -77,10 +78,10 @@ pub(crate) mod threat_range;
 mod unit_damage_response;
 pub mod veterancy;
 pub mod world_fire;
-pub(crate) mod world_receiver;
+pub mod world_receiver;
 
-#[cfg(test)] // shared by test groups
-pub(crate) mod receiver_fixture;
+#[cfg(any(test, feature = "test-support"))] // shared by test groups
+pub mod receiver_fixture;
 
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod aegis_launch_tests;
@@ -98,8 +99,6 @@ mod ares_warhead_effects_tests;
 mod bridge_cluster_tests;
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod bridge_launch_tests;
-#[cfg(all(test, tests_sim_combat_a_c))]
-mod bridge_live_chain_tests;
 #[cfg(all(test, tests_sim_combat_a_c))]
 mod combat_cloak_damage_tests;
 #[cfg(all(test, tests_sim_combat_a_c))]
@@ -136,8 +135,6 @@ mod laser_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod mirage_disguise_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
-mod open_topped_fire_tests;
-#[cfg(all(test, tests_sim_combat_d_z))]
 mod prone_damage_tests;
 #[cfg(all(test, tests_sim_combat_d_z))]
 mod radiation_beam_tests;
@@ -170,24 +167,24 @@ pub use in_range::can_fire_at_target;
 pub use in_range::{MaplessTarget, can_fire_at_target_in_query, mapless_in_range};
 pub use object_health::{Health, health_category};
 pub(crate) use projectile_delivery::{FiredBullet, admit_fired_bullet, admit_techno_fired_bullet};
-pub(crate) use receiver_call::{
+pub use receiver_call::{
     BaseDefenseResponseCallSite, EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags,
     receiver_divisors,
 };
 pub use receiver_call::{DamageWriteback, TerrainDamageEvent};
 pub(crate) use receiver_health::BerserkState;
-pub(crate) use record_kill::{KillCallback, KillRecord, KillSource};
+pub use record_kill::{KillCallback, KillRecord, KillSource};
 pub use techno_death::FatalLifecycleStage;
 pub(crate) use techno_death::{
     death_announcement_event, death_arm_explodes, death_weapon_detonation, select_death_sound,
 };
 pub(crate) use threat_posed::live_threat_posed;
-pub(crate) use threat_range::PhobosTargetType;
+pub use threat_range::PhobosTargetType;
 /// The threat mask an acquisition callsite pushes into
 /// `TechnoClass::Greatest_Threat @ 0x006F8DF0`. Re-exported because the mask
 /// is chosen by the mission handlers in `sim/world/`, not inside `combat/`.
 pub use threat_range::ScanMission;
-pub(crate) use threat_range::ThreatOrder;
+pub use threat_range::ThreatOrder;
 pub(crate) use world_fire::estimated_damage_on;
 
 // Shared between combat's children, which reach them through `super::`.
@@ -218,8 +215,8 @@ pub(crate) use effects::ReceiverStageTrace;
 use effects::tiberium_reduction_amount;
 #[cfg(any(test, feature = "test-support"))]
 use receiver_call::infantry_prone_raw_damage;
-#[cfg(test)]
-pub(crate) use receiver_fixture::{
+#[cfg(any(test, feature = "test-support"))]
+pub use receiver_fixture::{
     BaseDefenseResponseTraceEntry, FixtureTrace, commit_area_damage_receivers,
     commit_damage_events, emit_projectile_detonations, handle_entity_deaths, resolve_attacker_fire,
     tick_combat, tick_combat_with_fog, tick_combat_with_fog_and_main_rng,
@@ -371,7 +368,7 @@ impl BuildingShot {
 
 /// What the receiver fixture's combat pass (`world_fire::tick_combat`) did:
 /// its observations plus one consuming deferred-consequence packet.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub struct CombatTickResult {
     /// Test adapter observations of actual inline AnimStore construction.
     pub(crate) fixture_anims: Vec<receiver_fixture::ConstructedAnimObservation>,
@@ -386,7 +383,7 @@ pub struct CombatTickResult {
 /// Never stored on `Simulation`, serialized or hashed. Hosts destructure all
 /// fields so adding an output requires an explicit delivery decision.
 #[derive(Default)]
-pub(crate) struct CombatEmit {
+pub struct CombatEmit {
     /// One receiver-ordered consequence accumulator shared by weapon emission
     /// and fatal damage. Radiation is drained at its earlier ordinary phase.
     pub(crate) effects: DeathEffects,

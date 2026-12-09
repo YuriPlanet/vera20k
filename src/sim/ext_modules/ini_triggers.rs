@@ -112,7 +112,7 @@ const VALUE_CAPACITY: usize = 0x200;
 
 /// The INI triggers of a mod, syntax checked, names not yet resolved.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct IniTriggers {
+pub struct IniTriggers {
     /// Each section with `Wasm.Tags`, in file order, with the indices of the
     /// triggers its tags reach.
     bindings: Vec<(String, Vec<usize>)>,
@@ -301,7 +301,7 @@ enum TriggerKey {
 impl IniTriggers {
     /// Reads every `Wasm.Tags` of `mod_rules` and the tag and trigger
     /// sections they reach. An error names the section and key.
-    pub(crate) fn read(mod_rules: &IniFile) -> Result<Self, String> {
+    pub fn read(mod_rules: &IniFile) -> Result<Self, String> {
         let mut read = Self::default();
         for name in mod_rules.section_names() {
             let Some(tags) = mod_rules
@@ -823,7 +823,7 @@ impl Simulation {
     /// them to their TechnoTypes (module docs). Runs once the scenario's
     /// modules are installed; an error names the section and key, and the
     /// match must not start.
-    pub(crate) fn install_ini_triggers(
+    pub fn install_ini_triggers(
         &mut self,
         rules: &RuleSet,
         ini: &IniTriggers,

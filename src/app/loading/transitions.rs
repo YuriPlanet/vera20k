@@ -91,11 +91,9 @@ pub(crate) fn fallback_map_load_result() -> init::MapLoadResult {
             sidebar_cameo_atlas: None,
             sidebar_chrome: None,
             match_layout_ini: None,
-            #[cfg(feature = "phobos")]
             sw_sidebar_ui: crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi::default(),
             #[cfg(feature = "phobos")]
             center_pause_menu_background: false,
-            #[cfg(feature = "phobos")]
             sw_sidebar_art: None,
             outcome_banner_side_art: None,
             end_game_banner: None,
@@ -266,21 +264,21 @@ pub(crate) fn install_world_presentation(
     {
         match_state.match_presentation.center_pause_menu_background =
             assets.center_pause_menu_background;
-        match_state.match_presentation.sw_sidebar_art = assets.sw_sidebar_art;
-        let significance = match_state
-            .match_presentation
-            .sw_sidebar
-            .required_significance;
-        match_state
-            .match_presentation
-            .sw_sidebar
-            .configure(assets.sw_sidebar_ui, significance);
-        match_state
-            .match_presentation
-            .sidebar_projection
-            .model
-            .reset_sw_sidebar();
     }
+    match_state.match_presentation.sw_sidebar_art = assets.sw_sidebar_art;
+    let significance = match_state
+        .match_presentation
+        .sw_sidebar
+        .required_significance;
+    match_state
+        .match_presentation
+        .sw_sidebar
+        .configure(assets.sw_sidebar_ui, significance);
+    match_state
+        .match_presentation
+        .sidebar_projection
+        .model
+        .reset_sw_sidebar();
     match_state.match_presentation.left_sw_bar.reset();
     match_state.match_presentation.outcome_banner_side_art = assets.outcome_banner_side_art;
     resolve_status_texts(match_state, rules_source, shell_rules, strings);

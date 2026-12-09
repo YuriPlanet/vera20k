@@ -9,7 +9,6 @@
 //! compiles those seams. Items gated otherwise stay scanned.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use super::{
     ENGINE, blank_comments_and_literals, closing, count_identifier, engine_production_files,
@@ -74,6 +73,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: Phase 4b pure Anim evaluation reads only AnimStore, \
          PendingDeleteQueue, and AnimTypeRuntimeConfig, deferring cell/world anims",
     ),
+    ("sim/base/lib.rs", 1, "declares the `parallel` module"),
     (
         "sim/combat/greatest_threat.rs",
         1,
@@ -420,6 +420,11 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded bombs before play",
     ),
     (
+        "sim/game_entity/legacy_miner_wire.rs",
+        6,
+        "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded miners before play",
+    ),
+    (
         "sim/game_entity/legacy_slave_wire.rs",
         6,
         "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded managers before play",
@@ -469,9 +474,11 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/entry_facts.rs",
-        6,
-        "a path batch's generation-stamped lock-free facts table, each entry kept once \
-         and read by every worker; reset in O(1) each batch, never saved or hashed",
+        12,
+        "a generation-stamped lock-free cell/blocker entry facts table with an atomic \
+         frame-sensitive blocker bitset (`frame_sensitive_slots` / `frame_sensitive_any`) \
+         for incremental cross-pass invalidation; each entry is derived from immutable \
+         world state, reconciled through `&mut`, and never saved or hashed",
     ),
     (
         "sim/world/hash_profile.rs",
@@ -595,7 +602,7 @@ const DEREF_TYPES: &[(&str, &str, &str)] = &[
 
 #[test]
 fn deref_impls_are_smart_pointers_or_guards() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = super::src_root();
     let files = source_files(&src_root);
     let gated = test_gated_files(files);
     let found: BTreeSet<(String, &str)> = files

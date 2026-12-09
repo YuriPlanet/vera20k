@@ -26,7 +26,7 @@ pub const FIRST_DECLARED_VAR: i32 = 1000;
 
 /// What one variable value belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Holder {
+pub enum Holder {
     Global,
     House(u32),
     Object(u64),
@@ -49,7 +49,7 @@ pub struct VarStore {
 
 impl VarStore {
     /// Sets the declarations from the loaded modules, in load order.
-    pub(super) fn declare<'a>(
+    pub fn declare<'a>(
         &mut self,
         modules: impl Iterator<Item = (ModuleSource, &'a [VarDecl])>,
     ) {
@@ -65,7 +65,7 @@ impl VarStore {
 
     /// `lookup(Variable, name)` for a module of origin `own`: the `mod.` and
     /// `map.` prefixes address that origin's variables.
-    pub(super) fn lookup(&self, own: ModuleSource, name: &str) -> Option<i32> {
+    pub fn lookup(&self, own: ModuleSource, name: &str) -> Option<i32> {
         let prefixed = |prefix: &str| {
             name.get(..prefix.len())
                 .filter(|p| p.eq_ignore_ascii_case(prefix))
@@ -141,7 +141,7 @@ impl VarStore {
             .unwrap_or_else(|| self.decl(var).map_or(0, |decl| decl.default))
     }
 
-    pub(super) fn set(&mut self, var: i32, holder: Holder, value: i64) {
+    pub fn set(&mut self, var: i32, holder: Holder, value: i64) {
         let default = self.decl(var).map_or(0, |decl| decl.default);
         let keep = (value != default).then_some(value);
         let values = &mut self.values;
@@ -182,6 +182,11 @@ impl VarStore {
             .map(|((_, var), value)| (*var, *value))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn object_values_is_empty_for_test(&self) -> bool {
+        self.values.object.is_empty()
+    }
+
     /// Drops a removed object's values.
     pub(super) fn forget_object(&mut self, id: u64) {
         let keys: Vec<_> = self
@@ -196,7 +201,7 @@ impl VarStore {
     }
 
     /// The `var_get` answer: the value, or 0 and `Gone`.
-    pub(super) fn read(&self, var: i32, holder: Option<Holder>) -> (i64, Status) {
+    pub fn read(&self, var: i32, holder: Option<Holder>) -> (i64, Status) {
         holder.map_or((0, Status::Gone), |holder| {
             (self.get(var, holder), Status::Ok)
         })

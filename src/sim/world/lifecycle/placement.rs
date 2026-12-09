@@ -1282,7 +1282,7 @@ impl Simulation {
 impl Simulation {
     /// Fixture boundary; common lifecycle code calls the private unmark
     /// transaction instead.
-    pub(crate) fn remove_entity_occupancy(&mut self, stable_id: u64) {
+    pub fn remove_entity_occupancy(&mut self, stable_id: u64) {
         unmark_entity_remove(
             self.playfield_bounds(),
             &mut self.substrate,

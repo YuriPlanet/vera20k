@@ -34,7 +34,7 @@ impl Default for AtCoordTrack {
 /// A value projection can be retained by a snapshot consumer. A live callback
 /// instead constructs a fresh projection from the currently active instance.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct AtCoordQuery {
+pub struct AtCoordQuery {
     head: DriveCoord,
     handoff: Option<DriveCoord>,
     reject_null_head: bool,
@@ -43,7 +43,7 @@ pub(crate) struct AtCoordQuery {
 impl AtCoordQuery {
     /// Fresh projection after a synchronous callback. Both the active instance
     /// and its retained head are reread; a path is not a substitute for either.
-    pub(crate) fn from_entity(entity: &crate::sim::game_entity::GameEntity) -> Option<Self> {
+    pub fn from_entity(entity: &crate::sim::game_entity::GameEntity) -> Option<Self> {
         let locomotor = entity.locomotor.as_ref()?;
         let track = super::track_process::TrackFamily::from_kind(locomotor.active_kind())
             .and_then(|family| locomotor.track_progress(family))
@@ -118,7 +118,7 @@ impl AtCoordQuery {
         })
     }
 
-    pub(crate) fn matches(self, probe: DriveCoord) -> bool {
+    pub fn matches(self, probe: DriveCoord) -> bool {
         if self.reject_null_head && self.head == NULL_COORD {
             return false;
         }
@@ -129,7 +129,7 @@ impl AtCoordQuery {
 
     /// The native signed cell words of the handoff and the head.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn cells(self) -> (Option<(i16, i16)>, (i16, i16)) {
+    pub fn cells(self) -> (Option<(i16, i16)>, (i16, i16)) {
         let cell = |point: DriveCoord| ((point.x / 256) as i16, (point.y / 256) as i16);
         (self.handoff.map(cell), cell(self.head))
     }

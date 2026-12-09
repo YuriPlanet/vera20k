@@ -48,6 +48,14 @@ impl OfficialRuleset {
         }
     }
 
+    /// Whether this release pins original Red Alert 2's non-md gameplay roots
+    /// (`rules.ini`, `art.ini`, `ai.ini`).
+    pub fn is_ra2(&self) -> bool {
+        self.files[0]
+            .as_ref()
+            .is_some_and(|file| file.name.eq_ignore_ascii_case("rules.ini"))
+    }
+
     fn names(&self, mode: &str) -> Result<[String; 5]> {
         let [rules, art, ai] = self.roots()?;
         Ok([rules, art, ai, mode, "langrule.ini"].map(str::to_ascii_lowercase))

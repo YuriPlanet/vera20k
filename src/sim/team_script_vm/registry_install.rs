@@ -15,7 +15,7 @@ use super::{
 
 impl TeamScriptVm {
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn from_ini_registry(
+    pub fn from_ini_registry(
         registry: &TeamAiIniRegistry,
         interner: &mut StringInterner,
         rules: &RuleSet,

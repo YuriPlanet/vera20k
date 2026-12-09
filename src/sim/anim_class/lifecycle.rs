@@ -97,7 +97,7 @@ pub(crate) fn destroy_anim(
 
 impl Simulation {
     /// [`destroy_anim_with_context`] on the world's owners, for callers that hold the world.
-    pub(crate) fn destroy_anim_with_context(&mut self, id: AnimId, rules: &RuleSet) {
+    pub fn destroy_anim_with_context(&mut self, id: AnimId, rules: &RuleSet) {
         destroy_anim_with_context(
             self.object_placement_scope_depth(),
             &mut self.substrate,
@@ -128,7 +128,7 @@ impl Simulation {
     }
 }
 
-pub(crate) fn destroy_anim_with_context(
+pub fn destroy_anim_with_context(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -481,8 +481,8 @@ pub(crate) fn submit_anim_display(
 }
 
 impl Simulation {
-    #[cfg(test)]
-    pub(crate) fn anim_display_layer(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn anim_display_layer(
         &self,
         id: AnimId,
         rules: &RuleSet,

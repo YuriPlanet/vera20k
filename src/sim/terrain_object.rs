@@ -1196,6 +1196,7 @@ impl TerrainObjectStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn cell_index_mut_for_test(&mut self) -> &mut BTreeMap<(u16, u16), u64> {
         self.cell_fast_ready = false;
+        self.membership_epoch = self.membership_epoch.wrapping_add(1);
         &mut self.cells
     }
 
@@ -1216,7 +1217,7 @@ impl TerrainObjectStore {
 /// container and its transfers exist only in tests.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Default, Clone)]
-pub(crate) struct TerrainAreaState {
+pub struct TerrainAreaState {
     store: TerrainObjectStore,
     raw_occupation: RawCellOccupationGrid,
     navigation_changed_cells: Vec<(u16, u16)>,

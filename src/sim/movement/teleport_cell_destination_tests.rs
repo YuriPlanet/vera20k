@@ -788,6 +788,7 @@ fn stop_does_not_touch_a_stashed_native_cleg_request() {
     assert!(end_admitted_piggyback(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+            &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -931,6 +932,7 @@ fn native_cleg_reservation_survives_snapshot_and_is_hashed() {
                 assert!(end_admitted_piggyback(
                     &world.substrate.occupancy,
                     &mut world.substrate.entities,
+            &world.substrate.miners,
                     &world.interner,
                     &world.houses,
                     world.map.resolved_terrain.as_ref(),

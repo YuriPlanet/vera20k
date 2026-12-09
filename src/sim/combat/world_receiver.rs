@@ -29,6 +29,7 @@ mod web_burst;
 
 #[path = "receiver_radiation.rs"]
 mod receiver_radiation;
+pub(crate) use receiver_radiation::foot_radiation_globally_possible;
 
 #[path = "receiver_death.rs"]
 mod receiver_death;
@@ -118,7 +119,7 @@ use crate::sim::world::remove_exploding_overlay;
 use crate::sim::world::roll_terrain_deformation;
 use crate::sim::world::submit_under_attack_warning;
 pub(crate) use receiver_death::handle_death;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use receiver_fixture_gates::append_fixture_tiberium;
 use receiver_fixture_gates::receiver_tick;
 pub(super) use receiver_fixture_gates::{
@@ -202,9 +203,9 @@ fn respond_to_base_attack(
     victim_id: u64,
     attacker_id: u64,
 ) {
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let _ = receiver_fixture;
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(fixture) = receiver_fixture.as_mut() {
         let victim = entities
             .get(victim_id)
@@ -383,7 +384,7 @@ pub(crate) fn collect_area(
                 world.map.bridge_state.as_ref(),
                 playfield_bounds,
             );
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let mut deferred_prelude = world.receiver_fixture.as_mut().map(|fixture| {
                 super::receiver_fixture::DeferredCellPrelude {
                     amount: (!world.session.no_damage())
@@ -392,12 +393,12 @@ pub(crate) fn collect_area(
                     deferred: &mut fixture.deferred_tiberium,
                 }
             });
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let prelude: &mut dyn combat_aoe::AoECellPrelude = match deferred_prelude.as_mut() {
                 Some(deferred) => deferred,
                 None => &mut prelude,
             };
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             let prelude: &mut dyn combat_aoe::AoECellPrelude = &mut prelude;
             let mut context = combat_aoe::AoELayerContext {
                 occupancy: Some(&world.substrate.occupancy),
@@ -472,7 +473,7 @@ pub(crate) fn collect_area(
 /// house and the warhead's id.
 /// `affects_tiberium` gates only the per-cell Reduce_Tiberium call at
 /// `0x00489648..0x00489665` (original gamemd.exe); all other area effects remain active.
-pub(crate) fn apply_area_damage(
+pub fn apply_area_damage(
     world: &mut Simulation,
     rules: &RuleSet,
     overlay_registry: Option<&OverlayTypeRegistry>,
@@ -510,7 +511,7 @@ pub(crate) fn apply_area_damage(
 /// What one [`apply_area_damage`] or [`apply_area_damage_in_run`] changed
 /// besides its receivers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct AreaDamageApply {
+pub struct AreaDamageApply {
     pub(crate) bridge_state_changed: bool,
     /// Phobos `WarheadTypeExt::Crit_Active`: a damage-animation selection that
     /// follows the area damage reads it for the `Crit.AnimList` swap.
@@ -590,7 +591,7 @@ pub(crate) fn apply_area_damage_in_run(
         run.effects(),
     );
     let mut effects = DeathEffects::default();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     append_fixture_tiberium(
         &mut world.receiver_fixture,
         &mut effects.tiberium_reduction_requests,
@@ -807,7 +808,7 @@ pub(super) fn commit_smudges(
 }
 
 #[derive(Default)]
-pub(crate) struct ReceiverRun<'a> {
+pub struct ReceiverRun<'a> {
     pub(crate) handled_deaths: Vec<u64>,
     pub(super) finalizing_terrain: BTreeSet<u64>,
     pub(crate) navigation_changed_cells: Vec<(u16, u16)>,
@@ -842,7 +843,7 @@ impl<'a> ReceiverRun<'a> {
 }
 
 /// For tests: [`commit_area_with_dispatch`]'s death effects.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn commit_area(
     world: &mut Simulation,
     run: &mut ReceiverRun,
@@ -1216,7 +1217,7 @@ pub(crate) fn commit_terrain(
     (effects, caller_damage.read(&world.voxel_type_damage, rules))
 }
 
-pub(crate) fn commit_entities(
+pub fn commit_entities(
     world: &mut Simulation,
     run: &mut ReceiverRun,
     damage_events: &[EntityDamageEvent],
@@ -3982,7 +3983,7 @@ fn emit_detonation_receivers<'r>(
                 ),
                 run.effects(),
             );
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             append_fixture_tiberium(
                 &mut world.receiver_fixture,
                 &mut out.effects.tiberium_reduction_requests,

@@ -2004,7 +2004,6 @@ fn after_frame(
         } else {
             crate::app::presentation::sidebar_render::refresh_sidebar_cameo_draw_state(match_state);
         }
-        #[cfg(feature = "phobos")]
         crate::app::presentation::sw_sidebar::refresh_draw_state(match_state);
     }
 }
@@ -3870,6 +3869,7 @@ fn finish_simulation_frame(
                 | LifecycleOutput::ProductionFactoryUnlinked { .. }
                 | LifecycleOutput::BuildingPlacementRetry { .. }
                 | LifecycleOutput::BuildingPlacementSucceeded { .. }
+                | LifecycleOutput::BuildingPlacementRefused { .. }
                 | LifecycleOutput::BuildingProductionAbandoned { .. }
                 | LifecycleOutput::ConstructionYardCaptured { .. }
                 | LifecycleOutput::FollowReleased { .. }

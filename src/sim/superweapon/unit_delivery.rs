@@ -46,7 +46,7 @@ struct PendingDelivery {
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct UnitDeliveryState {
+pub struct UnitDeliveryState {
     pending: Vec<PendingDelivery>,
 }
 

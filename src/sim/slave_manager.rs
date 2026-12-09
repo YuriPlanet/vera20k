@@ -356,7 +356,7 @@ impl SlaveManager {
 /// snapshot's store block; an old layout's entity cache moves here on
 /// conversion.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct SlaveManagerStore {
+pub struct SlaveManagerStore {
     records: BTreeMap<u64, SlaveManager>,
 }
 
@@ -1468,6 +1468,7 @@ fn relocate_refinery(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         houses,
         terrain,

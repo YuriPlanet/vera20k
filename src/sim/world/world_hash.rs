@@ -139,6 +139,7 @@ impl Simulation {
                         &entity_digests(
                             &self.substrate.entities,
                             &self.substrate.slave_managers,
+                            &self.substrate.miners,
                             &self.bombs,
                             &self.session,
                             &entities,
@@ -392,6 +393,7 @@ impl Simulation {
                 entity_digests = self::entity_digests(
                     &self.substrate.entities,
                     &self.substrate.slave_managers,
+                    &self.substrate.miners,
                     &self.bombs,
                     &self.session,
                     &entities,
@@ -1099,12 +1101,12 @@ fn hash_houses(session: &ScenarioSession, houses: &Houses, hasher: &mut impl Has
         if house.ai_profile() != crate::rules::vera_ai::AiProfile::Original {
             b"house-vera-ai-v1".hash(hasher);
         }
-        // Include the controller from launch, so a pre-commander replay
-        // with Brutal VERA seats is caught by the startup hash check.
+        // Include the controller from launch, so a pre-commander or pre-virtual-purifier
+        // replay with Brutal VERA seats is caught by the startup hash check.
         if let Some(commander) = house.vera_commander() {
             b"house-vera-commander-v1".hash(hasher);
             if house.commander_uses_player_rules(session.rule_policy()) {
-                b"vera-commander-player-rules-v1".hash(hasher);
+                b"vera-commander-player-rules-v2".hash(hasher);
             }
             commander.hash(hasher);
         }
@@ -1539,6 +1541,7 @@ fn hash_super_weapons(
 fn entity_digests(
     entity_store: &EntityStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     session: &ScenarioSession,
     entities: &[&GameEntity],
@@ -1580,7 +1583,16 @@ fn entity_digests(
         &entities,
         entities.len() >= 4096,
         |&(entity, hot, owed), hasher| {
-            hash_entity_owed(entity, hot, slave_managers, bombs, frame, owed, hasher);
+            hash_entity_owed(
+                entity,
+                hot,
+                slave_managers,
+                miners,
+                bombs,
+                frame,
+                owed,
+                hasher,
+            );
             if network {
                 entity.seldom.discovery.hash_network(hasher);
             }

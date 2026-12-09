@@ -244,10 +244,8 @@ pub(crate) struct MatchPresentationState {
         std::cell::RefCell<super::placement_preview::PlacementPreviewArt>,
     /// Phobos left superweapon sidebar: `uimd.ini` settings, toggle state,
     /// filtered order and computed geometry.
-    #[cfg(feature = "phobos")]
     pub(crate) sw_sidebar: super::sw_sidebar::SwSidebarState,
     /// Loaded `[SIDE] SuperWeaponSidebar.*PCX` atlas for the current match.
-    #[cfg(feature = "phobos")]
     pub(crate) sw_sidebar_art: Option<crate::render::sw_sidebar_art::SwSidebarArt>,
     /// Experimental C&C 3-style Left Support Powers & Superweapons sidebar
     /// (`[VERA] LeftSupportPowerBar=yes`). Always compiled, runtime-gated.

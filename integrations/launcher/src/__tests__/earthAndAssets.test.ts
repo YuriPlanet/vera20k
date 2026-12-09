@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang } from '../i18n/translations';
+import { DEFAULT_UI_LANG, I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang } from '../i18n/translations';
 import { UI_CLICK_SOUND_URL } from '../features/uiClickSound';
 import { MENU_MUSIC_PLAYLIST } from '../features/menuMusic';
 import {
@@ -159,20 +159,26 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
       walkStrings(I18N.en, I18N[lang], lang);
     }
 
-    expect(UI_LANG_OPTIONS.map((o) => o.code)).toEqual(['en', 'de', 'zh-CN', 'th', 'vi']);
+    expect(DEFAULT_UI_LANG).toBe('zh-CN');
+    expect(UI_LANG_OPTIONS.map((o) => o.code)).toEqual(['zh-CN', 'en', 'de', 'th', 'vi']);
     expect(normalizeUiLang('de')).toBe('de');
     expect(normalizeUiLang('de-DE')).toBe('de');
     expect(normalizeUiLang('DE_AT')).toBe('de');
     expect(normalizeUiLang('zh-CN')).toBe('zh-CN');
     expect(normalizeUiLang('zh')).toBe('zh-CN');
+    expect(normalizeUiLang('  zh-TW  ')).toBe('zh-CN');
     expect(normalizeUiLang('th')).toBe('th');
     expect(normalizeUiLang('th-TH')).toBe('th');
     expect(normalizeUiLang('vi')).toBe('vi');
     expect(normalizeUiLang('vi-VN')).toBe('vi');
     expect(normalizeUiLang('VI_VN')).toBe('vi');
     expect(normalizeUiLang('en')).toBe('en');
+    expect(normalizeUiLang('  en-US  ')).toBe('en');
     expect(normalizeUiLang('fr')).toBeNull();
+    expect(normalizeUiLang('')).toBeNull();
+    expect(normalizeUiLang('   ')).toBeNull();
     expect(normalizeUiLang(null)).toBeNull();
+    expect(normalizeUiLang(undefined)).toBeNull();
     expect(pickLang('en', 'E', 'Z', 'D', 'T', 'V')).toBe('E');
     expect(pickLang('zh-CN', 'E', 'Z', 'D', 'T', 'V')).toBe('Z');
     expect(pickLang('de', 'E', 'Z', 'D', 'T', 'V')).toBe('D');
@@ -611,5 +617,128 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(cssSrc).toContain('hue-rotate(calc(var(--atmo-violet, 0) *');
     expect(cssSrc).toContain('var(--atmo-violet-glow-a, 0)');
     expect(cssSrc).toContain('var(--atmo-violet-glow-b, 0)');
+  });
+
+  it('enforces a strict production WebView CSP and bundles legal/third-party notices in tauri.conf.json', () => {
+    const tauriDir = path.join(repoRoot, 'src-tauri');
+    const conf = JSON.parse(fs.readFileSync(path.join(tauriDir, 'tauri.conf.json'), 'utf8')) as {
+      app?: { security?: { csp?: string | null; devCsp?: string | null } };
+      bundle?: {
+        license?: string;
+        resources?: Record<string, string>;
+        icon?: string[];
+      };
+    };
+
+    const parseDirectives = (policy: string) =>
+      new Map(
+        policy
+          .split(';')
+          .map((part) => part.trim())
+          .filter(Boolean)
+          .map((part) => {
+            const [name, ...values] = part.split(' ');
+            expect(values.every(Boolean), `CSP directive ${name} has double spaces`).toBe(true);
+            return [name, values] as const;
+          })
+      );
+
+    const csp = conf.app?.security?.csp;
+    expect(typeof csp).toBe('string');
+    const directives = parseDirectives(String(csp));
+
+    expect(directives.get('default-src')).toEqual(["'self'", 'tauri:', 'http://tauri.localhost']);
+    expect(directives.get('script-src')).toEqual(["'self'", 'tauri:', 'http://tauri.localhost']);
+    expect(directives.get('script-src')).not.toContain("'unsafe-inline'");
+    expect(directives.get('script-src')).not.toContain("'unsafe-eval'");
+    expect(directives.get('style-src')).toEqual(
+      expect.arrayContaining(["'self'", 'tauri:', 'http://tauri.localhost', "'unsafe-inline'"])
+    );
+    expect(directives.get('img-src')).toEqual(
+      expect.arrayContaining([
+        "'self'",
+        'tauri:',
+        'http://tauri.localhost',
+        'data:',
+        'blob:',
+        'https:',
+        'http://127.0.0.1:*',
+        'http://localhost:*',
+        'http://[::1]:*',
+      ])
+    );
+    expect(directives.get('media-src')).toEqual(
+      expect.arrayContaining(["'self'", 'tauri:', 'http://tauri.localhost', 'blob:'])
+    );
+    expect(directives.get('connect-src')).toEqual(
+      expect.arrayContaining(["'self'", 'tauri:', 'http://tauri.localhost', 'ipc:', 'http://ipc.localhost'])
+    );
+    expect(directives.get('object-src')).toEqual(["'none'"]);
+    expect(directives.get('frame-src')).toEqual(["'none'"]);
+    expect(directives.get('base-uri')).toEqual(["'self'"]);
+    expect(directives.get('form-action')).toEqual(["'self'"]);
+
+    // Dev CSP allows local Vite HMR (including TAURI_DEV_HOST port 1421 & IPv6) while keeping production CSP strict
+    const devCsp = conf.app?.security?.devCsp;
+    expect(typeof devCsp).toBe('string');
+    const devDirectives = parseDirectives(String(devCsp));
+    expect(devDirectives.get('connect-src')).toEqual(
+      expect.arrayContaining([
+        "'self'",
+        'tauri:',
+        'http://tauri.localhost',
+        'ipc:',
+        'http://ipc.localhost',
+        'ws://localhost:1420',
+        'ws://localhost:1421',
+        'ws://[::1]:1420',
+        'http://localhost:1420',
+      ])
+    );
+
+    // index.html and all non-test TS templates must stay compatible with strict `script-src`
+    const htmlSrc = fs.readFileSync(path.join(repoRoot, 'index.html'), 'utf8');
+    expect(htmlSrc).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/i);
+    expect(htmlSrc).not.toMatch(/\son[a-z]+\s*=\s*["']/i);
+    expect(htmlSrc).not.toMatch(/(?:href|src|action)\s*=\s*["']\s*javascript:/i);
+
+    const walkTs = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === '__tests__') continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...walkTs(full));
+        else if (entry.name.endsWith('.ts')) out.push(full);
+      }
+      return out;
+    };
+    for (const tsFile of walkTs(path.join(repoRoot, 'src'))) {
+      const text = fs.readFileSync(tsFile, 'utf8');
+      const rel = path.relative(repoRoot, tsFile);
+      expect(text, `${rel} must not emit inline HTML on*= event handlers`).not.toMatch(
+        /<[^>\n]*\son[a-z]+\s*=\s*["']/i
+      );
+      expect(text, `${rel} must not emit javascript: URLs`).not.toMatch(
+        /(?:href|src|action)\s*=\s*["']\s*javascript:/i
+      );
+    }
+
+    // Legal & third-party notices are explicitly bundled at resource root
+    expect(conf.bundle?.license).toBe('GPL-3.0-only');
+    const resources = conf.bundle?.resources ?? {};
+    expect(Object.values(resources)).toEqual(
+      expect.arrayContaining(['THIRD_PARTY_NOTICES.md', 'LEGAL.md', 'LICENSE-GPL'])
+    );
+    for (const [srcRel, destRel] of Object.entries(resources)) {
+      const abs = path.resolve(tauriDir, srcRel);
+      expect(fs.existsSync(abs), `Bundled resource ${srcRel} -> ${destRel} must exist`).toBe(true);
+      expect(fs.statSync(abs).size, `Bundled resource ${srcRel} must be non-empty`).toBeGreaterThan(100);
+    }
+
+    // Every configured bundle icon path must exist
+    for (const iconRel of conf.bundle?.icon ?? []) {
+      const abs = path.resolve(tauriDir, iconRel);
+      expect(fs.existsSync(abs), `Bundled icon ${iconRel} must exist`).toBe(true);
+    }
   });
 });

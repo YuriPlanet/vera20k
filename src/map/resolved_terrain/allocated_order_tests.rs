@@ -163,6 +163,32 @@ fn interior_cells_are_those_whose_neighbourhood_looks_up_itself() {
             for (x0, x1) in [(1, 10), (0, 10), (1, 11), (4, 4), (3, 12)] {
                 let each = (x0..=x1).all(|x| interior.contains((x, y)));
                 assert_eq!(interior.contains_row(y, x0, x1), each, "{y}: {x0}..={x1}");
+                let all_alloc = (x0..=x1).all(|x| {
+                    matches!(
+                        query.lookup((x as i16, y as i16)),
+                        NativeCellIdentity::Real(_)
+                    )
+                });
+                assert_eq!(
+                    interior.row_all_allocated(y, x0, x1),
+                    all_alloc,
+                    "row_all_allocated({y}, {x0}..={x1})"
+                );
+            }
+        }
+        for x in 0..=terrain.width() {
+            for (y0, y1) in [(0, 9), (1, 8), (2, 7), (4, 4), (0, 10)] {
+                let all_alloc = (y0..=y1).all(|y| {
+                    matches!(
+                        query.lookup((x as i16, y as i16)),
+                        NativeCellIdentity::Real(_)
+                    )
+                });
+                assert_eq!(
+                    interior.col_all_allocated(x, y0, y1),
+                    all_alloc,
+                    "col_all_allocated({x}, {y0}..={y1})"
+                );
             }
         }
     }

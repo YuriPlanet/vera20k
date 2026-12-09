@@ -20,6 +20,7 @@ impl ResolvedRuleHandles {
     /// Intern the canonical warhead names and pin their ids. Idempotent for an
     /// interner that already carries the names (init and every load path), so
     /// re-resolution cannot grow or reorder serialized interner state.
+    #[inline]
     pub fn resolve(
         rules: &crate::rules::ruleset::RuleSet,
         interner: &mut crate::sim::intern::StringInterner,
@@ -32,6 +33,7 @@ impl ResolvedRuleHandles {
     }
 
     /// Whether an interned warhead is the resolved `CrushWarhead=`.
+    #[inline]
     pub fn is_crush(self, warhead_id: crate::sim::intern::InternedId) -> bool {
         self.crush == warhead_id
     }

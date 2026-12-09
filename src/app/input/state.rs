@@ -64,6 +64,7 @@ pub(crate) struct BuildingPlacementInputView<'a> {
 /// than inferring the target from the failing event's type.
 struct SavedBuildingPlacement {
     target: BuildingPlacementTarget,
+    category: Option<crate::sim::production::ProductionCategory>,
     retry_preview: Option<BuildingPlacementPreview>,
     pending_preview: Option<BuildingPlacementPreview>,
 }
@@ -913,6 +914,7 @@ impl MatchInputState {
         &mut self,
         sidebar: &mut crate::app::sidebar_projection::SidebarModel,
         pending_preview: Option<BuildingPlacementPreview>,
+        category: Option<crate::sim::production::ProductionCategory>,
     ) {
         if let Some(crate::app::types::TargetingMode::BuildingPlacement(target)) =
             &self.targeting_mode
@@ -928,6 +930,7 @@ impl MatchInputState {
                 );
                 self.saved_building_placement = Some(SavedBuildingPlacement {
                     target,
+                    category,
                     retry_preview: self.building_placement_preview.take(),
                     pending_preview,
                 });
@@ -962,11 +965,30 @@ impl MatchInputState {
         true
     }
 
-    /// HousePlace4FB328..4FB33F clears both current and saved building
+    /// HousePlace4FB328..4FB35A clears both current and saved building
     /// placement after successful Unlimbo and BuildingSlam.
     pub(crate) fn finish_building_placement(&mut self) {
         self.clear_building_placement();
         self.saved_building_placement = None;
+    }
+
+    /// Drop only a matching saved pending foundation after an early building
+    /// PLACE refusal (`0x004FB0E0 -> 0x004FB512`), leaving any active cursor
+    /// (`targeting_mode`) and any unrelated tab/cell pending foundation intact.
+    pub(crate) fn drop_refused_saved_building_placement(
+        &mut self,
+        category: crate::sim::production::ProductionCategory,
+        cell: (u16, u16),
+    ) {
+        if self.saved_building_placement.as_ref().is_some_and(|saved| {
+            saved.category.is_none_or(|saved_cat| saved_cat == category)
+                && saved
+                    .pending_preview
+                    .as_ref()
+                    .is_none_or(|preview| (preview.rx, preview.ry) == cell)
+        }) {
+            self.saved_building_placement = None;
+        }
     }
 
     /// Consume the ordered native lifecycle facts through this input owner.
@@ -983,6 +1005,16 @@ impl MatchInputState {
             }
             LifecycleOutput::BuildingPlacementSucceeded { owner } if local_house == Some(owner) => {
                 self.finish_building_placement();
+            }
+            // A non-sentinel building PLACE whose ready product or yard was
+            // already gone resolves nothing to retry: drop only the matching
+            // saved pending foundation without touching active targeting_mode.
+            LifecycleOutput::BuildingPlacementRefused {
+                owner,
+                category,
+                cell,
+            } if local_house == Some(owner) => {
+                self.drop_refused_saved_building_placement(category, cell);
             }
             LifecycleOutput::BuildingProductionAbandoned { owner }
             | LifecycleOutput::ConstructionYardCaptured { owner }

@@ -186,25 +186,25 @@ impl JumpjetRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_destination_for_test(mut self, destination: DriveCoord) -> Self {
+    pub fn with_destination_for_test(mut self, destination: DriveCoord) -> Self {
         self.destination = destination;
         self
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_moving_for_test(mut self, moving: bool) -> Self {
+    pub fn with_moving_for_test(mut self, moving: bool) -> Self {
         self.moving = moving;
         self
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_phase_for_test(mut self, phase: i32) -> Self {
+    pub fn with_phase_for_test(mut self, phase: i32) -> Self {
         self.phase = phase;
         self
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_params_for_test(
+    pub fn with_params_for_test(
         mut self,
         params: jumpjet_flight::JumpjetFlightParams,
     ) -> Self {
@@ -213,13 +213,13 @@ impl JumpjetRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_flight_for_test(mut self, flight: jumpjet_flight::JumpjetFlight) -> Self {
+    pub fn with_flight_for_test(mut self, flight: jumpjet_flight::JumpjetFlight) -> Self {
         self.flight = flight;
         self
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_landing_latched_for_test(mut self, landing_latched: bool) -> Self {
+    pub fn with_landing_latched_for_test(mut self, landing_latched: bool) -> Self {
         self.landing_latched = landing_latched;
         self
     }
@@ -797,6 +797,7 @@ pub(crate) fn jumpjet_move_to(
         jumpjet_lift_ends_unload(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             interner,
             houses,
             resolved_terrain.as_ref(),
@@ -815,6 +816,7 @@ pub(crate) fn jumpjet_move_to(
 fn jumpjet_lift_ends_unload(
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     entities: &mut crate::sim::entity_store::EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &crate::sim::intern::StringInterner,
     houses: &Houses,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -833,6 +835,7 @@ fn jumpjet_lift_ends_unload(
     let _ = mission_jumpjet_move_to_completion_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -905,6 +908,7 @@ pub(crate) fn jumpjet_stop_moving(
                 jumpjet_lift_ends_unload(
                     &substrate.occupancy,
                     &mut substrate.entities,
+                    &substrate.miners,
                     interner,
                     houses,
                     resolved_terrain.as_ref(),

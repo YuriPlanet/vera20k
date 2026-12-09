@@ -20,9 +20,9 @@ pub(crate) type LifecycleTestEvents = Vec<super::LifecycleTestEvent>;
 pub(crate) type LifecycleTestEvents = ();
 
 /// The damage receiver tests' fixture policy.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) type ReceiverFixture = Option<crate::sim::combat::receiver_fixture::FixturePolicy>;
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 pub(crate) type ReceiverFixture = ();
 
 /// The master-frame steps tests record.

@@ -75,7 +75,7 @@ export function computePreflightStatus(
     {
       label: L('Active Mod', '模组状态', 'Aktiver Mod', 'ม็อดที่ใช้งาน', 'Bản Mod đang bật'),
       ok: !activeMod || Boolean(engine.liveProbeJson),
-      detail: activeMod || L('Vanilla YR', '原版尤里的复仇', 'Original YR', 'YR ต้นฉบับ', 'YR nguyên bản'),
+      detail: activeMod || L('Retail YR', '原版尤里的复仇', 'Original YR', 'YR ต้นฉบับ', 'YR nguyên bản'),
     },
     {
       label: L('8K Orbital Backdrop', '8K 轨道背景', '8K-Orbit-Hintergrund', 'พื้นหลังโลก 8K', 'Nền địa cầu 8K'),

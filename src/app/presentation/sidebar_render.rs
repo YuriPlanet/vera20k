@@ -589,7 +589,6 @@ fn refresh_projection(
     // sidebar cameo (`SidebarClass_AddCameo` returns false once accepted).
     // When VERA's experimental left bar is active, it owns the left edge so
     // the two left bars never overlap.
-    #[cfg(feature = "phobos")]
     let sw_plan = crate::app::presentation::sw_sidebar::plan(
         platform,
         renderer,
@@ -606,16 +605,12 @@ fn refresh_projection(
         },
     );
     let right_sw_views: Vec<crate::sim::superweapon::SuperWeaponView> = {
-        #[cfg(feature = "phobos")]
         let left: std::collections::HashSet<&str> = left_sw_plan
             .2
             .iter()
             .map(String::as_str)
             .chain(sw_plan.1.iter().map(|entry| entry.type_id.as_str()))
             .collect();
-        #[cfg(not(feature = "phobos"))]
-        let left: std::collections::HashSet<&str> =
-            left_sw_plan.2.iter().map(String::as_str).collect();
         if left.is_empty() {
             inputs.sw_views.clone()
         } else {
@@ -861,7 +856,6 @@ fn refresh_projection(
         }
         projection.replace_built_view(view, view_inputs);
     }
-    #[cfg(feature = "phobos")]
     {
         let sw = &mut match_state.match_presentation.sw_sidebar;
         sw.layout = sw_plan.0;

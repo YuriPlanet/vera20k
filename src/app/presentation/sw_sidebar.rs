@@ -130,6 +130,15 @@ pub(crate) fn select<'a>(
     selected.into_iter().map(|(_, _, view)| view).collect()
 }
 
+/// Whether the left column publishes entries at all. `UIMD.INI` owns the
+/// switch; a layout without the Powers field has nowhere to draw them.
+pub(crate) fn left_sidebar_published(
+    ui: &crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi,
+    powers_field_shown: bool,
+) -> bool {
+    ui.enabled && powers_field_shown
+}
+
 /// Compute membership, order and geometry. This is the
 /// AddButton/SortButtons owner; render and input only read `entries` and
 /// `layout`. Returning a plan keeps the caller's simulation borrow intact.
@@ -169,8 +178,13 @@ pub(crate) fn plan(
     });
     use crate::app::presentation::field_parts;
     use crate::ui::field_layout::FieldPart;
-    // A layout that leaves the column out has no buttons to place.
-    if !field_parts::shows(&match_state.match_presentation, FieldPart::Powers) {
+    // A disabled UIMD switch or a layout that leaves the column out publishes
+    // no left-side entries. The ordinary right sidebar then keeps its stock
+    // superweapon cameos instead of losing them to an undrawn column.
+    if !left_sidebar_published(
+        &ui,
+        field_parts::shows(&match_state.match_presentation, FieldPart::Powers),
+    ) {
         return (SwSidebarLayout::default(), Vec::new());
     }
     // Phobos lays the left sidebar out on `DSurface::ViewBounds`, so it stays
@@ -453,5 +467,17 @@ mod tests {
             selected_names(&rules, &interner, &views, americans, 0),
             ["Beta", "Alpha", "Delta"]
         );
+    }
+
+    #[test]
+    fn a_disabled_ui_does_not_claim_superweapons_from_the_right_sidebar() {
+        let disabled = crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi::default();
+        assert!(!left_sidebar_published(&disabled, true));
+        let enabled = crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi {
+            enabled: true,
+            ..disabled
+        };
+        assert!(left_sidebar_published(&enabled, true));
+        assert!(!left_sidebar_published(&enabled, false));
     }
 }

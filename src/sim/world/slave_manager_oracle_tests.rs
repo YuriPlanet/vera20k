@@ -139,9 +139,7 @@ impl SlaveScene {
     /// Slave Miner's deploy made of it.
     fn holder(&self) -> u64 {
         let sim = &self.scene.sim;
-        if sim
-            .substrate.slave_managers.get(self.master).is_some()
-        {
+        if sim.substrate.slave_managers.get(self.master).is_some() {
             return self.master;
         }
         sim.substrate
@@ -376,6 +374,7 @@ fn place_slave(
         mission_queue_exact(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &mut sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -469,9 +468,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
     let native = &row["state"];
     let sim = &s.scene.sim;
     let holder = s.holder();
-    let manager = sim
-        .substrate.slave_managers.get(holder)
-        .unwrap();
+    let manager = sim.substrate.slave_managers.get(holder).unwrap();
     let frame = sim.session.binary_frame() as i64;
     let nodes: Vec<Value> = manager
         .nodes()
@@ -788,6 +785,7 @@ fn slave_mission_harvest_matches_the_original_dig() {
             mission_queue_exact(
                 &s.scene.sim.substrate.occupancy,
                 &mut s.scene.sim.substrate.entities,
+                &mut s.scene.sim.substrate.miners,
                 &s.scene.sim.interner,
                 &s.scene.sim.houses,
                 s.scene.sim.map.resolved_terrain.as_ref(),

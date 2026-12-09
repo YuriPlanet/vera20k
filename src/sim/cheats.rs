@@ -84,7 +84,8 @@ pub enum DebugToolsError {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct DebugToolsState {
+#[doc(hidden)]
+pub struct DebugToolsState {
     context: DebugSessionContext,
     flags: CheatFlags,
     owner: Option<InternedId>,
