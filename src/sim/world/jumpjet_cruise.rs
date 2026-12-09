@@ -60,7 +60,9 @@ use crate::sim::world::shroud_refresh::deselect_over_player_shroud;
 use crate::sim::world::shroud_refresh::each_represented_player_map;
 use crate::sim::world::shroud_refresh::refresh_object_sight;
 use crate::sim::world::sim_map_services::map_size_diamond;
-use crate::util::lepton::{ground_height_leptons, lepton_to_cell_packed};
+use crate::util::lepton::{
+    GROUND_LEVEL_HEIGHT_LEPTONS, ground_height_leptons, lepton_to_cell_packed,
+};
 use crate::util::retail_trig::TrigTable;
 
 struct CruiseHost<'a> {
@@ -423,6 +425,26 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             .get(rx, ry)
             .is_some_and(|cell| cell.iter_layer(MovementLayer::Ground).next().is_some());
         jumpjet_flight::cell_top_height(centre, building_height, any_techno)
+    }
+    fn climb_predict_height(&self) -> bool {
+        self.rules.phobos() && self.rules.general.jumpjet_climb_predict_height
+    }
+    fn climb_without_cutout(&self) -> bool {
+        self.rules.phobos() && self.rules.general.jumpjet_climb_without_cutout
+    }
+    fn phobos(&self) -> bool {
+        self.rules.phobos()
+    }
+    fn cell_side_height(&self, xy: [i32; 2], ignore_building: bool) -> i32 {
+        let (level, slope) = self.cell_terrain(xy);
+        let level_height = i32::from(level).wrapping_mul(GROUND_LEVEL_HEIGHT_LEPTONS);
+        if ignore_building {
+            return level_height;
+        }
+        let centre = ground_height_leptons(level, slope, 128, 128).unwrap_or(0);
+        let base = jumpjet_flight::cell_top_height(centre, None, false);
+        let top = self.cell_top_height(xy);
+        level_height.wrapping_add(top.wrapping_sub(base))
     }
     fn cell_land_type(&self, xy: [i32; 2]) -> u8 {
         self.terrain().map_or(0, |terrain| {

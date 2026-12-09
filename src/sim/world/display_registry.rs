@@ -82,6 +82,18 @@ pub(crate) fn entity_layer(
     {
         return DisplayLayer::GROUND;
     }
+    if kind == Some(LocomotorKind::Jumpjet)
+        && rules.is_some_and(|(rules, _)| rules.phobos())
+        && entity
+            .locomotor
+            .as_ref()
+            .and_then(|l| l.jumpjet_runtime())
+            .is_some_and(|runtime| !runtime.params().allow_layer_deviation())
+    {
+        // Phobos `In_Which_Layer` hook: cruise height becomes INT32_MAX, so
+        // every airborne height stays in Air.
+        return DisplayLayer::AIR;
+    }
     let cruise_height = if kind == Some(LocomotorKind::Jumpjet) {
         entity
             .locomotor

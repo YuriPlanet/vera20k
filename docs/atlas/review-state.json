@@ -442,6 +442,30 @@
       "updated": "2026-12-09T17:10:00Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-jumpjet-climb.md": {
+      "status": "ok",
+      "note": "AI review of the Phobos jumpjet and OmniFire port",
+      "hash": "aff653e4198cb2feef09e86ab0aaf979ef9273862a39e6a56bf9c9c59dd6e3c6",
+      "updated": "2026-12-10T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-jumpjet-climb.md": {
+      "status": "ok",
+      "note": "AI review of the Phobos jumpjet and OmniFire port",
+      "hash": "fba641ec1d6d5b5f726a5035c544290ff53ed045f3059e3244f0ac43971f9cd2",
+      "updated": "2026-12-10T00:00:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-jumpjet-climb.md": {
+      "status": "ok",
+      "note": "AI review of the Phobos jumpjet and OmniFire port",
+      "hash": "f6f0c682d1c4f4350eb8f344cfec3584a3724f9a79a3c37ec8f128502dd2f52f",
+      "updated": "2026-12-10T00:00:00Z",
+      "ai": true,
+      "human": false
     }
   }
 }

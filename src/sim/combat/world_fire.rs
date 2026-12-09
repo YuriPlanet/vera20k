@@ -292,6 +292,25 @@ fn admit_attacker_fire<'r>(
     } else {
         None
     };
+    // Phobos `OmniFire.TurnToTarget=`: Phase 3 aimed a stationary OmniFire
+    // shooter at its target; apply that aim before this visit fires.
+    if let Some(answer) = decided {
+        let binary_frame = world.session.binary_frame();
+        if let Some(facing) = answer.jumpjet_facing
+            && let Some(locomotor) = world
+                .substrate
+                .entities
+                .get_mut(snap.stable_id)
+                .and_then(|entity| entity.locomotor.as_mut())
+        {
+            locomotor.aim_jumpjet_facing(facing, binary_frame);
+        }
+        if let Some(facing) = answer.body_facing
+            && let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
+        {
+            entity.body_facing.set(facing, binary_frame);
+        }
+    }
     let firer = world.substrate.entities.get(snap.stable_id)?;
     let is_garrison = snap.garrison.is_some();
     let infantry_fire = snap.category == EntityCategory::Infantry;

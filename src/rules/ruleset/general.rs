@@ -2,6 +2,7 @@
 //! they start from and the INI readers that fill them.
 
 use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::jumpjet_params::{JumpjetDefaults, JumpjetParams};
 use crate::rules::phobos_switch::phobos_read;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_random::unit_draw_threshold;
@@ -412,6 +413,19 @@ pub struct GeneralRules {
     /// Rules+420, [JumpjetControls] CruiseHeight. Object5F4260 uses this
     /// global threshold; linked Jumpjets instead use their own +2C height.
     pub display_cruise_height: i32,
+    /// Phobos `[JumpjetControls]`: the constructor seeds a TechnoType's
+    /// `Jumpjet*` block from this section again, plus the `Crash` and
+    /// `NoWobbles` keys the original never read here.
+    pub jumpjet_defaults: JumpjetDefaults,
+    /// Phobos `[General] JumpjetClimbPredictHeight=`: raise the reference
+    /// height from the whole path ahead, not just the next cell. Default no.
+    pub jumpjet_climb_predict_height: bool,
+    /// Phobos `[General] JumpjetClimbWithoutCutOut=`: keep horizontal speed
+    /// while the unit is still climbing over an obstacle. Default no.
+    pub jumpjet_climb_without_cutout: bool,
+    /// Phobos `[General] OmniFire.TurnToTarget=`: an `OmniFire=yes` weapon
+    /// whose unit is not moving turns its hull toward the target. Default no.
+    pub omni_fire_turn_to_target: bool,
     /// VERA: `[JumpjetControls] SmoothFacing=` (default no). When set, a
     /// Jumpjet's body no longer snaps to its locomotor's stale heading on
     /// take-off and turns at its ROT for an Unload
@@ -2118,6 +2132,10 @@ impl Default for GeneralRules {
             flight_level: 500,
             attacking_aircraft_sight_range: 5,
             display_cruise_height: 400, // Rules constructor665C3A
+            jumpjet_defaults: JumpjetDefaults::default(),
+            jumpjet_climb_predict_height: false,
+            jumpjet_climb_without_cutout: false,
+            omni_fire_turn_to_target: false,
             jumpjet_smooth_facing: false,
             jumpjet_land_nearby: 0,
             ai_nearest_enemy: false,
@@ -2733,12 +2751,63 @@ impl GeneralRules {
 
     pub fn from_ini(ini: &IniFile) -> Self {
         let defaults = Self::default();
-        // Separate ReadJumpjetControls674467..67447E, no General gate.
-        let display_cruise_height = ini
-            .section("JumpjetControls")
-            .map_or(defaults.display_cruise_height, |s| {
-                s.read_int("CruiseHeight", defaults.display_cruise_height)
-            });
+        // Separate ReadJumpjetControls674467..67447E, no General gate. Phobos
+        // also seeds the TechnoType block from this section again and adds
+        // `Crash=` and `NoWobbles=` as defaults the original never read here.
+        let jumpjet_controls = ini.section_or_empty("JumpjetControls");
+        let jumpjet_section = ini.section("JumpjetControls");
+        let stock_jumpjet = defaults.jumpjet_defaults.params.clone();
+        let display_cruise_height =
+            jumpjet_controls.read_int("CruiseHeight", defaults.display_cruise_height);
+        let jumpjet_cruise_height = jumpjet_section.map_or(stock_jumpjet.height, |section| {
+            section.read_int("CruiseHeight", stock_jumpjet.height)
+        });
+        let jumpjet_params = JumpjetParams {
+            turn_rate: jumpjet_controls.read_int("TurnRate", stock_jumpjet.turn_rate),
+            speed: SimFixed::saturating_from_num(
+                jumpjet_controls.read_int("Speed", stock_jumpjet.speed.to_num::<i32>()),
+            ),
+            climb: jumpjet_controls.read_float("Climb", stock_jumpjet.climb),
+            crash: phobos_read(|| jumpjet_controls.read_float("Crash", stock_jumpjet.crash)),
+            height: jumpjet_cruise_height,
+            accel: jumpjet_controls.read_float("Acceleration", stock_jumpjet.accel),
+            wobbles: jumpjet_controls.read_float("WobblesPerSecond", stock_jumpjet.wobbles),
+            deviation: jumpjet_controls.read_int("WobbleDeviation", stock_jumpjet.deviation),
+            no_wobbles: phobos_read(|| {
+                jumpjet_controls.read_bool("NoWobbles", stock_jumpjet.no_wobbles)
+            }),
+        };
+        let jumpjet_defaults = JumpjetDefaults {
+            params: jumpjet_params,
+            rotate_on_crash: phobos_read(|| {
+                jumpjet_controls
+                    .read_bool("RotateOnCrash", defaults.jumpjet_defaults.rotate_on_crash)
+            }),
+            allow_layer_deviation: phobos_read(|| {
+                jumpjet_controls.read_bool(
+                    "AllowLayerDeviation",
+                    defaults.jumpjet_defaults.allow_layer_deviation,
+                )
+            }),
+            climb_ignore_building: phobos_read(|| {
+                ini.section_or_empty("General").read_bool(
+                    "JumpjetClimbIgnoreBuilding",
+                    defaults.jumpjet_defaults.climb_ignore_building,
+                )
+            }),
+        };
+        let jumpjet_climb_predict_height = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("JumpjetClimbPredictHeight", false)
+        });
+        let jumpjet_climb_without_cutout = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("JumpjetClimbWithoutCutOut", false)
+        });
+        let omni_fire_turn_to_target = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("OmniFire.TurnToTarget", false)
+        });
         // VERA key, not a gamemd one; absent means the original's snaps.
         let jumpjet_smooth_facing = ini
             .section("JumpjetControls")
@@ -2882,6 +2951,10 @@ impl GeneralRules {
                 iq_harvester,
                 iq_super_weapons,
                 display_cruise_height,
+                jumpjet_defaults,
+                jumpjet_climb_predict_height,
+                jumpjet_climb_without_cutout,
+                omni_fire_turn_to_target,
                 jumpjet_smooth_facing,
                 jumpjet_land_nearby,
                 ai_nearest_enemy,
@@ -3183,6 +3256,10 @@ impl GeneralRules {
                 defaults.attacking_aircraft_sight_range,
             ),
             display_cruise_height,
+            jumpjet_defaults,
+            jumpjet_climb_predict_height,
+            jumpjet_climb_without_cutout,
+            omni_fire_turn_to_target,
             jumpjet_smooth_facing,
             jumpjet_land_nearby,
             ai_nearest_enemy,

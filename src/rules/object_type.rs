@@ -1810,6 +1810,16 @@ pub struct ObjectType {
     /// The `TechnoTypeClass+0xD70..+0xD90` jumpjet block. Present on every
     /// type, as in gamemd; only the Jumpjet locomotor ever reads it.
     pub jumpjet_params: JumpjetParams,
+    /// Phobos `JumpjetClimbIgnoreBuilding=`: when flying over a building,
+    /// measure the reference height from the terrain floor instead of the
+    /// building top. Resolved from `[General]` when the type omits it.
+    pub jumpjet_climb_ignore_building: bool,
+    /// Phobos `JumpjetRotateOnCrash=`, defaulting to
+    /// `[JumpjetControls] RotateOnCrash=`.
+    pub jumpjet_rotate_on_crash: bool,
+    /// Phobos `JumpjetAllowLayerDeviation=`, defaulting to
+    /// `[JumpjetControls] AllowLayerDeviation=`.
+    pub jumpjet_allow_layer_deviation: bool,
 
     // -- Deploy / undeploy fields --
     /// `DeploysInto=` (+404), the BuildingType this unit deploys into (AMCV

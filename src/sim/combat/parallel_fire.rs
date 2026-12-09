@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid, SharedCellDummy};
 use crate::rules::infantry_sequence::{action_kind, completion_facing};
+use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::sound_ini::SoundReference;
@@ -132,6 +133,11 @@ pub(crate) struct FireAnswer {
     pub(crate) target: TargetKind,
     pub(crate) weapon_index: i32,
     pub(crate) code: FireError,
+    /// Phobos `OmniFire.TurnToTarget=`: the Jumpjet locomotor aim the fire
+    /// visit applies before it fires.
+    pub(crate) jumpjet_facing: Option<u16>,
+    /// Phobos `OmniFire.TurnToTarget=` on a non-Jumpjet: the body aim to set.
+    pub(crate) body_facing: Option<u16>,
 }
 
 /// The fire decision offered to the shooter whose deferred Phase 3 visit is
@@ -398,6 +404,8 @@ pub(crate) enum PostTurnPlan {
         clear_ion_lift: bool,
         advance_turret_anim: bool,
         facing_write: Option<PureFacingWrite>,
+        /// Phobos: a firing jumpjet's locomotor facing destination.
+        jumpjet_facing: Option<u16>,
         /// A Gattling that reaches its firing update without firing: what
         /// the update found, for the tail the commit runs after the pure
         /// plans ([`GattlingTail`]), which charges or winds down the stage
@@ -614,6 +622,7 @@ pub(crate) fn apply_pure_post_turn_batch(
                 clear_ion_lift,
                 advance_turret_anim,
                 facing_write,
+                jumpjet_facing,
                 gattling,
                 disguiser: _,
             } => {
@@ -634,6 +643,13 @@ pub(crate) fn apply_pure_post_turn_batch(
                 }
                 if let Some(write) = facing_write {
                     entities.apply_pure_unit_facing_at_slot(slot, candidate.id, write);
+                }
+                if let Some(facing) = jumpjet_facing
+                    && let Some(locomotor) = entities
+                        .get_mut(candidate.id)
+                        .and_then(|entity| entity.locomotor.as_mut())
+                {
+                    locomotor.aim_jumpjet_facing(facing, binary_frame);
                 }
             }
             PostTurnPlan::PureInfantry {
@@ -942,6 +958,7 @@ fn compute_pure_unit(
             clear_ion_lift,
             advance_turret_anim: false,
             facing_write: None,
+            jumpjet_facing: None,
             gattling: None,
             disguiser,
         };
@@ -954,6 +971,7 @@ fn compute_pure_unit(
     let mut fire_code: Option<FireError> = None;
     let mut pre_barrel_dest: Option<u16> = None;
     let mut fire_hull: Option<u16> = None;
+    let mut jumpjet_facing: Option<u16> = None;
 
     if let Some(target) = shot_target(entity, None) {
         let sonic_blocked = view.active_wave_links.wave_of(stable_id).is_some()
@@ -1020,12 +1038,67 @@ fn compute_pure_unit(
             {
                 return PostTurnPlan::Deferred;
             }
+            let jumpjet_loco = entity
+                .locomotor
+                .as_ref()
+                .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Jumpjet);
+            let omni_turn = selected.as_ref().is_some_and(|selected| {
+                selected.weapon.omni_fire
+                    && view.rules.phobos()
+                    && selected
+                        .weapon
+                        .omni_fire_turn_to_target
+                        .unwrap_or(view.rules.general.omni_fire_turn_to_target)
+            });
+            let stationary = is_moving(entity) != Some(true);
+            let omni_facing = (omni_turn && stationary).then(|| {
+                facing_toward_lepton(
+                    entity.position.rx(),
+                    entity.position.ry(),
+                    entity.position.sub_x(),
+                    entity.position.sub_y(),
+                    target_rx,
+                    target_ry,
+                    target_sub_x,
+                    target_sub_y,
+                )
+            });
             match code {
-                FireError::Ok | FireError::Cant => {
+                FireError::Ok => {
+                    let (jumpjet_facing, body_facing) = if jumpjet_loco {
+                        (omni_facing, None)
+                    } else {
+                        (None, omni_facing)
+                    };
                     return PostTurnPlan::DeferredFire(FireAnswer {
                         target,
                         weapon_index,
                         code,
+                        jumpjet_facing,
+                        body_facing,
+                    });
+                }
+                FireError::Rearm if omni_facing.is_some() => {
+                    let (jumpjet_facing, body_facing) = if jumpjet_loco {
+                        (omni_facing, None)
+                    } else {
+                        (None, omni_facing)
+                    };
+                    return PostTurnPlan::DeferredFire(FireAnswer {
+                        target,
+                        weapon_index,
+                        code,
+                        jumpjet_facing,
+                        body_facing,
+                    });
+                }
+                FireError::Cant => {
+                    return PostTurnPlan::DeferredFire(FireAnswer {
+                        target,
+                        weapon_index,
+                        code,
+                        jumpjet_facing: None,
+                        body_facing: None,
                     });
                 }
                 FireError::Cloaked => {
@@ -1056,6 +1129,11 @@ fn compute_pure_unit(
                         target_sub_x,
                         target_sub_y,
                     );
+                    if jumpjet_loco {
+                        // Phobos: a non-OmniFire jumpjet turns its locomotor
+                        // toward the target instead of only its hull.
+                        jumpjet_facing = Some(dir);
+                    }
                     if entity.barrel_facing.is_some() {
                         pre_barrel_dest = Some(dir);
                     } else if entity.navigation.nav_com().is_none()
@@ -1138,6 +1216,7 @@ fn compute_pure_unit(
         clear_ion_lift,
         advance_turret_anim,
         facing_write,
+        jumpjet_facing,
         gattling,
         disguiser,
     }
@@ -1370,6 +1449,8 @@ fn compute_pure_infantry(
                             target,
                             weapon_index,
                             code,
+                            jumpjet_facing: None,
+                            body_facing: None,
                         });
                     }
                     // Selected weapon does not fire on this stage: no-op fire visit.
@@ -1433,6 +1514,8 @@ fn compute_pure_infantry(
                     target,
                     weapon_index,
                     code: FireError::Ok,
+                    jumpjet_facing: None,
+                    body_facing: None,
                 });
             }
             FireError::Cloaked => {
@@ -1993,6 +2076,8 @@ mod tests {
                 target: TargetKind::Entity(victim),
                 weapon_index: 0,
                 code: FireError::Ok,
+                jumpjet_facing: None,
+                body_facing: None,
             })
         );
     }
@@ -2015,6 +2100,8 @@ mod tests {
             target: TargetKind::Entity(victim),
             weapon_index: 0,
             code: FireError::Ok,
+            jumpjet_facing: None,
+            body_facing: None,
         };
         let entities = &mut sim.substrate.entities;
         let mut answers = FireAnswers::default();
@@ -2089,6 +2176,8 @@ mod tests {
                 target: TargetKind::Entity(target),
                 weapon_index: 0,
                 code: FireError::Ok,
+                jumpjet_facing: None,
+                body_facing: None,
             };
             let shooter = sim.substrate.entities.get(shooter).expect("shooter");
             answer_reads_only_stamped(&view, shooter, &answer)
@@ -2735,7 +2824,7 @@ mod tests {
             crate::sim::mission::authority::queued_mission_commences(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
-            &sim.substrate.miners,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),

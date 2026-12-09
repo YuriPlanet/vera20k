@@ -1816,6 +1816,16 @@
       "source": "en/telemetry-dashboard.md",
       "sourceHash": "bc539bdfbadd6371f885f40bf6d6c350491d2c0b13b5cd57626dce538dd93246",
       "translationHash": "7d3c8ada100f631ae3841539329ea459739e9c9a385f82e1e290dc55abf9b184"
+    },
+    "de/phobos-jumpjet-climb.md": {
+      "source": "en/phobos-jumpjet-climb.md",
+      "sourceHash": "aff653e4198cb2feef09e86ab0aaf979ef9273862a39e6a56bf9c9c59dd6e3c6",
+      "translationHash": "f6f0c682d1c4f4350eb8f344cfec3584a3724f9a79a3c37ec8f128502dd2f52f"
+    },
+    "zh-CN/phobos-jumpjet-climb.md": {
+      "source": "en/phobos-jumpjet-climb.md",
+      "sourceHash": "aff653e4198cb2feef09e86ab0aaf979ef9273862a39e6a56bf9c9c59dd6e3c6",
+      "translationHash": "fba641ec1d6d5b5f726a5035c544290ff53ed045f3059e3244f0ac43971f9cd2"
     }
   }
 }

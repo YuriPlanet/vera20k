@@ -1722,7 +1722,12 @@ impl RuleSet {
                 let array_index =
                     type_array_indices.get_or_insert(category, id, registry_index as i32);
                 if let Some(section) = ini.section(id) {
-                    let mut obj: ObjectType = ObjectType::from_ini_section(id, section, category);
+                    let mut obj: ObjectType = ObjectType::from_ini_section_with_defaults(
+                        id,
+                        section,
+                        category,
+                        &general.jumpjet_defaults,
+                    );
                     if category == ObjectCategory::Building {
                         obj.base_plan_type_index = array_index;
                     }

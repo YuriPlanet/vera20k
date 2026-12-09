@@ -163,7 +163,12 @@ impl LocomotorState {
     ) {
         match &mut self.runtime_payload {
             LocomotorRuntimePayload::Jumpjet(runtime) => {
-                runtime.link(jumpjet_params.unwrap_or(&obj.jumpjet_params))
+                runtime.link(jumpjet_params.unwrap_or(&obj.jumpjet_params));
+                runtime.set_type_flags(
+                    obj.jumpjet_climb_ignore_building,
+                    obj.jumpjet_rotate_on_crash,
+                    obj.jumpjet_allow_layer_deviation,
+                );
             }
             LocomotorRuntimePayload::Hover(runtime) => runtime.link(obj.turret_rot),
             LocomotorRuntimePayload::Fly(runtime) => runtime.link(
@@ -551,14 +556,22 @@ impl LocomotorState {
         }
     }
 
-    pub fn jumpjet_runtime_mut(
-        &mut self,
-    ) -> Option<&mut super::jumpjet_movement::JumpjetRuntime> {
+    pub fn jumpjet_runtime_mut(&mut self) -> Option<&mut super::jumpjet_movement::JumpjetRuntime> {
         match (self.kind, &mut self.runtime_payload) {
             (LocomotorKind::Jumpjet, LocomotorRuntimePayload::Jumpjet(state)) => {
                 Some(state.as_mut())
             }
             _ => None,
+        }
+    }
+
+    /// Phobos firing hook: aim the active Jumpjet locomotor at a target.
+    pub(crate) fn aim_jumpjet_facing(&mut self, facing: u16, frame: u32) -> bool {
+        match (self.active_kind(), &mut self.runtime_payload) {
+            (LocomotorKind::Jumpjet, LocomotorRuntimePayload::Jumpjet(state)) => {
+                state.aim_facing(facing, frame)
+            }
+            _ => false,
         }
     }
 
