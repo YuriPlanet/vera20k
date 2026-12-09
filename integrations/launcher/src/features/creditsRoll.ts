@@ -42,7 +42,8 @@ export function pickWatchLiveCreditsSpotlight(
   count = WATCH_LIVE_SPOTLIGHT_COUNT,
   rng: () => number = Math.random
 ): ContributorCredit[] {
-  const safeCount = Math.max(0, Math.min(CREDITS_CONTRIBUTOR_POOL.length, Math.floor(count)));
+  const finiteCount = Number.isFinite(count) ? Math.floor(count) : WATCH_LIVE_SPOTLIGHT_COUNT;
+  const safeCount = Math.max(0, Math.min(CREDITS_CONTRIBUTOR_POOL.length, finiteCount));
   return shuffleContributors(CREDITS_CONTRIBUTOR_POOL, rng).slice(0, safeCount);
 }
 

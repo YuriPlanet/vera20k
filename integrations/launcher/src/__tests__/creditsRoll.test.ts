@@ -221,10 +221,15 @@ describe('Orbital credits scroll math & 5-language localization', () => {
     expect(shuffledA.map((c) => c.handle)).not.toEqual(origHandles);
     expect(shuffledA.map((c) => c.handle)).not.toEqual(shuffledB.map((c) => c.handle));
 
-    const weirdRngVals = [Number.NaN, -5, 1.5, 0.5];
+    const weirdRngVals = [Number.NaN, -5, Number.NEGATIVE_INFINITY, 1.5, Number.POSITIVE_INFINITY, 0.5];
     let idx = 0;
     const clampedShuffle = shuffleContributors(['a', 'b', 'c', 'd'], () => weirdRngVals[idx++ % weirdRngVals.length]);
+    expect(clampedShuffle.length).toBe(4);
     expect(new Set(clampedShuffle)).toEqual(new Set(['a', 'b', 'c', 'd']));
+    expect(pickWatchLiveCreditsSpotlight(0, makePrng(1))).toEqual([]);
+    expect(pickWatchLiveCreditsSpotlight(-3, makePrng(1))).toEqual([]);
+    expect(pickWatchLiveCreditsSpotlight(999, makePrng(1)).length).toBe(CREDITS_CONTRIBUTOR_POOL.length);
+    expect(pickWatchLiveCreditsSpotlight(Number.NaN, makePrng(1)).length).toBe(WATCH_LIVE_SPOTLIGHT_COUNT);
 
     // buildCreditsTrackHtml renders all contributors in the randomized order with lead still at the bottom
     const extractTrackHandles = (html: string) => {
@@ -365,10 +370,14 @@ describe('Orbital credits controller DOM lifecycle & controls', () => {
     ).map((el) => el.textContent?.trim() || '');
     expect(handlesAfterLocale).toEqual(handlesBeforeLocale);
 
-    // Restart resets offset to 0 and resumes playback
+    // Restart resets offset to 0, preserves current contributor order, and resumes playback
     ctrl.restart();
     expect(ctrl.getState().offsetPx).toBe(0);
     expect(ctrl.getState().playing).toBe(true);
+    const handlesAfterRestart = Array.from(
+      document.querySelectorAll('#credits-roll-overlay .credits-person-handle')
+    ).map((el) => el.textContent?.trim() || '');
+    expect(handlesAfterRestart).toEqual(handlesBeforeLocale);
 
     // Escape closes cleanly and removes overlay + body class
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));

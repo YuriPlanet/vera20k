@@ -8669,7 +8669,8 @@ describe('Frontend regression suite', () => {
       expect(document.getElementById('watch-header-credits-btn')).not.toBeNull();
       assertNoDuplicateIds('empty watch live unified panel (connected)');
 
-      // Background renderAll() while staying on Watch Live keeps the current 6 spotlight cards steady
+      // Background renderAll() while staying on Watch Live keeps the current 6 spotlight cards steady,
+      // while clicking Refresh or leaving & returning to Watch Live draws a fresh random spotlight.
       const readWatchSpotlight = () =>
         Array.from(document.querySelectorAll('#watch-credits-showcase .grid > div > div:first-child')).map(
           (el) => el.textContent?.trim() || ''
@@ -8678,6 +8679,28 @@ describe('Frontend regression suite', () => {
       expect(spotlightBeforePoll.length).toBe(6);
       app.renderAll();
       expect(readWatchSpotlight()).toEqual(spotlightBeforePoll);
+
+      let randSeed = 12345;
+      const randomSpy = vi.spyOn(Math, 'random').mockImplementation(() => {
+        randSeed = (Math.imul(1664525, randSeed) + 1013904223) >>> 0;
+        return randSeed / 0x100000000;
+      });
+      try {
+        document.getElementById('watch-empty-refresh')!.click();
+        const spotlightAfterRefresh = readWatchSpotlight();
+        expect(spotlightAfterRefresh.length).toBe(6);
+        expect(spotlightAfterRefresh).not.toEqual(spotlightBeforePoll);
+        // Controls stay wired after Refresh re-render
+        expect(document.getElementById('watch-open-credits-btn')).not.toBeNull();
+
+        app.setTopSection('replays', 'replays');
+        app.setTopSection('multiplayer', 'watch');
+        const spotlightAfterRevisit = readWatchSpotlight();
+        expect(spotlightAfterRevisit.length).toBe(6);
+        expect(spotlightAfterRevisit).not.toEqual(spotlightAfterRefresh);
+      } finally {
+        randomSpy.mockRestore();
+      }
 
       // Signed-out empty Watch Live also keeps sign-in/guest actions and credits inside the single panel
       app.state.online.connected = false;
