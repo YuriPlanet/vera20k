@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { I18N, type UiLang } from '../i18n/translations';
 import {
   aiDifficultyToWireName,
   balanceTeams,
@@ -184,6 +187,29 @@ describe('VERA20k team & bulk seat tools parity', () => {
     const assigned12 = computeStartsByTeam(ring12, [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]);
     expect(new Set(assigned12).size).toBe(12);
     expect(assigned12.every((n) => n !== null && n >= 1 && n <= 12)).toBe(true);
+  });
+
+  it('names Quick Team Setup, Bulk Seat Actions and the quick teams heading as VERA online does', () => {
+    // VERA's own names for these lists are in the engine's src/i18n/vera20k.<lang>.ini. The
+    // launcher's CI runs only for launcher changes, so if these three engine strings change, this
+    // fails on the next launcher PR: copy the new words into teamTools in translations.ts.
+    const engineI18n = path.resolve(__dirname, '../../../../src/i18n');
+    const keys = {
+      quickTeamSetup: 'VERA:QuickTeamSetup',
+      bulkSeatActions: 'VERA:BulkSeatActions',
+      quickTeamsHeading: 'VERA:QuickTeams',
+    } as const;
+    for (const lang of Object.keys(I18N) as UiLang[]) {
+      const lines = fs.readFileSync(path.join(engineI18n, `vera20k.${lang}.ini`), 'utf8').split(/\r?\n/);
+      for (const [field, key] of Object.entries(keys) as [keyof typeof keys, string][]) {
+        const line = lines.find((l) => l.startsWith(`${key}=`));
+        expect(line, `${lang} ${key}`).toBeDefined();
+        // English keeps the launcher's Title Case; the words are VERA's.
+        expect(I18N[lang].teamTools[field].toLocaleLowerCase(), `${lang} ${field}`).toBe(
+          line!.slice(key.length + 1).trim().toLocaleLowerCase()
+        );
+      }
+    }
   });
 
   it('returns proper Bulk Seat Actions, free non-duplicate colors, and wire difficulty names', () => {

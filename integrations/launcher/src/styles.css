@@ -633,6 +633,31 @@ select.sc-input[data-dropdown-open="true"],
   border-color: rgba(128, 198, 255, 0.55);
 }
 
+/* A list that always shows its name (the team bar's Quick Team Setup and Bulk Seat Actions) is
+   as wide as that name, not its longest action: an invisible copy of the name sets the width. */
+.name-sized-select {
+  display: inline-grid;
+  flex-shrink: 0;
+}
+.name-sized-select > * {
+  grid-area: 1 / 1;
+}
+/* 1px, not 0: WebKit ignores a zero width and sizes a select to its longest item. */
+.name-sized-select > select {
+  width: 1px;
+  min-width: 100%;
+}
+.name-sized-select-name {
+  visibility: hidden;
+  height: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  /* The select's own sides (pl-2, .inline-select's chevron padding and border), plus 2px so a
+     rounding difference never clips the name. */
+  padding: 0 calc(1.15rem + 2px) 0 0.5rem;
+  border-inline: 1px solid transparent;
+}
+
 /* Quiet borderless command-bar & team-header action buttons */
 .ghost-action {
   color: #9ac4ec;
