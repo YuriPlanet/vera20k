@@ -221,13 +221,16 @@ impl Simulation {
         // converting a transport is the visible case, keeping its old capacity.
         self.substrate.change_miner_type(id, destination);
         health.apply_in_store(&mut self.substrate.entities, id);
-        crate::sim::shield::convert_shield_for_type_change(
+        let shield_idle_anim = crate::sim::shield::convert_shield_for_type_change(
             &mut self.substrate.entities,
             self.session.binary_frame() as i32,
             id,
             rules,
             destination.shield_type(),
         );
+        if let Some(anim) = shield_idle_anim {
+            self.scalar_delete_anim(anim);
+        }
         HouseTracking::register_object(&mut self.substrate, &mut self.houses, id);
         if self
             .substrate

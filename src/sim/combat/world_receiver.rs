@@ -1590,6 +1590,8 @@ fn commit_entity(
                         smudge_grid_slot: &mut world.map.smudge_grid,
                         dirty_cells: &mut world.dirty_cells,
                         alpha_shapes: &mut world.alpha_shapes,
+                        fog: &mut world.fog,
+                        expiry_listeners: &mut world.expiry_listeners,
                         power_states: &world.power_states,
                     };
                     crate::sim::shield::pre_receive_damage(

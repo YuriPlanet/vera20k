@@ -36,7 +36,7 @@ SelfHealing=0.0                     ; 浮点数，百分比或绝对值
 SelfHealing.Rate=0.0                ; 浮点数，游戏内分钟
 SelfHealing.RestartInCombat=true    ; 布尔
 SelfHealing.RestartInCombatDelay=0  ; 整数，游戏帧
-SelfHealing.EnabledBy=              ; TechnoType 列表
+SelfHealing.EnabledBy=              ; BuildingType 列表
 AllowTransfer=true                  ; 布尔，默认为已附着
 AllowTransfer.Convert=              ; 布尔，回退到 AllowTransfer
 ReceivedDamage.Minimum=-2147483648  ; 整数
@@ -140,7 +140,9 @@ Phobos 安装的钩子 `0x701900+0x6` 在 `TechnoClass::ReceiveDamage` 入口处
 
 - `IdleAnim.DetachOnCloak`：VERA 的 `AnimType` 不读取该标志，因此隐身对象会保留常驻动画，而 Phobos 会移除它。
 - `AreAnimsHidden` 在 VERA 中没有生产者，暂时没有外部状态能隐藏常驻动画。
-- `SyncShieldToAnother` 会转移护盾状态，但目标在下一次护盾访问时重新生成常驻动画，而不是把源对象的 `AnimClass` 指针一起搬过去。
+- `SyncShieldToAnother` 会转移护盾状态，但目标在下一次护盾访问时重新生成常驻动画，而不是把源对象的 `AnimClass` 指针一起搬过去。目的地原本已有护盾时，其 `AnimClass` 会被直接丢弃，不执行 `KillAnim`；源建筑经 `clear_source_building_shield` 丢弃护盾时也有同样缺口。
+- `ShieldBroken`：护盾吸收伤害并返回非负剩余伤害后，VERA 不会派发 Phobos 的 attached-tag `TriggerEvent::ShieldBroken`，监听该击破事件的触发器不会触发。
+- `ResponseAttack`/`Nonprovocative`：护盾完全吸收伤害（`Shield.PassPercent=0`）时，VERA 不会像 Phobos 那样发出建筑受袭或矿车受袭的雷达/EVA 提示，`Nonprovocative` 也未读取。
 
 负伤害移除寄生体已由 VERA 上游覆盖：`FootClass::ReceiveDamage` 前缀在任何负伤害包进入护盾阶段之前就移除寄生体，因此 Phobos 的 `ParasiteEatingMe` 分支不会产生第二次移除。
 

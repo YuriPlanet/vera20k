@@ -36,7 +36,7 @@ SelfHealing=0.0                     ; floating point value, percents or absolute
 SelfHealing.Rate=0.0                ; floating point value, ingame minutes
 SelfHealing.RestartInCombat=true    ; boolean
 SelfHealing.RestartInCombatDelay=0  ; integer, game frames
-SelfHealing.EnabledBy=              ; List of TechnoTypes
+SelfHealing.EnabledBy=              ; Liste von BuildingTypes
 AllowTransfer=true                  ; boolean, default attached
 AllowTransfer.Convert=              ; boolean, falls back to AllowTransfer
 ReceivedDamage.Minimum=-2147483648  ; integer
@@ -184,7 +184,15 @@ und Deploy-Transfer. Diese Teile sind noch offen:
   die Idle-Animation verbergen.
 - `SyncShieldToAnother` überträgt den Schildzustand, startet aber beim
   nächsten Schildbesuch des Ziels eine neue Idle-Animation, statt den
-  angehängten `AnimClass`-Zeiger der Quelle mitzunehmen.
+  angehängten `AnimClass`-Zeiger der Quelle mitzunehmen. Hatte das Ziel bereits
+  einen Schild, verliert es dessen `AnimClass` ohne `KillAnim`; ein Quellgebäude,
+  das über `clear_source_building_shield` abgelegt wird, hat dieselbe Lücke.
+- `ShieldBroken`: Nimmt ein Schild Schaden auf und gibt einen nichtnegativen
+  Rest zurück, löst VERA nicht Phobos' Attached-Tag-`TriggerEvent::ShieldBroken`
+  aus; Trigger, die darauf hören, feuern nicht.
+- `ResponseAttack`/`Nonprovocative`: Wenn ein Schild das ganze Paket absorbiert
+  (`Shield.PassPercent=0`), löst VERA nicht Phobos' Gebäude- oder
+  Erztransporter-Alarm aus, und `Nonprovocative` wird nicht gelesen.
 
 Der Negativschaden-Parasitenzweig ist bereits upstream in VERA abgedeckt: Das
 `FootClass::ReceiveDamage`-Präfix entfernt den Fresser bei jedem negativen

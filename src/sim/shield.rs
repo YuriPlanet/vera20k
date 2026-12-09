@@ -38,8 +38,11 @@ use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::wave::WaveStore;
+use crate::sim::vision::FogState;
 use crate::sim::world::gated::LifecycleTestEvents;
-use crate::sim::world::{AlphaShapes, FrameChannel, ObjectSubstrate, SimSoundEvent, Simulation};
+use crate::sim::world::{
+    AlphaShapes, ExpiryListeners, FrameChannel, ObjectSubstrate, SimSoundEvent, Simulation,
+};
 
 /// One `CDTimerClass` with the one bit [`CdTimer`] cannot carry: whether it was
 /// ever started. A never-started timer is neither `Completed` nor `InProgress`;
@@ -200,14 +203,9 @@ impl ShieldState {
         self.hp > 0 && self.online
     }
 
+    /// `ShieldClass`'s `EnabledByCheck` runs each AI visit; see [`tick`].
     pub fn online(&self) -> bool {
         self.online
-    }
-
-    /// `EnabledByCheck`: apply the type's `SelfHealing.EnabledBy` gate after
-    /// construction, when the owning object's type is known.
-    pub(crate) fn apply_self_healing_gate(&mut self, enabled: bool) {
-        self.self_healing_enabled = enabled;
     }
 
     /// `ShieldClass::IsBrokenAndNonRespawning` (`ShieldClass.h:66..69`): no
@@ -251,11 +249,15 @@ impl ShieldState {
         if !new.powered() {
             self.online = true;
         }
+        // `ConvertCheck`: an empty `SelfHealing.EnabledBy` turns the saved
+        // flag on before the same-type early return.
+        if new.self_healing_enabled_by().is_empty() {
+            self.self_healing_enabled = true;
+        }
         let respawning = self.hp <= 0;
         if !respawning && old.strength() > 0 {
             self.hp = ((f64::from(self.hp) * f64::from(new.strength())) / f64::from(old.strength()))
                 .round() as i32;
-            self.hp = self.hp.min(new.strength());
         }
         let respawning = respawning || self.hp <= 0;
         let (timer, modifier_timer, old_rate, new_rate, old_gain, new_gain) = if respawning {
@@ -307,6 +309,7 @@ impl ShieldState {
     /// then restarts or rescales its respawn timer.
     fn set_respawn(
         &mut self,
+        rules: &RuleSet,
         ty: &ShieldType,
         frame: i32,
         duration: i32,
@@ -338,7 +341,13 @@ impl ShieldState {
                 } else {
                     anim
                 },
-                weapon: weapon.or_else(|| ty.respawn_weapon().map(str::to_owned)),
+                weapon: weapon
+                    .filter(|name| rules.weapon(name).is_some())
+                    .or_else(|| {
+                        ty.respawn_weapon()
+                            .filter(|name| rules.weapon(name).is_some())
+                            .map(str::to_owned)
+                    }),
             });
             self.timers.respawn_wh_modifier.start(frame, duration);
         }
@@ -584,13 +593,26 @@ fn break_anim_names(rules: &RuleSet, shield: &ShieldWarheadRules, ty: &ShieldTyp
     }
 }
 
-/// `BreakShield`'s weapon (`ShieldClass.cpp:854`): the warhead's
-/// `Shield.BreakWeapon`, else the shield type's `BreakWeapon`.
-fn break_weapon_name(shield: &ShieldWarheadRules, ty: &ShieldType) -> Option<String> {
+/// `BreakShield`'s weapon (`ShieldClass.cpp:854`): the warhead's parsed
+/// `Shield.BreakWeapon`, else the shield type's. A warhead token the weapon
+/// catalog cannot resolve never reached Phobos's `WeaponTypeClass*` vector,
+/// so the type's weapon stays in force instead of a silent no-weapon.
+fn break_weapon_name(
+    rules: &RuleSet,
+    shield: &ShieldWarheadRules,
+    ty: &ShieldType,
+) -> Option<String> {
+    let parsed = |name: &str| {
+        rules
+            .weapon(name)
+            .is_some()
+            .then(|| name.to_owned())
+    };
     shield
         .break_weapon
-        .clone()
-        .or_else(|| ty.break_weapon().map(str::to_owned))
+        .as_deref()
+        .and_then(parsed)
+        .or_else(|| ty.break_weapon().and_then(parsed))
 }
 
 /// One `AnimExt::CreateRandomAnim` shield call
@@ -686,6 +708,24 @@ pub(crate) fn pre_receive_damage(
     let mut emissions = result.emissions;
     if let Some(target) = world.substrate.entities.get_mut(event.target_id) {
         target.seldom.shield = Some(Box::new(result.state));
+    }
+    // `BreakShield`'s `KillAnim` runs before the break animation is created.
+    if world
+        .substrate
+        .entities
+        .get(event.target_id)
+        .and_then(|target| target.seldom.shield.as_ref())
+        .is_some_and(|state| state.hp <= 0)
+        && let Some(mut state) = world
+            .substrate
+            .entities
+            .get_mut(event.target_id)
+            .and_then(|target| target.seldom.shield.take())
+    {
+        kill_idle_anim(world, &mut state);
+        if let Some(target) = world.substrate.entities.get_mut(event.target_id) {
+            target.seldom.shield = Some(state);
+        }
     }
     emissions.spawn_anims(world, rules);
     if let Some(base_size) = result.hit_flash_size {
@@ -950,7 +990,7 @@ fn shield_stage(
                     owner_house,
                     owner_object,
                 });
-                if let Some(weapon) = break_weapon_name(&warhead.shield, ty) {
+                if let Some(weapon) = break_weapon_name(rules, &warhead.shield, ty) {
                     emissions.shots.push(BreakShot {
                         weapon_name: weapon,
                         target_id: event.target_id,
@@ -1350,6 +1390,8 @@ pub(crate) struct ShieldWorld<'a> {
     pub(crate) smudge_grid_slot: &'a mut Option<SmudgeGrid>,
     pub(crate) dirty_cells: &'a mut DirtyCells,
     pub(crate) alpha_shapes: &'a mut AlphaShapes,
+    pub(crate) fog: &'a mut FogState,
+    pub(crate) expiry_listeners: &'a mut ExpiryListeners,
     pub(crate) power_states: &'a crate::sim::power_system::PowerStates,
 }
 
@@ -1411,6 +1453,32 @@ impl ShieldWorld<'_> {
             None,
         )
     }
+
+    /// `ShieldClass::KillAnim` reaches `AnimClass::UnInit`; keep the scalar
+    /// destructor so the owner flag and display registrations go with it.
+    fn kill_anim(&mut self, id: crate::sim::anim_class::AnimId) {
+        crate::sim::anim_class::scalar_delete_anim(
+            self.substrate,
+            self.terrain_objects,
+            self.fog,
+            self.sounds,
+            self.projectiles,
+            self.waves,
+            self.expiry_listeners,
+            self.smudge_grid_slot.as_ref(),
+            self.alpha_shapes,
+            id,
+        );
+    }
+}
+
+/// `ShieldClass::KillAnim`: drop the idle animation with the same full
+/// destructor `UnInit` runs, not a bare store removal.
+fn kill_idle_anim(world: &mut ShieldWorld<'_>, state: &mut ShieldState) {
+    if let Some(anim) = state.idle_anim.take() {
+        world.kill_anim(anim);
+    }
+    state.idle_anim_name = None;
 }
 
 /// Phobos TemporalClass_AI (71A88D) -> TechnoExt::UpdateTemporal ->
@@ -1445,47 +1513,53 @@ pub(crate) fn enter_temporal(
 /// plain type-conversion path (no `pOldShield`): an old shield whose type
 /// allows `AllowTransfer.Convert` survives unchanged; otherwise it retypes
 /// to the destination's shield type, scaling HP and the running recovery
-/// timer, or disappears when the destination has no shield.
+/// timer, or disappears when the destination has no shield. A removed shield
+/// returns the idle animation `KillAnim` would uninit, for the caller's
+/// animation owner to delete.
 pub(crate) fn convert_shield_for_type_change(
     entities: &mut crate::sim::entity_store::EntityStore,
     frame: i32,
     id: u64,
     rules: &RuleSet,
     destination_shield_type: Option<&str>,
-) {
+) -> Option<crate::sim::anim_class::AnimId> {
     let Some(actor) = entities.get_mut(id) else {
-        return;
+        return None;
     };
-    let Some(state) = actor.seldom.shield.as_ref() else {
-        return;
+    let Some(mut state) = actor.seldom.shield.take() else {
+        return None;
     };
     let old_name = state.type_name().to_owned();
     let Some(old_ty) = rules.shield_type(&old_name).cloned() else {
-        actor.seldom.shield = None;
-        return;
+        return state.idle_anim;
     };
     // VERA constructs every shield as attached; `AllowTransfer` only
     // matters for a shield that exists on the object.
     if old_ty.allow_transfer_convert(true) {
-        return;
+        if old_ty.self_healing_enabled_by().is_empty() {
+            state.self_healing_enabled = true;
+        }
+        actor.seldom.shield = Some(state);
+        return None;
     }
     let Some(new_ty) = destination_shield_type
         .and_then(|name| rules.shield_type(name))
         .cloned()
     else {
-        actor.seldom.shield = None;
-        return;
+        return state.idle_anim;
     };
     if new_ty.strength() <= 0 {
-        actor.seldom.shield = None;
-        return;
+        return state.idle_anim;
     }
-    if new_ty.name() == old_ty.name() {
-        return;
-    }
-    if let Some(state) = actor.seldom.shield.as_mut() {
+    if new_ty.name() != old_ty.name() {
         state.retype(&old_ty, &new_ty, frame);
     }
+    // `ConvertCheck` turns the flag on for the same-type early return too.
+    if new_ty.self_healing_enabled_by().is_empty() {
+        state.self_healing_enabled = true;
+    }
+    actor.seldom.shield = Some(state);
+    None
 }
 
 /// Phobos `ShieldClass::SyncShieldToAnother(TechnoClass* pFrom,
@@ -1534,6 +1608,10 @@ pub(crate) fn sync_shield_to_another(
     if new_ty.name() != old_ty.name() {
         state.retype(&old_ty, &new_ty, frame);
     }
+    // `ConvertCheck` also turns the flag on for the same-type path.
+    if new_ty.self_healing_enabled_by().is_empty() {
+        state.self_healing_enabled = true;
+    }
     // The idle animation belongs to the source object's attachment; the
     // destination creates its own on the next shield visit.
     state.idle_anim = None;
@@ -1573,6 +1651,57 @@ fn clear_source_building_shield(
     }
 }
 
+/// `EnabledByCheck` (`ShieldClass.cpp`): the type's
+/// `SelfHealing.EnabledBy` names owner buildings that keep self-healing and
+/// respawn active. Phobos stores `BuildingTypeClass*` in that list, so a
+/// name that is not a building of the loaded catalog is dropped; an empty
+/// resulting list enables every shield. A listed building must be non-offline,
+/// outside EMP and online, exactly as `BuildingClass::IsPowerOnline`.
+fn enabled_by_owner_building(
+    entities: &crate::sim::entity_store::EntityStore,
+    interner: &StringInterner,
+    houses: &Houses,
+    power_states: &crate::sim::power_system::PowerStates,
+    owner: crate::sim::intern::InternedId,
+    tokens: &[String],
+    rules: &RuleSet,
+) -> Option<bool> {
+    let configured: Vec<&str> = tokens
+        .iter()
+        .map(String::as_str)
+        .filter(|name| rules.building_type_index(name).is_some())
+        .collect();
+    if configured.is_empty() {
+        return None;
+    }
+    let Some(house) = houses.get(&owner) else {
+        return Some(false);
+    };
+    Some(house.base_projection().buildings().iter().any(|&building_id| {
+        let Some(building) = entities.get(building_id) else {
+            return false;
+        };
+        if building.deactivated.is_offline()
+            || entities.is_under_emp(building_id)
+            || !crate::sim::power_system::is_building_powered(
+                power_states.as_map(),
+                rules,
+                building,
+                interner,
+            )
+        {
+            return false;
+        }
+        interner
+            .object_type(building.type_ref(), rules)
+            .is_some_and(|object| {
+                configured
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&object.id))
+            })
+    }))
+}
+
 /// One `TechnoExt::OnEarlyUpdate -> ShieldClass::AI` visit, in the object's
 /// own AI turn.
 pub(crate) fn tick(
@@ -1598,9 +1727,19 @@ pub(crate) fn tick(
         || !entity.lifecycle.object_alive()
         || entity.sinking.is_active()
     {
-        if entity.health.current() <= 0 || !entity.lifecycle.object_alive() {
-            if let Some(entity) = world.substrate.entities.get_mut(id) {
-                entity.seldom.shield = None;
+        if entity.health.current() <= 0
+            || !entity.lifecycle.object_alive()
+            || entity.sinking.is_active()
+        {
+            // The shield pointer is gone; its attached idle animation still
+            // belongs to this object's animation owner until `UnInit`.
+            if let Some(mut dropped) = world
+                .substrate
+                .entities
+                .get_mut(id)
+                .and_then(|entity| entity.seldom.shield.take())
+            {
+                kill_idle_anim(world, &mut dropped);
             }
         }
         return ShieldEmissions::default();
@@ -1629,7 +1768,7 @@ pub(crate) fn tick(
         } else {
             state.timers.self_healing.pause(frame);
         }
-        apply_temporal_idle_action(&mut world.substrate.anims, ty, &mut state);
+        apply_temporal_idle_action(world, ty, &mut state);
         if let Some(entity) = world.substrate.entities.get_mut(id) {
             entity.seldom.shield = Some(Box::new(state));
         }
@@ -1644,19 +1783,21 @@ pub(crate) fn tick(
         return ShieldEmissions::default();
     }
 
-    // `EnabledByCheck`: `SelfHealing.EnabledBy` gates the type on its own
-    // current techno type. The type can change through deploy, undeploy or a
-    // conversion, so the visit re-reads it.
+    // `EnabledByCheck`: `SelfHealing.EnabledBy` names buildings in the owner's
+    // Building list, not the shield object's own type. The type can change
+    // through deploy, undeploy or a conversion, so the visit re-reads it.
     let enabled_by = ty.self_healing_enabled_by();
-    state.self_healing_enabled = enabled_by.is_empty()
-        || world
-            .interner
-            .object_type(entity.type_ref(), rules)
-            .is_some_and(|object| {
-                enabled_by
-                    .iter()
-                    .any(|id| id.eq_ignore_ascii_case(&object.id))
-            });
+    if let Some(enabled) = enabled_by_owner_building(
+        &world.substrate.entities,
+        world.interner,
+        world.houses,
+        world.power_states,
+        entity.owner(),
+        enabled_by,
+        rules,
+    ) {
+        state.self_healing_enabled = enabled;
+    }
 
     // `OnlineCheck` for a Powered shield type.
     if ty.powered() {
@@ -1669,14 +1810,7 @@ pub(crate) fn tick(
                 world.interner,
             );
         if !active {
-            if state.online {
-                state.online = false;
-            }
-            if state.hp <= 0 {
-                state.timers.respawn.pause(frame);
-            } else {
-                state.timers.self_healing.pause(frame);
-            }
+            state.online = false;
         } else if !state.online {
             state.online = true;
         }
@@ -1720,6 +1854,10 @@ pub(crate) fn tick(
             state.timers.self_healing.resume_if_paused(frame);
             self_healing(&mut state, ty, frame, &context, &mut emissions);
         }
+    } else if state.hp <= 0 {
+        state.timers.respawn.pause(frame);
+    } else {
+        state.timers.self_healing.pause(frame);
     }
 
     sync_idle_anim(
@@ -1748,7 +1886,7 @@ pub(crate) fn tick(
 /// `Temporal` sets `UnderTemporal`, `Paused` freezes the frame and
 /// `PausedTemporal` does both.
 fn apply_temporal_idle_action(
-    anims: &mut crate::sim::anim_class::AnimStore,
+    world: &mut ShieldWorld<'_>,
     ty: &ShieldType,
     state: &mut ShieldState,
 ) {
@@ -1757,10 +1895,10 @@ fn apply_temporal_idle_action(
     };
     let action = ty.idle_anim_temporal_action();
     if action.hides() {
-        kill_idle_anim(anims, state);
+        kill_idle_anim(world, state);
         return;
     }
-    let Some(anim) = anims.get_mut(anim_id) else {
+    let Some(anim) = world.substrate.anims.get_mut(anim_id) else {
         state.idle_anim = None;
         state.idle_anim_name = None;
         return;
@@ -1811,12 +1949,12 @@ fn sync_idle_anim(
         .or_else(|| ty.idle_anim(shield_ratio, yellow, red));
 
     if state.hp <= 0 {
-        kill_idle_anim(&mut world.substrate.anims, state);
+        kill_idle_anim(world, state);
         return;
     }
 
     if state.idle_anim_name.as_deref() != desired {
-        kill_idle_anim(&mut world.substrate.anims, state);
+        kill_idle_anim(world, state);
     }
     if state.idle_anim.is_none() {
         let Some(name) = desired else {
@@ -1850,13 +1988,13 @@ fn sync_idle_anim(
     if state.temporal {
         // The temporal visit never reaches this normal-AI owner; keep the
         // guard so a future caller cannot create an anim under a freeze.
-        apply_temporal_idle_action(&mut world.substrate.anims, ty, state);
+        apply_temporal_idle_action(world, ty, state);
         return;
     }
 
     let offline_action = (!state.online).then(|| ty.idle_anim_offline_action());
     if offline_action.is_some_and(|action| action.hides()) {
-        kill_idle_anim(&mut world.substrate.anims, state);
+        kill_idle_anim(world, state);
         return;
     }
 
@@ -1878,13 +2016,6 @@ fn sync_idle_anim(
         anim.clear_attach_effect_anim_temporal();
         anim.resume();
     }
-}
-
-fn kill_idle_anim(anims: &mut crate::sim::anim_class::AnimStore, state: &mut ShieldState) {
-    if let Some(anim) = state.idle_anim.take() {
-        anims.remove(anim);
-    }
-    state.idle_anim_name = None;
 }
 
 /// `ShieldClass::SelfHealing` (`ShieldClass.cpp:766..834`): the warhead
@@ -2103,8 +2234,8 @@ pub(crate) fn apply_shield_modifiers(
     // and destroys the shield.
     let mut removed_index: i32 = -1;
     let mut ratio = 1.0;
-    let existing = state.clone();
-    if let Some(current) = existing.as_ref() {
+    let mut existing = state.clone();
+    if let Some(current) = existing.as_mut() {
         let name = current.type_name().to_owned();
         let parsed_position = parsed_shield_type_names(rules, &shield.remove_types)
             .position(|token| token.eq_ignore_ascii_case(&name));
@@ -2115,6 +2246,7 @@ pub(crate) fn apply_shield_modifiers(
             if let Some(ty) = rules.shield_type(&name) {
                 ratio = current.health_ratio(ty);
             }
+            kill_idle_anim(world, current);
             state = None;
         }
     }
@@ -2171,6 +2303,7 @@ pub(crate) fn apply_shield_modifiers(
                     // Value doesn't matter here, it's just for restarting timer
                     // (`Detonate.cpp:421..427`).
                     new_state.set_respawn(
+                        rules,
                         new_ty,
                         frame,
                         0,
@@ -2192,6 +2325,9 @@ pub(crate) fn apply_shield_modifiers(
                         -1,
                         true,
                     );
+                }
+                if let Some(current) = state.as_mut() {
+                    kill_idle_anim(world, current);
                 }
                 state = Some(Box::new(new_state));
             }
@@ -2243,7 +2379,7 @@ pub(crate) fn apply_shield_modifiers(
                 owner_house,
                 Some(target_id),
             );
-            if let Some(weapon) = break_weapon_name(shield, ty) {
+            if let Some(weapon) = break_weapon_name(rules, shield, ty) {
                 let impact = world
                     .substrate
                     .entities
@@ -2264,6 +2400,9 @@ pub(crate) fn apply_shield_modifiers(
             }
             if let Some(current) = state.as_mut() {
                 break_shield_state(current, ty, frame);
+                if current.hp <= 0 {
+                    kill_idle_anim(world, current);
+                }
             }
         }
 
@@ -2287,6 +2426,7 @@ pub(crate) fn apply_shield_modifiers(
                 .collect();
             if let Some(current) = state.as_mut() {
                 current.set_respawn(
+                    rules,
                     ty,
                     frame,
                     shield.respawn_duration,

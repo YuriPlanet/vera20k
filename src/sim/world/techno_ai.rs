@@ -1510,6 +1510,8 @@ fn techno_ai_shell(
             smudge_grid_slot: &mut sim.map.smudge_grid,
             dirty_cells: &mut sim.dirty_cells,
             alpha_shapes: &mut sim.alpha_shapes,
+            fog: &mut sim.fog,
+            expiry_listeners: &mut sim.expiry_listeners,
             power_states: &sim.power_states,
         };
         let shield_emissions = crate::sim::shield::tick(&mut shield_world, id, rules);

@@ -286,17 +286,10 @@ impl Simulation {
             && let Some(ty) = rules.shield_type(name)
             && ty.strength() > 0
         {
-            let mut state = crate::sim::shield::ShieldState::new(
+            let state = crate::sim::shield::ShieldState::new(
                 name.to_owned(),
                 ty.initial_strength(),
                 ty.strength(),
-            );
-            let enabled_by = ty.self_healing_enabled_by();
-            state.apply_self_healing_gate(
-                enabled_by.is_empty()
-                    || enabled_by
-                        .iter()
-                        .any(|id| id.eq_ignore_ascii_case(&object.id)),
             );
             ge.seldom.shield = Some(Box::new(state));
         }

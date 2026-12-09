@@ -399,7 +399,8 @@ impl ShieldType {
     }
 
     /// `SelfHealing.EnabledBy`: empty means every shield object; otherwise
-    /// only a techno type whose id is in the list enables self healing.
+    /// only an owner building type whose id is in the list enables self
+    /// healing and respawn. The field is `BuildingTypeClass*` in Phobos.
     pub fn self_healing_enabled_by(&self) -> &[String] {
         &self.self_healing_enabled_by
     }

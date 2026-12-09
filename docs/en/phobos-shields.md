@@ -39,7 +39,7 @@ SelfHealing=0.0                     ; floating point value, percents or absolute
 SelfHealing.Rate=0.0                ; floating point value, ingame minutes
 SelfHealing.RestartInCombat=true    ; boolean
 SelfHealing.RestartInCombatDelay=0  ; integer, game frames
-SelfHealing.EnabledBy=              ; List of TechnoTypes
+SelfHealing.EnabledBy=              ; List of BuildingTypes
 AllowTransfer=true                  ; boolean, default attached
 AllowTransfer.Convert=              ; boolean, falls back to AllowTransfer
 ReceivedDamage.Minimum=-2147483648  ; integer
@@ -238,7 +238,15 @@ parts are still open:
   animation yet.
 - `SyncShieldToAnother` moves the shield state but starts a fresh idle
   animation on the destination's next visit instead of carrying the source's
-  attached `AnimClass` pointer across.
+  attached `AnimClass` pointer across. A destination that already had a shield
+  loses that shield's `AnimClass` without `KillAnim`, and a source Building
+  dropped through `clear_source_building_shield` has the same gap.
+- `ShieldBroken`: a shield that absorbs damage and returns a non-negative
+  remainder does not raise Phobos's attached-tag `TriggerEvent::ShieldBroken`,
+  so triggers listening for that break event do not fire.
+- `ResponseAttack`/`Nonprovocative`: when a shield absorbs the whole packet
+  (`Shield.PassPercent=0`) VERA does not emit Phobos's building-under-attack
+  or harvester-attacked radar/EVA response, and `Nonprovocative` is unread.
 
 The negative-damage parasite arm is already covered upstream in VERA: the
 `FootClass::ReceiveDamage` prefix removes the eater on any negative packet
