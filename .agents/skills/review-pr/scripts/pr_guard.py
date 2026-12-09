@@ -35,15 +35,18 @@ ACCEPTED_AGENTS_COMMITS: set[str] = {
     '50a6d0359d7d4a7a1139fcbcfc77bdb17411a23d',  # libi: Platforms and shells (engine/shell split)
 }
 
-# Steer agents (AGENTS.md/CLAUDE.md at any depth, skills, hooks, settings) or
-# run on maintainer machines (CI, Cargo config, build scripts, the build runner,
-# and the Gradle wrapper, build scripts and properties that build the APK).
+# Steer agents (AGENTS.md, CLAUDE.md and their override files at any depth,
+# skills, hooks, settings) or run on maintainer machines (CI, Cargo config,
+# build scripts, the build runner, and the Gradle wrapper, build scripts and
+# properties that build the APK). Any letter case: macOS and Windows checkouts
+# read agents.md as AGENTS.md.
 PROTECTED = re.compile(
-    r'(^|/)(AGENTS|CLAUDE)\.md$|^\.(agents|claude|codex|github|cargo|vscode)/|(^|/)build\.rs$'
-    r'|(^|/)Cargo\.(toml|lock)$|^rust-toolchain|^\.git(attributes|modules|ignore)$'
+    r'(?i)(^|/)(AGENTS(\.override)?|CLAUDE(\.local)?)\.md$|^\.(agents|claude|codex|github|cargo|vscode)/'
+    r'|(^|/)build\.rs$|(^|/)Cargo\.(toml|lock)$|^rust-toolchain|^\.git(attributes|modules|ignore)$'
     r'|^tools/(cargo_run|prepare_checkout|run_tests|skill_sync)\.py$|\.(sh|ps1|bat|cmd)$'
     r'|(^|/)gradlew$|\.gradle(\.kts)?$|(^|/)gradle(-wrapper)?\.(properties|jar)$')
-MAINTAINER_ONLY = re.compile(r'(^|/)AGENTS\.md$')
+# Codex reads AGENTS.override.md in place of AGENTS.md.
+MAINTAINER_ONLY = re.compile(r'(?i)(^|/)AGENTS(\.override)?\.md$')
 # Code marked this way differs from gamemd on purpose, for speed at 20,000 units.
 # AGENTS.md keeps it, and a PR seldom says that it undoes one.
 SIM_SCALE = 'sim-scale deviation'
@@ -90,7 +93,8 @@ IDENTITY_PATHS = re.compile(
 
 
 def parse_diff(diff: str) -> dict[str, dict]:
-    """Added and removed lines per file (new path), plus binary markers, from `gh pr diff`."""
+    """Added and removed lines per file (new path), plus binary markers and a rename's old path,
+    from `gh pr diff`."""
     files: dict[str, dict] = {}
     current = None
     for line in diff.splitlines():
@@ -99,6 +103,8 @@ def parse_diff(diff: str) -> dict[str, dict]:
             number = 0
         elif current is None:
             continue
+        elif line.startswith('rename from '):
+            current['renamed_from'] = line.removeprefix('rename from ')
         elif line.startswith('@@'):
             match = re.search(r'\+(\d+)', line)
             number = int(match.group(1)) - 1 if match else 0
@@ -233,7 +239,9 @@ def main(argv: list[str] | None = None) -> int:
                          'author,baseRefName,body,commits,files,headRefName,headRefOid,headRepositoryOwner,'
                          'maintainerCanModify,title'))
     files = parse_diff(gh('pr', 'diff', args.number, '--repo', args.repo))
-    paths = sorted({f['path'] for f in view['files']} | set(files))
+    # A rename's old path counts too: renaming AGENTS.md away edits it.
+    paths = sorted({f['path'] for f in view['files']} | set(files)
+                   | {f['renamed_from'] for f in files.values() if 'renamed_from' in f})
     author = view['author']['login']
     commit_authors = {a.get('login') or a.get('email', '?') for c in view['commits'] for a in c['authors']}
     # Verified GitHub accounts of every AGENTS.md commit on the default branch,
