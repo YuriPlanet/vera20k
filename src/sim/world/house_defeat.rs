@@ -1916,3 +1916,57 @@ fn take_blowup_trace() -> Vec<EntityDamageEvent> {
 #[cfg(all(test, tests_sim_world_c_o))]
 #[path = "house_defeat_tests.rs"]
 mod tests;
+
+impl super::Simulation {
+    /// `flag_house_to_win` on the world's owners.
+    pub fn flag_house_to_win(
+        &mut self,
+        owner: InternedId,
+        rules: &RuleSet,
+        skip_timer: bool,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        flag_house_to_win(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.trigger_effects,
+            &mut self.sound_events,
+            &mut self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            owner,
+            rules,
+            skip_timer,
+            effects,
+        )
+    }
+
+    /// `flag_house_to_lose` on the world's owners.
+    pub fn flag_house_to_lose(
+        &mut self,
+        owner: InternedId,
+        rules: &RuleSet,
+        skip_timer: bool,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        flag_house_to_lose(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.trigger_effects,
+            &mut self.sound_events,
+            &mut self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            owner,
+            rules,
+            skip_timer,
+            effects,
+        )
+    }
+}

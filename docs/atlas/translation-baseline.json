@@ -529,8 +529,8 @@
     },
     "de/phobos-center-pause-menu.md": {
       "source": "en/phobos-center-pause-menu.md",
-      "sourceHash": "7b7ae30ab1b75084ecc4f79b3f592cc92b72c61fdf210b698e4b82eab0431d68",
-      "translationHash": "ae8a3530637d4934a06621010e6ef5ae63188c0e8efd60a9a00822743ae840cf"
+      "sourceHash": "d8db796783e400894ca08eca7e789e04d739de8c90412efd336b8f4e9fff2537",
+      "translationHash": "9a78c2eed0453f7f6f6b4f5a7f2f43eb7460ebf4b647a109c50f7c37a7c5fce1"
     },
     "de/phobos-critical-hit.md": {
       "source": "en/phobos-critical-hit.md",
@@ -599,8 +599,8 @@
     },
     "de/phobos-power-plant-enhancer.md": {
       "source": "en/phobos-power-plant-enhancer.md",
-      "sourceHash": "1e5b6328e5702b624038ea1447fa3655124b48ae3c7768533715d2f6ab3d450c",
-      "translationHash": "a299943a3669395ac0ac28865c4bc9f7adf1453303c24e210d54594e3c1c2d1c"
+      "sourceHash": "8f2e7d0891f91973fe52ce5b3048ea2b2348c7c09f993bd3c2839061d8d244a5",
+      "translationHash": "cff0be6418fb2b2b28041d3102f1acf2359cfb0821aacc4e68bb16bc9ae517c2"
     },
     "de/phobos-power-surplus.md": {
       "source": "en/phobos-power-surplus.md",
@@ -659,8 +659,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "daae93d680cf3130882cd5fcfea1ef0bc97ad9e0d364c6c23fa97ed56ccbddd4",
-      "translationHash": "043b48abd68759571800bbb10963c65a84016b4ed20ff3cc72eab6bc8d5dea9e"
+      "sourceHash": "b823049af5fe588464221e8e96226527c39d831307c047378bb16816899d1d35",
+      "translationHash": "6cd0395b76b40123a7748c1ee0819dab03543b9b8c24e1692218cba4f65fd226"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1399,8 +1399,8 @@
     },
     "zh-CN/phobos-center-pause-menu.md": {
       "source": "en/phobos-center-pause-menu.md",
-      "sourceHash": "7b7ae30ab1b75084ecc4f79b3f592cc92b72c61fdf210b698e4b82eab0431d68",
-      "translationHash": "fdc32f1601c144f616df818d63ee76f2ca37a256111c2bb1f466b16c5afdc3e9"
+      "sourceHash": "d8db796783e400894ca08eca7e789e04d739de8c90412efd336b8f4e9fff2537",
+      "translationHash": "9f77ddc3251ff28578af7de6382126de5621a24ad890196f36b18444ff4a6c43"
     },
     "zh-CN/phobos-critical-hit.md": {
       "source": "en/phobos-critical-hit.md",
@@ -1469,8 +1469,8 @@
     },
     "zh-CN/phobos-power-plant-enhancer.md": {
       "source": "en/phobos-power-plant-enhancer.md",
-      "sourceHash": "1e5b6328e5702b624038ea1447fa3655124b48ae3c7768533715d2f6ab3d450c",
-      "translationHash": "f3b1ced6092e3939a31dd5cdb5e5535a33e9b1b7d45d806b18698300e29e99fb"
+      "sourceHash": "8f2e7d0891f91973fe52ce5b3048ea2b2348c7c09f993bd3c2839061d8d244a5",
+      "translationHash": "8895e2abf54b854415692966cfa7ffaf181153605910760b5fb3832199e60422"
     },
     "zh-CN/phobos-power-surplus.md": {
       "source": "en/phobos-power-surplus.md",
@@ -1529,13 +1529,13 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "daae93d680cf3130882cd5fcfea1ef0bc97ad9e0d364c6c23fa97ed56ccbddd4",
-      "translationHash": "3a3b077040e60cc591b81fe115d81503a78351c3a79b4b261ba8bb41b7f9a487"
+      "sourceHash": "b823049af5fe588464221e8e96226527c39d831307c047378bb16816899d1d35",
+      "translationHash": "b68668b3d4e95b9c44bce35f6eb7002c30eaf0deaf8df4af98eec635d8b0b941"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",
-      "sourceHash": "2e08195bacc31e58b0495693366eff713af53c61fa7916215e902d38e9322e22",
-      "translationHash": "63b085fb0af836bcb514a3e600822a1bc33554614f58fab9148c9403ad7786a5"
+      "sourceHash": "ad4781d646ddaf7a5e361f648c4ec6a6ad1ee57fa30e18f0e58b9cb979207060",
+      "translationHash": "f8190e00f0d9a030f39f27a8bb43b11f976f584197be5211e2867cbe411f3074"
     },
     "zh-CN/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1811,6 +1811,11 @@
       "source": "en/ai-mass-team-phase.md",
       "sourceHash": "cdf2f6d83954aaa610f5a6c5e192a136ba2470234f269f36590ac9ee1b32c198",
       "translationHash": "06e96289925a1a77cea63e4b32ec0954bde1847473753022a45f107522469bb4"
+    },
+    "zh-CN/telemetry-dashboard.md": {
+      "source": "en/telemetry-dashboard.md",
+      "sourceHash": "bc539bdfbadd6371f885f40bf6d6c350491d2c0b13b5cd57626dce538dd93246",
+      "translationHash": "7d3c8ada100f631ae3841539329ea459739e9c9a385f82e1e290dc55abf9b184"
     }
   }
 }

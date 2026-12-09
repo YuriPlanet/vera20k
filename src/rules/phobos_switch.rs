@@ -10,7 +10,11 @@
 //! that section, or when one of its Rules passes found such a key
 //! ([`PhobosInputs`]). Only the readers of the Phobos pieces that run in every
 //! build open that scope: the parallel AI queue limits
-//! (`rules::phobos_parallel_ai_queues`), the last-legs sale, hunt and
+//! (`rules::phobos_parallel_ai_queues`), building type select
+//! (`[General] BuildingTypeSelectable`), optional placement preview
+//! (`[AudioVisual] PlacementPreview`, `PlacementPreview.Translucency`,
+//! `PlacementGrid.Translucency`, `PlacementGrid.TranslucencyWithPreview` and a
+//! BuildingType's `PlacementPreview*` keys), the last-legs sale, hunt and
 //! regroup switches (`[General] AIFireSale`, `AIFireSaleDelay`, `AIAllToHunt`,
 //! `GatherWhenMCVDeploy`), the AI's spare power (`[AI] EnablePowerSurplus`,
 //! `PowerSurplus.ScaleToDrainAmount`), the target zone scan (a TechnoType's
@@ -36,7 +40,10 @@
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
 //! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), and the optional
 //! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
-//! a SuperWeaponType's sidebar keys).
+//! a SuperWeaponType's sidebar keys), the custom ore spawners (a
+//! TerrainType's `SpawnsTiberium.*` keys), and the power plant enhancers (a
+//! BuildingType's `PowerPlantEnhancer.*` keys and `PowerPlant.DamageFactor`,
+//! and `[AudioVisual] ShowPowerPlantEnhancerRange`).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

@@ -7,6 +7,7 @@ use vera20k_wasm_ext::triggers::{ACTION_MODULE, EVENT_TAKE_DAMAGE};
 use vera20k_wasm_ext::{EventRecord, Export, Fault};
 
 use super::ini_triggers::IniTriggers;
+use super::{ExtModulesSlotExt, SimExtModulesExt};
 use super::{ModuleSource, PreparedExtModules};
 use crate::headless_scenario::HeadlessScenario;
 use crate::rules::ini_parser::IniFile;
@@ -206,7 +207,7 @@ fn an_e1_tag_trigger_runs_its_stock_action_and_delivers_a_filtered_hit() {
     let actions = triggers
         .get(trigger)
         .expect("the INI trigger stays")
-        .actions_for_test();
+        .actions();
     assert!(actions.iter().all(|a| a.kind != ACTION_MODULE));
     hit(&mut scene, e1, 1);
     scene.tick();
@@ -271,6 +272,7 @@ fn ini_triggers_survive_a_save() {
         0,
     );
     let mut loaded = GameSnapshot::load(&bytes).expect("save loads").sim;
+    crate::headless_scenario::attach_sim_drivers(&mut loaded);
     loaded
         .restore_after_snapshot_load()
         .expect("modules restore");

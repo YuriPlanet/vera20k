@@ -76,6 +76,27 @@ fn uimd_expands_its_includes_in_an_ares_game() {
 }
 
 #[test]
+fn uimd_include_reaches_the_sidebar_readers() {
+    let directory = TestDirectory::new("uimd-sidebar-includes");
+    directory.write("uimd.ini", b"[#include]\n0=mine.ini\n");
+    directory.write(
+        "mine.ini",
+        b"[Sidebar]\nCenterPauseMenuBackground=yes\nSuperWeaponSidebar=yes\n",
+    );
+
+    let ares = AssetManager::from_loose_root_with_ares_for_test(directory.path());
+    let ini = select_uimd(&ares).expect("uimd.ini is present");
+    assert!(crate::rules::phobos_pause_menu::PauseMenuUi::from_ini(&ini).center_background);
+    assert!(crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi::from_ini(&ini).enabled);
+
+    // A stock game leaves the include inert, so the keys are not seen there.
+    let stock = AssetManager::from_loose_root_for_test(directory.path());
+    let ini = select_uimd(&stock).expect("uimd.ini is present");
+    assert!(!crate::rules::phobos_pause_menu::PauseMenuUi::from_ini(&ini).center_background);
+    assert!(!crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi::from_ini(&ini).enabled);
+}
+
+#[test]
 fn selected_sources_hash_consumed_bytes_and_survive_disk_changes() {
     let directory = TestDirectory::new("rules-selection");
     let root = b"[General]\r\nBuildSpeed=.7\r\nFlightLevel=1500\r\n";

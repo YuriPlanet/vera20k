@@ -51,7 +51,11 @@ fn compiled_capability_controls_real_readers_and_roundtrip() {
             );
             assert_eq!(delivery.unit_delivery.as_ref().unwrap().types.len(), 1);
         } else {
-            assert_eq!(reveal.money_amount, 0);
+            // `Money.Amount` is also a Phobos key, so it is read when Ares is
+            // absent; the remaining Ares-only payloads stay at their stock
+            // values, and Phobos still opens from this key.
+            assert!(rules.phobos(), "Money.Amount opens the Phobos switch");
+            assert_eq!(reveal.money_amount, -500);
             assert!(reveal.building_requirements.is_none());
             for id in ["STRIKE", "DELIVERY"] {
                 let sw = rules.super_weapon(id).unwrap();

@@ -171,7 +171,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          and drops any team that stamped; recruit candidate indexing never looks a cell up",
     ),
     (
-        "sim/vera_commander/mod.rs",
+        "sim/commander_bridge.rs",
         2,
         "never looks a cell up: a VERA commander's witness walk and the sight \
          index a pass's deaths share read each object's owner, life, limbo, \

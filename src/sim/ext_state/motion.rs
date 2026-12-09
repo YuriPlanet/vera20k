@@ -63,7 +63,7 @@
 //! mission stay, and its locomotor carries on from where the push left it.
 //! A new `Push` replaces the object's push; a refused step, a `Teleport`,
 //! a `Convert` or the object leaving ends it. A push is kept per object in
-//! [`ModuleMotions`] (saved and hashed while one runs) and waits while the
+//! `ModuleMotions` (saved and hashed while one runs) and waits while the
 //! object is not a mover here (in a transport, warping, a step in flight).
 //!
 //! `SetFacing` (100045, code 1045): `value` the body facing 0..255; the
@@ -97,8 +97,8 @@
 
 use std::collections::BTreeMap;
 
-use vera20k_wasm_ext::Status;
-use vera20k_wasm_ext::decide::{EVENT_MOVE_FRAME, MoveStep};
+use vera20k_wasm_ext_abi::Status;
+use vera20k_wasm_ext_abi::decide::{EVENT_MOVE_FRAME, MoveStep};
 
 use super::ModuleEvent;
 use super::decide::DecideAsk;
@@ -165,6 +165,7 @@ impl ModuleMotions {
         self.pushes.is_empty()
     }
 
+    /// Ends `id`'s module push, if it has one.
     pub(crate) fn end_push(&mut self, id: u64) {
         if !self.pushes.is_empty() {
             self.pushes.remove(&id);
@@ -491,7 +492,8 @@ fn module_ground_step(
             object_placement_scope.depth(),
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
-            &substrate.entities, &substrate.slave_managers,
+            &substrate.entities,
+            &substrate.slave_managers,
             interner,
             terrain_objects,
             session,
@@ -569,7 +571,7 @@ fn module_ground_step(
 }
 
 /// `Push` on object `id` toward `cell` (module docs).
-pub(crate) fn start_module_push(
+pub fn start_module_push(
     entities: &mut EntityStore,
     ext_modules: &mut ExtModules,
     id: u64,

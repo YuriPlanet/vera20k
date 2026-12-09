@@ -636,7 +636,7 @@ pub(super) const HUT_SHUN_FRAMES: u32 = 9000;
 /// Ends its engineers' ways to bridge repair huts (and tech buildings) that
 /// are over: the bridge is whole again / building captured, the engineer is
 /// gone, or it came no nearer for [`HUT_STALL_FRAMES`].
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_commander))]
 pub(super) fn follow_hut_trips(state: &mut ArmyState, view: &View, log: &mut Vec<String>) {
     follow_trips(state, view, false, |_| false, |_| false, |_, _| false, log);
 }

@@ -22,7 +22,8 @@ impl MinerStore {
         &self.records
     }
 
-    pub(crate) fn get(&self, id: u64) -> Option<&Miner> {
+    /// Miner `id`'s record.
+    pub fn get(&self, id: u64) -> Option<&Miner> {
         self.records.get(&id)
     }
 

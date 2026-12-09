@@ -79,7 +79,7 @@ pub use departure::{DepartureRoute, depart_cargo_head, exit_cell_position};
 #[cfg(any(test, feature = "test-support"))]
 pub use departure::{depart_cargo_head_at_for_test, reveal_unloaded_passenger};
 
-use vera20k_wasm_ext::triggers::{EVENT_PASSENGER_ADDED, EVENT_TRANSPORT_ENTERED};
+use vera20k_wasm_ext_abi::triggers::{EVENT_PASSENGER_ADDED, EVENT_TRANSPORT_ENTERED};
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -831,7 +831,7 @@ impl PassengerRole {
     /// aircraft unloads (`0x004151E0`, KickOutUnit `0x00415B10`) keeps it
     /// until that aircraft dies, through any garrison or cargo he enters (no
     /// retail `[AircraftTypes]` entry has `Passengers=`).
-    pub(crate) fn transporter(&self) -> Option<u64> {
+    pub fn transporter(&self) -> Option<u64> {
         self.transporter
     }
 
@@ -904,6 +904,7 @@ impl PassengerRole {
 
     /// Attach without touching Transporter: a `CargoClass::AddPassenger`
     /// caller or a garrison ([`Self::transporter`]).
+    #[doc(hidden)]
     pub(crate) fn set_inside_transport(&mut self, transport_id: u64, open_topped: bool) {
         self.set_carrier_link(CarrierLink {
             transport_id,
@@ -1057,7 +1058,7 @@ impl PassengerRole {
 }
 
 impl Simulation {
-    /// [`can_enter_transport`] for the client, which holds the world.
+    /// `can_enter_transport` for the client, which holds the world.
     pub fn can_enter_transport(
         &self,
         rules: &RuleSet,

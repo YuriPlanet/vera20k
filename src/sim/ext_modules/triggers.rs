@@ -41,9 +41,11 @@
 //! - The "flag" an event site checks is a per-kind test, then a map lookup
 //!   by subject, not a side column in entity storage (RFC 15.1, item 1).
 
+use super::client_outbox::SimExtClientOutbox;
+use super::{SimExtModulesExt, SimExtRuntime, ext_runtime_mut, ext_slots, ext_slots_mut};
 use vera20k_wasm_ext::triggers::{
-    ACTION_MODULE, ACTION_SET_VAR, ActionDef, ActionTarget, EVENT_TIMER, EventDef,
-    FLAG_STARTS_DISABLED, FilterClause, FilterSubject, VarTarget,
+    ACTION_MODULE, ACTION_SET_VAR, ActionDef, ActionTarget, EVENT_TIMER, EventDef, FilterClause,
+    FilterSubject, VarTarget,
 };
 use vera20k_wasm_ext::{
     EventRecord, Fault, Invalid, NAME_PROJECTILE, NAME_TECHNO_TYPE, NAME_WARHEAD, NAME_WEAPON,
@@ -57,7 +59,6 @@ use super::{
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::chains::defer_module_firing;
 use crate::sim::ext_modules::events::module_event_admits;
 use crate::sim::ext_modules::events::module_poll_holders;
 use crate::sim::houses::Houses;
@@ -65,72 +66,13 @@ use crate::sim::intern::StringInterner;
 use crate::sim::rng::SimRng;
 use crate::sim::trigger_runtime::trigger_difficulty;
 use crate::sim::trigger_runtime::{
-    MAX_BACKLOG_RECORDS, MAX_QUEUED_RECORDS, MAX_RECORDS_PER_FRAME, ModuleTrigger, StockInput,
-    TriggerScope,
+    MAX_BACKLOG_RECORDS, MAX_QUEUED_RECORDS, MAX_RECORDS_PER_FRAME, ModuleTrigger, TriggerScope,
 };
 use crate::sim::world::entity_object_type;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::{FrameEffects, Simulation};
 
-/// An occurrence an event site hands over. Unset integers stay −1 and
-/// unset references 0, as the record layout asks.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ModuleEvent {
-    pub(crate) kind: i32,
-    /// Creation serial, 0 for none.
-    pub(crate) subject: u64,
-    pub(crate) other: u64,
-    pub(crate) projectile: u64,
-    /// In cells.
-    pub(crate) cell: Option<(u16, u16)>,
-    pub(crate) value: i64,
-    pub(crate) value2: i64,
-    pub(crate) id: i32,
-    /// Record the subject's position (`x`, `y`, `z`).
-    pub(crate) at_subject: bool,
-    /// A position in leptons the record carries instead (`Detonated`'s
-    /// detonation point).
-    pub(crate) at: Option<[i32; 3]>,
-    /// The house the record carries instead of the trigger's (array index).
-    pub(crate) house: Option<u32>,
-    /// A polling event's index in the trigger it is checked for: only that
-    /// event latches.
-    pub(crate) poll: Option<usize>,
-    /// Weapon, warhead and projectile type IDs whose type bindings the
-    /// event reaches (−1 for none); not part of the record.
-    pub(crate) weapon: i32,
-    pub(crate) warhead: i32,
-    pub(crate) projectile_type: i32,
-    /// What a stock event's raise handed its Tag funnel, which the Ares
-    /// predicates read; not part of the record.
-    pub(crate) stock: StockInput,
-    /// The modifier handle of a modifier event, 0 for none.
-    pub(crate) modifier: u64,
-}
-
-impl ModuleEvent {
-    pub(crate) const fn new(kind: i32, subject: u64) -> Self {
-        Self {
-            kind,
-            subject,
-            other: 0,
-            projectile: 0,
-            cell: None,
-            value: -1,
-            value2: -1,
-            id: -1,
-            at_subject: false,
-            at: None,
-            house: None,
-            poll: None,
-            weapon: -1,
-            warhead: -1,
-            projectile_type: -1,
-            stock: StockInput::NONE,
-            modifier: 0,
-        }
-    }
-}
+pub use crate::sim::ext_state::event_types::ModuleEvent;
 
 /// A variable a trigger may read or write, with the scope its holder must
 /// have: Red Alert 2 variables are global, `vera.vars` ones (from 1000) have
@@ -219,7 +161,7 @@ impl Host<'_, '_> {
         for event in &def.events {
             for clause in &event.clauses {
                 if let FilterSubject::Var { var, target } = clause.subject {
-                    check_clause_variable(&self.sim.ext_modules.vars, var, target)?;
+                    check_clause_variable(self.sim.ext_modules.vars(), var, target)?;
                 }
             }
             let this = match self.event_scope(event)? {
@@ -268,24 +210,11 @@ impl Host<'_, '_> {
         // nothing (RFC 0001 section 6h).
         let mut actions = def.actions.clone();
         for action in actions.iter_mut().filter(|a| a.kind == ACTION_MODULE) {
-            action.params.value = i64::from(self.sim.ext_modules.ini.intern(&action.text));
+            action.params.value = i64::from(self.sim.ext_modules.ini_mut().intern(&action.text));
         }
         let handle = self.sim.substrate.allocate_stable_id();
-        let trigger = ModuleTrigger {
-            source: self.source,
-            house,
-            repeat: def.repeat,
-            difficulty: def.difficulty,
-            flags: def.flags,
-            enabled: def.flags & FLAG_STARTS_DISABLED == 0,
-            created: self.sim.session.binary_frame(),
-            poll_start: self.sim.session.binary_frame(),
-            scope,
-            events: def.events.clone(),
-            actions,
-            ini: false,
-            decide_key: def.decide_key,
-        };
+        let frame = self.sim.session.binary_frame();
+        let trigger = ModuleTrigger::new(self.source, def, house, scope, actions, frame);
         self.sim
             .trigger_runtime
             .module_triggers_mut()
@@ -302,7 +231,7 @@ impl Host<'_, '_> {
             ACTION_MODULE => Ok(None),
             // Object scope writes the target object, house scope the house
             // target, global scope ignores the target (appendix 5.3).
-            ACTION_SET_VAR => match variable_scope(&self.sim.ext_modules.vars, params.id)? {
+            ACTION_SET_VAR => match variable_scope(self.sim.ext_modules.vars(), params.id)? {
                 VarScope::Global => Ok(None),
                 VarScope::House if action.target == ActionTarget::House => Ok(None),
                 VarScope::Object
@@ -346,7 +275,7 @@ impl Host<'_, '_> {
             .trigger_runtime
             .module_triggers()
             .get(handle)
-            .map(|trigger| trigger.scope);
+            .map(|trigger| trigger.scope());
         let refuse = |what: &str| {
             Err(Invalid(format!(
                 "trigger {reference:#x} ({scope:?}) takes no {what} binding"
@@ -454,30 +383,100 @@ impl Host<'_, '_> {
         let trigger = triggers.get(handle)?;
         let name = property_name(prop).unwrap_or_default();
         Some(match (name, write) {
-            ("Enabled", None) => (i64::from(trigger.enabled), Status::Ok),
+            ("Enabled", None) => (i64::from(trigger.enabled()), Status::Ok),
             ("Enabled", Some(value)) => {
                 triggers.set_enabled(handle, value != 0);
                 (0, Status::Ok)
             }
             ("House", None) => (
-                trigger.house.map_or(0, |index| house_ref(index as usize)),
+                trigger.house().map_or(0, |index| house_ref(index as usize)),
                 Status::Ok,
             ),
-            ("Repeat", None) => (trigger.repeat as i64, Status::Ok),
+            ("Repeat", None) => (trigger.repeat() as i64, Status::Ok),
             ("House" | "Repeat", Some(_)) => (0, Status::Refused),
             _ => (0, Status::Unsupported),
         })
     }
 }
 
-impl Simulation {
+pub(crate) trait SimExtTriggers {
+    fn with_module_host_impl<R>(
+        &mut self,
+        rules: &RuleSet,
+        source: ModuleSource,
+        f: impl FnOnce(&mut Host<'_, '_>) -> R,
+    ) -> R;
+    fn raise_module_event_impl(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+        event: ModuleEvent,
+    );
+    fn raise_module_timers(&mut self, rules: &RuleSet, frame_effects: &mut FrameEffects<'_>);
+    fn offer_module_event(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+        handle: u64,
+        holder: u64,
+        event: &ModuleEvent,
+    );
+}
+
+pub(crate) trait SimExtTriggersExtra {
+    fn module_clauses_hold(
+        &mut self,
+        rules: &RuleSet,
+        source: ModuleSource,
+        clauses: &[FilterClause],
+        event: &ModuleEvent,
+        house: Option<u32>,
+    ) -> bool;
+    fn fire_module_trigger(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+        handle: u64,
+        holder: u64,
+        event: &ModuleEvent,
+        house: Option<u32>,
+    );
+    fn run_module_trigger_actions(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+        handle: u64,
+        record: EventRecord,
+        house: Option<u32>,
+        record_house: Option<u32>,
+    );
+    fn module_event_record(
+        &mut self,
+        rules: &RuleSet,
+        source: ModuleSource,
+        handle: u64,
+        holder: u64,
+        event: &ModuleEvent,
+        house: Option<u32>,
+    ) -> EventRecord;
+    fn deliver_ext_module_events(
+        &mut self,
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+        index: usize,
+        messaged: bool,
+    ) -> Result<(), Fault>;
+}
+
+impl SimExtTriggers for Simulation {
     /// Runs `f` with the host module `source` sees, for the reads of an
     /// event site (clauses, the record's position):
     /// [`Simulation::with_ext_module`] on its slot. Inside that module's own
     /// call its slot is out of the list, and a placeholder stream serves:
     /// reads draw nothing. Reads reach no lent owner, so no frame effects
     /// are lent.
-    pub fn with_module_host<R>(
+    fn with_module_host_impl<R>(
         &mut self,
         rules: &RuleSet,
         source: ModuleSource,
@@ -485,9 +484,7 @@ impl Simulation {
     ) -> R {
         let overlay_registry = Some(rules.overlay_registry());
         let mut effects = FrameEffects::empty();
-        match self
-            .ext_modules
-            .slots
+        match ext_slots(&self.ext_modules)
             .iter()
             .position(|s| s.source == source)
         {
@@ -516,7 +513,7 @@ impl Simulation {
     /// checks that, so a caller raising several events checks each one after
     /// the raise before it. A caller whose event takes reads to build checks
     /// it first.
-    pub(crate) fn raise_module_event(
+    fn raise_module_event_impl(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
@@ -565,11 +562,7 @@ impl Simulation {
     /// global trigger has one instance; a trigger with object events counts
     /// the period on each instance: every bound object and every object of
     /// a bound type, in creation order.
-    pub(super) fn raise_module_timers(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
+    fn raise_module_timers(&mut self, rules: &RuleSet, frame_effects: &mut FrameEffects<'_>) {
         if !self.trigger_runtime.module_listens(EVENT_TIMER) {
             return;
         }
@@ -578,13 +571,15 @@ impl Simulation {
             let Some(trigger) = self.trigger_runtime.module_triggers().get(handle) else {
                 continue;
             };
-            if !trigger.enabled {
+            if !trigger.enabled() {
                 continue;
             }
             let Some(interval) = trigger
-                .events
+                .events()
                 .iter()
-                .find(|event| event.kind == EVENT_TIMER && timer_due(event, trigger.created, frame))
+                .find(|event| {
+                    event.kind == EVENT_TIMER && timer_due(event, trigger.created(), frame)
+                })
                 .map(|event| event.interval)
             else {
                 continue;
@@ -614,7 +609,7 @@ impl Simulation {
     /// One trigger instance meets one occurrence: its events of that kind
     /// whose clauses hold latch, and when every event has latched the
     /// trigger fires.
-    pub(super) fn offer_module_event(
+    fn offer_module_event(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
@@ -627,13 +622,14 @@ impl Simulation {
         let Some(trigger) = self.trigger_runtime.module_triggers().get(handle) else {
             return;
         };
-        if !trigger.enabled || !trigger.admits_difficulty(difficulty) {
+        if !trigger.enabled() || !trigger.admits_difficulty(difficulty) {
             return;
         }
-        let (source, created, poll_start) = (trigger.source, trigger.created, trigger.poll_start);
-        let fixed_house = trigger.house;
+        let (source, created, poll_start) =
+            (trigger.source(), trigger.created(), trigger.poll_start());
+        let fixed_house = trigger.house();
         let events: Vec<(usize, EventDef)> = trigger
-            .events
+            .events()
             .iter()
             .enumerate()
             .filter(|(_, def)| {
@@ -713,11 +709,11 @@ pub(super) fn module_trigger_house(
         .map(|index| index as u32)
 }
 
-impl Simulation {
+impl SimExtTriggersExtra for Simulation {
     /// Whether every clause holds, each read as the trigger's module would
     /// read it with `get` or `var_get`, viewpoint properties for the trigger
     /// house. A reading that is not `Ok` fails.
-    pub(super) fn module_clauses_hold(
+    fn module_clauses_hold(
         &mut self,
         rules: &RuleSet,
         source: ModuleSource,
@@ -772,7 +768,7 @@ impl Simulation {
             .trigger_runtime
             .module_triggers()
             .get(handle)
-            .map(|trigger| trigger.source)
+            .map(|trigger| trigger.source())
         else {
             return;
         };
@@ -780,8 +776,10 @@ impl Simulation {
         // Past the chain caps the firing waits, with this record, for the
         // next module phase (RFC section 5, "Chains").
         let frame = self.session.binary_frame();
-        if !self.ext_modules.chain.admit(frame) {
-            defer_module_firing(&mut self.trigger_runtime, handle, holder, record);
+        if !ext_runtime_mut(&mut self.ext_modules).chain.admit(frame) {
+            self.trigger_runtime
+                .module_triggers_mut()
+                .defer_capped(handle, holder, record);
             return;
         }
         let record_house = event.house.or(house);
@@ -790,7 +788,7 @@ impl Simulation {
 
     /// A firing trigger's actions, in order, on `record`: the trigger house
     /// is `house`, the record carries `record_house`.
-    pub(super) fn run_module_trigger_actions(
+    fn run_module_trigger_actions(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
@@ -802,7 +800,7 @@ impl Simulation {
         let Some(trigger) = self.trigger_runtime.module_triggers().get(handle) else {
             return;
         };
-        let (source, actions) = (trigger.source, trigger.actions.clone());
+        let (source, actions) = (trigger.source(), trigger.actions().to_vec());
         let trigger_house =
             house.and_then(|index| self.houses.order().get(index as usize).copied());
         let record = EventRecord {
@@ -845,9 +843,9 @@ impl Simulation {
                 trigger_house,
                 source,
             };
-            self.ext_modules.chain.depth += 1;
+            ext_runtime_mut(&mut self.ext_modules).chain.enter();
             let result = run_action(self, action.kind, target, &params, context);
-            self.ext_modules.chain.depth -= 1;
+            ext_runtime_mut(&mut self.ext_modules).chain.leave();
             // `trigger_create` checked the action; what is left is a data
             // error at execution, logged and skipped (RFC 6b).
             match result {
@@ -869,7 +867,7 @@ impl Simulation {
     /// The `EventRecord` of `event` for trigger `handle` on `holder`, with
     /// key 0 and the house at array index `house` (0 for none): what a
     /// firing queues for `on_events`, and what a decision request carries.
-    pub(super) fn module_event_record(
+    fn module_event_record(
         &mut self,
         rules: &RuleSet,
         source: ModuleSource,
@@ -928,7 +926,7 @@ impl Simulation {
     /// The rest wait, in order, for the next frame. Records of a disabled or removed trigger,
     /// and every record once the game has ended, are dropped. The module
     /// stops when producers hit the queue cap or delivery leaves too much backlog.
-    pub(super) fn deliver_ext_module_events(
+    fn deliver_ext_module_events(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
@@ -936,7 +934,7 @@ impl Simulation {
         index: usize,
         messaged: bool,
     ) -> Result<(), Fault> {
-        let Some(slot) = self.ext_modules.slots.get(index) else {
+        let Some(slot) = ext_slots(&self.ext_modules).get(index) else {
             return Ok(());
         };
         let (source, capacity) = (slot.source, slot.module.batch_capacity());
@@ -953,7 +951,7 @@ impl Simulation {
         let frame = self.session.binary_frame();
         let mut delivered = 0;
         while delivered < ready {
-            let slot = &mut self.ext_modules.slots[index];
+            let slot = &mut ext_slots_mut(&mut self.ext_modules)[index];
             if !slot.may_start_call(frame) && (delivered > 0 || messaged) {
                 break;
             }
@@ -973,7 +971,7 @@ impl Simulation {
                 index,
                 |module: &mut SimModule, host| module.deliver(&batch, budget, host),
             )?;
-            self.ext_modules.slots[index].charge_frame_ops(frame, used);
+            ext_slots_mut(&mut self.ext_modules)[index].charge_frame_ops(frame, used);
         }
         let triggers = self.trigger_runtime.module_triggers();
         if triggers.queue_overflowed(source) {

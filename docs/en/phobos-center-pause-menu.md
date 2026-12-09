@@ -1,11 +1,25 @@
+---
+layout: default
+title: "Optional Phobos centred pause-menu background"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Optional Phobos centred pause-menu background
 
-This Phobos feature is not ported yet, so no build has it. Once ported, setting
-`[Sidebar] CenterPauseMenuBackground=yes` in `uimd.ini` will place the
+Every VERA20K build has this Phobos feature. Setting
+`[Sidebar] CenterPauseMenuBackground=yes` in `uimd.ini` places the
 active-scenario modal background at its own size at the centre of the
 battlefield. Default is `no`, where VERA stretches the art over the whole
 battlefield instead, since VERA's frames take any size
 (`InGameShellLayout::with_battlefield_background`).
+
+`uimd.ini` is the client presentation layer, so this key applies on its own:
+it neither needs nor opens the gameplay Phobos switch, which the rules decide
+before the UI file loads.
 
 ```ini
 [Sidebar]

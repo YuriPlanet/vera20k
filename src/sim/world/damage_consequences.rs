@@ -58,6 +58,12 @@ pub struct DamageCommitReceipt {
 }
 
 impl DamageCommitReceipt {
+    /// Whether the damage changed a bridge's state: the trigger runtime's
+    /// `BridgeStateChanged` is the caller's to publish.
+    pub(crate) const fn bridge_state_changed(&self) -> bool {
+        self.bridge_state_changed
+    }
+
     /// A nested transaction already delivered its effects. Retain only its
     /// frame notifications in the outer transaction; never replay its work.
     pub(crate) fn retain_frame_notifications(self, effects: &mut DeathEffects) {

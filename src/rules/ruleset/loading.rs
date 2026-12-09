@@ -1633,7 +1633,6 @@ impl RuleSet {
                 crate::rules::attach_effect::AttachEffectGlobals::from_ini(ini),
             )
         };
-        #[cfg(feature = "phobos")]
         let placement_preview_globals =
             crate::rules::phobos_placement_preview::PlacementPreviewGlobals::from_ini(ini);
         let radiation = {
@@ -1673,7 +1672,6 @@ impl RuleSet {
         let fly_no_wobbles = ini
             .section("AudioVisual")
             .and_then(|section| section.read_phobos_nullable_bool("FlyNoWobbles", None));
-        #[cfg(feature = "phobos")]
         let power_plant_enhancer =
             crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals::from_ini(ini);
         #[cfg(feature = "phobos")]
@@ -2081,7 +2079,6 @@ impl RuleSet {
             selection_flash,
             #[cfg(feature = "phobos")]
             fly_no_wobbles,
-            #[cfg(feature = "phobos")]
             power_plant_enhancer,
             #[cfg(feature = "phobos")]
             phobos_airburst,
@@ -2188,7 +2185,6 @@ impl RuleSet {
             digital_display_globals,
             attach_effect_types,
             attach_effect_globals,
-            #[cfg(feature = "phobos")]
             placement_preview_globals,
             skirmish_color_mode,
             radar_event_config,

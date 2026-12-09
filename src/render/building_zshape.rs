@@ -1,5 +1,14 @@
-//! BUILDNGZ.SHA: the shared per-pixel Z-shape every building body writes
+//! BUILDNGZ: the shared per-pixel Z-shape every building body writes
 //! its depth through.
+//!
+//! Retail asks for different names per edition: YR's `gamemd.exe` loads
+//! `BUILDNGZ.SHA` (`FUN_0045E8F0`), while RA2's `game.exe` loads
+//! `BUILDNGZ.SHP` (its loader `0x00458510` names it at `0x00458532`) and
+//! decodes frame 0 the same way (`0x004585D8..0x004585EC`). [`buildngz_file`]
+//! resolves the name from the launch choice, so RA2 Mode loads the RA2 SHP
+//! rather than YR's SHA. Retail RA2 ships it in `ra2.mix -> conquer.mix`,
+//! byte for byte the same as YR's SHA, so a stock install draws the same
+//! depth in either mode; the name matters to a mod that ships its own.
 //!
 //! gamemd loads the file once (`FUN_0045E8F0`: `LoadFileFromMIX("BUILDNGZ.SHA")`
 //! into `DAT_0089DDBC`, then `byte -= 0x41` on every non-zero byte of frame
@@ -28,8 +37,20 @@ use crate::render::batch::{BatchRenderer, create_r8_texture_view};
 use crate::render::gpu::GpuContext;
 use crate::render::native_z::{ZSHAPE_TEXEL_BIAS, zshape_remap};
 
-/// Retail file name as the engine requests it.
+/// Yuri's Revenge's retail file name (`gamemd.exe @ 0x0045E8F0`).
 pub const BUILDNGZ_FILE: &str = "buildngz.sha";
+/// Red Alert 2's retail file name (`game.exe @ 0x00458532`).
+pub const BUILDNGZ_RA2_FILE: &str = "buildngz.shp";
+
+/// The BUILDNGZ name this launch requests. RA2 Mode reads `BUILDNGZ.SHP`;
+/// Yuri's Revenge keeps `BUILDNGZ.SHA`.
+pub fn buildngz_file() -> &'static str {
+    if crate::util::ra2_launch::enabled() {
+        BUILDNGZ_RA2_FILE
+    } else {
+        BUILDNGZ_FILE
+    }
+}
 
 /// Loaded z-shape: the GPU bind group for group 2 of the zsprite pipelines.
 pub struct BuildingZShape {
@@ -77,19 +98,20 @@ pub fn decode_zshape_frame(bytes: &[u8], shp: &ShpFile) -> Option<ZShapeFrame> {
 }
 
 impl BuildingZShape {
-    /// Load `BUILDNGZ.SHA` through the retail file boundary and upload it.
-    /// `None` when the asset is missing or unparsable (callers fall back to
-    /// the neutral z-shape, i.e. flat building depth).
+    /// Load this edition's BUILDNGZ through the retail file boundary and
+    /// upload it. `None` when the asset is missing or unparsable (callers
+    /// fall back to the neutral z-shape, i.e. flat building depth).
     pub fn load(
         gpu: &GpuContext,
         batch: &BatchRenderer,
         asset_manager: &AssetManager,
     ) -> Option<Self> {
-        let file = asset_manager.load_file_from_mix(BUILDNGZ_FILE)?;
+        let name = buildngz_file();
+        let file = asset_manager.load_file_from_mix(name)?;
         let shp = match ShpFile::from_bytes(&file.bytes) {
             Ok(shp) => shp,
             Err(err) => {
-                log::warn!("{BUILDNGZ_FILE}: unparsable z-shape: {err}");
+                log::warn!("{name}: unparsable z-shape: {err}");
                 return None;
             }
         };
@@ -102,14 +124,14 @@ impl BuildingZShape {
         // depth, the caller's fallback, rather than failing validation.
         if !crate::render::gpu::texture_fits(gpu.device(), [width, height]) {
             log::warn!(
-                "{BUILDNGZ_FILE}: {width}x{height} px z-shape does not fit this GPU's {} px textures",
+                "{name}: {width}x{height} px z-shape does not fit this GPU's {} px textures",
                 gpu.device().limits().max_texture_dimension_2d
             );
             return None;
         }
         let view = create_r8_texture_view(gpu, "BUILDNGZ ZShape", &texels, width, height);
         log::info!(
-            "BUILDNGZ.SHA z-shape: {width}x{height} from {} ({} frames)",
+            "{name} z-shape: {width}x{height} from {} ({} frames)",
             file.source_archive,
             shp.frames.len()
         );
@@ -158,5 +180,19 @@ mod tests {
         assert_eq!(decoded.offset, (1, -2));
         // 0x41 -> 0 -> 128; 0x43 -> +2 -> 130; zero and past-file stay 128.
         assert_eq!(decoded.texels, [128, 130, 128, 128]);
+    }
+
+    #[test]
+    fn ra2_requests_the_ra2_zshape_name_and_yr_keeps_the_yr_one() {
+        use crate::util::ra2_launch;
+        ra2_launch::set_override(false);
+        assert_eq!(buildngz_file(), BUILDNGZ_FILE, "YR keeps BUILDNGZ.SHA");
+        ra2_launch::set_override(true);
+        assert_eq!(
+            buildngz_file(),
+            BUILDNGZ_RA2_FILE,
+            "RA2 reads BUILDNGZ.SHP (game.exe @ 0x00458532)"
+        );
+        ra2_launch::clear_override();
     }
 }

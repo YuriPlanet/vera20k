@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use vera20k_wasm_ext::{Invalid, Status, VarDecl, VarScope, Visibility};
+use vera20k_wasm_ext_abi::{Invalid, Status, VarDecl, VarScope, Visibility};
 
 use super::{ModuleSource, Ref, decode_ref};
 
@@ -44,15 +44,45 @@ pub struct VarValues {
 pub struct VarStore {
     /// By ID from [`FIRST_DECLARED_VAR`]; rebuilt from the modules.
     decls: Vec<(ModuleSource, VarDecl)>,
-    pub(super) values: VarValues,
+    values: VarValues,
+}
+
+impl crate::sim::world::Simulation {
+    /// A Wasm module's write of its declared variable `var` on `holder`
+    /// ([`VarStore::set`]). A change resets the `VariablePoll` timers
+    /// waiting on it, as a stock variable's change resets Tag timers
+    /// (appendix 4.4).
+    pub fn set_module_var(&mut self, var: i32, holder: Holder, value: i64) {
+        let changed = self.ext_modules.vars().get(var, holder) != value;
+        self.ext_modules.vars.set(var, holder, value);
+        let polled = vera20k_wasm_ext_abi::triggers::EVENT_VARIABLE_POLL;
+        if changed && self.trigger_runtime.module_listens(polled) {
+            let frame = self.session.binary_frame();
+            self.trigger_runtime
+                .module_triggers_mut()
+                .reset_variable_polls(var, frame);
+        }
+    }
 }
 
 impl VarStore {
+    /// A store holding a save's variable values; the declarations come
+    /// back from the modules when they are instantiated again.
+    pub(super) fn with_values(values: VarValues) -> Self {
+        Self {
+            decls: Vec::new(),
+            values,
+        }
+    }
+
+    /// The values the variables hold, for the save, the state hash and the
+    /// frame checksum.
+    pub(super) fn values(&self) -> &VarValues {
+        &self.values
+    }
+
     /// Sets the declarations from the loaded modules, in load order.
-    pub fn declare<'a>(
-        &mut self,
-        modules: impl Iterator<Item = (ModuleSource, &'a [VarDecl])>,
-    ) {
+    pub fn declare<'a>(&mut self, modules: impl Iterator<Item = (ModuleSource, &'a [VarDecl])>) {
         self.decls = modules
             .flat_map(|(source, decls)| decls.iter().map(move |d| (source, d.clone())))
             .collect();
@@ -84,25 +114,25 @@ impl VarStore {
     }
 
     /// A declared variable's scope.
-    pub(super) fn scope(&self, var: i32) -> Option<VarScope> {
+    pub fn scope(&self, var: i32) -> Option<VarScope> {
         self.decl(var).map(|decl| decl.scope)
     }
 
     /// A declared variable's client visibility (RFC 6e), which client
     /// modules read it under; the simulation reads every variable.
-    pub(crate) fn visibility(&self, var: i32) -> Option<Visibility> {
+    pub fn visibility(&self, var: i32) -> Option<Visibility> {
         self.decl(var).map(|decl| decl.visibility)
     }
 
     /// A declared variable's name.
-    pub(super) fn name(&self, var: i32) -> Option<&str> {
+    pub fn name(&self, var: i32) -> Option<&str> {
         self.decl(var).map(|decl| decl.name.as_str())
     }
 
     /// The holder `scope` names for `var`, checked against its declaration;
     /// `None` when that house or object is gone. A wrong scope or an unknown
     /// variable is invalid.
-    pub(super) fn holder(
+    pub fn holder(
         &self,
         scope: i64,
         var: i32,
@@ -130,6 +160,8 @@ impl VarStore {
         })
     }
 
+    /// Variable `var`'s value on `holder`: its declared default where it
+    /// holds none.
     pub(super) fn get(&self, var: i32, holder: Holder) -> i64 {
         let stored = match holder {
             Holder::Global => self.values.global.get(&var),
@@ -141,7 +173,9 @@ impl VarStore {
             .unwrap_or_else(|| self.decl(var).map_or(0, |decl| decl.default))
     }
 
-    pub fn set(&mut self, var: i32, holder: Holder, value: i64) {
+    /// Sets variable `var` on `holder`; the declared default is kept as
+    /// no value.
+    pub(crate) fn set(&mut self, var: i32, holder: Holder, value: i64) {
         let default = self.decl(var).map_or(0, |decl| decl.default);
         let keep = (value != default).then_some(value);
         let values = &mut self.values;
@@ -216,5 +250,39 @@ fn put<K: Ord>(map: &mut BTreeMap<K, i64>, key: K, value: Option<i64>) {
         None => {
             map.remove(&key);
         }
+    }
+}
+
+#[cfg(all(test, tests_sim_c_g))]
+mod tests {
+    use vera20k_wasm_ext_abi::{VarDecl, VarScope, Visibility};
+
+    use super::super::{ExtModules, ModuleSource};
+    use super::Holder;
+
+    /// A copy of the world for drawing keeps the variable declarations (the
+    /// status templates name variables by them) but no value.
+    #[test]
+    fn a_world_copy_keeps_the_variable_declarations() {
+        let mut modules = ExtModules::default();
+        let decl = VarDecl {
+            name: "Level".into(),
+            scope: VarScope::Object,
+            visibility: Visibility::Public,
+            default: 0,
+        };
+        modules.declare_vars(std::iter::once((
+            ModuleSource::Mod,
+            std::slice::from_ref(&decl),
+        )));
+        let var = modules
+            .vars()
+            .find(ModuleSource::Mod, "Level")
+            .expect("declared");
+        modules.vars.set(var, Holder::Object(7), 3);
+        assert_eq!(modules.vars().object_values(7).count(), 1);
+        let copy = modules.clone();
+        assert_eq!(copy.vars().find(ModuleSource::Mod, "Level"), Some(var));
+        assert_eq!(copy.vars().object_values(7).count(), 0);
     }
 }

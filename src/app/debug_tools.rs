@@ -178,9 +178,19 @@ pub(crate) fn service(state: &mut crate::app::AppState) {
         .map(|runtime| runtime.simulation.debug_reveal_map())
     {
         // A watcher on the observer's sidebar keeps the whole map whatever
-        // the trainer says.
-        state.match_state.sandbox_full_visibility =
-            reveal || crate::app::match_runtime::watching::whole_map(&state.match_state);
+        // the trainer says. A subscribed whole-map viewer lifts the shroud for
+        // its own picture (`telemetry_map_view::start`), and this frame runs
+        // after that setup: writing the trainer value here would put the
+        // shroud back and publish a black picture. Leave the flag alone while
+        // the viewer is active.
+        #[cfg(feature = "telemetry-dashboard")]
+        let spectator = state.diag.map_view.active;
+        #[cfg(not(feature = "telemetry-dashboard"))]
+        let spectator = false;
+        if !spectator {
+            state.match_state.sandbox_full_visibility =
+                reveal || crate::app::match_runtime::watching::whole_map(&state.match_state);
+        }
     }
 }
 

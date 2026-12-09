@@ -228,7 +228,7 @@ pub(crate) fn try_fire(
         &sim.houses,
         &sim.ext_modules,
         owner,
-        vera20k_wasm_ext::DOMAIN_SUPER_WEAPONS,
+        vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS,
     ) {
         return;
     }

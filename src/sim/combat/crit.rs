@@ -145,9 +145,12 @@ pub(crate) fn detonate(
         warhead,
         source_id,
     );
-    // `PossibleCellSpreadDetonate`, of which VERA reads the AttachEffect lists.
+    // `PossibleCellSpreadDetonate` (`WarheadType/Body.cpp:495..516`), of which
+    // VERA reads the AttachEffect lists, the PenetratesTransport level and the
+    // shield attach/remove/break/respawn/self-healing members.
     let attach = !warhead.attach_effect.is_empty();
-    if !(attach || chance > 0.0) {
+    let shield_modifiers = warhead.shield.has_per_target_modifier();
+    if !(attach || chance > 0.0 || shield_modifiers) {
         return false;
     }
     let on_detonate = warhead
@@ -227,6 +230,55 @@ pub(crate) fn detonate(
             target_id,
         ) {
             continue;
+        }
+        // `DetonateOnOneUnit`'s `ApplyShieldModifiers(pTarget)`
+        // (`Detonate.cpp:240`): after the PenetratesTransport arm and before
+        // the attach-effect and crit blocks, so the receiver's damage hits
+        // the removed, replaced or reconfigured shield.
+        let shield_shots = {
+            let scope_depth = world.object_placement_scope_depth();
+            let mut shield_world = crate::sim::shield::ShieldWorld {
+                object_placement_scope_depth: scope_depth,
+                substrate: &mut world.substrate,
+                interner: &mut world.interner,
+                terrain_objects: &mut world.terrain_objects,
+                ore_growth_config: &world.ore_growth_config,
+                ore_growth_state: &mut world.ore_growth_state,
+                houses: &world.houses,
+                house_alliances: &world.house_alliances,
+                session: &world.session,
+                rng: &mut world.scenario_rng,
+                native_unique_ids: &mut world.native_unique_ids,
+                lifecycle_test_events: &mut world.lifecycle_test_events,
+                sounds: &mut world.sound_events,
+                projectiles: &mut world.projectiles,
+                waves: &mut world.waves,
+                resolved_terrain: &mut world.map.resolved_terrain,
+                shared_cell_dummy: &world.map.shared_cell_dummy,
+                overlay_grid: &mut world.map.overlay_grid,
+                smudge_grid_slot: &mut world.map.smudge_grid,
+                dirty_cells: &mut world.dirty_cells,
+                alpha_shapes: &mut world.alpha_shapes,
+                fog: &mut world.fog,
+                expiry_listeners: &mut world.expiry_listeners,
+                power_states: &world.power_states,
+            };
+            crate::sim::shield::apply_shield_modifiers(&mut shield_world, rules, warhead, target_id)
+        };
+        if !shield_shots.is_empty() {
+            // `FireWeaponAtSelf`'s `WeaponTypeExt::DetonateAt` shot: the break
+            // weapon detonates on the shield owner inside the per-target pass,
+            // committed through this run.
+            let detonations = crate::sim::shield::shield_break_detonations(
+                &mut world.interner,
+                shield_shots,
+                rules,
+            );
+            let commit = commit_projectiles(world, run, &detonations, rules, overlay_registry);
+            effects.append(commit.effects);
+            effects
+                .under_attack_events
+                .extend(commit.under_attack_events);
         }
         if attach {
             world.apply_warhead_attach_effects(

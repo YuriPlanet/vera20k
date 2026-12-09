@@ -798,7 +798,11 @@ jobs:
     needs: [prepare, test]
     if: inputs.promote == ''
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Room for the Intel Mac leg (below), which has no timing on Apple Silicon
+    # yet; the Apple Silicon leg has taken up to 44 minutes (47566381962).
+    # It holds nothing up: in a first run, the Mac builds and signing that the
+    # update test also waits for have ended 45 to 89 minutes after this job.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -815,8 +819,13 @@ jobs:
           - os: macos-15
             target: macos-arm64
             program: vera20k
-          - os: macos-15-intel
+          # Intel Macs' programs are built here for Intel on Apple Silicon, and
+          # the update test runs them on Intel. From 2 to 9 December 2026 the
+          # Intel runner took 30 to 55 minutes to build them and timed out on
+          # 48075671502; Apple Silicon took 18 to 42 for its own two.
+          - os: macos-15
             target: macos-x64
+            rust-target: x86_64-apple-darwin
             program: vera20k
     steps:
       - name: Check out with LF line endings
@@ -826,7 +835,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
+          targets: ${{ matrix.rust-target }}
+      # The Intel Mac leg adds its target to the cache key: rust-cache keys on
+      # the runner's OS and CPU, which both Mac legs share.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.rust-target }}
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
@@ -837,12 +851,14 @@ jobs:
           sudo apt-get install -y libasound2-dev pkg-config
       # update-programs/ gathers what the update test takes from this job: the
       # throwaway signing key, the programs and the newest release's installer.
+      # A leg with a rust-target builds for it, into its own target folder.
       - name: Build the older test program
         shell: bash
         env:
           VERA20K_COMMIT: ${{ needs.prepare.outputs.sha }}
           VERA20K_UPDATE_URL: http://127.0.0.1:47311/
           VERA20K_UPDATE_UNATTENDED: '1'
+          RUST_TARGET: ${{ matrix.rust-target }}
         run: |
           set -euo pipefail
           key="$(python -m tools.update_test key update-programs/key)"
@@ -852,9 +868,10 @@ jobs:
           path = pathlib.Path("Cargo.toml")
           path.write_text(re.sub(r'(?m)^version = ".*"$', 'version = "0.0.1"', path.read_text(), count=1), newline="\n")
           PY
-          VERA20K_UPDATE_KEY="$key" cargo build --profile fast -p vera20k --no-default-features --bin vera20k
+          VERA20K_UPDATE_KEY="$key" cargo build --profile fast -p vera20k --no-default-features --bin vera20k \
+            ${RUST_TARGET:+--target "$RUST_TARGET"}
           mkdir -p update-programs/older
-          cp "target/fast/${{ matrix.program }}" update-programs/older/
+          cp "target/${RUST_TARGET:+$RUST_TARGET/}fast/${{ matrix.program }}" update-programs/older/
       - name: Fetch the newest release to update from
         id: previous
         shell: bash
@@ -900,20 +917,22 @@ jobs:
         env:
           VERA20K_UPDATE_URL: http://127.0.0.1:47311/
           VERA20K_UPDATE_UNATTENDED: '1'
+          RUST_TARGET: ${{ matrix.rust-target }}
         run: |
           set -euo pipefail
           VERA20K_COMMIT="$(git rev-parse --short=7 HEAD)" VERA20K_UPDATE_KEY="$TEST_UPDATE_KEY" \
             cargo build --profile fast -p vera20k --no-default-features --bin vera20k \
-            --target-dir "$GITHUB_WORKSPACE/target"
+            --target-dir "$GITHUB_WORKSPACE/target" ${RUST_TARGET:+--target "$RUST_TARGET"}
       # One tar file, since an artifact drops the programs' executable bit.
       - name: Pack the test programs
         shell: bash
         env:
           TAG: ${{ steps.previous.outputs.tag }}
+          RUST_TARGET: ${{ matrix.rust-target }}
         run: |
           set -euo pipefail
           if [ -n "$TAG" ]; then
-            cp "target/fast/${{ matrix.program }}" update-programs/newest-release/
+            cp "target/${RUST_TARGET:+$RUST_TARGET/}fast/${{ matrix.program }}" update-programs/newest-release/
             echo "$TAG" > update-programs/newest-release/tag
           fi
           tar -cf update-programs.tar update-programs

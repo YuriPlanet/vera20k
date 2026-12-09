@@ -797,7 +797,7 @@ fn cell_to_u16(cell: (i32, i32)) -> Option<(u16, u16)> {
 
 /// What a caller of `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20`
 /// pushes besides the seed. Every static caller loads `g_Map` as ECX, so
-/// [`Simulation::nearby_passable_cell`] supplies the map itself.
+/// `Simulation::nearby_passable_cell` supplies the map itself.
 #[derive(Debug, Clone, Copy)]
 pub struct NearbyArgs {
     pub passability: PassabilityArgs,

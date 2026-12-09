@@ -7,6 +7,7 @@ use std::hash::Hasher;
 use vera20k_wasm_ext::EventRecord;
 use vera20k_wasm_ext::triggers::{ACTION_MODULE, ACTION_SET_VAR, EVENT_TAKE_DAMAGE};
 
+use super::{ExtModulesSlotExt, SimExtModulesExt};
 use super::{Host, ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::combat::{EntityDamageEvent, RAD_NO_ATTACKER, ReceiverCallFlags};
@@ -275,6 +276,7 @@ fn a_queued_record_is_hashed_and_survives_a_save() {
         0,
     );
     let mut loaded = GameSnapshot::load(&bytes).expect("save loads").sim;
+    crate::headless_scenario::attach_sim_drivers(&mut loaded);
     loaded
         .restore_after_snapshot_load()
         .expect("modules restore");

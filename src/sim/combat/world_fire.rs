@@ -3614,10 +3614,10 @@ pub(super) fn emit_admitted_fire(
     // that launched its bullet.
     let fire = world
         .trigger_runtime
-        .module_listens(vera20k_wasm_ext::triggers::EVENT_FIRE);
+        .module_listens(vera20k_wasm_ext_abi::triggers::EVENT_FIRE);
     let attacked = world
         .trigger_runtime
-        .module_listens(vera20k_wasm_ext::triggers::EVENT_ATTACKED_BY);
+        .module_listens(vera20k_wasm_ext_abi::triggers::EVENT_ATTACKED_BY);
     if fire || attacked {
         let target = match snap.target {
             TargetKind::Entity(id) => id,
@@ -3651,7 +3651,7 @@ pub(super) fn emit_admitted_fire(
                     weapon,
                     warhead,
                     projectile_type,
-                    ..ModuleEvent::new(vera20k_wasm_ext::triggers::EVENT_FIRE, snap.stable_id)
+                    ..ModuleEvent::new(vera20k_wasm_ext_abi::triggers::EVENT_FIRE, snap.stable_id)
                 },
             );
         }
@@ -3668,7 +3668,10 @@ pub(super) fn emit_admitted_fire(
                         other: snap.stable_id,
                         projectile,
                         value: selected.module_slot(),
-                        ..ModuleEvent::new(vera20k_wasm_ext::triggers::EVENT_ATTACKED_BY, target)
+                        ..ModuleEvent::new(
+                            vera20k_wasm_ext_abi::triggers::EVENT_ATTACKED_BY,
+                            target,
+                        )
                     },
                 );
             }

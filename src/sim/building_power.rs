@@ -12,7 +12,6 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::vision::FogState;
 use crate::sim::world::FrameChannel;
-#[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::sim::world::WorldMap;
@@ -132,7 +131,6 @@ impl GameEntity {
     /// Phobos `TechnoExt::IsActive` (`src/Ext/Techno/Body.cpp`) plus the power
     /// plant enhancer loops' `HasPower` (Building+660) gate. Phobos tests
     /// TemporalTargetingMe and IsBeingWarpedOut independently.
-    #[cfg(feature = "phobos")]
     pub fn is_power_plant_enhancer_active(&self) -> bool {
         self.is_active()
             && self.health.current() > 0
@@ -151,12 +149,10 @@ impl GameEntity {
 }
 
 impl Simulation {
-    /// Test composite for [`set_building_offline`] +
-    /// `apply_call_follow_ups` (production DRAINs: `ares_update_toggle_power`,
-    /// `Host::write_online`, `Run::execute_order`, `execute_live_trigger_action`,
-    /// `apply_command_with_overlays`, `spawn_from_map_with_constructor_inits`).
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn go_building_offline(
+    /// GoOffline452360 with its follow-ups: building `id` turns off when it
+    /// can (`set_building_offline`), then the follow-ups it leaves drain
+    /// (`apply_call_follow_ups`). Whether it turned off.
+    pub fn go_building_offline(
         &mut self,
         id: u64,
         rules: &RuleSet,
@@ -255,13 +251,10 @@ pub(crate) fn set_building_offline(
 }
 
 impl Simulation {
-    /// Test composite for [`set_building_online`] +
-    /// `apply_call_follow_ups` (production DRAINs: `ares_update_toggle_power`,
-    /// `Host::write_online`, `Run::execute_order`, `execute_live_trigger_action`,
-    /// `apply_command_with_overlays`, `spawn_from_map_with_constructor_inits`,
-    /// `infantry_per_cell_building_entry`).
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn go_building_online(
+    /// GoOnline452260 with its follow-ups: building `id` turns on when it
+    /// can (`set_building_online`), then the follow-ups it leaves drain
+    /// (`apply_call_follow_ups`). Whether it turned on.
+    pub fn go_building_online(
         &mut self,
         id: u64,
         rules: &RuleSet,

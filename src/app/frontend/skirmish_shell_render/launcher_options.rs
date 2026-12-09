@@ -295,8 +295,8 @@ pub(crate) fn render_launcher_options<R>(
     };
     let dialog = frontend.options_dialog.as_ref().expect("launcher active");
     let atlas = shell_art.skirmish_chrome().expect("launcher atlas");
-    let width = renderer.render_width(&frontend.screen);
-    let height = renderer.render_height(&frontend.screen);
+    let width = renderer.window_chrome_width(&frontend.screen);
+    let height = renderer.window_chrome_height(&frontend.screen);
     let wide_panel = layout
         .is_wide()
         .then(|| crate::ui::skirmish_shell::compute_layout_on(scale, width, height));
@@ -317,8 +317,8 @@ pub(crate) fn render_launcher_options<R>(
     if let Some(wave) = wave.as_ref() {
         let common = crate::ui::skirmish_shell::compute_layout_on(
             scale,
-            renderer.render_width(&frontend.screen),
-            renderer.render_height(&frontend.screen),
+            renderer.window_chrome_width(&frontend.screen),
+            renderer.window_chrome_height(&frontend.screen),
         );
         push_slide_column(
             &mut instances,

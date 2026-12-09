@@ -64,6 +64,8 @@ and executes the saved command before it accepts the fixture.
 | `main-26715e34e.sav` | `26715e34ea` (Extra Upgrade Crates, PR #5884) | `skirmish` |
 | `main-5c39b4800.sav` | `5c39b4800` (Phobos AttachEffect runtime switch) | `skirmish` |
 | `bot-seats-05756bb86.sav` | `05756bb86` (Wasm bot seats, RFC 0001 6j) | `skirmish` |
+| `phobos-shields-c6e403ccd.sav` | `c6e403ccd` (Phobos shields, PR #5984) | `skirmish` |
+| `phobos-ore-spawners-0e5acfe8e.sav` | `0e5acfe8e` (Phobos ore spawners, PR #6010) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -149,7 +151,16 @@ identity and is rebuilt from the list on its next update. The bot seats writer
 `05756bb86` stores the bot seat that plays each claimed house and that bot's
 bits (`HouseClaim`), each module's bot file name (`SavedSlot::name`), and
 appends `ModuleSource::Bot`, layout `0xDFF2CD6E`. Older worlds seated no bot:
-their houses and modules convert with none.
+their houses and modules convert with none. The Phobos shield writer
+`c6e403ccd` stores each object's shield recovery modifier windows, live idle
+animation and chosen `IdleAnim*` name, layout `0xDCC42271`. Older worlds
+already held the shield timer envelope from #5835; they convert with no
+modifier window, no idle animation and no chosen name. The Phobos ore-spawner
+writer `0e5acfe8e` stores each TerrainType's ore-spawner extension in every
+build, where earlier writers compiled it out
+(`TerrainTypeReadState::spawns_tiberium_ext`, PR #6010), layout `0xCD11912E`.
+Older worlds convert with the extension's constructor values: type 0, range 1,
+growth stage 3, one cell per animation and no particle.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

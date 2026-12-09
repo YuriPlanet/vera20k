@@ -21,15 +21,12 @@
 use super::{
     ArmyState, Orders, Reach, army_way, ore_fields, reach_at, reach_of, reaches, turns_before_end,
 };
-use crate::rules::locomotor_type::{MovementZone, SpeedType};
+use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::build_site::{LiftedUnit, can_place_building_at};
-use crate::sim::find_nearby_cell::{
-    NearbyArgs, NearbyFootprint, PassabilityArgs, nearby_passable_cell,
-};
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::pathfinding::zone_map::ZONE_INVALID;
@@ -73,24 +70,7 @@ pub(crate) fn yard_can_build_naval(
     {
         return false;
     }
-    crate::sim::naval_base_placement::find_naval_base_placement(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.houses,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        rules,
-        owner,
-    )
-    .is_some()
+    crate::sim::commander_bridge::naval_base_placement(sim, rules, owner).is_some()
 }
 
 /// Counts live ore (`LandType::Tiberium`) cells within `radius` cells of `center`.
@@ -293,28 +273,11 @@ fn shipyard_water_near(
     footprint: (i32, i32),
 ) -> Option<(u16, u16)> {
     let adj = rules.ai_naval_yard_adjacency.saturating_sub(2).max(1);
-    let candidate = nearby_passable_cell(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+    let candidate = crate::sim::commander_bridge::nearby_floating_cell(
+        sim,
         (i32::from(land_cell.0), i32::from(land_cell.1)),
-        NearbyArgs::plain(
-            PassabilityArgs {
-                speed_type: SpeedType::Float,
-                required_zone_id: None,
-                movement_zone: MovementZone::Normal,
-                bridge_aware_zone: false,
-            },
-            NearbyFootprint::new(footprint.0, footprint.1),
-        ),
+        footprint.0,
+        footprint.1,
     )?;
     (candidate != (0, 0) && distance_sq(land_cell, candidate) <= adj * adj).then_some(candidate)
 }
@@ -402,34 +365,18 @@ pub(crate) fn coastal_mcv_site(
 
     // Prefer water reachable toward the enemy if a water zone near the enemy
     // base or start place is known; fall back to any navigable water footprint.
-    let enemy_water_zone = enemy_home
-        .or_else(|| view.starts.get(1).copied())
-        .and_then(|enemy_start| {
-            let water_cell = nearby_passable_cell(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
-                &sim.terrain_objects,
-                sim.map.zone_grid.as_ref(),
-                sim.map.path_grid.as_deref(),
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                sim.session.binary_frame(),
-                (i32::from(enemy_start.0), i32::from(enemy_start.1)),
-                NearbyArgs::plain(
-                    PassabilityArgs {
-                        speed_type: SpeedType::Float,
-                        required_zone_id: None,
-                        movement_zone: MovementZone::Normal,
-                        bridge_aware_zone: false,
-                    },
-                    NearbyFootprint::new(footprint.0, footprint.1),
-                ),
-            )?;
-            water_zone_at(sim, water_cell)
-        });
+    let enemy_water_zone =
+        enemy_home
+            .or_else(|| view.starts.get(1).copied())
+            .and_then(|enemy_start| {
+                let water_cell = crate::sim::commander_bridge::nearby_floating_cell(
+                    sim,
+                    (i32::from(enemy_start.0), i32::from(enemy_start.1)),
+                    footprint.0,
+                    footprint.1,
+                )?;
+                water_zone_at(sim, water_cell)
+            });
 
     let max_sq = max_radius * max_radius;
     let min_x = 2i32;

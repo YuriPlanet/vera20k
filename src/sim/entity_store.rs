@@ -684,6 +684,33 @@ impl Clone for EntityStore {
     }
 }
 
+/// A live object of [`EntityStore::live_slot`].
+#[derive(Clone, Copy)]
+pub struct LiveSlot<'a> {
+    store: &'a EntityStore,
+    slot: EntitySlot,
+}
+
+impl<'a> LiveSlot<'a> {
+    /// The owning house, from the dense owner column.
+    #[inline]
+    pub fn owner(&self) -> InternedId {
+        self.store.owner_at(self.slot)
+    }
+
+    /// The object's category, from the dense category column.
+    #[inline]
+    pub fn category(&self) -> EntityCategory {
+        self.store.category_at(self.slot)
+    }
+
+    /// The object's record.
+    #[inline]
+    pub fn entity(&self) -> Option<&'a GameEntity> {
+        self.store.get_slot(self.slot)
+    }
+}
+
 impl EntityStore {
     /// Take `reader`'s touch log, leaving it empty.
     pub(crate) fn take_touched(&mut self, reader: TouchReader) -> Touched {
@@ -1234,6 +1261,7 @@ impl EntityStore {
 
     /// Direct-slot owner read without hashing `stable_id`.
     #[inline]
+    #[doc(hidden)]
     pub(crate) fn owner_at(&self, slot: EntitySlot) -> InternedId {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.owners[slot.index()]
@@ -1241,6 +1269,7 @@ impl EntityStore {
 
     /// Direct-slot category read without hashing `stable_id`.
     #[inline]
+    #[doc(hidden)]
     pub(crate) fn category_at(&self, slot: EntitySlot) -> EntityCategory {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.categories[slot.index()]
@@ -1743,6 +1772,7 @@ impl EntityStore {
     /// if the slot currently holds a live entity. Avoids `slot_of(id)` hash
     /// lookups during full-store scans such as `mark_resting_after_pass`.
     #[inline]
+    #[doc(hidden)]
     pub(crate) fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
         let generation = (*self.cols.generations.get(index)?)?;
         let id = self.cols.ids[index];
@@ -1765,6 +1795,7 @@ impl EntityStore {
 
     /// Reuse-checked immutable lookup by generational [`EntitySlot`] alone.
     #[inline]
+    #[doc(hidden)]
     pub(crate) fn get_slot(&self, slot: EntitySlot) -> Option<&GameEntity> {
         self.slot_matches(slot)
             .then(|| self.cols.entities[slot.index()].as_deref())
@@ -2999,9 +3030,24 @@ impl EntityStore {
         self.produce_cash_mut(stable_id)
     }
 
-    /// One more than the highest slot.
-    pub(crate) fn slot_count(&self) -> usize {
+    /// One more than the highest slot: [`Self::live_slot`] reads any below it.
+    pub fn slot_count(&self) -> usize {
         self.cols.entities.len()
+    }
+
+    /// The live object in slot `index`, if any. Its owner and category come
+    /// from dense columns, so a scan that skips most objects by owner or
+    /// category never loads their records.
+    #[inline]
+    pub fn live_slot(&self, index: usize) -> Option<LiveSlot<'_>> {
+        let (slot, _) = self.live_slot_at(index)?;
+        Some(LiveSlot { store: self, slot })
+    }
+
+    /// Every live object in slot order ([`Self::live_slot`]), which is
+    /// deterministic.
+    pub fn live_slots(&self) -> impl Iterator<Item = LiveSlot<'_>> + '_ {
+        (0..self.slot_count()).filter_map(|index| self.live_slot(index))
     }
 
     /// Mutate ordinary entity payload. Indexed identity is read through accessors;
@@ -3629,7 +3675,7 @@ impl EntityStore {
 
     /// [`Self::iter_sorted`] from the first id not below `after`, reached
     /// without walking those before it.
-    pub(crate) fn iter_sorted_from(&self, after: u64) -> impl Iterator<Item = (u64, &GameEntity)> {
+    pub fn iter_sorted_from(&self, after: u64) -> impl Iterator<Item = (u64, &GameEntity)> {
         self.check_attached();
         let start = self.cols.ids.partition_point(|&id| id < after);
         self.cols.ids[start..]
@@ -3827,7 +3873,7 @@ impl EntityStore {
     /// a walk of every entity in stable_id order keeps for that owner and
     /// category, without loading the others. Debug builds check them against
     /// that walk (the live-read check).
-    pub(crate) fn owned_ids(&self, owner: InternedId, category: EntityCategory) -> &[u64] {
+    pub fn owned_ids(&self, owner: InternedId, category: EntityCategory) -> &[u64] {
         let ids = self
             .cols
             .owned

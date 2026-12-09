@@ -2,13 +2,19 @@
 layout: default
 title: "Optionaler Phobos-zentrierter Pausenmenü-Hintergrund"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optionaler Phobos-zentrierter Pausenmenü-Hintergrund
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Nötig sind ein Build mit `--features phobos` und `[Sidebar] CenterPauseMenuBackground=yes` in `uimd.ini`, um den modalen Hintergrund des aktiven Szenarios in seiner eigenen Größe in der Mitte des Schlachtfelds zu platzieren. Der Standardwert ist `no`, wobei VERA die Grafik stattdessen über das gesamte Schlachtfeld ausdehnt, da VERAs Rahmen jede Größe annehmen (`InGameShellLayout::with_battlefield_background`).
+Jeder VERA20K-Build enthält diese Phobos-Funktion. `[Sidebar] CenterPauseMenuBackground=yes` in `uimd.ini` platziert den modalen Hintergrund des aktiven Szenarios in seiner eigenen Größe in der Mitte des Schlachtfelds. Der Standardwert ist `no`, wobei VERA die Grafik stattdessen über das gesamte Schlachtfeld ausdehnt, da VERAs Rahmen jede Größe annehmen (`InGameShellLayout::with_battlefield_background`).
+
+`uimd.ini` ist die Client-Darstellungsebene, daher wirkt dieser Schlüssel für sich allein: Er benötigt den Phobos-Schalter des Spiels weder noch öffnet er ihn; diesen entscheiden die Regeln, bevor die UI-Datei geladen wird.
 
 ```ini
 [Sidebar]

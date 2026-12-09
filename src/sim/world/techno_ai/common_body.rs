@@ -2402,7 +2402,7 @@ fn screen_visual_character_for(
 /// covers cloaking, sensors, `Invisible=` and the tunnel ripple.
 ///
 /// [`FogState::shows_objects_to`]: crate::sim::vision::FogState::shows_objects_to
-pub(crate) fn object_seen_by(
+pub fn object_seen_by(
     interner: &StringInterner,
     session: &ScenarioSession,
     fog: &FogState,

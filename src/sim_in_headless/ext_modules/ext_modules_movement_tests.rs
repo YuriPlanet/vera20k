@@ -14,6 +14,7 @@ use vera20k_wasm_ext::decide::{
 
 use super::ModuleSource;
 use super::motion::tests_support;
+use super::{ExtModulesSlotExt, SimExtModulesExt};
 use crate::headless_scenario::HeadlessScenario;
 use crate::sim::components::DriveCoord;
 use crate::sim::ext_modules::motion::module_set_facing;

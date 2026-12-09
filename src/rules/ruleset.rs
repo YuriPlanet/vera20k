@@ -866,7 +866,6 @@ pub struct RuleSet {
     fly_no_wobbles: Option<bool>,
     /// Phobos `[AudioVisual] ShowPowerPlantEnhancerRange=`: the rules switch
     /// for the placement-time enhancer rings.
-    #[cfg(feature = "phobos")]
     pub power_plant_enhancer: crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals,
     /// Phobos `[CombatDamage]` airburst/splits defaults, consumed by the
     /// projectile emitter's nullable type keys.
@@ -1119,7 +1118,8 @@ pub struct RuleSet {
     /// Phobos AttachEffect globals (`[General]`).
     pub attach_effect_globals: crate::rules::attach_effect::AttachEffectGlobals,
     /// Phobos placement preview globals (`[AudioVisual] PlacementPreview*`).
-    #[cfg(feature = "phobos")]
+    /// Read in every build as Phobos keys; they act only while
+    /// [`Self::phobos`] is on.
     pub placement_preview_globals: crate::rules::phobos_placement_preview::PlacementPreviewGlobals,
     /// The player-colour conversion every launcher and loading-screen consumer
     /// reads, and the colours a lobby lists: `[SkirmishColors]` and Phobos

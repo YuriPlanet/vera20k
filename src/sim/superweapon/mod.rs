@@ -491,6 +491,7 @@ impl SuperWeapons {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub(crate) fn map_mut_for_test(
         &mut self,
     ) -> &mut std::collections::BTreeMap<InternedId, HouseSuperWeapons> {
@@ -784,7 +785,7 @@ impl SuperWeaponInstance {
 
     /// `SuperClass::GetRechargeTime @ 0x006CC260`: the Super's own charge
     /// time (`+0x24`) unless it is -1, else its type's `RechargeTime=`.
-    pub(crate) fn recharge_time(&self, sw: &SuperWeaponType) -> i32 {
+    pub fn recharge_time(&self, sw: &SuperWeaponType) -> i32 {
         if self.custom_recharge_time == -1 {
             sw.recharge_time_frames
         } else {

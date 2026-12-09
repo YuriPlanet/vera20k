@@ -3,6 +3,7 @@
 //! query's viewpoint, factories and superweapons, and the sight map a
 //! house keeps while a module plays it.
 
+use super::SimExtModulesExt;
 use super::tests::{
     computer_tank, gi_duel, install, mem_i32, mem_i64, params_wat, prop, query_wat,
     saved_and_loaded, scenario_with_computer,
@@ -1039,8 +1040,9 @@ fn an_old_save_with_a_claim_gives_the_seat_its_map_on_load() {
         0,
     );
     let resumed = scenario_with_computer().expect("second load");
-    let (loaded, _) = GameSnapshot::load(&bytes)
-        .expect("save loads")
+    let mut snapshot = GameSnapshot::load(&bytes).expect("save loads");
+    crate::headless_scenario::attach_snapshot_drivers(&mut snapshot);
+    let (loaded, _) = snapshot
         .restore_player_world(
             crate::sim::world::SnapshotProcessState::Live(old.sim()),
             &resumed.runtime.resources.rules,
