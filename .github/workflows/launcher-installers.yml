@@ -1,0 +1,268 @@
+name: Launcher installers
+
+# The optional desktop launcher's installers (integrations/launcher), as a
+# release ships them: a Windows setup program, one disk image for Apple Silicon
+# and Intel Macs, and an x64 Linux AppImage. Each holds the launcher, its
+# license (LICENSE-GPL and LEGAL.md), the notices of its artwork, music and
+# sounds (THIRD_PARTY_NOTICES.md) and those of its libraries
+# (THIRD_PARTY_LICENSES.html, from .github/release/launcher-about.hbs).
+#
+# Release (release.yml) calls this for every dev build, with the game's
+# version, build time and commit, then signs and notarizes the disk image in its
+# protected macos-signing job. Desktop Launcher (launcher.yml) calls it on
+# demand, to try a branch. Nothing here signs: the disk image leaves as the
+# launcher-macos-unsigned artifact, the others as launcher-windows and
+# launcher-linux.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "The installers' version: the launcher's Cargo.toml version, which must match. Empty = that version."
+        type: string
+        default: ''
+      stamp:
+        description: 'Build time, YYYYMMDD-HHMMSS in UTC. Empty = now.'
+        type: string
+        default: ''
+      sha:
+        description: 'The short commit the names carry. Empty = the commit checked out.'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  # The oldest macOS the launcher runs on, as for the game (release.yml) and in
+  # tauri.conf.json.
+  MACOSX_DEPLOYMENT_TARGET: '11.0'
+
+jobs:
+  # The names, and the notices of the launcher's libraries, once for all three
+  # installers: about.toml names every target, so they are the same on any
+  # runner. A crate with an unrecognized or GPL-incompatible license stops the
+  # launcher here (.github/release/about.toml).
+  prepare:
+    name: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.names.outputs.version }}
+      stamp: ${{ steps.names.outputs.stamp }}
+      sha: ${{ steps.names.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Decide version, build time and commit
+        id: names
+        shell: bash
+        env:
+          # Inputs arrive through env, never interpolated into the script.
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_STAMP: ${{ inputs.stamp }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          # Tauri gives the launcher its Cargo.toml version: tauri.conf.json
+          # names none.
+          launcher="$(sed -n 's/^version = "\(.*\)"$/\1/p' integrations/launcher/src-tauri/Cargo.toml | head -n 1)"
+          version="${INPUT_VERSION:-$launcher}"
+          if [ "$version" != "$launcher" ]; then
+            echo "::error::The launcher's version is '$launcher' (integrations/launcher/src-tauri/Cargo.toml), not $version."
+            exit 1
+          fi
+          stamp="${INPUT_STAMP:-$(date -u +%Y%m%d-%H%M%S)}"
+          sha="${INPUT_SHA:-$(git rev-parse --short=7 HEAD)}"
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $stamp =~ ^[0-9]{8}-[0-9]{6}$ && $sha =~ ^[0-9a-f]{7}$ ]]; then
+            echo "::error::Unusable version '$version', build time '$stamp' or commit '$sha'."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+        with:
+          tool: cargo-about@0.9.2
+      - name: Third-party license notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p notices
+          cargo about generate --locked --fail -c .github/release/about.toml \
+            --manifest-path integrations/launcher/src-tauri/Cargo.toml \
+            -o notices/THIRD_PARTY_LICENSES.html .github/release/launcher-about.hbs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launcher-third-party-licenses
+          path: notices/THIRD_PARTY_LICENSES.html
+          if-no-files-found: error
+
+  build:
+    name: build (${{ matrix.target }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    # The Mac build compiles the launcher twice, once per architecture.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x64
+            bundles: nsis
+            artifact: launcher-windows
+          # One universal app for Apple Silicon and Intel Macs, so one image
+          # to sign and notarize, built on the game's Apple Silicon image.
+          - os: macos-15
+            target: macos-universal
+            bundles: app,dmg
+            tauri-target: universal-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            artifact: launcher-macos-unsigned
+          # The oldest supported Ubuntu runner, so the AppImage also runs on
+          # distributions with an older glibc.
+          - os: ubuntu-22.04
+            target: linux-x64
+            bundles: appimage
+            artifact: launcher-linux
+    defaults:
+      run:
+        shell: bash
+        working-directory: integrations/launcher
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # As for the game (release.yml): AppKit takes the look of the window
+      # controls from the SDK the app was linked against.
+      - name: Select Xcode 26.3 for the Mac build
+        if: runner.os == 'macOS'
+        run: sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: integrations/launcher/package-lock.json
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.rust-targets }}
+      # Downloaded crates only, as for the game: the installers are compiled
+      # from scratch.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: 'integrations/launcher/src-tauri -> target'
+          cache-targets: false
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev file xdg-utils
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: launcher-third-party-licenses
+          path: integrations/launcher/src-tauri/notices
+      - name: Install the frontend's packages
+        run: npm ci
+      - name: Test
+        run: |
+          npm test
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          TAURI_TARGET: ${{ matrix.tauri-target }}
+          # linuxdeploy unpacks itself rather than mount with FUSE.
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          set -euo pipefail
+          args=(--ci --bundles "$BUNDLES")
+          if [ -n "$TAURI_TARGET" ]; then
+            args+=(--target "$TAURI_TARGET")
+          fi
+          # The libraries' notices join the legal files tauri.conf.json bundles.
+          # Its beforeBuildCommand builds the frontend.
+          npx --no-install tauri build "${args[@]}" \
+            --config '{"bundle":{"resources":{"notices/THIRD_PARTY_LICENSES.html":"THIRD_PARTY_LICENSES.html"}}}' \
+            -- --locked
+      # Name the installer as the game's are (release.yml), after
+      # vera20k-launcher, and check what it holds before it goes anywhere.
+      - name: Name and check the installer
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          STAMP: ${{ needs.prepare.outputs.stamp }}
+          SHA7: ${{ needs.prepare.outputs.sha }}
+          TARGET: ${{ matrix.target }}
+          TAURI_TARGET: ${{ matrix.tauri-target }}
+        run: |
+          set -euo pipefail
+          bundle="src-tauri/target/${TAURI_TARGET:+$TAURI_TARGET/}release/bundle"
+          case "$TARGET" in
+            windows-x64) built=("$bundle"/nsis/*-setup.exe) ext=-setup.exe ;;
+            macos-universal) built=("$bundle"/dmg/*.dmg) ext=.dmg ;;
+            linux-x64) built=("$bundle"/appimage/*.AppImage) ext=.AppImage ;;
+            *) echo "::error::Unknown target $TARGET"; exit 1 ;;
+          esac
+          if [ "${#built[@]}" -ne 1 ] || [ ! -f "${built[0]}" ]; then
+            echo "::error::Expected one installer in $bundle."
+            exit 1
+          fi
+          mkdir -p ../../dist
+          image="$(cd ../../dist && pwd)/vera20k-launcher-$VERSION-$TARGET-$STAMP-$SHA7$ext"
+          mv "${built[0]}" "$image"
+          notices=(LICENSE-GPL LEGAL.md THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.html)
+          case "$TARGET" in
+            windows-x64)
+              # 7-Zip lists the files the setup program installs. A warning
+              # alone fails nothing; a missing file does.
+              files="$(7z l -ba "$image" || true)"
+              for file in vera20k-desktop-launcher.exe "${notices[@]}"; do
+                grep -qF "$file" <<< "$files" || { echo "::error::The setup program lacks $file."; exit 1; }
+              done
+              ;;
+            macos-universal)
+              mount="$(mktemp -d)"
+              hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$image" > /dev/null
+              trap 'hdiutil detach "$mount" > /dev/null' EXIT
+              app="$mount/VERA 20 000 LAUNCHER.app"
+              plist="$app/Contents/Info.plist"
+              test -f "$plist" || { echo '::error::The image lacks VERA 20 000 LAUNCHER.app.'; exit 1; }
+              test -L "$mount/Applications"
+              program="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
+              shown="$(plutil -extract CFBundleShortVersionString raw "$plist")"
+              test "$shown" = "$VERSION" || { echo "::error::The app's version is $shown."; exit 1; }
+              # Both architectures, and the same oldest macOS as the game.
+              for arch in arm64 x86_64; do
+                lipo "$program" -verify_arch "$arch" \
+                  || { echo "::error::The launcher lacks its $arch code."; exit 1; }
+              done
+              for minimum in "$(plutil -extract LSMinimumSystemVersion raw "$plist")" \
+                "$(vtool -arch arm64 -show-build "$program" | awk '$1 == "minos" { print $2 }')" \
+                "$(vtool -arch x86_64 -show-build "$program" | awk '$1 == "minos" { print $2 }')"; do
+                test "$minimum" = "$MACOSX_DEPLOYMENT_TARGET" \
+                  || { echo "::error::Oldest macOS '$minimum', not $MACOSX_DEPLOYMENT_TARGET."; exit 1; }
+              done
+              for file in "${notices[@]}"; do
+                test -f "$app/Contents/Resources/$file" || { echo "::error::The app lacks $file."; exit 1; }
+              done
+              ;;
+            linux-x64)
+              work="$(mktemp -d)"
+              (cd "$work" && "$image" --appimage-extract > /dev/null)
+              test -x "$work/squashfs-root/usr/bin/vera20k-desktop-launcher"
+              for file in "${notices[@]}"; do
+                find "$work/squashfs-root" -type f -name "$file" | grep -q . \
+                  || { echo "::error::The AppImage lacks $file."; exit 1; }
+              done
+              ;;
+          esac
+          ls -l "$image"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/vera20k-launcher-*
+          if-no-files-found: error
