@@ -4345,7 +4345,7 @@ fn test_gated_files_excludes_architecture_guards_crate_and_path_modules() {
         "split architecture_guards/shared_state.rs must remain test-gated"
     );
     assert!(
-        gated.contains("sim_in_headless/world/bridge_test_evidence.rs"),
+        gated.contains("sim_in_headless/world/ice_tests.rs"),
         "#[path = \"../sim_in_headless/mod.rs\"] module under multiline cfg containing `mod` must remain test-gated"
     );
 }
@@ -4405,6 +4405,15 @@ fn simulation_whitebox_fields_have_no_external_production_callers() {
         "lifecycle_test_events",
         "lighting_sources",
         "combat_light_requests",
+        "post_load_particle_system_constructed",
+        // Unambiguous `#[doc(hidden)] pub` slots on `BuildingPart` and `Seldom`.
+        "building_powered_center",
+        "pending_c4_detonation",
+        "sight_refresh_timers",
+        "drop_credit",
+        "ai_sell_repair",
+        "weapon_burst",
+        "tesla_charger",
     ];
     // Extract every `#[doc(hidden)] pub <field>` on `Simulation` so newly added
     // white-box slots are also covered on explicit `sim.`/`simulation.` receivers.

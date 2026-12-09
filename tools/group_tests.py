@@ -203,6 +203,28 @@ def _root_ownership(root: Path, crate_root: str, text: str) -> tuple[frozenset[s
             if dir_rel and (root / base_dir / name).is_dir():
                 dirs.add(dir_rel + '/')
 
+    # Also own explicit `#[path = "..."]` submodules declared inside those files
+    # (e.g. a leaf module in `vera20k-sim-base` declaring `#[path = "foo_tests.rs"] mod tests;`).
+    pending = sorted(files)
+    seen = set(pending)
+    while pending:
+        rel_file = pending.pop()
+        file_path = root / rel_file
+        if not file_path.is_file():
+            continue
+        file_text = file_path.read_text(encoding='utf-8')
+        parent_dir = Path(rel_file).parent
+        for match in _MOD_DECL_IN_ROOT.finditer(file_text):
+            attrs, kind = match.group(1), match.group(3)
+            if kind != ';':
+                continue
+            for rel_target in _PATH_STRING.findall(attrs):
+                rel_posix = norm_rel(root / parent_dir / rel_target)
+                if rel_posix and rel_posix not in seen:
+                    seen.add(rel_posix)
+                    files.add(rel_posix)
+                    pending.append(rel_posix)
+
     # Also own the crate's own manifest directory when it lives inside `src/.../`.
     if root_dir != Path('.') and root_dir != Path('src'):
         crate_dir = norm_rel(root / root_dir)

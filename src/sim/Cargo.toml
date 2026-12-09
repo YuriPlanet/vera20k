@@ -103,13 +103,13 @@ libm = "0.2.16"
 serde = { workspace = true }
 serde_json = { workspace = true }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-same-file = "1.0.6"
 thiserror = { workspace = true }
 anyhow = { workspace = true }
 log = { workspace = true }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 rayon = "1.11"
+same-file = "1.0.6"
 tempfile = "=3.27.0"
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]

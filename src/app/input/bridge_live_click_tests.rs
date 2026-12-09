@@ -248,7 +248,7 @@ fn tactical_clicks_follow_native_live_level_transitions() {
 #[test]
 #[ignore = "slow; requires retail maps and ordinary bridge damage/Engineer repair"]
 fn retail_bridge_level_changes_reach_tactical_inverse() {
-    use crate::sim::world::bridge_test_evidence::{
+    use crate::headless_scenario::bridge_test_evidence::{
         RetailHighBridgeScene, visit_anytown_concrete_stages, visit_retail_high_bridge_stages,
     };
     let output = std::env::var_os("VERA20K_LIVE_TERRAIN_OUTPUT").map(std::path::PathBuf::from);

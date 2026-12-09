@@ -26,7 +26,7 @@ mod bridge_moving_collapse_tests;
 #[cfg(all(test, tests_sim_headless_world))]
 mod bridge_pavement_publication_tests;
 #[cfg(all(test, tests_sim_headless_world))]
-pub(crate) mod bridge_test_evidence;
+pub(crate) use crate::headless_scenario::bridge_test_evidence;
 #[cfg(all(test, tests_sim_headless_world))]
 mod bridge_wood_damage_tests;
 #[cfg(all(test, tests_sim_headless_world))]

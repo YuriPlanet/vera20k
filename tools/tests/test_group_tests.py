@@ -163,7 +163,8 @@ class TestGroupTests(unittest.TestCase):
                 'sim-base = ["sim"]\n\n[features]\ntest-focus = []\ntests-sim-base = []\n'
             ),
             'src/sim/base/lib.rs': '#[path = ".."]\npub mod sim {\n    pub mod rng;\n}\n',
-            'src/sim/rng.rs': '#[cfg(test)]\nmod tests {}\n',
+            'src/sim/rng.rs': '#[cfg(test)]\n#[path = "rng_extra_tests.rs"]\nmod tests;\n',
+            'src/sim/rng_extra_tests.rs': '#[cfg(test)]\nmod inner {}\n',
             'src/sim/base_plan.rs': '#[cfg(test)]\nmod tests {}\n',
             'src/sim/mod.rs': 'pub mod ammo;\npub mod base_plan;\n',
             'src/groups_build.rs': 'fn main() {}\n',
@@ -177,6 +178,7 @@ class TestGroupTests(unittest.TestCase):
             for mod in group_tests.test_modules(self.root, crates)
         }
         self.assertEqual(by_file['src/sim/rng.rs'], 'vera20k-sim-base')
+        self.assertEqual(by_file['src/sim/rng_extra_tests.rs'], 'vera20k-sim-base')
         self.assertEqual(by_file['src/sim/base_plan.rs'], 'vera20k-core')
         self.assertEqual(by_file['src/sim/ammo.rs'], 'vera20k-core')
 

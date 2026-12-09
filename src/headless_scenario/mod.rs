@@ -18,6 +18,8 @@
 //! main streams identically, fixed before any setup-phase draw.
 
 #[cfg(any(test, feature = "test-support"))]
+pub mod bridge_test_evidence;
+#[cfg(any(test, feature = "test-support"))]
 pub mod radiation_test_evidence;
 
 use std::path::Path;
