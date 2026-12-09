@@ -112,6 +112,25 @@ def _plain(path: Path):
             raise ValueError(f'Cache path contains a link or reparse point: {parent}')
 
 
+def _canonical(path: Path) -> Path:
+    """A cache path with its cache root's links resolved, as owned_target spells it.
+
+    A cache path is `<cache root>/owned-worktrees/<namespace>/...`, and owned_target
+    resolves the root once. Records written while the root was a plain directory
+    (registry entries, label manifests, latest records, debug maps) keep their old
+    spelling after it becomes a link: the development Mac's primary `target/` became
+    a link to an external disk on 2026-11-28, and every pass then blocked on such an
+    entry until 2026-12-09, when about 70 GiB of removed worktrees' caches had to be
+    deleted by hand. Links from `owned-worktrees` down stay unresolved, for _plain to
+    reject; any other path is returned as it is.
+    """
+    parts = path.parts
+    if not path.is_absolute() or '..' in parts or 'owned-worktrees' not in parts[1:]:
+        return path
+    index = parts.index('owned-worktrees', 1)
+    return Path(*parts[:index]).resolve().joinpath(*parts[index:])
+
+
 def _regular(path: Path):
     _plain(path)
     info = path.lstat()
@@ -289,7 +308,8 @@ def register_locked(root: Path, store: Path, target: Path, artifacts=(), profile
 
     `profile` is the host profile directory the run builds into, if known; retention
     ranks each profile of a cache by its last use. Returns this checkout's other
-    registered caches that still exist, so the caller can report a split cache.
+    registered caches that still exist, so the caller can report a split cache; an
+    entry spelled through a linked cache root names this cache, not another.
     """
     from tools.cargo_run import build_store
     target.mkdir(parents=True, exist_ok=True)
@@ -315,8 +335,8 @@ def register_locked(root: Path, store: Path, target: Path, artifacts=(), profile
                                 'profiles': sorted(profiles), 'profile_use_unix': uses}
     _write(path, data)
     return [Path(other) for other, entry in data['roots'].items()
-            if other != str(target) and isinstance(entry, dict)
-            and entry.get('checkout') == str(root) and Path(other).is_dir()]
+            if isinstance(entry, dict) and entry.get('checkout') == str(root)
+            and _canonical(Path(other)) != target and Path(other).is_dir()]
 
 
 def _owned_root(checkout: str, target: Path, store: Path, stores: dict) -> Path | None:
@@ -326,7 +346,7 @@ def _owned_root(checkout: str, target: Path, store: Path, stores: dict) -> Path 
     if not target.is_absolute() or '..' in target.parts:
         raise ValueError('Cache registry requires an absolute target')
     # Historical compatibility aliases may point to canonical checkouts. Resolve
-    # that anchor, then reject links within the actual cache tree.
+    # that anchor and the cache root, then reject links within the cache tree.
     checkout_path = Path(checkout).resolve()
     if not checkout_path.exists() or not target.exists():
         return None  # Never adopt an abandoned/unverifiable cache for deletion.
@@ -337,8 +357,8 @@ def _owned_root(checkout: str, target: Path, store: Path, stores: dict) -> Path 
     if (actual_store.resolve() != store.resolve() or target.parent.name != 'owned-worktrees'
             or target.name != namespace):
         raise ValueError(f'Cache ownership mismatch: {target}')
-    _plain(target)
-    canonical = target.resolve()
+    canonical = _canonical(target)
+    _plain(canonical)
     if not canonical.is_dir():
         raise ValueError(f'Owned target is not a directory: {canonical}')
     return canonical
@@ -352,7 +372,9 @@ def _abandoned_roots(root: Path, store: Path) -> set[Path]:
     counted. The registry proves ownership: the cache sits in this repository's
     cache root under the namespace of its recorded checkout path, that path no
     longer exists, no run holds the checkout's lock, and the cache has been idle
-    for ABANDONED_SECONDS.
+    for ABANDONED_SECONDS. An entry written before the cache root became a link
+    names the same cache as one written since (see _canonical); the cache is
+    abandoned only when every entry naming it says so.
     """
     from tools.cargo_run import build_store, owned_target
     registry = store / 'cache-roots.json'
@@ -363,25 +385,27 @@ def _abandoned_roots(root: Path, store: Path) -> set[Path]:
         raise ValueError('Malformed owned cache registry')
     _, namespace = build_store(root)
     cache_root = owned_target(root, namespace).parent
-    abandoned = set()
+    abandoned, kept = set(), set()
     for name, entry in data['roots'].items():
         if not isinstance(entry, dict):
             raise ValueError('Malformed owned cache entry')
         checkout, used = entry.get('checkout'), entry.get('last_use_unix')
-        target = Path(name)
+        target = _canonical(Path(name))
         if (not isinstance(checkout, str) or not Path(checkout).is_absolute()
                 or type(used) not in (int, float) or Path(checkout).exists()
                 or target.parent != cache_root or not target.is_dir()
                 or target.name != hashlib.sha256(os.fsencode(checkout)).hexdigest()[:16]
                 or not time.time() - used >= ABANDONED_SECONDS
                 or _checkout_running(store, target.name)):
+            kept.add(target)
             continue
         try:
             _plain(target)
         except ValueError:
+            kept.add(target)
             continue  # A linked cache is unverifiable; never adopt it for deletion.
         abandoned.add(target)
-    return abandoned
+    return abandoned - kept
 
 
 def _abandoned_output(cache: Path, path: Path) -> bool:
@@ -489,6 +513,7 @@ def _inputs(root: Path, store: Path, *, preserved_checks=None, profiles=None, no
                     binary = Path(entry['path'])
                     if not binary.is_absolute() or '..' in binary.parts:
                         raise ValueError(f'Invalid latest executable: {binary}')
+                    binary = _canonical(binary)
                     if not binary.exists():
                         if notes is not None:
                             notes.append(f'Stale latest output is absent (record retained): {binary}')
@@ -956,8 +981,9 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                 owner = idle.get(binary)
                 if owner is not None and (binary in images or not links.eligible(binary)):
                     owner = None
-                for dependency in _inspect_cached(store, binary, revision,
-                                                  preserved_checks.get(binary), receipt['inspection_cache']):
+                # A debug map keeps the cache spelling its executable was linked under.
+                for dependency in map(_canonical, _inspect_cached(
+                        store, binary, revision, preserved_checks.get(binary), receipt['inspection_cache'])):
                     previously_seen = dependency in watched
                     identity = watched[dependency] if previously_seen else _dependency_identity(dependency)
                     watched[dependency] = identity
@@ -1198,7 +1224,7 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                         except OSError:
                             pass
                 # Empty directories of abandoned caches go too, deepest first (never
-                # rmtree); a cache left empty leaves the registry.
+                # rmtree); a cache left empty leaves the registry, under every spelling.
                 emptied = set()
                 for cache in sorted(abandoned):
                     for directory, _, _ in os.walk(cache, topdown=False):
@@ -1211,7 +1237,8 @@ def trim_locked(root: Path, store: Path, policy: CachePolicy, *, dry_run=False) 
                 if emptied:
                     registry = store / 'cache-roots.json'
                     data = _json(registry)
-                    data['roots'] = {name: entry for name, entry in data['roots'].items() if name not in emptied}
+                    data['roots'] = {name: entry for name, entry in data['roots'].items()
+                                     if str(_canonical(Path(name))) not in emptied}
                     _write(registry, data)
                     receipt['removed_abandoned_roots'] = sorted(emptied)
             receipt['free_after'] = {str(device): shutil.disk_usage(cache).free

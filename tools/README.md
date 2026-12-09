@@ -288,6 +288,10 @@ checkout (the parent of the common Git directory), never the worktree's own `tar
 A checkout therefore has one cache whichever session builds it, as long as every
 session either leaves the variable unset or points it at that same directory; the
 runner notes on stderr when the registry holds another cache for the checkout.
+The cache root may be a link, such as a `target/` moved to another disk. The runner
+resolves it once, so the registry, saved and latest builds and debug maps that name a
+cache through the link, written before it became one, name the same cache as those
+written since; links from `owned-worktrees` down are never followed and stop a pass.
 The first build of a profile (`debug`, `fast` or `release`) in a checkout's cache,
 also the first after retention cleared that profile (below), starts from the registry and git dependency units of another live checkout's cache,
 preferring one built from the same `Cargo.lock`, then the most recently used. The
@@ -391,8 +395,9 @@ cache and of each host profile directory it built. Historical labelled roots
 are adopted only when their live checkout/common Git directory and namespace
 prove ownership. A registered cache whose checkout no longer exists is abandoned
 once it has been idle ten minutes (`ABANDONED_SECONDS`), it sits in this repository's
-cache root under its checkout's namespace, and no run holds that checkout's lock.
-Every pass then removes the Cargo profile output in it, host and `--target` builds
+cache root under its checkout's namespace, and no run holds that checkout's lock;
+where the registry names it under both spellings of a linked root, both entries must
+say so. Every pass then removes the Cargo profile output in it, host and `--target` builds
 of any profile (such as `shipping` or `wasm`) included, whatever the budgets, apart
 from files a preserved or latest build
 still names; its latest record goes first, since only its live checkout could resolve

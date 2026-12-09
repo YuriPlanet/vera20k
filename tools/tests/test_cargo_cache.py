@@ -867,6 +867,52 @@ class CacheTests(unittest.TestCase):
         result = self.trim()
         self.assert_blocked(result, orphan)
 
+    def link_cache_root(self):
+        """Move the cache root to another disk, leaving a link at its old path."""
+        disk = self.root / 'disk'
+        disk.mkdir()
+        (self.root / 'target').rename(disk / 'target')
+        (self.root / 'target').symlink_to(disk / 'target', target_is_directory=True)
+        return disk / 'target' / 'owned-worktrees' / self.namespace
+
+    @unittest.skipIf(os.name == 'nt', 'symlink privilege varies on Windows')
+    def test_records_from_before_the_cache_root_became_a_link_name_one_cache(self):
+        # On 2026-11-28 the primary checkout's target/ moved to an external disk behind
+        # a link; the registry, latest records and debug maps kept the old spelling.
+        cache.register_locked(self.root, self.store, self.target, profile='debug')
+        game = self.write('debug/vera20k', content=b'\xcf\xfa\xed\xfegame')
+        cargo_run.publish_binaries(self.store, self.namespace, self.target, {game})
+        required = self.write('debug/deps/required.rcgu.o')
+        self.write('debug/deps/orphan.rcgu.o')
+        canonical = self.link_cache_root()
+        self.assertEqual(cargo_run.owned_target(self.root, self.namespace), canonical)
+        # The old entry names this cache, not a second one.
+        self.assertEqual(cache.register_locked(self.root, self.store, canonical, profile='debug'), [])
+        result = self.trim(dependencies=lambda binary: {required})
+        self.assertEqual(result['state'], 'trimmed', result)
+        self.assertEqual(result['roots'], [str(canonical)])
+        self.assertEqual(result['removed_files'], [str(canonical / 'debug/deps/orphan.rcgu.o')], result)
+        self.assertTrue(required.exists() and game.exists())
+
+    @unittest.skipIf(os.name == 'nt', 'symlink privilege varies on Windows')
+    def test_cache_abandoned_before_its_root_became_a_link_is_reclaimed(self):
+        gone = self.abandoned()
+        output = self.put(gone, 'debug/deps/libcrate-0123456789abcdef.rlib')
+        recent = self.abandoned('recent')
+        kept = self.put(recent, 'debug/deps/libcrate-0123456789abcdef.rlib')
+        caches = self.link_cache_root().parent
+        # A run since the link registered `recent` again: every entry must agree.
+        registry = json.loads((self.store / 'cache-roots.json').read_text())
+        registry['roots'][str(caches / recent.name)] = dict(
+            registry['roots'][str(recent)], last_use_unix=time.time() - 60)
+        (self.store / 'cache-roots.json').write_text(json.dumps(registry))
+        result = self.trim(cache.CachePolicy(1 << 40, 1 << 40, 0))
+        self.assertEqual(result['abandoned_roots'], [str(caches / gone.name)], result)
+        self.assertEqual(result['removed_files'], [str(caches / gone.name / output.relative_to(gone))])
+        self.assertEqual(result['removed_abandoned_roots'], [str(caches / gone.name)])
+        self.assertNotIn(str(gone), json.loads((self.store / 'cache-roots.json').read_text())['roots'])
+        self.assertTrue(kept.exists())
+
     def test_missing_malformed_duplicate_or_corrupted_label_blocks_all_deletion(self):
         binary, manifest = self.label()
         orphan = self.write('debug/deps/orphan.rcgu.o')
