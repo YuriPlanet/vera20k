@@ -392,6 +392,69 @@ impl RuleSet {
         self.country_name(index)
     }
 
+    /// Native `ReadHouseType475540`'s unknown nonempty `Country=` branch
+    /// (`0x004755B8`): when the map carries that Country's own section, the
+    /// House reader allocates the Country from it. Rules has already allocated
+    /// every `[Countries]` entry, so append these in map `[Houses]` order to
+    /// the live registry, exactly where a later lookup and every House can
+    /// bind them. A token without a map section stays unknown, as before.
+    pub fn admit_scenario_countries(&mut self, map: &crate::rules::ini_parser::IniFile) {
+        let Some(houses) = map.section("Houses") else {
+            return;
+        };
+        let mut admitted = false;
+        for key in houses.keys() {
+            let Some(house_name) = houses.read_name(key, 0x14) else {
+                continue;
+            };
+            let Some(country) = map
+                .section(house_name)
+                .and_then(|house| house.read_name("Country", 0x80))
+            else {
+                continue;
+            };
+            if country.is_empty() || self.country_index_of_name(country).is_some() {
+                continue;
+            }
+            let Some(section) = map.section(country) else {
+                continue;
+            };
+            let mut fields = CountryRules::from_ini_section(section);
+            fields.parent_country = section
+                .read_name("ParentCountry", 0x19)
+                .unwrap_or(country)
+                .to_owned();
+            fields.color_scheme = section.read_color_scheme(
+                "Color",
+                fields.color_scheme,
+                self.color_schemes.iter().map(|scheme| scheme.name.as_str()),
+            );
+            let Some(raw_index) = u16::try_from(self.country_ids.len()).ok() else {
+                break;
+            };
+            let index = CountryIdx(raw_index);
+            let country = country.to_owned();
+            self.country_ids.push(country.clone());
+            self.country_indices
+                .entry(country.to_ascii_uppercase())
+                .or_insert(index);
+            for name in fields.name.as_deref().into_iter().chain([country.as_str()]) {
+                self.country_name_indices
+                    .entry(name.to_ascii_uppercase())
+                    .or_insert(index);
+            }
+            self.countries.insert(country.clone(), fields);
+            let side = section
+                .read_name("Side", 0x80)
+                .and_then(|name| self.side_indices.get(&name.to_ascii_uppercase()).copied());
+            self.country_sides.push(side);
+            admitted = true;
+        }
+        if admitted {
+            self.project_house_masks();
+        }
+    }
+
     /// `HouseTypeClass__FindIndexOfName @ 0x005117D0` as a registered Country.
     /// The source-order scan checks each HouseType's `Name=` alias (`+0x64`)
     /// before its registry ID (`+0x24`), ignoring case. The shared owner

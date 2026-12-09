@@ -618,6 +618,72 @@ fn fresh_campaign_rejects_unknown_country_factory_before_house_construction() {
     ));
 }
 
+#[test]
+fn fresh_campaign_admits_a_country_defined_by_the_map() {
+    let root = IniFile::from_str(
+        "[Colors]\nLightGold=25,255,255\nGold=43,239,255\n\
+         [Countries]\n0=Americans\n[Americans]\nColor=Gold\n\
+         [Sides]\nGDI=Americans\n\
+         [General]\nTeamDelays=1,1,1\n",
+    );
+    let mut process = NativeRulesProcessOwner::from_cold_start_sources(
+        root,
+        None,
+        IniFile::empty(),
+        std::sync::Arc::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let map = MapFile::from_bytes(
+        b"[Map]\nSize=0,0,4,4\n[IsoMapPack5]\n1=CAAEABUAAAAAEQAA\n\
+          [Houses]\n0=KnownHouse\n1=MapHouse\n\
+          [KnownHouse]\nCountry=Americans\n\
+          [MapHouse]\nCountry=MapCountry\n\
+          [MapCountry]\nName=MapCountry\nSide=GDI\nParentCountry=Americans\nColor=Gold\n",
+    )
+    .unwrap();
+    let (mut rules, _, _, receipt) = process
+        .load_scenario(NativeScenarioRulesPrefix::Campaign(None), &map.ini)
+        .unwrap()
+        .into_parts();
+    rules.admit_scenario_countries(&map.ini);
+    assert_eq!(
+        rules.scenario_country_name(Some("MapCountry")),
+        Some("MapCountry")
+    );
+    assert_eq!(rules.country_parent_name("MapCountry"), Some("Americans"));
+    assert_eq!(
+        rules.country_side_index("MapCountry").map(|side| side.0),
+        Some(0)
+    );
+    let roster = parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
+    let sim = ScenarioBootstrapRng::new(31)
+        .into_fresh_staged_simulation(
+            &ScenarioDescriptor::default(),
+            FreshScenarioPrefix::Campaign {
+                network: None,
+                native_rules_receipt: receipt,
+                rules: &rules,
+                map_data: &map,
+                house_roster: &roster,
+                difficulty: 1,
+                mission_counter: 1,
+                game_options: None,
+                campaign_index: 0,
+                restart_carry_over: crate::sim::campaign_carry_over::CampaignCarryOver::CLEARED,
+            },
+        )
+        .expect("map-defined Country constructs its Houses")
+        .0;
+    let owner = sim.interner.get("MapHouse").unwrap();
+    let house = &sim.houses[&owner];
+    assert_eq!(
+        house.country().map(|id| sim.interner.resolve(id)),
+        Some("MapCountry")
+    );
+    assert_eq!(house.side_index(), 0);
+}
+
 fn authored_start(difficulty: i32) -> AuthoredCampaignStart {
     let manifest = CampaignManifest::read(
         "campaign.ini",

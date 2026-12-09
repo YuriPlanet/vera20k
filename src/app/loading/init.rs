@@ -3009,6 +3009,9 @@ fn load_map_first_step(
                                 .map(|launch| launch.session());
                             let csf = Some(load_csf(services.asset_manager)?);
                             // Campaign House construction and its map reads precede Map Resize/Fill.
+                            // A map-defined Country section is allocated here, before the roster
+                            // resolves each House's Country through the live registry.
+                            rules.admit_scenario_countries(&map_data.ini);
                             // The same roster later supplies presentation and post-load consumers.
                             let house_roster = houses::parse_house_roster(
                                 &map_data.ini,

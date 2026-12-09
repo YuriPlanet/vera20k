@@ -930,9 +930,10 @@ impl RuleSet {
     }
 
     /// Derive every type's [`HouseMasks`] against the current Country
-    /// registry. The Rules build and [`Self::refresh_country_side_projection`]
-    /// are the registry's only writers, and both end here.
-    fn project_house_masks(&mut self) {
+    /// registry. The Rules build, [`Self::refresh_country_side_projection`]
+    /// and [`Self::admit_scenario_countries`] are the registry's writers, and
+    /// all end here.
+    pub(super) fn project_house_masks(&mut self) {
         let masks: Vec<HouseMasks> = self
             .object_list
             .iter()
