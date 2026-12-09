@@ -51,10 +51,10 @@ fn scene() -> (Simulation, RuleSet, u64, u64) {
 }
 
 /// The Ares `AttachEffect` a warhead names travels with area damage too, not
-/// only with a bullet's detonation (Ares `WarheadTypeExt::Detonate`): Mental
-/// Omega's Omega Blast is a `Type=GenericWarhead` superweapon whose
-/// `TP_PsionicsWH` payload exists only as its `AttachEffect.Animation` and
-/// `AttachEffect.Duration`, and the area path never recorded it.
+/// only with a bullet's detonation (Ares `WarheadTypeExt::Detonate`): a
+/// `Type=GenericWarhead` superweapon's payload exists only as its
+/// `AttachEffect.Animation` and `AttachEffect.Duration`, and the area path
+/// never recorded it.
 #[test]
 fn area_damage_attaches_the_warheads_ares_effect() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);

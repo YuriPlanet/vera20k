@@ -519,9 +519,7 @@ pub fn apply_area_damage(
     let navigation = run.finish();
     let receipt = world.absorb_noncombat_damage_effects(rules, death, pings, navigation, effects);
     // The last part of that boundary: the warhead's own `AttachEffect`, which
-    // a mission otherwise never sees (Mental Omega's Omega Blast exists only
-    // as `AttachEffect.Animation=AE-X-D` with `Duration=240` on
-    // `TP_PsionicsWH`).
+    // an area payload otherwise never runs.
     world.apply_ares_attach_effect_detonation(impact, origin.1, warhead, rules);
     AreaDamageApply {
         bridge_state_changed: receipt.bridge_state_changed,
