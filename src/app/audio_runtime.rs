@@ -551,10 +551,10 @@ impl AppAudioRuntime {
         saved_shuffle
     }
 
-    /// PrepareSession plays INTRO before WOL_Main (gamemd.exe
-    /// `0x0052DCB6..0x0052DCCB`). The lobby then applies the music rule at
-    /// `0x0077E155..0x0077E1C7`, also implemented by Set_Lobby_Music
-    /// (`0x0077D7A0`).
+    /// After a match, Main_Game re-enters PrepareSession (gamemd.exe
+    /// `0x0048CFAA`), which plays INTRO (`0x0052D9AF..0x0052D9BF`) before
+    /// WOL_Main (`0x0052E26A`); the lobby then applies the music rule at
+    /// `0x0077E155..0x0077E1C7`.
     pub(crate) fn reenter_wol_lobby_music(
         &mut self,
         assets: Option<&AssetManager>,

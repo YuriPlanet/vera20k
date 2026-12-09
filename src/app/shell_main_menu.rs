@@ -2603,8 +2603,9 @@ impl App {
             return;
         }
         // WOL_Main owns lobby music throughout the visit, including game
-        // rooms on the NetworkSetup route. PrepareSession plays INTRO when
-        // returning from a match (0x0052DCCB) and leaving WOL (0x0052E2C4).
+        // rooms on the NetworkSetup route. PrepareSession plays INTRO on
+        // re-entry after a match (0x0052D9BF), which the visit does in
+        // reenter_wol_lobby_music, and on leaving WOL (0x0052E2C4).
         if frontend.wol.is_some() {
             return;
         }
