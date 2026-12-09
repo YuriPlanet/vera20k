@@ -620,7 +620,7 @@ impl Simulation {
 
 /// Original House502D30: first matching registration, not owner-name order.
 /// Country identity remains RuleSet-owned; duplicate-Country Houses are valid.
-pub(crate) fn house_by_country_index(
+pub fn house_by_country_index(
     interner: &StringInterner,
     houses: &Houses,
     country: crate::rules::ruleset::CountryIdx,

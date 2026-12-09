@@ -231,9 +231,17 @@ impl RuleSet {
     }
 
     /// Phobos `[ShieldTypes]` entry by name (case-insensitive, first spelling
-    /// retained). No entry in a build without the capability.
+    /// retained). No entry while Phobos is off, so a stock or switched-off game
+    /// never constructs a shield.
     pub fn shield_type(&self, name: &str) -> Option<&crate::rules::phobos_shields::ShieldType> {
-        self.shield_types.entry(name)
+        self.phobos.then(|| self.shield_types.entry(name)).flatten()
+    }
+
+    /// Every `[ShieldTypes]` spelling, in catalog order; empty while Phobos is
+    /// off.
+    pub fn shield_type_names(&self) -> impl Iterator<Item = &str> {
+        let enabled = self.phobos;
+        self.shield_types.names().filter(move |_| enabled)
     }
 
     /// Phobos shield globals (`[CombatDamage]`/`[AudioVisual]`).
@@ -348,7 +356,6 @@ impl RuleSet {
     }
 
     /// Phobos placement preview globals (`[AudioVisual]`).
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_globals(
         &self,
     ) -> &crate::rules::phobos_placement_preview::PlacementPreviewGlobals {

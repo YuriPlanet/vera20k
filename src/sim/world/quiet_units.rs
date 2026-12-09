@@ -261,6 +261,7 @@ pub(crate) fn rests(
             entities.turret_rotation_latch_at(slot),
             object.turret_rot,
             frame,
+            rules.ra2(),
         )
         // VERA's Extra Upgrade Crates: the self-heal step heals passengers
         // that took a Healing crate.

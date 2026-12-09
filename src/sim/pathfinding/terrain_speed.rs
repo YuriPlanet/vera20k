@@ -43,7 +43,7 @@ use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::SpeedType;
-use crate::sim::movement::ground_pose;
+use crate::sim::sim_geo as ground_pose;
 use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 use crate::util::native_x87::{MaskedX87Chop53 as X, MaskedX87Ordering, NativeF64Bits};
 
@@ -78,6 +78,7 @@ const DAMAGED_MOVER_SPEED_FACTOR: NativeF64Bits = NativeF64Bits::from_bits(0x3fe
 /// Drive4B3DD4..3DEE / Ship6A3423..343D test AH,0x41: Less, Equal or
 /// Unordered all apply the penalty. The shared x87 owner preserves signed
 /// Strength and masked zero-denominator results.
+#[inline]
 pub fn is_at_or_below_condition_yellow(
     current_hp: i32,
     strength: i32,
@@ -85,7 +86,7 @@ pub fn is_at_or_below_condition_yellow(
 ) -> bool {
     use crate::util::native_x87::MaskedX87Ordering::{Equal, Less, Unordered};
     matches!(
-        crate::sim::combat::Health::new(current_hp).compare_ratio(strength, condition_yellow),
+        crate::sim::sim_geo::compare_health_ratio(current_hp, strength, condition_yellow),
         Less | Equal | Unordered
     )
 }
@@ -142,7 +143,8 @@ impl TerrainSpeedConfig {
 /// land speed row, or `road_row` (land type 1) when the caller found its
 /// retained height two or more levels from the Cell, then the same slope,
 /// zero and damage stages.
-pub(crate) fn fresh_track_speed_fraction(
+#[inline]
+pub fn fresh_track_speed_fraction(
     speed_type: SpeedType,
     mover_world: (i32, i32),
     next_cell: (u16, u16),
@@ -157,8 +159,8 @@ pub(crate) fn fresh_track_speed_fraction(
         |row| cap_terrain_speed(row),
     );
     // 0x004B3CDA..0x004B3CEC: Map[next cell], its GetCoords 0x00480A30 centre.
-    let centre = crate::sim::cell_kernel::cell_center(
-        crate::sim::cell_kernel::CellCoordinate {
+    let centre = crate::sim::sim_geo::cell_center(
+        crate::sim::sim_geo::CellCoordinate {
             x: i32::from(next_cell.0),
             y: i32::from(next_cell.1),
         },
@@ -212,14 +214,14 @@ fn combine_speed_stages(
 }
 
 /// Ground height in leptons under an exact world position: `GetGroundHeight
-/// 0x00578080` ([`query_ground_height`](crate::sim::movement::ground_pose::query_ground_height)).
+/// 0x00578080` ([`query_ground_height`](crate::sim::sim_geo::query_ground_height)).
 /// The low bytes of the world coordinates carry the sub-cell offset, which is
 /// the whole point: on a ramp, two positions in one cell have different ground
 /// heights. A slope past the native 21-record table reads 0.
 fn ground_height_at_world(world: (i32, i32), cells: &NativeCellQuery<'_>) -> i32 {
     ground_pose::query_ground_height(
         cells,
-        crate::sim::components::DriveCoord {
+        crate::sim::sim_geo::DriveCoord {
             x: world.0,
             y: world.1,
             z: 0,
@@ -313,7 +315,7 @@ fn cap_terrain_speed(value: NativeF64Bits) -> NativeF64Bits {
         value
     }
 }
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
+#[cfg(all(test, tests_sim_pathfinding))]
 mod tests {
     use super::*;
     use crate::rules::terrain_rules::SpeedCostProfile;

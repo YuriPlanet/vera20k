@@ -17,7 +17,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::terrain_rules::TerrainRules;
-use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::sim_geo::MovementLayer;
 
 /// A straight step costs this much, a diagonal one [`DIAGONAL_STEP`]: the
 /// distance in cells is the cost over `STEP`.
@@ -151,7 +151,7 @@ pub fn drive_distances(
         .collect()
 }
 
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
+#[cfg(all(test, tests_sim_pathfinding))]
 mod tests {
     use super::*;
     use crate::map::resolved_terrain::{test_clear_cell, test_grid, zone_class};

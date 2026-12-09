@@ -42,6 +42,8 @@ pub mod sim {
     pub mod ai_buildable;
     pub mod base_plan;
     pub mod cell_map;
+    #[path = "base/commander_state.rs"]
+    pub mod commander_state;
     pub mod dirty_cells;
     pub mod door;
     pub mod estimated_health;
@@ -60,6 +62,8 @@ pub mod sim {
     #[path = "parallel_web.rs"]
     mod parallel_web_tests;
     pub mod rng;
+    #[path = "base/sim_geo.rs"]
+    pub mod sim_geo;
     pub mod stage;
     pub use stage::StageClass;
     pub mod state_hasher;

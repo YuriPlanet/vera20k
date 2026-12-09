@@ -34,6 +34,7 @@ sim-headless-world = ["sim_in_headless::world"]
 [package.metadata.test-groups-follow]
 map-in-core = ["vera20k-map"]
 rules-in-core = ["vera20k-rules"]
+sim-ext-modules = ["vera20k-sim-ext"]
 
 [features]
 wasm = [
@@ -44,10 +45,12 @@ wasm = [
     "vera20k-sim-base/wasm",
     "vera20k-skirmish-launch/wasm",
     "vera20k-sim/wasm",
+    "vera20k-sim-commander/wasm",
+    "vera20k-sim-ext/wasm",
 ]
-wasm-threads = ["wasm", "vera20k-sim-base/wasm-threads", "vera20k-sim/wasm-threads"]
+wasm-threads = ["wasm", "vera20k-sim-base/wasm-threads", "vera20k-sim/wasm-threads", "vera20k-sim-commander/wasm-threads", "vera20k-sim-ext/wasm-threads"]
 dev-overlays = ["vera20k-sim/dev-overlays"]
-telemetry = ["vera20k-util/telemetry", "vera20k-sim-base/telemetry", "vera20k-sim/telemetry"]
+telemetry = ["vera20k-util/telemetry", "vera20k-sim-base/telemetry", "vera20k-sim/telemetry", "vera20k-sim-commander/telemetry", "vera20k-sim-ext/telemetry"]
 unit-ai-split = ["telemetry", "vera20k-sim/unit-ai-split"]
 debug-tools = ["telemetry", "vera20k-sim/debug-tools"]
 test-support = [
@@ -58,6 +61,8 @@ test-support = [
     "vera20k-sim-base/test-support",
     "vera20k-skirmish-launch/test-support",
     "vera20k-sim/test-support",
+    "vera20k-sim-commander/test-support",
+    "vera20k-sim-ext/test-support",
 ]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
@@ -77,6 +82,8 @@ vera20k-map = { path = "../map" }
 vera20k-sim-base = { path = "../sim/base" }
 vera20k-skirmish-launch = { path = "../skirmish_launch" }
 vera20k-sim = { path = "../sim" }
+vera20k-sim-commander = { path = "../sim/vera_commander" }
+vera20k-sim-ext = { path = "../sim/ext_modules" }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -91,6 +98,8 @@ vera20k-map = { path = "../map", features = ["test-support"] }
 vera20k-sim-base = { path = "../sim/base", features = ["test-support"] }
 vera20k-skirmish-launch = { path = "../skirmish_launch", features = ["test-support"] }
 vera20k-sim = { path = "../sim", features = ["dev-overlays", "test-support"] }
+vera20k-sim-commander = { path = "../sim/vera_commander", features = ["test-support"] }
+vera20k-sim-ext = { path = "../sim/ext_modules", features = ["test-support"] }
 vera20k-wasm-ext = { path = "../../crates/wasm-ext" }
 fixed = { version = "1", features = ["serde"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

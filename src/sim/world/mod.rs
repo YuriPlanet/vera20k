@@ -52,6 +52,7 @@ pub mod per_cell_profile;
 #[cfg(feature = "unit-ai-split")]
 pub mod unit_ai_profile;
 pub(crate) mod gated;
+pub use gated::DebugTools;
 pub mod ice;
 mod idle_sleep;
 pub(crate) use idle_sleep::infantry_sleep_at_slot;
@@ -80,7 +81,7 @@ mod voxel_anim_effects;
 mod world_map;
 pub(crate) use voxel_anim_effects::BounceContactDamage;
 mod unit_repair_seek;
-pub(crate) use frame_channel::FrameChannel;
+pub use frame_channel::FrameChannel;
 pub(crate) use frame_effects::client_world;
 pub use frame_effects::{
     ClientWorld, FrameClient, FrameEffects, LocalPlanningBoundary, NetworkCommandBoundary,
@@ -90,7 +91,7 @@ pub use network_commands::{
     NetworkCommandQueues, NetworkInterruption, NetworkQueueContext, NetworkQueueError,
     NetworkQueuePass,
 };
-pub(crate) use type_tech_levels::TypeTechLevels;
+pub use type_tech_levels::TypeTechLevels;
 #[cfg(all(test, tests_sim_world_t_z))]
 mod unit_follows_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
@@ -297,7 +298,7 @@ pub(crate) use object_entry::{EntryFacts, FootEntryReceiver};
 pub use substrate::DeferredDeleteQueue;
 pub use substrate::{DeferredDeleteTicket, ObjectKind, ObjectSubstrate};
 pub use substrate::{EnterOrderCounter, StableIdCursor};
-pub(crate) use world_map::WorldMap;
+pub use world_map::WorldMap;
 pub(in crate::sim) use world_spawn::TypeProjectionWrite;
 pub(crate) use world_spawn::{CrushableFacts, MoverFacts, TypeFacts};
 pub use world_spawn::{GeneratedTechnoInitError, GeneratedTechnoInitTable};
@@ -619,7 +620,7 @@ pub(crate) use cell_content::remove_exploding_overlay;
 pub(crate) use crash::ares_kill_cargo;
 pub(crate) use crash::kill_passengers;
 pub(crate) use death_frames::defer_unit_death;
-pub(crate) use display_registry::entity_display_layer;
+pub use display_registry::entity_display_layer;
 #[cfg(test)]
 pub(crate) use display_registry::picture_draw_order;
 #[cfg(any(test, feature = "test-support"))]
@@ -657,13 +658,11 @@ pub(crate) use house_base::trigger_auto_base_building;
 pub(crate) use house_defeat::civilian_side_house;
 #[cfg(test)]
 pub(crate) use house_defeat::flag_house_to_die;
-pub(crate) use house_defeat::flag_house_to_lose;
-pub(crate) use house_defeat::flag_house_to_win;
 pub(crate) use house_defeat::house_kind;
 pub(crate) use house_defeat::house_type_is_civilian;
 pub(crate) use house_defeat::last_civilian_side_house;
 pub(crate) use house_defeat::local_player_defeated;
-pub(crate) use house_defeat::network_ai_alone;
+pub(crate) use house_defeat::only_ai_play;
 pub(crate) use house_defeat::request_player_outcome;
 #[cfg(test)]
 pub(crate) use house_defeat::techno_original_owner;
@@ -771,7 +770,7 @@ pub(crate) use sim_house_ownership::begin_house_removed_from_game;
 pub(crate) use sim_house_ownership::finish_house_removed_from_game;
 pub(crate) use sim_house_ownership::grant_house_self_heal;
 pub(crate) use sim_house_ownership::house_added_to_game;
-pub(crate) use sim_house_ownership::house_by_country_index;
+pub use sim_house_ownership::house_by_country_index;
 pub(crate) use sim_house_ownership::house_by_trigger_selector;
 pub(crate) use sim_house_ownership::owner_is_human;
 pub(crate) use sim_map_services::cell_grid;
@@ -869,16 +868,17 @@ pub(crate) use techno_ai::bounce_cell_is_water;
 pub(crate) use techno_ai::building_admits_target;
 pub(crate) use techno_ai::building_c4_alarm;
 pub(crate) use techno_ai::emp_cannon_detonate_self;
-pub(crate) use techno_ai::engage_check;
+pub use techno_ai::engage_check;
 pub(crate) use techno_ai::finish_batched_scans;
 pub(crate) use techno_ai::greatest_threat_represented;
 #[cfg(any(test, feature = "test-support"))]
 pub use techno_ai::infantry_idle_guard_pick_for_test;
 pub(crate) use techno_ai::note_disguise_blink_started;
 pub(crate) use techno_ai::object_ai_post_movement_promote_one;
+pub use techno_ai::object_seen_by;
+pub(crate) use techno_ai::object_visible_on_known_cell;
 pub use techno_ai::selected_weapon_fire_error;
-pub(crate) use techno_ai::target_check;
-pub(crate) use techno_ai::{object_seen_by, object_visible_on_known_cell};
+pub use techno_ai::target_check;
 pub(crate) use terrain_deformation::dig_meteor_craters;
 pub(crate) use terrain_deformation::roll_terrain_deformation;
 pub(crate) use track_cell_recalc::{
@@ -887,8 +887,6 @@ pub(crate) use track_cell_recalc::{
 pub(crate) use trigger_camera::trigger_cell_coord;
 pub(crate) use trigger_camera::trigger_waypoint_coord;
 pub use trigger_camera::trigger_waypoint_location;
-pub(crate) use trigger_chrono::chrono_warp_coord;
-pub(crate) use trigger_explosion::trigger_explosion_at_cell;
 pub(crate) use trigger_explosion::trigger_explosion_at_waypoint;
 pub(crate) use trigger_strikes::launch_nuke_payload_at_cell;
 pub use trigger_strikes::trigger_chemical_strike;
@@ -1303,11 +1301,11 @@ pub struct Simulation {
     #[doc(hidden)]
     pub pass_scratch: object_turn::PassScratch,
     /// The deaths the object pass leaves for its end, for the VERA
-    /// commanders that saw them (`vera_commander::KillWitnesses`); never
+    /// commanders that saw them (`commander_bridge::KillWitnesses`); never
     /// serialized or hashed.
     #[serde(skip)]
     #[doc(hidden)]
-    pub kill_witnesses: crate::sim::vera_commander::KillWitnesses,
+    pub kill_witnesses: crate::sim::commander_bridge::KillWitnesses,
     /// The fire decision Phase 3 of the object pass made for the shooter
     /// whose serial visit is running (`combat::parallel_fire::FireAnswers`);
     /// never serialized or hashed.
@@ -1315,10 +1313,18 @@ pub struct Simulation {
     #[doc(hidden)]
     pub fire_answers: crate::sim::combat::parallel_fire::FireAnswers,
     /// The VERA commanders' profile table, kept between thinks
-    /// (`vera_commander::ProfilesCache`); never serialized or hashed.
+    /// (`commander_bridge::CommanderProfilesSlot`); never serialized or hashed.
     #[serde(skip)]
     #[doc(hidden)]
-    pub commander_profiles: crate::sim::vera_commander::ProfilesCache,
+    pub commander_profiles: crate::sim::commander_bridge::CommanderProfilesSlot,
+    /// Attached VERA AI commander driver (`vera20k-sim-commander`), never
+    /// serialized or hashed.
+    #[serde(skip)]
+    commander_driver: crate::sim::commander_bridge::CommanderDriverSlot,
+    /// Attached Wasm extension module driver (`vera20k-sim-ext`), never
+    /// serialized or hashed.
+    #[serde(skip)]
+    pub(crate) ext_driver: crate::sim::ext_state::ExtDriverSlot,
     /// Which listeners each pointer expiry reaches (`expiry_listeners`).
     /// Derived from the listener stores; never serialized or hashed.
     #[serde(skip)]
@@ -1826,8 +1832,8 @@ pub(crate) struct SimulationWallRuntimeHost<'a> {
 }
 
 impl WallDamageTransactionHost for SimulationWallRuntimeHost<'_> {
-    fn wall_buildings(&self) -> Option<crate::sim::cell_kernel::WallBuildings<'_>> {
-        Some(self.buildings)
+    fn wall_buildings(&self) -> Option<&dyn crate::sim::sim_geo::WallBuildingConnect> {
+        Some(&self.buildings)
     }
 
     fn dirty_step(&mut self, step: WallDirtyStep, packed_coord: (u16, u16)) {
@@ -2244,5 +2250,61 @@ impl SyncedWorld {
                 )
             },
         );
+    }
+}
+
+impl Simulation {
+    /// Plug in the drivers of the crates above (`vera20k_core::sim_drivers()`):
+    /// VERA AI's commander think and the simulation module host.
+    pub fn attach_drivers(&mut self, drivers: crate::sim::drivers::SimDrivers) {
+        if let Some(tick) = drivers.commander {
+            self.commander_driver.attach(tick);
+        }
+        if let Some(vtable) = drivers.ext {
+            self.attach_ext_driver(vtable);
+        }
+    }
+
+    /// Run VERA AI commanders due this frame through the attached driver.
+    /// Returns whether an order spawned an object.
+    #[inline]
+    pub fn run_vera_commanders(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        match self.commander_driver.tick_fn() {
+            Some(tick) => tick(self, rules, effects),
+            None => {
+                self.commanders_without_driver();
+                false
+            }
+        }
+    }
+
+    /// A house plays a VERA AI commander but no `vera20k-sim-commander`
+    /// driver is attached, so the commander never thinks. Every path that
+    /// starts or loads a match attaches the drivers in one place
+    /// (`vera20k_core::attach_sim_drivers`, the headless scenario loader),
+    /// so this is a bug: a debug build stops, a release build logs it once
+    /// per world. Only this crate's own tests, which cannot link the
+    /// commander crate above it, run commanders idle.
+    #[cold]
+    fn commanders_without_driver(&mut self) {
+        let commanded = self.houses.order().iter().any(|owner| {
+            self.houses
+                .get(owner)
+                .is_some_and(|house| house.vera_commander().is_some())
+        });
+        if !commanded || !self.commander_driver.report_missing() {
+            return;
+        }
+        const MISSING: &str = "a house plays a VERA AI commander, but no vera20k-sim-commander \
+                               driver is attached (vera20k_core::attach_sim_drivers): it never \
+                               thinks";
+        if cfg!(all(debug_assertions, not(test))) {
+            panic!("{MISSING}");
+        }
+        log::error!("{MISSING}");
     }
 }

@@ -1,6 +1,14 @@
 use super::*;
 use crate::rules::ini_parser::IniFile;
 
+/// The commander think, attached as `vera20k_core::sim_drivers()` would.
+fn attach(sim: &mut Simulation) {
+    sim.attach_drivers(crate::sim::drivers::SimDrivers {
+        commander: Some(driver()),
+        ext: None,
+    });
+}
+
 #[test]
 fn a_commander_only_recognizes_detected_enemies_in_sight() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
@@ -96,6 +104,7 @@ fn a_match_snapshot_restores_the_commanders_last_enemy_sighting() {
             "[Countries]\n0=Americans\n1=Russians\n[InfantryTypes]\n0=E1\n[E1]\nStrength=125\nSight=8\n",
         )).unwrap();
         let mut sim = rival_arena(&rules, 7);
+        attach(&mut sim);
         sim.intern_rule_type_ids(&rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.get("Russians").unwrap();
@@ -153,85 +162,64 @@ fn a_slave_miner_counts_as_a_refinery() {
     assert!(!is("NAPOWR"));
 }
 
-#[test]
-fn the_bench_income_cut_keeps_the_rest_of_the_income() {
-    use crate::sim::house_state::BenchHandicap;
-    use crate::util::native_x87::NativeF32Bits;
-    let mult = NativeF32Bits::from_bits(1.0f32.to_bits());
-    let kept = |cut| {
-        f32::from_bits(
-            BenchHandicap {
-                income_cut: cut,
-                ..Default::default()
-            }
-            .income(mult)
-            .bits(),
-        )
-    };
-    assert_eq!(kept(0), 1.0);
-    assert!((kept(10) - 0.9).abs() < 1e-6);
-    assert_eq!(kept(100), 0.0);
-    assert_eq!(kept(250), 0.0, "a cut past 100 takes all");
-}
-
 /// A conscript, a heavy tank and a flak track, as the retail rules have them.
 const FIGHT_RULES: &str = "\
-[InfantryTypes]
-0=E2
-[VehicleTypes]
-0=HTNK
-1=HTK
-[Warheads]
-0=AP
-1=SA
-2=FlakTWH
-[E2]
-Strength=125
-Armor=flak
-Cost=100
-Primary=M1Carbine
-[HTNK]
-Strength=400
-Armor=heavy
-Cost=900
-Primary=120mm
-[HTK]
-Strength=180
-Armor=heavy
-Cost=500
-Primary=FlakTrackGun
-[M1Carbine]
-Damage=15
-ROF=25
-Range=4
-Projectile=InvisibleLow
-Warhead=SA
-[120mm]
-Damage=90
-ROF=65
-Range=5.75
-Projectile=Cannon
-Warhead=AP
-[FlakTrackGun]
-Damage=25
-ROF=25
-Range=5
-Projectile=FlakTProj
-Warhead=FlakTWH
-[InvisibleLow]
-[Cannon]
-[FlakTProj]
-[AP]
-CellSpread=.3
-PercentAtMax=.5
-Verses=25%,25%,15%,75%,100%,100%,65%,45%,60%,60%,100%
-[SA]
-Verses=100%,80%,80%,50%,25%,25%,75%,50%,25%,100%,100%
-[FlakTWH]
-CellSpread=1.0
-PercentAtMax=1.0
-Verses=150%,125%,100%,60%,10%,10%,30%,20%,10%,100%,100%
-";
+    [InfantryTypes]
+    0=E2
+    [VehicleTypes]
+    0=HTNK
+    1=HTK
+    [Warheads]
+    0=AP
+    1=SA
+    2=FlakTWH
+    [E2]
+    Strength=125
+    Armor=flak
+    Cost=100
+    Primary=M1Carbine
+    [HTNK]
+    Strength=400
+    Armor=heavy
+    Cost=900
+    Primary=120mm
+    [HTK]
+    Strength=180
+    Armor=heavy
+    Cost=500
+    Primary=FlakTrackGun
+    [M1Carbine]
+    Damage=15
+    ROF=25
+    Range=4
+    Projectile=InvisibleLow
+    Warhead=SA
+    [120mm]
+    Damage=90
+    ROF=65
+    Range=5.75
+    Projectile=Cannon
+    Warhead=AP
+    [FlakTrackGun]
+    Damage=25
+    ROF=25
+    Range=5
+    Projectile=FlakTProj
+    Warhead=FlakTWH
+    [InvisibleLow]
+    [Cannon]
+    [FlakTProj]
+    [AP]
+    CellSpread=.3
+    PercentAtMax=.5
+    Verses=25%,25%,15%,75%,100%,100%,65%,45%,60%,60%,100%
+    [SA]
+    Verses=100%,80%,80%,50%,25%,25%,75%,50%,25%,100%,100%
+    [FlakTWH]
+    CellSpread=1.0
+    PercentAtMax=1.0
+    Verses=150%,125%,100%,60%,10%,10%,30%,20%,10%,100%,100%
+    ";
 
 #[test]
 fn a_force_is_held_up_by_the_part_it_hardly_hurts() {
@@ -1232,7 +1220,11 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
     let player = sim.intern("Americans");
     let neutral = sim.intern("Neutral");
     let mut civilians = HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
-    civilians.resolve_multiplay_passive(rules, Some("Neutral"));
+    crate::sim::commander_bridge::fixtures::resolve_multiplay_passive(
+        &mut civilians,
+        rules,
+        Some("Neutral"),
+    );
     sim.register_house(civilians);
     sim.session_mut_for_test()
         .set_game_mode(ScenarioGameMode::Skirmish);
@@ -1244,7 +1236,7 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
     let house = sim.houses.get_mut(&ai).unwrap();
     house.set_difficulty_for_test(HouseDifficulty::Hard);
     house.play_ai_profile(AiProfile::Vera, rules, 0, 0);
-    house.set_base_center((12, 16));
+    crate::sim::commander_bridge::fixtures::set_base_center(house, (12, 16));
     sim.spawn_object("NAPOWR", "Russians", 12, 16, 0, rules)
         .unwrap();
     sim.spawn_object("GAPOWR", "Americans", 48, 48, 0, rules)
@@ -1286,12 +1278,13 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
                 &mut sim.ext_modules,
                 sim.session.binary_frame(),
                 "Russians",
-                vera20k_wasm_ext::DOMAIN_ABILITIES as u8,
+                vera20k_wasm_ext_abi::DOMAIN_ABILITIES as u8,
                 rules,
             ),
-            vera20k_wasm_ext::Status::Ok
+            vera20k_wasm_ext_abi::Status::Ok
         );
     }
+    attach(&mut sim);
     let initial_health = sim.entities().get(remote).unwrap().health.current();
     let mut manned = false;
     for _ in 0..600 {
@@ -1343,81 +1336,6 @@ fn check_civilian_garrison_orders(rules: &RuleSet, abilities_claimed: bool) {
     let untouched = sim.entities().get(remote).unwrap();
     assert_eq!(untouched.health.current(), initial_health);
     assert!(untouched.passenger_role().occupants().is_empty());
-}
-
-#[test]
-fn commander_control_suppresses_native_base_defense_response() {
-    use crate::rules::vera_ai::AiProfile;
-    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
-    use crate::sim::house_state::HouseDifficulty;
-    use crate::sim::mission::MissionType;
-    use crate::sim::combat::BaseDefenseResponseCallSite;
-
-    let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[General]\nComputerBaseDefenseResponse=3\nBaseDefenseDelay=0.25\n\
-         [Countries]\n0=Americans\n1=Russians\n\
-         [BuildingTypes]\n0=POWR\n\
-         [InfantryTypes]\n0=E1\n[Warheads]\n0=SA\n\
-         [POWR]\nStrength=500\nCost=800\n\
-         [E1]\nStrength=125\nSpeed=4\nSight=5\nThreatPosed=10\nPrimary=M60\n\
-         [M60]\nDamage=15\nROF=20\nRange=4\nWarhead=SA\nProjectile=BULLET\n\
-         [BULLET]\nAG=yes\n[SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
-    .unwrap();
-    let mut sim = rival_arena(&rules, 7);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    let computer = sim.interner.get("Russians").unwrap();
-    let victim = sim.spawn_object("POWR", "Russians", 8, 8, 0, &rules).unwrap();
-    let defender = sim.spawn_object("E1", "Russians", 14, 14, 0, &rules).unwrap();
-    let attacker = sim
-        .spawn_object("E1", "Americans", 10, 8, 0, &rules)
-        .unwrap();
-
-    // Brutal VERA commander house suppresses native RespondToBaseAttack.
-    {
-        let house = sim.houses.get_mut(&computer).unwrap();
-        house.set_difficulty_for_test(HouseDifficulty::Hard);
-        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
-        assert!(house.commander_controls_units(&rules));
-    }
-    sim.respond_to_base_attack(
-        &rules,
-        BaseDefenseResponseCallSite::BuildingPrelude,
-        victim,
-        attacker,
-    );
-    sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
-    assert_eq!(
-        sim.entities().get(defender).unwrap().attack_target.target(),
-        None,
-        "Brutal VERA commander suppresses native RespondToBaseAttack target assignment"
-    );
-
-    // Original AI computer house still triggers native RespondToBaseAttack.
-    {
-        let house = sim.houses.get_mut(&computer).unwrap();
-        house.set_difficulty_for_test(HouseDifficulty::Hard);
-        house.play_ai_profile(AiProfile::Original, &rules, 0, 0);
-        assert!(!house.commander_controls_units(&rules));
-    }
-    sim.respond_to_base_attack(
-        &rules,
-        BaseDefenseResponseCallSite::BuildingPrelude,
-        victim,
-        attacker,
-    );
-    sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
-    assert_eq!(
-        sim.entities().get(defender).unwrap().attack_target.target(),
-        Some(crate::sim::combat::TargetKind::Entity(attacker)),
-        "Original AI keeps native RespondToBaseAttack target assignment"
-    );
-    let defender_mission = &sim.entities().get(defender).unwrap().mission;
-    assert!(matches!(
-        defender_mission.current().known().or(defender_mission.queued().known()),
-        Some(MissionType::Rescue | MissionType::AreaGuard)
-    ));
 }
 
 #[test]
@@ -1698,7 +1616,6 @@ fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
     use crate::sim::arena_fixture::{clear_ground_ini, flood, rival_arena_with_size};
     use crate::sim::command::Command;
     use crate::sim::house_state::HouseDifficulty;
-    use crate::sim::naval_base_placement::find_naval_base_placement;
     use crate::sim::world::FrameEffects;
 
     let rules = RuleSet::from_ini(&clear_ground_ini(
@@ -1732,7 +1649,7 @@ fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
         house.set_difficulty_for_test(HouseDifficulty::Hard);
         house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
         house.set_base_center_for_test(Some((10, 20)));
-        house.ai_production_mut().forbid_naval();
+        crate::sim::commander_bridge::fixtures::forbid_naval(house);
     }
     let inland_yard = sim
         .spawn_object("NACNST", "Russians", 10, 20, 0, &rules)
@@ -1813,23 +1730,7 @@ fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
     let _coastal_yard = sim
         .spawn_object("NACNST", "Russians", 38, 30, 0, &rules)
         .unwrap();
-    let site = find_naval_base_placement(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.houses,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &rules,
-        owner,
-    );
+    let site = crate::sim::commander_bridge::naval_base_placement(&sim, &rules, owner);
     assert!(
         site.is_some_and(|(x, _)| x >= 44),
         "coastal yard should unlock a water Naval Yard site: {:?}",
@@ -1837,7 +1738,7 @@ fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
     );
     assert!(!sim.houses[&owner].ai_production().naval_allowed());
     let mut effects = FrameEffects::default();
-    sim.run_vera_commanders(&rules, &mut effects);
+    run_vera_commanders(&mut sim, &rules, &mut effects);
     assert!(
         sim.houses[&owner].ai_production().naval_allowed(),
         "run_vera_commanders should lift forbid_naval once a coastal yard can place a Naval Yard"
@@ -1848,23 +1749,7 @@ fn expand_bases_coastal_mcv_relocation_and_naval_reopen() {
         .get_mut(&owner)
         .unwrap()
         .play_ai_profile(AiProfile::Original, &rules, 0, 0);
-    let orig_site = find_naval_base_placement(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.houses,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &rules,
-        owner,
-    );
+    let orig_site = crate::sim::commander_bridge::naval_base_placement(&sim, &rules, owner);
     assert_eq!(
         orig_site, None,
         "Original AI must keep native first-yard-only naval placement"
@@ -2009,7 +1894,6 @@ fn expand_bases_packs_up_single_inland_conyard_unless_raided_or_disabled() {
 fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
     use crate::rules::terrain_rules::LandType;
     use crate::rules::vera_ai::AiProfile;
-    use crate::sim::ai_base_site::{SiteKey, find_base_building_site};
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
     use crate::sim::house_state::HouseDifficulty;
 
@@ -2054,7 +1938,7 @@ fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
         house.set_difficulty_for_test(HouseDifficulty::Hard);
         house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
         house.set_base_center_for_test(Some((10, 32)));
-        house.anchor_base_plan((10, 32));
+        crate::sim::commander_bridge::fixtures::anchor_base_plan(house, (10, 32));
         house.economy_mut().add_credits(4_500);
     }
     sim.spawn_object("NACNST", "Russians", 10, 32, 0, &rules)
@@ -2095,30 +1979,15 @@ fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
     sim.spawn_object("NACNST", "Russians", 40, 32, 0, &rules)
         .unwrap();
     let refn_ty = rules.object("NAREFN").unwrap();
-    let vera_site = find_base_building_site(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.base_reservations,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.houses,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &rules,
-        owner,
-        refn_ty,
-        SiteKey::Ordinary,
+    let vera_site =
+        crate::sim::commander_bridge::fixtures::base_building_site(&sim, &rules, owner, refn_ty);
+    assert_ne!(
+        vera_site,
+        (0, 0),
+        "VERA commander should find a Refinery site"
     );
-    assert_ne!(vera_site, (0, 0), "VERA commander should find a Refinery site");
-    let dist_to_expansion = (i32::from(vera_site.0) - 40).abs() + (i32::from(vera_site.1) - 32).abs();
+    let dist_to_expansion =
+        (i32::from(vera_site.0) - 40).abs() + (i32::from(vera_site.1) - 32).abs();
     let dist_to_home = (i32::from(vera_site.0) - 10).abs() + (i32::from(vera_site.1) - 32).abs();
     assert!(
         dist_to_expansion < dist_to_home,
@@ -2131,28 +2000,8 @@ fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
         .get_mut(&owner)
         .unwrap()
         .play_ai_profile(AiProfile::Original, &rules, 0, 0);
-    let orig_site = find_base_building_site(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.base_reservations,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.houses,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &rules,
-        owner,
-        refn_ty,
-        SiteKey::Ordinary,
-    );
+    let orig_site =
+        crate::sim::commander_bridge::fixtures::base_building_site(&sim, &rules, owner, refn_ty);
     assert_ne!(orig_site, (0, 0));
     let orig_dist_home = (i32::from(orig_site.0) - 10).abs() + (i32::from(orig_site.1) - 32).abs();
     let orig_dist_exp = (i32::from(orig_site.0) - 40).abs() + (i32::from(orig_site.1) - 32).abs();
@@ -2160,35 +2009,6 @@ fn expand_bases_requests_ore_mcv_and_places_refinery_at_rich_yard() {
         orig_dist_home < orig_dist_exp,
         "Original AI must keep placing Refineries around the main base center, got {:?}",
         orig_site
-    );
-}
-
-#[test]
-fn commander_expands_bases_is_gated_by_profile_and_ini() {
-    use crate::rules::vera_ai::AiProfile;
-    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
-    use crate::sim::house_state::HouseDifficulty;
-
-    let rules_on = RuleSet::from_ini(&clear_ground_ini(
-        "[Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n",
-    ))
-    .unwrap();
-    let mut sim = rival_arena(&rules_on, 4);
-    let owner = sim.interner.get("Russians").unwrap();
-    {
-        let house = sim.houses.get_mut(&owner).unwrap();
-        house.set_difficulty_for_test(HouseDifficulty::Hard);
-        house.play_ai_profile(AiProfile::Vera, &rules_on, 0, 0);
-    }
-    assert!(sim.houses[&owner].commander_expands_bases(&rules_on));
-
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .play_ai_profile(AiProfile::Original, &rules_on, 0, 0);
-    assert!(
-        !sim.houses[&owner].commander_expands_bases(&rules_on),
-        "Original AI must never enable commander_expands_bases"
     );
 }
 
@@ -2352,7 +2172,7 @@ fn expand_bases_waterless_map_bails_and_strategy_spares_live_mcv() {
     // the MCV into deploying inland).
     sim.session.set_binary_frame_for_test(1_000);
     let mut effects = FrameEffects::default();
-    crate::sim::house_strategy::update_strategy(&mut sim, &rules, owner, None, &mut effects);
+    crate::sim::commander_bridge::fixtures::update_strategy(&mut sim, &rules, owner, &mut effects);
     assert!(
         !sim.houses[&owner].strategy_emergency().all_to_hunt_bias(),
         "ExpandBases=yes with a live MCV must not trigger no_factory all_to_hunt"
@@ -2369,7 +2189,7 @@ fn expand_bases_waterless_map_bails_and_strategy_spares_live_mcv() {
         .unwrap()
         .play_ai_profile(AiProfile::Original, &rules, 0, 0);
     sim.session.set_binary_frame_for_test(1_500);
-    crate::sim::house_strategy::update_strategy(&mut sim, &rules, owner, None, &mut effects);
+    crate::sim::commander_bridge::fixtures::update_strategy(&mut sim, &rules, owner, &mut effects);
     assert!(
         sim.houses[&owner].strategy_emergency().all_to_hunt_bias(),
         "Original AI must keep native no_factory all_to_hunt bias"
@@ -2460,11 +2280,7 @@ fn multi_tactics_iron_curtain_shields_armor_and_spares_friendly_infantry() {
     let mut ic = SuperWeaponInstance::new(ic_id, owner, 0);
     ic.set_is_active_for_test(true);
     ic.set_is_ready_for_test(true);
-    sim.super_weapons
-        .map_mut_for_test()
-        .entry(owner)
-        .or_default()
-        .insert(ic_id, ic);
+    crate::sim::commander_bridge::fixtures::insert_super_weapon(&mut sim, owner, ic_id, ic);
 
     let _yard = sim.spawn_object("NACNST", "Russians", 10, 10, 0, &rules).unwrap();
     let t1 = sim.spawn_object("APOC", "Russians", 24, 24, 0, &rules).unwrap();
@@ -2547,10 +2363,10 @@ fn multi_tactics_iron_curtain_shields_armor_and_spares_friendly_infantry() {
             &mut sim.ext_modules,
             sim.session.binary_frame(),
             "Russians",
-            vera20k_wasm_ext::DOMAIN_SUPER_WEAPONS as u8,
+            vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS as u8,
             &rules,
         ),
-        vera20k_wasm_ext::Status::Ok
+        vera20k_wasm_ext_abi::Status::Ok
     );
     let groups_wasm = think(
         &sim,
@@ -2622,11 +2438,7 @@ fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
             let mut inst = SuperWeaponInstance::new(sw_id, owner, 0);
             inst.set_is_active_for_test(true);
             inst.set_is_ready_for_test(true);
-            sim.super_weapons
-                .map_mut_for_test()
-                .entry(owner)
-                .or_default()
-                .insert(sw_id, inst);
+            crate::sim::commander_bridge::fixtures::insert_super_weapon(sim, owner, sw_id, inst);
         }
     };
     arm_chrono(&mut sim);
@@ -2730,7 +2542,7 @@ fn multi_tactics_chronosphere_drops_friendly_armor_and_sinks_enemy_tanks() {
         sim.substrate
             .entities
             .get(t1)
-            .is_some_and(|e| e.chrono_warp().is_some()),
+            .is_some_and(crate::sim::commander_bridge::fixtures::in_chrono_warp),
         "warped friendly tank must enter active chrono_warp state"
     );
 
@@ -3328,7 +3140,8 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     assert!(sim.houses[&owner].vera_commander().unwrap().memory.objects.contains_key(&tank1));
 
     sim.session.set_binary_frame_for_test(115);
-    sim.record_the_kill_by_warhead(
+    crate::sim::commander_bridge::fixtures::record_kill(
+        &mut sim,
         tank1,
         KillSource::Techno(Some(wave_tank)),
         KillCallback::Terminal,
@@ -3336,7 +3149,8 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
         UninitContext::new(&rules),
     );
     // Second terminal callback on already-recorded victim must NOT double-credit.
-    sim.record_the_kill_by_warhead(
+    crate::sim::commander_bridge::fixtures::record_kill(
+        &mut sim,
         tank1,
         KillSource::Techno(Some(wave_tank)),
         KillCallback::Terminal,
@@ -3360,14 +3174,13 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     let tank2 = sim.spawn_object("MTNK", "Americans", 27, 20, 0, &rules).unwrap();
     sim.session.set_binary_frame_for_test(200);
     remember_once(&mut sim);
-    sim.substrate
-        .entities
-        .get_mut(tank2)
-        .unwrap()
-        .position
-        .put_world_xy([50 * 256 + 128, 50 * 256 + 128]);
+    crate::sim::commander_bridge::fixtures::put_world_xy(
+        sim.substrate.entities.get_mut(tank2).unwrap(),
+        [50 * 256 + 128, 50 * 256 + 128],
+    );
     sim.session.set_binary_frame_for_test(210);
-    sim.record_the_kill_by_warhead(
+    crate::sim::commander_bridge::fixtures::record_kill(
+        &mut sim,
         tank2,
         KillSource::Techno(None),
         KillCallback::Terminal,
@@ -3392,7 +3205,8 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     let _gap = sim.spawn_object("GAGAP", "Americans", 50, 50, 0, &rules).unwrap();
     let tank_gapped = sim.spawn_object("MTNK", "Americans", 52, 50, 0, &rules).unwrap();
     sim.session.set_binary_frame_for_test(260);
-    sim.record_the_kill_by_warhead(
+    crate::sim::commander_bridge::fixtures::record_kill(
+        &mut sim,
         tank_gapped,
         KillSource::Techno(None),
         KillCallback::Terminal,
@@ -3408,7 +3222,8 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
 
     let tank_sat = sim.spawn_object("MTNK", "Americans", 10, 55, 0, &rules).unwrap();
     sim.session.set_binary_frame_for_test(270);
-    sim.record_the_kill_by_warhead(
+    crate::sim::commander_bridge::fixtures::record_kill(
+        &mut sim,
         tank_sat,
         KillSource::Techno(None),
         KillCallback::Terminal,
@@ -3446,7 +3261,8 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     let yarefn_real = sim.spawn_object("YAREFN", "Americans", 23, 22, 0, &rules).unwrap();
     sim.session.set_binary_frame_for_test(400);
     remember_once(&mut sim);
-    sim.record_the_kill_by_warhead(
+    crate::sim::commander_bridge::fixtures::record_kill(
+        &mut sim,
         yarefn_real,
         KillSource::Techno(Some(wave_tank)),
         KillCallback::Terminal,
@@ -3466,7 +3282,8 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     let yarefn_pack = sim.spawn_object("YAREFN", "Americans", 16, 22, 0, &rules).unwrap();
     sim.session.set_binary_frame_for_test(450);
     remember_once(&mut sim);
-    sim.record_the_kill_by_warhead(
+    crate::sim::commander_bridge::fixtures::record_kill(
+        &mut sim,
         other_smin,
         KillSource::Techno(Some(wave_tank)),
         KillCallback::Terminal,
@@ -3498,7 +3315,8 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     let tank_mc = sim.spawn_object("MTNK", "Americans", 23, 18, 0, &rules).unwrap();
     sim.session.set_binary_frame_for_test(500);
     remember_once(&mut sim);
-    sim.record_the_kill_by_warhead(
+    crate::sim::commander_bridge::fixtures::record_kill(
+        &mut sim,
         tank_mc,
         KillSource::Techno(None),
         KillCallback::OwnerChange,
@@ -3523,7 +3341,8 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     sim.substrate.entities.change_owner(tank_mc, enemy);
     sim.session.set_binary_frame_for_test(560);
     remember_once(&mut sim);
-    sim.record_the_kill_by_warhead(
+    crate::sim::commander_bridge::fixtures::record_kill(
+        &mut sim,
         tank_mc,
         KillSource::Techno(Some(wave_tank)),
         KillCallback::Terminal,
@@ -3538,13 +3357,14 @@ fn witness_kill_fair_vision_and_yarefn_smin_morph_accounting() {
     );
 
     // 9. Building sale (suppress_building_sale_loss) is skipped by witness_kill.
-    let sold_rax = sim.spawn_object("GAPILE", "Americans", 16, 18, 0, &rules).unwrap();
-    sim.substrate
-        .entities
-        .get_mut(sold_rax)
-        .unwrap()
-        .suppress_building_sale_loss();
-    sim.record_the_kill_by_warhead(
+    let sold_rax = sim
+        .spawn_object("GAPILE", "Americans", 16, 18, 0, &rules)
+        .unwrap();
+    crate::sim::commander_bridge::fixtures::suppress_building_sale_loss(
+        sim.substrate.entities.get_mut(sold_rax).unwrap(),
+    );
+    crate::sim::commander_bridge::fixtures::record_kill(
+        &mut sim,
         sold_rax,
         KillSource::Techno(None),
         KillCallback::Terminal,
@@ -3649,11 +3469,12 @@ fn smart_macro_superweapon_staging_and_reserve_rules() {
         ..BrainTuning::default()
     };
 
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .ai_production_mut()
-        .set_for_test(0, yappet_idx, true);
+    crate::sim::commander_bridge::fixtures::set_ai_production(
+        sim.houses.get_mut(&owner).unwrap(),
+        0,
+        yappet_idx,
+        true,
+    );
     let _ = think(
         &sim,
         &rules,
@@ -3685,11 +3506,12 @@ fn smart_macro_superweapon_staging_and_reserve_rules() {
         "SmartMacro=no preserves legacy full-cost reserve"
     );
 
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .ai_production_mut()
-        .set_for_test(0, yatech_idx, true);
+    crate::sim::commander_bridge::fixtures::set_ai_production(
+        sim.houses.get_mut(&owner).unwrap(),
+        0,
+        yatech_idx,
+        true,
+    );
     let _ = think(
         &sim,
         &rules,
@@ -3706,11 +3528,12 @@ fn smart_macro_superweapon_staging_and_reserve_rules() {
         "SmartMacro must not freeze combat production for non-power buildings while army < 4000"
     );
 
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .ai_production_mut()
-        .set_for_test(0, yapowr_idx, true);
+    crate::sim::commander_bridge::fixtures::set_ai_production(
+        sim.houses.get_mut(&owner).unwrap(),
+        0,
+        yapowr_idx,
+        true,
+    );
     let _ = think(
         &sim,
         &rules,
@@ -3733,11 +3556,12 @@ fn smart_macro_superweapon_staging_and_reserve_rules() {
     for i in 0..5u16 {
         sim.spawn_object("LTNK", "Russians", 6 + i, 12, 0, &rules).unwrap();
     }
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .ai_production_mut()
-        .set_for_test(0, yatech_idx, true);
+    crate::sim::commander_bridge::fixtures::set_ai_production(
+        sim.houses.get_mut(&owner).unwrap(),
+        0,
+        yatech_idx,
+        true,
+    );
     let _ = think(
         &sim,
         &rules,
@@ -3753,11 +3577,12 @@ fn smart_macro_superweapon_staging_and_reserve_rules() {
         2000,
         "SmartMacro must keep reserving credits for retail Battle Lab (ForceShield) once army >= 4000"
     );
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .ai_production_mut()
-        .set_for_test(0, yagntc_idx, true);
+    crate::sim::commander_bridge::fixtures::set_ai_production(
+        sim.houses.get_mut(&owner).unwrap(),
+        0,
+        yagntc_idx,
+        true,
+    );
     let _ = think(
         &sim,
         &rules,
@@ -3905,341 +3730,6 @@ fn siege_pressure_boosts_draining_flier_and_damps_non_building_support() {
     );
 }
 
-/// `witnesses_with_sight`'s one walk, and a [`SightIndex`] of several
-/// deaths' witnesses, answer each witness as a walk of the objects for that
-/// witness alone did: a live object of its own outside limbo whose `Sight=`
-/// reaches the death cell, and nothing else. The index finds sources across
-/// its buckets' edges and corners, and those that see further than a bucket.
-#[test]
-fn sight_walks_and_indexes_answer_as_a_walk_per_witness() {
-    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
-
-    let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[Countries]\n0=Americans\n1=Russians\n\
-         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [VehicleTypes]\n0=MTNK\n1=BLND\n2=SPYV\n\
-         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nSight=8\nOwner=Americans,Russians\n\
-         [BLND]\nStrength=300\nCost=700\nSpeed=7\nSight=0\nOwner=Americans,Russians\n\
-         [SPYV]\nStrength=300\nCost=700\nSpeed=7\nSight=20\nOwner=Americans,Russians\n",
-    ))
-    .unwrap();
-    let mut sim = rival_arena_with_size(&rules, 91, 64);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    let russians = sim.interner.get("Russians").unwrap();
-    let americans = sim.interner.get("Americans").unwrap();
-
-    // Russians: a tank eight cells north of (30, 30), its Sight= reaching it
-    // exactly, and a blind tank beside it. Americans: a dead tank and a tank
-    // in limbo beside (30, 30), a blind tank on it, and a live tank nine
-    // cells east.
-    let _ = sim
-        .spawn_object("MTNK", "Russians", 30, 22, 0, &rules)
-        .unwrap();
-    let _ = sim
-        .spawn_object("BLND", "Russians", 31, 30, 0, &rules)
-        .unwrap();
-    let dead = sim
-        .spawn_object("MTNK", "Americans", 29, 30, 0, &rules)
-        .unwrap();
-    let limbo = sim
-        .spawn_object("MTNK", "Americans", 30, 31, 0, &rules)
-        .unwrap();
-    let _ = sim
-        .spawn_object("BLND", "Americans", 30, 30, 0, &rules)
-        .unwrap();
-    let far = sim
-        .spawn_object("MTNK", "Americans", 39, 30, 0, &rules)
-        .unwrap();
-    // For the index: an American that sees 20 cells, further than its
-    // buckets' side, and a Russian tank by the corner of four buckets.
-    let _ = sim
-        .spawn_object("SPYV", "Americans", 10, 55, 0, &rules)
-        .unwrap();
-    let _ = sim
-        .spawn_object("MTNK", "Russians", 33, 47, 0, &rules)
-        .unwrap();
-    sim.substrate
-        .entities
-        .get_mut(dead)
-        .unwrap()
-        .health
-        .set_for_test(0);
-    sim.substrate
-        .entities
-        .get_mut(limbo)
-        .unwrap()
-        .lifecycle
-        .set_in_limbo_for_test(true);
-
-    let sees_alone = |sim: &Simulation, owner: InternedId, cell: (u16, u16)| {
-        sim.substrate.entities.values().any(|entity| {
-            if !entity.is_alive() || entity.in_limbo() || entity.owner() != owner {
-                return false;
-            }
-            let sight = sim
-                .interner
-                .object_type(entity.type_ref(), &rules)
-                .map_or(0, |ty| ty.sight.max(0));
-            sight > 0
-                && model::distance_sq((entity.position.rx(), entity.position.ry()), cell)
-                    <= sight * sight
-        })
-    };
-    let cells = [
-        (30, 30),
-        (39, 30),
-        (47, 30),
-        (30, 22),
-        (5, 5),
-        (25, 45),
-        (30, 55),
-        (31, 55),
-        (29, 49),
-        (40, 47),
-        (0, 0),
-        (63, 63),
-    ];
-    let check = |sim: &Simulation| {
-        for witnesses in [
-            vec![russians, americans],
-            vec![americans, russians],
-            vec![americans],
-            vec![russians],
-        ] {
-            // One index for every cell's death, as at a pass's end.
-            let kills: Vec<WitnessedKill> = cells
-                .iter()
-                .map(|&cell| WitnessedKill {
-                    victim: 0,
-                    cell,
-                    cost: 1,
-                    building: false,
-                    witnesses: witnesses.clone(),
-                    fallen_before: 0,
-                })
-                .collect();
-            let index = SightIndex::of(&sim.substrate.entities, &sim.interner, &rules, &kills);
-            for cell in cells {
-                let sees = witnesses_with_sight(
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    &rules,
-                    &witnesses,
-                    cell,
-                );
-                let alone: Vec<bool> = witnesses
-                    .iter()
-                    .map(|&owner| sees_alone(sim, owner, cell))
-                    .collect();
-                assert_eq!(sees, alone, "cell {cell:?}, witnesses {witnesses:?}");
-                let indexed: Vec<bool> = witnesses
-                    .iter()
-                    .map(|&owner| index.sees(owner, cell))
-                    .collect();
-                assert_eq!(
-                    indexed, alone,
-                    "indexed: cell {cell:?}, witnesses {witnesses:?}"
-                );
-            }
-            for owner in [russians, americans] {
-                if !witnesses.contains(&owner) {
-                    assert!(
-                        cells.iter().all(|&cell| !index.sees(owner, cell)),
-                        "the index answers for its witnesses only"
-                    );
-                }
-            }
-        }
-    };
-    let both = |sim: &Simulation, cell| {
-        witnesses_with_sight(
-            &sim.substrate.entities,
-            &sim.interner,
-            &rules,
-            &[americans, russians],
-            cell,
-        )
-    };
-    check(&sim);
-    // The cases are the ones meant: only the far tank sees for the
-    // Americans, at its own cell and eight cells east, and the Russians'
-    // tank sees (30, 30) at its Sight='s edge. The far-seeing American sees
-    // (30, 55) at its edge and not a cell further, and the Russian tank by
-    // the buckets' corner sees across it.
-    assert_eq!(both(&sim, (39, 30)), vec![true, false]);
-    assert_eq!(both(&sim, (47, 30)), vec![true, false]);
-    assert_eq!(both(&sim, (30, 30)), vec![false, true]);
-    assert_eq!(both(&sim, (30, 55)), vec![true, false]);
-    assert_eq!(both(&sim, (31, 55)), vec![false, false]);
-    assert_eq!(both(&sim, (29, 49)), vec![true, true]);
-    assert_eq!(both(&sim, (40, 47)), vec![false, true]);
-    sim.substrate
-        .entities
-        .get_mut(far)
-        .unwrap()
-        .health
-        .set_for_test(0);
-    check(&sim);
-    assert_eq!(both(&sim, (39, 30)), vec![false, false]);
-    assert_eq!(both(&sim, (30, 30)), vec![false, true]);
-}
-
-/// Three commanders witness the same deaths, each by its own lights: one by an
-/// object of its own in sight, one by its spy satellite unless an enemy's gap
-/// covers the cell, and one with neither not at all.
-#[test]
-fn witness_kill_answers_each_commander_by_its_own_sight() {
-    use crate::rules::vera_ai::AiProfile;
-    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
-    use crate::sim::combat::{KillCallback, KillSource};
-    use crate::sim::house_state::{HouseDifficulty, HouseState};
-    use crate::sim::world::UninitContext;
-
-    let rules = RuleSet::from_ini(&clear_ground_ini(
-        "[Countries]\n0=Americans\n1=Russians\n2=Confederation\n3=Africans\n\
-         [Americans]\nSide=GDI\n[Russians]\nSide=Nod\n\
-         [Confederation]\nSide=Nod\n[Africans]\nSide=Nod\n\
-         [VehicleTypes]\n0=MTNK\n\
-         [MTNK]\nStrength=300\nCost=700\nSpeed=7\nSight=8\n\
-         Owner=Americans,Russians,Confederation,Africans\n\
-         [BuildingTypes]\n0=GAGAP\n\
-         [GAGAP]\nStrength=600\nCost=1000\nSight=5\nPower=-100\nOwner=Americans\n\
-         GapGenerator=yes\nGapRadiusInCells=8\n",
-    ))
-    .unwrap();
-    let mut sim = rival_arena_with_size(&rules, 73, 64);
-    sim.intern_rule_type_ids(&rules);
-    sim.resolve_type_handles(&rules);
-    for name in ["Confederation", "Africans"] {
-        let id = sim.interner.intern(name);
-        sim.houses
-            .register(HouseState::new(id, 1, None, false, 0, 10));
-    }
-    let [sighted, satellite, blind] =
-        ["Russians", "Confederation", "Africans"].map(|name| sim.interner.get(name).unwrap());
-    for owner in [sighted, satellite, blind] {
-        let house = sim.houses.get_mut(&owner).unwrap();
-        house.set_difficulty_for_test(HouseDifficulty::Hard);
-        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
-        assert!(house.plays_commander());
-    }
-    sim.houses
-        .get_mut(&satellite)
-        .unwrap()
-        .set_spy_sat_active_for_test(true);
-    // The Russians' tank sees (52, 50) at its Sight='s edge, inside the
-    // Americans' gap; (10, 55) is far from it and from the gap.
-    let watcher = sim
-        .spawn_object("MTNK", "Russians", 52, 42, 0, &rules)
-        .unwrap();
-    let _ = sim
-        .spawn_object("GAGAP", "Americans", 50, 50, 0, &rules)
-        .unwrap();
-    let destroyed = |sim: &Simulation| {
-        [sighted, satellite, blind].map(|owner| {
-            sim.houses[&owner]
-                .vera_commander()
-                .unwrap()
-                .memory
-                .destroyed
-        })
-    };
-    let kill = |sim: &mut Simulation, cell: (u16, u16), frame: u32| {
-        let tank = sim
-            .spawn_object("MTNK", "Americans", cell.0, cell.1, 0, &rules)
-            .unwrap();
-        sim.session.set_binary_frame_for_test(frame);
-        sim.record_the_kill_by_warhead(
-            tank,
-            KillSource::Techno(None),
-            KillCallback::Terminal,
-            -1,
-            UninitContext::new(&rules),
-        );
-        sim.substrate.entities.remove(tank);
-    };
-
-    kill(&mut sim, (52, 50), 100);
-    assert_eq!(
-        destroyed(&sim),
-        [700, 0, 0],
-        "in the gap: only the commander whose tank sees the death counts it"
-    );
-    kill(&mut sim, (10, 55), 110);
-    assert_eq!(
-        destroyed(&sim),
-        [700, 700, 0],
-        "out of sight and gap: only the commander with a spy satellite counts it"
-    );
-    // Inside the object pass two such deaths, on cells beside those, wait
-    // for its end, and then count as they did one at a time, from one walk
-    // of the witnesses' objects.
-    sim.kill_witnesses.begin();
-    kill(&mut sim, (52, 49), 120);
-    kill(&mut sim, (11, 55), 130);
-    assert_eq!(
-        destroyed(&sim),
-        [700, 700, 0],
-        "nothing counts before the end"
-    );
-    let (kills, fallen) = sim.kill_witnesses.take();
-    assert_eq!(kills.len(), 2);
-    assert!(fallen.is_empty());
-    credit_witnessed_kills(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.house_alliances,
-        &sim.session,
-        &mut sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        &sim.power_states,
-        &rules,
-        &kills,
-        &fallen,
-    );
-    assert_eq!(destroyed(&sim), [1400, 1400, 0]);
-    kill(&mut sim, (52, 48), 140);
-    assert_eq!(
-        destroyed(&sim),
-        [2100, 1400, 0],
-        "after the pass a death counts as it happens"
-    );
-    // The Russians' tank sees a death in the pass and then falls itself: it
-    // saw that death from where it fell, and not the one after its own.
-    sim.kill_witnesses.begin();
-    kill(&mut sim, (52, 47), 150);
-    sim.session.set_binary_frame_for_test(155);
-    sim.record_the_kill_by_warhead(
-        watcher,
-        KillSource::Techno(None),
-        KillCallback::Terminal,
-        -1,
-        UninitContext::new(&rules),
-    );
-    sim.substrate.entities.remove(watcher);
-    kill(&mut sim, (52, 46), 160);
-    let (kills, fallen) = sim.kill_witnesses.take();
-    assert_eq!(fallen.len(), 1, "the Russians' tank fell in the pass");
-    credit_witnessed_kills(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.house_alliances,
-        &sim.session,
-        &mut sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        &sim.power_states,
-        &rules,
-        &kills,
-        &fallen,
-    );
-    assert_eq!(
-        destroyed(&sim)[0],
-        2800,
-        "the fallen tank saw the death before its own and not the one after"
-    );
-}
-
 /// The rival arena with a second computer, Germans, in its third house, and
 /// its rules. [`seat_commander`] seats a house's Brutal commander.
 fn commander_arena() -> (RuleSet, Simulation) {
@@ -4304,7 +3794,7 @@ fn a_commander_first_thinks_its_house_index_of_frames_on() {
             (think + 1, 5, 6),
             (-1, 0, think - 1),
         ] {
-            house.keep_team_ai();
+            crate::sim::commander_bridge::fixtures::keep_team_ai(house);
             house.play_ai_profile(AiProfile::Vera, &rules, index, frame);
             assert_eq!(
                 house.vera_commander().unwrap().next_think,
@@ -4325,6 +3815,7 @@ fn a_commander_first_thinks_its_house_index_of_frames_on() {
 fn a_matchs_commanders_think_on_frames_of_their_own_from_one_profile_table() {
     crate::test_fixture::on_game_stack(|| {
         let (rules, mut sim) = commander_arena();
+        attach(&mut sim);
         let owners = [
             sim.interner.get("Russians").unwrap(),
             sim.interner.get("Germans").unwrap(),
@@ -4356,7 +3847,10 @@ fn a_matchs_commanders_think_on_frames_of_their_own_from_one_profile_table() {
         let two_on: Vec<u32> = thought[0].iter().map(|frame| frame + 2).collect();
         assert_eq!(thought[1], two_on);
         assert_eq!(
-            sim.commander_profiles.builds_for_test(),
+            sim.commander_profiles
+                .downcast_ref::<ProfilesCache>()
+                .unwrap()
+                .builds_for_test(),
             1,
             "every think takes the one table"
         );
@@ -4366,7 +3860,10 @@ fn a_matchs_commanders_think_on_frames_of_their_own_from_one_profile_table() {
         run(&mut sim, think, &mut later);
         assert_eq!(later.map(|frames| frames.len()), [1, 1]);
         assert_eq!(
-            sim.commander_profiles.builds_for_test(),
+            sim.commander_profiles
+                .downcast_ref::<ProfilesCache>()
+                .unwrap()
+                .builds_for_test(),
             1,
             "a name that names no type keeps the table"
         );
@@ -4671,7 +4168,7 @@ fn air_drops_ini_default_and_state_roundtrip_and_lift_seats_production() {
 #[test]
 fn view_sets_deploy_transitioning_for_deploying_and_undeploying_infantry() {
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
-    use crate::sim::movement::infantry_action::{DO_DEPLOY, DO_DEPLOYED};
+    use crate::sim::commander_bridge::fixtures::{DO_DEPLOY, DO_DEPLOYED};
 
     let rules = RuleSet::from_ini(&clear_ground_ini(
         "[Countries]\n0=Americans\n1=Russians\n\

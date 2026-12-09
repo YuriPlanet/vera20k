@@ -432,6 +432,7 @@ pub(crate) fn may_speak(
         && applies(frontend, match_state, rules)
         && match_state.sim_runtime.runtime().is_some_and(|runtime| {
             runtime.simulation.session().game_mode() == ScenarioGameMode::Skirmish
+                && !crate::app::match_runtime::scenario_exit::watching_only_ai(&runtime.simulation)
         })
         && rules.is_some_and(|rules| !rules.personalities().is_empty())
 }
@@ -737,6 +738,11 @@ impl CommanderFeedback {
         // `game_mode_nonzero()` is true for LAN, WOL *and* skirmish, so it
         // cannot stand in for "this is a skirmish"; only mode 5 is one.
         if sim.session().game_mode() != ScenarioGameMode::Skirmish {
+            return None;
+        }
+        // VERA: Skirmish's Observer fights no commander; the clips speak to
+        // a player who plays.
+        if crate::app::match_runtime::scenario_exit::watching_only_ai(sim) {
             return None;
         }
         let local = sim.session().current_house()?;

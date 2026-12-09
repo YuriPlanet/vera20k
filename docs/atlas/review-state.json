@@ -1,7 +1,7 @@
 {
   "version": 2,
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
-  "generated": "2026-12-06",
+  "generated": "2026-12-10",
   "files": {
     "en/npatch.md": {
       "status": "ok",
@@ -408,6 +408,38 @@
       "note": "AI translation review against the English source; machine-first note kept",
       "hash": "06e96289925a1a77cea63e4b32ec0954bde1847473753022a45f107522469bb4",
       "updated": "2026-12-08T15:24:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-ore-spawners.md": {
+      "status": "ok",
+      "note": "AI review after runtime Phobos ore spawner port and support tags",
+      "hash": "63194dc36778ec74d286a1097c76f89d9badddb93e9282c0ec8d91e05bc2bfd5",
+      "updated": "2026-12-09T17:24:30Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-power-plant-enhancer.md": {
+      "status": "ok",
+      "note": "AI review after Phobos power plant enhancers moved into every build, with support status",
+      "hash": "8f2e7d0891f91973fe52ce5b3048ea2b2348c7c09f993bd3c2839061d8d244a5",
+      "updated": "2026-12-09T17:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-power-plant-enhancer.md": {
+      "status": "ok",
+      "note": "AI translation review after Phobos power plant enhancers moved into every build, with support status",
+      "hash": "8895e2abf54b854415692966cfa7ffaf181153605910760b5fb3832199e60422",
+      "updated": "2026-12-09T17:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-power-plant-enhancer.md": {
+      "status": "ok",
+      "note": "AI translation review after Phobos power plant enhancers moved into every build, with support status",
+      "hash": "cff0be6418fb2b2b28041d3102f1acf2359cfb0821aacc4e68bb16bc9ae517c2",
+      "updated": "2026-12-09T17:10:00Z",
       "ai": true,
       "human": false
     }

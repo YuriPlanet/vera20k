@@ -3,7 +3,7 @@
 //! shroud option and the AI opening credit grant.
 
 use super::{
-    NativeStartAssignment, NativeStartBounds, PreFillScenarioPrefixPlanError,
+    NativeStartAssignment, PreFillScenarioPrefixPlanError,
     StockOfflinePrefixProjection, ares_place_starting_construction_yard,
     ares_settle_starting_construction_yards, launch_mcv_type_for_country, place_starting_mcv,
     place_unholy_base_units, seed_starting_extra_units_with_overlay_registry,
@@ -17,7 +17,7 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
-use crate::sim::ext_modules::seat_mod_ai_houses;
+use crate::sim::ext_modules::{seat_bot_houses, seat_mod_ai_houses};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_diplomacy::install_house_alliances;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
@@ -350,6 +350,14 @@ pub fn initialize_skirmish_launch_houses(
         .collect();
     sim.session
         .install_multiplayer_house_identity(session.mode.class, observers);
+    // An observer owns no starting forces. Without MultiplayPassive the
+    // native defeat gate would declare that empty House defeated on its first
+    // frame and end the match; that gate already skips passive Houses. This
+    // is the same marker the headless AI-vs-AI benchmark gives its local
+    // house. Matches without an observer are unchanged.
+    for observer in sim.session.observer_houses().to_vec() {
+        sim.make_house_multiplay_passive(observer);
+    }
     // 688109..10F sets player-control only for the local source node;
     // remote human Houses remain human without acquiring local control.
     for slot in &slots {
@@ -368,6 +376,23 @@ pub fn initialize_skirmish_launch_houses(
         &mut sim.houses,
         &mut sim.ext_modules,
         &session.mod_ai_house_names(),
+    );
+    // VERA: bot seats (RFC 0001 6j), each played by its own bot module.
+    let bot_houses: Vec<(u8, String)> = session
+        .bot_houses()
+        .into_iter()
+        .map(|(seat, house)| (seat.raw_slot_index, house))
+        .collect();
+    let notices = seat_bot_houses(
+        &sim.interner,
+        &mut sim.houses,
+        &mut sim.ext_modules,
+        &bot_houses,
+    );
+    sim.publish_trigger_effects(
+        notices
+            .into_iter()
+            .map(|text| crate::sim::trigger_runtime::TriggerEffect::ExtModuleNotice { text }),
     );
     // Each seat keeps its sight map from here on (RFC 0001 6i "Seat
     // sight"): no object exists yet, so its objects reveal on it as they
@@ -556,7 +581,7 @@ fn apply_resolved_skirmish_launch_session(
         );
     }
 
-    let bounds = NativeStartBounds::from_session(sim.session(), resolved_terrain);
+    let bounds = crate::sim::scenario_bootstrap::native_start_bounds_from_session(sim.session(), resolved_terrain);
     let (_starts, start_assignment) = match start_resolution {
         LaunchStartResolution::Prefix(plan) => {
             // The same immutable table already drove the first loading markers.

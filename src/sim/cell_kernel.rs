@@ -14,7 +14,9 @@ use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 #[cfg(any(test, feature = "test-support"))]
 use crate::util::lepton::BRIDGE_DECK_HEIGHT_LEPTONS;
-use crate::util::lepton::{GROUND_LEVEL_HEIGHT_LEPTONS, ground_height_leptons};
+use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
+#[cfg(test)]
+use crate::util::lepton::ground_height_leptons;
 
 pub const LEPTONS_PER_CELL: i32 = crate::util::lepton::LEPTONS_PER_CELL_I32;
 pub const CELL_CENTER_LEPTONS: i32 = crate::util::lepton::CELL_CENTER_LEPTON_I32;
@@ -31,20 +33,9 @@ const INFANTRY_SEQUENCE: [[u8; 4]; 5] = [
 const INFANTRY_ALTERNATE_SEQUENCE: [[u8; 4]; 4] =
     [[1, 2, 3, 4], [2, 3, 4, 1], [3, 4, 1, 2], [4, 1, 2, 3]];
 
-/// Native480510's overlay prefix returns here or continues through the
-/// corresponding Building/Gate object-list arm. Direction is read only by
-/// those continuations; overlay-only queries need no direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WallConnectionStep {
-    Return(bool),
-    Buildings(WallFamily),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WallFamily {
-    Gdi,
-    Nod,
-}
+pub(crate) use crate::sim::sim_geo::{
+    WallBuildingConnect, WallConnectionStep, WallFamily, wall_connection_step,
+};
 
 /// BuildingType identities read by Cell480510 and Building Unlimbo/Limbo.
 /// One type can fill several rules slots.
@@ -120,73 +111,11 @@ impl WallBuildings<'_> {
     }
 }
 
-/// `CellClass::IsWallConnectableInDirection @ 0x00480510..0x00480622`.
-/// Source: original caller/body reads in the authored-fence comparison
-/// (`tools/spatial_oracle/anytown_damage/authored_fence.json`). Stored and
-/// requested identities retain native signed width; -1 means no overlay/type.
-///
-/// The literals are OverlayTypes declaration indices, not INI key numbers:
-/// stock2/26/243 are GAWALL/NAWALL/GAFWLL; CAKRMW is240. This is not the
-/// Wall=yes set (sandbags and fences do not pass the negative-type query).
-/// The physical ordered registry readers, rather than key-minus-one, own IDs.
-///
-/// All negative-type LOS/Bullet/bounce/Spark callers and CAFNCB203 cleanup
-/// resolve in this prefix. Named wall updates continue through the neighbor's
-/// ground building list when the overlay alone did not connect.
-///
-/// `overlays` is the OverlayType array a game read the Ares way (`ares`, the
-/// caller's `rules.ares_form()`) tests instead of the three literals; `None`
-/// (a caller or fixture without one) keeps them. Only the `requested == -1`
-/// query reads either. `npatch` is the NPatch `OverlayWalls=` list when NPatch
-/// plays; its entries join the wall set, including the fourth side's wall.
-pub(crate) fn wall_connection_step(
-    stored: i32,
-    requested: i32,
-    overlays: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ares: bool,
-    npatch: Option<&crate::rules::ruleset::GeneralBuildingTypes>,
-) -> WallConnectionStep {
-    if stored != -1 && stored == requested {
-        WallConnectionStep::Return(true)
-    } else if requested == -1 {
-        WallConnectionStep::Return(any_wall_overlay(stored, overlays, ares, npatch))
-    } else {
-        match requested {
-            0 | 2 => WallConnectionStep::Buildings(WallFamily::Gdi),
-            26 => WallConnectionStep::Buildings(WallFamily::Nod),
-            _ => WallConnectionStep::Return(false),
-        }
+impl WallBuildingConnect for WallBuildings<'_> {
+    #[inline]
+    fn connects(&self, cell: (u16, u16), family: WallFamily, east_west: bool) -> bool {
+        (*self).connects(cell, family, east_west)
     }
-}
-
-/// The `requested == -1` arm of [`wall_connection_step`]: whether `stored`
-/// is a wall.
-fn any_wall_overlay(
-    stored: i32,
-    overlays: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-    ares: bool,
-    npatch: Option<&crate::rules::ruleset::GeneralBuildingTypes>,
-) -> bool {
-    // NPatch `[General] OverlayWalls=`: the four side wall overlays and any
-    // later ordinary wall entries answer true in this query.
-    if let Some(npatch) = npatch
-        && u8::try_from(stored)
-            .ok()
-            .is_some_and(|id| npatch.is_wall_overlay(id))
-    {
-        return true;
-    }
-    // Ares 3.0 CellClass_AttachesToNeighbourOverlay 10015740 (hook
-    // 0x480534): a nonnegative index whose OverlayType is `Wall=yes`
-    // (0x480549), so sandbags, fences and the Kremlin wall count too;
-    // anything else continues at 0x480552, which answers false for -1.
-    if ares && let Some(overlays) = overlays {
-        return u8::try_from(stored)
-            .ok()
-            .and_then(|id| overlays.flags(id))
-            .is_some_and(|flags| flags.wall);
-    }
-    matches!(stored, 2 | 26 | 243)
 }
 
 /// Cell4848B0: direction of a cliff entered from `previous_world_xy`.
@@ -241,29 +170,8 @@ pub fn cliff_face_direction(
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WorldCoordinate {
-    pub x: i32,
-    pub y: i32,
-    pub z: i32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CellCoordinate {
-    pub x: i32,
-    pub y: i32,
-}
-
-/// Packed `CellStruct` words, sign-extended as CellStruct-to-Coord642740
-/// reads them.
-impl From<(i16, i16)> for CellCoordinate {
-    fn from((x, y): (i16, i16)) -> Self {
-        Self {
-            x: i32::from(x),
-            y: i32::from(y),
-        }
-    }
-}
+pub use crate::sim::sim_geo::{CellCoordinate, WorldCoordinate, cell_center};
+use crate::sim::sim_geo::cell_own_coords;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellQueryPoint {
@@ -347,22 +255,7 @@ pub(crate) fn nearest_cell_object_from(
     )
 }
 
-/// Shared cell-center arithmetic, including CellStruct-to-Coord642740.
-/// That caller sign-extends the packed cell words before entering here.
-/// Other callers retain their supplied cell width and height.
-pub fn cell_center(cell: CellCoordinate, floor_z: i32) -> WorldCoordinate {
-    WorldCoordinate {
-        x: cell
-            .x
-            .wrapping_mul(LEPTONS_PER_CELL)
-            .wrapping_add(CELL_CENTER_LEPTONS),
-        y: cell
-            .y
-            .wrapping_mul(LEPTONS_PER_CELL)
-            .wrapping_add(CELL_CENTER_LEPTONS),
-        z: floor_z,
-    }
-}
+
 
 /// `CellClass::GetCoords` 0x00486840 — a cell's own world point is its centre
 /// (`MapCoord * 0x100 + 0x80` on both axes) with Z from
@@ -378,66 +271,6 @@ pub fn native_cell_own_coords(
     let (level, slope) = cells.ground_fields(cell);
     let coord = cell_own_coords(i32::from(x), i32::from(y), level, slope)?;
     Some((i64::from(coord.x), i64::from(coord.y), i64::from(coord.z)))
-}
-
-impl crate::sim::cell_rect::CellRef<'_> {
-    /// Cell486840/480A30: the receiver's signed packed center and current
-    /// ground height, without a bridge-deck rise. A retained Dummy is read now;
-    /// later map lookups can change its coordinate without changing identity.
-    pub fn center_coordinate(&self) -> Option<crate::sim::components::DriveCoord> {
-        let (x, y, level, slope) = self.packed_ground();
-        cell_own_coords(x, y, level, slope)
-    }
-
-    /// [`Self::center_coordinate`], at Z 0 for a slope byte past the native
-    /// 21-record table (21 and up), where native reads past the table. Every
-    /// read of a cell looked up by coordinate takes this policy.
-    pub(crate) fn get_coords(&self) -> crate::sim::components::DriveCoord {
-        let (x, y, level, slope) = self.packed_ground();
-        cell_own_coords(x, y, level, slope).unwrap_or_else(|| {
-            let point = cell_center(CellCoordinate { x, y }, 0);
-            crate::sim::components::DriveCoord {
-                x: point.x,
-                y: point.y,
-                z: point.z,
-            }
-        })
-    }
-
-    /// The signed packed coordinate, level and slope GetCoords reads.
-    fn packed_ground(&self) -> (i32, i32, u8, u8) {
-        match self {
-            Self::Real(cell) => (
-                i32::from(cell.rx as i16),
-                i32::from(cell.ry as i16),
-                cell.level,
-                cell.slope_type,
-            ),
-            Self::Dummy { cell } => {
-                let value = cell.snapshot();
-                (
-                    value.coord.0,
-                    value.coord.1,
-                    value.level as u8,
-                    value.slope_type,
-                )
-            }
-        }
-    }
-}
-
-fn cell_own_coords(
-    x: i32,
-    y: i32,
-    level: u8,
-    slope: u8,
-) -> Option<crate::sim::components::DriveCoord> {
-    let point = cell_center(CellCoordinate { x, y }, 0);
-    Some(crate::sim::components::DriveCoord {
-        x: point.x,
-        y: point.y,
-        z: ground_height_leptons(level, slope, point.x, point.y).ok()?,
-    })
 }
 
 /// The XY of [`native_cell_own_coords`]: the centre of the cell's current
@@ -498,7 +331,7 @@ pub fn selects_infantry_bridge_layer(has_high_bridge: bool, level: u8, input_z: 
 /// Original 0x47C46B..0x47C48C (inside 0x0047C3D0): FILD both signed deltas,
 /// square and sum them in x87, then Sqrt_Approx 0x4CAC40 and the truncating
 /// Math_ftol 0x7C5F00. Low-byte extraction and list admission belong to callers.
-pub(crate) fn native_xy_distance(dx: i32, dy: i32) -> i32 {
+pub fn native_xy_distance(dx: i32, dy: i32) -> i32 {
     crate::util::native_x87::sqrt_approx_length([dx, dy])
 }
 

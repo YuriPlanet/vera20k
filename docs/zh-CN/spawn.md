@@ -34,7 +34,7 @@ vera20k --probe --version
 vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] [--room <room-file> [--service-url <lobby>]]
 ```
 
-它报告多人游戏的 `version`（`[Settings] ExpectedVersion`）及其组成部分（`build_identity`，即[版本](#version)打印的内容）、默认模式的 `rules_digest`（`ExpectedRulesDigest`）和 `game_modes` 中每个已加载模式的摘要、给定 `map` 的信息（`file`、`byte_length`、用于 `ExpectedMapDigest` 的 `source_sha256`、`effective_digest`）及其 `max_start_waypoints`、`Side=` 值（`countries`）、`Color=` 值（`colors`）、单人启动可启动的 `campaigns`，以及构建带有下述随机地图命令时的 `"generate_map": true`。缺少该字段的构建会为 `--generate-map` 启动游戏，因此要先检查它。`max_offline_houses` 是一次仅有一名人类且没有 `[Relay]` 段的启动最多能安排的阵营数，为 120，与离线遭遇战相同：`AIPlayers` 最多 119，AI 行是 `Multi2` 到 `Multi120`，起始点（`[SpawnLocations]`）和 `[HouseTeams]` 编号为 0 到 119。其他启动最多安排 30 个阵营，起始点和队伍编号为 0 到 29。缺少该字段的构建在每次启动中最多安排 30 个。`"shared_starts": true` 表示构建会读取[共享启动](#shared-starts)；没有该字段的构建会拒绝共享启动。`"cooperative_shared_starts": true` 表示它在 Cooperative 中也会读取共享起始点；没有该字段的构建在该模式下会拒绝。游戏文件夹来自 `config.toml`，除非 `--ra2-dir` 指定一个；mod 来自 `config.toml`，除非 `--mod` 或 `--no-mod` 选择；Ares 设置来自 VERA.INI，除非 `--ares` 指定 `spawn.ini` 的 `[Settings] Ares=` 将采用的值；[RA2 模式](ra2-mode.md)来自 VERA.INI 或 `-ra2`，与游戏接受的方式一致；`--generate-map` 也以同样方式采用 RA2 模式。在浏览器中，`probe(map_name)` 返回同样的 JSON 文本。加上 `--room` 时，探测还会报告 `room`，即游戏将告诉[在线房间](#online-rooms)的内容。
+它报告多人游戏的 `version`（`[Settings] ExpectedVersion`）及其组成部分（`build_identity`，即[版本](#version)打印的内容）、默认模式的 `rules_digest`（`ExpectedRulesDigest`）和 `game_modes` 中每个已加载模式的摘要、给定 `map` 的信息（`file`、`byte_length`、用于 `ExpectedMapDigest` 的 `source_sha256`、`effective_digest`）及其 `max_start_waypoints`、`Side=` 值（`countries`）、`Color=` 值（`colors`）、单人启动可启动的 `campaigns`，以及构建带有下述随机地图命令时的 `"generate_map": true`。缺少该字段的构建会为 `--generate-map` 启动游戏，因此要先检查它。`max_offline_houses` 是一次仅有一名人类且没有 `[Relay]` 段的启动最多能安排的阵营数，为 120，与离线遭遇战相同：`AIPlayers` 最多 119，AI 行是 `Multi2` 到 `Multi120`，起始点（`[SpawnLocations]`）和 `[HouseTeams]` 编号为 0 到 119。其他启动最多安排 30 个阵营，起始点和队伍编号为 0 到 29。缺少该字段的构建在每次启动中最多安排 30 个。`"shared_starts": true` 表示构建会读取[共享启动](#shared-starts)；没有该字段的构建会拒绝共享启动。`"cooperative_shared_starts": true` 表示它在 Cooperative 中也会读取共享起始点；没有该字段的构建在该模式下会拒绝。`"spectators_alone": true` 表示它能开始所有人类都在[观战](#spectators)、两个或更多 AI 对战的启动，带不带 `[Relay]` 都行；没有该字段的构建会拒绝这样的单人启动。`"house_bots": true` 表示它能安排[机器人座位](#bot-seats)，`bots` 列出本机 Bots 文件夹中的机器人（每个文件的 `file` 和 `sha256`）；没有这两个字段的构建会拒绝 `[HouseBots]`。游戏文件夹来自 `config.toml`，除非 `--ra2-dir` 指定一个；mod 来自 `config.toml`，除非 `--mod` 或 `--no-mod` 选择；Ares 设置来自 VERA.INI，除非 `--ares` 指定 `spawn.ini` 的 `[Settings] Ares=` 将采用的值；[RA2 模式](ra2-mode.md)来自 VERA.INI 或 `-ra2`，与游戏接受的方式一致；`--generate-map` 也以同样方式采用 RA2 模式。在浏览器中，`probe(map_name)` 返回同样的 JSON 文本。加上 `--room` 时，探测还会报告 `room`，即游戏将告诉[在线房间](#online-rooms)的内容。
 
 模式目录是所选 mod 的 `[Files] Modes`，默认是 `MPModesMD.ini`。当探测器的类别支持遭遇战时，探测器默认使用已加载的模式 1，否则使用第一个已加载的遭遇战模式。选择其他 `GameMode` 的启动应使用 `game_modes` 中对应行的摘要。自定义 ID 也会报告；如果目录没有模式 1，启动器必须在 `spawn.ini` 中显式指定所选 id。
 
@@ -71,6 +71,67 @@ vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod]
 ## 共享启动 <a id="shared-starts"></a>
 
 在任何模式中（包括 Cooperative），两个或更多参与的人类可以写入同一个显式 `[SpawnLocations] MultiN` 起始点。随后他们共同控制一个阵营，就像在 VERA 自己的房间中选择同一起始点的玩家那样（[Networking](Networking.md)）。该起始点上 `SourceIndex` 最低的人类领队：阵营采用领队的 `Side`、`Color` 和队伍，其他玩家的对应值被忽略。凡是要统计阵营数量时，该阵营只计一次：地图的起始点、最多八个阵营的不同颜色、多人启动所需的两名参赛者（Cooperative 中两名搭档都计入），以及模式允许的队伍。在 Cooperative 中，该阵营还代表第二名搭档空出的人类起始点，因此任务为该玩家准备的单位和援军仍会交给这对搭档。每名玩家保留自己的 `SourceIndex`、中继授予和 `ResumePings` 条目，因此 `PlayerCount` 和 30 名参与者的上限仍然计入每个人。在 `spawn.ini` 中，AI 从不共享起始点，无论对象是人类还是另一个 AI；观战者仍然没有起始点。先检查探测结果的 `shared_starts`，Cooperative 还要检查 `cooperative_shared_starts`。[房间文件](#online-rooms)则按其房间的方式安排所有人的座位：此时由房间中行号最低的人类领队共享起始点，使用房间给他的国家、颜色和队伍；电脑玩家也可以站在某个人类的起始点上。
+
+## 观战者 <a id="spectators"></a>
+
+`[IsSpectator] MultiN=yes` 让人类玩家 `MultiN` 观战：它不占国家、颜色、起点和队伍，因此不写它的 `[SpawnLocations]` 条目，它也不在任何 `[MultiN_Alliances]` 里。多人启动可以在玩家之外加入观战者，也可以像 VERA 房间那样让所有人观看两个或更多 AI 对战（[联网](Networking.md)）。单人启动（`PlayerCount=1`，没有 `[Relay]`）也可以有一名观战者，与遭遇战的“观战者”相同：唯一的人类观战，两个或更多 AI 对战（`AIPlayers=2` 或更多，且不能全在同一队），游戏会给它观战者的颜色。对局一直进行到只剩一个 AI 或一支 AI 队伍为止。观战者看不到胜负结果，但它的 `spawn_result.json` 报告其观战者阵营的 `lost`，也不列出获胜者。早于此的构建会拒绝单人观战者，并说明原因：请先检查探测结果的 `spectators_alone`。
+
+所有人类都在观战的启动也可以带 `[Relay]`。这时由中继给这唯一的 source 排序，大厅的证书必须标记为单独排序（ordered alone），与一人打 AI 时相同（[观看](#watching)）；没有该标记，中继不会开始这场比赛。纯观战者从观战者的座位跟随：看观战栏和全图。
+
+```ini
+[Settings]
+Name=Watcher
+Scenario=spawnmap.ini
+PlayerCount=1
+AIPlayers=2
+[IsSpectator]
+Multi1=yes
+[HouseHandicaps]
+Multi2=0
+Multi3=0
+[HouseCountries]
+Multi2=0
+Multi3=8
+[HouseColors]
+Multi2=0
+Multi3=1
+```
+
+## 机器人座位 <a id="bot-seats"></a>
+
+电脑玩家可以由机器人模块而不是游戏自带的 AI 操控（[RFC 0001 第 6j 节](rfcs/0001-wasm-extension-modules.md#6j-机器人座位)）。机器人是玩家设置文件夹下 Bots 文件夹（与 `Maps`、`Mods` 并列；浏览器中是页面用 `import_bot_file` 填充的文件夹，见 [Wasm](wasm.md#bots)）中的 `.wasm` 文件。`[HouseBots] MultiN=` 为电脑玩家 `MultiN` 指定文件，`[HouseBotDigests] MultiN=` 给出该文件内容的 SHA-256，每个座位两者都要写。两个座位可以写同一个文件，各自运行一份独立的机器人。加上一名观战者，就能看两个机器人对战：
+
+```ini
+[Settings]
+Name=Watcher
+Scenario=spawnmap.ini
+PlayerCount=1
+AIPlayers=2
+[IsSpectator]
+Multi1=yes
+[HouseHandicaps]
+Multi2=1
+Multi3=1
+[HouseCountries]
+Multi2=0
+Multi3=8
+[HouseColors]
+Multi2=0
+Multi3=1
+[HouseBots]
+Multi2=rush.wasm
+Multi3=armor.wasm
+[HouseBotDigests]
+Multi2=92af3623c351a9560fe42c5f5e747d0d1f9df88ca347d6aa1894d36906a6f5f0
+Multi3=5bcd353ba5c6d65a8f5d31705c642f820c346e943f69894705144ba68994273d
+```
+
+- 文件名不带文件夹，只能包含字母、数字、`-`、`_`、`.` 和空格，最长 64 字节，以 `.wasm` 结尾。探测结果的 `bots` 列出 Bots 文件夹中的文件及其摘要。
+- 对局加载时，游戏从自己的 Bots 文件夹读取每个文件并核对摘要。文件缺失、摘要不符，或模块不能作为机器人，都会让启动失败，并说明是哪个座位、哪个文件。`spawn_result.json` 会把它报告为启动失败。
+- 机器人座位保留它在 `[HouseHandicaps]` 中的难度，以及国家、颜色、起点和队伍。
+- 联网启动时，每名玩家的 `spawn.ini` 都写同样的机器人和摘要，每名玩家的 Bots 文件夹里都要有这些文件，游戏不会下载机器人。安排了不同机器人的游戏，或不支持机器人座位的构建，不会一起开始：开局时会比较双方的世界状态，机器人座位也包括在内。
+- 带 `[Relay] Room` 时，由房间自己的启动安排机器人，就像它安排所有座位一样：按房间的 `bot_seats` 进行。`spawn.ini` 可以不写 `[HouseBots]`；如果写了，就必须按电脑玩家的顺序写房间的那些机器人，否则启动会被拒绝，并说明哪里不同。VERA 自己的房间页面目前还不提供机器人座位。
+- 对局中停止的机器人（陷阱或用完运算预算）会让它的阵营闲置下来，所有玩家都会看到座位、文件和原因。它的单位仍会自卫，但游戏自带的 AI 不会接管。
 
 ## 随机地图
 

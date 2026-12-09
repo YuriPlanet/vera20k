@@ -1158,7 +1158,7 @@ mod tests {
             ext_modules: &sim.ext_modules,
             module_mission_step_active: sim
                 .trigger_runtime
-                .module_decides(vera20k_wasm_ext::decide::EVENT_MISSION_STEP),
+                .module_decides(vera20k_wasm_ext_abi::decide::EVENT_MISSION_STEP),
             overlay_registry: None,
             idle_sleep: &sim.idle_sleep,
             scan_batch: sim.scan_batch.as_ref(),

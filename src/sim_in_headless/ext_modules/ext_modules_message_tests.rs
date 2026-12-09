@@ -4,6 +4,7 @@
 //! IDs and the global `AutomationAllowed`. The retail tests return early
 //! without `RA2_DIR`.
 
+use super::SimExtModulesExt;
 use super::tests::{mem_i32, mem_i64, scenario};
 use super::{ModuleSource, house_ref};
 use crate::headless_scenario::HeadlessScenario;

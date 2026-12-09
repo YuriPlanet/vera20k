@@ -1331,9 +1331,7 @@ impl TerrainAreaState {
 /// TerrainClass::Mark_Occupation71C110 / Unmark_Occupation71C070,
 /// original instructions: TEST BL,1/2/4 maps only those bits from the raw
 /// signed INI dword into Cell+124 (`0x04|0x08|0x10`), without clamping.
-pub(crate) fn terrain_raw_occupation_mask(source_mask: i32) -> u8 {
-    ((source_mask & 0x07) as u8) << 2
-}
+pub(crate) use crate::sim::sim_geo::terrain_raw_occupation_mask;
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn mark_terrain_raw_occupation(

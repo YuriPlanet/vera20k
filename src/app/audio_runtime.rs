@@ -31,6 +31,13 @@ impl ThemeMusicOutput for MusicPlayer {
     }
 }
 
+/// Whether the score should sound. It follows the speaker, and stops while a
+/// dashboard plays this mix: a broadcast keeps the match's effects and EVA, and
+/// retail's soundtrack is the one part a streamer cannot carry.
+fn score_output_active(speaker_audible: bool, browser_listening: bool) -> bool {
+    speaker_audible && !browser_listening
+}
+
 /// Native order: a completed fade's Stop, PlayFile, then the new fade's
 /// SetTarget, which acts on the stream just started.
 fn apply_theme_action_to_output(
@@ -429,9 +436,26 @@ impl AppAudioRuntime {
     /// the pause state and the device queues.
     pub(crate) fn service_audio_outputs(&mut self, wall_ms: u64, paused: bool) {
         self.service_master_groups(wall_ms);
+        // Every pass re-answers both score edges, so the activation edge and a
+        // dashboard's subscription share this owner.
+        self.apply_score_output_gate();
         if let Some(sfx) = self.sfx_player.as_mut() {
             sfx.set_paused(paused, wall_ms);
             sfx.service_device_outputs(wall_ms);
+        }
+    }
+
+    /// Apply the score's gate: the soundtrack follows the speaker, and stops
+    /// while a dashboard plays this mix. Retail's soundtrack is the one part of
+    /// the mix a broadcast cannot keep, so the stream carries the match's
+    /// effects and EVA alone. Called on the activation edge and every pass.
+    pub(crate) fn apply_score_output_gate(&mut self) {
+        let audible = score_output_active(
+            crate::audio::tap_output::speaker_audible(),
+            crate::audio::tap_output::browser_listening(),
+        );
+        if let Some(music) = self.music_player.as_mut() {
+            music.set_focus_output_active(audible);
         }
     }
 
@@ -549,6 +573,22 @@ impl AppAudioRuntime {
         let (action, saved_shuffle) = self.theme.enter_wol_lobby(lobby_music, gates, physical);
         self.apply_theme_action(action, wall_ms);
         saved_shuffle
+    }
+
+    /// After a match, Main_Game re-enters PrepareSession (gamemd.exe
+    /// `0x0048CFAA`), which plays INTRO (`0x0052D9AF..0x0052D9BF`) before
+    /// WOL_Main (`0x0052E26A`); the lobby then applies the music rule at
+    /// `0x0077E155..0x0077E1C7`.
+    pub(crate) fn reenter_wol_lobby_music(
+        &mut self,
+        assets: Option<&AssetManager>,
+        lobby_music: bool,
+        wall_ms: u64,
+    ) -> bool {
+        if let Some(assets) = assets {
+            self.maintain_main_menu_theme(assets, wall_ms);
+        }
+        self.enter_wol_lobby_music(lobby_music, wall_ms)
     }
 
     /// The lobby-music rule of `0x0077E110` on its own.
@@ -1012,6 +1052,55 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn after_match_wol_lobby_music_replaces_score_or_fades_to_silence() {
+        use crate::audio::theme::{THEME_AUTO, THEME_HOLD};
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("thememd.ini"),
+            "[Themes]\n0=INTRO\n1=SCORE\n[INTRO]\nSound=Intro\nNormal=no\nRepeat=yes\n[SCORE]\nSound=Score\nNormal=no\nRepeat=yes\n",
+        )
+        .unwrap();
+        // One stereo PCM frame is enough to open an offline stream.
+        let wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x22\x56\0\0\x88\x58\x01\0\x04\0\x10\0data\x04\0\0\0\0\0\0\0";
+        for track in ["Intro.wav", "Score.wav"] {
+            std::fs::write(root.path().join(track), wav).unwrap();
+        }
+        let assets = AssetManager::from_loose_root_for_test(root.path());
+
+        for lobby_music in [true, false] {
+            let (music, _output) = MusicPlayer::offline_for_test();
+            let mut runtime =
+                AppAudioRuntime::new(ThemeRuntime::default(), Some(music), None, true, false);
+            assert!(runtime.play_theme("SCORE", &assets, 0));
+            assert_eq!(runtime.music_output_state(), MusicOutputState::Playing);
+            assert_eq!(
+                runtime.theme.current_song(),
+                runtime.theme.from_name("SCORE")
+            );
+
+            runtime.reenter_wol_lobby_music(Some(&assets), lobby_music, 10);
+
+            if lobby_music {
+                assert_eq!(runtime.music_output_state(), MusicOutputState::Idle);
+                assert_eq!(runtime.theme.slots().pending, THEME_AUTO);
+            } else {
+                assert_eq!(runtime.music_output_state(), MusicOutputState::Ramping);
+                assert_eq!(
+                    runtime.theme.current_song(),
+                    runtime.theme.from_name("INTRO")
+                );
+                assert_eq!(runtime.theme.slots().pending, THEME_HOLD);
+                // The native volume ramp caps elapsed time at 1000 ms per tick.
+                runtime.service_master_groups(510);
+                runtime.service_master_groups(1_011);
+                assert!(!runtime.theme_still_playing());
+                assert_eq!(runtime.music_output_state(), MusicOutputState::Idle);
+            }
+        }
+    }
+
     /// The quit wait (`0x0052E764..0x0052E7E4`) follows Theme's own 1000 ms
     /// stream fade, whatever the score volume, until the ended ramp stops it.
     #[test]
@@ -1171,5 +1260,17 @@ mod tests {
             ]
         );
         assert_eq!(format!("{:?}", theme), before);
+    }
+
+    /// The dashboard's stream carries the match, never retail's soundtrack:
+    /// a local speaker keeps the score, a listening dashboard takes it away.
+    #[test]
+    fn the_score_follows_the_speaker_and_never_rides_a_dashboard_stream() {
+        assert!(score_output_active(true, false));
+        assert!(!score_output_active(true, true));
+        assert!(!score_output_active(false, true));
+        // A deactivated window with nothing streaming: retail's primary output
+        // is gone, so the score is too.
+        assert!(!score_output_active(false, false));
     }
 }

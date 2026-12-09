@@ -16,6 +16,24 @@ loose map from the local filesystem. `--opponents` accepts 0–7, subject to the
 map’s available starts. `--script FILE` streams requests from a file.
 `--max-ticks N` caps committed ticks for a bounded run.
 
+`--spectate` has the local player watch, as Skirmish's Observer does: the
+opponents play each other, so it needs `--opponents 2` or more, each on a start
+of its own. The local house holds nothing and takes no order; `tick` runs the
+match, and it ends with `finished` and `match_ended` when one opponent is left.
+
+```sh
+"$play_bin" --map Dustbowl.mmx --opponents 2 --difficulty hard --spectate --max-ticks 40000
+```
+
+`--bot N=FILE` has the bot module `FILE` play opponent `N` (1–7) instead of the game's AI
+([bot seats](../../docs/en/rfcs/0001-wasm-extension-modules.md#6j-bot-seats)). Every bot file must
+be in one folder, which the run uses as its Bots folder. With `--spectate`, two bots play each other
+and `finished` reports the final state hash:
+
+```sh
+"$play_bin" --map Dustbowl.mmx --opponents 2 --spectate --bot 1=bots/rush.wasm --bot 2=bots/armor.wasm
+```
+
 ## Agent protocol
 
 Read the `ready` event and check its `schema` (`vera20k.play.v1`). Its

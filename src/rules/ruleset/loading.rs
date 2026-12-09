@@ -89,9 +89,32 @@ impl RuleSet {
         rules.npatch = npatch_inputs.decide(npatch_global, &reads);
         rules.npatch_fixes = npatch_inputs.fixes(npatch_global);
         rules.clear_npatch_superweapon_actions();
+        if !rules.phobos {
+            rules.clear_phobos_locomotor_aliases();
+        }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
         rules.apply_ra2(crate::util::ra2_launch::enabled());
         Ok(rules)
+    }
+
+    /// A Phobos semantic `Locomotor=` alias is parsed in every build so the
+    /// switch can see it. If the setting, `[General] Phobos=no` or the absence
+    /// of any other Phobos input keeps Phobos off, the alias has no effect:
+    /// restore the type constructor's Teleport seed. Braced CLSIDs never carry
+    /// the flag and keep their value.
+    fn clear_phobos_locomotor_aliases(&mut self) {
+        for object in &mut self.object_list {
+            if object.locomotor_alias {
+                object.locomotor = crate::rules::locomotor_type::DEFAULT_INSTALLED_KIND;
+                object.locomotor_alias = false;
+            }
+        }
+        for warhead in &mut self.warhead_types {
+            if warhead.locomotor_alias {
+                warhead.locomotor = crate::rules::locomotor_type::DEFAULT_INSTALLED_KIND;
+                warhead.locomotor_alias = false;
+            }
+        }
     }
 
     /// A patch action name that survives in a game where NPatch does not play
@@ -1610,7 +1633,6 @@ impl RuleSet {
                 crate::rules::attach_effect::AttachEffectGlobals::from_ini(ini),
             )
         };
-        #[cfg(feature = "phobos")]
         let placement_preview_globals =
             crate::rules::phobos_placement_preview::PlacementPreviewGlobals::from_ini(ini);
         let radiation = {
@@ -1650,7 +1672,6 @@ impl RuleSet {
         let fly_no_wobbles = ini
             .section("AudioVisual")
             .and_then(|section| section.read_phobos_nullable_bool("FlyNoWobbles", None));
-        #[cfg(feature = "phobos")]
         let power_plant_enhancer =
             crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals::from_ini(ini);
         #[cfg(feature = "phobos")]
@@ -2058,7 +2079,6 @@ impl RuleSet {
             selection_flash,
             #[cfg(feature = "phobos")]
             fly_no_wobbles,
-            #[cfg(feature = "phobos")]
             power_plant_enhancer,
             #[cfg(feature = "phobos")]
             phobos_airburst,
@@ -2165,7 +2185,6 @@ impl RuleSet {
             digital_display_globals,
             attach_effect_types,
             attach_effect_globals,
-            #[cfg(feature = "phobos")]
             placement_preview_globals,
             skirmish_color_mode,
             radar_event_config,

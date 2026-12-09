@@ -7,7 +7,7 @@
 //! - Part of sim/ — depends on sim/pathfinding, sim/locomotor.
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
-pub(crate) mod hierarchy;
+pub mod hierarchy;
 
 use super::PathGrid;
 use super::passability;
@@ -20,7 +20,7 @@ use crate::map::zone_build::{
 };
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::terrain_rules::LandType;
-use crate::sim::bridge_state::BridgeEndpointRecord;
+use crate::sim::sim_geo::BridgeEndpointRecord;
 use crate::util::lookup_hash::LookupSet;
 
 /// Shared persistent topology projected through all 13 MovementZone rows.
@@ -66,7 +66,7 @@ impl BaseZoneTopology {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_native_bridge_source_size_for_test(&mut self, value: Option<(i32, i32)>) {
+    pub fn set_native_bridge_source_size_for_test(&mut self, value: Option<(i32, i32)>) {
         self.native_bridge_source_size = value;
     }
 
@@ -76,8 +76,40 @@ impl BaseZoneTopology {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn levels_mut_for_test(&mut self) -> &mut Vec<u8> {
+    pub fn levels_mut_for_test(&mut self) -> &mut Vec<u8> {
         &mut self.levels
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn native_bridge_source_size_for_test(&self) -> Option<(i32, i32)> {
+        self.native_bridge_source_size
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_for_test(
+        movement_classes: Vec<u8>,
+        zone_ids: Vec<ZoneId>,
+    ) -> Self {
+        assert_eq!(movement_classes.len(), zone_ids.len());
+        let zone_count = zone_ids.iter().copied().max().unwrap_or(ZONE_INVALID);
+        let adjacency = vec![Vec::new(); zone_count as usize + 1];
+        let node_classes = node_movement_classes(&movement_classes, &zone_ids, zone_count);
+        let raw_zone_ids_by_row = std::array::from_fn(|row| {
+            rebuild_zone_ids_for_movement_zone(
+                &node_classes,
+                zone_count,
+                &adjacency,
+                MovementZone::all_ground()[row],
+                crate::map::cell_index::CellGrid::Retail,
+            )
+        });
+        Self {
+            movement_classes,
+            levels: vec![0; zone_ids.len()],
+            zone_ids,
+            raw_zone_ids_by_row,
+            native_bridge_source_size: None,
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -86,18 +118,19 @@ impl BaseZoneTopology {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn raw_zone_ids_by_row_mut_for_test(
+    pub fn raw_zone_ids_by_row_mut_for_test(
         &mut self,
     ) -> &mut [Vec<ZoneId>; passability::ZONE_LAYER_COUNT] {
         &mut self.raw_zone_ids_by_row
     }
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct HierarchyTempEdge {
-    existing: ZoneId,
-    current: ZoneId,
-    flag: u8,
+pub struct HierarchyTempEdge {
+    pub existing: ZoneId,
+    pub current: ZoneId,
+    pub flag: u8,
 }
 
 /// Native temporary edge table used by `BuildZoneLevel`.
@@ -107,7 +140,8 @@ struct HierarchyTempEdge {
 /// preserves its first flag and discovery position. The bridge transcript can
 /// file one stored pair under several buckets
 /// (`register_native_hierarchy_pair`). Buckets drain in ascending index order.
-struct HierarchyEdgeBuckets {
+#[doc(hidden)]
+pub struct HierarchyEdgeBuckets {
     buckets: Vec<Vec<HierarchyTempEdge>>,
     /// Every pushed edge's bucket and pair, so a repeat is found without
     /// scanning its bucket (large maps hold hundreds per bucket).
@@ -115,14 +149,16 @@ struct HierarchyEdgeBuckets {
 }
 
 impl HierarchyEdgeBuckets {
-    fn new() -> Self {
+    #[doc(hidden)]
+    pub fn new() -> Self {
         Self {
             buckets: vec![Vec::new(); 256],
             pushed: LookupSet::default(),
         }
     }
 
-    fn register(&mut self, existing: ZoneId, current: ZoneId, flag: u8) {
+    #[doc(hidden)]
+    pub fn register(&mut self, existing: ZoneId, current: ZoneId, flag: u8) {
         let bucket = (((existing & 0x0f) << 4) | (current & 0x0f)) as usize;
         self.push_new(
             bucket,
@@ -134,8 +170,15 @@ impl HierarchyEdgeBuckets {
         );
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn buckets(&self) -> &[Vec<HierarchyTempEdge>] {
+        &self.buckets
+    }
+
     /// Push `edge` unless `bucket` already holds its exact pair.
-    fn push_new(&mut self, bucket: usize, edge: HierarchyTempEdge) {
+    #[doc(hidden)]
+    pub fn push_new(&mut self, bucket: usize, edge: HierarchyTempEdge) {
         // Tuple identity prevents the extended IDs from overlapping packed fields.
         let key = (bucket, edge.existing, edge.current);
         if self.pushed.insert(key) {
@@ -153,12 +196,13 @@ impl HierarchyEdgeBuckets {
     }
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy)]
-struct HierarchyBlock {
-    x_min: i32,
-    x_max: i32,
-    y_min: i32,
-    y_max: i32,
+pub struct HierarchyBlock {
+    pub x_min: i32,
+    pub x_max: i32,
+    pub y_min: i32,
+    pub y_max: i32,
 }
 
 impl HierarchyBlock {
@@ -168,7 +212,7 @@ impl HierarchyBlock {
 }
 
 /// Build the one native base topology shared by every MovementZone projection.
-pub(crate) fn build_base_zone_topology(
+pub fn build_base_zone_topology(
     path_grid: &PathGrid,
     resolved_terrain: &ResolvedTerrainGrid,
     bridge_records: &[BridgeEndpointRecord],
@@ -194,7 +238,7 @@ pub(crate) fn build_base_zone_topology(
 /// Original56C510 consumes retained Map+68 class/height bytes. Recalc owns those
 /// bytes; connectivity clears/rebuilds only the base IDs and derived rows.
 /// Evidence: tools/spatial_oracle/bridge_connectivity.{py,json,meta.json}.
-pub(crate) fn rebuild_base_zone_topology(
+pub fn rebuild_base_zone_topology(
     movement_classes: Vec<u8>,
     levels: Vec<u8>,
     signed_levels: bool,
@@ -247,7 +291,7 @@ pub(crate) fn rebuild_base_zone_topology(
 }
 
 /// Project the shared base topology through one exact MovementZone matrix row.
-pub(crate) fn build_zone_map_from_base_topology(
+pub fn build_zone_map_from_base_topology(
     base: &BaseZoneTopology,
     movement_zone: MovementZone,
     width: u16,
@@ -285,7 +329,7 @@ pub(crate) fn build_zone_map_from_base_topology(
     )
 }
 
-pub(crate) fn movement_class_for_cell(
+pub fn movement_class_for_cell(
     resolved_terrain: &ResolvedTerrainGrid,
     x: u16,
     y: u16,
@@ -353,7 +397,7 @@ fn register_bridge_base_edges(
     }
 }
 
-pub(crate) fn bridge_endpoint_base_zone(
+pub fn bridge_endpoint_base_zone(
     zones: &[ZoneId],
     rust_width: u16,
     source_size: Option<(i32, i32)>,
@@ -381,7 +425,7 @@ pub(crate) fn bridge_endpoint_base_zone(
 
 /// Shared56D3F0/56D430 signed packed-coordinate projection. Clamp the linear
 /// index only: exterior X can alias a real cell on the next row.
-pub(crate) fn native_zone_grid_position(size: (i32, i32), coord: (i16, i16)) -> Option<(i32, i32)> {
+pub fn native_zone_grid_position(size: (i32, i32), coord: (i16, i16)) -> Option<(i32, i32)> {
     let side = size.0.wrapping_add(size.1).wrapping_add(1);
     let count = side.checked_mul(side)?;
     if side <= 0 || count <= 0 {
@@ -394,7 +438,7 @@ pub(crate) fn native_zone_grid_position(size: (i32, i32), coord: (i16, i16)) -> 
     Some((index % side, index / side))
 }
 
-pub(crate) fn projected_zone_record_index(
+pub fn projected_zone_record_index(
     width: u16,
     height: u16,
     source_size: Option<(i32, i32)>,
@@ -420,7 +464,7 @@ pub(crate) fn projected_zone_record_index(
 /// those two `HIGH_BRIDGE_WALK_DIRECTION` values, so its active records are
 /// monotone. Keeping the native comparisons here also makes injected/corrupt
 /// reversed records fail exactly as `FindBridgeRecord @ 0x0056DA10` does.
-pub(crate) fn find_high_bridge_record(
+pub fn find_high_bridge_record(
     bridge_records: &[BridgeEndpointRecord],
     start_index: usize,
     query: (u16, u16),
@@ -430,7 +474,7 @@ pub(crate) fn find_high_bridge_record(
         .map(|index| &bridge_records[index])
 }
 
-pub(crate) fn find_high_bridge_record_index(
+pub fn find_high_bridge_record_index(
     bridge_records: &[BridgeEndpointRecord],
     start_index: usize,
     query: (u16, u16),
@@ -479,7 +523,7 @@ fn high_record_reaches_column(record: &BridgeEndpointRecord, x: u16, tolerance: 
 
 ///583180/5835D0 subtract packed words before floating distance and retain
 /// only the signed low word of Math_ftol for comparison.
-pub(crate) fn native_packed_cell_distance(lhs: (u16, u16), rhs: (u16, u16)) -> i16 {
+pub fn native_packed_cell_distance(lhs: (u16, u16), rhs: (u16, u16)) -> i16 {
     crate::util::native_x87::sqrt_approx_length([
         i32::from(lhs.0.wrapping_sub(rhs.0) as i16),
         i32::from(lhs.1.wrapping_sub(rhs.1) as i16),
@@ -490,7 +534,7 @@ pub(crate) fn native_packed_cell_distance(lhs: (u16, u16), rhs: (u16, u16)) -> i
 /// Nonstructural cells a high record reaches resolve to themselves. Structural
 /// cells require the first matching high record at tolerance one. Every other
 /// cell is left absent, which reads as "no bridge layer here".
-pub(crate) fn build_bridge_redirect(
+pub fn build_bridge_redirect(
     _path_grid: &PathGrid,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     bridge_records: &[BridgeEndpointRecord],
@@ -590,22 +634,13 @@ fn bridge_redirect_for_structural_cell(
     }
 }
 
-#[cfg(test)]
-pub(crate) use tests::{
-    assert_native_hierarchy_graphs, hierarchy_native_bounds, hierarchy_native_fixture,
-};
-
-#[cfg(test)] // shared by test groups
+#[cfg(all(test, tests_sim_pathfinding))]
 mod tests {
-    use super::hierarchy::*;
-    use crate::sim::pathfinding::zone_hierarchy::ZoneHierarchy;
-    include!("bridge_hierarchy_native_tests.rs");
-    include!("tube_hierarchy_native_tests.rs");
     use super::*;
     include!("bridge_base_native_tests.rs");
     use crate::map::resolved_terrain::ResolvedTerrainCell;
-    use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
-    use crate::sim::movement::locomotor::MovementLayer;
+    use crate::sim::sim_geo::{BridgeEndpointRecord, BridgeRecordKind};
+    use crate::sim::sim_geo::MovementLayer;
 
     // Existing projection regressions now invoke the sole production owner.
     // No configured bounds in these synthetic fixtures means membership is supplied.
@@ -647,29 +682,6 @@ mod tests {
         let mut terrain = ResolvedTerrainGrid::from_cells(width, height, cells);
         terrain.test_set_high_bridge_set_starts(bridge_set_start, wood_bridge_set_start);
         terrain
-    }
-
-    fn hierarchy_base(movement_classes: Vec<u8>, zone_ids: Vec<ZoneId>) -> BaseZoneTopology {
-        assert_eq!(movement_classes.len(), zone_ids.len());
-        let zone_count = zone_ids.iter().copied().max().unwrap_or(ZONE_INVALID);
-        let adjacency = vec![Vec::new(); zone_count as usize + 1];
-        let node_classes = node_movement_classes(&movement_classes, &zone_ids, zone_count);
-        let raw_zone_ids_by_row = std::array::from_fn(|row| {
-            rebuild_zone_ids_for_movement_zone(
-                &node_classes,
-                zone_count,
-                &adjacency,
-                MovementZone::all_ground()[row],
-                crate::map::cell_index::CellGrid::Retail,
-            )
-        });
-        BaseZoneTopology {
-            native_bridge_source_size: None,
-            levels: vec![0; movement_classes.len()],
-            movement_classes,
-            zone_ids,
-            raw_zone_ids_by_row,
-        }
     }
 
     fn bridge_record(kind: BridgeRecordKind) -> BridgeEndpointRecord {
@@ -789,18 +801,6 @@ mod tests {
         assert_eq!(
             project_live_cell_for_test(&terrain, &records, (2, 0), true),
             (2, 0)
-        );
-    }
-
-    fn assert_zero_edge(graph: &ZoneLevelGraph, a: (u16, u16), b: (u16, u16)) {
-        let za = graph.zone_at(a.0, a.1);
-        let zb = graph.zone_at(b.0, b.1);
-        assert!(
-            graph
-                .edges(za)
-                .iter()
-                .any(|edge| edge.neighbor == zb && edge.flag == 0),
-            "missing flag-0 edge {a:?} zone {za} -> {b:?} zone {zb}"
         );
     }
 

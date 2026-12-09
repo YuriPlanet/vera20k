@@ -2,7 +2,8 @@
 //! online setup screens' preview boxes, drawn by VERA's own tactical renderer.
 //! VERA-only; gamemd shows the map's own `[PreviewPack]` picture, which shows
 //! when Options' HD Map Previews is off or a map's picture cannot be drawn.
-//! While the picture is drawn the box shows black in its place.
+//! While the picture is drawn the box shows the map's own preview, or black
+//! in the picture's place for a map without one.
 //!
 //! The first time a map is shown, the menus start a hidden run of this
 //! executable (`--map-picture`, [`session`]) that loads the map as a quiet
@@ -10,13 +11,15 @@
 //! ([`placement`]), marks its ore yellow and its gems purple as map library
 //! previews do, and writes a PNG to `MapPreviews/<generation>/<sha256>.png`
 //! in the settings folder ([`pictures`]). The picture is kept by the map's
-//! SHA-256, so every map with the same bytes, under any name, shares it.
+//! SHA-256, so every map with the same bytes, under any name, shares it; one
+//! that does not decode is removed ([`read_kept_png`]), so a run can draw it
+//! again.
 //! Every later build shows it until the pictures' version changes, so a new
 //! build never waits for it; each game folder keeps its own
 //! ([`generation_folder`]). Showing the
 //! preview's place in the preview's shape lets the menus fit the picture in
 //! the very rectangle the preview fills, so the map and its start markers
-//! stay put when the picture replaces the black there.
+//! stay put when the picture replaces the preview there.
 //!
 //! The run is a separate process because loading a map changes process-wide
 //! tables a live game must not see, and it keeps the menus responsive.
@@ -420,7 +423,29 @@ fn write_png(path: &Path, width: u32, height: u32, rgb: &[u8]) -> Result<()> {
 /// A kept picture as RGBA, or None when it is missing or unreadable.
 fn read_png(path: &Path) -> Option<crate::map::preview::DecodedPreview> {
     let bytes = std::fs::read(path).ok()?;
-    let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+    decode_png(path, &bytes)
+}
+
+/// [`read_png`] for the menus' look at a map's kept picture, which removes a
+/// file that does not decode, so it is read, and warned about, once: a run the
+/// menus ask for next starts without it, and neither the Android helper's
+/// polls nor the menus' later looks find it. Runs write whole pictures or none
+/// ([`write_png`]), so such a file is never one a run is writing.
+fn read_kept_png(path: &Path) -> Option<crate::map::preview::DecodedPreview> {
+    let bytes = std::fs::read(path).ok()?;
+    let picture = decode_png(path, &bytes);
+    if picture.is_none() {
+        match std::fs::remove_file(path) {
+            Ok(()) => log::info!("Removed the unreadable map picture {}", path.display()),
+            Err(error) => log::debug!("Could not remove {}: {error}", path.display()),
+        }
+    }
+    picture
+}
+
+/// `bytes`, read from the picture at `path`, as RGBA.
+fn decode_png(path: &Path, bytes: &[u8]) -> Option<crate::map::preview::DecodedPreview> {
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .inspect_err(|error| log::warn!("Unreadable map picture {}: {error}", path.display()))
         .ok()?
         .into_rgba8();
@@ -434,6 +459,23 @@ fn read_png(path: &Path) -> Option<crate::map::preview::DecodedPreview> {
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kept_picture_that_does_not_decode_is_removed_and_a_good_one_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let corrupt = root.path().join("corrupt.png");
+        std::fs::write(&corrupt, b"\x89PNG\r\n\x1a\n").unwrap();
+        assert!(read_kept_png(&corrupt).is_none());
+        assert!(!corrupt.exists(), "removed, so not read again");
+
+        let good = root.path().join("good.png");
+        write_png(&good, 1, 1, &[10, 20, 30]).unwrap();
+        let picture = read_kept_png(&good).expect("a whole picture reads");
+        assert_eq!((picture.width, picture.height), (1, 1));
+        assert!(good.exists());
+
+        assert!(read_kept_png(&root.path().join("missing.png")).is_none());
+    }
 
     #[test]
     fn run_arguments_round_trip_and_refuse_a_bad_digest() {

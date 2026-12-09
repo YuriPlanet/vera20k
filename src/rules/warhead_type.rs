@@ -243,6 +243,9 @@ pub struct WarheadType {
     ///
     /// [`resolve_installed_kind`]: crate::rules::locomotor_type::resolve_installed_kind
     pub locomotor: crate::rules::locomotor_type::LocomotorKind,
+    /// Whether a Phobos semantic alias selected [`Self::locomotor`]. The
+    /// `RuleSet` clears it to the constructor seed when Phobos is off.
+    pub locomotor_alias: bool,
     /// Terror drone / attack dog / squid attach. `WarheadTypeClass+0x159`
     /// (ReadINI `0x0075D84E`, key string `0x0081717C`), tested by the
     /// detonation chain at `BulletClass::DetonateAtCoord @ 0x004693d3`.
@@ -607,6 +610,10 @@ impl WarheadType {
 
     /// Parse a WarheadType from a rules.ini section.
     pub fn from_ini_section(id: &str, section: &IniSection) -> Self {
+        let (locomotor, locomotor_alias) =
+            crate::rules::locomotor_type::resolve_installed_kind_with_alias(
+                section.read_name("Locomotor", 0x80),
+            );
         let verses_f64 = read_verses(section, [1.0; 11]);
 
         // Float fields (`FSTP dword` at `0x0075D3E6`, `0x0075D424`, `0x0075D477`).
@@ -707,9 +714,8 @@ impl WarheadType {
             wall_absolute_destroyer: section.read_bool("WallAbsoluteDestroyer", false),
             temporal: section.read_bool("Temporal", false),
             is_locomotor: section.read_bool("IsLocomotor", false),
-            locomotor: crate::rules::locomotor_type::resolve_installed_kind(
-                section.read_name("Locomotor", 0x80),
-            ),
+            locomotor,
+            locomotor_alias,
             parasite: section.read_bool("Parasite", false),
             psychedelic: section.read_bool("Psychedelic", false),
             ivan_bomb: section.read_bool("IvanBomb", false),

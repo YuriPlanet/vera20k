@@ -1,14 +1,14 @@
 //! Tests for the retries of `AStar_pathfind_search` (`0x0042C900`).
 
 use super::super::super::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneEdgeRecord};
-use super::super::super::zone_map_tests::terrain_from_zone_classes;
+use super::super::super::zone_map::terrain_from_zone_classes;
 use super::super::super::{
     BlockerNeighborCounts, LayeredPathStep, MoverSearchFacts, PathGrid, find_layered_path_marker,
 };
 use super::super::{CorridorPrecheck, find_layered_path_zoned_marker_detailed};
 use super::*;
 use crate::map::resolved_terrain::zone_class;
-use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::sim_geo::MovementLayer;
 use crate::util::native_x87::NativeF64Bits;
 
 /// Ground where `open` holds and rock elsewhere, with the zones and the

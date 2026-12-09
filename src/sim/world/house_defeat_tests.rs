@@ -198,6 +198,90 @@ fn observer_defeat_waits_for_hostile_players_then_finishes_without_loss_voice() 
     );
 }
 
+/// The Skirmish page's Observer (`only_ai_play` offline): the observer's
+/// defeat decides nothing, a fallen computer turns none of the others
+/// paranoid, and the match ends when one AI is left. An offline match whose
+/// one human plays keeps gamemd's rule: that human's defeat ends it.
+#[test]
+fn an_offline_match_only_ai_play_runs_until_one_ai_is_left() {
+    use crate::sim::scenario_session::ScenarioGameMode;
+    let mut rules = rules(3);
+    rules.general.paranoid = true;
+    rules.general.allies_allowed = true;
+    let defeats = |sim: &mut Simulation| -> Vec<_> {
+        sim.lifecycle_outputs
+            .take()
+            .into_iter()
+            .filter_map(|output| match output {
+                crate::sim::world::LifecycleOutput::MultiplayerHouseDefeated {
+                    owner,
+                    match_decided,
+                } => Some((owner, match_decided)),
+                _ => None,
+            })
+            .collect()
+    };
+    let start = |observing: bool| {
+        let (mut sim, owners) = sim_with_houses(&[0, 1, 2, 2]);
+        sim.session.set_game_mode(ScenarioGameMode::Skirmish);
+        sim.session.set_current_house_for_test(Some(owners[0]));
+        sim.session.install_multiplayer_house_identity(
+            crate::skirmish_modes::MpModeClass::Battle,
+            if observing {
+                vec![owners[0]]
+            } else {
+                Vec::new()
+            },
+        );
+        for (index, owner) in owners.iter().enumerate() {
+            let house = sim.houses.get_mut(owner).unwrap();
+            house.set_is_human_for_test(index == 0);
+            house.set_current_iq_for_test(rules.general.max_iq_levels);
+            house
+                .tracking_mut_for_test()
+                .set_for_test(i32::from(index > 0), &[], (0, 0, 0), &[]);
+        }
+        sim.check_defeat(Some(&rules), None);
+        (sim, owners)
+    };
+
+    let (mut sim, owners) = start(true);
+    assert_eq!(defeats(&mut sim), [(owners[0], false)]);
+    assert!(sim.houses[&owners[0]].is_defeated());
+    assert!(sim.houses[&owners[0]].map_is_clear());
+    let defeat = |sim: &mut Simulation, owner: InternedId| {
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .tracking_mut_for_test()
+            .set_for_test(0, &[], (0, 0, 0), &[]);
+        sim.check_defeat(Some(&rules), None);
+    };
+    defeat(&mut sim, owners[1]);
+    assert_eq!(defeats(&mut sim), [(owners[1], false)]);
+    assert!(
+        sim.house_alliances()
+            .as_map()
+            .values()
+            .all(|allies| allies.is_empty()),
+        "the computers left turn on no one together"
+    );
+    assert!(!sim.houses[&owners[0]].has_lost());
+    defeat(&mut sim, owners[2]);
+    assert_eq!(defeats(&mut sim), [(owners[2], true)]);
+    assert!(
+        sim.houses[&owners[0]].has_lost(),
+        "offline the end is flagged on the observer's own view, which says no verdict"
+    );
+
+    let (mut sim, owners) = start(false);
+    assert_eq!(
+        defeats(&mut sim),
+        [(owners[0], true)],
+        "a player's own defeat still ends a single-player match"
+    );
+}
+
 /// A watcher on the observer's sidebar takes no side: the House it stands
 /// in wins without a verdict said to it, though the House's result stands.
 #[test]

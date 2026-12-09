@@ -136,6 +136,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         16,
         "the pool builder configures worker stacks and names; tasks run at their pinned callers",
     ),
+    ("sim/pathfinding/lib.rs", 1, "re-exports `parallel` from vera20k-sim-base"),
     (
         "sim/pathfinding/zone_build.rs",
         2,
@@ -170,7 +171,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          and drops any team that stamped; recruit candidate indexing never looks a cell up",
     ),
     (
-        "sim/vera_commander/mod.rs",
+        "sim/commander_bridge.rs",
         2,
         "never looks a cell up: a VERA commander's witness walk and the sight \
          index a pass's deaths share read each object's owner, life, limbo, \

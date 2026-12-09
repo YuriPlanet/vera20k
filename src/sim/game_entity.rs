@@ -1783,7 +1783,8 @@ impl GameEntity {
             .map_or(0, crate::sim::cloak_disguise::CloakRuntime::building_stage)
     }
 
-    pub(crate) fn door_phase(&self) -> crate::sim::door::DoorPhase {
+    /// The building door's phase.
+    pub fn door_phase(&self) -> crate::sim::door::DoorPhase {
         self.seldom.door.phase()
     }
 
@@ -2111,6 +2112,7 @@ impl GameEntity {
     }
 
     /// The sale's accounting gate precedes its live destruction callbacks.
+    #[doc(hidden)]
     pub(crate) fn suppress_building_sale_loss(&mut self) {
         self.building.building_loss_index = -1;
     }
@@ -2182,6 +2184,7 @@ impl GameEntity {
     /// paired garrison and cargo admissions live on that owner. The role
     /// names its carrier, riders and occupants, so the entity is noted for
     /// the pointer-expiry index ([`Self::note_names`]).
+    #[doc(hidden)]
     pub(crate) fn passenger_role_mut(&mut self) -> &mut PassengerRole {
         let _ = self.note_names();
         &mut self.passenger_role

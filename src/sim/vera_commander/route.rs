@@ -111,7 +111,7 @@ impl Dangers {
         let mut reaches = Vec::new();
         for object in memory.objects.values() {
             if let Some(profile) = profiles.get(object.type_id)
-                && (profile.kind == Kind::Defense || object.garrisoned(profile))
+                && (profile.kind == Kind::Defense || super::view::is_garrisoned(object, profile))
             {
                 let threat = Threat {
                     cell: object.cell,
@@ -812,6 +812,6 @@ pub(crate) fn find(
     })
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_commander))]
 #[path = "route_tests.rs"]
 mod tests;

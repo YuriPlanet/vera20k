@@ -414,7 +414,7 @@ impl Profile {
         boost(&mut profile.vs_ground);
         boost(&mut profile.vs_plain);
         boost(&mut profile.vs_air);
-        let reach = crate::sim::combat::combat_weapon::occupied_reach_cells(shell, rules).max(1);
+        let reach = crate::sim::commander_bridge::occupied_reach_cells(shell, rules).max(1);
         profile.range = reach;
         if profile.ground_range > 0 {
             profile.ground_range = reach;
@@ -1367,21 +1367,8 @@ pub(crate) fn edge(army: &Force, enemy: &Force, profiles: &Profiles) -> i128 {
 /// Whether a BuildingType takes in ore: `Refinery=`, or one of the
 /// `BuildRefinery=` buildings the AI builds as its refineries. Yuri's slave
 /// miner (YAREFN) is only the latter.
-pub(crate) fn is_refinery(rules: &RuleSet, building: &ObjectType) -> bool {
-    building.refinery || rules.build_refinery_types.contains(&building.id)
-}
-
-/// Squared distance between two cells.
-pub(crate) fn distance_sq(a: (u16, u16), b: (u16, u16)) -> i32 {
-    let dx = i64::from(a.0) - i64::from(b.0);
-    let dy = i64::from(a.1) - i64::from(b.1);
-    i32::try_from(dx * dx + dy * dy).unwrap_or(i32::MAX)
-}
-
-/// Integer square root, for distances in cells.
-pub(crate) fn isqrt(value: i32) -> i32 {
-    value.max(0).isqrt()
-}
+pub(crate) use crate::sim::commander_bridge::is_refinery;
+pub(crate) use crate::sim::commander_state::{distance_sq, isqrt};
 
 /// The cell `steps` cells from `from` towards `to` (all of the way when
 /// closer).

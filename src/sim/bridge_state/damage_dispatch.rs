@@ -8,7 +8,7 @@ use super::DispatchPath;
 use super::ordinary;
 use super::ramp_repair::Family;
 
-#[cfg(all(test, tests_sim_a_b))]
+#[cfg(all(test, tests_sim_bridge))]
 #[path = "damage_dispatch_tests.rs"]
 mod tests;
 
@@ -31,7 +31,7 @@ pub trait CellReader {
     fn middle_tiles(&self) -> Option<[i32; 2]>;
 }
 
-pub(crate) trait DamageHost: CellReader {
+pub trait DamageHost: CellReader {
     fn roll_strength(&mut self) -> i32;
     fn apply(&mut self, path: DispatchPath) -> bool;
     fn detach(&mut self, cell: Self::Cell);
@@ -60,7 +60,7 @@ fn in_height_window(fields: CellFields, impact_z_leptons: i32) -> bool {
 
 /// The caller has already admitted SpecialFlags::DestroyableBridges and Wall.
 /// Damage remains a signed dword. IonCannon identity bypasses every ranged draw.
-pub(crate) fn dispatch<H: DamageHost>(
+pub fn dispatch<H: DamageHost>(
     host: &mut H,
     cell: H::Cell,
     damage: i32,

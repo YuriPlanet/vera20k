@@ -92,7 +92,6 @@ pub(crate) fn fallback_map_load_result() -> init::MapLoadResult {
             sidebar_chrome: None,
             match_layout_ini: None,
             sw_sidebar_ui: crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi::default(),
-            #[cfg(feature = "phobos")]
             center_pause_menu_background: false,
             sw_sidebar_art: None,
             outcome_banner_side_art: None,
@@ -260,11 +259,8 @@ pub(crate) fn install_world_presentation(
         settings,
         assets.match_layout_ini,
     );
-    #[cfg(feature = "phobos")]
-    {
-        match_state.match_presentation.center_pause_menu_background =
-            assets.center_pause_menu_background;
-    }
+    match_state.match_presentation.center_pause_menu_background =
+        assets.center_pause_menu_background;
     match_state.match_presentation.sw_sidebar_art = assets.sw_sidebar_art;
     let significance = match_state
         .match_presentation
@@ -365,7 +361,6 @@ pub(crate) fn install_world_presentation(
     ));
     // Phobos placement preview strips embed the active theater's palette and
     // the local house colour; a map load invalidates them.
-    #[cfg(feature = "phobos")]
     match_state
         .match_presentation
         .placement_preview_art
@@ -468,6 +463,23 @@ pub(crate) fn build_selection_overlay(
             .map(|runtime| &runtime.resources.rules)
     {
         selection_overlay.load_insignia_shapes(
+            renderer.gpu.device(),
+            renderer.gpu.queue(),
+            &renderer.batch_renderer,
+            assets,
+            rules,
+        );
+    }
+    // Phobos shield-board SHPs named by the type or global `Pips.Background`,
+    // retained once per match like the ShieldTypeClass's SHP pointers.
+    if let Some(assets) = process_assets.manager()
+        && let Some(rules) = match_state
+            .sim_runtime
+            .runtime()
+            .map(|runtime| &runtime.resources.rules)
+        && rules.phobos()
+    {
+        selection_overlay.load_shield_backgrounds(
             renderer.gpu.device(),
             renderer.gpu.queue(),
             &renderer.batch_renderer,
@@ -1196,6 +1208,9 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     .mark_gameplay_scenario_return_pending();
             }
             log::info!("Transitioned to InGame after scenario installation");
+            // A dashboard launch waits here, at the match's first frame, until
+            // the dashboard asks it to start (`app::match_hold`).
+            crate::app::match_hold::arm(state);
         }
         Err(err) => {
             state.match_state.startup.clear();

@@ -234,7 +234,7 @@ impl Reader<'_> {
                 self.lightning_storm,
             )),
             // The room switch "Allow automation" (RFC 0001 6i, 10).
-            "AutomationAllowed" => i64::from(self.ext_modules.automation_allowed),
+            "AutomationAllowed" => i64::from(self.ext_modules.automation_allowed()),
             _ => return (0, Status::Unsupported),
         };
         (value, Status::Ok)

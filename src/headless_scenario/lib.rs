@@ -32,8 +32,11 @@ use vera20k_map::{map, rules};
 #[cfg(test)]
 use vera20k_map::{rng_continuation, skirmish_modes};
 use vera20k_rules::assets;
-use vera20k_sim::sim;
-use vera20k_skirmish_launch::skirmish_launch;
+pub(crate) mod sim {
+    pub use vera20k_sim::sim::*;
+    pub use vera20k_sim_ext::sim::ext_modules;
+}
+use vera20k_skirmish_launch::{bot_files, skirmish_launch};
 use vera20k_util::util;
 
 #[cfg(any(test, feature = "test-support"))]

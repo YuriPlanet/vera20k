@@ -31,7 +31,9 @@ use crate::sim::intern::StringInterner;
 /// 3. when `TurretSpins` is set (`Type+0xD21`, tested at `0x00736A95`), its
 ///    arm-B `Current`/formula/Set runs at `0x00736AAC`..`0x00736BDD`, after
 ///    arm A. This branch bypasses both writes to `+0x6AF`, so its previous
-///    latch value is retained;
+///    latch value is retained. RA2's `game.exe` calls `0x004B8B10` (Snap) here
+///    instead of Set, so its spin step lands instantly rather than turning at
+///    `ROT=`;
 /// 4. on the ordinary path, the `+0x6AF` rotation latch —
 ///    `MOV [ESI+0x6AF],AL` at `0x00736B16`, the
 ///    value being `FacingClass::Is_Rotating(+0x3A0) @ 0x004C9480` called at
@@ -68,7 +70,7 @@ pub(crate) fn apply_unit_facing(
         let initial_latch = entities.turret_rotation_latch_at(slot);
         let before = UnitFacing::of(entity, initial_latch);
         let mut after = before;
-        after.apply(update, rot, binary_frame);
+        after.apply(update, rot, binary_frame, rules.ra2());
         // Most units hold their aim, so their `Set`s repeat the destination
         // and write nothing: hand a unit out only when a field changes.
         if after != before {
@@ -84,6 +86,7 @@ pub(crate) fn apply_unit_facing(
                     initial_latch.is_set(),
                     rot,
                     binary_frame,
+                    rules.ra2(),
                 )
             } else {
                 after.latch
@@ -142,6 +145,7 @@ pub(crate) fn compute_pure_unit_facing(
     update: &crate::sim::combat::UnitFacingUpdate,
     rot: i32,
     binary_frame: u32,
+    ra2: bool,
 ) -> Option<PureFacingWrite> {
     let before = UnitFacing::of(entity, initial_latch);
     let mut after = before;
@@ -150,7 +154,7 @@ pub(crate) fn compute_pure_unit_facing(
     {
         barrel.set(desired, binary_frame);
     }
-    after.apply(update, rot, binary_frame);
+    after.apply(update, rot, binary_frame, ra2);
     if after == before {
         return None;
     }
@@ -174,6 +178,7 @@ pub(crate) fn facing_rests(
     latch: TurretRotationLatch,
     rot: i32,
     binary_frame: u32,
+    ra2: bool,
 ) -> bool {
     let before = UnitFacing::of(entity, latch);
     if before.latch
@@ -195,6 +200,11 @@ pub(crate) fn facing_rests(
         },
         rot,
         binary_frame,
+        // This predicate only covers an already-aligned, non-spinning turret
+        // with no target, where Set and Snap are both no-ops. The mode is
+        // still threaded through so a future change to `apply_steps` cannot
+        // silently make RA2 and YR disagree here.
+        ra2,
     );
     after == before
 }
@@ -264,6 +274,7 @@ impl UnitFacing {
         update: &crate::sim::combat::UnitFacingUpdate,
         rot: i32,
         binary_frame: u32,
+        ra2: bool,
     ) {
         self.latch = apply_steps(
             &mut self.hull,
@@ -272,12 +283,14 @@ impl UnitFacing {
             self.latch,
             rot,
             binary_frame,
+            ra2,
         );
     }
 }
 
 /// Applies a Unit's facing writes in binary order on its hull and turret, through
-/// `FacingClass::Set`; returns the `+0x6AF` latch.
+/// `FacingClass::Set` (or `Snap` for RA2's `TurretSpins` arm); returns the
+/// `+0x6AF` latch.
 fn apply_steps(
     hull: &mut crate::sim::movement::FacingClass,
     mut barrel: Option<&mut crate::sim::movement::FacingClass>,
@@ -285,6 +298,7 @@ fn apply_steps(
     initial_latch: bool,
     rot: i32,
     binary_frame: u32,
+    ra2: bool,
 ) -> bool {
     // 1. `Fire_At_Target` case 2's hull turn, which native completes before
     //    `Facing_Update` is entered at all (`0x007365E1`/`0x007365E8`).
@@ -312,8 +326,16 @@ fn apply_steps(
         if let Some(barrel) = barrel.as_deref_mut() {
             let current = barrel.current(binary_frame);
             let destination = crate::sim::movement::turret::turret_spin_destination(current);
-            barrel.set_rot(rot);
-            barrel.set(destination, binary_frame);
+            if ra2 {
+                // RA2 0x006FB9D0 calls 0x004B8B10 (FacingClass::Snap, which is
+                // YR's 0x004C9300) instead of Set: the spin step lands
+                // instantly, with no ROT-paced arc. YR calls Set at
+                // 0x00736BDD and interpolates over ROT.
+                barrel.snap(destination, binary_frame);
+            } else {
+                barrel.set_rot(rot);
+                barrel.set(destination, binary_frame);
+            }
         }
         return initial_latch;
     }

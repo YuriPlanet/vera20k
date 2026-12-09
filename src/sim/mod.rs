@@ -41,11 +41,11 @@ pub(crate) mod ares_transports; // Ares InitialPayload (10043C10), Hospital evic
 pub(crate) mod ares_tunnel; // Ares building tunnels (TunnelTypes.cpp, 100097D0)
 pub(crate) mod ares_veterancy; // Ares UpdateVeterancy 10046AF0 and academies
 pub use vera20k_sim_base::sim::{
-    StageClass, Touched, ai_buildable, dirty_cells, game_options, intern, ion_blast_ripple,
-    live_read_check_enabled, parallel, rng, timer, type_handle_table,
+    StageClass, Touched, ai_buildable, base_plan, dirty_cells, door, game_options, intern,
+    ion_blast_ripple, live_read_check_enabled, parallel, rng, timer, type_handle_table,
 };
 pub(crate) use vera20k_sim_base::sim::{
-    base_plan, cell_map, door, estimated_health, object_fall, stage, state_hasher, touch_log,
+    cell_map, estimated_health, object_fall, sim_geo, stage, state_hasher, touch_log,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use vera20k_sim_base::sim::health_ratio_fixture;
@@ -129,7 +129,9 @@ pub mod radio; // RadioMessage / RadioResponse / RadioPayload
 // --- Movement: ground pathing, speed ramping, cell transitions,
 //     special locomotors, drive tracks, turret rotation ---
 pub mod movement;
-pub mod pathfinding; // A* search, zone connectivity, terrain speed, path smoothing
+pub use vera20k_sim_pathfinding::sim::pathfinding; // A* search, zone connectivity, terrain speed, path smoothing
+#[cfg(all(test, any(tests_sim_pathfinding_sim, tests_sim_world_a_b)))]
+mod pathfinding_sim_tests;
 pub mod projectile; // serialized BulletClass-style flight state and detonation handoff
 pub mod psychic_detection;
 pub mod wave; // serialized WaveClass-style display registrations and lifetime
@@ -148,8 +150,9 @@ pub mod vision;
 
 // --- Animation, building overlays, bridge state ---
 pub mod animation;
-pub mod bridge_specs;
-pub mod bridge_state;
+pub use vera20k_sim_bridge::sim::{bridge_specs, bridge_state, overlay_grid};
+#[cfg(all(test, tests_sim_bridge_sim))]
+mod bridge_sim_tests;
 
 // --- Infantry deploy-fire state machine ---
 pub mod deploy;
@@ -170,7 +173,6 @@ pub mod map; // bridge topology service (first member of the map/cell-substrate 
 
 // --- Mutable per-cell overlay state (ore density, wall damage, bridge frames) ---
 pub mod cell_neighbors;
-pub mod overlay_grid;
 pub(crate) mod overlay_mark_host; // the live Simulation's host of OverlayClass::Mark
 
 // --- Mutable per-cell smudge state (craters, scorches, pre-placed map decals) ---
@@ -216,8 +218,10 @@ pub mod self_heal; // Phobos GainedSelfHeal shared house counts
 // --- Trigger runtime (map trigger evaluation during gameplay) ---
 pub mod team_script_vm;
 pub mod trigger_runtime;
-// Wasm extension modules: the module phase and the vera:sim host (RFC 0001).
-pub mod ext_modules;
+// Wasm extension modules: pure state, ABI data types, and runtime hook slots
+// (RFC 0001). The Wasm execution runtime lives above `vera20k-sim` in `vera20k-sim-ext`.
+pub mod ext_state;
+pub(crate) use ext_state as ext_modules;
 
 // --- AI, replay, selection, debug ---
 pub mod ai_build_need;
@@ -225,7 +229,9 @@ pub mod ai_build_need;
 mod ai_buildable_parent_tests;
 pub(crate) mod ai_team_creation;
 pub mod ai_unit_choice;
-pub(crate) mod vera_commander;
+pub use vera20k_sim_base::sim::commander_state;
+pub mod commander_bridge;
+pub mod drivers;
 pub(crate) mod naval_base_placement;
 pub mod replay;
 #[cfg(all(test, tests_sim_p_s))]

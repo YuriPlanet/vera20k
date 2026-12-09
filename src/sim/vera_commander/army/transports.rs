@@ -1121,7 +1121,7 @@ pub(super) fn air_drops(
         &sim.houses,
         &sim.ext_modules,
         view.owner,
-        vera20k_wasm_ext::DOMAIN_ABILITIES,
+        vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
     );
     let raiders = std::mem::take(&mut state.raiders);
     for (id, target) in raiders {

@@ -701,7 +701,8 @@ pub(super) fn reopen_lobby(state: &mut AppState) {
 /// on, so this entry saves the flag as it is now. The settings re-read,
 /// the entry apply (`0x0077B31D`, which now has the WOLAPI object), the
 /// mode-loop apply (`0x0077B402`) and the lobby runner with postmatch set
-/// (`0x0077B44B`) follow.
+/// (`0x0077B44B`) follow. PrepareSession's INTRO (`0x0052D9BF`) comes
+/// before that entry, so the lobby rule replaces INTRO, not the score theme.
 pub(crate) fn reenter_after_match(state: &mut AppState) {
     if let Some(visit) = state.frontend.wol.as_mut()
         && matches!(
@@ -731,7 +732,10 @@ pub(crate) fn reenter_after_match(state: &mut AppState) {
     read_wol_settings(&mut state.frontend, &state.settings);
     let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let lobby_music = state.frontend.wol_preferences.lobby_music != 0;
-    let saved_shuffle = state.audio.enter_wol_lobby_music(lobby_music, now_ms);
+    let saved_shuffle =
+        state
+            .audio
+            .reenter_wol_lobby_music(state.process_assets.manager(), lobby_music, now_ms);
     if let Some(visit) = state.frontend.wol.as_mut() {
         visit.saved_shuffle = saved_shuffle;
     }

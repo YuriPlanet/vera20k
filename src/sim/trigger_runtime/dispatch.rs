@@ -645,7 +645,7 @@ impl Simulation {
             if terrain.native_cell_flags(identity) & flag == 0 {
                 continue;
             }
-            let bounds = crate::sim::scenario_bootstrap::NativeStartBounds::from_session(
+            let bounds = crate::sim::scenario_bootstrap::native_start_bounds_from_session(
                 self.session(),
                 terrain,
             );
@@ -1214,6 +1214,20 @@ pub fn dev_set_scenario_global(
 }
 
 impl Simulation {
+    /// Sets scenario global or local variable `index` (`set`) as a map
+    /// trigger's action does (`Self::set_trigger_variable`), resetting
+    /// the Tag timers waiting on it. `false` for an index out of range.
+    pub fn set_scenario_variable(&mut self, global: bool, index: i32, set: bool) -> bool {
+        Self::set_trigger_variable(
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.trigger_runtime,
+            global,
+            index,
+            set,
+        )
+    }
+
     /// Shared Scenario SetGlobal689670/SetLocal689910 mutation, including
     /// Tag timer resets. Trigger and Team scripts use this same owner.
     pub(crate) fn set_trigger_variable(
@@ -1256,7 +1270,7 @@ impl Simulation {
             // Wasm module `VariablePoll` timers reset as Tag timers do
             // (RFC 0001 appendix 4.4); variable IDs 0..99 locals, 100..149
             // globals.
-            if trigger_runtime.module_listens(vera20k_wasm_ext::triggers::EVENT_VARIABLE_POLL) {
+            if trigger_runtime.module_listens(vera20k_wasm_ext_abi::triggers::EVENT_VARIABLE_POLL) {
                 let id = if global { 100 + index } else { index };
                 trigger_runtime
                     .module

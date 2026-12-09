@@ -24,7 +24,7 @@ pub trait HutCells {
     fn anchor(&self, cell: Self::Cell) -> Result<Self::Cell, Self::Error>;
 }
 
-pub(crate) trait RepairHost: HutCells {
+pub trait RepairHost: HutCells {
     fn tiles(&self, family: Family) -> HighBridgeRimTiles;
     fn tile(&self, cell: Self::Cell) -> i32;
     fn subtile(&self, cell: Self::Cell) -> u8;
@@ -89,7 +89,7 @@ fn append_footprint(cells: &mut Vec<CellCoord>, center: CellCoord, direction: u8
 /// Native span primitive. The forward scan mutates terrain even when distance30
 /// later aborts. Reconstruction starts at the retained input and excludes the
 /// terminating endpoint; constructor callbacks can change following cells.
-pub(crate) fn restore_span<H: RepairHost>(
+pub fn restore_span<H: RepairHost>(
     host: &mut H,
     family: Family,
     start: H::Cell,
@@ -246,7 +246,7 @@ pub fn hut_anchor<H: HutCells>(
 
 /// Family entry's overlay scan is x-major; engineer's earlier family scan is
 /// y-major. Keeping both passes distinct is observable with competing strips.
-pub(crate) fn repair<H: RepairHost>(
+pub fn repair<H: RepairHost>(
     host: &mut H,
     input: CellCoord,
     family: Family,
@@ -326,6 +326,6 @@ pub(crate) fn repair<H: RepairHost>(
     Ok(())
 }
 
-#[cfg(all(test, tests_sim_a_b))]
+#[cfg(all(test, tests_sim_bridge))]
 #[path = "ramp_repair_tests.rs"]
 mod tests;

@@ -1101,7 +1101,10 @@ impl MultiplayerShellRuntime {
         if let Some((_, last)) = last {
             let shown = SkirmishSavedSetup::capture(state, maps).player;
             let mut setup = last.setup.clone();
-            setup.player.country = shown.country;
+            // The last setup says whether the player watched.
+            if setup.player.country != crate::ui::skirmish_shell::SkirmishCountryChoice::Observer {
+                setup.player.country = shown.country;
+            }
             setup.player.color = shown.color;
             // The editions seat computers differently (RA2 Mode on no team,
             // Yuri's Revenge on Team D where the mode allows alliances), so
@@ -1199,6 +1202,8 @@ impl MultiplayerShellRuntime {
         maps: &[MapMenuEntry],
         modes: &[SkirmishGameMode],
     ) {
+        // VERA: the bots each computer row may pick (RFC 0001 6j).
+        state.bots = crate::ui::skirmish_shell::BotChoices::read();
         // SkirmishDialog__OnSetup reads Session+0x18C (`[0xA8B3C4]`,
         // 0x006AEAC5), the `[Skirmish] GameMode` 0x00697F10 stores there
         // (called at 0x00698451), not `[MultiPlayer] GameMode` (Session+4).
@@ -1239,6 +1244,9 @@ impl MultiplayerShellRuntime {
         }
 
         state.player_name = player_name_from_profile(&self.handle_text());
+        // VERA: the page opens with the player seated; only the last setup
+        // puts them back on Observer.
+        state.player_observer = false;
         state.player_country =
             LaunchCountry::from_country_index(self.local_preferences.side.max(0) as u32);
         state.player_country_random = self.local_preferences.side_ex == RANDOM_ITEM_DATA;
@@ -1316,7 +1324,8 @@ impl MultiplayerShellRuntime {
                 raw_slot_index: Some(0),
                 name: session.local_player().name.clone(),
                 slot: session.local_slot().clone(),
-                role: crate::skirmish_launch::LaunchHumanRole::from_observer(false),
+                // VERA: the page's Observer; its slot has no draw to make.
+                role: session.local_player().role,
             }],
             0,
             Vec::new(),
@@ -1358,23 +1367,35 @@ impl MultiplayerShellRuntime {
         // values behind the raw -1/-2 markers so reopening the shell can show
         // Random without discarding the value selected for this launch.
         let handle_bytes = self.handle_bytes_for(&state.player_name);
-        self.local_preferences = LocalMultiplayerPreferences {
-            toggles: self.local_preferences.toggles,
-            handle_bytes,
-            handle_source: HandleSource::Native,
-            side: menu_country_item_data(resolved.local_slot().country),
-            side_ex: if state.player_country_random {
-                RANDOM_ITEM_DATA
-            } else {
-                CONCRETE_ITEM_DATA
-            },
-            color_index: i32::from(resolved.local_slot().color_index),
-            color_ex: if state.player_color_claimed {
-                CONCRETE_ITEM_DATA
-            } else {
-                RANDOM_ITEM_DATA
-            },
-            game_mode: self.snapshot.game_mode,
+        let previous = &self.local_preferences;
+        self.local_preferences = if state.player_observer {
+            // VERA: an observer plays no side or colour; the ones the
+            // player last played with stay for when they play again.
+            LocalMultiplayerPreferences {
+                handle_bytes,
+                handle_source: HandleSource::Native,
+                game_mode: self.snapshot.game_mode,
+                ..previous.clone()
+            }
+        } else {
+            LocalMultiplayerPreferences {
+                toggles: previous.toggles,
+                handle_bytes,
+                handle_source: HandleSource::Native,
+                side: menu_country_item_data(resolved.local_slot().country),
+                side_ex: if state.player_country_random {
+                    RANDOM_ITEM_DATA
+                } else {
+                    CONCRETE_ITEM_DATA
+                },
+                color_index: i32::from(resolved.local_slot().color_index),
+                color_ex: if state.player_color_claimed {
+                    CONCRETE_ITEM_DATA
+                } else {
+                    RANDOM_ITEM_DATA
+                },
+                game_mode: self.snapshot.game_mode,
+            }
         };
         Ok(resolved)
     }
@@ -1397,6 +1418,11 @@ impl MultiplayerShellRuntime {
         self.local_preferences.handle_bytes = self.handle_bytes_for(&state.player_name);
         self.local_preferences.handle_source = HandleSource::Native;
         self.local_preferences.game_mode = self.snapshot.game_mode;
+        // VERA: Observer keeps the side and colour the player last chose;
+        // the last setup remembers that they watched.
+        if state.player_observer {
+            return;
+        }
         if state.player_country_random {
             self.local_preferences.side_ex = RANDOM_ITEM_DATA;
         } else {
@@ -2176,11 +2202,13 @@ fn ai_row_type_from_persisted(value: i32) -> SkirmishAiRowType {
     }
 }
 
+/// VERA: the profile's codes are the retail ones, so a bot row is kept as
+/// the Normal computer whose difficulty it plays (RFC 0001 6j).
 fn persisted_row_type(value: SkirmishAiRowType) -> i32 {
     match value {
         SkirmishAiRowType::None => 1,
         SkirmishAiRowType::Hard => 4,
-        SkirmishAiRowType::Normal => 5,
+        SkirmishAiRowType::Normal | SkirmishAiRowType::Bot(_) => 5,
         SkirmishAiRowType::Easy => 6,
     }
 }

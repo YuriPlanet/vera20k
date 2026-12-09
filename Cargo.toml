@@ -28,8 +28,12 @@ members = [
     "src/rules",
     "src/map",
     "src/sim/base",
+    "src/sim/pathfinding",
+    "src/sim/bridge_state",
     "src/skirmish_launch",
     "src/sim",
+    "src/sim/vera_commander",
+    "src/sim/ext_modules",
     "src/net",
     "src/headless_scenario",
     "src/play_cli",
@@ -39,6 +43,7 @@ members = [
     "src/render",
     "src/asset_tools",
     "crates/gui",
+    "crates/wasm-ext/abi",
     "crates/wasm-ext",
     "services/relay-protocol",
     "services/relay",
@@ -58,8 +63,12 @@ default-members = [
     "src/rules",
     "src/map",
     "src/sim/base",
+    "src/sim/pathfinding",
+    "src/sim/bridge_state",
     "src/skirmish_launch",
     "src/sim",
+    "src/sim/vera_commander",
+    "src/sim/ext_modules",
     "src/net",
     "src/headless_scenario",
     "src/play_cli",
@@ -439,6 +448,15 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 1
+
+# Build scripts, proc macros and build-dependencies from the workspace, optimized:
+# today that is the members' build scripts. The client's build script hashes every
+# file under src/ into VERA20K_NETWORK_BUILD (build.rs) and reruns after any edit
+# there; unoptimized, that took 2.7-3.1 s of every client rebuild on an M4 Mac mini
+# on 2026-12-09. Dependencies' build scripts and proc macros keep the `package."*"`
+# setting above, which takes precedence. `cargo test` inherits this.
+[profile.dev.build-override]
+opt-level = 3
 
 # `cargo test` inherits the dev profile (dependencies stay at opt-level 1) but
 # compiles both workspace crates unoptimized. Measured on an M4 Mac mini on

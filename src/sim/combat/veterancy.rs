@@ -320,6 +320,53 @@ impl Veterancy {
     }
 }
 
+impl crate::sim::world::Simulation {
+    /// A Wasm module's `AddExperience`: `VeterancyClass::Add` (`0x0074FF50`)
+    /// as a kill worth `points` would add it to object `id`, at the object's
+    /// own Cost. `false` when there is no such object or its type is not
+    /// Trainable.
+    pub fn award_experience(
+        &mut self,
+        id: u64,
+        points: i32,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        let object = self.substrate.entities.get(id).and_then(|entity| {
+            crate::sim::world::entity_object_type(&self.interner, entity, rules)
+        });
+        let Some(object) = object.filter(|object| object.trainable) else {
+            return false;
+        };
+        let cost = rules.cost_of(object, None);
+        if let Some(entity) = self.substrate.entities.get_mut(id) {
+            entity.veterancy.award_kill(
+                cost,
+                points,
+                true,
+                rules.general.veteran_ratio,
+                rules.general.veteran_cap,
+            );
+        }
+        true
+    }
+
+    /// Sets object `id`'s rank outright, as VeterancyStruct's SetRookie,
+    /// SetVeteran and SetElite do; the next AI_Update sample announces a
+    /// promotion as it does for a crate's. `false` when there is no such
+    /// object.
+    pub fn set_rank(&mut self, id: u64, rank: VeterancyRank) -> bool {
+        let Some(entity) = self.substrate.entities.get_mut(id) else {
+            return false;
+        };
+        match rank {
+            VeterancyRank::Rookie => entity.veterancy.set_rookie(),
+            VeterancyRank::Veteran => entity.veterancy.set_veteran(),
+            VeterancyRank::Elite => entity.veterancy.set_elite(),
+        }
+        true
+    }
+}
+
 /// Fixture setup for tests outside this module.
 #[cfg(any(test, feature = "test-support"))]
 impl Veterancy {

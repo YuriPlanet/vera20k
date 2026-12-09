@@ -537,7 +537,7 @@ fn module_fatal_without_damage(
     victim_id: u64,
     source: KillSource,
 ) -> Option<ModuleEvent> {
-    use vera20k_wasm_ext::triggers::EVENT_FATAL_DAMAGE;
+    use vera20k_wasm_ext_abi::triggers::EVENT_FATAL_DAMAGE;
     if !trigger_runtime.module_listens(EVENT_FATAL_DAMAGE) {
         return None;
     }
@@ -569,7 +569,7 @@ impl crate::sim::world::Simulation {
     /// crush, a Temporal erase, a crash's live prefix, a passenger or slave
     /// dying inside, a Magnetron drop, a warp sink) or a callback that
     /// leaves the victim alive; the receiver's kill takes
-    /// [`Self::record_the_kill_by_warhead`] and a sale passes it as well,
+    /// `Self::record_the_kill_by_warhead` and a sale passes it as well,
     /// as a sale is no death. A terminal one first raises the Wasm module
     /// `FatalDamage` (RFC 0001 appendix 4.3) on a victim that still has
     /// Strength: `value` that Strength, `id` −1, `other` the killer.
@@ -596,6 +596,7 @@ impl crate::sim::world::Simulation {
     /// [`Self::record_the_kill`] from a kill path that knows the lethal
     /// warhead (its warhead ID, RFC 0001 appendix 8.1), which only the Wasm
     /// module `Killed` record reads; −1 for none.
+    #[doc(hidden)]
     pub(crate) fn record_the_kill_by_warhead(
         &mut self,
         victim_id: u64,
@@ -692,7 +693,7 @@ impl crate::sim::world::Simulation {
         // `ExperienceGained`; nothing is collected without a listener.
         let mut gained = self
             .trigger_runtime
-            .module_listens(vera20k_wasm_ext::triggers::EVENT_EXPERIENCE_GAINED)
+            .module_listens(vera20k_wasm_ext_abi::triggers::EVENT_EXPERIENCE_GAINED)
             .then(Vec::new);
         let promote_now = record_kill_and_award(
             &mut self.substrate.entities,
@@ -720,7 +721,7 @@ impl crate::sim::world::Simulation {
             );
         }
         if witness_terminal
-            && let Some(kill) = crate::sim::vera_commander::kill_seen_by_commanders(
+            && let Some(kill) = crate::sim::commander_bridge::kill_seen_by_commanders(
                 &self.substrate.entities,
                 &self.interner,
                 &self.house_alliances,
@@ -732,7 +733,7 @@ impl crate::sim::world::Simulation {
             )
             && let Some(kill) = self.kill_witnesses.keep(kill)
         {
-            crate::sim::vera_commander::credit_witnessed_kills(
+            crate::sim::commander_bridge::credit_witnessed_kills(
                 &self.substrate.entities,
                 &self.interner,
                 &self.house_alliances,
@@ -757,7 +758,7 @@ impl crate::sim::world::Simulation {
                     other: victim_id,
                     value: gain,
                     ..crate::sim::ext_modules::ModuleEvent::new(
-                        vera20k_wasm_ext::triggers::EVENT_EXPERIENCE_GAINED,
+                        vera20k_wasm_ext_abi::triggers::EVENT_EXPERIENCE_GAINED,
                         recipient,
                     )
                 },
@@ -774,7 +775,7 @@ impl crate::sim::world::Simulation {
         if matches!(callback, KillCallback::Terminal)
             && self
                 .trigger_runtime
-                .module_listens(vera20k_wasm_ext::triggers::EVENT_KILLED)
+                .module_listens(vera20k_wasm_ext_abi::triggers::EVENT_KILLED)
         {
             let killer = match source {
                 KillSource::Techno(Some(killer)) => killer,
@@ -788,7 +789,7 @@ impl crate::sim::world::Simulation {
                     id: lethal_warhead,
                     at_subject: true,
                     ..crate::sim::ext_modules::ModuleEvent::new(
-                        vera20k_wasm_ext::triggers::EVENT_KILLED,
+                        vera20k_wasm_ext_abi::triggers::EVENT_KILLED,
                         victim_id,
                     )
                 },

@@ -82,6 +82,7 @@ pub use prefix_plan::{
 };
 pub use start_positions::{
     NativeStartAssignment, NativeStartBounds, choose_battle_automatic_start, native_start_distance,
+    native_start_bounds_from_session,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use start_positions::{

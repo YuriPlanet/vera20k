@@ -699,11 +699,7 @@ fn smart_macro_caps_hidden_enemy_and_avoids_late_game_phantom_army() {
     sim.resolve_type_handles(&rules);
     let owner = sim.interner.get("Russians").unwrap();
     // Simulate heavy lifetime spending (100,000 credits) on buildings/trades.
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .economy_mut()
-        .set_spent_for_test(100_000);
+    crate::sim::commander_bridge::fixtures::set_spent(sim.houses.get_mut(&owner).unwrap(), 100_000);
     let profiles = Profiles::new(&sim.interner, &rules);
     let mtnk = sim.interner.get("MTNK").unwrap();
     let own: Vec<Own> = (1..=4)
@@ -795,11 +791,7 @@ fn smart_macro_caps_hidden_enemy_and_avoids_late_game_phantom_army() {
 
     // Early in a match (< 4500), spotting a free starting building shouldn't
     // erase the opponent's unseen starting army.
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .economy_mut()
-        .set_spent_for_test(4_000);
+    crate::sim::commander_bridge::fixtures::set_spent(sim.houses.get_mut(&owner).unwrap(), 4_000);
     let mut early_view = big_view;
     early_view.frame = 2_400;
     let mut tiny_seen_units = Force::default();
@@ -1617,9 +1609,9 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
     // 1. Mid-transition (landing_for_deploy): View::read(..., true) must report
     // deploy_transitioning=true, deployed=false; manage_siege_choppers must ONLY hold
     // and NOT emit Attack or a second DeployMcv.
-    sim.entity_mut_for_test(schp_id)
-        .unwrap()
-        .request_landing_for_deploy();
+    crate::sim::commander_bridge::fixtures::request_landing_for_deploy(
+        sim.entity_mut_for_test(schp_id).unwrap(),
+    );
     let view_mid = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
     let own_mid = view_mid.own.iter().find(|u| u.id == schp_id).unwrap();
     assert!(!own_mid.deployed, "landing_for_deploy must not count as fully deployed");
@@ -1660,8 +1652,8 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
     // 2. Fully deployed: attacks defense in range and holds.
     {
         let e = sim.entity_mut_for_test(schp_id).unwrap();
-        e.clear_landing_for_deploy();
-        e.mission_leaf.set_unit_deployed(1);
+        crate::sim::commander_bridge::fixtures::clear_landing_for_deploy(e);
+        crate::sim::commander_bridge::fixtures::set_unit_deployed(e, 1);
     }
     let view_dep = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
     let own_dep = view_dep.own.iter().find(|u| u.id == schp_id).unwrap();
@@ -1729,7 +1721,7 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
     // 3. Flying chopper hovering over an occupied ground cell must NOT deploy.
     {
         let e = sim.entity_mut_for_test(schp_id).unwrap();
-        e.mission_leaf.set_unit_deployed(0);
+        crate::sim::commander_bridge::fixtures::set_unit_deployed(e, 0);
     }
     state.orders.remove(&schp_id);
     sim.spawn_object("MTNK", "Russians", 11, 10, 0, &rules).unwrap();
@@ -1773,10 +1765,10 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
             &mut sim.ext_modules,
             sim.session.binary_frame(),
             "Russians",
-            vera20k_wasm_ext::DOMAIN_ABILITIES as u8,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES as u8,
             &rules,
         ),
-        vera20k_wasm_ext::Status::Ok
+        vera20k_wasm_ext_abi::Status::Ok
     );
     let mut view_wasm = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
     view_wasm.frame = 900;
@@ -2441,12 +2433,7 @@ fn multi_tactics_superweapon_safety_allies_invulnerable_footprints_and_bridges()
     let mut inst = crate::sim::superweapon::SuperWeaponInstance::new(ic_sw, ic_owner, 0);
     inst.set_is_active_for_test(true);
     inst.set_is_ready_for_test(true);
-    ic_sim
-        .super_weapons
-        .map_mut_for_test()
-        .entry(ic_owner)
-        .or_default()
-        .insert(ic_sw, inst);
+    crate::sim::commander_bridge::fixtures::insert_super_weapon(&mut ic_sim, ic_owner, ic_sw, inst);
     let ic_profiles = Profiles::new(&ic_sim.interner, &ic_rules);
     let ic_tanks: Vec<Own> = (1..=2u64)
         .map(|id| Own {
@@ -4011,9 +3998,7 @@ fn spawn_test_passenger(
         false,
     );
     entity.lifecycle.set_in_limbo_for_test(false);
-    entity
-        .passenger_role_mut()
-        .set_inside_transport(lift_id, false);
+    crate::sim::commander_bridge::fixtures::set_inside_transport(&mut entity, lift_id, false);
     sim.substrate.entities.insert(entity);
 }
 

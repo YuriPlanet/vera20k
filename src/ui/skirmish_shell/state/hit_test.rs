@@ -182,12 +182,15 @@ fn status_help_key_for_ai_row_type(row_type: SkirmishAiRowType) -> Option<&'stat
         SkirmishAiRowType::Easy => Some("STT:PlayerDumbAI"),
         SkirmishAiRowType::Normal => Some("STT:PlayerSmartAI"),
         SkirmishAiRowType::Hard => Some("STT:PlayerGeniusAI"),
+        // VERA: a bot module plays the row (RFC 0001 6j).
+        SkirmishAiRowType::Bot(_) => Some("VERA:SkirmishBotHelp"),
     }
 }
 
 fn status_help_key_for_side_item(country: SkirmishCountryChoice) -> Option<&'static str> {
     match country {
         SkirmishCountryChoice::Random => Some("STT:PlayerSideRandom"),
+        SkirmishCountryChoice::Observer => Some(super::player_name::OBSERVER_HELP),
         SkirmishCountryChoice::Country(country) => match country {
             LaunchCountry::America => Some("STT:PlayerSideAmerica"),
             LaunchCountry::Korea => Some("STT:PlayerSideKorea"),

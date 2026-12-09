@@ -27,7 +27,7 @@ pub struct ZonePrecheckThreat<'a> {
 }
 
 impl<'a> ZonePrecheckThreat<'a> {
-    pub(crate) fn new(
+    pub fn new(
         coefficient: NativeF64Bits,
         padded_lookup: &'a dyn Fn(i32) -> Result<i32, String>,
     ) -> Self {
@@ -42,7 +42,8 @@ impl<'a> ZonePrecheckThreat<'a> {
 /// coarse level2 uses two leading corners of each endpoint block. Signed ADD
 /// wraps before SAR1, and every coordinate addition wraps as a signed word.
 /// Executable controls: fv_cell_attack/zone_threat.{py,json,meta.json}.
-fn estimate_zone_threat(
+#[doc(hidden)]
+pub fn estimate_zone_threat(
     graph: &ZoneLevelGraph,
     level: usize,
     source: ZoneId,
@@ -79,7 +80,7 @@ fn estimate_zone_threat(
     let (target_raw, target) = decode(target_index);
     let read = |coord: (i16, i16)| {
         lookup(
-            crate::sim::house_threat::HouseSpatialThreat::index_for_grid(graph.cell_grid(), coord),
+            crate::sim::sim_geo::spatial_threat_index_for_grid(graph.cell_grid(), coord),
         )
     };
     if source == target {
@@ -140,7 +141,7 @@ fn estimate_zone_threat(
     Ok(a.min(b).wrapping_add(c.min(d)) >> 1)
 }
 
-pub(crate) const ZONE_PRECHECK_LEVELS: usize = 3;
+pub const ZONE_PRECHECK_LEVELS: usize = 3;
 const TOP_LEVEL: usize = 2;
 /// Per-terrain-type base cost `Zone_precheck` @ `0x0042C290` adds per hop.
 ///
@@ -164,7 +165,7 @@ pub struct ZoneRecord {
 }
 
 impl ZoneRecord {
-    pub(crate) fn new(zone_id: ZoneId, parent: ZoneId, zone_type: u8) -> Self {
+    pub fn new(zone_id: ZoneId, parent: ZoneId, zone_type: u8) -> Self {
         Self {
             zone_id,
             parent,
@@ -175,7 +176,7 @@ impl ZoneRecord {
 
     /// Original581F90 and584550 truncate signed seed words by4, then add
     /// the House+57E4 padding. Both full and local rebuilds use this owner.
-    pub(crate) fn from_seed(
+    pub fn from_seed(
         zone_id: ZoneId,
         parent: ZoneId,
         zone_type: u8,
@@ -184,16 +185,21 @@ impl ZoneRecord {
     ) -> Self {
         let mut record = Self::new(zone_id, parent, zone_type);
         record.native_threat_index =
-            Some(crate::sim::house_threat::HouseSpatialThreat::index_for_grid(grid, seed));
+            Some(crate::sim::sim_geo::spatial_threat_index_for_grid(grid, seed));
         record
     }
 
     /// Record 0, the Outside sentinel, has no seed: Original581F90 clears its
     /// temporary record's +20 (58205F) and copies it (58A59F). Bridge pairs can
     /// target it, and 42C580 estimates that edge before passability rejects it.
-    pub(crate) fn native_threat_index(self) -> Option<i32> {
+    pub fn native_threat_index(self) -> Option<i32> {
         self.native_threat_index
             .or((self.zone_id == ZONE_INVALID).then_some(0))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_native_threat_index_for_test(&mut self, index: Option<i32>) {
+        self.native_threat_index = index;
     }
 }
 
@@ -205,7 +211,7 @@ pub struct ZoneEdgeRecord {
 }
 
 impl ZoneEdgeRecord {
-    pub(crate) fn new(neighbor: ZoneId, flag: u8) -> Self {
+    pub fn new(neighbor: ZoneId, flag: u8) -> Self {
         Self { neighbor, flag }
     }
 }
@@ -226,10 +232,10 @@ pub struct ZoneLevelGraph {
 }
 
 impl ZoneLevelGraph {
-    pub(crate) fn cell_grid(&self) -> crate::map::cell_index::CellGrid {
+    pub fn cell_grid(&self) -> crate::map::cell_index::CellGrid {
         crate::map::cell_index::CellGrid::for_extent(self.width, self.height)
     }
-    pub(crate) fn new(zone_count: ZoneId) -> Self {
+    pub fn new(zone_count: ZoneId) -> Self {
         Self {
             records: vec![None; zone_count as usize + 1],
             edges: vec![Vec::new(); zone_count as usize + 1],
@@ -240,7 +246,7 @@ impl ZoneLevelGraph {
         }
     }
 
-    pub(crate) fn with_cell_zone_ids(
+    pub fn with_cell_zone_ids(
         mut self,
         cell_zone_ids: Vec<ZoneId>,
         width: u16,
@@ -253,7 +259,7 @@ impl ZoneLevelGraph {
         self
     }
 
-    pub(crate) fn set_record(&mut self, record: ZoneRecord) {
+    pub fn set_record(&mut self, record: ZoneRecord) {
         let idx = record.zone_id as usize;
         if idx < self.records.len() {
             self.records[idx] = Some(record);
@@ -263,7 +269,7 @@ impl ZoneLevelGraph {
     /// Append one replacement record without reusing stale slots. Native local
     /// hierarchy repair keeps cleared records as holes and advances the
     /// one-past-highest identifier.
-    pub(crate) fn append_record(&mut self, record: ZoneRecord) -> bool {
+    pub fn append_record(&mut self, record: ZoneRecord) -> bool {
         let Ok(expected) = ZoneId::try_from(self.records.len()) else {
             return false;
         };
@@ -277,7 +283,7 @@ impl ZoneLevelGraph {
         true
     }
 
-    pub(crate) fn push_edge(&mut self, zone: ZoneId, edge: ZoneEdgeRecord) {
+    pub fn push_edge(&mut self, zone: ZoneId, edge: ZoneEdgeRecord) {
         let idx = zone as usize;
         if idx < self.edges.len() {
             self.edges[idx].push(edge);
@@ -289,7 +295,7 @@ impl ZoneLevelGraph {
     }
 
     /// Remove `zone`'s edge list, leaving it empty, and hand it back.
-    pub(crate) fn take_edges(&mut self, zone: ZoneId) -> Vec<ZoneEdgeRecord> {
+    pub fn take_edges(&mut self, zone: ZoneId) -> Vec<ZoneEdgeRecord> {
         self.edges
             .get_mut(zone as usize)
             .map(std::mem::take)
@@ -298,7 +304,7 @@ impl ZoneLevelGraph {
 
     /// RemoveBridgeZoneEdges (0x584E50) searches from the front by destination
     /// alone (0x5892D0), then shifts the surviving connections (0x589290).
-    pub(crate) fn remove_first_edge_to(&mut self, zone: ZoneId, neighbor: ZoneId) {
+    pub fn remove_first_edge_to(&mut self, zone: ZoneId, neighbor: ZoneId) {
         if let Some(edges) = self.edges.get_mut(zone as usize)
             && let Some(index) = edges.iter().position(|edge| edge.neighbor == neighbor)
         {
@@ -308,7 +314,7 @@ impl ZoneLevelGraph {
 
     /// Remove the last reciprocal occurrence while preserving every surviving
     /// edge's relative order.
-    pub(crate) fn remove_last_edge_to(&mut self, zone: ZoneId, neighbor: ZoneId) {
+    pub fn remove_last_edge_to(&mut self, zone: ZoneId, neighbor: ZoneId) {
         let Some(edges) = self.edges.get_mut(zone as usize) else {
             return;
         };
@@ -317,13 +323,13 @@ impl ZoneLevelGraph {
         }
     }
 
-    pub(crate) fn set_parent(&mut self, zone: ZoneId, parent: ZoneId) {
+    pub fn set_parent(&mut self, zone: ZoneId, parent: ZoneId) {
         if let Some(Some(record)) = self.records.get_mut(zone as usize) {
             record.parent = parent;
         }
     }
 
-    pub(crate) fn set_zone_at(&mut self, x: i32, y: i32, zone: ZoneId) {
+    pub fn set_zone_at(&mut self, x: i32, y: i32, zone: ZoneId) {
         if x < 0 || y < 0 || x >= i32::from(self.width) || y >= i32::from(self.height) {
             return;
         }
@@ -347,7 +353,7 @@ impl ZoneLevelGraph {
     }
 
     #[inline]
-    pub(crate) fn zone_count(&self) -> ZoneId {
+    pub fn zone_count(&self) -> ZoneId {
         self.records.len().saturating_sub(1) as ZoneId
     }
 
@@ -367,7 +373,7 @@ impl ZoneLevelGraph {
     /// Original56D3F0 packed linear lookup, used by5851B0 and42C900's
     /// projected hierarchy endpoints. Padding can hold live IDs after5824A0;
     /// the base-cluster helper's constant padding0 does not apply here.
-    pub(crate) fn native_zone_at(
+    pub fn native_zone_at(
         &self,
         coord: (u16, u16),
         source_size: Option<(i32, i32)>,
@@ -392,7 +398,7 @@ impl ZoneLevelGraph {
 
     /// The586990 fine-zone clear uses the same signed/clamped native record
     /// as56D3F0 reads, including mutable padding beyond represented cells.
-    pub(crate) fn set_native_zone_at(
+    pub fn set_native_zone_at(
         &mut self,
         coord: (i16, i16),
         source_size: Option<(i32, i32)>,
@@ -417,7 +423,7 @@ impl ZoneLevelGraph {
         Some(())
     }
 
-    pub(crate) fn cell_zone_ids_mut(&mut self) -> &mut [ZoneId] {
+    pub fn cell_zone_ids_mut(&mut self) -> &mut [ZoneId] {
         &mut self.cell_zone_ids
     }
 
@@ -428,7 +434,7 @@ impl ZoneLevelGraph {
             .unwrap_or(0)
     }
 
-    pub(crate) fn set_native_padding_zone(&mut self, index: usize, zone: ZoneId) {
+    pub fn set_native_padding_zone(&mut self, index: usize, zone: ZoneId) {
         if zone == 0 {
             self.native_padding_zone_ids.remove(&index);
         } else {
@@ -446,13 +452,13 @@ pub struct ZoneHierarchy {
 }
 
 impl ZoneHierarchy {
-    pub(crate) fn saved_levels(&self) -> &[ZoneLevelGraph; ZONE_PRECHECK_LEVELS] {
+    pub fn saved_levels(&self) -> &[ZoneLevelGraph; ZONE_PRECHECK_LEVELS] {
         &self.levels
     }
 
     /// Retain native record IDs and ordered edges after a custom checkpoint.
     /// Rebuild precheck answers from the validated history on demand.
-    pub(crate) fn from_saved_levels(
+    pub fn from_saved_levels(
         levels: [ZoneLevelGraph; ZONE_PRECHECK_LEVELS],
         dimensions: (u16, u16),
         native_source_size: Option<(i32, i32)>,
@@ -507,7 +513,7 @@ impl ZoneHierarchy {
     /// produce a different graph from the same current Cell facts. Record+20
     /// then supplies585F40 threat reads and42C290 route selection. Ordinary
     /// LoadContent67E8CD intentionally rebuilds this history through581F50.
-    pub(crate) fn fold_history_hash(&self, hasher: &mut impl std::hash::Hasher) {
+    pub fn fold_history_hash(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
 
         for graph in &self.levels {
@@ -544,7 +550,7 @@ impl ZoneHierarchy {
     }
 
     /// Levels are passed low-to-high: level 0, level 1, level 2.
-    pub(crate) fn new(
+    pub fn new(
         level0: ZoneLevelGraph,
         level1: ZoneLevelGraph,
         level2: ZoneLevelGraph,
@@ -556,6 +562,12 @@ impl ZoneHierarchy {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn memo_len_for_test(&self) -> usize {
+        self.memo.len()
+    }
+
+    #[inline]
     pub fn level(&self, level: usize) -> Option<&ZoneLevelGraph> {
         self.levels.get(level)
     }
@@ -563,13 +575,13 @@ impl ZoneHierarchy {
     /// Monotonic generation bumped on every construction and [`Self::levels_mut`]
     /// so external pass-level caches stay exact without hashing the graph.
     #[inline]
-    pub(crate) fn generation(&self) -> u64 {
+    pub fn generation(&self) -> u64 {
         self.generation
     }
 
     /// Every change to the levels comes through here, so it drops the
     /// precheck answers given for the old levels.
-    pub(crate) fn levels_mut(&mut self) -> &mut [ZoneLevelGraph; ZONE_PRECHECK_LEVELS] {
+    pub fn levels_mut(&mut self) -> &mut [ZoneLevelGraph; ZONE_PRECHECK_LEVELS] {
         self.memo.clear();
         self.generation = self.generation.wrapping_add(1);
         &mut self.levels
@@ -587,13 +599,13 @@ impl ZoneHierarchy {
 
 /// Canonical undirected zone-edge key used by `Zone_precheck` exclusions.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
-pub(crate) struct ZoneEdgeKey {
+pub struct ZoneEdgeKey {
     a: ZoneId,
     b: ZoneId,
 }
 
 impl ZoneEdgeKey {
-    pub(crate) fn new(a: ZoneId, b: ZoneId) -> Option<Self> {
+    pub fn new(a: ZoneId, b: ZoneId) -> Option<Self> {
         if a == ZONE_INVALID || b == ZONE_INVALID || a == b {
             return None;
         }
@@ -621,7 +633,7 @@ impl ZonePrecheckExclusions {
     /// Exclude the pair `a`, `b` at `level`. Native never adds a pair of one
     /// zone (`0x0042CE04`, `0x0042D04E`, `0x0042D0EB`). One naming zone 0,
     /// the Outside sentinel no row may enter, is not kept.
-    pub(crate) fn insert(&mut self, level: usize, a: ZoneId, b: ZoneId) -> bool {
+    pub fn insert(&mut self, level: usize, a: ZoneId, b: ZoneId) -> bool {
         let Some(key) = ZoneEdgeKey::new(a, b) else {
             return false;
         };
@@ -653,7 +665,7 @@ pub struct MarkedZones {
 
 impl MarkedZones {
     #[inline(always)]
-    pub(crate) fn contains(&self, zone: &ZoneId) -> bool {
+    pub fn contains(&self, zone: &ZoneId) -> bool {
         let zone = *zone as usize;
         self.bits
             .get(zone / 64)
@@ -938,7 +950,7 @@ impl std::fmt::Debug for PrecheckMemo {
 /// first precheck fixes the coefficient; one under another searches without
 /// the memo. The answers are exact, as in [`PrecheckMemo`].
 #[derive(Debug, Default)]
-pub(crate) struct ThreatPrecheckMemo {
+pub struct ThreatPrecheckMemo {
     coefficient: std::sync::OnceLock<NativeF64Bits>,
     answers: PrecheckMemo,
 }
@@ -974,7 +986,7 @@ pub fn zone_precheck_flat(
 
 /// [`zone_precheck_flat`] optionally reusing a pass-scoped
 /// [`ThreatPrecheckMemo`] when `exclusions` is empty.
-pub(crate) fn zone_precheck_flat_with_memo(
+pub fn zone_precheck_flat_with_memo(
     hierarchy: &ZoneHierarchy,
     start_level0: ZoneId,
     goal_level0: ZoneId,
@@ -996,7 +1008,7 @@ pub(crate) fn zone_precheck_flat_with_memo(
 
 /// [`zone_precheck_flat`] without exclusions, whose threat-weighted level
 /// searches `memo` answers once per corridor.
-pub(crate) fn zone_precheck_flat_memoized(
+pub fn zone_precheck_flat_memoized(
     hierarchy: &ZoneHierarchy,
     start_level0: ZoneId,
     goal_level0: ZoneId,
@@ -1022,7 +1034,7 @@ const ACTIVE_THREAT_THRESHOLD: NativeF64Bits = NativeF64Bits::from_bits(0x3ee4_f
 /// threat coefficients use [`ThreatPrecheckMemo`]; zero or below-threshold
 /// coefficients use `ZoneHierarchy::memo` directly.
 #[inline]
-pub(crate) fn is_active_threat_coefficient(coefficient: NativeF64Bits) -> bool {
+pub fn is_active_threat_coefficient(coefficient: NativeF64Bits) -> bool {
     X87Chop53::load_f64(coefficient).is_ok_and(|value| {
         X87Chop53::compare(
             value,
@@ -1331,11 +1343,7 @@ fn reconstruct_zone_path(nodes: &[PrecheckNode], goal: usize) -> Vec<ZoneId> {
     path
 }
 
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
-#[path = "zone_cost_native_tests.rs"]
-mod zone_cost_native_tests;
-
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
+#[cfg(all(test, tests_sim_pathfinding))]
 mod tests {
     use super::*;
 

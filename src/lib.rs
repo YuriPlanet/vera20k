@@ -27,7 +27,8 @@
 compile_error!("browser builds require --features wasm");
 
 pub use vera20k_core::{
-    assets, headless_scenario, map, net, rules, sim, skirmish_launch, skirmish_modes, util,
+    assets, bot_files, headless_scenario, map, net, rules, sim, skirmish_launch, skirmish_modes,
+    util,
 };
 
 // Opaque process-RNG cursor receipt shared by map generation and simulation.

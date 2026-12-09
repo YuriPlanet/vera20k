@@ -6,7 +6,6 @@ use crate::map::tube_facts::{TubeFact, TubeId};
 use crate::sim::overlay_grid::OverlayCell;
 
 include!("record_native_tests.rs");
-include!("gap_restamp_tests.rs");
 
 #[test]
 fn playfield_retail_high_bridge_walks_make_native_records_monotone() {

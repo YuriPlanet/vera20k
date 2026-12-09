@@ -1213,7 +1213,7 @@ fn fresh_line_marker_writer_and_arrival_consumers_match_original_sparse_cells() 
             ),
         );
         let mut terrain = sim.map.resolved_terrain.take().unwrap();
-        let bounds = crate::sim::scenario_bootstrap::NativeStartBounds::from_session(
+        let bounds = crate::sim::scenario_bootstrap::native_start_bounds_from_session(
             sim.session(),
             &terrain,
         );

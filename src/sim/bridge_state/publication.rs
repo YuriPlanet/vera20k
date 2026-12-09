@@ -10,7 +10,7 @@
 use super::ramp_repair::Family;
 use super::{Axis, Phase};
 
-#[cfg(all(test, tests_sim_a_b))]
+#[cfg(all(test, tests_sim_bridge))]
 #[path = "publication_tests.rs"]
 mod tests;
 
@@ -91,7 +91,7 @@ fn finish_slot<H: BridgePublicationHost>(
 
 /// Original47E040's body/ramp callers supply direction0 or6 and state0/1.
 /// Every following lookup uses current +24 after the preceding callback.
-pub(crate) fn set_bridge_direction<H: BridgePublicationHost>(
+pub fn set_bridge_direction<H: BridgePublicationHost>(
     host: &mut H,
     anchor: H::Cell,
     direction: u8,
@@ -194,7 +194,7 @@ pub(crate) fn set_bridge_direction<H: BridgePublicationHost>(
 /// Original576BA0's structural-body branch, after its caller has resolved the
 /// stable self/+2C anchor. State/axis is selected once before any callback.
 /// Returns native0 for damage/no transition and1 for collapse.
-pub(crate) fn advance_body_at_anchor<H: BridgePublicationHost>(
+pub fn advance_body_at_anchor<H: BridgePublicationHost>(
     host: &mut H,
     input: CellCoord,
     anchor: H::Cell,
@@ -237,7 +237,7 @@ pub(crate) fn advance_body_at_anchor<H: BridgePublicationHost>(
 /// variant selects the branch; the walk reaches the anchor row, whose tiles
 /// the flood replaces. Returns native1 only for a concrete collapse: the
 /// wooden driver falls through to its0 return (0x00571990, 0x00571EA0).
-pub(crate) fn advance_bridgehead<H: BridgePublicationHost>(
+pub fn advance_bridgehead<H: BridgePublicationHost>(
     host: &mut H,
     input: CellCoord,
     family: Family,

@@ -161,6 +161,14 @@ finish/leave 收尾完成后发送 `match-ended`，随即请求退出引擎，�
 
 启动文件和 Mod 文件也可以分块导入，大文件就不必在页面和引擎里各存一份完整副本：`import_begin(kind, name, length)` 在引擎内存里预留空间，`kind` 为 `"spawn"` 或 `"mod:<folder>"`，规则与对应的两个导入函数相同；`import_part(bytes)` 按顺序填入，最后一块写完后返回 `true`。页面可以在块与块之间让出主线程，自己的进度显示就能继续刷新。
 
+### 机器人 <a id="bots"></a>
+
+浏览器的 Bots 文件夹（[机器人座位](spawn.md#bot-seats)，RFC 0001 第 6j 节）是引擎内存中的 `/bots`。页面没有玩家自己的文件夹，由页面导入它保存的机器人：
+
+- `import_bot_file(name, bytes)` 把机器人放到 `/bots/<name>`。`name` 必须是启动可以使用的机器人文件名（字母、数字、`-`、`_`、`.` 和空格，最长 64 字节，以 `.wasm` 结尾），文件最大 8 MiB。和 `import_spawn_file` 一样只能在两局之间调用。
+- `remove_bot_file(name)` 移除它，并返回文件夹中原来是否有它。
+- `probe` 在 `bots` 中列出该文件夹（每个文件的 `file` 和 `sha256`），遭遇战页面提供其中的机器人，启动的 `[HouseBots]` 也从这里读取。这些文件不会写进页面的存储：页面重新加载后要再次导入。
+
 回调内再次启动会被拒绝。JS 回调抛错不阻止退出，Rust 不等待回调返回的 Promise。
 
 已启动的引擎在 `engine-exited` 之后还会发送状态 `Exited`。示例宿主据此隐藏

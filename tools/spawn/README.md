@@ -42,6 +42,9 @@ directories (docs/en/spawn.md). Nothing here is used by ordinary play.
 * `AI=N` adds N computer houses after the humans; in relay mode `PLAYERS=1 AI=N` is one person
   against AI, and `ALONE=on` signs its certificate as a `VO2C` the relay orders alone, so the
   match runs through the relay and can be watched (`WATCHERS=1`).
+* `BOTS=A,B` copies those bot module files into every player's `Bots` folder and seats them on the
+  first computers in order (`[HouseBots]` with each file's digest, docs/en/spawn.md "Bot seats").
+  With `SPECTATORS` naming every source, the people watch the bots play each other.
 * `run.sh` builds nothing; it starts the relay (relay mode) and the mock, then
   both clients, waits for both processes to exit, and prints each client's
   exit status and `spawn_result.json` (docs/en/spawn.md "Results"; exit status 0

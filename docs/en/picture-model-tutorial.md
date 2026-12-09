@@ -67,7 +67,7 @@ are laid out, then change it or build your own.
 | Node names | `body` (required), `turret`, `barrel`, and optionally `shadow` (its own shadow mesh; without it the `body` casts the shadow). Several turrets are `turret1`, `turret2`, ... In Blender these are the object names. Keep the three side by side, not parented to each other. |
 | Facing | The front points forward. In Blender the front faces **-Y** (towards you in Front view) and +Z is up. The exporter turns this into glTF's +Y up and +Z forward. |
 | Origin | The point the unit stands on (the middle of its underside). |
-| Turret | Put the turret where it sits on the hull. The game turns it about the vertical line `TurretOffset=` in front of the origin; the barrel pitches about the turret's pivot, as `TUR.VXL` and `BARL.VXL` do. |
+| Turret | Model `turret` and `barrel` as `TUR.VXL` and `BARL.VXL` are made: seen from above, the turret's turning axis is on the origin; keep their height. How far forward the axis sits on the hull goes in the unit's `TurretOffset=`, in leptons like `ModelSize=` (the distance ÷ the `body`'s length × `ModelSize=`). The game moves the turret that far forward and turns it about that line; the barrel pitches about the turret's pivot. A turret modelled where it sits on the hull is moved forward twice and swings around instead of turning in place. |
 | Size | The model's own units don't matter. The game scales the model so the `body`'s front-to-back length is `ModelSize=` leptons (256 per cell), and the rest by the same factor. |
 | Materials | The base colour texture or colour, the normal texture, emissive (emissive parts ignore light) and the alpha mode are read. Metallic and roughness are ignored; light follows the original voxel rules. |
 

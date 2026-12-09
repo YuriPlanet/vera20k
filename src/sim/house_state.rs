@@ -635,7 +635,7 @@ pub struct HouseState {
     /// (`Brain=`, docs/en/vera-ai.md); default for every other house.
     /// An older save has no commander and continues with its original teams.
     #[serde(default)]
-    vera_commander: Option<Box<crate::sim::vera_commander::CommanderState>>,
+    vera_commander: Option<Box<crate::sim::commander_state::CommanderState>>,
     /// VERA improvement, test only: what sim-bench takes from a computer
     /// house in VERA AI's head-to-head runs ([`BenchHandicap`]). Default,
     /// so it changes nothing, in every game a player starts.
@@ -1142,6 +1142,7 @@ impl HouseState {
     }
 
     /// The base plan's anchor cell, written where the plan is (re)centred.
+    #[doc(hidden)]
     pub(crate) fn anchor_base_plan(&mut self, cell: (u16, u16)) {
         self.base_plan_center = cell;
     }
@@ -1259,6 +1260,7 @@ impl HouseState {
     }
 
     /// MultiplayPassive from the House's country ([`resolve_multiplay_passive`]).
+    #[doc(hidden)]
     pub(crate) fn resolve_multiplay_passive(
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
@@ -1270,7 +1272,7 @@ impl HouseState {
     /// Harness Houses that sit the match out (the benchmark and synthetic
     /// digest worlds) take `MultiplayPassive`, which the defeat gate and the
     /// game-over alive scan skip. A native House takes it only from its
-    /// country at construction ([`Self::resolve_multiplay_passive`]); no
+    /// country at construction (`Self::resolve_multiplay_passive`); no
     /// native write changes it later.
     pub fn make_multiplay_passive(&mut self) {
         self.multiplay_passive = true;
@@ -1361,6 +1363,7 @@ impl HouseState {
 
     /// House50E000's explicit primary write, called at Unit7398CE and scenario
     /// launch. It does not recalculate radius or replace alternate/BasePlan cells.
+    #[doc(hidden)]
     pub(crate) fn set_base_center(&mut self, cell: (u16, u16)) {
         self.base_center = Some(cell);
     }
@@ -1421,6 +1424,7 @@ impl HouseState {
         &mut self.ai_unit_choices
     }
 
+    /// The house's base plan, whose order VERA AI's commander changes.
     pub(crate) fn base_plan_mut(&mut self) -> &mut crate::sim::base_plan::BasePlanState {
         &mut self.base_plan
     }
@@ -1707,6 +1711,7 @@ impl HouseState {
 
     /// Whether VERA AI's commander owns this house's unit orders and suppresses
     /// native computer auto-hijacks (`RespondToBaseAttack` and idle `AreaGuard`).
+    #[doc(hidden)]
     pub(crate) fn commander_controls_units(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         self.plays_commander()
             && self
@@ -1728,6 +1733,7 @@ impl HouseState {
     /// Whether VERA AI's commander expands with MCVs, relocates MCVs to reach
     /// water for a Naval Yard, and selects among all live Construction Yards
     /// when placing Naval Yards and expansion Refineries.
+    #[doc(hidden)]
     pub(crate) fn commander_expands_bases(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         self.plays_commander()
             && self
@@ -1740,7 +1746,7 @@ impl HouseState {
     /// (`Brain=` at its difficulty, docs/en/vera-ai.md): it chooses what the
     /// house's factories build and leads its army, and the house draws none
     /// of the match's global AI triggers.
-    pub(crate) fn plays_commander(&self) -> bool {
+    pub fn plays_commander(&self) -> bool {
         !self.is_human && self.vera_commander.is_some()
     }
 
@@ -1776,7 +1782,7 @@ impl HouseState {
     /// ([`CommanderState::delay_first_think`]). One already seated keeps its
     /// time.
     ///
-    /// [`CommanderState::delay_first_think`]: crate::sim::vera_commander::CommanderState::delay_first_think
+    /// [`CommanderState::delay_first_think`]: crate::sim::commander_state::CommanderState::delay_first_think
     fn seat_vera_commander(
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
@@ -1798,6 +1804,7 @@ impl HouseState {
     }
 
     /// Resume the VERA team controller used before the Brutal commander.
+    #[doc(hidden)]
     pub(crate) fn keep_team_ai(&mut self) {
         self.vera_commander = None;
     }
@@ -1833,19 +1840,20 @@ impl HouseState {
     }
 
     /// VERA AI's commander state (docs/en/vera-ai.md).
-    pub fn vera_commander(&self) -> Option<&crate::sim::vera_commander::CommanderState> {
+    pub fn vera_commander(&self) -> Option<&crate::sim::commander_state::CommanderState> {
         self.vera_commander.as_deref()
     }
 
-    pub(crate) fn vera_commander_mut(
+    /// VERA AI's commander state, which the commander updates after a think.
+    pub fn vera_commander_mut(
         &mut self,
-    ) -> Option<&mut crate::sim::vera_commander::CommanderState> {
+    ) -> Option<&mut crate::sim::commander_state::CommanderState> {
         self.vera_commander.as_deref_mut()
     }
 
     /// The AI values this house reads: VERA AI's own where it plays VERA AI,
     /// else the match's rules.
-    pub(crate) fn ai_rules<'r>(
+    pub fn ai_rules<'r>(
         &self,
         rules: &'r crate::rules::ruleset::RuleSet,
     ) -> crate::rules::vera_ai::AiRules<'r> {
@@ -1868,7 +1876,7 @@ impl HouseState {
     /// thinks `array_index` frames on, wrapping at its `ThinkFrames=`
     /// ([`CommanderState::delay_first_think`]).
     ///
-    /// [`CommanderState::delay_first_think`]: crate::sim::vera_commander::CommanderState::delay_first_think
+    /// [`CommanderState::delay_first_think`]: crate::sim::commander_state::CommanderState::delay_first_think
     pub fn play_ai_profile(
         &mut self,
         profile: crate::rules::vera_ai::AiProfile,
@@ -3654,6 +3662,7 @@ pub struct BenchHandicap {
 
 impl BenchHandicap {
     /// The house's `IncomeMult` once the income cut is taken.
+    #[doc(hidden)]
     pub(crate) fn income(
         self,
         mult: crate::util::native_x87::NativeF32Bits,
@@ -4111,6 +4120,56 @@ mod outcome_tests {
 #[cfg(all(test, tests_sim_h_o))]
 mod difficulty_tests {
     use super::{HouseDifficulty, HouseState, NativeF64Bits};
+
+    #[test]
+    fn the_bench_income_cut_keeps_the_rest_of_the_income() {
+        use crate::sim::house_state::BenchHandicap;
+        use crate::util::native_x87::NativeF32Bits;
+        let mult = NativeF32Bits::from_bits(1.0f32.to_bits());
+        let kept = |cut| {
+            f32::from_bits(
+                BenchHandicap {
+                    income_cut: cut,
+                    ..Default::default()
+                }
+                .income(mult)
+                .bits(),
+            )
+        };
+        assert_eq!(kept(0), 1.0);
+        assert!((kept(10) - 0.9).abs() < 1e-6);
+        assert_eq!(kept(100), 0.0);
+        assert_eq!(kept(250), 0.0, "a cut past 100 takes all");
+    }
+
+    #[test]
+    fn commander_expands_bases_is_gated_by_profile_and_ini() {
+        use crate::rules::vera_ai::AiProfile;
+        use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+        use crate::sim::house_state::HouseDifficulty;
+
+        let rules_on = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena(&rules_on, 4);
+        let owner = sim.interner.get("Russians").unwrap();
+        {
+            let house = sim.houses.get_mut(&owner).unwrap();
+            house.set_difficulty_for_test(HouseDifficulty::Hard);
+            house.play_ai_profile(AiProfile::Vera, &rules_on, 0, 0);
+        }
+        assert!(sim.houses[&owner].commander_expands_bases(&rules_on));
+
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .play_ai_profile(AiProfile::Original, &rules_on, 0, 0);
+        assert!(
+            !sim.houses[&owner].commander_expands_bases(&rules_on),
+            "Original AI must never enable commander_expands_bases"
+        );
+    }
 
     #[test]
     fn campaign_can_admit_country_difficulty_biases() {
