@@ -149,10 +149,13 @@ jobs:
             exit 1
           fi
           # The desktop launcher ships beside the game under its version
-          # (launcher-installers.yml). Checked here, before hours of builds.
+          # (launcher-installers.yml), from its manifest and lock file, which
+          # its build reads with --locked. Checked here, before hours of builds.
           launcher="$(sed -n 's/^version = "\(.*\)"$/\1/p' integrations/launcher/src-tauri/Cargo.toml | head -n 1)"
-          if [ "$launcher" != "$version" ]; then
-            echo "::error::The launcher's version is '$launcher'; set integrations/launcher/src-tauri/Cargo.toml and its Cargo.lock entry to $version too."
+          locked="$(awk '$0 == "name = \"vera20k-desktop-launcher\"" { getline; print; exit }' \
+            integrations/launcher/src-tauri/Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
+          if [ "$launcher" != "$version" ] || [ "$locked" != "$version" ]; then
+            echo "::error::The launcher's version is '$launcher' (Cargo.toml) and '$locked' (Cargo.lock) in integrations/launcher/src-tauri; set both to $version."
             exit 1
           fi
           # UTC keeps installer names identical for maintainers in any timezone.
@@ -824,9 +827,9 @@ jobs:
   # source, not the installers, so they compile while the Mac images are
   # signed and notarized rather than after, and the update test only installs
   # and starts them. They start after the library tests, not with the builds:
-  # GitHub's free plan runs five macOS jobs at once, and the builds and tests
-  # hold four until then. Not needing the builds, they keep a run whose build
-  # failed going until they finish.
+  # GitHub's free plan runs five macOS jobs at once, and the builds, tests and
+  # the launcher's Mac build hold all five until then. Not needing the builds,
+  # they keep a run whose build failed going until they finish.
   update-programs:
     name: update test programs (${{ matrix.target }})
     needs: [prepare, test]
@@ -1138,7 +1141,8 @@ jobs:
         with:
           # Only the final installers: Windows, x64 Linux and the signed Intel
           # Mac image, not Mac staging or failure diagnostics. The next steps
-          # add the signed Apple Silicon image and the ARM64 Linux AppImage.
+          # add the signed Apple Silicon image, the ARM64 Linux AppImage and the
+          # launcher's three.
           pattern: '*-x64'
           path: dist
           merge-multiple: true
@@ -1193,6 +1197,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ github.sha }}
+          LAUNCHER: '1'
         run: bash .github/release/notes.sh notes.md
       - name: Create the tag and the release
         shell: bash
@@ -1332,6 +1337,7 @@ jobs:
           {
             echo "tag=v$version"
             echo "commit=$commit"
+            echo "launcher=$([ "${#launcher[@]}" -gt 0 ] && echo 1 || echo 0)"
           } >> "$GITHUB_OUTPUT"
       - name: Require Apple notarization before promotion
         shell: bash
@@ -1353,6 +1359,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ steps.source.outputs.commit }}
           PROMOTED_FROM: ${{ inputs.promote }}
+          LAUNCHER: ${{ steps.source.outputs.launcher }}
         run: bash .github/release/notes.sh notes.md
       - name: Create the draft release
         shell: bash

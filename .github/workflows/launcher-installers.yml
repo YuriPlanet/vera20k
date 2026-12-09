@@ -227,7 +227,8 @@ jobs:
             macos-universal)
               mount="$(mktemp -d)"
               hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$image" > /dev/null
-              trap 'hdiutil detach "$mount" > /dev/null' EXIT
+              # A busy image that will not detach must not fail a checked build.
+              trap 'hdiutil detach "$mount" > /dev/null || true' EXIT
               app="$mount/VERA 20 000 LAUNCHER.app"
               plist="$app/Contents/Info.plist"
               test -f "$plist" || { echo '::error::The image lacks VERA 20 000 LAUNCHER.app.'; exit 1; }
