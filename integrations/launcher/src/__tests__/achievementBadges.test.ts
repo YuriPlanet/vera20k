@@ -13,6 +13,7 @@ import {
   evaluateAchievements,
   formatAchievementProgressText,
   loadAchievementRecord,
+  lookupCampaignScenarioMedal,
   lookupMapMastery,
   normalizeMapMasteryKey,
   normalizeMapNameKey,
@@ -449,5 +450,15 @@ describe('achievementBadges feature module', () => {
     const signedOutWithOnlinePin = selectProfileShowcaseBadges(emptyEval, ['officer_commission', 'high_command']);
     expect(signedOutWithOnlinePin.every((b) => b.def.category !== 'multiplayer')).toBe(true);
     expect(signedOutWithOnlinePin.some((b) => b.def.id === 'officer_commission')).toBe(false);
+
+    // 5. lookupCampaignScenarioMedal normalizes path/.MAP extensions and returns highest difficulty
+    expect(
+      lookupCampaignScenarioMedal(
+        { 'all01umd.map': 1, 'maps/ALL01UMD.MAP': 2, SOV02SMD: 0 },
+        'ALL01UMD'
+      )
+    ).toBe(2);
+    expect(lookupCampaignScenarioMedal({ SOV02SMD: 0 }, 'SOV02SMD')).toBe(0);
+    expect(lookupCampaignScenarioMedal({ SOV02SMD: 0 }, 'SOV03UMD')).toBeUndefined();
   });
 });

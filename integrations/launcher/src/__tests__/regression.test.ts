@@ -4968,14 +4968,19 @@ describe('Frontend regression suite', () => {
     expect(app.state.topSection).toBe('multiplayer');
     expect(app.state.subTab).toBe('profile');
 
-    // 2. Commander Profile renders the player's current rank badge & progress without a static rank legend chart
+    // 2. Commander Profile keeps your rank emblem without OS clutter and highlights Campaign / Badges progress
     expect(document.querySelectorAll('[data-profile-badge-idx]').length).toBe(0);
     expect(document.getElementById('prof-badge-inspector')).toBeNull();
     const heroRankBadge = document.querySelector('#main-stage .rank-badge-hero[data-rank-badge="5"]');
     expect(heroRankBadge).not.toBeNull();
-    expect(heroRankBadge!.querySelector('title')?.textContent).toBe('Colonel · OS 32+');
-    expect(document.getElementById('main-stage')!.textContent).toContain('Colonel');
-    expect(document.getElementById('main-stage')!.textContent).toContain('General');
+    expect(heroRankBadge!.querySelector('title')?.textContent).toBe('Colonel');
+    const profileStageText = document.getElementById('main-stage')!.textContent || '';
+    expect(profileStageText).toContain('Colonel');
+    expect(profileStageText).not.toContain('OS 34.8');
+    expect(profileStageText).not.toContain('OS 32+');
+    expect(document.getElementById('prof-kpi-campaign')?.textContent).toContain('0/14');
+    expect(document.getElementById('prof-kpi-badges')?.textContent).toContain('/24');
+    expect(document.querySelectorAll('#prof-campaign-progress [data-prof-open-campaign]').length).toBe(14);
 
     document.getElementById('prof-avatar-toggle')!.click();
     const prismBtn = document.querySelector<HTMLButtonElement>('[data-profile-avatar="prism-tank"]')!;
@@ -9575,18 +9580,29 @@ describe('Frontend regression suite', () => {
         onlineUnlockedByAccount: {},
         pinnedIds: ['first_blood'],
       };
-      app.state.campaign.medals = { ALL01UMD: 1 };
+      app.state.campaign.medals = { ALL01UMD: 2, SOV03UMD: 1 };
       app.setUiLang('en');
       app.setTopSection('multiplayer', 'profile');
 
       const showcase = document.getElementById('prof-pinned-badges');
       expect(showcase).not.toBeNull();
       expect(showcase!.textContent).toContain('Accomplishments');
-      expect(showcase!.textContent).toContain('Campaign 1/14');
-      expect(showcase!.textContent).toContain('Skirmish 2W');
-      expect(showcase!.textContent).toContain('1 Map');
+      expect(document.getElementById('prof-kpi-campaign')?.textContent).toContain('2/14');
+      expect(document.getElementById('prof-kpi-badges')?.textContent).toContain('/24');
+      expect(document.getElementById('prof-kpi-skirmish')?.textContent).toContain('2');
+      expect(document.getElementById('prof-kpi-maps')?.textContent).toContain('1');
 
-      // Appears above Service Record in document order without any static Rank Insignia legend chart
+      // Campaign progress card displays 14 Allied/Soviet mission pips (Brutal star on ALL01UMD) and offline activity shows Mastered Maps
+      const campaignCard = document.getElementById('prof-campaign-progress');
+      expect(campaignCard).not.toBeNull();
+      expect(campaignCard!.textContent).toContain('2 / 14');
+      expect(campaignCard!.querySelectorAll('[data-prof-open-campaign]').length).toBe(14);
+      expect(campaignCard!.querySelector('[data-prof-open-campaign="ALL01UMD"]')?.textContent).toBe('★');
+      const activityCard = document.getElementById('prof-recent-activity');
+      expect(activityCard?.textContent).toContain('Mastered Maps');
+      expect(activityCard?.textContent).toContain('Heck Freeze Over');
+
+      // Appears above Recent Activity in document order without any static Rank Insignia legend chart
       expect(document.getElementById('prof-badge-inspector')).toBeNull();
       expect(document.querySelectorAll('[data-profile-badge-idx]').length).toBe(0);
       const openLbBtn = document.getElementById('prof-open-lb-btn');
@@ -9595,8 +9611,45 @@ describe('Frontend regression suite', () => {
         Boolean(showcase!.compareDocumentPosition(openLbBtn!) & Node.DOCUMENT_POSITION_FOLLOWING)
       ).toBe(true);
 
+      // Clicking a non-local Mastered Map Play button from Profile switches topSection to 'library' (not stuck on 'multiplayer')
+      const prevLocalMaps = app.state.localMaps;
+      const prevLibSearch = app.state.librarySearch;
+      app.state.localMaps = [];
+      document.querySelector<HTMLButtonElement>('[data-prof-play-map="heck"]')!.click();
+      expect(app.state.topSection).toBe('library');
+      expect(app.state.subTab).toBe('maps');
+      expect(app.state.librarySearch).toBe('Heck Freeze Over');
+
+      // Clicking a local Mastered Map Play button from Profile opens Skirmish with that map selected
+      app.state.localMaps = [
+        { path: '/maps/heck.yrm', filename: 'heck.yrm', name: 'Heck Freeze Over', maxPlayers: 8, width: 120, height: 120, description: '', gameModes: ['Battle'] } as any,
+      ];
+      app.setTopSection('multiplayer', 'profile');
+      document.querySelector<HTMLButtonElement>('[data-prof-play-map="heck"]')!.click();
+      expect(app.state.topSection).toBe('skirmish');
+      expect(app.state.skirmish.mapPath).toBe('/maps/heck.yrm');
+      app.state.localMaps = prevLocalMaps;
+      app.state.librarySearch = prevLibSearch;
+
+      // Clicking a specific Soviet mission pip jumps straight to that Soviet mission in Campaign
+      app.setTopSection('multiplayer', 'profile');
+      document.querySelector<HTMLButtonElement>('[data-prof-open-campaign="SOV03UMD"]')!.click();
+      expect(app.state.topSection).toBe('campaign');
+      expect(app.state.subTab).toBe('campaign');
+      expect(app.state.campaign.selectedScenario.toUpperCase()).toContain('SOV03UMD');
+
+      // Hero KPI shortcuts navigate cleanly
+      app.setTopSection('multiplayer', 'profile');
+      document.getElementById('prof-kpi-maps')!.click();
+      expect(app.state.topSection).toBe('library');
+      expect(app.state.subTab).toBe('maps');
+      app.setTopSection('multiplayer', 'profile');
+      document.getElementById('prof-kpi-skirmish')!.click();
+      expect(app.state.topSection).toBe('skirmish');
+      app.setTopSection('multiplayer', 'profile');
+
       // 6 visual medallion tiles rendered; pinned badge comes first and resets stale Collection filters on click
-      const tiles = showcase!.querySelectorAll<HTMLButtonElement>('[data-prof-open-badge]');
+      const tiles = document.querySelectorAll<HTMLButtonElement>('#prof-pinned-badges [data-prof-open-badge]');
       expect(tiles.length).toBe(6);
       expect(tiles[0].dataset.profOpenBadge).toBe('first_blood');
       expect(tiles[0].textContent).toContain('★');

@@ -127,7 +127,7 @@ export const PROFILE_SHOWCASE_BADGE_COUNT = 6;
 export const FAST_WIN_MAX_SEC = 360;
 export const MARATHON_WIN_MIN_SEC = 1800;
 
-const ALLIED_RETAIL_SCENARIOS = [
+export const ALLIED_RETAIL_SCENARIOS = [
   'ALL01UMD',
   'ALL02UMD',
   'ALL03UMD',
@@ -137,7 +137,7 @@ const ALLIED_RETAIL_SCENARIOS = [
   'ALL07SMD',
 ] as const;
 
-const SOVIET_RETAIL_SCENARIOS = [
+export const SOVIET_RETAIL_SCENARIOS = [
   'SOV01UMD',
   'SOV02SMD',
   'SOV03UMD',
@@ -247,6 +247,19 @@ export function createEmptyAchievementRecord(): AchievementRecord {
 function normalizeCampaignScenarioStem(raw: string): string {
   const leaf = raw.trim().split(/[\\/]/).pop() || raw.trim();
   return leaf.toUpperCase().replace(/\.(MAP|YRM|MPR|MMX)$/i, '');
+}
+
+export function lookupCampaignScenarioMedal(
+  medals: CampaignMedalsMap,
+  scenarioStem: string
+): 0 | 1 | 2 | undefined {
+  const target = normalizeCampaignScenarioStem(scenarioStem);
+  let best: 0 | 1 | 2 | undefined;
+  for (const [rawKey, diff] of Object.entries(medals)) {
+    if (normalizeCampaignScenarioStem(rawKey) !== target) continue;
+    if (best === undefined || diff > best) best = diff;
+  }
+  return best;
 }
 
 function countCampaignClears(medals: CampaignMedalsMap, scenarios: readonly string[]): number {
