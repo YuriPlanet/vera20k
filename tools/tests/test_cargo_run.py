@@ -391,7 +391,8 @@ class CargoRunTests(unittest.TestCase):
             for line in filter(None, listing.splitlines()):
                 package, version, *rest = line.replace(' (*)', '').split(' ')
                 if package != 'vera20k' and not rest[:1] == ['(proc-macro)']:
-                    features[package, version] = rest[-1] if rest and not rest[-1].startswith('(') else ''
+                    feat = rest[-1] if rest and not rest[-1].startswith('(') else ''
+                    features.setdefault((package, version), set()).add(feat)
             return features
         core = tree('-p', 'vera20k-core', '--features', ','.join(cargo_run.WORKSPACE_CORE_FEATURES))
         workspace = tree('--workspace')

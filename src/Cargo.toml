@@ -49,6 +49,7 @@ required-features = ["test-support"]
 map-in-core = ["map_in_core"]
 net = ["net"]
 play-cli = ["play_cli"]
+release-save-tests = ["sim::snapshot::release_save_tests"]
 rules-in-core = ["rules_in_core", "retail_battle_fixture"]
 scenario = ["headless_scenario", "skirmish_launch"]
 sim-a-b = ["sim::a", "sim::b"]
@@ -112,6 +113,7 @@ test-focus = []
 tests-map-in-core = []
 tests-net = []
 tests-play-cli = []
+tests-release-save-tests = []
 tests-rules-in-core = []
 tests-scenario = []
 tests-sim-a-b = []
@@ -181,6 +183,8 @@ log = { workspace = true }
 # lockfile already carries libc 0.2.
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 rayon = "1.11"
+# Identify a selected save even through a hard link or symlink.
+same-file = "1.0.6"
 tempfile = "=3.27.0"
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]

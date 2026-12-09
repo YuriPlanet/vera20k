@@ -1285,6 +1285,7 @@ fn think(
         repair_engineer,
         repair_carrier,
         lift_wanted: state.army.lift_wanted,
+        lift_seats: army::lift_seats_needed(&view, &state.memory, profiles, tuning, &state.army),
         balance: tuning.balance_fronts,
         siege_pressure,
         wants_spy,

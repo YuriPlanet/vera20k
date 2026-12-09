@@ -22,6 +22,17 @@ pub fn map_with<T: Sync, S: Clone + Send, R: Send>(
 ) -> Vec<R> {
     items.iter().map(|item| work(&mut init, item)).collect()
 }
+pub(crate) fn map_indices_with_worker_init<S, R: Send>(
+    len: usize,
+    init: impl Fn() -> S + Sync,
+    work: impl Fn(&mut S, usize) -> R + Sync,
+) -> Vec<R> {
+    if len == 0 {
+        return Vec::new();
+    }
+    let mut state = init();
+    (0..len).map(|index| work(&mut state, index)).collect()
+}
 pub(crate) fn select_indices(len: usize, keep: impl Fn(usize) -> bool + Sync) -> Vec<usize> {
     (0..len).filter(|&i| keep(i)).collect()
 }
@@ -70,6 +81,15 @@ mod tests {
         assert_eq!(
             map_with(&input, Vec::new(), work),
             native::map_with(&input, Vec::new(), work)
+        );
+        let init_work = |scratch: &mut Vec<usize>, index: usize| {
+            scratch.clear();
+            scratch.push(index * 3 + 1);
+            scratch[0]
+        };
+        assert_eq!(
+            map_indices_with_worker_init(17, Vec::new, init_work),
+            native::map_indices_with_worker_init(17, Vec::new, init_work)
         );
         assert_eq!(
             select_indices(17, |x| x % 3 == 0),
