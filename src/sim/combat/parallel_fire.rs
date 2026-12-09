@@ -1496,6 +1496,7 @@ fn compute_pure_infantry(
             sequences,
             obj.movement_zone,
             obj.crawls,
+            view.rules.ra2(),
             next_fear,
             view.session.game_options(),
             || {
@@ -1622,6 +1623,7 @@ fn compute_pure_infantry(
                 sequences,
                 obj.movement_zone,
                 obj.crawls,
+                view.rules.ra2(),
                 next_fear,
                 view.session.game_options(),
                 || {

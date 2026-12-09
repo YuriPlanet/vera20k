@@ -590,9 +590,10 @@ fn hover_starts_past_zero(
 /// `requested` by force with no random start while the infantryman's fear
 /// is `fear`, refuses before it writes or plays anything: the request has
 /// no record or no frames (`0x0051D70F`), a falling paradropper keeps
-/// Paradrop (`0x0051D722`), Down needs `Crawls=` (`0x0051D77A`), or, after
-/// the airborne and fear remaps (`0x0051D8BF..0x0051D906`), the action
-/// asked for is the one playing (`0x0051D9C7`). `high_flying` answers the
+/// Paradrop (`0x0051D722`), Down needs `Crawls=` in YR (`0x0051D77A`,
+/// skipped in RA2), or, after the airborne and fear remaps
+/// (`0x0051D8BF..0x0051D906`), the action asked for is the one playing
+/// (`0x0051D9C7`). `high_flying` answers the
 /// airborne test (vtable `+0x54`), asked of every Ready that gets this far.
 ///
 /// `None` when the answer turns on more than the infantryman and his type:
@@ -605,6 +606,7 @@ pub(crate) fn forced_do_action_refused(
     sequences: Option<&crate::rules::animation_sequence::SequenceSet>,
     movement_zone: MovementZone,
     crawls: bool,
+    ra2: bool,
     fear: u16,
     high_flying: impl FnOnce() -> bool,
     requested: i32,
@@ -616,7 +618,9 @@ pub(crate) fn forced_do_action_refused(
         return Some(true);
     }
     let current = actor.mission_leaf.as_infantry()?.doing();
-    if (current == DO_PARADROP && actor.is_falling_down()) || (requested == DO_DOWN && !crawls) {
+    if (current == DO_PARADROP && actor.is_falling_down())
+        || (requested == DO_DOWN && !crawls && !ra2)
+    {
         return Some(true);
     }
     if (requested == DO_WALK && actor.seldom.slave.owner().is_some())
@@ -658,6 +662,7 @@ pub(crate) fn plan_pure_infantry_do_action(
     sequences: Option<&crate::rules::animation_sequence::SequenceSet>,
     movement_zone: MovementZone,
     crawls: bool,
+    ra2: bool,
     fear: u16,
     game_options: &crate::sim::game_options::GameOptions,
     high_flying: impl FnOnce() -> bool,
@@ -671,7 +676,9 @@ pub(crate) fn plan_pure_infantry_do_action(
     if !sequence_has_frames(sequences, requested) {
         return Some(None);
     }
-    if (current == DO_PARADROP && actor.is_falling_down()) || (requested == DO_DOWN && !crawls) {
+    if (current == DO_PARADROP && actor.is_falling_down())
+        || (requested == DO_DOWN && !crawls && !ra2)
+    {
         return Some(None);
     }
     if (requested == DO_WALK && actor.seldom.slave.owner().is_some())
@@ -799,7 +806,11 @@ pub(super) fn apply_infantry_do_action(
     if current == DO_PARADROP && actor.is_falling_down() {
         return Ok(false);
     }
-    if requested == DO_DOWN && !facts.crawls {
+    // YR added the `Crawls=` gate at 0x0051D77A, which refuses Down for
+    // dogs/Flak troopers. Retail RA2 has no such gate: they still lie
+    // down and inherit the no-Crawls 1.5x prone speed from 0x00521DBC.
+    // ra2mode_fixes.asm skips the check only in RA2 mode; keep YR intact.
+    if requested == DO_DOWN && !facts.crawls && !rules.ra2() {
         return Ok(false);
     }
     // Steam gamemd51D739..51D773: SlaveOwner, nonzero Storage and
