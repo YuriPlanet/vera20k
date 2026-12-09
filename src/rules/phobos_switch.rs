@@ -38,6 +38,10 @@
 //! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
 //! a SuperWeaponType's sidebar keys).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
+//! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
+//! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects
+//! one, and the resolver's owner clears the aliases again if the master switch
+//! says no.
 //! Retail data holds none of these keys, so a retail game plays as gamemd.
 //!
 //! The game's own `[General] Phobos=` is the data master switch: `yes` plays
@@ -74,6 +78,14 @@ use crate::util::phobos_launch::PhobosSetting;
 pub fn phobos_read<T>(read: impl FnOnce() -> T) -> T {
     let _phobos = crate::rules::ares_switch::phobos_reads();
     read()
+}
+
+/// Note that a `Locomotor=` value selected a Phobos semantic alias rather than
+/// a CLSID. The synthetic key makes the alias one of the game's Phobos inputs;
+/// `RuleSet::from_processed_rules` clears the alias-selected kinds again when
+/// the master switch or the player's setting keeps Phobos off.
+pub(crate) fn note_locomotor_alias() {
+    crate::rules::ares_switch::note_phobos_key("Locomotor", "Alias");
 }
 
 /// The Phobos-only keys the processing passes found and the launch's setting.

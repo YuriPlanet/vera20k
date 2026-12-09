@@ -89,9 +89,32 @@ impl RuleSet {
         rules.npatch = npatch_inputs.decide(npatch_global, &reads);
         rules.npatch_fixes = npatch_inputs.fixes(npatch_global);
         rules.clear_npatch_superweapon_actions();
+        if !rules.phobos {
+            rules.clear_phobos_locomotor_aliases();
+        }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
         rules.apply_ra2(crate::util::ra2_launch::enabled());
         Ok(rules)
+    }
+
+    /// A Phobos semantic `Locomotor=` alias is parsed in every build so the
+    /// switch can see it. If the setting, `[General] Phobos=no` or the absence
+    /// of any other Phobos input keeps Phobos off, the alias has no effect:
+    /// restore the type constructor's Teleport seed. Braced CLSIDs never carry
+    /// the flag and keep their value.
+    fn clear_phobos_locomotor_aliases(&mut self) {
+        for object in &mut self.object_list {
+            if object.locomotor_alias {
+                object.locomotor = crate::rules::locomotor_type::DEFAULT_INSTALLED_KIND;
+                object.locomotor_alias = false;
+            }
+        }
+        for warhead in &mut self.warhead_types {
+            if warhead.locomotor_alias {
+                warhead.locomotor = crate::rules::locomotor_type::DEFAULT_INSTALLED_KIND;
+                warhead.locomotor_alias = false;
+            }
+        }
     }
 
     /// A patch action name that survives in a game where NPatch does not play
