@@ -127,6 +127,81 @@ fn an_undeploysinto_building_stays_admissible() {
     );
 }
 
+/// RA2's ID match (game.exe `0x006F7610`) compares IDs only, with no
+/// CanBeSelectedNow or `UndeploysInto=` arm (YR `0x00732C57..0x00732C83`), so
+/// a plain power plant is type-selected without Ares or Phobos. YR keeps the
+/// `UndeploysInto=` gate.
+#[test]
+fn ra2_admits_a_plain_building_without_the_phobos_switch() {
+    let (sim, order) = two_buildings("GAPOWR");
+    let mut rules = rules("");
+    assert!(!rules.ra2(), "a new rule set starts in YR mode");
+    assert!(!rules.phobos());
+    assert!(!rules.structure_type_selectable("GAPOWR"));
+    assert!(
+        tap(sim.entities(), &order, &rules, sim.interner()).is_empty(),
+        "YR keeps the native UndeploysInto gate"
+    );
+
+    rules.set_ra2_for_test(true);
+    assert!(rules.structure_type_selectable("GAPOWR"));
+    assert_eq!(
+        tap(sim.entities(), &order, &rules, sim.interner()),
+        vec![1, 2],
+        "RA2 type-selects every building of the listed type"
+    );
+}
+
+/// RA2's first press keeps to the screen and the next widens to the map,
+/// buildings included: game.exe's screen pass (`0x006F749E..0x006F751D`)
+/// and map pass (`0x006F7569..0x006F758F`) both walk buildings, and its ID
+/// match (`0x006F7610`) asks nothing more.
+#[test]
+fn ra2_type_select_takes_the_screens_buildings_then_the_maps() {
+    let mut sim = Simulation::new();
+    let owner = sim.intern("me");
+    let ty = sim.intern("GAPOWR");
+    for id in [1u64, 2, 3] {
+        sim.entities_mut_for_test().insert(structure(id, owner, ty));
+    }
+    let mut rules = rules("");
+    rules.set_ra2_for_test(true);
+    let press = |selection: &[u64]| {
+        compute_type_select_tap_with_playfield(
+            sim.entities(),
+            &[1, 2],
+            &[1, 2, 3],
+            selection,
+            None,
+            Some("me"),
+            Some(&rules),
+            Some(sim.interner()),
+            false,
+            false,
+        )
+    };
+    let first = press(&[1]);
+    assert_eq!(first.outcome, TypeSelectOutcome::Screen);
+    assert_eq!(
+        first.mutation.select,
+        vec![1, 2],
+        "the screen's power plants"
+    );
+    let second = press(&[1, 2]);
+    assert_eq!(second.outcome, TypeSelectOutcome::Map);
+    assert_eq!(second.mutation.select, vec![1, 2, 3], "then the map's");
+}
+
+/// The RA2 path does not depend on either extension being loaded.
+#[test]
+fn ra2_type_select_does_not_need_ares_or_phobos() {
+    let mut rules = rules("Phobos=no\n");
+    assert!(!rules.phobos());
+    assert!(!rules.ares());
+    rules.set_ra2_for_test(true);
+    assert!(rules.structure_type_selectable("GAPOWR"));
+}
+
 #[test]
 fn the_switch_admits_every_building() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);
