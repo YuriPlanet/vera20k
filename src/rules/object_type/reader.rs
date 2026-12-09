@@ -416,13 +416,15 @@ impl ObjectType {
                 None
             },
             // Phobos keeps this in AircraftTypeExt, so a non-aircraft section
-            // carries no value even when it repeats the key.
-            #[cfg(feature = "phobos")]
-            fly_no_wobbles: if category == ObjectCategory::Aircraft {
-                section.read_phobos_nullable_bool("FlyNoWobbles", None)
-            } else {
-                None
-            },
+            // carries no value even when it repeats the key. The reader opens
+            // the Phobos scope: the key itself is what switches Phobos on.
+            fly_no_wobbles: phobos_read(|| {
+                if category == ObjectCategory::Aircraft {
+                    section.read_phobos_nullable_bool("FlyNoWobbles", None)
+                } else {
+                    None
+                }
+            }),
             laser_target_color: phobos_read(|| {
                 section.read_phobos_nullable_int("LaserTargetColor", None)
             }),

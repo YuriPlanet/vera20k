@@ -20,11 +20,12 @@
 //! with the native TechnoType `Power` values), the AI's spare power (`[AI]
 //! EnablePowerSurplus`, `PowerSurplus.ScaleToDrainAmount`), the target zone
 //! scan (a TechnoType's `TargetZoneScanType`), the target scan/guard range (a
-//! TechnoType's `AreaGuardRange` and `MaxGuardRange`), the image swap (`[General]
-//! ArtImageSwap`), the airstrike flare colours (`[AudioVisual]
-//! AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a TechnoType's
-//! `LaserTargetColor` and `AirstrikeLineColor`), and airstrike target
-//! eligibility (a TechnoType's
+//! TechnoType's `AreaGuardRange` and `MaxGuardRange`), the fly wobble switch
+//! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
+//! image swap (`[General] ArtImageSwap`), the airstrike flare colours
+//! (`[AudioVisual] AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a
+//! TechnoType's `LaserTargetColor` and `AirstrikeLineColor`), and airstrike
+//! target eligibility (a TechnoType's
 //! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), and the
 //! alternate fire FLH space/carrier gates (`[General]` and a TechnoType's
 //! `AlternateFLH.OnTurret` and `AlternateFLH.ApplyVehicle`), and the live

@@ -466,18 +466,14 @@ fn aircraft_body_offset_y(
     };
     let height = entity.place.flight_height;
     let base = entity.place.landing_base;
-    let _ = rules;
     // MainTick renders before Logic55DC9E, then increments at55DE7E/81.
     // The next Draw_Point4CF8D8 reads that committed global frame directly.
-    // Original4CF8B1 tests TechnoType+0xC95; a Phobos build resolves
-    // FlyNoWobbles against [AudioVisual] instead.
-    #[cfg(feature = "phobos")]
+    // Original4CF8B1 tests TechnoType+0xC95; VERA resolves FlyNoWobbles there
+    // when Phobos plays, otherwise that method returns the retail value.
     let no_wobbles = rules.map_or_else(
         || object.is_dropship(),
         |rules| rules.fly_no_wobbles_for(object),
     );
-    #[cfg(not(feature = "phobos"))]
-    let no_wobbles = object.is_dropship();
     let delta = crate::render::locomotor_visual::fly_draw_point_y(
         frame, no_wobbles, taking_off, landing, height, base,
     ) as f32;

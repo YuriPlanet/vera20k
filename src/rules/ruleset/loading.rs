@@ -1682,10 +1682,10 @@ impl RuleSet {
         #[cfg(feature = "phobos")]
         let selection_flash =
             crate::rules::phobos_selection_flash::SelectionFlashGlobals::from_ini(ini);
-        #[cfg(feature = "phobos")]
-        let fly_no_wobbles = ini
-            .section("AudioVisual")
-            .and_then(|section| section.read_phobos_nullable_bool("FlyNoWobbles", None));
+        let fly_no_wobbles = crate::rules::phobos_switch::phobos_read(|| {
+            ini.section("AudioVisual")
+                .and_then(|section| section.read_phobos_nullable_bool("FlyNoWobbles", None))
+        });
         let power_plant_enhancer =
             crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals::from_ini(ini);
         #[cfg(feature = "phobos")]
@@ -2096,7 +2096,6 @@ impl RuleSet {
             sw_sidebar,
             #[cfg(feature = "phobos")]
             selection_flash,
-            #[cfg(feature = "phobos")]
             fly_no_wobbles,
             power_plant_enhancer,
             #[cfg(feature = "phobos")]
