@@ -353,8 +353,9 @@ fn a_miner_enters_the_players_refinery_unless_a_tank_owns_the_cursor() {
 /// armed player's object), so YR's arm, which runs only for Select
 /// (`0x00740134`), never asks, and the tank cannot enter. RA2's asks, and
 /// the tank is sent in, Alt or not: Alt's Move comes from Techno's
-/// What_Action (game.exe `0x006CC8CC..0x006CC8FA`), before the arm. An
-/// ally's power plant admits no one in either mode.
+/// What_Action (game.exe `0x006CC8CC..0x006CC8FA`), before the arm. In YR
+/// Alt stays a force-move. An ally's power plant admits no one in either
+/// mode.
 #[test]
 fn ra2_sends_an_armed_tank_into_an_allys_service_depot() {
     let Some((retail, registry)) = retail() else {
@@ -390,29 +391,34 @@ fn ra2_sends_an_armed_tank_into_an_allys_service_depot() {
                 &registry,
                 tank,
                 depot,
-                OrderModifier::Normal,
+                OrderModifier::ForceMove,
                 true,
-            ) == Some(CursorId::Enter),
-            ra2,
+            ),
+            Some(if ra2 { CursorId::Enter } else { CursorId::Move }),
             "Alt, ra2 {ra2}"
         );
-        let mut selected = vec![tank];
-        let orders = entry_orders(
-            &sim,
-            rules,
-            &selected.clone(),
-            &mut selected,
-            &hover(depot),
-            OrderModifier::Normal,
-            false,
-            Some(&registry),
-        );
-        if ra2 {
-            assert_eq!(orders, Some(vec![enter(tank, depot)]));
-            assert!(selected.is_empty());
-        } else {
-            assert_eq!(orders, None);
-            assert_eq!(selected, [tank]);
+        for (modifier, alt) in [
+            (OrderModifier::Normal, false),
+            (OrderModifier::ForceMove, true),
+        ] {
+            let mut selected = vec![tank];
+            let orders = entry_orders(
+                &sim,
+                rules,
+                &selected.clone(),
+                &mut selected,
+                &hover(depot),
+                modifier,
+                alt,
+                Some(&registry),
+            );
+            if ra2 {
+                assert_eq!(orders, Some(vec![enter(tank, depot)]), "alt {alt}");
+                assert!(selected.is_empty(), "alt {alt}");
+            } else {
+                assert_eq!(orders, None, "alt {alt}");
+                assert_eq!(selected, [tank], "alt {alt}");
+            }
         }
 
         let (sim, power, tank, _) = scene_with(rules, "GAPOWR", "Russians");
@@ -429,6 +435,59 @@ fn ra2_sends_an_armed_tank_into_an_allys_service_depot() {
             None,
             "ra2 {ra2}"
         );
+    }
+}
+
+/// YR's Fly NoEnter (`0x0074018D..0x0074019C`) answers only for base action
+/// Select, as over the player's own depot. Over an ally's depot a Night
+/// Hawk's base action is 0 and Alt's is Move; RA2's arm never answers
+/// NoEnter, so in RA2 mode both still stand rather than ordering nothing.
+#[test]
+fn a_night_hawk_keeps_its_base_action_over_an_allys_depot() {
+    let Some((retail, registry)) = retail() else {
+        return;
+    };
+    for ra2 in [false, true] {
+        let mut rules = retail.rules.clone();
+        rules.set_ra2_for_test(ra2);
+        let rules = &rules;
+        for (house, expected) in [
+            ("Americans", Some(crate::sim::world::EntryClickAction::NoEnter)),
+            ("Russians", None),
+        ] {
+            let (mut sim, depot, _, _) = scene_with(rules, "GADEPT", house);
+            let hawk = sim
+                .spawn_object("SHAD", "Americans", 13, 13, 0, rules)
+                .expect("night hawk");
+            assert_eq!(
+                entry_action(
+                    &sim,
+                    rules,
+                    hawk,
+                    depot,
+                    OrderModifier::Normal,
+                    false,
+                    Some(&registry)
+                ),
+                expected,
+                "{house}'s depot, ra2 {ra2}"
+            );
+            if house == "Russians" {
+                assert_eq!(
+                    entry_action(
+                        &sim,
+                        rules,
+                        hawk,
+                        depot,
+                        OrderModifier::ForceMove,
+                        true,
+                        Some(&registry)
+                    ),
+                    None,
+                    "Alt over the ally's depot, ra2 {ra2}"
+                );
+            }
+        }
     }
 }
 

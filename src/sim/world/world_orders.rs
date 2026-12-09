@@ -300,7 +300,8 @@ pub enum EntryBaseAction {
     /// Select (7): the building rows and the passenger rows.
     Select,
     /// Any other base action, such as Alt's Move (1): the passenger rows
-    /// only.
+    /// only, and in RA2 mode a Unit's building arm, which asks over any
+    /// base action (game.exe `0x00703E7B`).
     Other,
 }
 
@@ -1250,7 +1251,9 @@ impl Simulation {
     /// with it (`0x004F9A90`), not being warped out (vt+0x1D4), sends CAN_LOAD
     /// (`0x0074017E`, [`can_load_query`]). Any answer but ROGER leaves Select
     /// (`None`), as a busy, unpowered or selling refinery gives a miner.
-    /// Producer-side, like [`Self::unit_repair_action`].
+    /// Producer-side, like [`Self::unit_repair_action`]. RA2's arm (game.exe
+    /// `0x00703E7B..0x00703EC5`) asks the same over any base action, and the
+    /// entry click chain runs it so in RA2 mode.
     ///
     /// [`can_load_query`]: crate::sim::radio::receive::can_load_query
     pub fn unit_building_click_action(
@@ -1415,11 +1418,17 @@ fn unit_building_click_action_with(
 /// census). DORMANT.
 ///
 /// RESIDUAL (RA2 mode): game.exe's arm answers Enter for every ROGER
-/// (`0x00703EC5`); it has no warp test and no Fly NoEnter or Grind answer,
-/// which are YR's (`0x0074018D..0x007401BC`). RA2's `MovementZone=Fly`
-/// vehicles (ZEP, SHAD, HIND) still answer NoEnter here. It also runs for
-/// base action Attack, which never reaches this layer
-/// (`context_order::entry`).
+/// (`0x00703EC5`). It has no warp test (YR `0x00740160..0x0074016D`) and no
+/// Fly NoEnter or Grind answer (YR `0x0074018D..0x007401BC`). A Unit's Grind
+/// cannot arise in RA2 mode, as a `Cloning=` building admits only infantry,
+/// but a `MovementZone=Fly` vehicle the building admits (SHAD; HIND is not
+/// buildable, and ZEP's `BalloonHover=` fails CAN_LOAD) still answers
+/// NoEnter for base action Select. For any other base action that NoEnter
+/// is dropped and the base action stands. The arm also runs for base
+/// actions Attack (Ctrl) and GuardArea (Ctrl+Alt), which never reach this
+/// layer (`context_order::entry`): in game.exe Ctrl or Ctrl+Alt with a Unit
+/// over a friendly depot, refinery or naval yard that admits it sends it
+/// in, where VERA fires or guards.
 ///
 /// RESIDUAL: the depot row first scans the Aircraft type's `Dock=` list
 /// (`+0x3E8`) for the building's type; one listed asks for a free radio
@@ -1509,7 +1518,9 @@ pub fn entry_click_action_with(
         EntityCategory::Unit => {
             // RA2's arm (game.exe `0x00703E7B..0x00703EC5`) has no base-action
             // test: it asks CAN_LOAD over the base action, so an armed tank
-            // over an ally's Service Depot answers Enter.
+            // over an ally's Service Depot answers Enter. It never answers
+            // NoEnter; YR's Fly NoEnter (`0x0074018D..0x0074019C`) stays on
+            // the Select base it had, and any other base action stands.
             let building = if select || rules.ra2() {
                 unit_building_click_action_with(
                     occupancy,
@@ -1524,7 +1535,8 @@ pub fn entry_click_action_with(
                 )
             } else {
                 None
-            };
+            }
+            .filter(|&action| select || action != EntryClickAction::NoEnter);
             if building == Some(EntryClickAction::NoEnter) {
                 return building;
             }
