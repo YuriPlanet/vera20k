@@ -3976,6 +3976,7 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
+ "vera20k-map",
  "vera20k-rules",
  "vera20k-sim",
  "vera20k-util",

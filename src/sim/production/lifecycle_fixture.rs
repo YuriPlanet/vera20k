@@ -293,3 +293,52 @@ pub fn prerequisite_loss_cancellation_fixture(
     );
     assert_eq!(sender.state_hash(), receiver.state_hash());
 }
+
+pub(super) fn children(sim: &Simulation, parent: u64) -> Vec<u64> {
+    let ids: Vec<_> =
+        if let Some(manager) = sim.substrate.entities.get(parent).unwrap().spawn_manager() {
+            manager
+                .slots()
+                .iter()
+                .map(|slot| slot.spawn().unwrap())
+                .collect()
+        } else {
+            sim.substrate
+                .slave_managers
+                .get(parent)
+                .map(|manager| manager.slaves().collect())
+                .unwrap_or_default()
+        };
+    for &id in &ids {
+        let child = sim
+            .substrate
+            .entities
+            .get(id)
+            .expect("held manager child remains represented");
+        assert!(child.lifecycle.in_limbo() && !child.lifecycle.cell_marked());
+        assert!(
+            child.seldom.spawn_owner_id.owner() == Some(parent)
+                || child.seldom.slave.owner() == Some(parent)
+        );
+    }
+    ids
+}
+
+pub(super) fn assert_constructor_words(
+    sim: &Simulation,
+    parent: u64,
+    expected: &mut crate::sim::rng::SimRng,
+) {
+    for id in std::iter::once(parent).chain(children(sim, parent)) {
+        let word = (expected.next_u32() & 0xffff) as u16;
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(id)
+                .unwrap()
+                .techno_ctor_random_word(),
+            word
+        );
+    }
+    assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
+}

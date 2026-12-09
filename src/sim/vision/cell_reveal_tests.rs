@@ -1,7 +1,8 @@
 //! Original MapCell/cache controls. Fixture inputs are native supplied storage;
 //! expected values are executed bytes, never a second edge-frame algorithm.
+use super::cell_reveal_fixture::seed_cell;
 use super::*;
-use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_clear_cell};
+use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::vision::MapTransition;
 use crate::util::save_codec;
 use serde_json::{Value, json};

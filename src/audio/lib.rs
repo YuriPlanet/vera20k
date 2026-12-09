@@ -35,7 +35,11 @@
 pub mod audio;
 
 // The engine's layers, as `crate::...` the way the client names them.
-use vera20k_rules::{assets, rules};
+#[cfg(test)]
+use vera20k_map::rules;
+use vera20k_rules::assets;
+#[cfg(not(test))]
+use vera20k_rules::rules;
 use vera20k_sim::sim;
 use vera20k_util::util;
 

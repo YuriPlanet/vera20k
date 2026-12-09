@@ -825,7 +825,7 @@ fn naval_delivery_nonzero_canenter_refunds_without_trying_second_producer() {
             .test_arm_ready(americans, ProductionCategory::Ship)
     );
 
-    let held = super::lifecycle_tests::held_id(&sim, americans, ProductionCategory::Ship);
+    let held = super::lifecycle_fixture::held_id(&sim, americans, ProductionCategory::Ship);
     let credits = credits_for_owner(&sim, "Americans");
     assert!(
         !super::dispatch_production_changes_for_tests(&mut sim, &rules),
@@ -968,7 +968,7 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
             .factories_mut()
             .test_arm_ready(americans, ProductionCategory::Ship)
     );
-    let refused = super::lifecycle_tests::held_id(&sim, americans, ProductionCategory::Ship);
+    let refused = super::lifecycle_fixture::held_id(&sim, americans, ProductionCategory::Ship);
     let entity_count = sim.substrate.entities.len();
     let owned_units = owned_object_counts(&sim.substrate.entities, americans).1;
     let credits = credits_for_owner(&sim, "Americans");
@@ -987,7 +987,7 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
         "the caller resolves FNPC's sentinel and restamps the retained dummy"
     );
     assert!(!sim.substrate.entities.contains(refused));
-    let successor = super::lifecycle_tests::held_id(&sim, americans, ProductionCategory::Ship);
+    let successor = super::lifecycle_fixture::held_id(&sim, americans, ProductionCategory::Ship);
     assert!(
         successor > refused,
         "Exit0 destroys before StartNextQueued constructs"
@@ -1001,7 +1001,7 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
     assert!(factory.queue.is_empty());
     let object = sim.substrate.entities.get(successor).unwrap();
     assert!(object.lifecycle.in_limbo() && !object.lifecycle.cell_marked());
-    super::lifecycle_tests::assert_constructor_words(&sim, successor, &mut expected);
+    super::lifecycle_fixture::assert_constructor_words(&sim, successor, &mut expected);
     assert_eq!(sim.substrate.entities.len(), entity_count);
     assert_eq!(
         owned_object_counts(&sim.substrate.entities, americans).1,
@@ -1018,7 +1018,7 @@ fn naval_empty_fnpc_refunds_then_a_fresh_successor_records_delivery_once() {
         &mut sim, &rules
     ));
     assert_eq!(
-        super::lifecycle_tests::held_id(&sim, americans, ProductionCategory::Ship),
+        super::lifecycle_fixture::held_id(&sim, americans, ProductionCategory::Ship),
         successor
     );
     assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());

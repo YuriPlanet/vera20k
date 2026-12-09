@@ -59,6 +59,7 @@ web-sys = { version = "0.3", optional = true, features = ["AudioContext", "BaseA
 [dev-dependencies]
 vera20k-util = { path = "../util", features = ["test-support"] }
 vera20k-rules = { path = "../rules", features = ["test-support"] }
+vera20k-map = { path = "../map", features = ["test-support"] }
 vera20k-sim = { path = "../sim", features = ["dev-overlays", "test-support"] }
 
 [lints]

@@ -102,7 +102,7 @@ pub fn native_map_cell_fixture(
     (fog, terrain)
 }
 
-fn seed_cell(view: &mut OwnerVisibility, key: VisibilityCell, input: &Value) {
+pub(super) fn seed_cell(view: &mut OwnerVisibility, key: VisibilityCell, input: &Value) {
     let (knowledge, ground, cache) = view.map_cell_parts_mut(key);
     let flags = input["flags"].as_u64().unwrap() as u32;
     *ground = input["alt"].as_u64().unwrap() as u8;
