@@ -180,21 +180,40 @@ impl PhobosDrawGlobals {
 /// One `Promotable<SHPStruct*>/Promotable<int>/Vector3D<int>` slot set. The
 /// image slot keeps every applied file name oldest-first: a load tries newest
 /// first, so a file that fails keeps the earlier pass's loaded art, as
-/// Phobos' retained `SHPStruct*` does. A resolved `InsigniaType` replaces the
-/// whole slot (a null pointer falls back to stock PIPS, not to older names).
+/// Phobos' retained `SHPStruct*` does. A resolved `InsigniaType` supplies the
+/// active slots while its pointer is set; the direct keys stay stored behind
+/// it (a null type shape falls back to stock PIPS, not to older names).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct InsigniaVariant {
+    /// The fields drawing reads: the active `InsigniaType` entry when one is
+    /// set, otherwise the direct keys accumulated below.
     pub images: [Vec<String>; 3],
     pub frames: [i32; 3],
     pub frame_lists: [i32; 3],
+    /// Phobos keeps `Shape`/`Frame`/`Frames` read even while `Type` is set and
+    /// uses them again if a later blank `InsigniaType=` clears the pointer.
+    #[serde(default)]
+    pub direct_images: [Vec<String>; 3],
+    #[serde(default)]
+    pub direct_frames: [i32; 3],
+    #[serde(default)]
+    pub direct_frame_lists: [i32; 3],
+    /// `Valueable<InsigniaTypeClass*>`: the entry name last resolved, or none.
+    /// An absent key keeps it; a blank value clears it.
+    #[serde(default)]
+    pub active_type: Option<String>,
 }
 
 impl Default for InsigniaVariant {
     fn default() -> Self {
         Self {
-            images: [Vec::new(), Vec::new(), Vec::new()],
+            images: Default::default(),
             frames: [-1, -1, -1],
             frame_lists: [-1, -1, -1],
+            direct_images: Default::default(),
+            direct_frames: [-1, -1, -1],
+            direct_frame_lists: [-1, -1, -1],
+            active_type: None,
         }
     }
 }
@@ -217,27 +236,69 @@ impl InsigniaVariant {
         if shared {
             {
                 let _stock = crate::rules::ares_switch::not_ares_reads();
-                read_insignia_images(raw, &mut self.images, image_base, normalize_insignia_image);
-                self.frames = read_insignia_frames(raw, self.frames, frame_base);
+                read_insignia_images(
+                    raw,
+                    &mut self.direct_images,
+                    image_base,
+                    normalize_insignia_image,
+                );
+                self.direct_frames = read_insignia_frames(raw, self.direct_frames, frame_base);
             }
             crate::rules::phobos_switch::phobos_read(|| {
-                self.frame_lists = raw.read_int_fields::<3>(list_base, 2048, self.frame_lists);
+                self.direct_frame_lists =
+                    raw.read_int_fields::<3>(list_base, 2048, self.direct_frame_lists);
             });
         } else {
             crate::rules::phobos_switch::phobos_read(|| {
-                read_insignia_images(raw, &mut self.images, image_base, normalize_insignia_image);
-                self.frames = read_insignia_frames(raw, self.frames, frame_base);
-                self.frame_lists = raw.read_int_fields::<3>(list_base, 2048, self.frame_lists);
+                read_insignia_images(
+                    raw,
+                    &mut self.direct_images,
+                    image_base,
+                    normalize_insignia_image,
+                );
+                self.direct_frames = read_insignia_frames(raw, self.direct_frames, frame_base);
+                self.direct_frame_lists =
+                    raw.read_int_fields::<3>(list_base, 2048, self.direct_frame_lists);
             });
+        }
+        if self.active_type.is_none() {
+            self.show_direct();
         }
     }
 
+    fn show_direct(&mut self) {
+        self.images = self.direct_images.clone();
+        self.frames = self.direct_frames;
+        self.frame_lists = self.direct_frame_lists;
+    }
+
     /// A resolved `InsigniaType` assigns the entry's Promotable verbatim and
-    /// clears `InsigniaFrames`; a missing rank image is a null pointer.
+    /// clears `InsigniaFrames`; direct keys stay stored for a later blank
+    /// `InsigniaType=`.
     fn apply_type(&mut self, entry: &InsigniaType) {
+        self.active_type = Some(entry.name.clone());
         self.images = entry.images.clone();
         self.frames = entry.frames;
         self.frame_lists = [-1, -1, -1];
+    }
+
+    /// `InsigniaType=` with a blank value clears the pointer; the direct
+    /// keys read so far become active again.
+    fn clear_type(&mut self) {
+        self.active_type = None;
+        self.show_direct();
+    }
+
+    /// `Valueable<InsigniaTypeClass*>`: a missing key keeps the pointer, and
+    /// an entry updated by a later pass is seen through it again.
+    fn retain_type(&mut self, catalog: Option<&InsigniaTypeCatalog>) {
+        let Some(name) = self.active_type.as_deref() else {
+            self.show_direct();
+            return;
+        };
+        if let Some(entry) = catalog.and_then(|catalog| catalog.entry(name)) {
+            self.apply_type(entry);
+        }
     }
 }
 
@@ -248,9 +309,9 @@ impl InsigniaVariant {
 const PASSENGER_INSIGNIA_LIMIT: i32 = 1024;
 
 /// Phobos `TechnoTypeExt`'s insignia block, accumulated pass by pass like
-/// `TechnoTypeExt::LoadFromINIFile`: a later layer resolves `InsigniaType`
-/// first and skips the direct keys, and each direct key read retains what the
-/// earlier layers set.
+/// `TechnoTypeExt::LoadFromINIFile`: each direct key read retains what the
+/// earlier layers set, and a later layer's `InsigniaType` pointer replaces
+/// the active slots until a blank value clears it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub struct PhobosInsignia {
     pub base: InsigniaVariant,
@@ -291,42 +352,31 @@ impl PhobosInsignia {
         // claim a shared key for the switch.
         self.show_enemy = raw.read_ares_nullable_bool("Insignia.ShowEnemy", self.show_enemy);
         crate::rules::phobos_switch::phobos_read(|| {
-            // Nullable<InsigniaTypeClass*>::Read: a blank value resets, and any
-            // other value is an `Enumerable::Find` (plain case-insensitive name
-            // match, so an entry actually named `none` still resolves). Anything
-            // unresolved falls back to the direct keys this pass.
-            match resolved_insignia_type(raw, catalog, "InsigniaType") {
-                Some(entry) => self.base.apply_type(entry),
-                None => self.base.apply_direct_pass(
-                    raw,
-                    "Insignia",
-                    "InsigniaFrame",
-                    "InsigniaFrames",
-                    true,
-                ),
-            }
+            apply_variant_pass(
+                &mut self.base,
+                raw,
+                catalog,
+                "InsigniaType",
+                "Insignia",
+                "InsigniaFrame",
+                "InsigniaFrames",
+                true,
+            );
             if gunner {
                 let count = weapon_count.max(0) as usize;
                 self.weapons.resize(count, InsigniaVariant::default());
                 for index in 0..count {
-                    // The direct `Insignia(.Frame/.Frames).WeaponN` keys are
-                    // 1-based; `InsigniaType.WeaponN` is the documented
-                    // 0-based weapon index.
-                    let direct_number = index + 1;
-                    match resolved_insignia_type(
+                    let number = index + 1;
+                    apply_variant_pass(
+                        &mut self.weapons[index],
                         raw,
                         catalog,
-                        &format!("InsigniaType.Weapon{index}"),
-                    ) {
-                        Some(entry) => self.weapons[index].apply_type(entry),
-                        None => self.weapons[index].apply_direct_pass(
-                            raw,
-                            &format!("Insignia.Weapon{direct_number}"),
-                            &format!("InsigniaFrame.Weapon{direct_number}"),
-                            &format!("InsigniaFrames.Weapon{direct_number}"),
-                            false,
-                        ),
-                    }
+                        &format!("InsigniaType.Weapon{number}"),
+                        &format!("Insignia.Weapon{number}"),
+                        &format!("InsigniaFrame.Weapon{number}"),
+                        &format!("InsigniaFrames.Weapon{number}"),
+                        false,
+                    );
                 }
             }
         });
@@ -340,20 +390,16 @@ impl PhobosInsignia {
             self.passengers.resize(count, InsigniaVariant::default());
             crate::rules::phobos_switch::phobos_read(|| {
                 for slot in 0..count {
-                    match resolved_insignia_type(
+                    apply_variant_pass(
+                        &mut self.passengers[slot],
                         raw,
                         catalog,
                         &format!("InsigniaType.Passengers{slot}"),
-                    ) {
-                        Some(entry) => self.passengers[slot].apply_type(entry),
-                        None => self.passengers[slot].apply_direct_pass(
-                            raw,
-                            &format!("Insignia.Passengers{slot}"),
-                            &format!("InsigniaFrame.Passengers{slot}"),
-                            &format!("InsigniaFrames.Passengers{slot}"),
-                            false,
-                        ),
-                    }
+                        &format!("Insignia.Passengers{slot}"),
+                        &format!("InsigniaFrame.Passengers{slot}"),
+                        &format!("InsigniaFrames.Passengers{slot}"),
+                        false,
+                    );
                 }
             });
         }
@@ -494,15 +540,41 @@ fn read_int_key(section: &IniSection, key: &str) -> Option<i32> {
     section.read_name(key, 2048).and_then(parse_ares_int)
 }
 
-/// A resolved `InsigniaType=`/`.WeaponN`/`.PassengersN` entry. A blank or
-/// unknown name is not a resolution, so the caller reads the direct keys.
-fn resolved_insignia_type<'a>(
+/// Read one `InsigniaType*=...` variant's pass exactly like Phobos'
+/// `Valueable<InsigniaTypeClass*>`: read the direct `Shape`/`Frame`/`Frames`
+/// keys every pass, then use the type entry while the pointer is set, clear it
+/// on a blank value, and keep it through an absent or unknown name.
+fn apply_variant_pass(
+    variant: &mut InsigniaVariant,
     raw: &IniSection,
-    catalog: Option<&'a InsigniaTypeCatalog>,
-    key: &str,
-) -> Option<&'a InsigniaType> {
-    raw.read_name(key, 2048)
-        .and_then(|name| catalog.and_then(|catalog| catalog.entry(name)))
+    catalog: Option<&InsigniaTypeCatalog>,
+    type_key: &str,
+    image_base: &str,
+    frame_base: &str,
+    list_base: &str,
+    shared: bool,
+) {
+    let type_present = raw.is_present(type_key)
+        || raw
+            .physical_keys()
+            .any(|key| key.eq_ignore_ascii_case(type_key));
+    let type_value = type_present.then(|| {
+        raw.raw_value(type_key)
+            .map(|value| value.trim().to_owned())
+            .unwrap_or_default()
+    });
+    variant.apply_direct_pass(raw, image_base, frame_base, list_base, shared);
+    match type_value.as_deref() {
+        Some("") => variant.clear_type(),
+        Some(name) => {
+            if let Some(entry) = catalog.and_then(|catalog| catalog.entry(name)) {
+                variant.apply_type(entry);
+            } else {
+                variant.retain_type(catalog);
+            }
+        }
+        None => variant.retain_type(catalog),
+    }
 }
 
 /// Ares `TechnoTypeExt`'s insignia, read on every reached pass (Ares.dll

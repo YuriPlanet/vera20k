@@ -72,9 +72,9 @@ fn insignia_type_resolves_per_pass_and_falls_back_to_direct_keys() {
         "an unknown InsigniaType.Weapon1 falls back to the direct keys"
     );
 
-    // The next layer has no InsigniaType, so it reads the direct keys again on
-    // the retained Promotable: the type's names stay as fallbacks and the
-    // type's frame survives without an InsigniaFrame key.
+    // Phobos keeps the `InsigniaTypeClass*` pointer across passes: a later
+    // layer without the key reads the direct keys into their own slots, but
+    // the retained type still wins until a blank `InsigniaType=` clears it.
     apply(
         &mut insignia,
         &section("[TEST]\nInsignia=later\n"),
@@ -82,10 +82,15 @@ fn insignia_type_resolves_per_pass_and_falls_back_to_direct_keys() {
         1,
         true,
     );
-    assert_eq!(insignia.base.images[0], ["typed.shp", "later.shp"]);
+    assert_eq!(insignia.base.images[0], ["typed.shp"]);
     assert_eq!(insignia.base.frames, [6, 6, 6]);
+    assert_eq!(
+        insignia.base.direct_images[0],
+        ["direct.shp", "later.shp"],
+        "direct keys keep accumulating behind the active type"
+    );
 
-    // An unknown type name is not a resolution: the direct keys read normally.
+    // An unknown type name is not a resolution: the retained pointer stays.
     apply(
         &mut insignia,
         &section("[TEST]\nInsigniaType=UNKNOWN\nInsignia=direct2\nInsigniaFrame=9\n"),
@@ -93,11 +98,69 @@ fn insignia_type_resolves_per_pass_and_falls_back_to_direct_keys() {
         1,
         true,
     );
+    assert_eq!(insignia.base.images[0], ["typed.shp"]);
+    assert_eq!(insignia.base.frames, [6, 6, 6]);
+    assert_eq!(
+        insignia.base.direct_images[0],
+        ["direct.shp", "later.shp", "direct2.shp"]
+    );
+}
+
+#[test]
+fn a_blank_insignia_type_clears_the_pointer_and_restores_direct_keys() {
+    let catalog = catalog("[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\nInsigniaFrame=6\n");
+    let mut insignia = PhobosInsignia::default();
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsigniaType=TYPE\nInsignia=direct\nInsigniaFrames=1,2,3\n"),
+        Some(&catalog),
+        1,
+        true,
+    );
+    assert_eq!(insignia.base.images[0], ["typed.shp"]);
+    assert_eq!(insignia.base.frames, [6, 6, 6]);
+
+    let mut blank = IniSection::new("TEST".to_string());
+    blank.set("InsigniaType", "");
+    blank.set("Insignia", "later");
+    blank.set("InsigniaFrame", "9");
+    apply(&mut insignia, &blank, Some(&catalog), 1, true);
     assert_eq!(
         insignia.base.images[0],
-        ["typed.shp", "later.shp", "direct2.shp"]
+        ["direct.shp", "later.shp"],
+        "the direct keys read while the type was active are retained"
     );
     assert_eq!(insignia.base.frames, [9, 9, 9]);
+    assert_eq!(insignia.base.active_type, None);
+}
+
+#[test]
+fn a_retained_type_reads_catalog_updates_without_the_type_key() {
+    let mut catalog = catalog("[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=loaded\n");
+    let mut insignia = PhobosInsignia::default();
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsigniaType=TYPE\n"),
+        Some(&catalog),
+        0,
+        false,
+    );
+    assert_eq!(insignia.base.images[0], ["loaded.shp"]);
+
+    catalog.apply_pass(&IniFile::from_str("[TYPE]\nInsignia=later\n"));
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia=direct\n"),
+        Some(&catalog),
+        0,
+        false,
+    );
+    assert_eq!(
+        insignia.base.images[0],
+        ["loaded.shp", "later.shp"],
+        "the retained type pointer sees the catalog's updated entry"
+    );
+    assert_eq!(insignia.base.direct_images[0], ["direct.shp"]);
 }
 
 #[test]
@@ -169,13 +232,13 @@ fn weapon_variants_exist_only_for_gunner_types() {
 }
 
 #[test]
-fn weapon_type_keys_are_zero_based_while_direct_weapon_keys_are_one_based() {
+fn weapon_type_keys_match_phobos_one_based_direct_keys() {
     let catalog = catalog("[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\n");
     let mut insignia = PhobosInsignia::default();
     apply(
         &mut insignia,
         &section(
-            "[TEST]\nWeaponCount=2\nInsigniaType.Weapon0=TYPE\n\
+            "[TEST]\nWeaponCount=2\nInsigniaType.Weapon1=TYPE\n\
              Insignia.Weapon1=direct\nInsignia.Weapon2=second\n",
         ),
         Some(&catalog),
@@ -273,7 +336,7 @@ fn frame_precedence_matches_draw_insignia() {
 /// insignia keys on every reached TechnoType pass, so `RuleSet` carries the
 /// accumulated slots.
 mod layered_rules {
-    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ini_parser::{IniFile, IniSection};
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     use crate::rules::ruleset::RuleSet;
 
@@ -312,7 +375,7 @@ mod layered_rules {
     }
 
     #[test]
-    fn a_later_layer_without_the_type_reads_direct_keys_on_the_retained_slots() {
+    fn a_later_layer_without_the_type_keeps_the_type_and_ignores_direct_keys() {
         let rules = layered(
             "[InfantryTypes]\n0=GUY\n[GUY]\nStrength=100\nInsigniaType=TYPE\n\
              [InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\nInsigniaFrame=6\n",
@@ -321,10 +384,29 @@ mod layered_rules {
         let insignia = &rules.object("GUY").unwrap().phobos_insignia;
         assert_eq!(
             insignia.base.images[0],
-            ["typed.shp", "later.shp"],
-            "the type's names stay as fallbacks under the later direct read"
+            ["typed.shp"],
+            "Phobos' retained type pointer keeps winning over later direct keys"
         );
         assert_eq!(insignia.base.frames, [6, 6, 6]);
+        assert_eq!(insignia.base.direct_images[0], ["later.shp"]);
+    }
+
+    #[test]
+    fn a_blank_type_in_a_later_layer_restores_the_direct_keys() {
+        let mut stack = RulesLayerStack::new(IniFile::from_str(
+            "[InfantryTypes]\n0=GUY\n[GUY]\nStrength=100\nInsigniaType=TYPE\nInsignia=one\n\
+             [InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\n",
+        ));
+        // The fresh parser drops an empty value, so a blank key that reaches a
+        // reader is an in-memory/synthetic entry; exercise the pointer reset.
+        let mut blank = IniSection::new("GUY".to_string());
+        blank.set("InsigniaType", "");
+        blank.set("Insignia", "two");
+        stack.push(RulesLayerKind::Scenario, IniFile::from_sections([blank]));
+        let rules = RuleSet::from_processed_rules(&stack.process().unwrap()).unwrap();
+        let insignia = &rules.object("GUY").unwrap().phobos_insignia;
+        assert_eq!(insignia.base.images[0], ["one.shp", "two.shp"]);
+        assert_eq!(insignia.base.active_type, None);
     }
 }
 

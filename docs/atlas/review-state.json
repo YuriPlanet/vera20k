@@ -434,6 +434,30 @@
       "updated": "2026-12-09T16:38:23Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-custom-insignia.md": {
+      "status": "ok",
+      "note": "AI review after implementation and custom-insignia test map verification",
+      "hash": "e0e0dfa3b49739f1ffb753dc3305183a8796861e8969e0f9ea5bd3506df88add",
+      "updated": "2026-12-09T18:10:47Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-custom-insignia.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "63f46c562804848da4759c66d2174a44bdeca0fe4b16f217368d1df8b49fd390",
+      "updated": "2026-12-09T18:10:47Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-custom-insignia.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "32953f5c2c99657a29f54c63f46c951828b20d197f3c711669d42038db3e53d7",
+      "updated": "2026-12-09T18:10:47Z",
+      "ai": true,
+      "human": false
     }
   }
 }
