@@ -1,0 +1,95 @@
+---
+layout: default
+title: "Telemetry dashboard and AI observer matches"
+lang: en
+---
+
+# Telemetry dashboard and AI observer matches
+
+`--features telemetry-dashboard` builds a local, read-only console for watching
+a match: the whole map, populations, production, AI teams, frame timing and the
+process log. It is a development build. The feature is off in ordinary release
+builds, starts no server without `VERA_TELEMETRY_ADDR`, and the console can ask
+the engine only to start, pause or resume, and end the match — each the same
+command the game's own menus take.
+
+```sh
+python -m tools.cargo_run -- build --locked --profile fast -p vera20k --features telemetry-dashboard --bin vera20k
+VERA_TELEMETRY_ADDR=127.0.0.1:9741 "$(python -m tools.cargo_run --resolve vera20k --profile fast)"
+```
+
+On PowerShell, after the build:
+
+```powershell
+$env:VERA_TELEMETRY_ADDR = "127.0.0.1:9741"
+& (python -m tools.cargo_run --resolve vera20k --profile fast)
+```
+
+Open the local URL the launch prints. Its fragment is a fresh session
+credential: the page consumes it, so a reload needs the printed URL again. The
+server answers only the matching loopback Host, Origin and credential, serves
+fixed assets, and refuses a non-loopback bind. The URL is access to the running
+match and its logs; closing the game revokes it.
+
+## Watching AI play each other
+
+`RA2_QUICKPLAY` with `RA2_QUICKPLAY_AI_COUNT=N` turns the quickplay shortcut
+into an AI-only match: the local slot is an observer with no base, no starting
+forces and no vision. Only the dashboard draws the map without shroud, so an
+observer match is watchable through it and nowhere else — in a dashboard build
+launched without `VERA_TELEMETRY_ADDR` the picture stays black and
+`logs/ra2.log` says why.
+
+A match loaded in this launch waits at its first frame until the dashboard asks
+it to start, so a recording opens on the match's own frame zero.
+`RA2_HOLD_MATCH_START=0` starts it as it loads (an explicit `1`/`0` decides;
+`RA2_QUICKPLAY_HOLD` is the older name). Save loads and network games never
+wait.
+
+## The four controls
+
+- **Start** releases the pre-match hold. It is ignored once the match runs.
+- **Pause / resume** takes the game's own pause: the world, the credit clock and
+  the audio pump stop, the picture keeps streaming. A request against a held
+  match is ignored, so "waiting to start" and "paused while running" stay
+  distinct.
+- **Record** captures the visible picture (30 fps) and the same mix the speakers
+  get, and saves one `.webm` (VP9/Opus, falling back to VP8). Chromium's file
+  picker writes two-second chunks straight to disk; a browser without it keeps
+  them in memory and stops at 512 MB. The tab must stay open for the whole
+  capture. The recording follows the world rather than the button: any pause —
+  this console's, the game's Esc menu, a network hold — pauses `MediaRecorder`,
+  so the file's timeline is the match's timeline. Pressing it while a match
+  waits picks the file first and arms it.
+- **End** leaves the match as the game's Abort box does when confirmed: the
+  score page follows. It takes two presses within four seconds, and the
+  recording closes with it because the score page is not part of the match.
+
+## The whole-map picture
+
+The fifth header tab renders the entire battlefield in **one frame** into a
+fixed 1920x1080 target, cropped to the rectangle retail lets the camera reach,
+so a wide map fills the picture without black bands. It is a spectator mode, not
+a second camera: while a viewer is subscribed the tactical camera is fixed at
+the map's corner, shroud and fog are lifted and the sidebar is not drawn; the
+game window shows a one-line notice instead of the player's view. Closing the
+tab restores the camera, zoom and visibility the player had. Frames are
+published as one complete picture per WebSocket frame, captured asynchronously
+so a multi-megabyte readback never sits in the render loop, and the shared audio
+mix is streamed with the picture so the viewer hears what the machine outputs.
+
+None of this touches the simulation: the picture mode never pauses, steps or
+mutates the world. The whole-map pass costs about 4.7 ms of `render.world_ms`
+while a viewer is attached and does nothing when none is.
+
+## Limits
+
+Snapshots update at most ten times per second, including while paused; the
+console caps detail at 32 houses, 20,000 map objects, 16 roster types per house,
+8 production lines, 16 AI teams and 32 base nodes per house. A slow client skips
+snapshots. The build has no trainer and no step controls, and every value it
+shows describes the current instrumented run, instrumentation included.
+
+The deeper reference — architecture of the streams, the synthetic
+`telemetry-serve` fixture, the offline debug-tools build and the frontend
+commands — is [tools/telemetry-dashboard/README.md](../../tools/telemetry-dashboard/README.md).

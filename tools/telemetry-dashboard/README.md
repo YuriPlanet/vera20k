@@ -1,7 +1,9 @@
 # Telemetry dashboard and offline debug build
 
 The dashboard observes a running VERA20k match: populations, production, AI
-teams, map positions, selected paths, frame timing and process logs. The dashboard
+teams, map positions, selected paths, frame timing and process logs. The
+user-facing page is [docs/en/telemetry-dashboard.md](../../docs/en/telemetry-dashboard.md);
+this file is the reference for the streams, fixtures and frontend. The dashboard
 design and initial implementation were contributed by
 [1372704087](https://github.com/1372704087) in
 [PR #2083](https://github.com/YuriPlanet/vera20k/pull/2083).

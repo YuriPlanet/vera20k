@@ -1811,6 +1811,11 @@
       "source": "en/ai-mass-team-phase.md",
       "sourceHash": "cdf2f6d83954aaa610f5a6c5e192a136ba2470234f269f36590ac9ee1b32c198",
       "translationHash": "06e96289925a1a77cea63e4b32ec0954bde1847473753022a45f107522469bb4"
+    },
+    "zh-CN/telemetry-dashboard.md": {
+      "source": "en/telemetry-dashboard.md",
+      "sourceHash": "cc6305a65aa5ba899b7fb14890307a0d6de14a2dbabb56c3af360039dcc11dfb",
+      "translationHash": "0862709a3b75983eef2b89fd6845de545b82f4a1496bd686a88293b82c5fd173"
     }
   }
 }
