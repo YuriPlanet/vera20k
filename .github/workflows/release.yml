@@ -213,12 +213,12 @@ jobs:
             rust-target: x86_64-pc-windows-msvc
             program: vera20k.exe
             lto: fat
-          # Built in Ubuntu 22.04, the oldest supported Ubuntu, so the game
-          # needs no glibc newer than its 2.35 and also runs on Debian 12 and
-          # other distributions with a glibc older than the runner's. GitHub
-          # retires its 22.04 runners in April 2027 (actions/runner-images#14254),
-          # so 22.04 is a container on a newer runner, its image pinned by digest
-          # like the actions; refresh it with them.
+          # Built in Ubuntu 22.04, so the game needs no glibc newer than its
+          # 2.35 and runs on Ubuntu 22.04, Debian 12 and other distributions
+          # with a glibc older than the runner's. GitHub retires its 22.04
+          # runners in April 2027 (actions/runner-images#14254), so 22.04 is a
+          # container on a newer runner, its image pinned by digest like the
+          # actions; refresh it with them.
           - os: ubuntu-24.04
             container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
             target: linux-x64
@@ -708,6 +708,8 @@ jobs:
       - name: Test the Linux AppImage
         if: runner.os == 'Linux'
         timeout-minutes: 10
+        # In a container a step runs sh unless it names a shell.
+        shell: bash
         env:
           NAME: ${{ steps.package.outputs.name }}
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -1010,6 +1012,9 @@ jobs:
             target: windows-x64
             program: vera20k.exe
           # The update-programs job's Ubuntu, whose glibc its programs need.
+          # On 22.04 itself, the shipped program only starts with -h, in the
+          # build's container: that checks what it links (glibc, ALSA), not
+          # the window, Vulkan and FUSE libraries it uses at run time.
           - os: ubuntu-24.04
             target: linux-x64
             program: vera20k
