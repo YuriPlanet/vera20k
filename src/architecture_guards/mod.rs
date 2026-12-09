@@ -562,6 +562,9 @@ fn engine_platform_and_process_reads_have_pinned_files() {
                 // Player save browser listing (`SaveRepository`); never read by
                 // simulation state, hashes or multiplayer checksums.
                 "sim/snapshot/repository.rs",
+                // The Bots folder's listing for Skirmish and the probe, sorted
+                // by name; a launch names its bots by file and digest.
+                "skirmish_launch/bot_files.rs",
             ],
         ),
         (

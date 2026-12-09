@@ -124,6 +124,17 @@ impl PathsConfig {
         self.settings_dir.join("wasm-storage")
     }
 
+    /// Bot modules players seat on computer seats (RFC 0001 6j,
+    /// `bot_files`).
+    pub fn bots_dir(&self) -> PathBuf {
+        // As the mods: the browser page imports the bots it has (web.rs
+        // `import_bot_file`) and never stores them back.
+        if cfg!(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")) {
+            return PathBuf::from(WEB_BOTS_DIR);
+        }
+        self.settings_dir.join("Bots")
+    }
+
     /// VERA's own pictures of maps for the setup screens' previews, by each
     /// map's SHA-256 (`app::map_picture`).
     pub fn map_pictures_dir(&self) -> PathBuf {
@@ -152,6 +163,9 @@ impl PathsConfig {
 
 /// The browser build's Mods folder in its in-memory file system.
 pub const WEB_MODS_DIR: &str = "/mods";
+
+/// The browser build's Bots folder (`PathsConfig::bots_dir`).
+pub const WEB_BOTS_DIR: &str = "/bots";
 
 /// Shared by packaged and direct launches. No writable setting defaults to
 /// the retail installation, even when VERA's executable is installed there.

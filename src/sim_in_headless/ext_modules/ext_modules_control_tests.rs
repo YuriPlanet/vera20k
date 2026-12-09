@@ -402,6 +402,7 @@ fn image_override_takes_a_type_of_the_objects_category() {
         frame_effects: &mut effects,
         rng: &mut rng,
         source: super::ModuleSource::Map,
+        name: None,
         orders: &mut Vec::new(),
         rules_ini: None,
     };

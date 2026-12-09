@@ -72,6 +72,7 @@ pub fn combo_items(
     id: SkirmishComboId,
 ) -> Vec<SkirmishComboItem> {
     match id {
+        // VERA: then each bot of the Bots folder (RFC 0001 6j).
         SkirmishComboId::AiType(_) => [
             SkirmishAiRowType::None,
             SkirmishAiRowType::Easy,
@@ -79,6 +80,7 @@ pub fn combo_items(
             SkirmishAiRowType::Hard,
         ]
         .into_iter()
+        .chain(state.bots.row_types())
         .map(SkirmishComboItem::AiType)
         .collect(),
         // VERA: the player's own list ends with Observer where the mode

@@ -182,6 +182,8 @@ fn status_help_key_for_ai_row_type(row_type: SkirmishAiRowType) -> Option<&'stat
         SkirmishAiRowType::Easy => Some("STT:PlayerDumbAI"),
         SkirmishAiRowType::Normal => Some("STT:PlayerSmartAI"),
         SkirmishAiRowType::Hard => Some("STT:PlayerGeniusAI"),
+        // VERA: a bot module plays the row (RFC 0001 6j).
+        SkirmishAiRowType::Bot(_) => Some("VERA:SkirmishBotHelp"),
     }
 }
 

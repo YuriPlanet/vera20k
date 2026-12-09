@@ -37,6 +37,7 @@ pub use choose_map::{
     favorite_key,
 };
 pub use player_name::CountryMenuCatalog;
+pub use player_name::BotChoices;
 pub use player_name::{
     PLAYER_NAME_DEFAULT, PLAYER_NAME_EDIT_LIMIT_BYTES, SkirmishShellDialog, SkirmishShellState,
     accept_selected_map, fit_rows_to_selected_map, initialize_rows_for_selected_map,
@@ -211,37 +212,45 @@ pub enum SkirmishAiRowType {
     Easy,
     Normal,
     Hard,
+    /// VERA: the bot module [`SkirmishShellState::bots`]`[n]` plays the row
+    /// (RFC 0001 6j); its house has the Normal computer's difficulty.
+    Bot(u8),
 }
 
 impl SkirmishAiRowType {
+    /// The row's word in a room's options; no room offers bots, which
+    /// read as Normal.
     pub const fn item_data(self) -> i32 {
         match self {
             Self::None => -1,
             Self::Easy => 2,
-            Self::Normal => 1,
+            Self::Normal | Self::Bot(_) => 1,
             Self::Hard => 0,
         }
     }
 
     pub const fn is_active(self) -> bool {
-        matches!(self, Self::Easy | Self::Normal | Self::Hard)
+        !matches!(self, Self::None)
     }
 
     pub const fn difficulty(self) -> Option<AiDifficulty> {
         match self {
             Self::None => None,
             Self::Easy => Some(AiDifficulty::Easy),
-            Self::Normal => Some(AiDifficulty::Normal),
+            Self::Normal | Self::Bot(_) => Some(AiDifficulty::Normal),
             Self::Hard => Some(AiDifficulty::Hard),
         }
     }
 
+    /// The list's word; a bot's is its file name
+    /// (`skirmish_shell_render::text`), this the fallback.
     pub const fn label(self) -> (&'static str, &'static str) {
         match self {
             Self::None => ("GUI:None", "None"),
             Self::Easy => ("GUI:AIEasy", "Easy"),
             Self::Normal => ("GUI:AINormal", "Normal"),
             Self::Hard => ("GUI:AIHard", "Hard"),
+            Self::Bot(_) => ("VERA:Bot", "Bot"),
         }
     }
 }

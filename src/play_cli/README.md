@@ -25,6 +25,15 @@ match, and it ends with `finished` and `match_ended` when one opponent is left.
 "$play_bin" --map Dustbowl.mmx --opponents 2 --difficulty hard --spectate --max-ticks 40000
 ```
 
+`--bot N=FILE` has the bot module `FILE` play opponent `N` (1–7) instead of the game's AI
+([bot seats](../../docs/en/rfcs/0001-wasm-extension-modules.md#6j-bot-seats)). Every bot file must
+be in one folder, which the run uses as its Bots folder. With `--spectate`, two bots play each other
+and `finished` reports the final state hash:
+
+```sh
+"$play_bin" --map Dustbowl.mmx --opponents 2 --spectate --bot 1=bots/rush.wasm --bot 2=bots/armor.wasm
+```
+
 ## Agent protocol
 
 Read the `ready` event and check its `schema` (`vera20k.play.v1`). Its

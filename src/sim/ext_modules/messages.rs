@@ -114,7 +114,7 @@ impl ClientMessages {
     /// The checksum's bytes: each waiting message, then each rate count.
     pub(super) fn state_bytes(&self) -> impl Iterator<Item = u8> + '_ {
         let pending = self.pending.iter().flat_map(|m| {
-            [m.source as u8]
+            [m.source.tag() as u8]
                 .into_iter()
                 .chain(m.sender.to_le_bytes())
                 .chain((m.data.len() as u32).to_le_bytes())
@@ -124,7 +124,7 @@ impl ClientMessages {
             house
                 .to_le_bytes()
                 .into_iter()
-                .chain([*source as u8])
+                .chain([source.tag() as u8])
                 .chain((frames.len() as u32).to_le_bytes())
                 .chain(frames.iter().flat_map(|f| f.to_le_bytes()))
         });

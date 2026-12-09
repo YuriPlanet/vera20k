@@ -1010,7 +1010,7 @@ impl Modifier {
                 .map_or(-1, |at| i64::from(at.saturating_sub(frame))),
             "Source" => self.source,
             "Group" => i64::from(self.group),
-            "Origin" => self.origin as i64,
+            "Origin" => self.origin.tag() as i64,
             _ => return None,
         })
     }

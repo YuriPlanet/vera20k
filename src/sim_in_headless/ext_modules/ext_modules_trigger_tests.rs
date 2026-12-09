@@ -315,6 +315,7 @@ fn trigger_creation_refuses_a_full_module_until_a_trigger_is_removed() {
         frame_effects: &mut effects,
         rng: &mut rng,
         source: ModuleSource::Map,
+        name: None,
         orders: &mut orders,
         rules_ini: None,
     };

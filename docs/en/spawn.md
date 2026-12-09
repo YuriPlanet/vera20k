@@ -58,7 +58,10 @@ houses, with starts and teams 0 to 29. A build that lacks the field seats 30 in 
 lacks the field and refuses a shared start. `"cooperative_shared_starts": true` says it reads them
 in Cooperative too; a build without that field refuses one there. `"spectators_alone": true` says it
 starts a launch in which every human [watches](#spectators) two or more AI, with or without
-`[Relay]`; a build without it refuses such a single-player launch.
+`[Relay]`; a build without it refuses such a single-player launch. `"house_bots": true` says it
+seats [bot modules](#bot-seats), and `bots` lists the
+installation's Bots folder (`file` and `sha256` of each); a build without them lacks both fields
+and refuses `[HouseBots]`.
 The game folder comes from `config.toml` unless `--ra2-dir` names one, the mod from `config.toml`
 unless `--mod` or `--no-mod` chooses, the Ares setting from VERA.INI unless `--ares` names the
 one `spawn.ini`'s `[Settings] Ares=` will, the interface language (which translates `countries`'s
@@ -236,6 +239,59 @@ Multi3=8
 Multi2=0
 Multi3=1
 ```
+
+## Bot seats
+
+A computer player can be played by a bot module instead of the game's own AI
+([RFC 0001 section 6j](rfcs/0001-wasm-extension-modules.md#6j-bot-seats)): a `.wasm` file in the
+Bots folder of the player's settings folder (beside `Maps` and `Mods`; in the browser, the folder
+its page fills with `import_bot_file`, [Wasm](wasm.md#bots)). `[HouseBots] MultiN=` names
+the file for computer player `MultiN`, and `[HouseBotDigests] MultiN=` gives the SHA-256 of its
+bytes. Each seat needs both. Two seats may name the same file, and each gets its own copy of the
+bot. With a spectator, people can watch two bots play each other:
+
+```ini
+[Settings]
+Name=Watcher
+Scenario=spawnmap.ini
+PlayerCount=1
+AIPlayers=2
+[IsSpectator]
+Multi1=yes
+[HouseHandicaps]
+Multi2=1
+Multi3=1
+[HouseCountries]
+Multi2=0
+Multi3=8
+[HouseColors]
+Multi2=0
+Multi3=1
+[HouseBots]
+Multi2=rush.wasm
+Multi3=armor.wasm
+[HouseBotDigests]
+Multi2=92af3623c351a9560fe42c5f5e747d0d1f9df88ca347d6aa1894d36906a6f5f0
+Multi3=5bcd353ba5c6d65a8f5d31705c642f820c346e943f69894705144ba68994273d
+```
+
+- The file name has no folder: letters, digits, `-`, `_`, `.` and spaces, at most 64 bytes, ending
+  in `.wasm`. The probe's `bots` lists the Bots folder with each file's digest.
+- When the match loads, the game reads each file from its Bots folder and checks its digest. A
+  missing file, a different digest or a module that cannot be a bot fails the launch and says
+  which seat and file. `spawn_result.json` reports it as a failed launch.
+- A bot seat keeps its `[HouseHandicaps]` difficulty and its country, colour, start and team.
+- In a network launch every player's `spawn.ini` names the same bots and digests, and every player
+  needs the files in their Bots folder. The game downloads no bot. Games that seat different bots,
+  or a build without bot seats, do not start together: the start compares each world's state,
+  which includes the bot seats.
+- With `[Relay] Room` the room's own launch seats the bots, as it seats everyone: its
+  `bot_seats` play. `spawn.ini` may leave `[HouseBots]` out; when it names bots, they must be the
+  room's, on its computer players in order, or the launch is refused and says which differ.
+  VERA's own room pages do not offer bot seats yet.
+- A bot that stops during the match (a trap or its budget run out) leaves its house idle. Every
+  player is told the seat, the file and the reason. Its units still defend themselves, but the
+  game's AI does not take over.
 
 ## Random maps
 

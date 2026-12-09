@@ -7,7 +7,7 @@ use crate::skirmish_launch::{
 };
 use crate::skirmish_modes::SkirmishGameMode;
 
-use super::SkirmishShellState;
+use super::{SkirmishAiRowType, SkirmishShellState};
 
 fn launch_start_position(
     slot: usize,
@@ -188,11 +188,23 @@ pub fn pack_launch_session_without_start_validation(
     };
 
     let mut opponents = Vec::new();
+    let mut bots = Vec::new();
     for (idx, opponent) in state.opponents.iter().enumerate() {
         let Some(difficulty) = opponent.row_type.difficulty() else {
             continue;
         };
         let slot = idx + 1;
+        // VERA: a bot row's module (RFC 0001 6j), as the page listed it.
+        if let SkirmishAiRowType::Bot(n) = opponent.row_type {
+            let bot = state.bots.get(n).ok_or_else(|| {
+                LaunchValidationError::InvalidBotSeat(format!("row {slot}: no such bot"))
+            })?;
+            bots.push(crate::skirmish_launch::BotSeat {
+                raw_slot_index: slot as u8,
+                file: bot.file.clone(),
+                sha256: bot.sha256.clone(),
+            });
+        }
         opponents.push(SkirmishAiSlot {
             raw_slot_index: (idx + 1) as u8,
             country: opponent.country,
@@ -231,7 +243,7 @@ pub fn pack_launch_session_without_start_validation(
     options.bridges_destroyable = true;
     options.set_session_options(state.session);
 
-    Ok(SkirmishLaunchSession::from_rows(
+    let mut session = SkirmishLaunchSession::from_rows(
         SkirmishLaunchMode::from_game_mode(selected_mode),
         Some(selected_map.file_name.clone()),
         vec![crate::skirmish_launch::SkirmishHumanSlot {
@@ -243,5 +255,9 @@ pub fn pack_launch_session_without_start_validation(
         0,
         opponents,
         options,
-    ))
+    );
+    session
+        .set_bot_seats(bots)
+        .map_err(LaunchValidationError::InvalidBotSeat)?;
+    Ok(session)
 }

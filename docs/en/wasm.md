@@ -370,6 +370,19 @@ under the same rules as the two import calls; `import_part(bytes)` fills them in
 order and returns `true` once the last part has stored the file. A page can yield
 between parts, so its own progress display keeps drawing.
 
+### Bots
+
+The browser's Bots folder ([bot seats](spawn.md#bot-seats), RFC 0001 6j) is `/bots` in engine
+memory. The page has no folder of the player's own, so it imports the bots it keeps:
+
+- `import_bot_file(name, bytes)` puts a bot at `/bots/<name>`. `name` is a name a launch may give
+  a bot (letters, digits, `-`, `_`, `.`, spaces, at most 64 bytes, ending in `.wasm`), and a bot
+  holds at most 8 MiB. Between launches, as `import_spawn_file`.
+- `remove_bot_file(name)` drops it, and returns whether the folder held it.
+- `probe` lists the folder in `bots` (each file's `file` and `sha256`), the Skirmish page offers
+  its bots, and a launch's `[HouseBots]` reads them from it. Nothing reaches the page's storage:
+  after a reload, the page imports its bots again.
+
 Calling Start from a lifecycle callback is rejected. Callback exceptions do
 not prevent shutdown; returned Promises are not awaited by Rust.
 

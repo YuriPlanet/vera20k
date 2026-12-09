@@ -208,6 +208,8 @@ pub struct SkirmishShellState {
     pub game_options: Option<crate::ui::skirmish_shell::game_options::GameOptionsBox>,
     /// The kind-1 statics; the status line holds the hover help.
     pub statics: SkirmishStatics,
+    /// VERA: the bot modules a computer row may pick (RFC 0001 6j).
+    pub bots: BotChoices,
 }
 
 /// A family dialog of the Skirmish stack. Choose Map `0x6B` hides `0x102`
@@ -222,6 +224,30 @@ pub enum SkirmishShellDialog {
     SeedBrowser,
     /// VERA's Setups page, which covers `0x102` while it is open.
     Setups,
+}
+
+/// VERA: the bot modules in the Bots folder (RFC 0001 6j) as the Skirmish
+/// page lists them, read when the page opens; each is a choice of every
+/// computer row's list.
+#[derive(Debug, Default)]
+pub struct BotChoices(Vec<crate::bot_files::BotFile>);
+
+impl BotChoices {
+    /// The Bots folder's bots, by name.
+    pub fn read() -> Self {
+        Self(crate::bot_files::list())
+    }
+
+    /// The bot a row's [`super::SkirmishAiRowType::Bot`] `n` names.
+    pub fn get(&self, n: u8) -> Option<&crate::bot_files::BotFile> {
+        self.0.get(usize::from(n))
+    }
+
+    /// A row type for each bot, as many as a row type can name.
+    pub fn row_types(&self) -> impl Iterator<Item = super::SkirmishAiRowType> + '_ {
+        (0..self.0.len().min(usize::from(u8::MAX) + 1))
+            .map(|n| super::SkirmishAiRowType::Bot(n as u8))
+    }
 }
 
 impl SkirmishShellState {
@@ -335,6 +361,7 @@ impl Default for SkirmishShellState {
             validation_modal: None,
             game_options: None,
             statics: SkirmishStatics::default(),
+            bots: BotChoices::default(),
         }
     }
 }

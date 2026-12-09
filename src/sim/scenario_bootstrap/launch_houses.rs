@@ -17,7 +17,7 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::dirty_cells::DirtyCells;
-use crate::sim::ext_modules::seat_mod_ai_houses;
+use crate::sim::ext_modules::{seat_bot_houses, seat_mod_ai_houses};
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_diplomacy::install_house_alliances;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
@@ -368,6 +368,23 @@ pub fn initialize_skirmish_launch_houses(
         &mut sim.houses,
         &mut sim.ext_modules,
         &session.mod_ai_house_names(),
+    );
+    // VERA: bot seats (RFC 0001 6j), each played by its own bot module.
+    let bot_houses: Vec<(u8, String)> = session
+        .bot_houses()
+        .into_iter()
+        .map(|(seat, house)| (seat.raw_slot_index, house))
+        .collect();
+    let notices = seat_bot_houses(
+        &sim.interner,
+        &mut sim.houses,
+        &mut sim.ext_modules,
+        &bot_houses,
+    );
+    sim.publish_trigger_effects(
+        notices
+            .into_iter()
+            .map(|text| crate::sim::trigger_runtime::TriggerEffect::ExtModuleNotice { text }),
     );
     // Each seat keeps its sight map from here on (RFC 0001 6i "Seat
     // sight"): no object exists yet, so its objects reveal on it as they

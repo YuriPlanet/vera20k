@@ -169,6 +169,7 @@ use crate::sim::world::gated::DebugTools;
 #[cfg(all(test, any(tests_sim_t_z, tests_sim_production)))]
 pub(crate) use claims::claim_for_test;
 pub(crate) use claims::module_claims;
+pub(crate) use claims::seat_bot_houses;
 pub(crate) use claims::seat_mod_ai_houses;
 pub(crate) use control::{module_decides_deploy, module_target_before};
 pub(crate) use decide::module_grants_production;
@@ -240,17 +241,34 @@ pub const fn super_ref(house: usize, index: usize) -> i64 {
     SUPER_REF_BIT | ((house as i64) << 16) | index as i64
 }
 
-/// Where a module came from (RFC section 2); mod modules run first.
+/// Where a module came from (RFC section 2); mod modules run first, then
+/// the map's, then the bots in seat order.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub enum ModuleSource {
     Mod,
     Map,
+    /// The bot module on computer seat `n` (the launch seat's
+    /// `raw_slot_index`), RFC 0001 6j: it plays that seat's house only.
+    Bot(u8),
 }
+
+/// A bot module's operations per frame, the same for every bot and never
+/// configured (RFC 0001 6j, 15.4).
+pub const BOT_FRAME_BUDGET: u64 = 500_000;
 
 struct Slot {
     source: ModuleSource,
+    /// A bot's file name, for what the players are told (RFC 0001 6j);
+    /// `None` for the mod's and the map's.
+    name: Option<String>,
+    /// A bot's code, as the SHA-256 of its bytes: a cache of
+    /// `module.bytes()` made when the slot is (not saved), which the state
+    /// hash reads so games that run different bot code never start together
+    /// (RFC 0001 6j). `None` for the mod's and the map's, whose bytes the
+    /// rules digest and the map digest already compare.
+    code_digest: Option<[u8; 32]>,
     module: SimModule,
     rng: SimRng,
     started: bool,
@@ -336,7 +354,45 @@ impl ModuleSource {
         match self {
             Self::Mod => Limits::MOD,
             Self::Map => Limits::MAP,
+            Self::Bot(_) => Limits::BOT,
         }
+    }
+
+    pub const fn is_bot(self) -> bool {
+        matches!(self, Self::Bot(_))
+    }
+
+    /// The source in random-stream seeds: mod 0 and map 1 as before bots
+    /// existed, the bot on seat `n` 2 + `n`.
+    pub(crate) const fn tag(self) -> u64 {
+        match self {
+            Self::Mod => 0,
+            Self::Map => 1,
+            Self::Bot(seat) => 2 + seat as u64,
+        }
+    }
+
+    /// The client modules' source (RFC 10); a bot has none.
+    const fn client_source(self) -> Option<vera20k_wasm_ext::Source> {
+        match self {
+            Self::Mod => Some(vera20k_wasm_ext::Source::Mod),
+            Self::Map => Some(vera20k_wasm_ext::Source::Map),
+            Self::Bot(_) => None,
+        }
+    }
+}
+
+/// How the players are told of a module: "the Mod module", or a bot's
+/// file and seat ("the bot alpha.wasm on seat 3", the seat as `MultiN`
+/// numbers it).
+fn module_label(source: ModuleSource, name: Option<&str>) -> String {
+    match source {
+        ModuleSource::Bot(seat) => format!(
+            "the bot {} on seat {}",
+            name.unwrap_or("module"),
+            u16::from(seat) + 1
+        ),
+        source => format!("the {source:?} module"),
     }
 }
 
@@ -344,6 +400,9 @@ impl ModuleSource {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedSlot {
     source: ModuleSource,
+    /// `Slot::name`, a bot's file name.
+    #[serde(default)]
+    name: Option<String>,
     bytes: Vec<u8>,
     state: ModuleState,
     rng: SimRng,
@@ -581,6 +640,7 @@ impl serde::Serialize for ExtModules {
             .iter()
             .map(|slot| SavedSlot {
                 source: slot.source,
+                name: slot.name.clone(),
                 bytes: slot.module.bytes().to_vec(),
                 state: slot.module.state(),
                 rng: slot.rng.clone(),
@@ -853,7 +913,7 @@ impl ExtModules {
             [handle, m.target]
                 .into_iter()
                 .flat_map(u64::to_le_bytes)
-                .chain([m.stat as u8, m.op as u8, m.origin as u8])
+                .chain([m.stat as u8, m.op as u8, m.origin.tag() as u8])
                 .chain(
                     [m.value, expires, m.source]
                         .into_iter()
@@ -892,6 +952,9 @@ impl ExtModules {
         b"ext-modules-v1".hash(hasher);
         for slot in &self.slots {
             slot.source.hash(hasher);
+            if let Some(digest) = slot.code_digest {
+                digest.hash(hasher);
+            }
             slot.started.hash(hasher);
             slot.disabled.is_some().hash(hasher);
             slot.rng.hash_state(hasher);
@@ -1088,6 +1151,8 @@ pub struct Host<'a, 'f> {
     pub frame_effects: &'a mut FrameEffects<'f>,
     pub rng: &'a mut SimRng,
     pub source: ModuleSource,
+    /// A bot's file name (`Slot::name`), which its log lines carry.
+    pub name: Option<&'a str>,
     /// The calling module's queued orders.
     pub orders: &'a mut Vec<orders::PendingOrder>,
     /// The merged rules text (`rules_get`).
@@ -1095,6 +1160,40 @@ pub struct Host<'a, 'f> {
 }
 
 impl Host<'_, '_> {
+    /// The house the calling bot plays, by array index (RFC 0001 6j);
+    /// `None` for the mod's and the map's modules.
+    fn seat_house(&self) -> Option<usize> {
+        match self.source {
+            ModuleSource::Bot(seat) => self.sim.ext_modules.claims.bot_house(seat),
+            _ => None,
+        }
+    }
+
+    /// Whether object `id` belongs to the calling bot's house.
+    fn owns_object(&self, id: u64) -> bool {
+        let house = self
+            .seat_house()
+            .and_then(|index| self.sim.houses.order().get(index).copied());
+        house.is_some_and(|house| {
+            self.sim
+                .entities()
+                .get(id)
+                .is_some_and(|entity| entity.owner() == house)
+        })
+    }
+
+    /// Whether `reference` is a module trigger another module made; a bot
+    /// changes only its own (RFC 0001 6j).
+    fn others_trigger(&self, reference: i64) -> bool {
+        matches!(decode_ref(reference), Ok(Some(Ref::Object(serial)))
+            if self
+                .sim
+                .trigger_runtime
+                .module_triggers()
+                .get(serial)
+                .is_some_and(|trigger| trigger.source != self.source))
+    }
+
     /// What this call's reads (`get`, `find`, `var_get`, filter clauses)
     /// go through: the simulation, read-only, with no client gate.
     pub fn reader(&self) -> Reader<'_> {
@@ -1399,10 +1498,20 @@ impl SimHost for Host<'_, '_> {
     /// Appendix 1.1 `log`: a line in the in-game log. It goes to the game's
     /// log file and, [`MAX_SHOWN_LOG_LINES`] per frame and cut to
     /// [`SHOWN_LOG_CHARS`], to the players' message list.
+    /// A bot's lines name its file and seat (RFC 0001 6j), so no bot passes
+    /// its words off as the game's or another bot's.
     fn log(&mut self, line: &str) {
         log::info!(target: "ext_module", "{:?}: {line}", self.source);
-        self.sim.ext_modules.keep_log(line.to_owned());
         self.sim.ext_modules.last_log = Some(line.to_owned());
+        let line = match self.source {
+            ModuleSource::Bot(seat) => std::borrow::Cow::Owned(format!(
+                "{} (seat {}): {line}",
+                self.name.unwrap_or("bot"),
+                u16::from(seat) + 1
+            )),
+            _ => std::borrow::Cow::Borrowed(line),
+        };
+        self.sim.ext_modules.keep_log(line.clone().into_owned());
         let frame = self.sim.session.binary_frame();
         let shown = &mut self.sim.ext_modules.shown_log;
         if shown.0 != frame {
@@ -1448,6 +1557,9 @@ impl SimHost for Host<'_, '_> {
         }
         // A string property's text gets its string ID here, added when new.
         let name = property_name(prop).unwrap_or_default();
+        if name == "SeatHouse" && matches!(decode_ref(reference)?, Some(Ref::Global)) {
+            return Ok((self.seat_house().map_or(0, house_ref), Status::Ok));
+        }
         if let Some(decoded) = decode_ref(reference)?
             && let Some(text) = self.reader().property_text(decoded, name)?
         {
@@ -1463,10 +1575,23 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn set(&mut self, reference: i64, prop: i32, value: i64) -> Result<Status, Invalid> {
+        let name = property_name(prop).unwrap_or_default();
+        // A bot writes its own house's `ControlDomains` and its own
+        // objects' `Mission`, and nothing else (RFC 0001 6j).
+        if self.source.is_bot() {
+            let own = match (decode_ref(reference)?, name) {
+                (Some(Ref::House(index)), "ControlDomains") => self.seat_house() == Some(index),
+                (Some(Ref::Object(id)), "Mission") => self.owns_object(id),
+                (Some(Ref::Object(_)), "Enabled") => !self.others_trigger(reference),
+                _ => false,
+            };
+            if !own {
+                return Ok(Status::Refused);
+            }
+        }
         if let Some((_, status)) = self.trigger_property(reference, prop, Some(value)) {
             return Ok(status);
         }
-        let name = property_name(prop).unwrap_or_default();
         if let Some(Ref::House(index)) = decode_ref(reference)? {
             match name {
                 "ControlDomains" => return self.write_control_domains(index, value),
@@ -1517,6 +1642,10 @@ impl SimHost for Host<'_, '_> {
         source: i64,
         group: i32,
     ) -> Result<(i64, Status), Invalid> {
+        // A bot changes nothing but its own house's play (RFC 0001 6j).
+        if self.source.is_bot() {
+            return Ok((0, Status::Refused));
+        }
         let name = property_name(prop).unwrap_or_default();
         if !matches!(decode_ref(source)?, None | Some(Ref::Object(_))) {
             return Err(Invalid(format!(
@@ -1633,6 +1762,9 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn unmodify(&mut self, modifier: i64) -> Result<Status, Invalid> {
+        if self.source.is_bot() {
+            return Ok(Status::Refused);
+        }
         let handle = match decode_ref(modifier)? {
             None => return Ok(Status::Gone),
             Some(Ref::Object(handle)) => handle,
@@ -1671,6 +1803,9 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn var_set(&mut self, scope: i64, var: i32, value: i64) -> Result<Status, Invalid> {
+        if self.source.is_bot() {
+            return Ok(Status::Refused);
+        }
         write_module_var(
             &self.sim.substrate.entities,
             &self.sim.session,
@@ -1691,6 +1826,9 @@ impl SimHost for Host<'_, '_> {
         params: &ActionParams,
         text: &str,
     ) -> Result<(i64, Status), Invalid> {
+        if self.source.is_bot() {
+            return Ok((0, Status::Refused));
+        }
         let context = ActionContext {
             rules: self.rules,
             overlay_registry: self.overlay_registry,
@@ -1710,14 +1848,23 @@ impl SimHost for Host<'_, '_> {
     }
 
     fn trigger_remove(&mut self, trigger: i64) -> Result<Status, Invalid> {
+        if self.source.is_bot() && self.others_trigger(trigger) {
+            return Ok(Status::Refused);
+        }
         self.remove_trigger(trigger)
     }
 
     fn trigger_bind(&mut self, trigger: i64, reference: i64) -> Result<Status, Invalid> {
+        if self.source.is_bot() && self.others_trigger(trigger) {
+            return Ok(Status::Refused);
+        }
         self.bind_trigger(trigger, reference, true)
     }
 
     fn trigger_unbind(&mut self, trigger: i64, reference: i64) -> Result<Status, Invalid> {
+        if self.source.is_bot() && self.others_trigger(trigger) {
+            return Ok(Status::Refused);
+        }
         self.bind_trigger(trigger, reference, false)
     }
 
@@ -1735,6 +1882,9 @@ impl SimHost for Host<'_, '_> {
     /// section naming no type `NotFound`.
     fn rules_set(&mut self, section: &str, key: &str, value: &str) -> Result<Status, Invalid> {
         use crate::sim::production::LiveWrite;
+        if self.source.is_bot() {
+            return Ok(Status::Refused);
+        }
         let sim = &mut *self.sim;
         Ok(
             match sim
@@ -1759,6 +1909,9 @@ impl SimHost for Host<'_, '_> {
         name: &str,
         key: i32,
     ) -> Result<(i32, Status), Invalid> {
+        if self.source.is_bot() {
+            return Ok((0, Status::Refused));
+        }
         self.sim
             .ext_modules
             .ini
@@ -1774,12 +1927,15 @@ impl SimHost for Host<'_, '_> {
     /// [`MAX_NOTIFIES_PER_FRAME`] this frame `Refused`. The notification
     /// goes to the client outbox, never into simulation state.
     fn send_notify(&mut self, to: i64, id: i32, data: &[u8]) -> Result<Status, Invalid> {
+        // A bot shows nothing to players (RFC 0001 6j).
+        let Some(source) = self.source.client_source() else {
+            return Ok(Status::Refused);
+        };
         if to != 0 && self.reader().house(to)?.is_none() {
             return Ok(Status::Gone);
         }
         let frame = self.sim.session.binary_frame();
-        let source = self.source as usize;
-        let count = &mut self.sim.ext_modules.notify_count[source];
+        let count = &mut self.sim.ext_modules.notify_count[source as usize];
         if count.0 != frame {
             *count = (frame, 0);
         }
@@ -1792,7 +1948,7 @@ impl SimHost for Host<'_, '_> {
             .client_outbox
             .push_notify(ClientNotify {
                 to,
-                source: self.source.into(),
+                source,
                 id,
                 data: data.to_vec(),
             });
@@ -1949,6 +2105,8 @@ const READABLE: &[&str] = &[
     "AmbientLight",
     "IonStormActive",
     "AutomationAllowed",
+    // The house a bot plays (RFC 0001 6j, `Host::get`).
+    "SeatHouse",
     // Cells (cells.rs): Zone.<MovementZone>, Obstructed, Passable.<SpeedType>.
     "Zone.Normal",
     "Zone.Crusher",
@@ -2654,6 +2812,7 @@ impl Simulation {
             &self.session,
             &mut self.ext_modules,
             source,
+            None,
             module,
             FRAME_BUDGET,
             SEAT_BUDGET,
@@ -2664,12 +2823,20 @@ impl Simulation {
     }
 }
 
+/// [`Slot::code_digest`]: the SHA-256 of a bot's bytes.
+fn bot_code_digest(source: ModuleSource, module: &SimModule) -> Option<[u8; 32]> {
+    source
+        .is_bot()
+        .then(|| crate::util::sha256::sha256_bytes(module.bytes()))
+}
+
 /// Puts a loaded module in its run-order slot and takes its variable
 /// declarations; returns the slot index.
 fn insert_ext_slot(
     session: &ScenarioSession,
     ext_modules: &mut crate::sim::ext_modules::ExtModules,
     source: ModuleSource,
+    name: Option<String>,
     module: SimModule,
     frame_budget: u64,
     seat_budget: u64,
@@ -2677,12 +2844,14 @@ fn insert_ext_slot(
 ) -> usize {
     // The module's own stream (RFC section 4): from the scenario seed and
     // the slot, so module draws never move a native stream.
-    let rng = SimRng::new(session.seed() ^ (0x5645_5241_0000_0000 | source as u64));
+    let rng = SimRng::new(session.seed() ^ (0x5645_5241_0000_0000 | source.tag()));
     let position = ext_modules.slots.partition_point(|s| s.source <= source);
     ext_modules.slots.insert(
         position,
         Slot {
             source,
+            name,
+            code_digest: bot_code_digest(source, &module),
             module,
             rng,
             started: false,
@@ -2783,9 +2952,10 @@ impl Simulation {
                 &self.session,
                 &mut self.ext_modules,
                 source,
+                prepared.name,
                 prepared.module,
                 policy.budget_of(source),
-                policy.seat_budget,
+                policy.seat_budget_of(source),
                 prepared.memory_seats,
             );
             if !prepared.initialized {
@@ -2799,8 +2969,9 @@ impl Simulation {
                 .iter()
                 .position(|slot| slot.source == source)
                 .ok_or_else(|| format!("the {source:?} module was not installed"))?;
+            let label = module_label(source, self.ext_modules.slots[position].name.as_deref());
             self.init_ext_slot(rules, position)
-                .map_err(|e| format!("the {source:?} module: {e}"))?;
+                .map_err(|e| format!("{label}: {e}"))?;
         }
         // The mod's INI triggers, once their modules can answer names.
         self.install_ini_triggers(rules, &ini_triggers)
@@ -2822,6 +2993,8 @@ pub(crate) fn restore_ext_modules(
             .map_err(|e| format!("{:?} module: {e}", saved.source))?;
         ext_modules.slots.push(Slot {
             source: saved.source,
+            name: saved.name,
+            code_digest: bot_code_digest(saved.source, &module),
             module,
             rng: saved.rng,
             started: saved.started,
@@ -3148,6 +3321,7 @@ impl Simulation {
             frame_effects,
             rng: &mut slot.rng,
             source,
+            name: slot.name.as_deref(),
             orders: &mut slot.orders,
             rules_ini: rules_ini.as_ref(),
         };
@@ -3192,11 +3366,14 @@ pub fn disable_ext_module(
     fault: Fault,
 ) {
     let slot = &mut ext_modules.slots[index];
-    let reason = format!(
-        "{:?} module stopped in {}: {fault}",
-        slot.source,
-        export.name()
-    );
+    let reason = match slot.source {
+        ModuleSource::Bot(_) => format!(
+            "{} stopped in {}: {fault}; its house stands idle",
+            module_label(slot.source, slot.name.as_deref()),
+            export.name()
+        ),
+        source => format!("{source:?} module stopped in {}: {fault}", export.name()),
+    };
     log::warn!(target: "ext_module", "{reason}");
     slot.disabled = Some(reason.clone());
     // Its queued orders, triggers and queued records go with it (RFC
@@ -3207,7 +3384,12 @@ pub fn disable_ext_module(
     // The seats stay seats (`claims::SEAT_SIGHT`), so the seat list does
     // not change here; a house claimed earlier in this object pass is
     // seated, with its sight, at the pass's end (`settle_module_seats`).
-    ext_modules.claims.release(source);
+    // A bot keeps its seat's claims: its house stands idle, so a match
+    // between bots never hands a stopped bot's seat to the native AI
+    // (RFC 0001 6j).
+    if !source.is_bot() {
+        ext_modules.claims.release(source);
+    }
     // Its waiting client messages.
     ext_modules.messages.clear(source);
     ext_modules.keep_log(reason.clone());

@@ -25,7 +25,7 @@ use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::skirmish_colors::{FIRST_EXTRA_PRIORITY, MAX_EXTRA_COLORS, OBSERVER_PRIORITY};
 use crate::sim::game_options::is_selectable_game_speed;
 use crate::skirmish_launch::{
-    AiDifficulty, LaunchCountry, LaunchHumanRole, LaunchStartPosition, LaunchTeam,
+    AiDifficulty, BotSeat, LaunchCountry, LaunchHumanRole, LaunchStartPosition, LaunchTeam,
     NETWORK_PLAYER_SLOT_COUNT, SKIRMISH_MAX_SLOT_COUNT, SKIRMISH_PLAYER_SLOT_COUNT, SkirmishAiSlot,
     SkirmishHumanSlot, SkirmishLaunchMode, SkirmishLaunchOptions, SkirmishLaunchSession,
     SkirmishLocalSlot,
@@ -1101,7 +1101,49 @@ fn skirmish(
         ),
     }
     ensure!(!session.all_allied(), "every house is on one team");
+    // VERA: bot seats (RFC 0001 6j).
+    let bots = bot_seats(ini, &session)?;
+    session.set_bot_seats(bots).map_err(anyhow::Error::msg)?;
     Ok(session)
+}
+
+/// `[HouseBots] MultiN=<file>` seats the bot module `<file>` of the Bots
+/// folder on computer player `MultiN`, and `[HouseBotDigests] MultiN=` gives
+/// the SHA-256 of its bytes, which every player's file must have (RFC 0001
+/// 6j, docs/en/spawn.md "Bot seats"). The game reads the file when the
+/// match loads; this reader runs before it knows the Bots folder, so the
+/// digest is required.
+fn bot_seats(ini: &IniFile, session: &SkirmishLaunchSession) -> Result<Vec<BotSeat>> {
+    let bots = ini.section_or_empty("HouseBots");
+    let digests = ini.section_or_empty("HouseBotDigests");
+    for key in bots.keys().chain(digests.keys()) {
+        ensure!(
+            // Exact case, as the readers below look keys up.
+            session
+                .opponents
+                .iter()
+                .any(|opponent| key == format!("Multi{}", opponent.raw_slot_index + 1)),
+            "[HouseBots] {key} is not a computer player"
+        );
+        ensure!(
+            bots.is_present(key) && digests.is_present(key),
+            "{key} needs both [HouseBots] and [HouseBotDigests]"
+        );
+    }
+    session
+        .opponents
+        .iter()
+        .filter_map(|opponent| {
+            let key = format!("Multi{}", opponent.raw_slot_index + 1);
+            bots.is_present(&key).then(|| {
+                Ok(BotSeat {
+                    raw_slot_index: opponent.raw_slot_index,
+                    file: text(bots, &key)?,
+                    sha256: text(digests, &key)?.to_ascii_lowercase(),
+                })
+            })
+        })
+        .collect()
 }
 
 /// The largest `Side=` Country index a game reads (`--probe` lists them);
