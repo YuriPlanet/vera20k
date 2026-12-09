@@ -1,6 +1,7 @@
 """Failure and ownership contracts for the build runner (no game/retail required)."""
 import hashlib
 from contextlib import redirect_stderr, redirect_stdout
+import errno
 import io
 import json
 import os
@@ -145,6 +146,88 @@ class CargoRunTests(unittest.TestCase):
             second = cargo_run.source_identity(self.root, hashes)
         self.assertEqual(reads, ['source.rs'])
         self.assertNotEqual(second['source_sha256'], first['source_sha256'])
+
+    def test_an_unlabelled_run_reads_only_sources_changed_since_the_last(self):
+        settled = time.time() - 60
+        for name in ('.gitignore', 'source.rs'):
+            os.utime(self.root / name, (settled, settled))
+        self.assertEqual(self.invoke(None), 0)
+        reads = []
+        original = Path.read_bytes
+        def counting(target):
+            if target.is_relative_to(self.root) and 'target' not in target.parts:
+                reads.append(target.name)
+            return original(target)
+        with patch.object(Path, 'read_bytes', counting):
+            self.assertEqual(self.invoke(None), 0)
+        self.assertEqual(reads, [])
+        (self.root / 'source.rs').write_text('other')  # Same length, new timestamp.
+        with patch.object(Path, 'read_bytes', counting):
+            self.assertEqual(self.invoke(None), 0)
+        # Written just now, it is read again by each later fingerprint of the run.
+        self.assertEqual(set(reads), {'source.rs'})
+
+    def test_source_table_keeps_the_listed_files_digests(self):
+        settled = time.time() - 60
+        for name in ('.gitignore', 'source.rs'):
+            os.utime(self.root / name, (settled, settled))
+        hashes, seen = {}, set()
+        first = cargo_run.source_identity(self.root, hashes, seen)
+        self.assertEqual(seen, {b'.gitignore', b'source.rs'})
+        hashes[b'gone.rs'] = hashes[b'source.rs']
+        table = self.root / 'target' / 'sources.json'
+        table.parent.mkdir()
+        cargo_run.save_source_hashes(table, hashes, seen)
+        loaded = cargo_run.load_source_hashes(table)
+        self.assertEqual(loaded, {name: hashes[name] for name in seen})
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('unchanged file was read again')):
+            self.assertEqual(cargo_run.source_identity(self.root, loaded), first)
+
+    def test_a_damaged_or_older_source_table_is_empty(self):
+        table = self.root / 'sources.json'
+        self.assertEqual(cargo_run.load_source_hashes(table), {})
+        digest = '0' * 64
+        for text in ('not json', '[]', '{"version": 0, "files": {}}',
+                     '{"version": 1, "files": {"source.rs": [1, 2]}}',
+                     '{"version": 1, "files": {"source.rs": [1, 2, 3, 4, 5, "%s", null]}}' % digest,
+                     '{"version": 1, "files": {"source.rs": [1, 2, 3, 4, true, "%s", 6]}}' % digest,
+                     '{"version": 1, "files": {"source.rs": [1, 2, 3, 4, 5, "00", 6]}}',
+                     '[' * 100_000):
+            with self.subTest(text=text[:80]):
+                table.write_text(text)
+                self.assertEqual(cargo_run.load_source_hashes(table), {})
+
+    def test_an_unsaved_source_table_warns_and_keeps_the_old_one(self):
+        table = self.root / 'sources.json'
+        table.write_text('old')
+        stderr = io.StringIO()
+        with patch.object(cargo_run.os, 'replace', side_effect=PermissionError('in use')), \
+                redirect_stderr(stderr):
+            cargo_run.save_source_hashes(table, {}, set())
+        self.assertEqual(table.read_text(), 'old')
+        self.assertIn('Source table not saved', stderr.getvalue())
+
+    def test_only_a_missing_entry_reads_as_deleted(self):
+        self.assertTrue(cargo_run.missing(FileNotFoundError(errno.ENOENT, 'gone')))
+        self.assertTrue(cargo_run.missing(OSError(errno.ELOOP, 'loop')))
+        self.assertFalse(cargo_run.missing(PermissionError(errno.EACCES, 'denied')))
+        with patch.object(cargo_run.os, 'stat', side_effect=PermissionError(errno.EACCES, 'denied')), \
+                self.assertRaises(PermissionError):
+            cargo_run.source_identity(self.root)
+
+    def test_a_failed_group_check_only_advises(self):
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            cargo_run.report_stale_groups(cargo_run.in_background(divmod, 1, 0))
+            cargo_run.report_stale_groups(cargo_run.in_background(list, ['src/a.rs: tests_x']))
+            cargo_run.report_stale_groups(None)
+        self.assertIn('Test groups: not checked', stderr.getvalue())
+        self.assertIn('Test groups: 1 out of step', stderr.getvalue())
+
+    def test_background_work_returns_its_value_or_raises_its_error(self):
+        self.assertEqual(cargo_run.in_background(sorted, [2, 1])(), [1, 2])
+        with self.assertRaises(ZeroDivisionError):
+            cargo_run.in_background(divmod, 1, 0)()
 
     def test_lock_excludes_other_process_and_releases_after_owner_exit(self):
         lock = self.root / 'build.lock'
