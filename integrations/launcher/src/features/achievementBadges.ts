@@ -123,6 +123,7 @@ export interface CampaignWinEvent {
 
 export const ACHIEVEMENTS_STORAGE_KEY = 'vera20k.achievements.v1';
 export const MAX_PINNED_BADGES = 3;
+export const PROFILE_SHOWCASE_BADGE_COUNT = 6;
 export const FAST_WIN_MAX_SEC = 360;
 export const MARATHON_WIN_MIN_SEC = 1800;
 
@@ -145,6 +146,9 @@ const SOVIET_RETAIL_SCENARIOS = [
   'SOV06LMD',
   'SOV07TMD',
 ] as const;
+
+export const TOTAL_RETAIL_CAMPAIGN_MISSIONS =
+  ALLIED_RETAIL_SCENARIOS.length + SOVIET_RETAIL_SCENARIOS.length;
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -993,6 +997,107 @@ export function summarizeAchievements(
     sovietCampaignClears: countCampaignClears(campaignMedals, SOVIET_RETAIL_SCENARIOS),
     campaignBrutalCount: countCampaignBrutalMedals(campaignMedals),
   };
+}
+
+const ACHIEVEMENT_TIER_WEIGHT: Record<AchievementTier, number> = {
+  obsidian: 4,
+  gold: 3,
+  silver: 2,
+  bronze: 1,
+};
+
+const DEFAULT_PROFILE_SHOWCASE_ORDER: readonly string[] = [
+  'first_blood',
+  'campaign_first',
+  'cartographer_3',
+  'brutal_slayer',
+  'allied_liberator',
+  'soviet_conqueror',
+  'map_master',
+  'world_forge',
+  'war_correspondent',
+  'blitzkrieg',
+];
+
+/**
+ * Selects up to `limit` badges for the Commander Profile Accomplishments ribbon:
+ * 1. User-pinned unlocked badges (in pin order)
+ * 2. Other unlocked badges (highest tier first, preferring non-multiplayer on ties, then newest unlock)
+ * 3. Closest-to-unlock non-multiplayer badges with partial progress (> 0%)
+ * 4. Curated single-player & mastery milestone goals so offline/new players see clear accomplishments
+ * 5. Any remaining badges as a final fallback
+ */
+export function selectProfileShowcaseBadges(
+  evaluated: readonly EvaluatedAchievement[],
+  pinnedIds: readonly string[],
+  limit = PROFILE_SHOWCASE_BADGE_COUNT
+): EvaluatedAchievement[] {
+  const maxItems = Math.max(0, Math.min(limit, evaluated.length));
+  if (maxItems === 0) return [];
+
+  const byId = new Map<string, EvaluatedAchievement>();
+  const indexById = new Map<string, number>();
+  evaluated.forEach((item, idx) => {
+    byId.set(item.def.id, item);
+    indexById.set(item.def.id, idx);
+  });
+
+  const picked: EvaluatedAchievement[] = [];
+  const pickedIds = new Set<string>();
+  const add = (item: EvaluatedAchievement | undefined): void => {
+    if (!item || picked.length >= maxItems || pickedIds.has(item.def.id)) return;
+    picked.push(item);
+    pickedIds.add(item.def.id);
+  };
+
+  for (const id of pinnedIds) {
+    const item = byId.get(id);
+    if (item?.unlocked) add(item);
+  }
+
+  if (picked.length < maxItems) {
+    const otherUnlocked = evaluated
+      .filter((item) => item.unlocked && !pickedIds.has(item.def.id))
+      .sort((a, b) => {
+        const tierDiff = ACHIEVEMENT_TIER_WEIGHT[b.def.tier] - ACHIEVEMENT_TIER_WEIGHT[a.def.tier];
+        if (tierDiff !== 0) return tierDiff;
+        const aNonMp = a.def.category !== 'multiplayer' ? 1 : 0;
+        const bNonMp = b.def.category !== 'multiplayer' ? 1 : 0;
+        if (bNonMp !== aNonMp) return bNonMp - aNonMp;
+        const tsDiff = (b.unlockedAt ?? 0) - (a.unlockedAt ?? 0);
+        if (tsDiff !== 0) return tsDiff;
+        return (indexById.get(a.def.id) ?? 0) - (indexById.get(b.def.id) ?? 0);
+      });
+    for (const item of otherUnlocked) add(item);
+  }
+
+  if (picked.length < maxItems) {
+    const nonMpInProgress = evaluated
+      .filter(
+        (item) =>
+          !item.unlocked &&
+          item.def.category !== 'multiplayer' &&
+          item.progressPct > 0 &&
+          !pickedIds.has(item.def.id)
+      )
+      .sort((a, b) => {
+        if (b.progressPct !== a.progressPct) return b.progressPct - a.progressPct;
+        return (indexById.get(a.def.id) ?? 0) - (indexById.get(b.def.id) ?? 0);
+      });
+    for (const item of nonMpInProgress) add(item);
+  }
+
+  if (picked.length < maxItems) {
+    for (const id of DEFAULT_PROFILE_SHOWCASE_ORDER) {
+      add(byId.get(id));
+    }
+  }
+
+  if (picked.length < maxItems) {
+    for (const item of evaluated) add(item);
+  }
+
+  return picked;
 }
 
 /**

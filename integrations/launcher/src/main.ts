@@ -278,13 +278,17 @@ import {
   saveLocalPreviewAvatarId,
 } from './features/avatars';
 import {
+  LAUNCHER_RANK_TIERS,
   RANK_BADGES,
   badgeFromIndex,
   badgeFromOs,
   badgeFromWolPoints,
+  computeLauncherRankProgress,
   computeRankProgress,
+  launcherTierFromBadge,
+  launcherTierFromOs,
+  launcherTierThresholdLabel,
   rankBadgeLabel,
-  rankBadgeThresholdLabel,
   renderRankBadgeSvg,
   resolveRankBadge,
 } from './features/rankBadges';
@@ -308,6 +312,8 @@ import {
 } from './features/campaignMeta';
 import {
   MAX_PINNED_BADGES,
+  PROFILE_SHOWCASE_BADGE_COUNT,
+  TOTAL_RETAIL_CAMPAIGN_MISSIONS,
   achievementCategoryLabel,
   achievementDesc,
   achievementName,
@@ -327,6 +333,7 @@ import {
   renderAchievementBadgeSvg,
   renderMapMasteryPipsHtml,
   saveAchievementRecord,
+  selectProfileShowcaseBadges,
   summarizeAchievements,
   syncAchievementUnlocks,
   togglePinnedAchievement,
@@ -13228,7 +13235,10 @@ function renderLeaderboard(stage: HTMLElement): void {
     });
     document.getElementById('lb-signin-btn')?.addEventListener('click', () => openOnlineAuthModal());
     document.getElementById('lb-open-profile-btn')?.addEventListener('click', () => setSubTab('profile'));
-    document.getElementById('lb-self-avatar-btn')?.addEventListener('click', () => openAccountModal('install'));
+    document.getElementById('lb-self-avatar-btn')?.addEventListener('click', () => {
+      state.online.profileAvatarPickerOpen = true;
+      setSubTab('profile');
+    });
     stage.querySelectorAll<HTMLElement>('[data-player-card]').forEach((el) => {
       el.onclick = () => openPlayerCard(el.dataset.playerCard!);
     });
@@ -13296,7 +13306,10 @@ function renderLeaderboard(stage: HTMLElement): void {
     renderAll();
   };
   document.getElementById('lb-open-profile-btn')?.addEventListener('click', () => setSubTab('profile'));
-  document.getElementById('lb-self-avatar-btn')?.addEventListener('click', () => openAccountModal('install'));
+  document.getElementById('lb-self-avatar-btn')?.addEventListener('click', () => {
+    state.online.profileAvatarPickerOpen = true;
+    setSubTab('profile');
+  });
   stage.querySelectorAll<HTMLElement>('[data-player-card]').forEach((el) => {
     el.onclick = () => openPlayerCard(el.dataset.playerCard!);
   });
@@ -13343,22 +13356,28 @@ function renderProfile(stage: HTMLElement): void {
   const totalGames = effectiveWins + effectiveLosses;
   const winRate = totalGames > 0 ? Math.round((effectiveWins / totalGames) * 100) : null;
 
-  const currentBadge = !live
-    ? resolveRankBadge(state.user.badge)
+  const currentTier = !live
+    ? effectiveOs != null
+      ? launcherTierFromOs(effectiveOs)
+      : launcherTierFromBadge(state.user.badge)
     : hasLiveBadge
-      ? prof?.badge != null
-        ? badgeFromIndex(prof.badge)
-        : effectiveOs != null
-          ? badgeFromOs(effectiveOs, effectiveRank)
-          : resolveRankBadge(selfLadder?.badge || state.user.badge)
-      : RANK_BADGES[0];
+      ? effectiveOs != null
+        ? launcherTierFromOs(effectiveOs)
+        : prof?.badge != null
+          ? launcherTierFromBadge(prof.badge)
+          : launcherTierFromBadge(selfLadder?.badge || state.user.badge)
+      : LAUNCHER_RANK_TIERS[0];
+  const currentBadge = currentTier.badge;
 
-  const progress = computeRankProgress(effectiveOs, hasCurrentRank ? currentBadge : RANK_BADGES[0], effectiveRank);
-  const inspectedIdx =
+  const progress = computeLauncherRankProgress(
+    effectiveOs,
+    hasCurrentRank ? currentTier : LAUNCHER_RANK_TIERS[0]
+  );
+  const inspectedTier =
     state.online.profileSelectedBadgeIdx != null
-      ? state.online.profileSelectedBadgeIdx
-      : currentBadge.index;
-  const inspectedBadge = badgeFromIndex(inspectedIdx);
+      ? launcherTierFromBadge(state.online.profileSelectedBadgeIdx)
+      : currentTier;
+  const inspectedBadge = inspectedTier.badge;
   const activeAvatar = resolveAvatar(state.user.avatarId);
 
   const recentGames =
@@ -13386,109 +13405,157 @@ function renderProfile(stage: HTMLElement): void {
     const delta = trendSeries[trendSeries.length - 1] - trendSeries[0];
     const pts = trendSeries
       .map((v, i) => {
-        const x = 6 + (i / (trendSeries.length - 1)) * 228;
-        const y = 38 - ((v - minV) / span) * 30;
+        const x = 3 + (i / (trendSeries.length - 1)) * 114;
+        const y = 17 - ((v - minV) / span) * 13;
         return `${x.toFixed(1)},${y.toFixed(1)}`;
       })
       .join(' ');
-    const lastY = (38 - ((trendSeries[trendSeries.length - 1] - minV) / span) * 30).toFixed(1);
+    const lastY = (17 - ((trendSeries[trendSeries.length - 1] - minV) / span) * 13).toFixed(1);
     trendSparkHtml = `
-      <div class="recessed-panel rounded-[3px] px-3 py-2.5 flex items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="text-[11px] uppercase tracking-wider text-[#84aed8] font-semibold">${esc(L('OS Rating Trend', 'OS 评分走势', 'OS-Wertungsverlauf', 'แนวโน้มคะแนน OS', 'Xu hướng điểm OS'))}</div>
-          <div class="font-mono text-xs mt-0.5 ${delta >= 0 ? 'text-[#5ef0a2]' : 'text-[#f87171]'}">${delta >= 0 ? `+${delta.toFixed(2)}` : delta.toFixed(2)} OS</div>
-        </div>
-        <svg width="240" height="44" viewBox="0 0 240 44" class="shrink-0 max-w-[60%]">
-          <polyline points="${pts}" fill="none" stroke="#5cc0ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-          <circle cx="234" cy="${lastY}" r="3.2" fill="#9ae0ff" />
+      <span class="inline-flex items-center gap-2 shrink-0" title="${esc(L('OS Rating Trend', 'OS 评分走势', 'OS-Wertungsverlauf', 'แนวโน้มคะแนน OS', 'Xu hướng điểm OS'))}">
+        <svg width="120" height="20" viewBox="0 0 120 20" class="shrink-0">
+          <polyline points="${pts}" fill="none" stroke="#5cc0ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="117" cy="${lastY}" r="2.3" fill="#9ae0ff" />
         </svg>
-      </div>
+        <span class="font-mono text-[11px] font-semibold ${delta >= 0 ? 'text-[#5ef0a2]' : 'text-[#f87171]'}">${delta >= 0 ? `+${delta.toFixed(2)}` : delta.toFixed(2)} OS</span>
+      </span>
     `;
   }
 
   const pastSeasons = prof?.seasons?.slice(0, 4) || [];
+  const showProgressBar = !live || (connected && !isGuestLive);
   const statusPillHtml = live
     ? connected
       ? isGuestLive
-        ? `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#2a1f0b]/85 border border-[#f59e0b]/45 text-[#fcd34d]">${esc(L('GUEST SESSION', '访客会话', 'GASTSITZUNG', 'เซสชันผู้เยี่ยมชม', 'PHIÊN KHÁCH'))}</span>`
-        : `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#0b2a1c]/85 border border-[#36e388]/45 text-[#5ef0a2]">${esc(L('ONLINE · RANKED', '已连接 VERA 20 000 Online', 'ONLINE · RANGLISTE', 'ออนไลน์ · จัดอันดับ', 'TRỰC TUYẾN · XẾP HẠNG'))}</span>`
-      : `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#0c1d38]/85 border border-[#52a0f2]/35 text-[#8cb4de]">${esc(ou.offlineLabel.toUpperCase())}</span>`
-    : `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#0d274c]/85 border border-[#5cb6ff]/45 text-[#8fd0ff]">${esc(L('COMMANDER PREVIEW', '指挥官预览', 'KOMMANDANTEN-VORSCHAU', 'ตัวอย่างโปรไฟล์ผู้บัญชาการ', 'XEM TRƯỚC CHỈ HUY'))}</span>`;
+        ? `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#2a1f0b]/85 border border-[#f59e0b]/45 text-[#fcd34d]">${esc(L('GUEST', '访客', 'GAST', 'ผู้เยี่ยมชม', 'KHÁCH'))}</span>`
+        : `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#0b2a1c]/85 border border-[#36e388]/45 text-[#5ef0a2]">${esc(L('ONLINE', '在线', 'ONLINE', 'ออนไลน์', 'TRỰC TUYẾN'))}</span>`
+      : ''
+    : `<span class="px-2 py-0.5 rounded-[2px] text-[11px] font-mono bg-[#0d274c]/85 border border-[#5cb6ff]/45 text-[#8fd0ff]">${esc(L('PREVIEW', '预览', 'VORSCHAU', 'ตัวอย่าง', 'XEM TRƯỚC'))}</span>`;
 
   const { items: profileAchievements, summary: profileAchSummary } = getEvaluatedAchievements();
-  const pinnedProfileBadges = state.achievements.record.pinnedIds
-    .map((id) => profileAchievements.find((a) => a.def.id === id && a.unlocked))
-    .filter((a): a is EvaluatedAchievement => Boolean(a));
+  const showcaseProfileBadges = selectProfileShowcaseBadges(
+    profileAchievements,
+    state.achievements.record.pinnedIds,
+    PROFILE_SHOWCASE_BADGE_COUNT
+  );
+  const campaignClears = profileAchSummary.alliedCampaignClears + profileAchSummary.sovietCampaignClears;
+  const skirmishWins = state.achievements.record.skirmishWins;
+  const masteredMaps = profileAchSummary.masteredMapsCount;
+  const accomplishmentMilestones: string[] = [];
+  if (campaignClears > 0) {
+    accomplishmentMilestones.push(
+      L(
+        `Campaign ${campaignClears}/${TOTAL_RETAIL_CAMPAIGN_MISSIONS}`,
+        `战役 ${campaignClears}/${TOTAL_RETAIL_CAMPAIGN_MISSIONS}`,
+        `Kampagne ${campaignClears}/${TOTAL_RETAIL_CAMPAIGN_MISSIONS}`,
+        `แคมเปญ ${campaignClears}/${TOTAL_RETAIL_CAMPAIGN_MISSIONS}`,
+        `Chiến dịch ${campaignClears}/${TOTAL_RETAIL_CAMPAIGN_MISSIONS}`
+      )
+    );
+  }
+  if (skirmishWins > 0) {
+    accomplishmentMilestones.push(
+      L(
+        `Skirmish ${skirmishWins}W`,
+        `遭遇战 ${skirmishWins} 胜`,
+        `Gefecht ${skirmishWins}S`,
+        `ศึกประลอง ชนะ ${skirmishWins}`,
+        `Giao tranh ${skirmishWins}T`
+      )
+    );
+  }
+  if (masteredMaps > 0) {
+    accomplishmentMilestones.push(
+      L(
+        `${masteredMaps} ${masteredMaps === 1 ? 'Map' : 'Maps'}`,
+        `精通 ${masteredMaps} 图`,
+        `${masteredMaps} ${masteredMaps === 1 ? 'Karte' : 'Karten'}`,
+        `${masteredMaps} แผนที่`,
+        `${masteredMaps} Bản đồ`
+      )
+    );
+  }
+
+  const headerActionsHtml =
+    live && connected
+      ? `<div class="flex items-center gap-2">
+          ${
+            !isGuestLive
+              ? (() => {
+                  const refreshingLbl = L('Refreshing…', '刷新中…', 'Aktualisiert…', 'กำลังรีเฟรช…', 'Đang làm mới…');
+                  const idleLbl = tr().engineUi.refreshBtn;
+                  const sizeLbl = pickLongestLabel(idleLbl, refreshingLbl);
+                  return `<button id="prof-refresh-btn" type="button" data-size-label="${esc(sizeLbl)}" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer stable-label-btn" ${state.online.myProfileLoading ? 'disabled' : ''}><span>${esc(
+                    state.online.myProfileLoading ? refreshingLbl : idleLbl
+                  )}</span></button>`;
+                })()
+              : ''
+          }
+          <button id="prof-account-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(
+            L('Manage / Delete', '管理 / 删除账号', 'Konto / Löschen', 'จัดการ / ลบบัญชี', 'Quản lý / Xóa')
+          )}</button>
+          <button id="prof-signout-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(ou.signOutBtn)}</button>
+        </div>`
+      : '';
+
+  const onlineConnLabel =
+    live && connected
+      ? `<span class="text-[#4a6f98]">·</span><span class="font-mono text-[#7ca4ce]">${esc(
+          `${state.online.streamMode === 'ws' ? ou.connectedWs : ou.connectedPoll} · ${lobbyHostLabel()}`
+        )}</span>`
+      : '';
+
+  const identityRankPrefix = hasCurrentRank
+    ? `<span class="font-semibold text-[#9ad4ff]">${esc(rankBadgeLabel(currentBadge, state.lang))}</span><span class="text-[#4a6f98]">·</span><span class="font-mono text-[#7fa8d4]">${esc(launcherTierThresholdLabel(currentTier))}</span><span class="text-[#4a6f98]">·</span>`
+    : live && connected
+      ? `<span class="text-[#7fa8d4]">${esc(L('Unranked', '未定级', 'Ungewertet', 'ยังไม่มีอันดับ', 'Chưa xếp hạng'))}</span><span class="text-[#4a6f98]">·</span>`
+      : '';
+
+  const nameSyncTooltip = L(
+    'Click to rename — synced to config.toml [profile] name and offline skirmish seat',
+    '点击修改昵称 — 同步到 config.toml [profile] name 与单机遭遇战席位',
+    'Zum Umbenennen klicken — wird mit config.toml [profile] name und dem Offline-Gefechtssitz synchronisiert',
+    'คลิกเพื่อเปลี่ยนชื่อ — ซิงก์กับ config.toml [profile] name และที่นั่งศึกประลองออฟไลน์',
+    'Nhấp để đổi tên — đồng bộ với config.toml [profile] name và vị trí Giao tranh ngoại tuyến'
+  );
+
+  const nameDisplayWidthCh = (val: string) =>
+    Math.max(7, Math.min(24, [...val].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0) + 2));
+
+  const activeEl = document.activeElement;
+  const liveNameDraft =
+    !(live && connected) && activeEl instanceof HTMLInputElement && activeEl.id === 'prof-player-name'
+      ? activeEl.value
+      : null;
+  const shownNameInputValue = liveNameDraft ?? displayName;
 
   stage.innerHTML = `
-    <div class="shrink-0 mb-3 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(L('COMMANDER PROFILE', '指挥官档案', 'KOMMANDANTENPROFIL', 'โปรไฟล์ผู้บัญชาการ', 'HỒ SƠ CHỈ HUY'))}</h1>
-        <p class="text-xs text-[#9ec4ea] mt-1">${esc(
-          L(
-            'VERA20k military rank insignia, ladder progression, and service record',
-            'VERA20k 军衔徽章、天梯晋升进度与近期排位战绩',
-            'VERA20k-Rangabzeichen, Ranglisten-Fortschritt und Dienstakte',
-            'เหรียญยศทางทหารของ VERA20k ความคืบหน้าจัดอันดับ และบันทึกการรบ',
-            'Cấp hiệu quân sự VERA20k, tiến trình leo hạng và hồ sơ chiến tích'
-          )
-        )}</p>
-      </div>
-      <div class="flex items-center gap-2">
-        ${
-          live && connected && !isGuestLive
-            ? (() => {
-                const refreshingLbl = L('Refreshing…', '刷新中…', 'Aktualisiert…', 'กำลังรีเฟรช…', 'Đang làm mới…');
-                const idleLbl = tr().engineUi.refreshBtn;
-                const sizeLbl = pickLongestLabel(idleLbl, refreshingLbl);
-                return `<button id="prof-refresh-btn" type="button" data-size-label="${esc(sizeLbl)}" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer stable-label-btn" ${state.online.myProfileLoading ? 'disabled' : ''}><span>${esc(
-                  state.online.myProfileLoading ? refreshingLbl : idleLbl
-                )}</span></button>`;
-              })()
-            : ''
-        }
-        ${
-          live && !connected
-            ? `<button id="prof-signin-btn" type="button" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>`
-            : live && connected
-              ? `<button id="prof-account-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(L('Account', '账号管理', 'Konto', 'บัญชี', 'Tài khoản'))}</button>`
-              : ''
-        }
-        <button id="prof-settings-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(L('Settings', '设置与引擎', 'Einstellungen', 'ตั้งค่า', 'Cài đặt'))}</button>
-      </div>
+    <div class="shrink-0 mb-2 flex flex-wrap items-center justify-between gap-3 w-full max-w-[1040px] mx-auto">
+      <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(L('COMMANDER PROFILE', '指挥官档案', 'KOMMANDANTENPROFIL', 'โปรไฟล์ผู้บัญชาการ', 'HỒ SƠ CHỈ HUY'))}</h1>
+      ${headerActionsHtml}
     </div>
 
-    <div class="flex-1 min-h-0 flex flex-col gap-3.5 overflow-y-auto lg:max-h-[860px] pr-0.5">
-      <!-- Commander Hero Header -->
-      <section class="floating-glass rounded-[4px] p-4 space-y-3.5 shrink-0">
+    <div class="min-h-0 overflow-y-auto flex flex-col gap-2 w-full max-w-[1040px] mx-auto pr-0.5">
+      <!-- Commander Hero -->
+      <section class="floating-glass rounded-[4px] px-3 py-2.5 space-y-1.5 shrink-0">
         <div class="flex flex-wrap items-center justify-between gap-4">
-          <div class="flex items-center gap-3.5 min-w-0">
-            <button id="prof-avatar-toggle" type="button" class="portrait-frame w-[68px] h-[68px] rounded-[4px] overflow-hidden relative group cursor-pointer shrink-0" title="${esc(L('Click to switch commander portrait', '点击更换指挥官头像', 'Klicken, um das Kommandantenporträt zu wechseln', 'คลิกเพื่อเปลี่ยนภาพประจำตัวผู้บัญชาการ', 'Nhấp để đổi ảnh đại diện chỉ huy'))}">
+          <div class="flex items-center gap-3 min-w-0">
+            <button id="prof-avatar-toggle" type="button" class="portrait-frame w-[52px] h-[52px] rounded-[4px] overflow-hidden relative group cursor-pointer shrink-0" title="${esc(L('Click to switch commander portrait', '点击更换指挥官头像', 'Klicken, um das Kommandantenporträt zu wechseln', 'คลิกเพื่อเปลี่ยนภาพประจำตัวผู้บัญชาการ', 'Nhấp để đổi ảnh đại diện chỉ huy'))}">
               <img src="${esc(currentAvatarUrl())}" alt="${esc(displayName)}" class="w-full h-full object-cover group-hover:brightness-110 transition" />
               <span class="absolute inset-x-0 bottom-0 py-0.5 text-[10px] font-semibold uppercase tracking-wide bg-[#040c1a]/82 text-[#bfe2ff] opacity-0 group-hover:opacity-100 transition-opacity text-center">${esc(L('Edit', '换头像', 'Ändern', 'เปลี่ยน', 'Đổi'))}</span>
             </button>
-            <div class="shrink-0 ${hasCurrentRank ? '' : 'opacity-45'}">${renderRankBadgeSvg(currentBadge, 56, { lang: state.lang, className: hasCurrentRank ? 'rank-badge-hero' : '' })}</div>
+            ${hasCurrentRank ? `<div class="shrink-0">${renderRankBadgeSvg(currentBadge, 40, { lang: state.lang, className: 'rank-badge-hero' })}</div>` : ''}
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2">
-                <span class="text-lg sm:text-xl font-bold text-white tracking-wide truncate">${esc(displayName)}</span>
+                ${
+                  live && connected
+                    ? `<span class="text-lg sm:text-xl font-bold text-white tracking-wide truncate">${esc(displayName)}</span>`
+                    : `<input id="prof-player-name" type="text" value="${esc(shownNameInputValue)}" maxlength="32" style="width:${nameDisplayWidthCh(shownNameInputValue)}ch" aria-label="${esc(L('Commander Name', '指挥官昵称', 'Kommandantenname', 'ชื่อผู้บัญชาการ', 'Tên chỉ huy'))}" title="${esc(nameSyncTooltip)}" placeholder="${esc(L('Commander Name', '指挥官昵称', 'Kommandantenname', 'ชื่อผู้บัญชาการ', 'Tên chỉ huy'))}" class="bg-transparent border border-transparent hover:border-[#52a0f2]/35 focus:bg-[#061326]/90 focus:border-[#5cb6ff]/70 rounded-[3px] px-1.5 -ml-1.5 py-0.5 text-lg sm:text-xl font-bold text-white tracking-wide outline-none transition max-w-full" />`
+                }
                 ${statusPillHtml}
               </div>
               <div class="flex flex-wrap items-center gap-2 mt-0.5 text-xs">
-                <span class="font-semibold ${hasCurrentRank ? 'text-[#9ad4ff]' : 'text-[#7fa8d4]'}">${esc(
-                  hasCurrentRank
-                    ? rankBadgeLabel(currentBadge, state.lang)
-                    : isGuestLive
-                      ? L('Guest (Unranked)', '访客（未定级）', 'Gast (Ungewertet)', 'ผู้เยี่ยมชม (ไม่มีอันดับ)', 'Khách (Chưa xếp hạng)')
-                      : live && !connected
-                        ? L('Sign in to sync rank', '登录后同步军衔', 'Anmelden zum Rang-Abgleich', 'เข้าสู่ระบบเพื่อซิงก์ยศ', 'Đăng nhập để đồng bộ cấp hiệu')
-                        : L('Unranked', '未定级', 'Ungewertet', 'ยังไม่มีอันดับ', 'Chưa xếp hạng')
-                )}</span>
-                ${
-                  hasCurrentRank
-                    ? `<span class="text-[#4a6f98]">·</span><span class="font-mono text-[#7fa8d4]">${esc(rankBadgeThresholdLabel(currentBadge, state.lang))}</span>`
-                    : ''
-                }
-                <span class="text-[#4a6f98]">·</span>
+                ${identityRankPrefix}
                 <button id="prof-avatar-link" type="button" class="text-[#7ec6ff] hover:text-white underline-offset-2 hover:underline cursor-pointer">${esc(
                   L(
                     `Portrait: ${avatarLabel(activeAvatar, state.lang)}`,
@@ -13498,283 +13565,272 @@ function renderProfile(stage: HTMLElement): void {
                     `Ảnh đại diện: ${avatarLabel(activeAvatar, state.lang)}`
                   )
                 )}</button>
+                ${onlineConnLabel}
               </div>
             </div>
           </div>
 
-          <div class="grid grid-cols-4 gap-2 shrink-0 w-full sm:w-auto">
-            <div class="recessed-panel rounded-[3px] px-3 py-2 text-center min-w-[74px]">
-              <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce]">OS</div>
-              <div class="font-mono text-base font-bold text-[#7cc8ff] mt-0.5">${effectiveOs != null ? effectiveOs.toFixed(1) : '—'}</div>
-            </div>
-            <div class="recessed-panel rounded-[3px] px-3 py-2 text-center min-w-[74px]">
-              <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce]">${esc(L('RANK', '排名', 'RANG', 'อันดับ', 'HẠNG'))}</div>
-              <div class="font-mono text-base font-bold text-white mt-0.5">${effectiveRank ? `#${effectiveRank}` : '—'}</div>
-              ${effectiveRank && effectiveRankedTotal ? `<div class="text-[10px] font-mono text-[#6e94bc]">/ ${effectiveRankedTotal}</div>` : ''}
-            </div>
-            <div class="recessed-panel rounded-[3px] px-3 py-2 text-center min-w-[74px]">
-              <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce]">${esc(L('W – L', '胜 – 负', 'S – N', 'ชนะ – แพ้', 'THẮNG – THUA'))}</div>
-              <div class="font-mono text-base font-bold text-white mt-0.5">${totalGames > 0 || !live ? `${effectiveWins}–${effectiveLosses}` : '—'}</div>
-              ${effectiveDc > 0 ? `<div class="text-[10px] font-mono text-[#f59e0b]">${effectiveDc} DC</div>` : ''}
-            </div>
-            <div class="recessed-panel rounded-[3px] px-3 py-2 text-center min-w-[74px]">
-              <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce]">${esc(L('WIN %', '胜率', 'SIEG %', 'อัตราชนะ', 'TỈ LỆ THẮNG'))}</div>
-              <div class="font-mono text-base font-bold mt-0.5 ${winRate != null && winRate >= 55 ? 'text-[#5ef0a2]' : 'text-[#d8ecff]'}">${winRate != null ? `${winRate}%` : '—'}</div>
-            </div>
-          </div>
+          ${
+            live && !connected
+              ? `<div class="flex items-center gap-2 shrink-0">
+                  <button id="prof-account-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(
+                    L('Manage / Delete', '管理 / 删除账号', 'Konto / Löschen', 'จัดการ / ลบบัญชี', 'Quản lý / Xóa')
+                  )}</button>
+                  <button id="prof-signin-btn" type="button" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
+                </div>`
+              : isGuestLive
+                ? ''
+                : `<div class="flex items-stretch divide-x divide-[#52a0f2]/25 shrink-0">
+                    <div class="px-3 first:pl-0 text-center min-w-[64px]">
+                      <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce]">OS</div>
+                      <div class="font-mono text-base font-bold text-[#7cc8ff] mt-0.5">${effectiveOs != null ? effectiveOs.toFixed(1) : '—'}</div>
+                    </div>
+                    <div class="px-3 text-center min-w-[64px]">
+                      <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce]">${esc(L('RANK', '排名', 'RANG', 'อันดับ', 'HẠNG'))}</div>
+                      <div class="font-mono text-base font-bold text-white mt-0.5">${effectiveRank ? `#${effectiveRank}` : '—'}${effectiveRank && effectiveRankedTotal ? `<span class="text-[10px] font-normal text-[#6e94bc]">/${effectiveRankedTotal}</span>` : ''}</div>
+                    </div>
+                    <div class="px-3 text-center min-w-[68px]">
+                      <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce]">${esc(L('W – L', '胜 – 负', 'S – N', 'ชนะ – แพ้', 'T – B'))}</div>
+                      <div class="font-mono text-base font-bold text-white mt-0.5">${totalGames > 0 || !live ? `${effectiveWins}–${effectiveLosses}` : '—'}</div>
+                      ${effectiveDc > 0 ? `<div class="text-[10px] font-mono text-[#f59e0b]">${effectiveDc} DC</div>` : ''}
+                    </div>
+                    <div class="px-3 last:pr-0 text-center min-w-[64px]">
+                      <div class="text-[10px] font-semibold uppercase tracking-wider text-[#7ca4ce]">${esc(L('WIN %', '胜率', 'SIEG %', 'อัตราชนะ', 'THẮNG %'))}</div>
+                      <div class="font-mono text-base font-bold mt-0.5 ${winRate != null && winRate >= 55 ? 'text-[#5ef0a2]' : 'text-[#d8ecff]'}">${winRate != null ? `${winRate}%` : '—'}</div>
+                    </div>
+                  </div>`
+          }
         </div>
 
         <!-- Inline Portrait Picker Drawer (collapsible) -->
         ${
           state.online.profileAvatarPickerOpen
-            ? `<div class="recessed-panel rounded-[3px] p-3 space-y-2 border border-[#5cb6ff]/35">
+            ? `<div id="prof-avatar-picker" class="recessed-panel rounded-[3px] p-3 space-y-2 border border-[#5cb6ff]/35">
                 <div class="flex items-center justify-between gap-2 text-xs">
-                  <span class="font-semibold text-[#cbe6ff]">${esc(L('Choose Commander Portrait (14)', '选择指挥官头像（共 14 款）', 'Kommandantenporträt wählen (14)', 'เลือกภาพประจำตัวผู้บัญชาการ (14 แบบ)', 'Chọn ảnh đại diện chỉ huy (14 mẫu)'))}</span>
-                  <button id="prof-avatar-close" type="button" class="text-[#82a8d4] hover:text-white cursor-pointer text-xs">${esc(L('Done', '收起', 'Fertig', 'เสร็จสิ้น', 'Xong'))}</button>
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="font-semibold text-[#8cb6e4] uppercase tracking-wider text-[11px]">${esc(L('Commander Portrait', '指挥官头像', 'Kommandantenporträt', 'ภาพประจำตัวผู้บัญชาการ', 'Ảnh đại diện chỉ huy'))}</span>
+                    <span id="prof-avatar-name" class="text-[#d6ebff] font-medium truncate">${esc(avatarLabel(activeAvatar, state.lang))}</span>
+                  </div>
+                  <button id="prof-avatar-close" type="button" class="text-[#82a8d4] hover:text-white cursor-pointer text-xs shrink-0">${esc(L('Done', '收起', 'Fertig', 'เสร็จสิ้น', 'Xong'))}</button>
                 </div>
-                <div class="grid grid-cols-7 sm:grid-cols-14 gap-1.5">
+                <div class="grid grid-cols-7 sm:grid-cols-14 gap-1.5" role="radiogroup" aria-label="${esc(L('Choose Commander Portrait', '选择指挥官头像', 'Kommandantenporträt wählen', 'เลือกภาพประจำตัวผู้บัญชาการ', 'Chọn ảnh đại diện chỉ huy'))}">
                   ${COMMANDER_AVATARS.map((av) => {
                     const isSel = av.id === activeAvatar.id;
                     const lbl = avatarLabel(av, state.lang);
-                    return `<button type="button" data-profile-avatar="${esc(av.id)}" title="${esc(lbl)}" aria-label="${esc(lbl)}" class="avatar-tile cursor-pointer ${isSel ? 'active' : ''}"><img src="${esc(av.src)}" alt="${esc(lbl)}" loading="lazy" /></button>`;
+                    return `<button type="button" data-profile-avatar="${esc(av.id)}" role="radio" aria-checked="${isSel ? 'true' : 'false'}" title="${esc(lbl)}" aria-label="${esc(lbl)}" class="avatar-tile cursor-pointer ${isSel ? 'active' : ''}"><img src="${esc(av.src)}" alt="${esc(lbl)}" loading="lazy" /></button>`;
                   }).join('')}
                 </div>
               </div>`
             : ''
         }
 
-        <!-- Pinned Achievement Badges Showcase -->
-        <div id="prof-pinned-badges" class="pt-2 border-t border-[#52a0f2]/20 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+        ${
+          showProgressBar
+            ? `<div class="pt-1.5 border-t border-[#52a0f2]/18 space-y-1">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span class="text-[#c8e2fc] font-medium">${esc(L(progress.summaryEn, progress.summaryZh, progress.summaryDe, progress.summaryTh, progress.summaryVi))}</span>
+                  ${
+                    progress.next
+                      ? `<span class="flex items-center gap-1.5 font-mono text-[11px] text-[#88b8e6]">
+                          <span>${esc(L('Next:', '下一军衔：', 'Nächster:', 'ยศถัดไป:', 'Tiếp theo:'))}</span>
+                          ${renderRankBadgeSvg(progress.next.badge, 14, { lang: state.lang })}
+                          <span class="text-white font-sans font-semibold">${esc(rankBadgeLabel(progress.next.badge, state.lang))}</span>
+                        </span>`
+                      : `<span class="font-mono text-[11px] text-[#fcd34d]">★ ${esc(L('MAX RANK', '最高军衔', 'HÖCHSTER RANG', 'ยศสูงสุด', 'CẤP CAO NHẤT'))}</span>`
+                  }
+                </div>
+                <div class="h-1.5 rounded-full bg-[#050e1e] border border-[#52a0f2]/20 overflow-hidden">
+                  <div class="h-full rounded-full transition-all duration-300 ${
+                    progress.isTopRank
+                      ? 'bg-gradient-to-r from-[#a855f7] via-[#fbbf24] to-[#fde68a]'
+                      : 'bg-gradient-to-r from-[#1d6ee0] via-[#4fb3ff] to-[#8be0ff]'
+                  }" style="width:${progress.progressPct}%"></div>
+                </div>
+              </div>`
+            : ''
+        }
+      </section>
+
+      <!-- Accomplishments Showcase (6 Visual Medallions) -->
+      <section id="prof-pinned-badges" class="floating-glass rounded-[4px] px-3 py-2.5 space-y-1.5 shrink-0">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
-            <span class="text-[11px] font-semibold uppercase tracking-wider text-[#84aed8] shrink-0">${esc(
-              L(
-                `Achievement Badges (${profileAchSummary.unlocked}/${profileAchSummary.total})`,
-                `成就徽章 (${profileAchSummary.unlocked}/${profileAchSummary.total})`,
-                `Abzeichen (${profileAchSummary.unlocked}/${profileAchSummary.total})`,
-                `เหรียญตรา (${profileAchSummary.unlocked}/${profileAchSummary.total})`,
-                `Huy hiệu (${profileAchSummary.unlocked}/${profileAchSummary.total})`
-              )
-            )}</span>
+            <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(L('Accomplishments', '荣誉与成就', 'Errungenschaften', 'ความสำเร็จ', 'Thành Tựu'))}</h2>
+            <span class="font-mono text-[11px] text-[#7cc2ff] shrink-0">${profileAchSummary.unlocked} / ${profileAchSummary.total}</span>
             ${
-              pinnedProfileBadges.length > 0
-                ? pinnedProfileBadges
-                    .map(
-                      (b) => `
-                  <button type="button" data-prof-open-badge="${esc(b.def.id)}" class="pinned-badge-slot rounded-[3px] px-2 py-1 inline-flex items-center gap-1.5 cursor-pointer" title="${esc(achievementDesc(b.def, state.lang))}">
-                    ${renderAchievementBadgeSvg(b.def, true, 22, { lang: state.lang })}
-                    <span class="text-xs font-semibold text-[#e6f3ff] whitespace-nowrap">${esc(achievementName(b.def, state.lang))}</span>
-                  </button>`
-                    )
-                    .join('')
-                : `<span class="text-[11px] text-[#7ca6d2]">${esc(
-                    L(
-                      'No badges pinned yet — pin up to 3 in Collection',
-                      '尚未置顶徽章 — 可在典藏中挑选最多 3 枚展示',
-                      'Noch keine Abzeichen angepinnt — bis zu 3 in Sammlung anpinnen',
-                      'ยังไม่ได้ปักหมุดเหรียญตรา — ปักหมุดได้สูงสุด 3 เหรียญในคอลเลกชัน',
-                      'Chưa ghim huy hiệu — có thể ghim tối đa 3 huy hiệu trong Bộ sưu tập'
-                    )
-                  )}</span>`
+              accomplishmentMilestones.length > 0
+                ? `<span class="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-[#84aed8] min-w-0">
+                    <span class="text-[#4a6f98]">·</span>
+                    ${accomplishmentMilestones.map((chip) => `<span class="truncate">${esc(chip)}</span>`).join('<span class="text-[#4a6f98]">·</span>')}
+                  </span>`
+                : ''
             }
           </div>
           <button id="prof-open-badges-btn" type="button" class="text-xs text-[#7ec6ff] hover:text-white cursor-pointer shrink-0">${esc(
-            L('Collection →', '管理徽章 →', 'Sammlung →', 'จัดการในคอลเลกชัน →', 'Bộ sưu tập →')
+            L('All Badges →', '全部徽章 →', 'Alle Abzeichen →', 'เหรียญตราทั้งหมด →', 'Tất cả Huy hiệu →')
           )}</button>
         </div>
 
-        <!-- Next Rank Progress Bar -->
-        <div class="pt-1 border-t border-[#52a0f2]/20 space-y-1.5">
-          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span class="flex items-center gap-1.5 text-[#c8e2fc] font-medium">
-              ${renderRankBadgeSvg(progress.current, 16, { lang: state.lang })}
-              <span>${esc(L(progress.summaryEn, progress.summaryZh, progress.summaryDe, progress.summaryTh, progress.summaryVi))}</span>
-            </span>
-            ${
-              progress.next
-                ? `<span class="flex items-center gap-1.5 font-mono text-[11px] text-[#88b8e6]">
-                    <span>${esc(L('Next:', '下一军衔：', 'Nächster:', 'ยศถัดไป:', 'Tiếp theo:'))}</span>
-                    ${renderRankBadgeSvg(progress.next, 16, { lang: state.lang })}
-                    <span class="text-white font-sans font-semibold">${esc(rankBadgeLabel(progress.next, state.lang))}</span>
-                  </span>`
-                : `<span class="font-mono text-[11px] text-[#fcd34d]">★ ${esc(L('MAX RANK', '最高军衔', 'HÖCHSTER RANG', 'ยศสูงสุด', 'CẤP CAO NHẤT'))}</span>`
-            }
-          </div>
-          <div class="h-2 rounded-full bg-[#050e1e] border border-[#52a0f2]/25 overflow-hidden">
-            <div class="h-full rounded-full transition-all duration-300 ${
-              progress.isTopRank
-                ? 'bg-gradient-to-r from-[#a855f7] via-[#fbbf24] to-[#fde68a]'
-                : 'bg-gradient-to-r from-[#1d6ee0] via-[#4fb3ff] to-[#8be0ff]'
-            }" style="width:${progress.progressPct}%"></div>
-          </div>
+        <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
+          ${showcaseProfileBadges
+            .map((item) => {
+              const name = achievementName(item.def, state.lang);
+              const desc = achievementDesc(item.def, state.lang);
+              const subText = item.unlocked
+                ? achievementCategoryLabel(item.def.category, state.lang)
+                : formatAchievementProgressText(item);
+              const tooltip = `${name} · ${achievementTierLabel(item.def.tier, state.lang)} — ${desc}`;
+              return `
+                <button type="button" data-prof-open-badge="${esc(item.def.id)}" title="${esc(tooltip)}" class="achievement-card tier-${item.def.tier} ${
+                  item.unlocked ? 'unlocked' : 'locked'
+                } rounded-[4px] px-2 py-1.5 flex flex-col items-center text-center gap-0.5 cursor-pointer relative overflow-hidden min-w-0">
+                  ${
+                    item.pinned
+                      ? `<span class="absolute top-1 right-1.5 text-[10px] leading-none text-[#fbbf24]" aria-hidden="true">★</span>`
+                      : item.unlocked
+                        ? `<span class="absolute top-1 right-1.5 text-[10px] leading-none text-[#5ef0a2]" aria-hidden="true">✓</span>`
+                        : ''
+                  }
+                  ${renderAchievementBadgeSvg(item.def, item.unlocked, 26, { lang: state.lang })}
+                  <span class="text-xs font-medium leading-tight truncate w-full ${
+                    item.unlocked ? 'text-[#eef6ff]' : 'text-[#b4ceea]'
+                  }">${esc(name)}</span>
+                  <span class="text-[10px] font-mono leading-tight truncate w-full ${
+                    item.unlocked ? 'text-[#88b8e6]' : 'text-[#88b0d8]'
+                  }">${esc(subText)}</span>
+                  ${
+                    !item.unlocked && item.progressPct > 0
+                      ? `<span class="absolute inset-x-0 bottom-0 h-[2px] bg-[#050e1e]/80" aria-hidden="true"><span class="block h-full bg-[#52a0f2]" style="width:${item.progressPct}%"></span></span>`
+                      : ''
+                  }
+                </button>
+              `;
+            })
+            .join('')}
         </div>
       </section>
 
-      <!-- Lower Split: 10-Rank Insignia Ladder + Service Record -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5 flex-1 min-h-0">
-        <!-- 10 Canonical Rank Badges -->
-        <section class="lg:col-span-7 floating-glass rounded-[4px] p-4 flex flex-col gap-3 min-h-0">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(L('Classic Rank Insignia Ladder (10 Tiers)', '红警 2 / 尤里的复仇 经典军衔徽章（共 10 级）', 'Klassische Rangabzeichen-Stufen (10 Ränge)', 'ลำดับเหรียญยศคลาสสิก (10 ขั้น)', 'Bậc Cấp Hiệu Quân Sự Cổ Điển (10 Cấp)'))}</h2>
-              <p class="text-[11px] text-[#84aed8] mt-0.5">${esc(
-                L(
-                  'Select any insignia to inspect VERA20k OS & classic WOL thresholds',
-                  '点击任意徽章查看 VERA20k OS 门槛与经典 WOL 积分对应值',
-                  'Abzeichen wählen, um VERA20k-OS- & klassische WOL-Schwellen anzuzeigen',
-                  'คลิกที่เหรียญยศเพื่อดูเกณฑ์คะแนน OS ของ VERA20k และแต้ม WOL ดั้งเดิม',
-                  'Chọn bất kỳ cấp hiệu nào để xem mốc điểm OS VERA20k & điểm WOL cổ điển'
-                )
-              )}</p>
-            </div>
-            <span class="font-mono text-[11px] text-[#7cc2ff] shrink-0">${hasCurrentRank ? `${currentBadge.index + 1} / 10` : '0 / 10'}</span>
+      <!-- Compact 6-Tier Rank Insignia Ribbon -->
+      <section class="floating-glass rounded-[4px] px-3 py-2.5 space-y-1.5 shrink-0">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(L('Rank Insignia', '军衔体系', 'Rangabzeichen', 'ลำดับเหรียญยศ', 'Cấp Hiệu Quân Sự'))}</h2>
+            <span class="font-mono text-[11px] text-[#7cc2ff] shrink-0">${hasCurrentRank ? `${currentTier.tier + 1} / ${LAUNCHER_RANK_TIERS.length}` : `0 / ${LAUNCHER_RANK_TIERS.length}`}</span>
           </div>
-
-          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
-            ${RANK_BADGES.map((b) => {
-              const isCurrent = hasCurrentRank && b.index === currentBadge.index;
-              const isEarned = hasCurrentRank && b.index <= currentBadge.index;
-              const isInspected = b.index === inspectedBadge.index;
-              const tierCls = isCurrent ? 'current' : isEarned ? 'earned' : 'locked';
-              return `
-                <button type="button" data-profile-badge-idx="${b.index}" class="rank-tier-card ${tierCls} ${isInspected ? 'selected' : ''} rounded-[4px] p-2.5 flex flex-col items-center text-center gap-1.5 cursor-pointer relative">
-                  ${isCurrent ? `<span class="absolute top-1 right-1 px-1 py-px rounded-[2px] text-[9px] font-mono font-bold uppercase bg-[#1f62bd]/90 text-[#e4f4ff]">${esc(L('YOU', '当前', 'DU', 'คุณ', 'BẠN'))}</span>` : ''}
-                  ${renderRankBadgeSvg(b, 38, { lang: state.lang })}
-                  <div class="text-xs font-semibold text-white leading-tight line-clamp-1">${esc(L(b.shortEn, b.nameZh, b.shortDe, b.shortTh, b.shortVi))}</div>
-                  <div class="text-[10px] font-mono text-[#84b2e0]">${esc(rankBadgeThresholdLabel(b, state.lang))}</div>
-                </button>
-              `;
-            }).join('')}
-          </div>
-
-          <!-- Selected Badge Inspector Footer -->
-          <div id="prof-badge-inspector" class="recessed-panel rounded-[3px] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 mt-auto">
-            <div class="flex items-center gap-3 min-w-0">
-              ${renderRankBadgeSvg(inspectedBadge, 34, { lang: state.lang })}
-              <div class="min-w-0">
-                <div class="text-sm font-bold text-white flex items-center gap-2">
-                  <span>${esc(rankBadgeLabel(inspectedBadge, state.lang))}</span>
-                  <span class="text-[11px] font-mono text-[#7ca6d2]">#${inspectedBadge.index + 1}</span>
-                </div>
-                <div class="text-xs text-[#92bae4]">${esc(
-                  L(
-                    `VERA20k Ladder: ${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · Classic WOL: ${inspectedBadge.wolPoints}+ pts`,
-                    `VERA20k 晋升门槛：${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · 经典 WOL 积分：${inspectedBadge.wolPoints}+`,
-                    `VERA20k-Rangliste: ${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · Klassisches WOL: ${inspectedBadge.wolPoints}+ Pkt.`,
-                    `จัดอันดับ VERA20k: ${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · WOL ดั้งเดิม: ${inspectedBadge.wolPoints}+ แต้ม`,
-                    `Xếp hạng VERA20k: ${rankBadgeThresholdLabel(inspectedBadge, state.lang)} · WOL cổ điển: ${inspectedBadge.wolPoints}+ điểm`
-                  )
-                )}</div>
-              </div>
-            </div>
-            <span class="text-[11px] font-mono px-2 py-0.5 rounded-[2px] ${
-              hasCurrentRank && inspectedBadge.index <= currentBadge.index
+          <div id="prof-badge-inspector" class="flex flex-wrap items-center gap-1.5 text-xs min-w-0">
+            ${renderRankBadgeSvg(inspectedBadge, 16, { lang: state.lang })}
+            <span class="font-semibold text-white">${esc(rankBadgeLabel(inspectedBadge, state.lang))}</span>
+            <span class="text-[#4a6f98]">·</span>
+            <span class="font-mono text-[11px] text-[#92bae4]">${esc(launcherTierThresholdLabel(inspectedTier))}</span>
+            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded-[2px] shrink-0 ${
+              hasCurrentRank && inspectedTier.tier <= currentTier.tier
                 ? 'bg-[#0b2a1c]/80 border border-[#36e388]/40 text-[#5ef0a2]'
                 : 'bg-[#091830]/80 border border-[#52a0f2]/25 text-[#84aed8]'
             }">${esc(
               !hasCurrentRank
                 ? L('UNRANKED', '未定级', 'UNGEWERTET', 'ยังไม่มีอันดับ', 'CHƯA XẾP HẠNG')
-                : inspectedBadge.index === currentBadge.index
+                : inspectedTier.tier === currentTier.tier
                   ? L('CURRENT RANK', '当前军衔', 'AKTUELLER RANG', 'ยศปัจจุบัน', 'CẤP HIỆN TẠI')
-                  : inspectedBadge.index < currentBadge.index
+                  : inspectedTier.tier < currentTier.tier
                     ? L('UNLOCKED ✓', '已解锁 ✓', 'FREIGESCHALTET ✓', 'ปลดล็อกแล้ว ✓', 'ĐÃ MỞ KHÓA ✓')
                     : L('LOCKED', '未解锁', 'GESPERRT', 'ยังไม่ปลดล็อก', 'ĐANG KHÓA')
             )}</span>
           </div>
-        </section>
+        </div>
 
-        <!-- Service Record (Recent Games + Past Seasons) -->
-        <section class="lg:col-span-5 floating-glass rounded-[4px] p-4 flex flex-col gap-3 min-h-0">
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(L('Service Record', '排位服役记录', 'Dienstakte', 'บันทึกประวัติการรบ', 'Hồ Sơ Chiến Tích'))}</h2>
-            <button id="prof-open-lb-btn" type="button" class="text-xs text-[#7ec6ff] hover:text-white cursor-pointer">${esc(L('Leaderboard →', '查看天梯榜 →', 'Rangliste →', 'ตารางอันดับ →', 'Bảng xếp hạng →'))}</button>
+        <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
+          ${LAUNCHER_RANK_TIERS.map((t) => {
+            const b = t.badge;
+            const isCurrent = hasCurrentRank && t.tier === currentTier.tier;
+            const isEarned = hasCurrentRank && t.tier <= currentTier.tier;
+            const isInspected = t.tier === inspectedTier.tier;
+            const tierCls = isCurrent ? 'current' : isEarned ? 'earned' : 'locked';
+            const threshLbl = launcherTierThresholdLabel(t);
+            const fullTitle = `${rankBadgeLabel(b, state.lang)} · ${threshLbl}`;
+            return `
+              <button type="button" data-profile-badge-idx="${t.badgeId}" title="${esc(fullTitle)}" class="rank-tier-card ${tierCls} ${isInspected ? 'selected' : ''} rounded-[4px] px-2 py-1.5 flex flex-col items-center text-center gap-0.5 cursor-pointer relative min-w-0">
+                ${isCurrent ? `<span class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#60c8ff] shadow-[0_0_6px_#60c8ff]" aria-label="${esc(L('Current rank', '当前军衔', 'Aktueller Rang', 'ยศปัจจุบัน', 'Cấp hiện tại'))}"></span>` : ''}
+                ${renderRankBadgeSvg(b, 26, { lang: state.lang })}
+                <span class="text-xs font-medium text-[#e4f2ff] leading-tight truncate w-full">${esc(L(b.shortEn, b.nameZh, b.shortDe, b.shortTh, b.shortVi))}</span>
+                <span class="text-[10px] font-mono text-[#7ca8d6] leading-tight">${esc(threshLbl)}</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </section>
+
+      <!-- Service Record (Natural Height) -->
+      <section class="floating-glass rounded-[4px] px-3 py-2.5 space-y-1.5 shrink-0">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-3 min-w-0">
+            <h2 class="text-xs font-bold uppercase tracking-widest text-white">${esc(L('Service Record', '排位战绩', 'Dienstakte', 'บันทึกการรบ', 'Lịch Sử Đấu'))}</h2>
+            ${trendSparkHtml}
           </div>
+          <button id="prof-open-lb-btn" type="button" class="text-xs text-[#7ec6ff] hover:text-white cursor-pointer shrink-0">${esc(L('Leaderboard →', '查看天梯榜 →', 'Rangliste →', 'ตารางอันดับ →', 'Bảng xếp hạng →'))}</button>
+        </div>
 
-          ${trendSparkHtml}
-
-          <div class="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
-            ${
-              state.online.myProfileLoading
-                ? `<div class="py-8 text-center text-xs font-mono text-[#84b0dc]">${esc(L('Loading live profile from VERA 20 000 Online…', '正在从 VERA 20 000 Online 加载排位档案…', 'Lade Live-Profil von VERA 20 000 Online…', 'กำลังโหลดโปรไฟล์จาก VERA 20 000 Online…', 'Đang tải hồ sơ từ VERA 20 000 Online…'))}</div>`
-                : recentGames.length > 0
-                  ? `
-                    <div class="text-[11px] font-semibold uppercase tracking-wider text-[#84aed8]">${esc(L('Recent Ranked Matches', '最近排位对局', 'Letzte Ranglistenspiele', 'แมตช์จัดอันดับล่าสุด', 'Trận đấu xếp hạng gần đây'))}</div>
-                    <div class="space-y-1.5">
-                      ${recentGames
-                        .map(
-                          (g) => `
-                        <div class="recessed-panel rounded-[3px] px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                          <div class="min-w-0">
-                            <div class="font-medium text-[#e4f2ff] truncate">${esc(g.map || localizeGameModeLabel(g.mode))}</div>
-                            <div class="text-[11px] text-[#7ca4ce]">${esc(localizeGameModeLabel(g.mode))}${g.season ? ` · S${g.season}` : ''}</div>
-                          </div>
-                          <div class="text-right font-mono shrink-0">
-                            <div class="font-bold ${g.won ? 'text-[#5ef0a2]' : 'text-[#f87171]'}">${esc(g.won ? L('WIN', '胜', 'SIEG', 'ชนะ', 'THẮNG') : L('LOSS', '负', 'NIED.', 'แพ้', 'THUA'))} ${g.change >= 0 ? `+${g.change.toFixed(1)}` : g.change.toFixed(1)}</div>
-                            <div class="text-[10px] text-[#7ea8d4]">OS ${g.os.toFixed(1)}</div>
-                          </div>
-                        </div>
-                      `
-                        )
-                        .join('')}
+        ${
+          state.online.myProfileLoading
+            ? `<div class="py-3 text-xs font-mono text-[#84b0dc]">${esc(L('Loading profile from VERA 20 000 Online…', '正在从 VERA 20 000 Online 加载档案…', 'Lade Profil von VERA 20 000 Online…', 'กำลังโหลดโปรไฟล์จาก VERA 20 000 Online…', 'Đang tải hồ sơ từ VERA 20 000 Online…'))}</div>`
+            : recentGames.length > 0
+              ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+                  ${recentGames
+                    .map(
+                      (g) => `
+                    <div class="recessed-panel rounded-[3px] px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
+                      <div class="min-w-0">
+                        <div class="font-medium text-[#e4f2ff] truncate">${esc(g.map || localizeGameModeLabel(g.mode))}</div>
+                        <div class="text-[11px] text-[#7ca4ce]">${esc(localizeGameModeLabel(g.mode))}${g.season ? ` · S${g.season}` : ''}</div>
+                      </div>
+                      <div class="text-right font-mono shrink-0">
+                        <div class="font-bold ${g.won ? 'text-[#5ef0a2]' : 'text-[#f87171]'}">${esc(g.won ? L('WIN', '胜', 'SIEG', 'ชนะ', 'THẮNG') : L('LOSS', '负', 'NIED.', 'แพ้', 'THUA'))} ${g.change >= 0 ? `+${g.change.toFixed(1)}` : g.change.toFixed(1)}</div>
+                        <div class="text-[10px] text-[#7ea8d4]">OS ${g.os.toFixed(1)}</div>
+                      </div>
                     </div>
                   `
-                  : `<div class="recessed-panel rounded-[3px] p-5 text-center space-y-2.5">
-                      <div class="text-xs font-semibold text-white">${esc(
-                        live && !connected
-                          ? L(
-                              'Sign in to sync your live rank & match history',
-                              '登录 VERA 20 000 Online 同步你的军衔与战绩',
-                              'Anmelden, um Live-Rang & Spielverlauf zu synchronisieren',
-                              'เข้าสู่ระบบเพื่อซิงก์ยศและประวัติการแข่งขันของคุณ',
-                              'Đăng nhập để đồng bộ cấp hiệu & lịch sử đấu'
-                            )
-                          : isGuestLive
-                            ? L('Guest sessions are unranked', '访客会话不记录排位军衔', 'Gastsitzungen sind ungewertet', 'เซสชันผู้เยี่ยมชมจะไม่นับคะแนนจัดอันดับ', 'Phiên khách không tính điểm xếp hạng')
-                            : L('No ranked matches recorded yet', '尚无排位对局记录', 'Noch keine Ranglistenspiele aufgezeichnet', 'ยังไม่มีประวัติแมตช์จัดอันดับ', 'Chưa có trận xếp hạng nào được ghi nhận')
-                      )}</div>
-                      <p class="text-xs text-[#8cb4de]">${esc(
-                        L(
-                          'Play Quick Match or ranked multiplayer rooms to earn OS rating and display your insignia across all lobbies and rooms.',
-                          '在快速匹配或多人排位房完成对局即可获得 OS 评分，并在所有大厅与房间内展示你的军衔徽章。',
-                          'Spiele Schnellspiele oder gewertete Räume, um OS-Wertung zu sammeln und dein Rangabzeichen in allen Lobbys anzuzeigen.',
-                          'เล่นจับคู่ด่วนหรือห้องจัดอันดับเพื่อสะสมคะแนน OS และแสดงเหรียญยศของคุณในทุกห้องออนไลน์',
-                          'Tham gia Đấu Nhanh hoặc phòng xếp hạng để nhận điểm OS và hiển thị cấp hiệu trong mọi phòng chờ.'
-                        )
-                      )}</p>
-                      <div class="pt-1 flex justify-center gap-2">
-                        ${
-                          live && !connected
-                            ? `<button id="prof-empty-signin" type="button" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>`
-                            : `<button id="prof-empty-qm" type="button" class="btn-cobalt h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(tr().subNav.quickmatch)}</button>`
-                        }
-                      </div>
-                    </div>`
-            }
-
-            ${
-              pastSeasons.length > 0
-                ? `<div class="pt-2 border-t border-[#52a0f2]/20 space-y-1.5">
-                    <div class="text-[11px] font-semibold uppercase tracking-wider text-[#84aed8]">${esc(L('Past Season Finishes', '历史赛季荣誉', 'Frühere Saisonabschlüsse', 'ผลงานซีซันที่ผ่านมา', 'Thành tích các mùa trước'))}</div>
-                    ${pastSeasons
-                      .map((s) => {
-                        const sb = badgeFromIndex(s.badge);
-                        return `
-                          <div class="recessed-panel rounded-[3px] px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
-                            <span class="flex items-center gap-2 min-w-0">
-                              ${renderRankBadgeSvg(sb, 20, { lang: state.lang })}
-                              <span class="font-semibold text-white">${esc(L(`Season ${s.season}`, `第 ${s.season} 赛季`, `Saison ${s.season}`, `ซีซัน ${s.season}`, `Mùa ${s.season}`))}</span>
-                              <span class="text-[#8cb4de] truncate">${esc(rankBadgeLabel(sb, state.lang))}</span>
-                            </span>
-                            <span class="font-mono text-[#7cc8ff] shrink-0">#${s.rank}/${s.total} · ${s.os.toFixed(1)}</span>
-                          </div>
-                        `;
-                      })
-                      .join('')}
+                    )
+                    .join('')}
+                </div>`
+              : live && !connected
+                ? `<div class="py-1 text-xs text-[#8cb4de]">${esc(
+                    L(
+                      'Sign in above to sync your live rank, OS rating, and match history.',
+                      '登录 VERA 20 000 Online 后将在此同步你的军衔、OS 评分与近期排位战绩。',
+                      'Oben anmelden, um Live-Rang, OS-Wertung und Spielverlauf zu synchronisieren.',
+                      'เข้าสู่ระบบด้านบนเพื่อซิงก์ยศ คะแนน OS และประวัติการแข่งขันของคุณ',
+                      'Đăng nhập ở trên để đồng bộ cấp hiệu, điểm OS và lịch sử đấu.'
+                    )
+                  )}</div>`
+                : `<div class="py-1 flex flex-wrap items-center justify-between gap-2 text-xs text-[#8cb4de]">
+                    <span>${esc(
+                      isGuestLive
+                        ? L('Guest sessions are unranked.', '访客会话不记录排位军衔。', 'Gastsitzungen sind ungewertet.', 'เซสชันผู้เยี่ยมชมไม่นับคะแนนจัดอันดับ', 'Phiên khách không tính điểm xếp hạng.')
+                        : L('No ranked matches recorded yet.', '尚无排位对局记录。', 'Noch keine Ranglistenspiele aufgezeichnet.', 'ยังไม่มีประวัติแมตช์จัดอันดับ', 'Chưa có trận xếp hạng nào.')
+                    )}</span>
+                    <button id="prof-empty-qm" type="button" class="btn-cobalt h-7 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(tr().subNav.quickmatch)}</button>
                   </div>`
-                : ''
-            }
-          </div>
-        </section>
-      </div>
+        }
+
+        ${
+          pastSeasons.length > 0
+            ? `<div class="pt-2 border-t border-[#52a0f2]/18 flex flex-wrap items-center gap-2 text-xs">
+                <span class="text-[11px] font-semibold uppercase tracking-wider text-[#84aed8] shrink-0">${esc(L('Past Seasons', '历史赛季', 'Frühere Saisons', 'ซีซันที่ผ่านมา', 'Các mùa trước'))}</span>
+                ${pastSeasons
+                  .map((s) => {
+                    const sb = (Number.isFinite(s.os) ? launcherTierFromOs(s.os) : launcherTierFromBadge(s.badge)).badge;
+                    return `
+                      <div class="recessed-panel rounded-[3px] px-2.5 py-1 inline-flex items-center gap-1.5 text-xs">
+                        ${renderRankBadgeSvg(sb, 16, { lang: state.lang })}
+                        <span class="font-semibold text-white">S${s.season}</span>
+                        <span class="font-mono text-[#7cc8ff]">#${s.rank}/${s.total} · ${s.os.toFixed(1)}</span>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>`
+            : ''
+        }
+      </section>
     </div>
   `;
 
@@ -13782,16 +13838,75 @@ function renderProfile(stage: HTMLElement): void {
     void ensureMyProfileLoaded(true);
   });
   document.getElementById('prof-signin-btn')?.addEventListener('click', () => openOnlineAuthModal());
-  document.getElementById('prof-empty-signin')?.addEventListener('click', () => openOnlineAuthModal());
-  document.getElementById('prof-account-btn')?.addEventListener('click', () => openOnlineAuthModal('manage'));
-  document.getElementById('prof-settings-btn')?.addEventListener('click', () => openAccountModal('install'));
+  const profAccountBtn = document.getElementById('prof-account-btn') as HTMLButtonElement | null;
+  profAccountBtn?.addEventListener('click', async () => {
+    if (profAccountBtn.disabled) return;
+    profAccountBtn.disabled = true;
+    try {
+      if (isTauriRuntime()) {
+        await persistConfig();
+      }
+      openOnlineAuthModal('manage');
+    } finally {
+      profAccountBtn.disabled = false;
+    }
+  });
+  const profSignOutBtn = document.getElementById('prof-signout-btn') as HTMLButtonElement | null;
+  profSignOutBtn?.addEventListener('click', async () => {
+    if (profSignOutBtn.disabled) return;
+    profSignOutBtn.disabled = true;
+    try {
+      if (isTauriRuntime()) {
+        await persistConfig();
+      }
+      await performSignOut();
+    } finally {
+      profSignOutBtn.disabled = false;
+    }
+  });
+  const profNameInput = document.getElementById('prof-player-name') as HTMLInputElement | null;
+  if (profNameInput) {
+    const commitName = () => {
+      if (live && connected) return;
+      const nm = profNameInput.value.trim().slice(0, 32);
+      if (nm && nm !== state.user.name) {
+        state.user.name = nm;
+        const humanSeat = state.skirmish.seats.find((seat) => !seat.isAi);
+        if (humanSeat) humanSeat.name = nm;
+        const avatarImg = document.querySelector<HTMLImageElement>('#prof-avatar-toggle img');
+        if (avatarImg) avatarImg.alt = nm;
+        void persistConfig();
+        renderChrome();
+      }
+      profNameInput.value = state.user.name;
+      profNameInput.style.width = `${nameDisplayWidthCh(state.user.name)}ch`;
+    };
+    profNameInput.addEventListener('input', () => {
+      profNameInput.style.width = `${nameDisplayWidthCh(profNameInput.value)}ch`;
+    });
+    profNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        profNameInput.blur();
+      } else if (e.key === 'Escape') {
+        profNameInput.value = state.user.name;
+        profNameInput.style.width = `${nameDisplayWidthCh(state.user.name)}ch`;
+        profNameInput.blur();
+      }
+    });
+    profNameInput.addEventListener('change', commitName);
+    profNameInput.addEventListener('blur', commitName);
+  }
   document.getElementById('prof-open-lb-btn')?.addEventListener('click', () => setSubTab('leaderboard'));
   document.getElementById('prof-empty-qm')?.addEventListener('click', () => setSubTab('quickmatch'));
   document.getElementById('prof-open-badges-btn')?.addEventListener('click', () => {
+    state.achievements.category = 'all';
+    state.achievements.statusFilter = 'all';
     setTopSection('library', 'badges');
   });
   stage.querySelectorAll<HTMLButtonElement>('[data-prof-open-badge]').forEach((btn) => {
     btn.onclick = () => {
+      state.achievements.category = 'all';
+      state.achievements.statusFilter = 'all';
       if (btn.dataset.profOpenBadge) {
         state.achievements.selectedId = btn.dataset.profOpenBadge;
       }
@@ -13810,13 +13925,18 @@ function renderProfile(stage: HTMLElement): void {
     renderAll();
   });
 
+  const profAvatarNameEl = document.getElementById('prof-avatar-name');
   stage.querySelectorAll<HTMLButtonElement>('[data-profile-avatar]').forEach((btn) => {
+    const id = btn.dataset.profileAvatar!;
+    const av = resolveAvatar(id);
+    btn.addEventListener('mouseenter', () => {
+      if (profAvatarNameEl) profAvatarNameEl.textContent = avatarLabel(av, state.lang);
+    });
+    btn.addEventListener('mouseleave', () => {
+      if (profAvatarNameEl) profAvatarNameEl.textContent = avatarLabel(resolveAvatar(state.user.avatarId), state.lang);
+    });
     btn.onclick = () => {
-      const nextId = normalizeAvatarId(btn.dataset.profileAvatar);
-      state.user.avatarId = nextId;
-      saveLocalPreviewAvatarId(nextId);
-      void persistConfig();
-      renderAll();
+      selectUserAvatar(id);
     };
   });
 
@@ -20016,47 +20136,13 @@ function renderLaunchOverlay(): void {
 }
 
 function openAccountModal(initialTab: SettingsTab = 'install'): void {
-  const buildOnlineInfo = () => {
-    const s = tr().settings;
-    const ou = tr().onlineUi;
-    const onlineSubline = isTauriRuntime()
-      ? state.online.connected
-        ? `${state.online.streamMode === 'ws' ? ou.connectedWs : ou.connectedPoll} · ${lobbyHostLabel()}`
-        : `${ou.offlineLabel} · ${lobbyHostLabel()}`
-      : state.user.isGuest
-        ? s.guestSession
-        : `S4 #${state.user.rank} · OS ${state.user.os}`;
-    const accountBtnLabel = isTauriRuntime()
-      ? state.online.connected
-        ? ou.signOutBtn
-        : ou.signInBtn
-      : state.user.isGuest
-        ? s.signIn
-        : s.guestMode;
-    return {
-      connected: state.online.connected,
-      nickname: state.online.nickname,
-      lobbyUrl: state.online.lobbyUrl,
-      onlineSubline,
-      accountBtnLabel,
-    };
-  };
-
   openSettingsModal(
     {
       get lang() {
         return state.lang;
       },
-      get avatarId() {
-        return state.user.avatarId;
-      },
-      get avatarUrl() {
-        return currentAvatarUrl();
-      },
-      onSelectAvatar: (nextId: string) => selectUserAvatar(nextId),
-      user: state.user,
       get online() {
-        return buildOnlineInfo();
+        return { lobbyUrl: state.online.lobbyUrl };
       },
       engine: state.engine,
       get updateSummary() {
@@ -20086,31 +20172,6 @@ function openAccountModal(initialTab: SettingsTab = 'install'): void {
       refreshEngineProbe,
       refreshLocalCatalogs,
       triggerRealDirectLaunch,
-      onManageAccount: async () => {
-        if (isTauriRuntime()) {
-          await persistConfig();
-        }
-        openOnlineAuthModal('manage');
-      },
-      onAccountAction: async () => {
-        if (isTauriRuntime()) {
-          await persistConfig();
-          if (state.online.connected) {
-            await performSignOut();
-            openAccountModal('install');
-          } else {
-            openOnlineAuthModal('signin');
-          }
-          return;
-        }
-        state.user.isGuest = !state.user.isGuest;
-        state.user.name = state.user.isGuest ? 'Guest04219' : 'Commander';
-        const humanSeat = state.skirmish.seats.find((seat) => !seat.isAi);
-        if (humanSeat) humanSeat.name = state.user.name;
-        void persistConfig();
-        renderAll();
-        openAccountModal('install');
-      },
       onLobbyUrlChange: (nextUrl: string) => {
         if (nextUrl !== state.online.lobbyUrl) {
           state.online.lobbyUrl = nextUrl;
@@ -20121,11 +20182,6 @@ function openAccountModal(initialTab: SettingsTab = 'install'): void {
           state.onlinePreviewFailed.clear();
           state.onlineMapVisibleLimit = 60;
         }
-      },
-      onPlayerNameChange: (name: string) => {
-        state.user.name = name.slice(0, 32);
-        const humanSeat = state.skirmish.seats.find((seat) => !seat.isAi);
-        if (humanSeat) humanSeat.name = state.user.name;
       },
       onPickBin: async () => {
         const picked = await pickVeraBinaryDialog();

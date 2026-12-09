@@ -2172,28 +2172,39 @@ describe('Frontend regression suite', () => {
     expect(resolveAvatarUrl('invalid')).toBe('/assets/avatar.jpg');
 
     app.state.user.avatarId = DEFAULT_AVATAR_ID;
-    app.setTopSection('multiplayer', 'leaderboard');
+    // Settings Install & Paths no longer duplicates the commander portrait/identity card
     app.openAccountModal('install');
+    expect(document.querySelector('#modal-root [data-avatar-id]')).toBeNull();
+    expect(document.querySelector('#modal-root #acc-avatar-preview')).toBeNull();
+    expect(document.querySelector('#modal-root #acc-player-name')).toBeNull();
+    app.closeModal();
 
-    const tiles = document.querySelectorAll<HTMLButtonElement>('#modal-root [data-avatar-id]');
+    // Leaderboard self avatar opens Commander Profile with portrait picker active
+    app.setTopSection('multiplayer', 'leaderboard');
+    document.getElementById('lb-self-avatar-btn')!.click();
+    expect(app.state.subTab).toBe('profile');
+
+    const tiles = document.querySelectorAll<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar]');
     expect(tiles.length).toBe(14);
-    assertNoDuplicateIds('settings avatar picker modal');
+    assertNoDuplicateIds('profile avatar picker');
 
-    const warBearBtn = document.querySelector<HTMLButtonElement>('#modal-root [data-avatar-id="war-bear"]')!;
+    const warBearBtn = document.querySelector<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar="war-bear"]')!;
     expect(warBearBtn).not.toBeNull();
     warBearBtn.click();
     await flushAsync();
 
     expect(app.state.user.avatarId).toBe('war-bear');
-    expect(warBearBtn.classList.contains('active')).toBe(true);
-    expect(warBearBtn.getAttribute('aria-checked')).toBe('true');
-    expect(document.querySelector<HTMLImageElement>('#modal-root #acc-avatar-preview')!.getAttribute('src')).toBe(
+    const warBearAfter = document.querySelector<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar="war-bear"]')!;
+    expect(warBearAfter.classList.contains('active')).toBe(true);
+    expect(warBearAfter.getAttribute('aria-checked')).toBe('true');
+    expect(document.querySelector<HTMLImageElement>('#prof-avatar-toggle img')!.getAttribute('src')).toBe(
       '/assets/avatars/war-bear.jpg'
     );
-    expect(document.querySelector('#modal-root #acc-avatar-name')!.textContent).toBe('War Bear');
+    expect(document.getElementById('prof-avatar-name')!.textContent).toBe('War Bear');
     expect(document.getElementById('account-top-avatar')!.getAttribute('src')).toBe(
       '/assets/avatars/war-bear.jpg'
     );
+    app.setTopSection('multiplayer', 'leaderboard');
     expect(document.querySelector<HTMLImageElement>('#lb-self-avatar-btn img')!.getAttribute('src')).toBe(
       '/assets/avatars/war-bear.jpg'
     );
@@ -2201,7 +2212,7 @@ describe('Frontend regression suite', () => {
       expect.objectContaining({ avatarId: 'war-bear' })
     );
 
-    app.closeModal();
+    app.state.online.profileAvatarPickerOpen = false;
     app.state.user.avatarId = DEFAULT_AVATAR_ID;
     app.renderAll();
   });
@@ -4957,12 +4968,12 @@ describe('Frontend regression suite', () => {
     expect(app.state.topSection).toBe('multiplayer');
     expect(app.state.subTab).toBe('profile');
 
-    // 2. Commander Profile renders all 10 canonical YR rank badges and interactive badge inspector + portrait picker
+    // 2. Commander Profile renders the 6 streamlined launcher rank badges and interactive badge inspector + portrait picker
     const badgeCards = document.querySelectorAll<HTMLButtonElement>('[data-profile-badge-idx]');
-    expect(badgeCards.length).toBe(10);
-    badgeCards[9].click(); // Commander in Chief
-    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('Commander in Chief');
-    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('2001+ pts');
+    expect(badgeCards.length).toBe(6);
+    badgeCards[5].click(); // Five-Star General
+    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('Five-Star General');
+    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('OS 46+');
 
     document.getElementById('prof-avatar-toggle')!.click();
     const prismBtn = document.querySelector<HTMLButtonElement>('[data-profile-avatar="prism-tank"]')!;
@@ -4973,9 +4984,10 @@ describe('Frontend regression suite', () => {
       '/assets/avatars/prism-tank.jpg'
     );
 
-    // Settings gear button still opens Settings modal cleanly
+    // Settings gear button still opens Settings modal cleanly (Install & Paths without duplicate identity card)
     document.getElementById('settings-top-btn')!.click();
-    expect(document.querySelector('#modal-root #acc-avatar-preview')).not.toBeNull();
+    expect(document.querySelector('#modal-root #acc-lobby-url')).not.toBeNull();
+    expect(document.querySelector('#modal-root #acc-avatar-preview')).toBeNull();
     app.closeModal();
 
     // 3. Lobby Browser host & inspector roster slots + Chat drawer render HD rank badges; summary placeholders are not clickable cards
@@ -5142,11 +5154,20 @@ describe('Frontend regression suite', () => {
     expect(document.querySelector('#top-player-badge [data-rank-badge]')).toBeNull();
     expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('UNRANKED');
 
-    // Sign-out clears online ladder/profile state cleanly and Quick Match shows no stale rank
+    // Sign-out clears online ladder/profile state cleanly; signed-out Commander Profile stays uncluttered
     await app.performSignOut();
     expect(app.state.online.connected).toBe(false);
     expect(app.state.online.myProfile).toBeNull();
     expect(app.state.user.badge).toBe('');
+    app.setTopSection('multiplayer', 'profile');
+    expect(document.getElementById('prof-signin-btn')).not.toBeNull();
+    expect(document.getElementById('prof-empty-signin')).toBeNull();
+    expect(document.getElementById('prof-settings-btn')).toBeNull();
+    expect(document.querySelectorAll('[data-profile-badge-idx]').length).toBe(6);
+    expect(document.getElementById('prof-badge-inspector')!.textContent).toContain('UNRANKED');
+    document.getElementById('prof-signin-btn')!.click();
+    expect(document.querySelector('#modal-root #auth-cover-art')).not.toBeNull();
+    app.closeModal();
     app.setTopSection('multiplayer', 'quickmatch');
     expect(document.getElementById('main-stage')!.querySelector('[data-rank-badge]')).toBeNull();
 
@@ -7866,20 +7887,94 @@ describe('Frontend regression suite', () => {
     mocks.deleteLobbyAccount.mockResolvedValue({ name: 'Halvor' });
     mocks.fetchRememberedAccount.mockResolvedValue(null);
 
-    // 1. Settings exposes direct Manage / Delete Account button, persists config in Tauri mode, and opens Account tab
+    // 1. Commander Profile (not Settings) exposes direct Manage / Delete Account, inline offline rename, and Sign Out
     mocks.isTauriRuntime.mockReturnValue(true);
+    app.openAccountModal('install');
+    expect(document.getElementById('acc-manage-account')).toBeNull();
+    app.closeModal();
+
+    app.state.online.connected = false;
+    app.setTopSection('multiplayer', 'profile');
+    const nameInput = document.getElementById('prof-player-name') as HTMLInputElement | null;
+    const manageBtnBeforeEdit = document.getElementById('prof-account-btn') as HTMLButtonElement | null;
+    expect(nameInput).not.toBeNull();
+    expect(manageBtnBeforeEdit).not.toBeNull();
+    // Preserves active draft across background renderAll() while focused, and commits on blur without further edits
+    nameInput!.focus();
+    nameInput!.value = 'YuriDraft';
+    nameInput!.dispatchEvent(new Event('input'));
+    app.renderAll();
+    const nameInputAfterBg = document.getElementById('prof-player-name') as HTMLInputElement;
+    expect(nameInputAfterBg.value).toBe('YuriDraft');
+    const manageBtnAfterBg = document.getElementById('prof-account-btn') as HTMLButtonElement;
+    nameInputAfterBg.dispatchEvent(new Event('blur'));
+    expect(app.state.user.name).toBe('YuriDraft');
+    expect(document.getElementById('top-player-name')!.textContent).toBe('YuriDraft');
+    expect(document.getElementById('prof-account-btn')).toBe(manageBtnAfterBg);
+    // Committing via change updates chrome without detaching sibling Profile buttons (no first-click swallow)
+    nameInputAfterBg.value = 'YuriPrime';
+    nameInputAfterBg.dispatchEvent(new Event('change'));
+    expect(app.state.user.name).toBe('YuriPrime');
+    expect(app.state.skirmish.seats.find((s) => !s.isAi)?.name).toBe('YuriPrime');
+    expect(document.getElementById('top-player-name')!.textContent).toBe('YuriPrime');
+    expect(document.getElementById('prof-account-btn')).toBe(manageBtnAfterBg);
+    expect(mocks.saveConfig).toHaveBeenCalled();
+    // Clearing to whitespace reverts both value and inline width
+    nameInputAfterBg.value = '   ';
+    nameInputAfterBg.dispatchEvent(new Event('input'));
+    nameInputAfterBg.dispatchEvent(new Event('change'));
+    expect(nameInputAfterBg.value).toBe('YuriPrime');
+    expect(nameInputAfterBg.style.width).toBe('11ch');
+
+    mocks.saveConfig.mockClear();
     let resolveSave!: () => void;
     mocks.saveConfig.mockReturnValueOnce(new Promise<void>((r) => { resolveSave = r; }));
-    app.openAccountModal('install');
-    const manageBtn = document.getElementById('acc-manage-account') as HTMLButtonElement | null;
-    expect(manageBtn).not.toBeNull();
-    manageBtn!.click();
+    manageBtnAfterBg.click();
+    manageBtnAfterBg.click(); // in-flight guard prevents duplicate save/open
     await Promise.resolve();
     expect(mocks.saveConfig).toHaveBeenCalledTimes(1);
     expect(document.getElementById('auth-delete-form')).toBeNull();
     resolveSave();
     await flushAsync();
     expect(document.getElementById('auth-delete-form')).not.toBeNull();
+    app.closeModal();
+
+    // Signed-in Commander Profile exposes Sign Out button with in-flight guard and OS-aligned 6-tier past season badges
+    app.state.online.connected = true;
+    app.state.online.nickname = 'Halvor';
+    app.state.user.isGuest = false;
+    app.state.online.myProfile = {
+      name: 'Halvor',
+      os: 39.5,
+      badge: 6,
+      season: 2,
+      rank: 4,
+      ranked: 50,
+      wins: 10,
+      losses: 2,
+      disconnects: 0,
+      games: [],
+      trend: [],
+      seasons: [{ season: 1, rank: 5, total: 80, os: 39.5, badge: 6, wins: 12, losses: 4, disconnects: 0 }],
+    };
+    app.setTopSection('multiplayer', 'profile');
+    expect(document.getElementById('prof-player-name')).toBeNull();
+    const pastSeasonChip = Array.from(document.querySelectorAll<HTMLElement>('#main-stage .recessed-panel')).find((el) =>
+      el.textContent?.includes('S1')
+    );
+    expect(pastSeasonChip).toBeDefined();
+    expect(pastSeasonChip!.querySelector('[data-rank-badge="7"]')).not.toBeNull();
+    mocks.saveConfig.mockClear();
+    let resolveSignOutSave!: () => void;
+    mocks.saveConfig.mockReturnValueOnce(new Promise<void>((r) => { resolveSignOutSave = r; }));
+    const signOutBtn = document.getElementById('prof-signout-btn') as HTMLButtonElement | null;
+    expect(signOutBtn).not.toBeNull();
+    signOutBtn!.click();
+    signOutBtn!.click();
+    expect(mocks.saveConfig).toHaveBeenCalledTimes(1);
+    resolveSignOutSave();
+    await flushAsync();
+    expect(app.state.online.connected).toBe(false);
     mocks.isTauriRuntime.mockReturnValue(false);
 
     // 2. Guest session does not pre-fill guest nickname into delete/rename fields and shows Guest notice
@@ -9039,6 +9134,99 @@ describe('Frontend regression suite', () => {
       app.state.activeRoom.gameModeId = prevGameModeId;
       app.state.activeRoom.teamsCount = prevTeamsCount;
       app.state.online.qm.paired = prevPaired;
+    }
+  });
+
+  it('showcases 6 accomplishment medallions ahead of Rank Insignia on Commander Profile', () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevAch = app.state.achievements.record;
+    const prevCampaignMedals = app.state.campaign.medals;
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.online.connected = false;
+      app.state.achievements.record = {
+        version: 1,
+        skirmishWins: 2,
+        skirmishBrutalWins: 1,
+        skirmishOutnumberedWins: 0,
+        skirmishNoSwWins: 0,
+        fastWins: 0,
+        marathonWins: 0,
+        campaignWins: 1,
+        replaysWatched: 0,
+        rmgMapsGenerated: 0,
+        onlineMapsDownloaded: 0,
+        mapMastery: {
+          heck: {
+            key: 'heck',
+            displayName: 'Heck Freeze Over',
+            aliases: ['heck'],
+            wins: 2,
+            brutalWins: 1,
+            fastWins: 0,
+            bestWinSec: 420,
+            lastWonAt: 1700000001000,
+          },
+        },
+        unlockedAt: { first_blood: 1700000000000, brutal_slayer: 1700000001000 },
+        onlineUnlockedByAccount: {},
+        pinnedIds: ['first_blood'],
+      };
+      app.state.campaign.medals = { ALL01UMD: 1 };
+      app.setUiLang('en');
+      app.setTopSection('multiplayer', 'profile');
+
+      const showcase = document.getElementById('prof-pinned-badges');
+      expect(showcase).not.toBeNull();
+      expect(showcase!.textContent).toContain('Accomplishments');
+      expect(showcase!.textContent).toContain('Campaign 1/14');
+      expect(showcase!.textContent).toContain('Skirmish 2W');
+      expect(showcase!.textContent).toContain('1 Map');
+
+      // Appears above the Rank Insignia inspector in document order
+      const rankInspector = document.getElementById('prof-badge-inspector');
+      expect(rankInspector).not.toBeNull();
+      expect(
+        Boolean(showcase!.compareDocumentPosition(rankInspector!) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ).toBe(true);
+
+      // 6 visual medallion tiles rendered; pinned badge comes first and resets stale Collection filters on click
+      const tiles = showcase!.querySelectorAll<HTMLButtonElement>('[data-prof-open-badge]');
+      expect(tiles.length).toBe(6);
+      expect(tiles[0].dataset.profOpenBadge).toBe('first_blood');
+      expect(tiles[0].textContent).toContain('★');
+      expect(tiles[0].querySelector('svg')).not.toBeNull();
+
+      app.state.achievements.category = 'multiplayer';
+      app.state.achievements.statusFilter = 'unlocked';
+      const lockedTile = [...tiles].find((t) => t.classList.contains('locked'))!;
+      expect(lockedTile).toBeTruthy();
+      lockedTile.click();
+      expect(app.state.topSection).toBe('library');
+      expect(app.state.subTab).toBe('badges');
+      expect(app.state.achievements.category).toBe('all');
+      expect(app.state.achievements.statusFilter).toBe('all');
+      expect(app.state.achievements.selectedId).toBe(lockedTile.dataset.profOpenBadge);
+      expect(
+        document.querySelector(`#ach-grid-scroll [data-ach-select="${lockedTile.dataset.profOpenBadge}"]`)
+      ).not.toBeNull();
+
+      // Clicking "All Badges ->" from Profile also clears stale category/status filters
+      app.state.achievements.category = 'campaign';
+      app.state.achievements.statusFilter = 'locked';
+      app.setTopSection('multiplayer', 'profile');
+      document.getElementById('prof-open-badges-btn')!.click();
+      expect(app.state.topSection).toBe('library');
+      expect(app.state.subTab).toBe('badges');
+      expect(app.state.achievements.category).toBe('all');
+      expect(app.state.achievements.statusFilter).toBe('all');
+    } finally {
+      app.state.achievements.category = 'all';
+      app.state.achievements.statusFilter = 'all';
+      app.state.achievements.record = prevAch;
+      app.state.campaign.medals = prevCampaignMedals;
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+      app.setTopSection('multiplayer', 'profile');
     }
   });
 });

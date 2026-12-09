@@ -10,7 +10,6 @@ import {
   type AudioCueKind,
 } from './audioCues';
 import { OFFICIAL_DISCORD_INVITE_URL } from './invites';
-import { COMMANDER_AVATARS, avatarLabel, resolveAvatar } from './avatars';
 import {
   DEFAULT_MENU_MUSIC_VOLUME,
   clampMenuMusicVolume,
@@ -22,21 +21,8 @@ export type SettingsTab = 'install' | 'engine' | 'launcher';
 
 export interface SettingsModalContext {
   lang: UiLang;
-  avatarId: string;
-  avatarUrl: string;
-  onSelectAvatar: (avatarId: string) => void;
-  user: {
-    name: string;
-    isGuest: boolean;
-    rank: number;
-    os: number;
-  };
   online: {
-    connected: boolean;
-    nickname: string | null;
     lobbyUrl: string;
-    onlineSubline: string;
-    accountBtnLabel: string;
   };
   engine: {
     veraBin: string | null;
@@ -84,10 +70,7 @@ export interface SettingsModalContext {
   refreshEngineProbe: (silent?: boolean) => Promise<void>;
   refreshLocalCatalogs: () => Promise<void>;
   triggerRealDirectLaunch: () => Promise<void>;
-  onAccountAction: () => void | Promise<void>;
-  onManageAccount?: () => void | Promise<void>;
   onLobbyUrlChange: (url: string) => void;
-  onPlayerNameChange: (name: string) => void;
   onPickBin: () => Promise<void>;
   onPickRa2: () => Promise<void>;
   onPickCustomMaps: () => Promise<void>;
@@ -271,51 +254,7 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
           </div>`
         : '';
 
-    const displayName = ctx.online.connected && ctx.online.nickname ? ctx.online.nickname : ctx.user.name;
-    const activeAvatar = resolveAvatar(ctx.avatarId);
-
     const installTabHtml = `
-      <div class="recessed-panel rounded-[4px] p-3 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-3 min-w-0 flex-1">
-            <div class="portrait-frame w-12 h-12 rounded-[3px] overflow-hidden shrink-0"><img id="acc-avatar-preview" src="${esc(ctx.avatarUrl)}" alt="" class="w-full h-full object-cover" /></div>
-            <div class="min-w-0 flex-1 space-y-1">
-              <div class="flex items-center gap-2 flex-wrap">
-                <input id="acc-player-name" value="${esc(displayName)}" maxlength="32" ${ctx.online.connected ? 'readonly' : ''} class="sc-input h-7 px-2 rounded-[2px] text-xs font-semibold text-white w-44" placeholder="${esc(L('Commander Name', '指挥官昵称', 'Kommandantenname', 'ชื่อผู้บัญชาการ', 'Tên chỉ huy'))}" />
-                <span class="text-[11px] text-[#92b8e2]">${esc(ctx.online.onlineSubline)}</span>
-              </div>
-              <div class="text-[11px] text-[#7ca2cc]">${esc(L('Synced to config.toml [profile] name and offline skirmish seat', '同步到 config.toml [profile] name 与单机遭遇战席位', 'Wird mit config.toml [profile] name und dem Offline-Gefechtssitz synchronisiert', 'ซิงก์กับ config.toml [profile] name และที่นั่งศึกประลองออฟไลน์', 'Đồng bộ với config.toml [profile] name và vị trí Giao tranh ngoại tuyến'))}</div>
-            </div>
-          </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            ${
-              ctx.onManageAccount
-                ? `<button id="acc-manage-account" type="button" class="btn-steel h-8 px-3 rounded-[2px] font-semibold cursor-pointer shrink-0">${esc(
-                    L('Manage / Delete', '管理 / 删除账号', 'Konto / Löschen', 'จัดการ / ลบบัญชี', 'Quản lý / Xóa')
-                  )}</button>`
-                : ''
-            }
-            <button id="acc-guest" class="${ctx.isTauri && !ctx.online.connected ? 'btn-amber' : 'btn-steel'} h-8 px-3 rounded-[2px] font-semibold cursor-pointer shrink-0">${esc(
-              ctx.online.accountBtnLabel
-            )}</button>
-          </div>
-        </div>
-
-        <div class="pt-2.5 border-t border-[#52a0f2]/18 space-y-2">
-          <div class="flex items-center justify-between text-[11px]">
-            <span class="text-[#8cb6e4] uppercase tracking-wider font-semibold">${esc(L('Commander Portrait', '指挥官头像', 'Kommandantenporträt', 'ภาพประจำตัวผู้บัญชาการ', 'Ảnh đại diện chỉ huy'))}</span>
-            <span id="acc-avatar-name" class="text-[#bfe2ff] font-medium">${esc(avatarLabel(activeAvatar, ctx.lang))}</span>
-          </div>
-          <div class="grid grid-cols-7 gap-1.5" role="radiogroup" aria-label="${esc(L('Choose Commander Portrait', '选择指挥官头像', 'Kommandantenporträt wählen', 'เลือกภาพประจำตัวผู้บัญชาการ', 'Chọn ảnh đại diện chỉ huy'))}">
-            ${COMMANDER_AVATARS.map((av) => {
-              const isSelected = av.id === activeAvatar.id;
-              const label = avatarLabel(av, ctx.lang);
-              return `<button type="button" data-avatar-id="${esc(av.id)}" role="radio" aria-checked="${isSelected ? 'true' : 'false'}" aria-label="${esc(label)}" title="${esc(label)}" class="avatar-tile cursor-pointer ${isSelected ? 'active' : ''}"><img src="${esc(av.src)}" alt="${esc(label)}" loading="lazy" /></button>`;
-            }).join('')}
-          </div>
-        </div>
-      </div>
-
       <div class="space-y-1.5">
         <span class="text-[#94bce6]">${esc(L('Online Lobby Server URL (Protocol v4)', '在线大厅服务器地址 (Protocol v4)', 'Online-Lobby-Server-URL (Protokoll v4)', 'URL เซิร์ฟเวอร์ล็อบบี้ออนไลน์ (โปรโตคอล v4)', 'Địa chỉ máy chủ sảnh trực tuyến (Giao thức v4)'))}</span>
         <input id="acc-lobby-url" value="${esc(ctx.online.lobbyUrl)}" placeholder="https://lobby.vera20k.org" class="sc-input w-full h-8 px-2.5 rounded-[2px] font-mono text-xs" />
@@ -939,17 +878,12 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
       const mapsEl = root.querySelector('#acc-custom-maps') as HTMLInputElement | null;
       const hideEl = root.querySelector('#acc-hide-on-launch') as HTMLInputElement | null;
       const urlEl = root.querySelector('#acc-lobby-url') as HTMLInputElement | null;
-      const nameEl = root.querySelector('#acc-player-name') as HTMLInputElement | null;
       if (binEl) ctx.engine.veraBin = binEl.value.trim() || null;
       if (ra2El) ctx.engine.ra2Dir = ra2El.value.trim() || null;
       if (mapsEl) ctx.engine.customMapsDir = mapsEl.value.trim() || null;
       if (hideEl) ctx.engine.hideOnLaunch = hideEl.checked;
       if (urlEl) {
         ctx.onLobbyUrlChange(urlEl.value.trim().replace(/\/+$/, '') || 'https://lobby.vera20k.org');
-      }
-      if (nameEl && !ctx.online.connected) {
-        const nm = nameEl.value.trim();
-        if (nm) ctx.onPlayerNameChange(nm);
       }
       ctx.clearHdPreviewFailed();
     };
@@ -980,51 +914,9 @@ export function openSettingsModal(ctx: SettingsModalContext, initialTab: Setting
     });
 
     // Install tab bindings
-    const avatarTiles = root.querySelectorAll<HTMLButtonElement>('[data-avatar-id]');
-    const avatarNameEl = root.querySelector('#acc-avatar-name');
-    const avatarPreviewEl = root.querySelector('#acc-avatar-preview') as HTMLImageElement | null;
-    avatarTiles.forEach((tile) => {
-      const id = tile.dataset.avatarId!;
-      const av = resolveAvatar(id);
-      tile.addEventListener('mouseenter', () => {
-        if (avatarNameEl) avatarNameEl.textContent = avatarLabel(av, ctx.lang);
-      });
-      tile.addEventListener('mouseleave', () => {
-        if (avatarNameEl) avatarNameEl.textContent = avatarLabel(resolveAvatar(ctx.avatarId), ctx.lang);
-      });
-      tile.addEventListener('click', () => {
-        ctx.onSelectAvatar(id);
-        const current = resolveAvatar(ctx.avatarId);
-        if (avatarPreviewEl) avatarPreviewEl.src = current.src;
-        if (avatarNameEl) avatarNameEl.textContent = avatarLabel(current, ctx.lang);
-        avatarTiles.forEach((b) => {
-          const on = b.dataset.avatarId === current.id;
-          b.classList.toggle('active', on);
-          b.setAttribute('aria-checked', on ? 'true' : 'false');
-        });
-      });
-    });
-
     root.querySelector('#acc-hide-on-launch')?.addEventListener('change', (e) => {
       ctx.engine.hideOnLaunch = (e.target as HTMLInputElement).checked;
       void ctx.persistConfig();
-    });
-    root.querySelector('#acc-manage-account')?.addEventListener('click', async () => {
-      syncInstallInputs();
-      await ctx.onManageAccount?.();
-    });
-    root.querySelector('#acc-guest')?.addEventListener('click', async () => {
-      syncInstallInputs();
-      await ctx.onAccountAction();
-    });
-    root.querySelector('#acc-player-name')?.addEventListener('change', (e) => {
-      if (ctx.online.connected) return;
-      const nm = (e.target as HTMLInputElement).value.trim();
-      if (nm) {
-        ctx.onPlayerNameChange(nm);
-        void ctx.persistConfig();
-        ctx.renderAll();
-      }
     });
     root.querySelector('#acc-pick-bin')?.addEventListener('click', async () => {
       syncInstallInputs();
