@@ -2095,9 +2095,12 @@ mod tests {
         assert!(!offered(&sim, victim), "a tank on a bridge deck");
     }
 
-    #[test]
-    fn turret_turning_tank_matches_serial_apply_unit_facing() {
-        let rules = combat_rules();
+    /// A turning turret must reach the same facing through the pure batch and
+    /// the serial fire visit, in both engine modes. RA2 is included because
+    /// `compute_pure_unit_facing` now threads `rules.ra2()` into `apply_steps`.
+    fn turret_turning_tank_parity(ra2: bool) {
+        let mut rules = combat_rules();
+        rules.set_ra2_for_test(ra2);
         let mut sim_par = rival_arena(&rules, 0x43);
         let mut sim_ser = rival_arena(&rules, 0x43);
         let mut shooter_id = 0;
@@ -2186,6 +2189,16 @@ mod tests {
             sim_par.substrate.entities.turret_rotation_latch(shooter),
             sim_ser.substrate.entities.turret_rotation_latch(shooter)
         );
+    }
+
+    #[test]
+    fn turret_turning_tank_matches_serial_apply_unit_facing_yr() {
+        turret_turning_tank_parity(false);
+    }
+
+    #[test]
+    fn turret_turning_tank_matches_serial_apply_unit_facing_ra2() {
+        turret_turning_tank_parity(true);
     }
 
     #[test]

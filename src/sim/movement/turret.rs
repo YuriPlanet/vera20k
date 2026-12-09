@@ -519,7 +519,7 @@ mod tests {
             .unwrap()
             .set_for_test(100);
 
-        let read = |rules: &RuleSet| {
+        let read = |sim: &Simulation, rules: &RuleSet| {
             facing_update(
                 sim.substrate.entities.get(id).unwrap(),
                 &sim.substrate.entities,
@@ -530,18 +530,36 @@ mod tests {
                 100,
             )
         };
+        let check = |sim: &Simulation, rules: &RuleSet, label: &str| {
+            let yr = read(sim, rules);
+            assert!(
+                yr.turret_destination.is_none(),
+                "{label}: YR must hold the aim for GuardAreaTargetingDelay + 5 frames"
+            );
+            let ra2 = {
+                let mut ra2_rules = rules.clone();
+                ra2_rules.set_ra2_for_test(true);
+                read(sim, &ra2_rules)
+            };
+            assert!(
+                ra2.turret_destination.is_some() && ra2.turret_destination_is_idle_return,
+                "{label}: RA2 must start the idle return on the first frame without a target"
+            );
+        };
+
         rules.set_ra2_for_test(false);
-        let yr = read(&rules);
-        rules.set_ra2_for_test(true);
-        let ra2 = read(&rules);
-        assert!(
-            yr.turret_destination.is_none(),
-            "YR must hold the aim for GuardAreaTargetingDelay + 5 frames"
-        );
-        assert!(
-            ra2.turret_destination.is_some() && ra2.turret_destination_is_idle_return,
-            "RA2 must start the idle return on the first frame without a target"
-        );
+        check(&sim, &rules, "bare tank");
+
+        // A bunkered tank is YR's strongest idle hold (`+0x2E4`); RA2 has no
+        // such test and must still return. This also guards the whole-gate
+        // short-circuit: leaving any YR sub-gate live would fail here.
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .bunker
+            .set_bunker_link_for_test(crate::sim::docking::bunker_link::BunkerLink::Installed(1));
+        check(&sim, &rules, "bunkered tank");
     }
 
     /// RA2's spin arm calls `0x004B8B10` (Snap) where YR calls

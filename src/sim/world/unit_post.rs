@@ -178,6 +178,7 @@ pub(crate) fn facing_rests(
     latch: TurretRotationLatch,
     rot: i32,
     binary_frame: u32,
+    ra2: bool,
 ) -> bool {
     let before = UnitFacing::of(entity, latch);
     if before.latch
@@ -200,8 +201,10 @@ pub(crate) fn facing_rests(
         rot,
         binary_frame,
         // This predicate only covers an already-aligned, non-spinning turret
-        // with no target, where Set and Snap are both no-ops.
-        false,
+        // with no target, where Set and Snap are both no-ops. The mode is
+        // still threaded through so a future change to `apply_steps` cannot
+        // silently make RA2 and YR disagree here.
+        ra2,
     );
     after == before
 }
