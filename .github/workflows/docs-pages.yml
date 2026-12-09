@@ -35,11 +35,14 @@ on:
 permissions:
   contents: read
 
+# Only main in YuriPlanet/vera20k publishes; pull requests, other branches and
+# forks build only. The same condition is written out in the concurrency
+# group, the build job's PUBLISH and the deploy job.
 concurrency:
-  # Deploys queue in one group. A pull request's build replaces only its own
-  # older build, so it never cancels a pending deploy.
-  group: ${{ github.event_name == 'pull_request' && format('docs-pages-pr-{0}', github.event.pull_request.number) || 'pages' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Deploys from main queue in one group. Any other run replaces only its own
+  # older run on the same ref, so it never cancels a pending deploy.
+  group: ${{ (github.repository == 'YuriPlanet/vera20k' && github.ref == 'refs/heads/main') && 'pages' || format('docs-pages-{0}', github.ref) }}
+  cancel-in-progress: ${{ !(github.repository == 'YuriPlanet/vera20k' && github.ref == 'refs/heads/main') }}
 
 jobs:
   build:
@@ -50,8 +53,7 @@ jobs:
       # configure-pages reads the Pages site.
       pages: read
     env:
-      # Pull requests and forks build only.
-      PUBLISH: ${{ github.repository == 'YuriPlanet/vera20k' && github.event_name != 'pull_request' }}
+      PUBLISH: ${{ github.repository == 'YuriPlanet/vera20k' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -62,6 +64,16 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - name: Keep the Atlas outputs out of git
+        # Resolving a conflict by keeping a generated file tracks it again,
+        # whatever .gitignore says.
+        run: |
+          extra=$(git ls-files docs/atlas | grep -v -x -e docs/atlas/review-state.json -e docs/atlas/translation-baseline.json || true)
+          if [ -n "$extra" ]; then
+            echo "::error::Generated Atlas files are tracked. Untrack them with git rm --cached:"
+            echo "$extra"
+            exit 1
+          fi
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
@@ -69,7 +81,7 @@ jobs:
         run: python -m tools.build_docs_atlas
       - if: env.PUBLISH == 'true'
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1
+      - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
         with:
           source: ./docs
           destination: ./_site
@@ -81,7 +93,7 @@ jobs:
           path: ./_site
 
   deploy:
-    if: github.repository == 'YuriPlanet/vera20k' && github.event_name != 'pull_request'
+    if: github.repository == 'YuriPlanet/vera20k' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
