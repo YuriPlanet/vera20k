@@ -410,41 +410,44 @@ pub(crate) fn write_claim(
     status
 }
 
-/// The mod module claims `bits` of house `name`, as its `ControlDomains`
-/// write does.
 #[cfg(any(test, feature = "test-support"))]
-pub fn claim_for_test(
-    occupancy: &OccupancyGrid,
-    entities: &mut EntityStore,
-    miners: &crate::sim::miner::MinerStore,
-    interner: &StringInterner,
-    houses: &mut Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    ext_modules: &mut crate::sim::ext_modules::ExtModules,
-    binary_frame: u32,
-    name: &str,
-    bits: u8,
-    rules: &RuleSet,
-) -> Status {
-    let owner = interner.get(name).expect("house");
-    let index = houses.index_of(owner).expect("house index") as u32;
-    let status = write_claim(
-        occupancy,
-        entities,
-        miners,
-        interner,
-        houses,
-        terrain,
-        ext_modules,
-        binary_frame,
-        owner,
-        index,
-        ModuleSource::Mod,
-        bits,
-        rules,
-    );
-    sync_module_seats(houses, &ext_modules.claims);
-    status
+impl Simulation {
+    /// The mod module claims `bits` of house `name`, as its `ControlDomains`
+    /// write does.
+    pub fn claim_for_test(&mut self, name: &str, bits: u8, rules: &RuleSet) -> Status {
+        let owner = self.interner.get(name).expect("house");
+        let index = self.houses.index_of(owner).expect("house index") as u32;
+        let status = write_claim(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.substrate.miners,
+            &self.interner,
+            &mut self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.ext_modules,
+            self.session.binary_frame(),
+            owner,
+            index,
+            ModuleSource::Mod,
+            bits,
+            rules,
+        );
+        sync_module_seats(&mut self.houses, &self.ext_modules.claims);
+        status
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Simulation {
+    /// [`seat_mod_ai_houses`] for the houses named in `houses`.
+    pub fn seat_mod_ai_houses_for_test(&mut self, houses: &[String]) {
+        seat_mod_ai_houses(
+            &self.interner,
+            &mut self.houses,
+            &mut self.ext_modules,
+            houses,
+        );
+    }
 }
 
 /// "Mod AI" seats (module docs): each house named in `houses` starts

@@ -224,7 +224,6 @@ impl MissionLeafState {
         }
     }
 
-    #[doc(hidden)]
     pub(crate) fn set_unit_deployed(&mut self, raw: u8) {
         self.expect_unit_mut().deployed = raw;
     }

@@ -1802,6 +1802,20 @@ pub(in crate::sim) fn detach_building_category_cancel(
     Some((prior, cancelled))
 }
 
+impl crate::sim::world::Simulation {
+    /// One [`step_factories`] pass over this world's factories.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn step_factories_for_test(&mut self) {
+        step_factories(
+            &mut self.production,
+            &self.session,
+            &self.debug_tools,
+            &self.ext_modules,
+            &mut self.houses,
+        );
+    }
+}
+
 /// The global FactoryAI charge sweep55B66A runs after all live-object
 /// callbacks and before the late House strip recheck/command tail.
 ///

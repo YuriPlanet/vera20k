@@ -23,7 +23,7 @@ impl super::Host<'_, '_> {
         let Ok(house) = u32::try_from(index) else {
             return Ok(vera20k_wasm_ext::Status::Gone);
         };
-        let mut controls = self.sim.ext_modules.held().house_controls(house);
+        let mut controls = self.sim.ext_modules().held().house_controls(house);
         match name {
             "IgnorePrerequisites" => controls.ignore_prerequisites = value == 1,
             _ => controls.instant_production = value as u8,

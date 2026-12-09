@@ -54,7 +54,7 @@ impl Host<'_, '_> {
     /// `set` of `Data0` or `Data1` on a projectile; the other projectile
     /// properties are read-only (appendix 7.4).
     pub(super) fn write_projectile_property(&mut self, id: u64, name: &str, value: i64) -> Status {
-        if self.sim.projectiles.get(id).is_none() {
+        if self.sim.projectiles().get(id).is_none() {
             return Status::Gone;
         }
         let half = match name {

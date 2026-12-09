@@ -16,10 +16,10 @@ impl Host<'_, '_> {
                 "ControlDomains {value:#x} is not a set of Domain bits"
             )));
         }
-        let Some(owner) = self.sim.houses.order().get(index).copied() else {
+        let Some(owner) = self.sim.houses().order().get(index).copied() else {
             return Ok(Status::Gone);
         };
-        let Some(state) = self.sim.houses.get(&owner) else {
+        let Some(state) = self.sim.houses().get(&owner) else {
             return Ok(Status::Gone);
         };
         // RFC 6i "Claims": the condition `order` uses (6g "Houses").

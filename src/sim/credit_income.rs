@@ -191,6 +191,13 @@ fn produce_cash_fires(timer: CdTimer, frame: u32) -> bool {
     timer.remaining(frame as i32) == 1
 }
 
+impl crate::sim::world::Simulation {
+    /// [`add_credits`] on `owner`'s wallet (`HouseClass::Add_Credits @ 0x004F9950`).
+    pub fn add_credits(&mut self, owner: InternedId, amount: i32) {
+        add_credits(&mut self.houses, owner, amount);
+    }
+}
+
 /// [`Economy::add_credits`](crate::sim::economy::Economy::add_credits) on
 /// `owner`'s wallet (`HouseClass::Add_Credits @ 0x004F9950`).
 pub fn add_credits(houses: &mut Houses, owner: InternedId, amount: i32) {

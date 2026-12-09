@@ -604,7 +604,7 @@ fn imageless_retail_animation_reaches_existing_gas_particle_owner() {
         .p_type_id_by_name(config.spawns_particle.as_deref().unwrap())
         .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-    sim.native_unique_ids =
+    *sim.native_unique_ids_mut_for_test() =
         Some(crate::sim::native_identity::NativeUniqueIdCursor::test_at_current_value(1000));
     sim.construct_post_load_particle_system_id(&rules);
     let count = |sim: &crate::sim::world::Simulation| {
@@ -615,7 +615,7 @@ fn imageless_retail_animation_reaches_existing_gas_particle_owner() {
             .count()
     };
     let before = count(&sim);
-    let kind = sim.interner.intern("VIRUSD");
+    let kind = sim.interner_mut_for_test().intern("VIRUSD");
     let anim = sim
         .spawn_combat_explosion_anim(
             &rules,
@@ -635,7 +635,8 @@ fn imageless_retail_animation_reaches_existing_gas_particle_owner() {
         &mut crate::sim::world::ObjectAiCtx::default(),
     );
     assert!(sim.anim(anim).is_some(), "constructor first-AI guard");
-    sim.session.set_binary_frame_for_test(1 << 16); // expire any u16 rate timer
+    sim.session_mut_for_test()
+        .set_binary_frame_for_test(1 << 16); // expire any u16 rate timer
     sim.object_ai_visit_one(
         anim,
         Some(&rules),

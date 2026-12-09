@@ -95,7 +95,17 @@ pub struct LiftedUnit {
 }
 
 impl LiftedUnit {
-    pub fn read(
+    /// [`Self::read`] for unit `id` in `sim`.
+    pub fn of(sim: &crate::sim::world::Simulation, id: u64) -> Self {
+        Self::read(
+            &sim.substrate,
+            sim.map.path_grid.as_deref(),
+            sim.map.resolved_terrain.as_ref(),
+            id,
+        )
+    }
+
+    pub(crate) fn read(
         substrate: &ObjectSubstrate,
         path_grid: Option<&PathGrid>,
         terrain: Option<&ResolvedTerrainGrid>,

@@ -464,9 +464,8 @@ impl SteadySummary {
                 let xy = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
                 // Match `is_high_flying` (`NativeCellQuery::find_world`) without
                 // ever touching or stamping `SharedCellDummy`.
-                let Some(real_index) =
-                    crate::map::resolved_terrain::NativeCellQuery::canonical(t)
-                        .find_world(xy[0], xy[1])
+                let Some(real_index) = crate::map::resolved_terrain::NativeCellQuery::canonical(t)
+                    .find_world(xy[0], xy[1])
                 else {
                     return true;
                 };
@@ -809,12 +808,14 @@ impl EntityStore {
                     }
                     let id = ids[read];
                     let keep = match cols.slot_of.get(&id) {
-                        Some(&slot) => cols.entities[slot.index()]
-                            .as_deref_mut()
-                            .is_some_and(|entity| {
-                                entity.names_unread()
-                                    && entity.take_names_unread(UnreadNamesAuthority(()))
-                            }),
+                        Some(&slot) => {
+                            cols.entities[slot.index()]
+                                .as_deref_mut()
+                                .is_some_and(|entity| {
+                                    entity.names_unread()
+                                        && entity.take_names_unread(UnreadNamesAuthority(()))
+                                })
+                        }
                         None => true,
                     };
                     if keep {
@@ -1261,7 +1262,6 @@ impl EntityStore {
 
     /// Direct-slot owner read without hashing `stable_id`.
     #[inline]
-    #[doc(hidden)]
     pub(crate) fn owner_at(&self, slot: EntitySlot) -> InternedId {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.owners[slot.index()]
@@ -1269,7 +1269,6 @@ impl EntityStore {
 
     /// Direct-slot category read without hashing `stable_id`.
     #[inline]
-    #[doc(hidden)]
     pub(crate) fn category_at(&self, slot: EntitySlot) -> EntityCategory {
         debug_assert!(self.slot_matches(slot), "stale EntitySlot {slot:?}");
         self.cols.categories[slot.index()]
@@ -1772,7 +1771,6 @@ impl EntityStore {
     /// if the slot currently holds a live entity. Avoids `slot_of(id)` hash
     /// lookups during full-store scans such as `mark_resting_after_pass`.
     #[inline]
-    #[doc(hidden)]
     pub(crate) fn live_slot_at(&self, index: usize) -> Option<(EntitySlot, u64)> {
         let generation = (*self.cols.generations.get(index)?)?;
         let id = self.cols.ids[index];
@@ -1795,7 +1793,6 @@ impl EntityStore {
 
     /// Reuse-checked immutable lookup by generational [`EntitySlot`] alone.
     #[inline]
-    #[doc(hidden)]
     pub(crate) fn get_slot(&self, slot: EntitySlot) -> Option<&GameEntity> {
         self.slot_matches(slot)
             .then(|| self.cols.entities[slot.index()].as_deref())
@@ -2251,10 +2248,7 @@ impl EntityStore {
     }
 
     #[inline]
-    pub fn body_frame_counter_mut(
-        &mut self,
-        stable_id: u64,
-    ) -> Option<&mut BodyFrameCounter> {
+    pub fn body_frame_counter_mut(&mut self, stable_id: u64) -> Option<&mut BodyFrameCounter> {
         let slot = self.slot(stable_id)? as usize;
         self.wake_slot(slot);
         Some(self.cols.hot.body_frame_counter_mut(slot))
@@ -2702,7 +2696,10 @@ impl EntityStore {
                     .mission_leaf
                     .set_infantry_doing_verified(new_doing)
                     .is_ok();
-                debug_assert!(ok, "pure infantry Do_Action wrote invalid Doing {new_doing}");
+                debug_assert!(
+                    ok,
+                    "pure infantry Do_Action wrote invalid Doing {new_doing}"
+                );
                 self.cols
                     .hot
                     .stage_mut(idx)
@@ -3352,7 +3349,10 @@ impl EntityStore {
     }
 
     #[cfg(debug_assertions)]
-    pub(super) fn debug_assert_animation_column_matches(&self, keep: impl Fn(EntityCategory) -> bool) {
+    pub(super) fn debug_assert_animation_column_matches(
+        &self,
+        keep: impl Fn(EntityCategory) -> bool,
+    ) {
         for slot in 0..self.cols.entities.len() {
             if let Some(entity) = self.cols.entities[slot].as_deref()
                 && keep(self.cols.categories[slot])

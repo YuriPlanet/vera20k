@@ -272,18 +272,16 @@ impl View {
         multi_tactics: bool,
         memory: Option<&Memory>,
     ) -> Option<Self> {
-        let interner = &sim.interner;
-        let houses = &sim.houses;
+        let interner = sim.interner();
+        let houses = sim.houses();
         let house = houses.get(&owner)?;
         let relations = Relations::new(sim, owner);
         // Heights above the ground, read without touching the map's shared
         // query state.
         let cells = sim
-            .map
-            .resolved_terrain
-            .as_ref()
+            .resolved_terrain()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-        let fog_of_war = sim.session.game_options().fog_of_war;
+        let fog_of_war = sim.session().game_options().fog_of_war;
         let mut sight = Sight {
             satellite: house.spy_sat_active() && !fog_of_war,
             ..Sight::default()
@@ -299,7 +297,7 @@ impl View {
         } else {
             None
         };
-        let entities = &sim.substrate.entities;
+        let entities = sim.entities();
         let slot_count = entities.slot_count();
         // Pass 1 (dense slot columns): collect `owner`'s own objects (building
         // `sight`) and non-owner Structure gap generators without loading cold
@@ -414,7 +412,7 @@ impl View {
                 }),
                 invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
                     entity.invulnerability.as_ref(),
-                    sim.session.binary_frame(),
+                    sim.session().binary_frame(),
                 ),
             });
         }
@@ -428,9 +426,9 @@ impl View {
             neutral_garrison: Option<(u64, (u16, u16))>,
             seen: Option<Seen>,
         }
-        let session = &sim.session;
-        let fog = &sim.fog;
-        let alliances = &sim.house_alliances;
+        let session = sim.session();
+        let fog = sim.fog();
+        let alliances = sim.house_alliances();
         let binary_frame = session.binary_frame();
         let hits = crate::sim::parallel::filter_map_indices(slot_count, |idx| {
             let object = entities.live_slot(idx)?;
@@ -585,10 +583,10 @@ impl View {
             let mine = starts.remove(index);
             starts.insert(0, mine);
         }
-        let map_size = (sim.fog.width(), sim.fog.height());
+        let map_size = (sim.fog().width(), sim.fog().height());
         Some(Self {
             sight,
-            frame: sim.session.binary_frame(),
+            frame: sim.session().binary_frame(),
             owner,
             enemies: relations.enemies,
             own,
@@ -741,16 +739,17 @@ impl View {
             // unit was captured or mind-controlled into our own/visible-allied
             // force, drop the stale enemy sighting without crediting a
             // permanent kill (temporary mind control can revert).
-            if let Some(entity) = sim.substrate.entities.get(id)
+            if let Some(entity) = sim.entities().get(id)
                 && entity.is_alive()
                 && !entity.in_limbo()
                 && (entity.owner() == self.owner
-                    || (sim
-                        .house_alliances
-                        .is_allied(&sim.interner, self.owner, entity.owner())
-                        && self
-                            .sight
-                            .sees((entity.position.rx(), entity.position.ry()))))
+                    || (sim.house_alliances().is_allied(
+                        sim.interner(),
+                        self.owner,
+                        entity.owner(),
+                    ) && self
+                        .sight
+                        .sees((entity.position.rx(), entity.position.ry()))))
             {
                 return false;
             }
@@ -794,7 +793,7 @@ impl View {
 /// The map's start places: waypoints 0 to 7 that are set.
 fn start_places(sim: &Simulation) -> Vec<(u16, u16)> {
     (0..8)
-        .filter_map(|index| sim.session.waypoint_cell(index))
+        .filter_map(|index| sim.session().waypoint_cell(index))
         .filter(|&(x, y)| x > 0 && y > 0)
         .map(|(x, y)| (x as u16, y as u16))
         .collect()
@@ -836,8 +835,8 @@ impl<'a> Relations<'a> {
     fn new(sim: &'a Simulation, owner: InternedId) -> Self {
         let mut enemies = Vec::new();
         let mut by_house = Vec::new();
-        for (&id, other) in sim.houses.iter() {
-            let allied = sim.house_alliances.is_allied(&sim.interner, owner, id);
+        for (&id, other) in sim.houses().iter() {
+            let allied = sim.house_alliances().is_allied(sim.interner(), owner, id);
             let enemy =
                 id != owner && !other.multiplay_passive() && !other.is_defeated() && !allied;
             if enemy {
@@ -852,8 +851,8 @@ impl<'a> Relations<'a> {
                 | if enemy { Self::ENEMY } else { 0 };
         }
         Self {
-            alliances: &sim.house_alliances,
-            interner: &sim.interner,
+            alliances: sim.house_alliances(),
+            interner: sim.interner(),
             owner,
             enemies,
             by_house,

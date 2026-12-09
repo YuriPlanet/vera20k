@@ -150,7 +150,7 @@ impl Host<'_, '_> {
         let Some(owner) = self.reader().house(house)? else {
             return Err(Invalid(format!("{house:#x} names no house")));
         };
-        let Some(state) = self.sim.houses.get(&owner) else {
+        let Some(state) = self.sim.houses().get(&owner) else {
             return Err(Invalid(format!("{house:#x} names no house")));
         };
         // RFC 6g "Houses": only a computer house that is not defeated.
@@ -161,10 +161,10 @@ impl Host<'_, '_> {
         }
         // RFC 0001 6j: a bot orders its own house only, and no other
         // module orders a bot's house.
-        let target = self.sim.houses.index_of(owner);
+        let target = self.sim.houses().index_of(owner);
         let allowed = match self.source {
             ModuleSource::Bot(_) => target.is_some() && target == self.seat_house(),
-            _ => !target.is_some_and(|index| self.sim.ext_modules.claims().is_bot_house(index)),
+            _ => !target.is_some_and(|index| self.sim.ext_modules().claims().is_bot_house(index)),
         };
         if !allowed {
             return Ok(Status::Refused);
@@ -177,11 +177,11 @@ impl Host<'_, '_> {
         if count >= MAX_ORDERS_PER_FRAME || units + order.units.len() > MAX_UNITS_PER_FRAME {
             return Ok(Status::Refused);
         }
-        let checked = match check_order(&self.sim.session, self.rules, order)? {
+        let checked = match check_order(self.sim.session(), self.rules, order)? {
             Ok(checked) => checked,
             Err(status) => return Ok(status),
         };
-        let Some(index) = self.sim.houses.index_of(owner) else {
+        let Some(index) = self.sim.houses().index_of(owner) else {
             return Ok(Status::Gone);
         };
         self.orders.push(PendingOrder {
@@ -194,7 +194,7 @@ impl Host<'_, '_> {
     }
 
     fn frame_now(&self) -> u32 {
-        self.sim.session.binary_frame()
+        self.sim.session().binary_frame()
     }
 }
 
@@ -240,8 +240,8 @@ impl CheckedOrder {
     /// would send them; `None` where a type the order names is gone.
     pub fn commands(&self, sim: &Simulation, rules: &RuleSet) -> Option<Vec<Command>> {
         order_commands(
-            &sim.substrate.entities,
-            &sim.interner,
+            sim.entities(),
+            sim.interner(),
             rules,
             &self.command,
             &self.units,
@@ -615,16 +615,16 @@ impl SimExtOrders for Simulation {
             Ok(()) => EVENT_COMMANDED,
             Err(_) => EVENT_ORDER_REFUSED,
         };
-        if !self.trigger_runtime.module_listens(kind) {
+        if !self.trigger_runtime().module_listens(kind) {
             return;
         }
         let Some(request) = command_request(
             self.playfield_bounds(),
             self.playfield_size_height(),
-            &self.interner,
-            &self.session,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
+            self.interner(),
+            self.session(),
+            self.houses(),
+            self.resolved_terrain(),
             rules,
             &command.payload,
         ) else {
@@ -632,8 +632,8 @@ impl SimExtOrders for Simulation {
         };
         let Err(refusal) = outcome else {
             let key = (command.owner, request.number, request.other, request.cell);
-            let frame = self.session.binary_frame();
-            let serial = self.ext_modules.command_serial(frame, key);
+            let frame = self.session().binary_frame();
+            let serial = self.ext_modules_mut().command_serial(frame, key);
             for &actor in &request.actors {
                 let event = ModuleEvent {
                     other: request.other,
@@ -648,7 +648,7 @@ impl SimExtOrders for Simulation {
         };
         // The house that issued the order.
         let house = self
-            .houses
+            .houses()
             .index_of(command.owner)
             .and_then(|index| u32::try_from(index).ok());
         let subjects = if request.actors.is_empty() {
@@ -680,7 +680,7 @@ impl SimExtOrders for Simulation {
             // Client modules' `SimEvent` ([`super::client_outbox`]).
             self.forward_client_event(rules, &event);
             for handle in self
-                .trigger_runtime
+                .trigger_runtime()
                 .module_triggers()
                 .global(EVENT_ORDER_REFUSED)
             {

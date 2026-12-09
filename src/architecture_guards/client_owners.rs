@@ -97,7 +97,6 @@ const OTHER_SOURCES: &[&str] = &[
     "render_build.rs",
     "retail_battle_fixture.rs",
     "rules_in_core/",
-    "sim_in_headless/",
     "test_fixture.rs",
     "test_group_cfgs.rs",
     "test_groups_build.rs",

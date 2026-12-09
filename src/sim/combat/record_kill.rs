@@ -596,7 +596,6 @@ impl crate::sim::world::Simulation {
     /// [`Self::record_the_kill`] from a kill path that knows the lethal
     /// warhead (its warhead ID, RFC 0001 appendix 8.1), which only the Wasm
     /// module `Killed` record reads; −1 for none.
-    #[doc(hidden)]
     pub(crate) fn record_the_kill_by_warhead(
         &mut self,
         victim_id: u64,
