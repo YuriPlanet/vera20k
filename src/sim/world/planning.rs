@@ -518,10 +518,13 @@ impl PlanningState {
             }
         }
         self.paths.len().hash(hasher);
-        self.live_token_count.hash(hasher);
-        for &actor in self.token_slots.iter().flatten() {
-            actor.hash(hasher);
-        }
+        // Hash live tokens as a contiguous `[u64]` slice so `StateHasher`
+        // receives the exact `write_length_prefix` + bulk byte write that
+        // `Vec<u64>::hash` produced before tombstoned `token_slots`.
+        let mut live_tokens = Vec::with_capacity(self.live_token_count);
+        live_tokens.extend(self.token_slots.iter().flatten().copied());
+        debug_assert_eq!(live_tokens.len(), self.live_token_count);
+        live_tokens.hash(hasher);
         self.house_charges.hash(hasher);
         for (actor, path) in &self.paths {
             actor.hash(hasher);

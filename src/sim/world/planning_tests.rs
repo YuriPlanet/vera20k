@@ -101,6 +101,59 @@ fn tombstoned_token_compaction_preserves_order_and_save_codec_roundtrip() {
     assert_eq!(decoded.registered_tokens_for_test(), expected_after);
 }
 
+#[test]
+fn tombstoned_token_hash_matches_vec_u64_slice_encoding() {
+    use crate::util::state_hasher::StateHasher;
+    use std::hash::{Hash, Hasher};
+
+    let digest = |planning: &super::PlanningState| {
+        let mut h = StateHasher::new();
+        planning.hash_state(&mut h);
+        h.finish()
+    };
+
+    // Uncompacted tombstones (below the 256-slot compaction threshold).
+    let mut tombstoned = Simulation::new();
+    for actor in [7u64, 3, 9, 5, 11] {
+        super::initialize_planning_token(&mut tombstoned.planning, actor);
+    }
+    for actor in [3u64, 9] {
+        super::destroy_planning_token(
+            &tombstoned.substrate.entities,
+            &tombstoned.session,
+            &tombstoned.houses,
+            &mut tombstoned.planning,
+            actor,
+        );
+    }
+    let expected_order = vec![7u64, 5, 11];
+    assert_eq!(tombstoned.planning.token_order_for_test(), expected_order);
+
+    let mut clean = Simulation::new();
+    for &actor in &expected_order {
+        super::initialize_planning_token(&mut clean.planning, actor);
+    }
+    assert_eq!(
+        digest(&tombstoned.planning),
+        digest(&clean.planning),
+        "tombstones must not affect PlanningState::hash_state"
+    );
+
+    // Pin exact Vec<u64>::hash encoding (slice write, not per-element write_u64).
+    let mut expected = StateHasher::new();
+    b"planning-v1".hash(&mut expected);
+    0u64.hash(&mut expected);
+    0usize.hash(&mut expected);
+    0usize.hash(&mut expected);
+    expected_order.hash(&mut expected);
+    [0i32; 32].hash(&mut expected);
+    assert_eq!(
+        digest(&tombstoned.planning),
+        expected.finish(),
+        "PlanningState::hash_state must match Vec<u64>::hash slice encoding"
+    );
+}
+
 fn path(pending: i32, loop_start: Option<usize>) -> PlanningPath {
     PlanningPath {
         nodes: vec![0, 1, 2],
