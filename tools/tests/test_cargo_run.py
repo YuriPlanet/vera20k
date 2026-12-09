@@ -374,12 +374,13 @@ class CargoRunTests(unittest.TestCase):
         # A deduplicated tree still prints every node, a repeat with ` (*)`
         # and without its children, so it names the same package features;
         # `--no-dedupe` repeats every shared subtree, which grows with each
-        # crate layer (hundreds of millions of lines).
+        # crate layer (hundreds of millions of lines). Without `--color never`
+        # a CI that forces colour wraps the ` (*)` in escape codes.
         def tree(*selection):
             try:
                 listing = subprocess.run(
                     ['cargo', 'tree', '--locked', '--offline', *selection, '-e', 'normal,build,dev',
-                     '--prefix', 'none', '-f', '{p} {f}'],
+                     '--prefix', 'none', '-f', '{p} {f}', '--color', 'never'],
                     cwd=REPOSITORY, check=True, capture_output=True, text=True).stdout
             except FileNotFoundError:
                 self.skipTest('needs cargo')
