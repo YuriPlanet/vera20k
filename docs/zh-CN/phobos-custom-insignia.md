@@ -21,6 +21,7 @@ support:
 ```ini
 [General]
 EnemyInsignia=yes                 ; 默认 yes；与 Ares 共用
+DisguiseBlinkingVisibility=owner  ; 默认 owner；逗号分隔的 AffectedHouse 标志
 
 [AudioVisual]
 DrawInsignia.OnlyOnSelected=no    ; 默认 no
@@ -32,6 +33,15 @@ DrawInsignia.AdjustPos.BuildingsAnchor=       ; 未设置：不对齐；top|left
 ```
 
 `EnemyInsignia` 是单位自身 `Insignia.ShowEnemy` 的默认值：当观察者与所有者结盟、观察者是观察者阵营，或生效的 `ShowEnemy` 为真时，会绘制敌方军衔。伪装单位在观察者看不穿伪装时，按被伪装类型及其所属阵营绘制。
+
+`DisguiseBlinkingVisibility` 是 `AffectedHouse` 受众（`owner`、`allies`、`enemies`、`neutral`、`team`、`others`、`all`、`none`，或逗号分隔的组合），决定谁能看穿伪装单位的闪烁。原生调用是 `CanTargetHouse(flags, owner, current player)`：伪装对象的真实所有者是 source，当前玩家是 target，方向不能反过来。观察者阵营始终能看穿。国家/HouseType 节可以覆盖全局值：
+
+```ini
+[Americans]
+DisguiseBlinkingVisibility=neutral
+```
+
+在该覆盖中，`none` 表示没有受众；`<default>` 清除覆盖；无效文本保留上一次的值。
 
 `OnlyOnSelected=yes` 时，只有已选中或鼠标悬停的对象显示军衔；Phobos 开启时仍会跳过原版军衔块。
 
@@ -50,12 +60,12 @@ InsigniaFrame.Rookie=-1
 InsigniaFrame.Veteran=-1
 InsigniaFrame.Elite=-1
 InsigniaFrames=-1,-1,-1           ; 新兵、老兵、精英的简写；单帧优先
-Insignia.ShowEnemy=               ; 未设置继承 [General] EnemyInsignia
+Insignia.ShowEnemy=               ; 未设置保留；none/<none>/<default> 继承 EnemyInsignia；yes/no 设置值
 ```
 
 名称是不带 `.shp` 后缀的 SHP 文件名；VERA 在缺失时补上后缀。通用 `Insignia` 与 `InsigniaFrame` 作用于三个军衔，单军衔键覆盖各自的军衔。每个到达的 Rules 层都按相同规则累积：后写的名称追加到保留列表，加载失败的文件不会取代之前加载成功的文件。`InsigniaFrames` 是三元组简写；显式 `InsigniaFrame` 值不为 -1 时优先于对应简写值。
 
-`Insignia.ShowEnemy` 与 Ares 共用。基础 `Insignia` 和 `InsigniaFrame` 在 Phobos 关闭时也按 Ares 方式读取；Phobos 专属键是 `InsigniaFrames`、`InsigniaType*` 和 `DrawInsignia.*` 全局项。
+`Insignia.ShowEnemy` 与 Ares 共用。Phobos 绘制时使用 Phobos 的 `Nullable<bool>` 规则：未设置的键保留当前值（初始没有覆盖，由 `[General] EnemyInsignia` 决定）；`none`、`<none>` 或 `<default>` 清除覆盖；`yes` 和 `no` 设置值。Phobos 关闭时，Ares 路径保留 Ares 自己的 nullable 规则（`none` 为 false，`<none>` 被拒绝）。基础 `Insignia` 和 `InsigniaFrame` 在 Phobos 关闭时也按 Ares 方式读取；Phobos 专属键是 `InsigniaFrames`、`InsigniaType*` 和 `DrawInsignia.*` 全局项。
 
 ## 炮塔与载员变体
 
@@ -116,9 +126,9 @@ InsigniaType.Weapon1=SOMEINSIGNIATYPE
 InsigniaType.Passengers0=OTHERINSIGNIATYPE
 ```
 
-激活的类型为该变体提供形状和帧；类型条目没有帧向量。类型保持激活时，该变体的直接 `Insignia*` 键不参与绘制。未知名称不会解析，直接键继续生效。类型指针跨 Rules 层保留：后续层没有该键时仍沿用之前的类型，并从注册表重新读取该条目的当前值。空值会清除指针，之后已保存的直接键重新生效；VERA 的原始 INI 读取器会丢弃空值，因此空值重置只可能来自内存或合成条目。
+激活的类型为该变体提供形状和帧；类型条目没有帧向量。类型保持激活时，该变体的直接 `Insignia*` 键仍会保存，但不参与绘制。未知名称会保留当前类型指针；若没有激活类型，直接键继续绘制，若有激活类型，未知名称不会让直接键重新可见。类型指针跨 Rules 层保留：后续层没有该键时仍沿用之前的类型，并从注册表重新读取该条目的当前值。空值、`none` 或 `<none>` 会清除指针，之后已保存的直接键重新绘制。确实存在名为 `none` 的条目时，该条目优先解析，仍是可用名称。`none`/`<none>` 可由普通 INI 触发；空值重置仍只可能来自内存或合成条目，因为 VERA 的原始 INI 读取器会丢弃空值。
 
-类型条目只读取 `Insignia=` 与其军衔键，以及 `InsigniaFrame=` 与其军衔键；不读取 `InsigniaFrames`、调色板或炮塔/载员变体。
+类型条目只读取 `Insignia=` 与其军衔键，以及 `InsigniaFrame=` 与其军衔键；不读取 `InsigniaFrames`、调色板或炮塔/载员变体。`DisguiseBlinkingVisibility` 不是类型键；它是 `[General]` 全局项，并可由国家/HouseType 覆盖。
 
 ## 形状与帧选择
 
@@ -128,11 +138,12 @@ InsigniaType.Passengers0=OTHERINSIGNIATYPE
 
 ## 测试场景
 
-`tests/maps/phobos-custom-insignia.map` 是从 placement-preview 地图派生的交互场景。玩家有 3 辆 MTNK 和 3 个 GI，分别为新兵/老兵/精英；另有 1 个玩家 `GAPOWR` 和 2 辆苏联坦克。单位布局与预期结果见 `tests/maps/phobos-custom-insignia.md`。
+`tests/maps/phobos-custom-insignia.map` 是从 placement-preview 地图派生的交互场景。玩家有 3 辆 MTNK 和 3 个 GI，分别为新兵/老兵/精英；还有两辆玩家变体运输单位（`FV` 使用 `InsigniaType.Weapon1=`，`HTK` 使用 `InsigniaType.Passengers0=`）、1 个玩家 `GAPOWR` 和 2 辆苏联坦克。单位布局与预期结果见 `tests/maps/phobos-custom-insignia.md`。
 
 ## VERA20K 的归属
 
 - `rules/insignia_type.rs` —— `[InsigniaTypes]` 注册表、每类型变体累积、类型解析与 `DrawInsignia.*` 全局项。
+- `rules/ruleset.rs` —— 国家/HouseType 的 `DisguiseBlinkingVisibility` 覆盖；`rules/ruleset/country_side.rs` 提供查询。
 - `rules/object_type.rs` —— 每类型的 Phobos 军衔块与 `Passengers.BySize`。
 - `rules/native_processing/pass_references.rs` —— 每个 Rules 层在类型体之前读取注册表。
 - `rules/native_processing/pass_techno.rs` —— 用同一层的注册表状态读取每层军衔。
@@ -144,5 +155,6 @@ InsigniaType.Passengers0=OTHERINSIGNIATYPE
 - 未移植 Phobos `InsigniaPalette*`（基础、军衔、武器和载员调色板）。VERA 通过普通军衔条带的调色板绘制解析出的形状。
 - `Passengers.BySize` 只从类型的基础规则节读取；场景层或后续层覆盖不会投影。
 - 载员变体向量上限为 1024 项；Phobos 按 `Passengers + 1` 无上限读取。
-- 类型激活时 `InsigniaType` 指针会保留直接键但不用于绘制；空值重置需要内存中的键，因为 VERA 原始 INI 解析器会丢弃空值。
+- 类型激活时 `InsigniaType` 指针会保留直接键但不用于绘制；空值重置需要内存中的键，因为 VERA 原始 INI 解析器会丢弃空值。`none`/`<none>` 可重置普通 INI 加载的指针。
+- 国家/HouseType 的 `DisguiseBlinkingVisibility` 覆盖已用于自定义军衔的闪烁判断；旧的 feature-gated 伪装所有者 helper 不在本功能改动范围内。
 - 尚无原生视觉对照来锚定精确屏幕位置、调色板或 SHP 帧；测试地图是交互冒烟场景，不是像素级基准。

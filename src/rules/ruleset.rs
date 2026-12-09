@@ -119,6 +119,10 @@ pub struct CountryRules {
     pub attach_effect_recreation_delays: Vec<i32>,
     /// `AttachEffect.AttachOnOwnerChange`; `None` inherits `[General]`.
     pub attach_effect_attach_on_owner_change: Option<bool>,
+    /// Phobos `HouseTypeExt::DisguiseBlinkingVisibility`: `None` inherits
+    /// `[General] DisguiseBlinkingVisibility`; `Some(AffectedHouse::NONE)`
+    /// is an explicit `none` audience. Read only through the Phobos switch.
+    pub disguise_blinking_visibility: Option<crate::rules::phobos_shields::AffectedHouse>,
     /// HouseType+148: ReadDouble511D0B -> FSTP float511D10, default1.0.
     /// Both base and purifier deposits read these exact retained float bits.
     pub income_mult: NativeF32Bits,
@@ -272,6 +276,7 @@ impl Default for CountryRules {
             attach_effect_initial_delays: Vec::new(),
             attach_effect_recreation_delays: Vec::new(),
             attach_effect_attach_on_owner_change: None,
+            disguise_blinking_visibility: None,
             income_mult: NativeF32Bits::ONE,
             armor_infantry_mult: 1.0,
             armor_units_mult: 1.0,
@@ -344,6 +349,23 @@ impl CountryRules {
                 section.read_phobos_nullable_bool(
                     "AttachEffect.AttachOnOwnerChange",
                     Self::default().attach_effect_attach_on_owner_change,
+                )
+            }),
+            // Phobos `HouseTypeExt::DisguiseBlinkingVisibility` is
+            // `Nullable<AffectedHouse>` read with allowNone=true: `<default>`
+            // clears it, while `none` is an explicit AffectedHouse::NONE.
+            disguise_blinking_visibility: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_string_with(
+                    "DisguiseBlinkingVisibility",
+                    0x40,
+                    None,
+                    |current, raw| {
+                        if raw.eq_ignore_ascii_case("<default>") {
+                            None
+                        } else {
+                            crate::rules::phobos_shields::AffectedHouse::parse(raw).or(current)
+                        }
+                    },
                 )
             }),
             // IncomeMult is a raw multiplier (NOT a percent). Round in f64 to avoid f32

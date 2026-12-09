@@ -3209,11 +3209,19 @@ DrawInsignia.AdjustPos.BuildingsAnchor=leftbottom
 
 [InsigniaTypes]
 0=VERA-INS
+1=VERA-WEAPON
+2=VERA-PASSENGER
 [VERA-INS]
 Insignia=PIPS
 InsigniaFrame.Rookie=13
 InsigniaFrame.Veteran=14
 InsigniaFrame.Elite=15
+[VERA-WEAPON]
+Insignia=PIPS
+InsigniaFrame=13
+[VERA-PASSENGER]
+Insignia=PIPS
+InsigniaFrame=14
 
 [Houses]
 0=VERA-OBSERVER
@@ -3256,6 +3264,8 @@ Allies=SOVIET
 2=<human player>,MTNK,256,66,100,64,Guard,None,200,-1,0,-1,1,0
 3=SOVIET,MTNK,256,74,96,64,Guard,None,100,-1,0,-1,1,0
 4=SOVIET,HTNK,256,78,96,64,Guard,None,100,-1,0,-1,1,0
+5=<human player>,FV,256,74,104,64,Guard,None,0,-1,0,-1,1,0
+6=<human player>,HTK,256,78,104,64,Guard,None,0,-1,0,-1,1,0
 
 [Infantry]
 0=<human player>,E1,256,58,104,0,None,64,None,0,0,0,1,0
@@ -3271,6 +3281,12 @@ PixelSelectionBracketDelta=-8
 Insignia=PIPS
 InsigniaFrames=13,14,15
 Insignia.ShowEnemy=no
+
+[FV]
+InsigniaType.Weapon1=VERA-WEAPON
+
+[HTK]
+InsigniaType.Passengers0=VERA-PASSENGER
 
 [E1]
 InsigniaType=VERA-INS

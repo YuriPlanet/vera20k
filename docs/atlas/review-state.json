@@ -437,25 +437,25 @@
     },
     "en/phobos-custom-insignia.md": {
       "status": "ok",
-      "note": "AI review after implementation and custom-insignia test map verification",
-      "hash": "e0e0dfa3b49739f1ffb753dc3305183a8796861e8969e0f9ea5bd3506df88add",
-      "updated": "2026-12-09T18:10:47Z",
+      "note": "AI review after Phobos nullable/None resets, country visibility and test-map alignment",
+      "hash": "56dad76f44325538ec9139e09b14e750ae89790614ccf2114e15b2d808d073c6",
+      "updated": "2026-12-09T23:15:00Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-custom-insignia.md": {
       "status": "ok",
-      "note": "AI translation review against the English source; machine translation note kept",
-      "hash": "63f46c562804848da4759c66d2174a44bdeca0fe4b16f217368d1df8b49fd390",
-      "updated": "2026-12-09T18:10:47Z",
+      "note": "AI translation review against the updated English source; machine translation note kept",
+      "hash": "89840c2ecf8be7844224ecebd0e5707ba3be65dd3323d0bc95f04c6784e13634",
+      "updated": "2026-12-09T23:15:00Z",
       "ai": true,
       "human": false
     },
     "de/phobos-custom-insignia.md": {
       "status": "ok",
-      "note": "AI translation review against the English source; machine-first note kept",
-      "hash": "32953f5c2c99657a29f54c63f46c951828b20d197f3c711669d42038db3e53d7",
-      "updated": "2026-12-09T18:10:47Z",
+      "note": "AI translation review against the updated English source; machine-first note kept",
+      "hash": "5129748ed8f4a8787f03884587b06b156d0411e0ad55c658beef81e26d86df06",
+      "updated": "2026-12-09T23:15:00Z",
       "ai": true,
       "human": false
     }

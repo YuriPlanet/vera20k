@@ -14,6 +14,7 @@
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ini_parser::IniSection;
+use crate::rules::ini_parser::is_native_none_type_name;
 use crate::rules::ini_value::parse_ares_int;
 use crate::rules::ini_value::truncate_native_bytes;
 
@@ -107,8 +108,8 @@ pub struct PhobosDrawGlobals {
     pub enemy_insignia: bool,
     /// `[General] DisguiseBlinkingVisibility` (`AffectedHouse`, default
     /// `Owner`): who can see through a blinking disguise. DrawInsignia asks
-    /// it with the viewer as source and the disguised Techno's owner as
-    /// target.
+    /// it with the disguised Techno's owner as source and the current player
+    /// as target; a country/house type may override it.
     pub disguise_blinking_visibility: crate::rules::phobos_shields::AffectedHouse,
     pub only_on_selected: bool,
     pub use_pixel_selection_bracket_delta: bool,
@@ -191,7 +192,7 @@ pub struct InsigniaVariant {
     pub frames: [i32; 3],
     pub frame_lists: [i32; 3],
     /// Phobos keeps `Shape`/`Frame`/`Frames` read even while `Type` is set and
-    /// uses them again if a later blank `InsigniaType=` clears the pointer.
+    /// uses them again if a later blank/`none` `InsigniaType=` clears the pointer.
     #[serde(default)]
     pub direct_images: [Vec<String>; 3],
     #[serde(default)]
@@ -199,7 +200,7 @@ pub struct InsigniaVariant {
     #[serde(default)]
     pub direct_frame_lists: [i32; 3],
     /// `Valueable<InsigniaTypeClass*>`: the entry name last resolved, or none.
-    /// An absent key keeps it; a blank value clears it.
+    /// An absent key keeps it; a blank, `none` or `<none>` value clears it.
     #[serde(default)]
     pub active_type: Option<String>,
 }
@@ -282,8 +283,9 @@ impl InsigniaVariant {
         self.frame_lists = [-1, -1, -1];
     }
 
-    /// `InsigniaType=` with a blank value clears the pointer; the direct
-    /// keys read so far become active again.
+    /// `InsigniaType=` with a blank, `none` or `<none>` value clears the
+    /// pointer; the direct keys read so far become active again. An actual
+    /// catalog entry named `none` is resolved before this reset.
     fn clear_type(&mut self) {
         self.active_type = None;
         self.show_direct();
@@ -311,13 +313,14 @@ const PASSENGER_INSIGNIA_LIMIT: i32 = 1024;
 /// Phobos `TechnoTypeExt`'s insignia block, accumulated pass by pass like
 /// `TechnoTypeExt::LoadFromINIFile`: each direct key read retains what the
 /// earlier layers set, and a later layer's `InsigniaType` pointer replaces
-/// the active slots until a blank value clears it.
+/// the active slots until a blank, `none` or `<none>` value clears it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub struct PhobosInsignia {
     pub base: InsigniaVariant,
     pub weapons: Vec<InsigniaVariant>,
     pub passengers: Vec<InsigniaVariant>,
     /// `Insignia.ShowEnemy=`; `None` inherits `[General] EnemyInsignia`.
+    /// Phobos `Nullable<bool>` clears on `<default>`, `none` or `<none>`.
     pub show_enemy: Option<bool>,
     /// The type's `Passengers=` at the last pass, sizing the vector.
     #[serde(default)]
@@ -347,10 +350,10 @@ impl PhobosInsignia {
         weapon_count: i32,
         gunner: bool,
     ) {
-        // Ares owns the same `Insignia.ShowEnemy` key; read it with Ares'
-        // nullable reader outside the Phobos scope so this feature does not
-        // claim a shared key for the switch.
-        self.show_enemy = raw.read_ares_nullable_bool("Insignia.ShowEnemy", self.show_enemy);
+        // Ares shares this key, but Phobos owns the nullable value: `<default>`,
+        // `none` and `<none>` clear it. Read with the Phobos parser outside the
+        // switch scopes so a shared key claims neither extension.
+        self.show_enemy = raw.read_phobos_nullable_bool("Insignia.ShowEnemy", self.show_enemy);
         crate::rules::phobos_switch::phobos_read(|| {
             apply_variant_pass(
                 &mut self.base,
@@ -543,7 +546,8 @@ fn read_int_key(section: &IniSection, key: &str) -> Option<i32> {
 /// Read one `InsigniaType*=...` variant's pass exactly like Phobos'
 /// `Valueable<InsigniaTypeClass*>`: read the direct `Shape`/`Frame`/`Frames`
 /// keys every pass, then use the type entry while the pointer is set, clear it
-/// on a blank value, and keep it through an absent or unknown name.
+/// on a blank or `none`/`<none>` value, and keep it through an absent or
+/// unknown name.
 fn apply_variant_pass(
     variant: &mut InsigniaVariant,
     raw: &IniSection,
@@ -569,6 +573,10 @@ fn apply_variant_pass(
         Some(name) => {
             if let Some(entry) = catalog.and_then(|catalog| catalog.entry(name)) {
                 variant.apply_type(entry);
+            } else if is_native_none_type_name(name) {
+                // `detail::read<T>` treats these as `IsBlank`; an entry actually
+                // named `none` still wins above, because `Find` runs first.
+                variant.clear_type();
             } else {
                 variant.retain_type(catalog);
             }

@@ -1,6 +1,7 @@
 use super::{InsigniaTypeCatalog, PhobosDrawGlobals, PhobosInsignia};
 use crate::rules::building_select_bracket::BuildingSelectBracketPosition;
 use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::phobos_shields::AffectedHouse;
 
 fn catalog(text: &str) -> InsigniaTypeCatalog {
     let mut catalog = InsigniaTypeCatalog::default();
@@ -206,6 +207,169 @@ fn a_resolved_type_copies_the_entrys_load_history() {
         insignia.base.images[0],
         ["loaded.shp", "missing.shp"],
         "the type assignment copies the entry's retained pointers"
+    );
+}
+
+#[test]
+fn a_missing_none_token_clears_an_active_type_and_restores_direct_keys() {
+    let catalog = catalog("[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\nInsigniaFrame=6\n");
+    for reset in ["none", "<none>"] {
+        let mut insignia = PhobosInsignia::default();
+        apply(
+            &mut insignia,
+            &section("[TEST]\nInsigniaType=TYPE\nInsignia=direct\nInsigniaFrame=3\n"),
+            Some(&catalog),
+            0,
+            false,
+        );
+        assert_eq!(insignia.base.images[0], ["typed.shp"]);
+        assert_eq!(insignia.base.frames, [6, 6, 6]);
+
+        let later = format!("[TEST]\nInsigniaType={reset}\nInsignia=later\nInsigniaFrame=9\n");
+        apply(&mut insignia, &section(&later), Some(&catalog), 0, false);
+        assert_eq!(
+            insignia.base.images[0],
+            ["direct.shp", "later.shp"],
+            "a missing `{reset}` entry clears the pointer and restores direct keys"
+        );
+        assert_eq!(insignia.base.frames, [9, 9, 9]);
+        assert_eq!(insignia.base.active_type, None);
+    }
+}
+
+#[test]
+fn phobos_show_enemy_clears_on_the_nullable_none_tokens() {
+    let mut insignia = PhobosInsignia::default();
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia.ShowEnemy=yes\n"),
+        None,
+        0,
+        false,
+    );
+    assert_eq!(insignia.show_enemy, Some(true));
+    apply(
+        &mut insignia,
+        &section("[TEST]\nUnrelated=1\n"),
+        None,
+        0,
+        false,
+    );
+    assert_eq!(
+        insignia.show_enemy,
+        Some(true),
+        "an absent key keeps the nullable value"
+    );
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia.ShowEnemy=none\n"),
+        None,
+        0,
+        false,
+    );
+    assert_eq!(insignia.show_enemy, None);
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia.ShowEnemy=no\n"),
+        None,
+        0,
+        false,
+    );
+    assert_eq!(insignia.show_enemy, Some(false));
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia.ShowEnemy=<none>\n"),
+        None,
+        0,
+        false,
+    );
+    assert_eq!(insignia.show_enemy, None);
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia.ShowEnemy=yes\n"),
+        None,
+        0,
+        false,
+    );
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia.ShowEnemy=<default>\n"),
+        None,
+        0,
+        false,
+    );
+    assert_eq!(insignia.show_enemy, None);
+}
+
+#[test]
+fn passenger_type_keys_start_at_zero() {
+    let catalog = catalog("[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\n");
+    let mut insignia = PhobosInsignia::default();
+    apply(
+        &mut insignia,
+        &section(
+            "[TEST]\nPassengers=1\nInsigniaType.Passengers0=TYPE\n\
+             Insignia.Passengers0=direct\n",
+        ),
+        Some(&catalog),
+        0,
+        false,
+    );
+    assert_eq!(insignia.passengers[0].images[0], ["typed.shp"]);
+    assert_eq!(
+        insignia.passengers[0].active_type.as_deref(),
+        Some("TYPE"),
+        "PassengersN uses the zero-based carried count"
+    );
+}
+
+#[test]
+fn country_disguise_visibility_reads_house_type_override() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    fn processed(text: &str) -> RuleSet {
+        RuleSet::from_processed_rules(
+            &RulesLayerStack::new(IniFile::from_str(text))
+                .process()
+                .unwrap(),
+        )
+        .unwrap()
+    }
+
+    let rules = processed(
+        "[Countries]\n0=Americans\n[Americans]\n\
+         DisguiseBlinkingVisibility=neutral\n",
+    );
+    assert_eq!(
+        rules.country_disguise_blinking_visibility("Americans"),
+        Some(AffectedHouse::NEUTRAL)
+    );
+    assert_eq!(
+        rules.country_disguise_blinking_visibility("Russians"),
+        None,
+        "an unregistered country has no override"
+    );
+
+    let explicit_none =
+        processed("[Countries]\n0=Americans\n[Americans]\nDisguiseBlinkingVisibility=none\n");
+    assert_eq!(
+        explicit_none.country_disguise_blinking_visibility("Americans"),
+        Some(AffectedHouse::NONE)
+    );
+
+    let mut stack = RulesLayerStack::new(IniFile::from_str(
+        "[Countries]\n0=Americans\n[Americans]\nDisguiseBlinkingVisibility=neutral\n",
+    ));
+    stack.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[Americans]\nDisguiseBlinkingVisibility=<default>\n"),
+    );
+    let cleared = RuleSet::from_processed_rules(&stack.process().unwrap()).unwrap();
+    assert_eq!(
+        cleared.country_disguise_blinking_visibility("Americans"),
+        None,
+        "HouseType's `<default>` clears the override"
     );
 }
 

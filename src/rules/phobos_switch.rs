@@ -42,7 +42,8 @@
 //! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
 //! a SuperWeaponType's sidebar keys), and custom insignia (`[InsigniaTypes]`,
 //! the `[AudioVisual] DrawInsignia.*` and `[General]
-//! DisguiseBlinkingVisibility` globals, and a TechnoType's `InsigniaFrames`,
+//! DisguiseBlinkingVisibility` globals, a country/house type's
+//! `DisguiseBlinkingVisibility`, and a TechnoType's `InsigniaFrames`,
 //! `Insignia.WeaponN`/`InsigniaFrame.WeaponN`/`InsigniaFrames.WeaponN`,
 //! `Insignia.PassengersN`/`InsigniaFrame.PassengersN`/`InsigniaFrames.PassengersN`
 //! and `InsigniaType`/`InsigniaType.WeaponN`/`InsigniaType.PassengersN`; the

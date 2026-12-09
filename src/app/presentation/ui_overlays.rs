@@ -2105,14 +2105,25 @@ fn phobos_insignia_type<'r>(
     let mut object = sim.interner().object_type(entity.type_ref(), rules)?;
     let mut house = Some(entity.owner());
     // L135-L136: the worn-type branch is entered only while neither the
-    // observer nor the `DisguiseBlinkingVisibility` audience sees through the
-    // blink, asked with the player as source.
+    // observer nor the real owner's `DisguiseBlinkingVisibility` audience sees
+    // through the blink. The native call is
+    // `CanTargetHouse(flags, pOwner, pCurrent)`: owner is source, player is
+    // target, and the owner's country/house type may override the global flags.
+    let owner_country = sim
+        .houses()
+        .get(&entity.owner())
+        .and_then(|house| house.country());
+    let blinking_flags = owner_country
+        .and_then(|country| {
+            rules.country_disguise_blinking_visibility(sim.interner().resolve(country))
+        })
+        .unwrap_or(globals.disguise_blinking_visibility);
     let blinking_visible = is_observer
         || observer_id.is_some_and(|player| {
             crate::sim::combat::can_target_house(
-                globals.disguise_blinking_visibility,
-                player,
+                blinking_flags,
                 entity.owner(),
+                player,
                 sim.houses(),
                 sim.house_alliances(),
                 sim.interner(),
@@ -3841,6 +3852,53 @@ mod tests {
         sim.session_mut_for_test()
             .install_observer_houses_for_test(vec![observer]);
         assert!(shown(&sim, Some(observer)));
+    }
+
+    /// The blink gate is `CanTargetHouse(flags, owner, player)`, with the
+    /// owner's HouseType override. A neutral audience house sees through an
+    /// American disguise; the reversed viewer-as-source call would not.
+    #[test]
+    fn phobos_disguise_visibility_uses_the_owners_country_and_native_direction() {
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::house_state::HouseState;
+
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Neutral\n\
+             [Americans]\nDisguiseBlinkingVisibility=neutral\n\
+             [InfantryTypes]\n0=E1\n[E1]\nStrength=100\n\
+             [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\n\
+             [General]\nPhobos=yes\nEnemyInsignia=yes\n",
+        ))
+        .unwrap();
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
+        let neutral = sim.intern("Neutral");
+        sim.houses_mut_for_test()
+            .get_or_register_for_test(neutral, || {
+                let mut house = HouseState::new(neutral, 0, None, false, 0, 10);
+                house.set_multiplay_passive_for_test(true);
+                house
+            });
+        let owner = sim.intern("VERA-OBSERVER");
+        let americans = sim.intern("Americans");
+        sim.houses_mut_for_test()
+            .get_or_register_for_test(owner, || {
+                HouseState::new(owner, 0, Some(americans), true, 0, 10)
+            });
+        let id = sim
+            .spawn_object("E1", "VERA-OBSERVER", 5, 5, 0, &rules)
+            .unwrap();
+        let mut record = ObjectRecord::of_test_sim(&sim, &rules, id);
+        let worn = sim.intern("MTNK");
+        let mut disguise = crate::sim::cloak_disguise::DisguiseRuntime::new(0);
+        disguise.acquire(0, Some(worn), Some(neutral));
+        record.disguise = Some(disguise);
+
+        let selected = super::phobos_insignia_type(&sim, &record, &rules, Some(neutral), true);
+        assert_eq!(
+            selected.map(|object| object.id.as_str()),
+            Some("E1"),
+            "the owner's neutral audience setting sees through the disguise"
+        );
     }
 
     /// `tools/spatial_oracle/building_repair.json` `wrench` rows: the frame

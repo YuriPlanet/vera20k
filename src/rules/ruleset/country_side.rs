@@ -32,6 +32,16 @@ impl RuleSet {
             .is_some_and(|country| country.multiplay_passive)
     }
 
+    /// Phobos `HouseTypeExt::DisguiseBlinkingVisibility`, or `None` when the
+    /// country has no override and `[General]` should decide.
+    pub fn country_disguise_blinking_visibility(
+        &self,
+        id: &str,
+    ) -> Option<crate::rules::phobos_shields::AffectedHouse> {
+        self.country_rules(id)
+            .and_then(|country| country.disguise_blinking_visibility)
+    }
+
     /// Ares `File.Flag=` (stock/unknown defaults included). None in a stock
     /// game, where the shell keeps its fixed flag table.
     pub fn country_flag(&self, id: &str) -> Option<&str> {

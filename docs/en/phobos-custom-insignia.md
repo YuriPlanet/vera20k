@@ -27,6 +27,7 @@ at `0x6F5388` and calls `DrawInsignia` instead. The type catalog is Phobos
 ```ini
 [General]
 EnemyInsignia=yes                 ; default yes; shared with Ares
+DisguiseBlinkingVisibility=owner  ; default owner; comma-separated AffectedHouse flags
 
 [AudioVisual]
 DrawInsignia.OnlyOnSelected=no    ; default no
@@ -41,6 +42,22 @@ DrawInsignia.AdjustPos.BuildingsAnchor=       ; unset: no anchor; top|lefttop|le
 enemy's rank is drawn when the viewer is allied to the owner, is the observer
 house, or the effective `ShowEnemy` value is true. A disguised techno follows
 the worn type and house while the observer cannot see through the disguise.
+
+`DisguiseBlinkingVisibility` is an `AffectedHouse` audience (`owner`, `allies`,
+`enemies`, `neutral`, `team`, `others`, `all`, `none`, or a comma-separated
+combination) that sees through a disguised techno's blink. The native call is
+`CanTargetHouse(flags, owner, current player)`: the disguised object's real
+owner is the source and the current player is the target, not the reverse. An
+observer house always sees through. A country/house-type section can override
+the global value:
+
+```ini
+[Americans]
+DisguiseBlinkingVisibility=neutral
+```
+
+In that override `none` means no audience, while `<default>` clears it and
+invalid text keeps the previous value.
 
 `OnlyOnSelected=yes` hides every insignia except on selected or mouse-hovered
 objects. The stock rank block is still skipped when Phobos is on.
@@ -65,7 +82,7 @@ InsigniaFrame.Rookie=-1
 InsigniaFrame.Veteran=-1
 InsigniaFrame.Elite=-1
 InsigniaFrames=-1,-1,-1           ; shorthand for Rookie,Veteran,Elite; single frames win
-Insignia.ShowEnemy=               ; unset inherits [General] EnemyInsignia
+Insignia.ShowEnemy=               ; unset retains; none/<none>/<default> inherit EnemyInsignia; yes/no sets it
 ```
 
 The names are SHP file names without the `.shp` suffix; VERA appends it when
@@ -77,10 +94,14 @@ file in use. `InsigniaFrames` is a three-value shorthand; an explicit
 `InsigniaFrame` value other than -1 wins over the corresponding shorthand
 value.
 
-`Insignia.ShowEnemy` is shared with Ares. The base `Insignia` and
-`InsigniaFrame` keys are also read the Ares way when Phobos is off; the
-Phobos-only keys are `InsigniaFrames`, `InsigniaType*` and the
-`DrawInsignia.*` globals.
+`Insignia.ShowEnemy` is shared with Ares. When Phobos draws, it uses Phobos'
+`Nullable<bool>` rules: an absent key retains the previous value (initially
+there is no override, so `[General] EnemyInsignia` decides); `none`, `<none>`
+or `<default>` clears the override; `yes` and `no` set it.
+The Ares path keeps Ares' own nullable rules (`none` means false, `<none>` is
+rejected) when Phobos is off. The base `Insignia` and `InsigniaFrame` keys are
+also read the Ares way when Phobos is off; the Phobos-only keys are
+`InsigniaFrames`, `InsigniaType*` and the `DrawInsignia.*` globals.
 
 ## Turret and passenger variants
 
@@ -152,17 +173,22 @@ InsigniaType.Passengers0=OTHERINSIGNIATYPE
 ```
 
 An active type supplies the shape and frame for the variant, and its entry has
-no frame vector; the variant's direct `Insignia*` keys are ignored for drawing
-while the type remains active. An unknown name does not resolve and the direct
-keys remain in use. The pointer is retained across Rules passes: a later layer
-without the key keeps the earlier type, and the type's current entry is
-re-read from the catalog. A blank value clears the pointer, after which the
-stored direct keys become active again. VERA's fresh INI loader drops empty
-values, so a blank reset is reached only by a synthetic or in-memory entry.
+no frame vector; the variant's direct `Insignia*` keys are stored but ignored
+for drawing while the type remains active. An unknown name leaves the active
+pointer unchanged. If no type is active, the direct keys draw; if one is
+active, an unknown name does not make the direct keys visible. The pointer is
+retained across Rules passes: a later layer without the key keeps the earlier
+type, and the type's current entry is re-read from the catalog. A blank value,
+`none` or `<none>` clears the pointer, after which the stored direct keys draw
+again. An entry actually named `none` is resolved first and remains a usable
+name. `none`/`<none>` are reachable from a normal INI; a blank reset still
+needs a synthetic or in-memory entry because VERA's fresh INI loader drops
+empty values.
 
 The type entry reads only `Insignia=` and `InsigniaFrame=` (with their rank
 keys); it does not read `InsigniaFrames`, palettes or turret/passenger
-variants.
+variants. `DisguiseBlinkingVisibility` is not a type key; it is a
+`[General]` global with a country/house-type override.
 
 ## Shape and frame selection
 
@@ -184,7 +210,9 @@ also falls back to stock frames.
 
 `tests/maps/phobos-custom-insignia.map` is an interactive scene derived from
 the placement-preview map. It places three player MTNKs and three player GIs
-at Rookie, Veteran and Elite, one player `GAPOWR`, and two Soviet tanks; see
+at Rookie, Veteran and Elite, two player variant transports (`FV` with
+`InsigniaType.Weapon1=` and `HTK` with `InsigniaType.Passengers0=`), one
+player `GAPOWR`, and two Soviet tanks; see
 `tests/maps/phobos-custom-insignia.md` for the unit layout and the expected
 result.
 
@@ -192,6 +220,8 @@ result.
 
 - `rules/insignia_type.rs` — the `[InsigniaTypes]` catalog, per-type variant
   accumulation, type resolution and `DrawInsignia.*` globals.
+- `rules/ruleset.rs` — the per-country/house-type `DisguiseBlinkingVisibility`
+  override; `rules/ruleset/country_side.rs` exposes its query.
 - `rules/object_type.rs` — the per-type Phobos insignia block and
   `Passengers.BySize`.
 - `rules/native_processing/pass_references.rs` — catalog reads on each Rules
@@ -213,7 +243,11 @@ result.
   entry per `Passengers + 1` without an upper bound.
 - The type's `InsigniaType` pointer keeps direct keys stored but ignored while
   the type is active; a blank reset needs an in-memory key because VERA's
-  fresh INI parser drops empty values.
+  fresh INI parser drops empty values. `none`/`<none>` reset a real INI-loaded
+  pointer.
+- A country/house-type `DisguiseBlinkingVisibility` override is applied to
+  custom insignia's blink gate; the older feature-gated disguise-owner helper
+  in `unit_body_draw_tests` is not changed by this feature.
 - No native visual comparison anchors the exact screen position, palette or
   SHP frame yet; the test map is an interactive smoke scene, not a pixel
   oracle.
