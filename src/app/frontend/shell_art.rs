@@ -47,8 +47,11 @@ pub(crate) struct ShellArt {
 pub(crate) struct SkirmishPreviewTexture {
     selected_map_idx: usize,
     texture: BatchTexture,
-    /// The size the preview box fits. VERA's HD picture uses the map's
-    /// thumbnail size when it shows the same area.
+    /// The size the preview box fits: the texture's own, or for VERA's
+    /// picture of the map the size of the map's own preview whose place it
+    /// shows, so both fill the same rectangle. For a map without an own
+    /// preview, the black awaiting its picture takes the picture's coming
+    /// shape.
     width: u32,
     height: u32,
     /// Set when the texture holds a random-map setup preview rather than a
@@ -64,6 +67,10 @@ pub(crate) struct SkirmishPreviewTexture {
     /// (`app::map_picture`) rather than the map's `[PreviewPack]`, the size
     /// of the preview box it was shrunk for.
     hd_picture: Option<(i32, i32)>,
+    /// Set when the texture is black, for a map without a `[PreviewPack]`,
+    /// while VERA's picture of the map is drawn
+    /// ([`ShellArt::show_map_awaiting_picture`]).
+    awaits_picture: bool,
     /// The picture the texture was made from, at its own size, for the
     /// enlarged preview (`frontend::preview_zoom`).
     source: DecodedPreview,
@@ -215,9 +222,9 @@ impl ShellArt {
     }
 
     /// A map's picture finished drawing (`app::map_picture`): a chooser
-    /// preview made with HD Map Previews on that shows the map's own preview
-    /// goes, so the page makes it again, with the picture when it is that
-    /// map's.
+    /// preview made with HD Map Previews on that shows the map's own preview,
+    /// or black while it waits, goes, so the page makes it again, with the
+    /// picture when it is that map's.
     pub(crate) fn map_picture_drawn(&mut self) {
         if self
             .map_preview
@@ -315,6 +322,38 @@ impl ShellArt {
             });
     }
 
+    /// Black in the shape the picture of `map`, a map without a preview of its
+    /// own, will fill, `shape`, while VERA's picture of the map is drawn with
+    /// HD Map Previews on: the start markers stand where the picture puts
+    /// them. Nothing without a shape.
+    pub(crate) fn show_map_awaiting_picture(
+        &mut self,
+        renderer: &RendererState,
+        map: usize,
+        shape: Option<(u32, u32)>,
+    ) {
+        // One black texel, which the box stretches over that shape's
+        // rectangle as it would a picture.
+        let black = DecodedPreview {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 255],
+        };
+        self.map_preview = shape
+            .filter(|&(width, height)| width != 0 && height != 0)
+            .and_then(|(width, height)| {
+                let texture = SkirmishPreviewTexture::upload(renderer, black)?;
+                Some(SkirmishPreviewTexture {
+                    selected_map_idx: map,
+                    width,
+                    height,
+                    hd_setting: true,
+                    awaits_picture: true,
+                    ..texture
+                })
+            });
+    }
+
     /// VERA's own picture of `map` ([`picture_fits`]), for a preview box
     /// `preview_box` large that fits it as a `fit` picture, shrunk here by
     /// area to `shown`, the size the box shows it at.
@@ -338,6 +377,7 @@ impl ShellArt {
             received_preview: None,
             hd_setting,
             hd_picture: Some(preview_box),
+            awaits_picture: false,
             source: picture,
             zoom: None,
             briefing: None,
@@ -408,6 +448,7 @@ impl SkirmishPreviewTexture {
             received_preview: None,
             hd_setting: false,
             hd_picture: None,
+            awaits_picture: false,
             source,
             zoom: None,
             briefing: None,
@@ -446,6 +487,11 @@ impl SkirmishPreviewTexture {
     /// Whether it holds the random-map setup dialog's generated image.
     pub(crate) fn is_generated(&self) -> bool {
         self.setup_preview_generation.is_some()
+    }
+
+    /// Whether it is black while VERA's picture of its map is drawn.
+    pub(crate) fn awaits_picture(&self) -> bool {
+        self.awaits_picture
     }
 
     /// Whether it is the chooser's own preview of `map`, made with HD Map

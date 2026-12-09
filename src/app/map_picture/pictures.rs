@@ -166,7 +166,8 @@ impl MapPictures {
 
     /// Take a finished run and start the next while the menus show
     /// (`menus_shown`). The next poll, and whether a run drew a new picture,
-    /// which replaces the map's own preview on the screen showing it.
+    /// which replaces the black, or the map's own preview, on the screen
+    /// showing it.
     #[cfg(not(target_os = "android"))]
     pub(crate) fn poll(
         &mut self,
@@ -416,7 +417,7 @@ fn end(mut child: std::process::Child) {
 /// Android or the child run on the desktop, or waits for its turn: the
 /// picture of its bytes as [`MapPictures::picture_for_map`] last read them,
 /// which a copy under another name shares. Meanwhile the menus' preview box
-/// shows the map's own preview, if it has one.
+/// shows the map's own preview, or black for a map without one.
 pub(crate) fn drawing_map(pictures: &MapPictures, file_name: &str) -> bool {
     let Some(identity) = pictures.identities.get(&file_name.to_ascii_lowercase()) else {
         return false;
