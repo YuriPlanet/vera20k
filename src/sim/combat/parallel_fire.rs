@@ -29,6 +29,7 @@ use crate::sim::bomb::BombList;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::cloak_disguise::unit_disguise_update_writes_nothing;
 use crate::sim::combat::combat_weapon;
+use crate::sim::combat::combat_weapon::SelectedWeapon;
 use crate::sim::combat::fire_error::FireError;
 use crate::sim::combat::fire_error_world::FireSubject;
 use crate::sim::combat::gattling::{UnitFireOutcome, unit_turret_anim_advances};
@@ -61,7 +62,7 @@ use crate::sim::movement::infantry_action::{
     uses_jumpjet_locomotor,
 };
 use crate::sim::movement::locomotor_owner::piggyback_end_admitted;
-use crate::sim::movement::motion_query::{is_moving, is_really_moving_now};
+use crate::sim::movement::motion_query::{is_moving, is_moving_now, is_really_moving_now};
 use crate::sim::movement::navcom::nav_target_coordinate;
 use crate::sim::movement::parallel_pass::{
     MoveCandidate, PostMovePlan, evaluate_post_move_resolved,
@@ -435,6 +436,63 @@ pub(crate) enum PostTurnPlan {
     /// Needs the serial visit, whose fire visit is offered this decision
     /// ([`FireAnswers`]).
     DeferredFire(FireAnswer),
+}
+
+/// Phobos `UnitClass_UpdateFiring_OmniFireTurnToTarget @ 0x00736E6E`:
+/// `GetFireError` must answer OK or REARM, the selected weapon must be
+/// `OmniFire=yes`, the type or global `OmniFire.TurnToTarget=` must allow it,
+/// and the unit must not be moving. `true` selects the Jumpjet locomotor aim;
+/// `false` the body's PrimaryFacing.
+pub(crate) fn omni_fire_turn(
+    entity: &GameEntity,
+    obj: &crate::rules::object_type::ObjectType,
+    selected: Option<&SelectedWeapon<'_>>,
+    rules: &RuleSet,
+    speed_rules: SpeedRules<'_>,
+    binary_frame: u32,
+    code: FireError,
+    target: (u16, u16, SimFixed, SimFixed),
+) -> Option<(bool, u16)> {
+    if !matches!(code, FireError::Ok | FireError::Rearm) {
+        return None;
+    }
+    if code == FireError::Rearm && !rules.general.no_turret_track_target {
+        return None;
+    }
+    let weapon = selected?.weapon;
+    if !weapon.omni_fire
+        || !rules.phobos()
+        || !weapon
+            .omni_fire_turn_to_target
+            .unwrap_or(rules.general.omni_fire_turn_to_target)
+        || is_moving_now(entity, speed_rules, binary_frame)
+        || entity.is_warping_in()
+        || obj.turret_spins
+    {
+        return None;
+    }
+    if (obj.deploy_fire || obj.deploy_fire_weapon == selected?.index)
+        && entity.mission.current().known() == Some(crate::sim::mission::MissionType::Unload)
+    {
+        return None;
+    }
+    let jumpjet = entity
+        .locomotor
+        .as_ref()
+        .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Jumpjet);
+    Some((
+        jumpjet,
+        facing_toward_lepton(
+            entity.position.rx(),
+            entity.position.ry(),
+            entity.position.sub_x(),
+            entity.position.sub_y(),
+            target.0,
+            target.1,
+            target.2,
+            target.3,
+        ),
+    ))
 }
 
 /// Evaluate all Phase 3 `MoveCandidate` entries in parallel inside
@@ -1042,34 +1100,23 @@ fn compute_pure_unit(
                 .locomotor
                 .as_ref()
                 .is_some_and(|locomotor| locomotor.active_kind() == LocomotorKind::Jumpjet);
-            let omni_turn = selected.as_ref().is_some_and(|selected| {
-                selected.weapon.omni_fire
-                    && view.rules.phobos()
-                    && selected
-                        .weapon
-                        .omni_fire_turn_to_target
-                        .unwrap_or(view.rules.general.omni_fire_turn_to_target)
-            });
-            let stationary = is_moving(entity) != Some(true);
-            let omni_facing = (omni_turn && stationary).then(|| {
-                facing_toward_lepton(
-                    entity.position.rx(),
-                    entity.position.ry(),
-                    entity.position.sub_x(),
-                    entity.position.sub_y(),
-                    target_rx,
-                    target_ry,
-                    target_sub_x,
-                    target_sub_y,
-                )
-            });
+            let omni_turn = omni_fire_turn(
+                entity,
+                obj,
+                selected.as_ref(),
+                view.rules,
+                crate::sim::movement::SpeedRules::new(view.rules, view.interner, view.houses),
+                binary_frame,
+                code,
+                (target_rx, target_ry, target_sub_x, target_sub_y),
+            );
+            let (mut jumpjet_facing, body_facing) = match omni_turn {
+                Some((true, facing)) => (Some(facing), None),
+                Some((false, facing)) => (None, Some(facing)),
+                None => (None, None),
+            };
             match code {
                 FireError::Ok => {
-                    let (jumpjet_facing, body_facing) = if jumpjet_loco {
-                        (omni_facing, None)
-                    } else {
-                        (None, omni_facing)
-                    };
                     return PostTurnPlan::DeferredFire(FireAnswer {
                         target,
                         weapon_index,
@@ -1078,12 +1125,7 @@ fn compute_pure_unit(
                         body_facing,
                     });
                 }
-                FireError::Rearm if omni_facing.is_some() => {
-                    let (jumpjet_facing, body_facing) = if jumpjet_loco {
-                        (omni_facing, None)
-                    } else {
-                        (None, omni_facing)
-                    };
+                FireError::Rearm if omni_turn.is_some() => {
                     return PostTurnPlan::DeferredFire(FireAnswer {
                         target,
                         weapon_index,
@@ -1940,6 +1982,58 @@ mod tests {
         );
         ini.merge(&crate::rules::ini_parser::IniFile::from_str(patch));
         RuleSet::from_ini(&ini).expect("parse combat rules")
+    }
+
+    #[test]
+    fn omni_fire_turn_selects_body_for_stationary_omni_weapon() {
+        let rules = combat_rules_with("[105mm]\nOmniFire=yes\nOmniFire.TurnToTarget=yes\n");
+        assert!(rules.phobos(), "OmniFire.TurnToTarget turns Phobos on");
+        let mut sim = rival_arena(&rules, 0x42);
+        let shooter = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("spawn shooter");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn victim");
+        let entity = sim.substrate.entities.get(shooter).expect("shooter entity");
+        let target = sim.substrate.entities.get(victim).expect("victim entity");
+        let weapon = rules.weapon("105mm").expect("105mm");
+        let obj = rules.object("MTNK").expect("MTNK");
+        let selected = SelectedWeapon {
+            weapon_id: "105mm",
+            weapon,
+            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
+            slot: combat_weapon::WeaponSlot::Primary,
+            index: 0,
+            air_garrison: None,
+        };
+        let from = (
+            entity.position.rx(),
+            entity.position.ry(),
+            entity.position.sub_x(),
+            entity.position.sub_y(),
+        );
+        let to = (
+            target.position.rx(),
+            target.position.ry(),
+            target.position.sub_x(),
+            target.position.sub_y(),
+        );
+        let dir = facing_toward_lepton(from.0, from.1, from.2, from.3, to.0, to.1, to.2, to.3);
+        let speed_rules = crate::sim::movement::SpeedRules::new(&rules, &sim.interner, &sim.houses);
+        assert_eq!(
+            omni_fire_turn(
+                entity,
+                obj,
+                Some(&selected),
+                &rules,
+                speed_rules,
+                sim.session.binary_frame(),
+                FireError::Ok,
+                to
+            ),
+            Some((false, dir))
+        );
     }
 
     #[test]

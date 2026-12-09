@@ -13,6 +13,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::attach_effect::record_phobos_attach_firing;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::gattling::unit_fire_update_tail;
+use crate::sim::combat::parallel_fire::omni_fire_turn;
 use crate::sim::combat::parasite::finish_limbo_launch;
 use crate::sim::combat::parasite::prepare_limbo_launch;
 use crate::sim::deploy::packed_map_cell;
@@ -625,6 +626,47 @@ fn admit_attacker_fire<'r>(
     } else {
         code
     };
+    // Phobos `UnitClass_UpdateFiring_OmniFireTurnToTarget @ 0x00736E6E` runs
+    // for this visit even when Phase 3's answer was dropped, so ask it here
+    // before the OK/REARM arm fires.
+    if snap.category == EntityCategory::Unit
+        && matches!(
+            code,
+            fire_error::FireError::Ok | fire_error::FireError::Rearm
+        )
+    {
+        let turn = world
+            .substrate
+            .entities
+            .get(snap.stable_id)
+            .and_then(|firer| {
+                omni_fire_turn(
+                    firer,
+                    obj,
+                    selected.as_ref(),
+                    rules,
+                    crate::sim::movement::SpeedRules::new(rules, &world.interner, &world.houses),
+                    world.session.binary_frame(),
+                    code,
+                    (target_rx, target_ry, target_sub_x, target_sub_y),
+                )
+            });
+        if let Some((jumpjet, facing)) = turn {
+            let binary_frame = world.session.binary_frame();
+            if jumpjet {
+                if let Some(locomotor) = world
+                    .substrate
+                    .entities
+                    .get_mut(snap.stable_id)
+                    .and_then(|entity| entity.locomotor.as_mut())
+                {
+                    locomotor.aim_jumpjet_facing(facing, binary_frame);
+                }
+            } else if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id) {
+                entity.body_facing.set(facing, binary_frame);
+            }
+        }
+    }
     match snap.category {
         // The table at `0x00737148`.
         EntityCategory::Unit => match code {

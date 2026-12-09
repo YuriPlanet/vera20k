@@ -426,6 +426,9 @@ pub struct GeneralRules {
     /// Phobos `[General] OmniFire.TurnToTarget=`: an `OmniFire=yes` weapon
     /// whose unit is not moving turns its hull toward the target. Default no.
     pub omni_fire_turn_to_target: bool,
+    /// Phobos `[General] NoTurret.TrackTarget=`: allow an `OmniFire=yes`
+    /// weapon's REARM answer to turn the hull too. Default no.
+    pub no_turret_track_target: bool,
     /// VERA: `[JumpjetControls] SmoothFacing=` (default no). When set, a
     /// Jumpjet's body no longer snaps to its locomotor's stale heading on
     /// take-off and turns at its ROT for an Unload
@@ -2136,6 +2139,7 @@ impl Default for GeneralRules {
             jumpjet_climb_predict_height: false,
             jumpjet_climb_without_cutout: false,
             omni_fire_turn_to_target: false,
+            no_turret_track_target: false,
             jumpjet_smooth_facing: false,
             jumpjet_land_nearby: 0,
             ai_nearest_enemy: false,
@@ -2808,6 +2812,12 @@ impl GeneralRules {
             ini.section_or_empty("General")
                 .read_bool("OmniFire.TurnToTarget", false)
         });
+        // Phobos' compatibility key for the REARM answer: false by default,
+        // so a reloading OmniFire unit keeps its hull still.
+        let no_turret_track_target = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("NoTurret.TrackTarget", false)
+        });
         // VERA key, not a gamemd one; absent means the original's snaps.
         let jumpjet_smooth_facing = ini
             .section("JumpjetControls")
@@ -2955,6 +2965,7 @@ impl GeneralRules {
                 jumpjet_climb_predict_height,
                 jumpjet_climb_without_cutout,
                 omni_fire_turn_to_target,
+                no_turret_track_target,
                 jumpjet_smooth_facing,
                 jumpjet_land_nearby,
                 ai_nearest_enemy,
@@ -3260,6 +3271,7 @@ impl GeneralRules {
             jumpjet_climb_predict_height,
             jumpjet_climb_without_cutout,
             omni_fire_turn_to_target,
+            no_turret_track_target,
             jumpjet_smooth_facing,
             jumpjet_land_nearby,
             ai_nearest_enemy,

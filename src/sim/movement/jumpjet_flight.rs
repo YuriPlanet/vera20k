@@ -109,6 +109,11 @@ const ONE_F32: u32 = 0x3F80_0000;
 const LAND_WATER: u8 = 2;
 const LAND_BEACH: u8 = 6;
 
+/// Old saves predate these Phobos flags; their constructor defaults are true.
+fn serde_true() -> bool {
+    true
+}
+
 /// The type block `Link_To_Object @ 0x0054AD30` copies into the locomotor
 /// (receiver `+0x1C..+0x3C`). Floats keep their binary32 bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -133,11 +138,14 @@ pub struct JumpjetFlightParams {
     no_wobbles: bool,
     /// Phobos `JumpjetClimbIgnoreBuilding=`: measure the reference height
     /// from the terrain floor rather than a building top.
+    #[serde(default)]
     climb_ignore_building: bool,
     /// Phobos `JumpjetRotateOnCrash=`: spin the facing during State 5.
+    #[serde(default = "serde_true")]
     rotate_on_crash: bool,
     /// Phobos `JumpjetAllowLayerDeviation=`: keep switching between Air and
     /// Top by height. False locks an airborne jumpjet to Air.
+    #[serde(default = "serde_true")]
     allow_layer_deviation: bool,
 }
 
@@ -1909,6 +1917,22 @@ mod tests {
     use super::*;
     use crate::sim::components::DriveCoord;
     use crate::sim::movement::jumpjet_movement::{JumpjetOrderHost, JumpjetRuntime};
+
+    #[test]
+    fn saved_params_without_phobos_flags_keep_stock_defaults() {
+        let mut value = serde_json::to_value(JumpjetFlightParams::default()).expect("serialize");
+        for key in [
+            "climb_ignore_building",
+            "rotate_on_crash",
+            "allow_layer_deviation",
+        ] {
+            value.as_object_mut().expect("object").remove(key);
+        }
+        let parsed: JumpjetFlightParams = serde_json::from_value(value).expect("old save");
+        assert!(!parsed.climb_ignore_building);
+        assert!(parsed.rotate_on_crash);
+        assert!(parsed.allow_layer_deviation);
+    }
     use crate::util::fixed_math::SimFixed;
     use serde_json::{Value, json};
 
