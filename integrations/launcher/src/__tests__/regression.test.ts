@@ -1564,6 +1564,11 @@ describe('Frontend regression suite', () => {
     // Both lists show their full names, as VERA's own Skirmish page does
     expect(seatMenu.options[0].textContent).toBe('Bulk Seat Actions');
     expect(document.querySelector<HTMLSelectElement>('#sk-team-menu')!.options[0].textContent).toBe('Quick Team Setup');
+    // and the bar wraps onto a second row rather than hide them past its right edge
+    const skBar = document.getElementById('sk-team-bar')!;
+    expect(skBar.contains(seatMenu)).toBe(true);
+    expect(skBar.classList.contains('flex-wrap')).toBe(true);
+    expect(skBar.classList.contains('overflow-x-auto')).toBe(false);
     seatMenu.value = 'fill-hard';
     seatMenu.dispatchEvent(new Event('change'));
     expect(app.state.skirmish.seats.length).toBe(12);
@@ -1701,6 +1706,11 @@ describe('Frontend regression suite', () => {
     // Both lists show their full names, as VERA's own rooms do
     expect(roomSeatMenu.options[0].textContent).toBe('Bulk Seat Actions');
     expect(document.querySelector<HTMLSelectElement>('#room-team-menu')!.options[0].textContent).toBe('Quick Team Setup');
+    // and the bar wraps onto a second row rather than hide them past its right edge
+    const roomBar = document.getElementById('room-team-bar')!;
+    expect(roomBar.contains(roomSeatMenu)).toBe(true);
+    expect(roomBar.classList.contains('flex-wrap')).toBe(true);
+    expect(roomBar.classList.contains('overflow-x-auto')).toBe(false);
     roomSeatMenu.value = 'close-all';
     roomSeatMenu.dispatchEvent(new Event('change'));
     expect(app.state.activeRoom.closedSeats).toBe(app.state.activeRoom.maxUsers - initialHumans);

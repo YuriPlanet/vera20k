@@ -11802,9 +11802,9 @@ function renderRoomStudio(stage: HTMLElement): void {
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
       <div class="lg:col-span-7 floating-glass rounded-[5px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
-        <!-- Quiet, uncluttered single-row header bar -->
-        <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-          <div class="flex items-center gap-1 shrink-0">
+        <!-- Quiet, uncluttered header bar: it wraps onto a second row rather than hide tools in a narrow window -->
+        <div id="room-team-bar" class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <div class="flex flex-wrap items-center gap-1">
             <select id="room-teams-sel" ${roomTeamDisabled ? 'disabled' : ''} class="inline-select h-7 w-auto min-w-[5.8rem] pl-2 text-xs font-semibold text-white shrink-0 cursor-pointer ${roomTeamDisabled ? 'opacity-45' : ''}">
               ${roomTeamOptions
                 .map((n) => {
@@ -11832,7 +11832,7 @@ function renderRoomStudio(stage: HTMLElement): void {
             ${roomSharesBases ? `<span class="ml-1 text-[11px] font-mono text-[#5ef0a2] whitespace-nowrap shrink-0">${esc(t.sharedBases)}</span>` : ''}
             ${roomOverStartCap ? `<span class="ml-1 text-[11px] font-mono text-[#fbbf24] whitespace-nowrap shrink-0">${esc(t.tooManyStarts(startsNeeded, roomMapCap))}</span>` : ''}
           </div>
-          <div class="flex items-center gap-0.5 shrink-0">
+          <div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-auto">
             <button id="room-balance-btn" ${!isHost || roomMode.class === 'Cooperative' ? 'disabled' : ''} title="${esc(t.balanceOs)}" class="ghost-action h-7 px-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${!isHost || roomMode.class === 'Cooperative' ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Balance', '平衡', 'Ausgleich', 'จัดสมดุล', 'Cân bằng'))}</button>
             <button id="room-starts-btn" ${!isHost ? 'disabled' : ''} title="${esc(t.teamStarts)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${!isHost ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Starts', '点位', 'Startpos.', 'จุดเกิด', 'Vị trí'))}</button>
             <button id="room-colors-btn" ${!isHost ? 'disabled' : ''} title="${esc(t.teamColors)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${!isHost ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Colors', '配色', 'Farben', 'สีทีม', 'Màu đội'))}</button>
@@ -16720,8 +16720,9 @@ function renderSkirmishPreview(stage: HTMLElement): void {
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
       <!-- LEFT COLUMN: CLEAN ROSTER BOARD (mirrors Active Room) -->
       <div class="lg:col-span-7 floating-glass rounded-[5px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
-        <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-          <div class="flex items-center gap-1 shrink-0">
+        <!-- Wraps onto a second row rather than hide tools in a narrow window, as the room's bar does -->
+        <div id="sk-team-bar" class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <div class="flex flex-wrap items-center gap-1">
             <select id="sk-teams-sel" ${isFfaMode ? 'disabled' : ''} class="inline-select h-7 w-auto min-w-[5.8rem] pl-2 text-xs font-semibold text-white shrink-0 cursor-pointer ${isFfaMode ? 'opacity-45' : ''}">
               ${teamCountOptions
                 .map((n) => {
@@ -16744,7 +16745,7 @@ function renderSkirmishPreview(stage: HTMLElement): void {
             <button id="sk-add-ai" ${sk.seats.length >= maxSeats ? 'disabled' : ''} class="ghost-action h-7 px-2 text-xs font-medium text-[#7ec6ff] whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length >= maxSeats ? 'opacity-35 cursor-not-allowed' : ''}">${esc(eu.addAiBtn)}</button>
             <span class="text-[11px] font-mono ${skExtraSpawns ? 'text-[#5ef0a2]' : 'text-[#6a90b8]'} whitespace-nowrap shrink-0 pl-1" title="${esc(skExtraSpawns ? L(`Beyond ${mapWaypoints} map waypoints — extra AIs auto-spawn across open map space`, `已超出地图 ${mapWaypoints} 个出生点，超出 AI 将由引擎自动分配空地出生`, `Über ${mapWaypoints} Karten-Startpunkte hinaus — zusätzliche KIs starten automatisch auf freiem Gelände`, `เกินจำนวนจุดเกิดของแผนที่ (${mapWaypoints} จุด) — AI ส่วนเกินจะสุ่มเกิดบนพื้นที่ว่างอัตโนมัติ`, `Vượt quá ${mapWaypoints} điểm xuất phát của bản đồ — AI dư sẽ tự xuất hiện ở vùng đất trống`) : '')}">${sk.seats.length}/${maxSeats}</span>
           </div>
-          <div class="flex items-center gap-0.5 shrink-0">
+          <div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-auto">
             <button id="sk-balance-btn" ${sk.seats.length < 2 || isFfaMode ? 'disabled' : ''} title="${esc(tr().teamTools.balanceTeams)}" class="ghost-action h-7 px-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length < 2 || isFfaMode ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Balance', '平衡', 'Ausgleich', 'จัดสมดุล', 'Cân bằng'))}</button>
             <button id="sk-starts-btn" ${sk.seats.length < 2 ? 'disabled' : ''} title="${esc(rTr.teamStarts)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length < 2 ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Starts', '点位', 'Startpos.', 'จุดเกิด', 'Vị trí'))}</button>
             <button id="sk-colors-btn" ${teamsInUse(skSeatViews).length < 2 ? 'disabled' : ''} title="${esc(rTr.teamColors)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${teamsInUse(skSeatViews).length < 2 ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Colors', '配色', 'Farben', 'สีทีม', 'Màu đội'))}</button>
