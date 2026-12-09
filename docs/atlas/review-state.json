@@ -410,6 +410,30 @@
       "updated": "2026-12-08T15:24:00Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-placement-preview.md": {
+      "status": "ok",
+      "note": "AI review after implementation and placement-preview test map verification",
+      "hash": "b302f0890ab425989543141363396f3ccd77a1cdd7e35595cbe6908e174f2090",
+      "updated": "2026-12-09T16:38:23Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-placement-preview.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "d1ee8f6672a66e67502c39b5993171016e37bca3d18facbf3c6801d7f9d586e3",
+      "updated": "2026-12-09T16:38:23Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-placement-preview.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "e68e02a46217214ecb57c4b0c357586a0b4850d003991207fe869b314b471fdf",
+      "updated": "2026-12-09T16:38:23Z",
+      "ai": true,
+      "human": false
     }
   }
 }

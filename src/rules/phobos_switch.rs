@@ -11,7 +11,10 @@
 //! ([`PhobosInputs`]). Only the readers of the Phobos pieces that run in every
 //! build open that scope: the parallel AI queue limits
 //! (`rules::phobos_parallel_ai_queues`), building type select
-//! (`[General] BuildingTypeSelectable`), the last-legs sale, hunt and
+//! (`[General] BuildingTypeSelectable`), optional placement preview
+//! (`[AudioVisual] PlacementPreview`, `PlacementPreview.Translucency`,
+//! `PlacementGrid.Translucency`, `PlacementGrid.TranslucencyWithPreview` and a
+//! BuildingType's `PlacementPreview*` keys), the last-legs sale, hunt and
 //! regroup switches (`[General] AIFireSale`, `AIFireSaleDelay`, `AIAllToHunt`,
 //! `GatherWhenMCVDeploy`), the AI's spare power (`[AI] EnablePowerSurplus`,
 //! `PowerSurplus.ScaleToDrainAmount`), the target zone scan (a TechnoType's

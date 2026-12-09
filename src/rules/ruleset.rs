@@ -1119,7 +1119,8 @@ pub struct RuleSet {
     /// Phobos AttachEffect globals (`[General]`).
     pub attach_effect_globals: crate::rules::attach_effect::AttachEffectGlobals,
     /// Phobos placement preview globals (`[AudioVisual] PlacementPreview*`).
-    #[cfg(feature = "phobos")]
+    /// Read in every build as Phobos keys; they act only while
+    /// [`Self::phobos`] is on.
     pub placement_preview_globals: crate::rules::phobos_placement_preview::PlacementPreviewGlobals,
     /// The player-colour conversion every launcher and loading-screen consumer
     /// reads, and the colours a lobby lists: `[SkirmishColors]` and Phobos

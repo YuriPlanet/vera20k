@@ -2,15 +2,19 @@
 layout: default
 title: "可选的 Phobos 放置预览"
 lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # 可选的 Phobos 放置预览
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-用 `--features phobos` 构建后，会在放置网格上绘制建筑美术。该功能对应 Phobos `BuildingTypeExt` 的放置字段及其两个钩子：`TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A`（`src/Ext/BuildingType/Hooks.cpp`）与 `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`。
+这个 Phobos 功能在每个构建中都包含。游戏规则带相应键时，它会在放置网格上绘制建筑美术。该功能对应 Phobos `BuildingTypeExt` 的放置字段及其两个钩子：`TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A`（`src/Ext/BuildingType/Hooks.cpp`）与 `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`。
 
-预览需要三个开关同时打开：规则全局 `[AudioVisual] PlacementPreview=yes`、客户端 `[Phobos] ShowPlacementPreview=yes`，以及建筑类型自身的 `PlacementPreview=yes`（默认 yes）。
+预览需要三个开关同时打开：规则全局 `[AudioVisual] PlacementPreview=yes`、客户端 `[Phobos] ShowPlacementPreview=yes`，以及建筑类型自身的 `PlacementPreview=yes`（默认 yes）；并且 Phobos 在该局中运行（[Phobos](phobos.md#the-phobos-switch)）。
 
 ```ini
 [Phobos]                          ; RA2MD.INI，导入 VERA.INI
@@ -33,6 +37,10 @@ PlacementPreview.Translucency=          ; 0|25|50|75；未设置继承全局
 ```
 
 上面的 b36 名称取代了旧的 `BuildingPlacementGrid.TranslucentLevel`、`BuildingPlacementPreview.DefaultTranslucentLevel`、`PlacementPreview.Show` 与 `PlacementPreview.TranslucentLevel`。只读取 b36 键。`ShowBuildingPlacementPreview` 同样被 `ShowPlacementPreview` 取代。
+
+## 测试场景
+
+`tests/maps/phobos-placement-preview.map` 是一张交互场景地图：玩家有 MCV，`GAPOWR` 通过 `PlacementPreview.Translucency=25` 覆盖全局值。展开 MCV 后放置 `GAPOWR`，应看到 75% 不透明度的建筑虚影（全局为 50%），客户端开关打开时网格为 75% 不透明度。地图由 tint 场景派生，不由 `tools.scale_map` 生成；详见 `tests/maps/phobos-placement-preview.md`。
 
 ## 图像与调色板
 
