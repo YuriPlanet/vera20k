@@ -193,18 +193,6 @@ pub(super) fn selected_preview_texture_is_current(
             settings.shows_hd_map_previews(platform.capture.choices()),
             (preview_box.w, preview_box.h),
         )
-            // The black awaiting the map's picture stands only while the
-            // picture is drawn: a run that failed, or stopped as a match
-            // began, leaves the map's own preview or a new run to show.
-            && (!cached.awaits_picture() || drawing_picture(maps, selected_map_idx))
-    })
-}
-
-/// Whether VERA's picture of the catalog's map `map` is being drawn or waits
-/// for its turn ([`crate::app::map_picture::drawing_map`]).
-fn drawing_picture(maps: &Maps, map: usize) -> bool {
-    maps.catalog().records().get(map).is_some_and(|record| {
-        crate::app::map_picture::drawing_map(maps.pictures(), &record.file_name)
     })
 }
 
@@ -492,36 +480,9 @@ pub(super) fn ensure_map_preview_texture(
         );
         return;
     }
-    // Until that picture comes the menus show black where the map's own,
-    // smaller preview would, and that preview only once the picture cannot be
-    // drawn. A co-op score page, where no picture is drawn, shows the preview.
-    if hd_setting
-        && !selected_is_random_sentinel
-        && menus_draw
-        && drawing_picture(maps, selected_map_idx)
-    {
-        // A map without a preview of its own is drawn over `[Header]`'s
-        // preview rectangle, or without one as far as the camera shows: the
-        // black takes that rectangle's shape, or the whole box.
-        let header = || {
-            let bounds = selected_entry.as_ref()?.preview_source_bounds.as_ref()?;
-            let area = crate::app::map_picture::canvas::WorldRect::of_preview_bounds(bounds)?;
-            Some((area.w, area.h))
-        };
-        let whole_box = || {
-            Some((
-                u32::try_from(preview_box.w).ok()?,
-                u32::try_from(preview_box.h).ok()?,
-            ))
-        };
-        let shape = (decoded.as_ref())
-            .map(|own| (own.width, own.height))
-            .or_else(header)
-            .or_else(whole_box);
-        shell_art.show_map_awaiting_picture(renderer, selected_map_idx, shape);
-        return;
-    }
-
+    // The map's own preview, from its file, shows while the HD picture is
+    // drawn and after a run fails. A map with no preview shows nothing
+    // rather than a black box.
     shell_art.show_map_thumbnail(renderer, selected_map_idx, hd_setting, decoded);
 }
 

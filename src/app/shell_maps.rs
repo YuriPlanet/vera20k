@@ -86,6 +86,7 @@ pub(crate) fn poll_pictures(
     let (next, drawn) = maps.poll_pictures(platform, settings, menus_shown);
     if drawn {
         shell_art.map_picture_drawn();
+        platform.window.request_redraw();
     }
     next
 }

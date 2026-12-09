@@ -46,9 +46,9 @@ pub(crate) struct PreviewZoom {
 }
 
 /// Whether a press on the preview box would enlarge it: the box shows a
-/// picture, not the black that waits for one.
+/// picture.
 fn available(shell_art: &ShellArt) -> bool {
-    (shell_art.map_preview()).is_some_and(|preview| !preview.awaits_picture())
+    (shell_art.map_preview()).is_some()
 }
 
 /// Whether the pointer is on `dialog`'s preview static `0x468`, as its

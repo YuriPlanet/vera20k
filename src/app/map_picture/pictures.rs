@@ -61,6 +61,7 @@ struct Identity {
 #[cfg(not(target_os = "android"))]
 struct Running {
     sha256: String,
+    output: PathBuf,
     child: std::process::Child,
     started: Instant,
 }
@@ -187,34 +188,40 @@ impl MapPictures {
         let Some(running) = self.running.as_mut() else {
             return (None, false);
         };
-        let (drawn, overdue) = match running.child.try_wait() {
-            Ok(Some(status)) => (status.success(), false),
+        let overdue = match running.child.try_wait() {
+            Ok(Some(_)) => false,
             Ok(None) if running.started.elapsed() < RUN_TIMEOUT => {
                 return (Some(Instant::now() + POLL_INTERVAL), false);
             }
-            Ok(None) => (false, true),
+            Ok(None) => true,
             Err(error) => {
                 log::warn!("Lost the map picture run: {error}");
-                (false, false)
+                false
             }
         };
         let running = self.running.take().expect("checked above");
         if overdue {
             end(running.child);
         }
-        if !drawn {
-            log::warn!(
-                "Could not draw the map picture {} (logs/map-picture.log has why)",
-                running.sha256
-            );
-            self.failed.insert(running.sha256);
-        }
+        let drawn = self.finish_picture(running.sha256, &running.output);
         start_wanted(self);
         let next = self
             .running
             .is_some()
             .then(|| Instant::now() + POLL_INTERVAL);
         (next, drawn)
+    }
+
+    fn finish_picture(&mut self, sha256: String, output: &std::path::Path) -> bool {
+        // A file is not a picture: a run that failed can leave the corrupt
+        // picture it was to replace, and counting that as drawn would read it,
+        // fail to decode it, and start the run again, over and over.
+        let drawn = super::read_png(output).is_some();
+        if !drawn {
+            log::warn!("Could not draw the map picture {sha256} (logs/map-picture.log has why)");
+            self.failed.insert(sha256);
+        }
+        drawn
     }
 
     /// Android: the menus' side of the `:mappic` helper, while the menus show
@@ -247,7 +254,9 @@ impl MapPictures {
         if let Some((request, started)) = &self.pending {
             // The end first: a helper that has ended wrote its PNG before.
             let ended = super::helper_done_with_request();
-            let drawn = request.output.exists();
+            // Decode it: a corrupt picture left by an earlier run is not a
+            // result, and must not keep a map from being drawn again.
+            let drawn = super::read_png(&request.output).is_some();
             if !drawn && !ended && started.elapsed() < RUN_TIMEOUT {
                 return (Some(Instant::now() + POLL_INTERVAL), false);
             }
@@ -345,11 +354,17 @@ fn start_wanted(pictures: &mut MapPictures) {
     let Some(request) = pictures.wanted.take() else {
         return;
     };
+    // A failed map must not start again through a request queued before the
+    // run it waited for ended.
+    if pictures.failed.contains(&request.sha256) {
+        return;
+    }
     match start(&request, &pictures.mod_args) {
         Ok(child) => {
             log::info!("Drawing the picture of {}", request.map);
             pictures.running = Some(Running {
                 sha256: request.sha256,
+                output: request.output,
                 child,
                 started: Instant::now(),
             });
@@ -400,8 +415,8 @@ fn end(mut child: std::process::Child) {
 /// Whether the picture of `file_name` is being drawn, by the helper process on
 /// Android or the child run on the desktop, or waits for its turn: the
 /// picture of its bytes as [`MapPictures::picture_for_map`] last read them,
-/// which a copy under another name shares. The menus' preview box shows
-/// black while it is, not the map's own smaller preview.
+/// which a copy under another name shares. Maps without a thumbnail show a
+/// black placeholder while they wait.
 pub(crate) fn drawing_map(pictures: &MapPictures, file_name: &str) -> bool {
     let Some(identity) = pictures.identities.get(&file_name.to_ascii_lowercase()) else {
         return false;
@@ -438,6 +453,55 @@ pub(crate) fn stop_for_exit(pictures: &mut MapPictures) {
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corrupt_output_fails_the_render_and_blocks_another_worker() {
+        let root = tempfile::tempdir().unwrap();
+        let output = root.path().join("preview.png");
+        std::fs::write(&output, b"\x89PNG\r\n\x1a\n").unwrap();
+        let mut pictures = MapPictures::default();
+        let sha256 = "a".repeat(64);
+
+        assert!(!pictures.finish_picture(sha256.clone(), &output));
+        assert!(pictures.failed.contains(&sha256));
+        want(
+            &mut pictures,
+            MapPictureRequest::for_menus("map.yrm".into(), sha256, output),
+        );
+        assert!(pictures.wanted.is_none());
+        #[cfg(not(target_os = "android"))]
+        assert!(pictures.running.is_none());
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_request_queued_before_a_failure_does_not_start_another_worker() {
+        let mut pictures = MapPictures::default();
+        let sha256 = "c".repeat(64);
+        pictures.failed.insert(sha256.clone());
+        pictures.wanted = Some(MapPictureRequest::for_menus(
+            "map.yrm".into(),
+            sha256,
+            PathBuf::from("MapPreviews").join("x.png"),
+        ));
+
+        start_wanted(&mut pictures);
+
+        assert!(pictures.wanted.is_none());
+        assert!(pictures.running.is_none());
+    }
+
+    #[test]
+    fn a_complete_png_is_accepted_even_without_a_success_status() {
+        let root = tempfile::tempdir().unwrap();
+        let output = root.path().join("preview.png");
+        super::super::write_png(&output, 1, 1, &[10, 20, 30]).unwrap();
+        let mut pictures = MapPictures::default();
+        let sha256 = "b".repeat(64);
+
+        assert!(pictures.finish_picture(sha256.clone(), &output));
+        assert!(!pictures.failed.contains(&sha256));
+    }
 
     #[test]
     fn a_map_whose_picture_waits_its_turn_counts_as_drawn_under_every_name_of_its_bytes() {
