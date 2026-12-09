@@ -8655,11 +8655,19 @@ describe('Frontend regression suite', () => {
       app.setUiLang('en');
       app.setTopSection('multiplayer', 'watch');
 
-      // 1. Empty Watch Live state renders the Orbital Credits Broadcast showcase & Replays shortcut
-      expect(document.getElementById('watch-credits-showcase')).not.toBeNull();
+      // 1. Empty Watch Live state embeds the Orbital Credits showcase & Replays shortcut inside the single empty panel box
+      const emptyPanel = document.getElementById('watch-empty-panel');
+      const creditsShowcase = document.getElementById('watch-credits-showcase');
+      expect(emptyPanel).not.toBeNull();
+      expect(emptyPanel!.classList.contains('floating-glass')).toBe(true);
+      expect(creditsShowcase).not.toBeNull();
+      expect(emptyPanel!.contains(creditsShowcase)).toBe(true);
+      expect(creditsShowcase!.classList.contains('floating-glass')).toBe(false);
+      expect(document.querySelectorAll('#main-stage .floating-glass').length).toBe(1);
       expect(document.getElementById('watch-open-credits-btn')).not.toBeNull();
       expect(document.getElementById('watch-open-replays-btn')).not.toBeNull();
       expect(document.getElementById('watch-header-credits-btn')).not.toBeNull();
+      assertNoDuplicateIds('empty watch live unified panel');
 
       document.getElementById('watch-open-credits-btn')!.click();
       expect(app.creditsRollController.isOpen()).toBe(true);

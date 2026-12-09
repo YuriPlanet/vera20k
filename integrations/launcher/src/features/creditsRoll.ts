@@ -448,7 +448,7 @@ export function buildCreditsTrackHtml(lang: UiLang): string {
 }
 
 /**
- * Compact showcase card rendered inside the empty Watch Live state so visitors
+ * Embedded showcase section rendered inside the empty Watch Live panel so visitors
  * have something worth watching even when no multiplayer relay match is running.
  */
 export function renderWatchLiveCreditsShowcaseHtml(lang: UiLang): string {
@@ -457,7 +457,7 @@ export function renderWatchLiveCreditsShowcaseHtml(lang: UiLang): string {
   const spotlight = CORE_CONTRIBUTORS.slice(0, 6);
 
   return `
-    <section id="watch-credits-showcase" class="floating-glass rounded-[4px] p-4 sm:p-5 border border-[#52a0f2]/35 text-left space-y-3.5">
+    <section id="watch-credits-showcase" class="border-t border-[#52a0f2]/25 bg-[#040c1a]/32 p-4 sm:p-5 text-left space-y-3.5">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0 space-y-1">
           <div class="flex items-center gap-2 flex-wrap">

@@ -173,6 +173,8 @@ describe('Orbital credits scroll math & 5-language localization', () => {
       }
 
       const showcaseHtml = renderWatchLiveCreditsShowcaseHtml(lang);
+      expect(showcaseHtml).toContain('id="watch-credits-showcase"');
+      expect(showcaseHtml).not.toContain('floating-glass');
       expect(showcaseHtml).toContain('id="watch-open-credits-btn"');
       expect(showcaseHtml).toContain('id="watch-open-replays-btn"');
       expect(showcaseHtml).toContain('1372704087');

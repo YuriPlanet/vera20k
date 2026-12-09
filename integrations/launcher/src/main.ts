@@ -13177,40 +13177,42 @@ function renderWatchLive(stage: HTMLElement): void {
     </div>
     ${
       liveRooms.length === 0
-        ? `<div class="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
-            <div class="floating-glass rounded-[4px] p-6 sm:p-7 flex flex-col items-center justify-center text-center gap-3.5">
-              <div class="text-base font-bold text-white">${esc(ou.noWatchMatches)}</div>
-              <p class="text-xs text-[#92b8e2] max-w-md">
-                ${esc(
-                  !state.online.connected && isLiveOnline()
-                    ? L(
-                        'Sign in with a VERA 20 000 Online account or join as a guest to discover and spectate live Cloudflare relay matches.',
-                        '请先登录 VERA 20 000 Online 账号或以访客连接，即可查看并实时观战正在进行的 Cloudflare 中继对局。',
-                        'Melde dich mit einem Konto für VERA 20 000 Online an oder tritt als Gast bei, um laufende Cloudflare-Relay-Partien anzusehen.'
-                      ,
-                        'ลงชื่อเข้าใช้บัญชี VERA 20 000 Online หรือเข้าแบบผู้เยี่ยมชมเพื่อค้นหาและรับชมแมตช์สดผ่านรีเลย์ Cloudflare',
-                        'Đăng nhập tài khoản VERA 20 000 Online hoặc vào với tư cách khách để khám phá và xem trực tiếp các trận đấu qua Cloudflare Relay.'
-                      )
-                    : L(
-                        'Whenever a watchable multiplayer match is running on VERA 20 000 Online, it will appear here with one-click VERA20k relay spectating.',
-                        '当有玩家开启允许观战的多人对局时，这里会实时显示并支持一键启动 VERA20k 观战。',
-                        'Sobald ein Mehrspielermatch mit Zuschauerfunktion auf VERA 20 000 Online läuft, erscheint es hier zum direkten Zuschauen.'
-                      ,
-                        'เมื่อมีแมตช์ออนไลน์ที่เปิดให้เข้าชมกำลังแข่งขัน รายการจะแสดงที่นี่และคลิกเดียวเพื่อเปิดชมผ่าน VERA20k ได้ทันที',
-                        'Khi có trận đấu trực tuyến cho phép khán giả đang diễn ra trên VERA 20 000 Online, trận sẽ hiện tại đây để vào xem chỉ với một cú nhấp.'
-                      )
-                )}
-              </p>
-              <div class="flex items-center gap-2">
-                ${
-                  !state.online.connected && isLiveOnline()
-                    ? `<button id="watch-empty-signin" class="btn-amber h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
-                       <button id="watch-empty-guest" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.playAsGuestBtn)}</button>`
-                    : `<button id="watch-empty-refresh" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
-                }
+        ? `<div class="flex-1 min-h-0 overflow-y-auto pr-1">
+            <div id="watch-empty-panel" class="floating-glass rounded-[4px] overflow-hidden">
+              <div class="p-6 sm:p-7 flex flex-col items-center justify-center text-center gap-3.5">
+                <div class="text-base font-bold text-white">${esc(ou.noWatchMatches)}</div>
+                <p class="text-xs text-[#92b8e2] max-w-md">
+                  ${esc(
+                    !state.online.connected && isLiveOnline()
+                      ? L(
+                          'Sign in with a VERA 20 000 Online account or join as a guest to discover and spectate live Cloudflare relay matches.',
+                          '请先登录 VERA 20 000 Online 账号或以访客连接，即可查看并实时观战正在进行的 Cloudflare 中继对局。',
+                          'Melde dich mit einem Konto für VERA 20 000 Online an oder tritt als Gast bei, um laufende Cloudflare-Relay-Partien anzusehen.'
+                        ,
+                          'ลงชื่อเข้าใช้บัญชี VERA 20 000 Online หรือเข้าแบบผู้เยี่ยมชมเพื่อค้นหาและรับชมแมตช์สดผ่านรีเลย์ Cloudflare',
+                          'Đăng nhập tài khoản VERA 20 000 Online hoặc vào với tư cách khách để khám phá và xem trực tiếp các trận đấu qua Cloudflare Relay.'
+                        )
+                      : L(
+                          'Whenever a watchable multiplayer match is running on VERA 20 000 Online, it will appear here with one-click VERA20k relay spectating.',
+                          '当有玩家开启允许观战的多人对局时，这里会实时显示并支持一键启动 VERA20k 观战。',
+                          'Sobald ein Mehrspielermatch mit Zuschauerfunktion auf VERA 20 000 Online läuft, erscheint es hier zum direkten Zuschauen.'
+                        ,
+                          'เมื่อมีแมตช์ออนไลน์ที่เปิดให้เข้าชมกำลังแข่งขัน รายการจะแสดงที่นี่และคลิกเดียวเพื่อเปิดชมผ่าน VERA20k ได้ทันที',
+                          'Khi có trận đấu trực tuyến cho phép khán giả đang diễn ra trên VERA 20 000 Online, trận sẽ hiện tại đây để vào xem chỉ với một cú nhấp.'
+                        )
+                  )}
+                </p>
+                <div class="flex items-center gap-2">
+                  ${
+                    !state.online.connected && isLiveOnline()
+                      ? `<button id="watch-empty-signin" class="btn-amber h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
+                         <button id="watch-empty-guest" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.playAsGuestBtn)}</button>`
+                      : `<button id="watch-empty-refresh" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
+                  }
+                </div>
               </div>
+              ${renderWatchLiveCreditsShowcaseHtml(state.lang)}
             </div>
-            ${renderWatchLiveCreditsShowcaseHtml(state.lang)}
           </div>`
         : `<div class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-5 overflow-y-auto flex-1 min-h-0 lg:max-h-[860px] pr-1 content-start">
             ${liveRooms
