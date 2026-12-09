@@ -16,6 +16,8 @@ export const ATMO_PULSE_PERIOD_SEC = 60.0; // Repeats once every 60 seconds
 export const ATMO_PULSE_DURATION_SEC = 32.0; // Smooth ~32s bloom, sweep, and fade (28s pure classic blue)
 export const ATMO_PULSE_LEAD_IN_SEC = 12.0; // Calm classic-blue lead-in after launch before first sweep
 const GOLDEN_ANGLE_RAD = 2.39996323;
+/** How long a loaded texture waits for its off-thread decode before it is uploaded anyway. */
+const TEXTURE_DECODE_WAIT_MS = 500;
 
 export interface AtmoPulseState {
   /** Smooth C³ bell envelope in [0, 1] (0 during the 28s calm blue phase, 1 at crest). */
@@ -417,6 +419,11 @@ export interface EarthController {
   setMode(mode: BackdropMode): void;
   isPaused(): boolean;
   getMode(): BackdropMode;
+  /**
+   * Settles once the globe has drawn its first frame, or once it is clear that it never will (no
+   * canvas, no WebGL, a texture that failed to load), so startup can show the page together with it.
+   */
+  whenFirstFrame(): Promise<void>;
 }
 
 export interface AtmoVioletCssValues {
@@ -520,6 +527,9 @@ function createNoopController(initialMode: BackdropMode = 'full'): EarthControll
     },
     getMode() {
       return mode;
+    },
+    whenFirstFrame() {
+      return Promise.resolve();
     },
   };
 }
@@ -1327,19 +1337,46 @@ export function initSpinningEarth(initialMode: BackdropMode = 'full'): EarthCont
     { unit: 0, tex: dayTexture, src: '/assets/earth/8k_day.webp' },
     { unit: 1, tex: cloudTexture, src: '/assets/earth/4k_clouds.webp' },
   ];
+  let settleFirstFrame: () => void = () => {};
+  const firstFrame = new Promise<void>((resolve) => {
+    settleFirstFrame = resolve;
+  });
   let loaded = 0;
   sources.forEach((item) => {
     const img = new Image();
-    img.onload = () => {
+    const upload = () => {
       uploadImage(item.unit, item.tex, img);
       loaded += 1;
       if (loaded === sources.length) {
         orb.ready = true;
         drawNow();
+        // Reading a pixel back waits for the GPU to finish the texture uploads. Startup does this
+        // wait while the window is still hidden, instead of in the first frame after it shows.
+        glCtx.readPixels(0, 0, 1, 1, glCtx.RGBA, glCtx.UNSIGNED_BYTE, new Uint8Array(4));
         canvas.classList.add('ready');
         syncLoop();
+        settleFirstFrame();
       }
     };
+    // Decoding the large textures off the main thread first leaves the upload only copying pixels,
+    // so it no longer holds the rest of startup up while texImage2D decodes them. Some engines only
+    // decode for a page on screen, so the globe waits for that a short while at most.
+    img.onload = () => {
+      let uploaded = false;
+      const uploadOnce = () => {
+        if (uploaded) return;
+        uploaded = true;
+        upload();
+      };
+      if (typeof img.decode !== 'function') {
+        uploadOnce();
+        return;
+      }
+      img.decode().then(uploadOnce, uploadOnce);
+      window.setTimeout(uploadOnce, TEXTURE_DECODE_WAIT_MS);
+    };
+    // Without both textures the globe stays hidden behind the #earth-backdrop gradient.
+    img.onerror = () => settleFirstFrame();
     img.src = item.src;
   });
 
@@ -1368,6 +1405,9 @@ export function initSpinningEarth(initialMode: BackdropMode = 'full'): EarthCont
     },
     getMode(): BackdropMode {
       return mode;
+    },
+    whenFirstFrame(): Promise<void> {
+      return firstFrame;
     },
   };
 }

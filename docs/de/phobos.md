@@ -19,6 +19,7 @@ Diese Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und sp
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Target zone scan](phobos-target-zone.md)
+- [Kraftwerksverstärker](phobos-power-plant-enhancer.md)
 - Der Bildtausch (`[General] ArtImageSwap`)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Eignung für Luftangriffsziele](phobos-airstrike-targets.md)

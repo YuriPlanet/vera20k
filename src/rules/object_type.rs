@@ -2813,27 +2813,21 @@ pub struct ObjectType {
     /// value replaces the list, split on `,` without trimming). VERA keeps the
     /// tokens and matches them case-insensitively, as `BuildingTypeClass::Find`
     /// does; an unknown name matches nothing.
-    #[cfg(feature = "phobos")]
     power_plant_enhancer_power_plants: Vec<String>,
     /// Phobos `PowerPlantEnhancer.Range=` (`Valueable<Leptons>`): cells read
     /// by `INI_EX::ReadDouble`, then `F2I(cells * 256)`; default 0.
-    #[cfg(feature = "phobos")]
     power_plant_enhancer_range: i32,
     /// Phobos `PowerPlantEnhancer.Amount=` (`Valueable<int>`): default 0.
-    #[cfg(feature = "phobos")]
     power_plant_enhancer_amount: i32,
     /// Phobos `PowerPlantEnhancer.Factor=` (`Nullable<float>`, constructed
     /// 1.0): `<default>`, `none` and `<none>` reset it to 0.
-    #[cfg(feature = "phobos")]
     power_plant_enhancer_factor: f32,
     /// Phobos `PowerPlantEnhancer.MaxCount=` (`Valueable<int>`): default -1
     /// (no limit).
-    #[cfg(feature = "phobos")]
     power_plant_enhancer_max_count: i32,
     /// Phobos `PowerPlant.DamageFactor=` (`Valueable<double>`): the
     /// health-scaling factor for a power plant's output, default 1.0 (the
     /// stock curve).
-    #[cfg(feature = "phobos")]
     power_plant_damage_factor: f64,
 }
 

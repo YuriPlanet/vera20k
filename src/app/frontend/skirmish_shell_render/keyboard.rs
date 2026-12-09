@@ -81,8 +81,8 @@ pub(crate) fn render_keyboard_shell<R>(
     });
     let (width, height) = shell.map_or(
         (
-            renderer.render_width(&frontend.screen) as i32,
-            renderer.render_height(&frontend.screen) as i32,
+            renderer.window_chrome_width(&frontend.screen) as i32,
+            renderer.window_chrome_height(&frontend.screen) as i32,
         ),
         |shell| (shell.width, shell.height),
     );

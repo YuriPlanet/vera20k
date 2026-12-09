@@ -264,6 +264,11 @@ pub struct GpuContext {
     /// Exact identity returned by the adapter that backs this context.
     adapter_info: wgpu::AdapterInfo,
     capture_target: Option<CaptureTarget>,
+    /// Frames drawn while the window is minimised or hidden (a dashboard
+    /// streaming a spectator), so its picture keeps coming. Created on first
+    /// use and sized with the window.
+    #[cfg(feature = "telemetry-dashboard")]
+    offscreen_frame: Mutex<Option<CaptureTarget>>,
     /// The GPU time of each frame, while the Performance Stats panel shows.
     timer: super::gpu_timer::GpuTimer,
     /// VERA's whole-viewport colour-vision filter. Every present path shares
@@ -392,6 +397,8 @@ impl GpuContext {
             surface_format: format,
             adapter_info,
             capture_target: Some(capture_target),
+            #[cfg(feature = "telemetry-dashboard")]
+            offscreen_frame: Mutex::new(None),
             timer: super::gpu_timer::GpuTimer::default(),
             color_vision: super::color_vision::ColorVisionFilter::new(),
             web_present: None,
@@ -733,6 +740,8 @@ impl GpuContext {
             surface_format,
             adapter_info,
             capture_target,
+            #[cfg(feature = "telemetry-dashboard")]
+            offscreen_frame: Mutex::new(None),
             timer,
             color_vision: super::color_vision::ColorVisionFilter::new(),
             web_present,
@@ -984,6 +993,16 @@ impl GpuContext {
         if let Some(target) = &mut self.capture_target {
             target.resize(&self.device, &self.config);
         }
+        // The offscreen target a hidden window draws into follows the window.
+        #[cfg(feature = "telemetry-dashboard")]
+        if let Some(target) = self
+            .offscreen_frame
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            target.resize(&self.device, &self.config);
+        }
         if self.web_present.is_some() {
             self.web_present = Some(Arc::new(web_present::WebPresent::new(
                 &self.device,
@@ -1043,6 +1062,20 @@ impl GpuContext {
         let Some(surface) = surface.as_mut() else {
             return Ok(None);
         };
+        // A minimised window has no surface to acquire, but the whole-map
+        // viewer reads its picture from the frame this pass draws. Draw it
+        // offscreen so a hidden match keeps streaming to the dashboard.
+        #[cfg(feature = "telemetry-dashboard")]
+        if self.window.as_ref().is_some_and(|window| {
+            window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(true)
+        }) {
+            let mut slot = self
+                .offscreen_frame
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let target = slot.get_or_insert_with(|| CaptureTarget::new(&self.device, &self.config));
+            return Ok(Some(target.frame()));
+        }
         acquire_with_recovery(|recovery| {
             if let Some(recovery) = recovery {
                 log::warn!(
@@ -1084,12 +1117,18 @@ impl GpuContext {
     /// Must be recreated whenever the window is resized (surface dimensions change).
     /// Uses Depth32Float format matching the batch pipeline's depth_stencil state.
     pub fn create_depth_texture(&self) -> wgpu::TextureView {
+        self.create_depth_texture_of((self.config.width, self.config.height))
+    }
+
+    /// A depth texture of `size`, for a frame that draws at a resolution other
+    /// than the window's (the telemetry spectator's whole-map picture).
+    pub fn create_depth_texture_of(&self, size: (u32, u32)) -> wgpu::TextureView {
         let texture: wgpu::Texture = self.device.create_texture(&wgpu::TextureDescriptor {
             texture_binding_view_dimension: None,
             label: Some("Depth Texture"),
             size: wgpu::Extent3d {
-                width: self.config.width.max(1),
-                height: self.config.height.max(1),
+                width: size.0.max(1),
+                height: size.1.max(1),
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -1324,7 +1363,10 @@ fn format_shader_refusal(error: &str, messages: &[wgpu::CompilationMessage]) -> 
             };
             let text = message.message.trim();
             match message.location {
-                Some(loc) => format!("{kind} at {}:{}: {text}", loc.line_number, loc.line_position),
+                Some(loc) => format!(
+                    "{kind} at {}:{}: {text}",
+                    loc.line_number, loc.line_position
+                ),
                 None => format!("{kind}: {text}"),
             }
         })
@@ -1838,10 +1880,15 @@ async fn log_adapters(instance: &wgpu::Instance, backends: wgpu::Backends) {
 
 #[cfg(all(test, tests_render_a_r))]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::Poll;
+
     use wgpu::CurrentSurfaceTexture::{Occluded, Outdated, Timeout};
 
     use super::{
-        SurfaceRecovery, acquire_with_recovery, block_on, present_settings, requested_texture_dim,
+        CaptureTarget, SurfaceRecovery, acquire_with_recovery, block_on, present_settings,
+        requested_texture_dim,
     };
 
     /// With VSync a picture over one refresh must not wait a whole refresh
@@ -1943,7 +1990,10 @@ mod tests {
             "wgpu 31 must report WGSL diagnostics via get_compilation_info"
         );
         let formatted = super::format_shader_refusal(&error.to_string(), &info.messages);
-        assert!(formatted.contains("shader compilation info:"), "{formatted}");
+        assert!(
+            formatted.contains("shader compilation info:"),
+            "{formatted}"
+        );
     }
 
     #[test]
@@ -1989,8 +2039,7 @@ mod tests {
             wgpu::Dx12Compiler::DynamicDxc { .. }
         ));
 
-        let overridden =
-            super::apply_dx12_compiler_override(base, Some(wgpu::Dx12Compiler::Fxc));
+        let overridden = super::apply_dx12_compiler_override(base, Some(wgpu::Dx12Compiler::Fxc));
         assert_eq!(
             overridden.vulkan.swapchain_kind,
             wgpu::VulkanSwapchainKind::DxgiFromHwnd
@@ -2133,5 +2182,111 @@ mod tests {
         // The adapter's own limit still bounds every request.
         assert_eq!(requested_texture_dim(Dx12, IntegratedGpu, 4_096), 4_096);
         assert_eq!(requested_texture_dim(Dx12, DiscreteGpu, 32_768), 16_384);
+    }
+
+    #[test]
+    #[ignore = "requires a wgpu adapter for hidden capture frame readback"]
+    fn hidden_capture_frame_renders_reads_back_and_resizes_without_a_swapchain() {
+        use crate::render::frame_readback::PendingTextureReadback;
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: None,
+            ..Default::default()
+        }))
+        .expect("hidden capture regression requires a GPU adapter");
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+            .expect("request hidden capture regression device");
+        let mut config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            width: 2,
+            height: 1,
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+        let mut target = CaptureTarget::new(&device, &config);
+        let render =
+            |target: &CaptureTarget, config: &wgpu::SurfaceConfiguration, color: wgpu::Color| {
+                let frame = target.frame();
+                assert!(frame.surface.is_none());
+                assert_eq!(frame.texture.format(), config.format);
+                assert_eq!(frame.texture.usage(), config.usage);
+                assert_eq!(frame.texture.width(), config.width);
+                assert_eq!(frame.texture.height(), config.height);
+                let view = frame.texture.create_view(&Default::default());
+                let mut encoder = device.create_command_encoder(&Default::default());
+                {
+                    let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("Hidden capture production frame regression"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(color),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                }
+                let pending = PendingTextureReadback::encode(
+                    &device,
+                    &mut encoder,
+                    &frame.texture,
+                    config.format,
+                    config.width,
+                    config.height,
+                )
+                .expect("read back the actual capture frame");
+                let submission = queue.submit([encoder.finish()]);
+                frame.present(&queue);
+                pending
+                    .finish(&device, submission, std::time::Duration::from_secs(10))
+                    .expect("finish hidden frame readback")
+            };
+        assert_eq!(
+            render(&target, &config, wgpu::Color::RED),
+            [0, 0, 255, 255, 0, 0, 255, 255]
+        );
+        (config.width, config.height) = (1, 2);
+        target.resize(&device, &config);
+        assert_eq!(
+            render(&target, &config, wgpu::Color::BLUE),
+            [255, 0, 0, 255, 255, 0, 0, 255]
+        );
+    }
+    #[test]
+    fn block_on_sleeps_until_another_thread_wakes_the_future() {
+        let ready = Arc::new(AtomicBool::new(false));
+        let mut spawned = false;
+        let output = block_on(std::future::poll_fn(|context| {
+            if ready.load(Ordering::Acquire) {
+                return Poll::Ready(7);
+            }
+            if !spawned {
+                spawned = true;
+                let (ready, waker) = (Arc::clone(&ready), context.waker().clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    ready.store(true, Ordering::Release);
+                    waker.wake();
+                });
+            }
+            Poll::Pending
+        }));
+        assert_eq!(output, 7);
     }
 }

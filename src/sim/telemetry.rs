@@ -658,6 +658,24 @@ pub struct SessionContext {
     pub local_outcome: Option<crate::sim::house_state::HouseOutcomeKind>,
     /// The running binary's version stamp, from `CARGO_PKG_VERSION`.
     pub build_stamp: String,
+    /// The match is loaded and rendered but waiting for a dashboard's start
+    /// request, so the tick stays where it loaded. The console shows its
+    /// start button only while this is true; a match already running reports
+    /// `false` and the button stays out of the way.
+    pub held: bool,
+    /// The match is paused by a dashboard (`vera-match.pause`). The console
+    /// shows "resume" while this is true and "pause" otherwise; a pause taken
+    /// in the game's own menu is not reported here.
+    pub paused: bool,
+    /// The world is not advancing, for any reason: this console's pause, the
+    /// game's own menu, a debug pause or a network hold. The console couples
+    /// its recording to this, so a frozen picture is never filmed.
+    pub world_paused: bool,
+    /// The match is the screen: the in-game screen, not merely a started
+    /// session. False on the score page and in the shell, which the retained
+    /// runtime outlives. The console shows its end button only while this is
+    /// true and closes its recording when it turns false.
+    pub live: bool,
 }
 
 /// One dashboard sample: the whole wire payload per snapshot.
