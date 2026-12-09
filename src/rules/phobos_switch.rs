@@ -40,8 +40,10 @@
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
 //! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), and the optional
 //! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
-//! a SuperWeaponType's sidebar keys), and the custom ore spawners (a
-//! TerrainType's `SpawnsTiberium.*` keys).
+//! a SuperWeaponType's sidebar keys), the custom ore spawners (a
+//! TerrainType's `SpawnsTiberium.*` keys), and the power plant enhancers (a
+//! BuildingType's `PowerPlantEnhancer.*` keys and `PowerPlant.DamageFactor`,
+//! and `[AudioVisual] ShowPowerPlantEnhancerRange`).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

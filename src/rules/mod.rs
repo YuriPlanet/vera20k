@@ -149,7 +149,6 @@ pub mod phobos_fly_wobble;
 pub mod phobos_pause_menu;
 pub mod phobos_placement_preview;
 pub mod phobos_crit;
-#[cfg(feature = "phobos")]
 pub mod phobos_power_plant_enhancer;
 #[cfg(feature = "phobos")]
 pub mod phobos_selection_flash;
