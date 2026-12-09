@@ -1202,6 +1202,8 @@ impl MultiplayerShellRuntime {
         maps: &[MapMenuEntry],
         modes: &[SkirmishGameMode],
     ) {
+        // VERA: the bots each computer row may pick (RFC 0001 6j).
+        state.bots = crate::bot_files::list();
         // SkirmishDialog__OnSetup reads Session+0x18C (`[0xA8B3C4]`,
         // 0x006AEAC5), the `[Skirmish] GameMode` 0x00697F10 stores there
         // (called at 0x00698451), not `[MultiPlayer] GameMode` (Session+4).
@@ -2200,11 +2202,13 @@ fn ai_row_type_from_persisted(value: i32) -> SkirmishAiRowType {
     }
 }
 
+/// VERA: the profile's codes are the retail ones, so a bot row is kept as
+/// the Normal computer whose difficulty it plays (RFC 0001 6j).
 fn persisted_row_type(value: SkirmishAiRowType) -> i32 {
     match value {
         SkirmishAiRowType::None => 1,
         SkirmishAiRowType::Hard => 4,
-        SkirmishAiRowType::Normal => 5,
+        SkirmishAiRowType::Normal | SkirmishAiRowType::Bot(_) => 5,
         SkirmishAiRowType::Easy => 6,
     }
 }

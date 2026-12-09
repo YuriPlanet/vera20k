@@ -66,12 +66,19 @@ fn listed_color_index(
     }
 }
 
+/// A row type for each bot of the Bots folder, as many as a row type can
+/// name.
+pub fn bot_row_types(state: &SkirmishShellState) -> impl Iterator<Item = SkirmishAiRowType> + '_ {
+    (0..state.bots.len().min(usize::from(u8::MAX) + 1)).map(|n| SkirmishAiRowType::Bot(n as u8))
+}
+
 pub fn combo_items(
     state: &SkirmishShellState,
     maps: &[MapMenuEntry],
     id: SkirmishComboId,
 ) -> Vec<SkirmishComboItem> {
     match id {
+        // VERA: then each bot of the Bots folder (RFC 0001 6j).
         SkirmishComboId::AiType(_) => [
             SkirmishAiRowType::None,
             SkirmishAiRowType::Easy,
@@ -79,6 +86,7 @@ pub fn combo_items(
             SkirmishAiRowType::Hard,
         ]
         .into_iter()
+        .chain(bot_row_types(state))
         .map(SkirmishComboItem::AiType)
         .collect(),
         // VERA: the player's own list ends with Observer where the mode

@@ -1121,6 +1121,7 @@ fn module_action_key(
         .ok_or_else(|| match source {
             ModuleSource::Mod => "the mod has no rules.wasm".to_owned(),
             ModuleSource::Map => "the map has no rules module".to_owned(),
+            ModuleSource::Bot(_) => "a bot answers no INI name".to_owned(),
         })?;
     slot.module
         .action_key(name)

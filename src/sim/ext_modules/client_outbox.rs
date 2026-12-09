@@ -108,15 +108,6 @@ fn push_bounded<T>(list: &mut Vec<T>, item: T) {
     }
 }
 
-impl From<ModuleSource> for Source {
-    fn from(source: ModuleSource) -> Self {
-        match source {
-            ModuleSource::Mod => Self::Mod,
-            ModuleSource::Map => Self::Map,
-        }
-    }
-}
-
 impl Simulation {
     /// Takes what the frames since the last call left for client modules
     /// (see the module documentation).

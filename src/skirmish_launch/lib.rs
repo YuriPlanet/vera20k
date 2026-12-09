@@ -30,6 +30,9 @@ compile_error!("browser builds require --features wasm");
 #[path = "mod.rs"]
 pub mod skirmish_launch;
 
+// The Bots folder: bot modules players seat on computer seats (RFC 0001 6j).
+pub mod bot_files;
+
 use vera20k_map::skirmish_modes;
 use vera20k_rules::rules;
 use vera20k_sim_base::sim;

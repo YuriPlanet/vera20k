@@ -40,6 +40,9 @@ pub struct SessionOptions {
     /// The local player watches the computer houses play each other, as the
     /// Skirmish page's Observer does: it needs two opponents or more.
     pub spectate: bool,
+    /// Bot seats (RFC 0001 6j): (opponent index in `opponents`, a bot file
+    /// in the Bots folder, `bot_files::bots_dir`).
+    pub bots: Vec<(usize, String)>,
 }
 
 pub struct Session {
@@ -60,6 +63,22 @@ impl Session {
             local.set_observer(true);
             local.slot.color_index = crate::rules::skirmish_colors::OBSERVER_PRIORITY;
         }
+        let bots = options
+            .bots
+            .iter()
+            .map(|(opponent, file)| {
+                let seat = launch
+                    .opponents
+                    .get(*opponent)
+                    .ok_or_else(|| format!("--bot {}: no such opponent", opponent + 1))?;
+                Ok(crate::skirmish_launch::BotSeat {
+                    raw_slot_index: seat.raw_slot_index,
+                    file: file.clone(),
+                    sha256: crate::bot_files::digest_of(file)?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        launch.set_bot_seats(bots)?;
         let loaded = headless_scenario::load_session(
             &options.retail_dir,
             &options.map,

@@ -315,7 +315,7 @@ impl DecideState {
 /// A substream seed from the scenario seed, the frame, the subject's
 /// creation serial, the event kind and the module (RFC section 4).
 fn substream(seed: u64, (source, subject, kind): StreamKey, frame: u32) -> SimRng {
-    let mut x = seed ^ 0x4445_4349_4445_0000 ^ source as u64;
+    let mut x = seed ^ 0x4445_4349_4445_0000 ^ source.tag();
     for part in [u64::from(frame), subject, u64::from(kind as u32)] {
         x = splitmix64(x ^ part);
     }

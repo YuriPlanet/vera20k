@@ -38,7 +38,7 @@ use vera20k_i18n::i18n;
 use vera20k_map::{map, rules, skirmish_modes};
 use vera20k_rules::assets;
 use vera20k_sim::sim;
-use vera20k_skirmish_launch::skirmish_launch;
+use vera20k_skirmish_launch::{bot_files, skirmish_launch};
 use vera20k_util::util;
 
 // Fixture files that library tests read from the checkout.

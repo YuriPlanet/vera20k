@@ -782,7 +782,7 @@ impl ModuleTriggers {
         for (&source, queue) in &self.queues {
             if queue.overflowed {
                 checksum.fold_value(u32::MAX);
-                checksum.fold_value(source as u32);
+                checksum.fold_value(source.tag() as u32);
             }
         }
         for record in self.queues.values().flat_map(|q| &q.records) {
@@ -809,7 +809,12 @@ impl ModuleTriggers {
     /// Restore checks: every binding, instance and queued record names a
     /// live trigger, and the derived kinds match the triggers.
     pub(crate) fn validate(&self) -> Result<(), String> {
-        for source in [ModuleSource::Mod, ModuleSource::Map] {
+        let sources: std::collections::BTreeSet<ModuleSource> = self
+            .triggers
+            .values()
+            .map(|trigger| trigger.source)
+            .collect();
+        for source in sources {
             let (definitions, polls) = self.source_usage(source);
             if definitions > MAX_TRIGGERS_PER_SOURCE || polls > MAX_OBJECT_POLLS_PER_SOURCE {
                 return Err(format!("{source:?} module trigger limits exceeded"));

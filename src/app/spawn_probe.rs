@@ -88,10 +88,24 @@ pub(crate) struct ProbeReport {
     /// older build's report lacks the field, and that build refuses a
     /// single-player spectator.
     pub spectators_alone: bool,
+    /// This build seats bot modules from `[HouseBots]` (docs/en/spawn.md,
+    /// "Bot seats"). An older build's report lacks the field, and that build
+    /// refuses the section.
+    pub house_bots: bool,
+    /// The bots in this installation's Bots folder, with the digests a
+    /// launch writes in `[HouseBotDigests]`.
+    pub bots: Vec<ProbeBot>,
     /// `--room`'s agreement (docs/en/spawn.md, "Online rooms"); absent
     /// without it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub room: Option<ProbeRoom>,
+}
+
+/// One bot file of the Bots folder (RFC 0001 6j).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct ProbeBot {
+    pub file: String,
+    pub sha256: String,
 }
 
 /// What an in-game player of a room reports to the lobby, which a launcher's
@@ -375,6 +389,16 @@ pub(crate) fn probe(
     room: Option<ProbeRoomInput<'_>>,
 ) -> Result<ProbeReport> {
     let root = &config.paths.ra2_dir;
+    // The installation's bots, with the digests a launch names them by
+    // (RFC 0001 6j).
+    crate::bot_files::set_bots_dir(Some(config.paths.bots_dir()));
+    let bots = crate::bot_files::list()
+        .into_iter()
+        .map(|bot| ProbeBot {
+            file: bot.file,
+            sha256: bot.sha256,
+        })
+        .collect();
     let (mut process, mut startup_rules, projection) = load_process_sources(
         config,
         personal_rules,
@@ -505,6 +529,8 @@ pub(crate) fn probe(
         shared_starts: true,
         cooperative_shared_starts: true,
         spectators_alone: true,
+        house_bots: true,
+        bots,
         room,
     })
 }
@@ -1106,6 +1132,11 @@ mod tests {
             shared_starts: true,
             cooperative_shared_starts: true,
             spectators_alone: true,
+            house_bots: true,
+            bots: vec![ProbeBot {
+                file: "alpha.wasm".into(),
+                sha256: "0".repeat(64),
+            }],
             room: None,
         };
         let value = serde_json::to_value(&report).unwrap();
@@ -1114,6 +1145,7 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "bots",
                 "build_identity",
                 "campaigns",
                 "colors",
@@ -1121,6 +1153,7 @@ mod tests {
                 "countries",
                 "game_modes",
                 "generate_map",
+                "house_bots",
                 "map",
                 "max_offline_houses",
                 "max_start_waypoints",
@@ -1164,6 +1197,11 @@ mod tests {
         assert_eq!(value["shared_starts"], true);
         assert_eq!(value["cooperative_shared_starts"], true);
         assert_eq!(value["spectators_alone"], true);
+        assert_eq!(value["house_bots"], true);
+        assert_eq!(
+            value["bots"][0],
+            serde_json::json!({"file":"alpha.wasm","sha256":"0".repeat(64)})
+        );
         // docs/en/spawn.md "Online rooms": a probe given `--room` adds what
         // its game reports to that room.
         let room = ProbeReport {

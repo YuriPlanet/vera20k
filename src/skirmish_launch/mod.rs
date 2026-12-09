@@ -1070,6 +1070,42 @@ impl SkirmishHumanSlot {
     }
 }
 
+/// VERA: a computer seat a bot module plays (RFC 0001 6j). The launch
+/// names the bot's file and the SHA-256 of its bytes; every game reads the
+/// file from its own Bots folder (`crate::bot_files`) and refuses the match
+/// when it is missing or differs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotSeat {
+    /// The opponent's `raw_slot_index`.
+    pub raw_slot_index: u8,
+    /// A bare file name ending in `.wasm` ([`valid_bot_file_name`]).
+    pub file: String,
+    /// 64 lowercase hex digits.
+    pub sha256: String,
+}
+
+/// The longest bot file name a launch admits, in bytes.
+pub const MAX_BOT_FILE_NAME: usize = 64;
+
+/// A bot file name a launch admits: a bare name of at most
+/// [`MAX_BOT_FILE_NAME`] bytes ending in `.wasm` (any case), of ASCII letters,
+/// digits, `-`, `_`, `.` and spaces, starting with a letter or digit. It names
+/// a file in the Bots folder and never a folder, so a network launch cannot
+/// point a game anywhere else.
+pub fn valid_bot_file_name(name: &str) -> bool {
+    let stem_len = name.len().saturating_sub(".wasm".len());
+    name.len() <= MAX_BOT_FILE_NAME
+        && stem_len > 0
+        && name
+            .get(stem_len..)
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(".wasm"))
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b' '))
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "SkirmishLaunchSessionInput")]
 pub struct SkirmishLaunchSession {
@@ -1105,6 +1141,11 @@ pub struct SkirmishLaunchSession {
     /// VERA seats that use the pre-commander team AI. Historical replays
     /// and benchmark matches set this before the houses generate their bases.
     pub previous_vera_slots: Vec<u8>,
+    /// VERA: the computer seats bot modules play (RFC 0001 6j), in seat
+    /// order, written only through [`Self::set_bot_seats`]. Left out while
+    /// empty, so a launch without bots serializes, and so hashes, as before;
+    /// with them every network peer's launch carries each seat's digest.
+    bot_seats: Vec<BotSeat>,
 }
 
 #[derive(Debug, Clone)]
@@ -1135,10 +1176,16 @@ struct LaunchSessionView<'a> {
     original_ai_slots: &'a [u8],
     #[serde(skip_serializing_if = "no_seats")]
     previous_vera_slots: &'a [u8],
+    #[serde(skip_serializing_if = "no_bots")]
+    bot_seats: &'a [BotSeat],
 }
 
 fn no_seats(slots: &&[u8]) -> bool {
     slots.is_empty()
+}
+
+fn no_bots(seats: &&[BotSeat]) -> bool {
+    seats.is_empty()
 }
 
 /// The name the launch gives the house of opponent `index` (in
@@ -1187,6 +1234,8 @@ struct SkirmishLaunchSessionInput {
     original_ai_slots: Vec<u8>,
     #[serde(default)]
     previous_vera_slots: Vec<u8>,
+    #[serde(default)]
+    bot_seats: Vec<BotSeat>,
 }
 
 impl TryFrom<SkirmishLaunchSessionInput> for SkirmishLaunchSession {
@@ -1251,6 +1300,7 @@ impl TryFrom<SkirmishLaunchSessionInput> for SkirmishLaunchSession {
         session.mod_ai_slots = input.mod_ai_slots;
         session.original_ai_slots = input.original_ai_slots;
         session.previous_vera_slots = input.previous_vera_slots;
+        session.set_bot_seats(input.bot_seats)?;
         Ok(session)
     }
 }
@@ -1416,7 +1466,64 @@ impl SkirmishLaunchSession {
             mod_ai_slots: Vec::new(),
             original_ai_slots: Vec::new(),
             previous_vera_slots: Vec::new(),
+            bot_seats: Vec::new(),
         }
+    }
+
+    /// Seats bot modules (RFC 0001 6j), checked: each on a distinct computer
+    /// seat of this launch that is no "mod AI" seat, with a valid file name
+    /// and digest. Kept in seat order.
+    pub fn set_bot_seats(&mut self, mut seats: Vec<BotSeat>) -> Result<(), String> {
+        seats.sort_by_key(|seat| seat.raw_slot_index);
+        for (index, seat) in seats.iter().enumerate() {
+            let number = u16::from(seat.raw_slot_index) + 1;
+            if !self
+                .opponents
+                .iter()
+                .any(|opponent| opponent.raw_slot_index == seat.raw_slot_index)
+            {
+                return Err(format!("bot seat {number} is no computer player"));
+            }
+            if index > 0 && seats[index - 1].raw_slot_index == seat.raw_slot_index {
+                return Err(format!("seat {number} has two bots"));
+            }
+            if self.mod_ai_slots.contains(&seat.raw_slot_index) {
+                return Err(format!("seat {number} is both a bot and a mod AI seat"));
+            }
+            if !valid_bot_file_name(&seat.file) {
+                return Err(format!(
+                    "bot seat {number}: {:?} is not a bot file name (a .wasm file name, no folder)",
+                    seat.file
+                ));
+            }
+            if !crate::util::transfer_digest::valid_source_sha256(&seat.sha256) {
+                return Err(format!(
+                    "bot seat {number}: the digest is not 64 lowercase hex digits"
+                ));
+            }
+        }
+        self.bot_seats = seats;
+        Ok(())
+    }
+
+    /// The bot seats, as [`Self::set_bot_seats`] admitted them.
+    pub fn bot_seats(&self) -> &[BotSeat] {
+        &self.bot_seats
+    }
+
+    /// The bot seats with the name the launch gives each one's house
+    /// (`Computer<n>`, in opponent order), in seat order.
+    pub fn bot_houses(&self) -> Vec<(&BotSeat, String)> {
+        self.bot_seats
+            .iter()
+            .filter_map(|seat| {
+                let index = self
+                    .opponents
+                    .iter()
+                    .position(|opponent| opponent.raw_slot_index == seat.raw_slot_index)?;
+                Some((seat, computer_house_name(index)))
+            })
+            .collect()
     }
 
     /// Whether the match seats a house the computer runs: a computer
@@ -1454,6 +1561,7 @@ impl SkirmishLaunchSession {
             mod_ai_slots: &self.mod_ai_slots,
             original_ai_slots: &self.original_ai_slots,
             previous_vera_slots: &self.previous_vera_slots,
+            bot_seats: &self.bot_seats,
         }
     }
 
@@ -1769,6 +1877,8 @@ pub enum LaunchValidationError {
         slot: usize,
         position: u8,
     },
+    /// VERA: a bot seat the launch cannot hold (RFC 0001 6j), with why.
+    InvalidBotSeat(String),
 }
 
 /// A Battle session on `selected_map_file`: the local player against one

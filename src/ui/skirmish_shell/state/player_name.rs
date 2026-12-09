@@ -208,6 +208,9 @@ pub struct SkirmishShellState {
     pub game_options: Option<crate::ui::skirmish_shell::game_options::GameOptionsBox>,
     /// The kind-1 statics; the status line holds the hover help.
     pub statics: SkirmishStatics,
+    /// VERA: the bot modules in the Bots folder (RFC 0001 6j), read when
+    /// the page opens; each is a choice of every computer row's list.
+    pub bots: Vec<crate::bot_files::BotFile>,
 }
 
 /// A family dialog of the Skirmish stack. Choose Map `0x6B` hides `0x102`
@@ -335,6 +338,7 @@ impl Default for SkirmishShellState {
             validation_modal: None,
             game_options: None,
             statics: SkirmishStatics::default(),
+            bots: Vec::new(),
         }
     }
 }

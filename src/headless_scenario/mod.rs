@@ -973,7 +973,13 @@ fn load_with_inputs(
         Some(audio_definitions.sounds().as_ref()),
         Some(&themes),
     );
-    // The Wasm modules prepared with the rules (RFC 0001).
+    // The Wasm modules prepared with the rules (RFC 0001), and the launch's
+    // bots (RFC 0001 6j), which never run at the rules stage.
+    let mut ext_modules = ext_modules;
+    if let Some(launch) = slot_launch {
+        ext_modules.add_launch_bots(launch.session())
+            .map_err(|error| format!("Wasm bot module: {error}"))?;
+    }
     sim.install_scenario_ext_modules(&rules, ext_modules, processed_rules_ini)?;
     let (mut scenario_fill_rng, variant_main_rng) = sim.terrain_load_draws();
     let mut scenario_fill_ranged =

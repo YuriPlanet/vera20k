@@ -124,6 +124,12 @@ impl PathsConfig {
         self.settings_dir.join("wasm-storage")
     }
 
+    /// Bot modules players seat on computer seats (RFC 0001 6j,
+    /// `bot_files`).
+    pub fn bots_dir(&self) -> PathBuf {
+        self.settings_dir.join("Bots")
+    }
+
     /// VERA's own pictures of maps for the setup screens' previews, by each
     /// map's SHA-256 (`app::map_picture`).
     pub fn map_pictures_dir(&self) -> PathBuf {

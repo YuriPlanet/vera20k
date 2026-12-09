@@ -740,7 +740,10 @@ fn a_room_file_allows_bare_retail_map_name_without_staged_file() {
     let SpawnGame::Network(network) = request.game else {
         panic!("network spawn")
     };
-    assert_eq!(network.session.selected_map_file.as_deref(), Some("HECK.MAP"));
+    assert_eq!(
+        network.session.selected_map_file.as_deref(),
+        Some("HECK.MAP")
+    );
 
     // A missing staged spawnmap.ini or an unrelated map name is still refused.
     for bad in ["spawnmap.ini", "OTHER.MAP"] {
@@ -751,4 +754,49 @@ fn a_room_file_allows_bare_retail_map_name_without_staged_file() {
             .to_string();
         assert!(err.contains("client map not found"), "{bad}: {err}");
     }
+}
+
+/// `[HouseBots]` seats a bot module on a computer player, with its digest
+/// from `[HouseBotDigests]` (RFC 0001 6j); the launch carries both, so every
+/// network peer's launch names the same bytes. A human's seat, or a bot
+/// without its digest, is refused.
+#[test]
+fn house_bots_seat_a_bot_with_its_digest() {
+    let digest = "AB".repeat(32);
+    let bots = format!("[HouseBots]\nMulti3=alpha.wasm\n[HouseBotDigests]\nMulti3={digest}\n");
+    let request = SpawnRequest::parse(&(SKIRMISH.to_owned() + &bots)).unwrap();
+    let SpawnGame::Skirmish(session) = request.game else {
+        panic!("expected skirmish")
+    };
+    assert_eq!(
+        session.bot_seats(),
+        [BotSeat {
+            raw_slot_index: 2,
+            file: "alpha.wasm".into(),
+            sha256: "ab".repeat(32),
+        }]
+    );
+    let json = serde_json::to_value(&*session).unwrap();
+    assert_eq!(json["bot_seats"][0]["file"], "alpha.wasm");
+    assert_eq!(
+        serde_json::from_value::<SkirmishLaunchSession>(json).unwrap(),
+        *session
+    );
+    let SpawnGame::Skirmish(plain) = SpawnRequest::parse(SKIRMISH).unwrap().game else {
+        panic!("expected skirmish")
+    };
+    assert!(
+        serde_json::to_value(&*plain)
+            .unwrap()
+            .get("bot_seats")
+            .is_none()
+    );
+
+    let human = bots.replace("Multi3", "Multi1");
+    assert!(SpawnRequest::parse(&(SKIRMISH.to_owned() + &human)).is_err());
+    let no_digest = "[HouseBots]\nMulti3=alpha.wasm\n";
+    assert!(SpawnRequest::parse(&(SKIRMISH.to_owned() + no_digest)).is_err());
+    // A key in another case is refused, not read as no bot.
+    let lower = bots.replace("Multi3", "multi3");
+    assert!(SpawnRequest::parse(&(SKIRMISH.to_owned() + &lower)).is_err());
 }

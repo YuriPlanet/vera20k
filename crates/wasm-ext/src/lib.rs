@@ -322,6 +322,8 @@ pub const PROPERTIES: &[&str] = &[
     "ArtLoop",
     // 0.4.3: 7.1 objects, whether the object stands on the map
     "OnMap",
+    // 0.5.0: 7.8 global, the house a bot module plays (RFC 0001 6j)
+    "SeatHouse",
 ];
 
 /// `Domain` (appendix 8.3, enum 25): the bits of a house's `ControlDomains`.
@@ -887,6 +889,11 @@ impl Limits {
     };
     /// Mod modules: 32 MiB.
     pub const MOD: Self = Self {
+        memory_bytes: 32 << 20,
+    };
+
+    /// Bot modules (RFC 0001 6j): 32 MiB each.
+    pub const BOT: Self = Self {
         memory_bytes: 32 << 20,
     };
 
