@@ -520,17 +520,33 @@ fn archived_map_ini(assets: &AssetManager, name: &str) -> Option<IniFile> {
     }
 }
 
-/// Official 2-player concrete maps from the archived retail PKT catalog
-/// (`missionsmd.pkt` / `missions.pkt`) that `mode` admits, in catalog order.
-/// Used by `--probe` so external launchers share the game's official Quick Match
-/// duel pool (`shell_wol::quick_match::official_duel`) without scanning loose
-/// directories.
+/// Register loose `.yro` multiplayer map archives (excluding `MISSIONS.YRO`)
+/// in `ra2_dir` and any active mod folder so bare logical map names inside
+/// retail `.yro` packs (such as `RiverRam.MAP` in `RiverRam.yro`) resolve in
+/// `AssetManager` without performing a full scenario catalog scan.
+pub fn register_loose_yro_archives(ra2_dir: &Path, manager: &mut AssetManager) -> Result<()> {
+    let paths = native_listing_over(&game_folders_in(ra2_dir, manager.mod_dir()))?;
+    for (path, file_name) in loose_files_with_extensions(paths, &["yro"]) {
+        if file_name.eq_ignore_ascii_case(MISSIONS_YRO_FILE_NAME) {
+            continue;
+        }
+        let _ = manager.register_loose_yro_archive(&path);
+    }
+    Ok(())
+}
+
+/// Official 2-player concrete Yuri's Revenge maps from the archived retail PKT
+/// catalog (`missionsmd.pkt`) that `mode` admits, in catalog order.
+/// Used by `--probe` so external launchers pick Quick Match maps guaranteed to
+/// exist on every YR 1.001 installation (matching `official_duel` on stock
+/// installs without scanning loose directories). Empty in classic RA2 mode
+/// (Quick Match is Yuri's Revenge only) and on standalone client installs.
 pub fn official_duel_pkt_maps(
     assets: &AssetManager,
     mode: &crate::skirmish_modes::SkirmishGameMode,
     csf: Option<&CsfFile>,
 ) -> Vec<(String, String)> {
-    if assets.client_install().is_some() {
+    if assets.client_install().is_some() || crate::util::ra2_launch::enabled() {
         return Vec::new();
     }
     let Some(pkt) = assets
@@ -562,12 +578,9 @@ where
             continue;
         };
         let entry_section = pkt.section_or_empty(map_stem);
-        // Fast pre-filter before parsing archived map bytes: skip entries whose
-        // explicit PKT MaxPlayers exceeds 2 or whose mode list excludes `mode`.
-        let explicit_max = entry_section.read_int("MaxPlayers", -1);
-        if explicit_max > 2 {
-            continue;
-        }
+        // Pre-filter on mode list before parsing archived map bytes, then rely
+        // strictly on `[Waypoints]` `player_capacity == 2` below so capacity
+        // decisions cannot diverge from `official_duel`.
         let game_modes = read_game_modes(entry_section, PKT_GAME_MODE_CAPACITY);
         let mode_ok = if game_modes.is_empty() {
             mode.map_filter == "standard"
@@ -889,12 +902,13 @@ mod tests {
     #[test]
     fn official_duel_pkt_maps_filters_to_2p_standard_maps_in_catalog_order() {
         let pkt = IniFile::from_str(
-            "[MultiMaps]\n1=DUEL1\n2=FOURP\n3=TEAMONLY\n4=DUEL2\n5=MISLABELED\n\
+            "[MultiMaps]\n1=DUEL1\n2=FOURP\n3=TEAMONLY\n4=DUEL2\n5=MISLABELED\n6=MAX4BUT2WP\n\
              [DUEL1]\nDescriptionText=First Duel\nMinPlayers=2\nMaxPlayers=2\nGameMode=standard, meatgrind\n\
              [FOURP]\nDescriptionText=Four Player\nMinPlayers=2\nMaxPlayers=4\nGameMode=standard\n\
              [TEAMONLY]\nDescriptionText=Team Only\nMinPlayers=2\nMaxPlayers=2\nGameMode=teamgame\n\
              [DUEL2]\nDescriptionText=Second Duel\nGameMode=standard\n\
-             [MISLABELED]\nDescriptionText=Claims Two But Has Four\nMinPlayers=2\nMaxPlayers=2\nGameMode=standard\n",
+             [MISLABELED]\nDescriptionText=Claims Two But Has Four\nMinPlayers=2\nMaxPlayers=2\nGameMode=standard\n\
+             [MAX4BUT2WP]\nDescriptionText=Max4 Two Waypoints\nMinPlayers=2\nMaxPlayers=4\nGameMode=standard\n",
         );
         let battle = crate::skirmish_modes::SkirmishGameMode {
             id: 1,
@@ -913,13 +927,13 @@ mod tests {
         let duel = official_duel_pkt_maps_from_pkt(&pkt, &battle, None, |file| {
             parsed.push(file.to_string());
             match file {
-                "DUEL1.MAP" | "DUEL2.MAP" => {
+                "DUEL1.MAP" | "DUEL2.MAP" | "MAX4BUT2WP.MAP" => {
                     Some(IniFile::from_str("[Waypoints]\n0=100\n1=200\n"))
                 }
-                "MISLABELED.MAP" => Some(IniFile::from_str(
+                "FOURP.MAP" | "MISLABELED.MAP" => Some(IniFile::from_str(
                     "[Waypoints]\n0=100\n1=200\n2=300\n3=400\n",
                 )),
-                _ => panic!("pre-filter should skip {file}"),
+                _ => panic!("mode pre-filter should skip {file}"),
             }
         });
         assert_eq!(
@@ -927,8 +941,37 @@ mod tests {
             vec![
                 ("DUEL1.MAP".to_string(), "First Duel".to_string()),
                 ("DUEL2.MAP".to_string(), "Second Duel".to_string()),
+                ("MAX4BUT2WP.MAP".to_string(), "Max4 Two Waypoints".to_string()),
             ]
         );
-        assert_eq!(parsed, vec!["DUEL1.MAP", "DUEL2.MAP", "MISLABELED.MAP"]);
+        assert_eq!(
+            parsed,
+            vec![
+                "DUEL1.MAP",
+                "FOURP.MAP",
+                "DUEL2.MAP",
+                "MISLABELED.MAP",
+                "MAX4BUT2WP.MAP"
+            ]
+        );
+    }
+
+    #[test]
+    fn register_loose_yro_archives_loads_skirmish_packs_and_skips_missions_yro() {
+        let dir = crate::assets::asset_manager::test_support::TestDirectory::new("yro-probe-reg");
+        let duel_map = b"[Basic]\nName=River Ram\n[Waypoints]\n0=100\n1=200\n[Digest]\n1=abc123\n";
+        let campaign_map = b"[Basic]\nName=Campaign\n";
+        dir.write_mix("RiverRam.yro", "RiverRam.MAP", duel_map);
+        dir.write_mix("MISSIONS.YRO", "ALL01T.MAP", campaign_map);
+
+        let mut assets = AssetManager::from_loose_root_for_test(dir.path());
+        assert!(assets.get_ref("RiverRam.MAP").is_none());
+
+        register_loose_yro_archives(dir.path(), &mut assets).unwrap();
+        assert_eq!(assets.get_ref("RiverRam.MAP"), Some(duel_map.as_slice()));
+        assert!(
+            assets.get_ref("ALL01T.MAP").is_none(),
+            "MISSIONS.YRO must stay excluded"
+        );
     }
 }

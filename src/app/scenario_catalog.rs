@@ -35,7 +35,7 @@ impl VerifiedNetworkMap<'_> {
 
 // Legacy map headers widen each byte. In network display text, the Windows-1252
 // punctuation must be printable Unicode: the lobby rejects C0 and C1 controls.
-fn network_map_title(title: &str, file: &str) -> String {
+pub(crate) fn network_map_title(title: &str, file: &str) -> String {
     const C1: [char; 32] = [
         '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0',
         '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ',

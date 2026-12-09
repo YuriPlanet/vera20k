@@ -3088,7 +3088,7 @@ describe('Frontend regression suite', () => {
       expect.any(Object),
       '/maps/heck.map',
       true,
-      0
+      undefined
     );
     expect(app.state.online.resumableMatch?.backToRoom).toBe(true);
     expect(app.state.online.resumableMatch?.tournament).toBe(0);
@@ -9646,6 +9646,34 @@ describe('Frontend regression suite', () => {
       expect(sent.options.map_metadata.digest).toBe('oq62Q/p53TRlELkqP5Vwc/W87kk=');
       expect(sent.options.map_metadata.display_name).toBe('Urban Rush (2)');
       expect(sent.options.map_metadata.source_sha256).toBe(sha);
+
+      // Stale previous-room metadata WITHOUT launch.selected_map_file must also NOT leak onto the new map.
+      app.state.online.room.hostOptions = {
+        map_metadata: { official: true, display_name: 'Stale Missing Launch', digest: 'stale-no-launch' },
+      };
+      const built = app.buildHostOptionsPayload() as {
+        map_metadata: { display_name: string; digest: string };
+      };
+      expect(built.map_metadata.display_name).toBe('Urban Rush (2)');
+      expect(built.map_metadata.digest).toBe('oq62Q/p53TRlELkqP5Vwc/W87kk=');
+
+      // Entering a custom room (game_flags: 0) must clear any stale isQuickMatch flag.
+      app.state.online.room.isQuickMatch = true;
+      app.applyLobbyEvents({
+        cursor: 9999,
+        events: [
+          {
+            sequence: 9999,
+            kind: 'joined',
+            payload: {
+              channel: { id: 'c-custom', name: 'Custom Room', kind: 41, max_users: 4, tournament: 0, game_flags: 0 },
+              members: [{ player_id: 'p1', name: 'LauncherHost', flags: 1 }],
+            },
+          },
+        ],
+      });
+      expect(app.state.online.room.isQuickMatch).toBe(false);
+      expect(app.state.online.room.tournament).toBe(0);
     } finally {
       mocks.probeRoomMap.mockReset();
       mocks.sendLobbyCommand.mockReset();

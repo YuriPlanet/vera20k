@@ -4079,9 +4079,9 @@ function buildHostOptionsPayload(): Record<string, unknown> {
   const prevOfficialMatches =
     isOfficialMixMap &&
     Boolean(
-      !prevSelectedMap ||
-        (rm.officialMapFileName &&
-          prevSelectedMap.toLowerCase() === rm.officialMapFileName.toLowerCase())
+      prevSelectedMap &&
+        rm.officialMapFileName &&
+        prevSelectedMap.toLowerCase() === rm.officialMapFileName.toLowerCase()
     );
   const preservedOfficialDigest =
     prevOfficialMatches && typeof prevHostMeta.digest === 'string' && prevHostMeta.digest.trim()
@@ -5027,7 +5027,7 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
       hostOpts,
       rm.localMapPath,
       backToRoom,
-      tournament
+      tournament > 0 ? tournament : undefined
     );
     showToast(
       L(
@@ -5299,7 +5299,7 @@ async function handleQuickMatchPairing(qmData: {
   try {
     if (isHost) {
       state.online.room.seed = qmData.seed;
-      const ev = await createLobbyRoom(roomName, 2, '', true, 1);
+      const ev = await createLobbyRoom(roomName, 2, '', true, 1, true);
       applyLobbyEvents(ev);
     } else {
       const ev = await joinPairedQuickMatch(roomName);
@@ -5307,7 +5307,7 @@ async function handleQuickMatchPairing(qmData: {
     }
   } catch (err) {
     state.online.room.isQuickMatch = false;
-  state.online.room.tournament = 0;
+    state.online.room.tournament = 0;
     showToast(
       L(
         `Quick Match join failed: ${String(err)}`,
@@ -5386,6 +5386,9 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
         rm.channelName = chName;
         rm.channelId = String(ch?.id || chName);
         rm.tournament = Number(ch?.tournament ?? 0) || 0;
+        if (ch && ch.game_flags !== undefined) {
+          rm.isQuickMatch = (Number(ch.game_flags) & 0x1800) !== 0;
+        }
         rm.members = parsedMembers;
         rm.hostName = hostMem?.name || state.online.nickname || state.user.name;
         rm.isHost = rm.hostName.toLowerCase() === myNick;
@@ -18854,6 +18857,8 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
         randomMapMeta: state.online.room.randomMapMeta,
         stagingDigest: state.online.room.stagingDigest,
         seed: state.online.room.seed,
+        isQuickMatch: state.online.room.isQuickMatch,
+        tournament: state.online.room.tournament,
       };
       const prevActiveRoom = {
         gameModeId: state.activeRoom.gameModeId,
@@ -18876,6 +18881,8 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
       state.activeRoom.ranked = ranked;
       state.activeRoom.queue = [];
       state.activeRoom.spectatorQueue = [];
+      state.online.room.isQuickMatch = false;
+      state.online.room.tournament = 0;
       state.online.room.localMapProbe = null;
       state.online.room.localMapProbeModeId = null;
       state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
@@ -18894,6 +18901,8 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
         applyLobbyEvents(ev);
       } catch (err) {
         if (state.online.room.channelId === prevChannelId) {
+          state.online.room.isQuickMatch = prevOnlineRoom.isQuickMatch;
+          state.online.room.tournament = prevOnlineRoom.tournament;
           state.online.room.localMapPath = prevOnlineRoom.localMapPath;
           state.online.room.officialMapFileName = prevOnlineRoom.officialMapFileName;
           state.online.room.localMapProbe = prevOnlineRoom.localMapProbe;

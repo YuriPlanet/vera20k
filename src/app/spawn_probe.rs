@@ -62,9 +62,10 @@ pub(crate) struct ProbeReport {
     /// The campaign catalog (`[Battles]` of the BATTLEMD file the INI roots
     /// name), in list order.
     pub campaigns: Vec<ProbeCampaign>,
-    /// Official 2-player retail maps from the active catalog (`missionsmd.pkt` /
-    /// `missions.pkt`) admitted by the default Skirmish mode, in catalog order,
-    /// matching in-game Quick Match (`shell_wol::quick_match::official_duel`).
+    /// Official 2-player Yuri's Revenge maps from `missionsmd.pkt` admitted by
+    /// the default Skirmish mode, in catalog order (empty in classic RA2 mode
+    /// and on standalone client installs). Guaranteed present on every YR 1.001
+    /// installation; matches in-game `official_duel` on stock installs.
     pub quick_match_maps: Vec<ProbeQuickMatchMap>,
     /// This build makes random-map files: `--generate-map` on the desktop,
     /// `generate_map()` in the browser (docs/en/spawn.md, "Random maps"). An
@@ -341,8 +342,15 @@ pub(crate) fn load_process_sources(
     }
     .map_err(anyhow::Error::msg)
     .context("could not load the retail rules")?;
-    // Startup registers these before any match computes its agreement.
+    // Startup registers neutral archives and (in YR mode) loose .yro map packs
+    // before any match computes its agreement or resolves official retail maps.
     let _ = assets.register_neutral_archives();
+    if !crate::util::ra2_launch::enabled() {
+        let _ = crate::map::scenario_sources::register_loose_yro_archives(
+            &config.paths.ra2_dir,
+            &mut assets,
+        );
+    }
     process.return_from_loading(assets);
     Ok((process, startup_rules, projection))
 }
@@ -464,7 +472,10 @@ pub(crate) fn probe(
                 Some(&csf),
             )
             .into_iter()
-            .map(|(file, name)| ProbeQuickMatchMap { file, name })
+            .map(|(file, name)| {
+                let name = crate::app::scenario_catalog::network_map_title(&name, &file);
+                ProbeQuickMatchMap { file, name }
+            })
             .collect()
         })
         .unwrap_or_default();
@@ -1360,5 +1371,28 @@ mod tests {
         let without_digest = spawn_map_identity(dir.path(), "no_digest.map", &assets).unwrap();
         assert_eq!(without_digest.map.digest, "No digest here mate. Nope.");
         assert_eq!(without_digest.start_waypoints, 2);
+    }
+
+    #[test]
+    fn spawn_map_identity_resolves_registered_loose_yro_map() {
+        use crate::map::source::test_support::TestDirectory;
+
+        let dir = TestDirectory::new("probe-yro-map");
+        let yro_map = b"[Basic]\nName=River Rampage\n[Waypoints]\n0=100\n1=200\n[Digest]\n1=yroDigest12345=\n";
+        let mix_bytes = crate::map::source::test_support::make_new_format_mix_bytes(&[(
+            "RiverRam.MAP",
+            yro_map.as_slice(),
+        )]);
+        dir.write("RiverRam.yro", &mix_bytes);
+
+        let mut assets = AssetManager::from_loose_root_for_test(dir.path());
+        crate::map::scenario_sources::register_loose_yro_archives(dir.path(), &mut assets)
+            .unwrap();
+
+        let resolved = spawn_map_identity(dir.path(), "RiverRam.MAP", &assets).unwrap();
+        assert_eq!(resolved.map.file, "RiverRam.MAP");
+        assert_eq!(resolved.map.digest, "yroDigest12345=");
+        assert_eq!(resolved.start_waypoints, 2);
+        assert_eq!(resolved.map.byte_length, yro_map.len());
     }
 }

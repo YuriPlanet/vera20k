@@ -34,12 +34,11 @@ const OFFICIAL_LOBBY_URL: &str = "https://lobby.vera20k.org";
 /// rules hash, and in VERA's lobby the counts and scenario only describe the
 /// room, so they stay empty here.
 pub const ROOM_EX_INFO: &str = "25,0,0,0,0,";
-/// `GAME_QUICK_MATCH` (`0x800`) and `GAME_QUICK_COOP` (`0x1000`) from
-/// `wol_lobby::channels`: in-game Quick Match guests require
-/// `game_flags & 0x1800 != 0` in `admit()`, while custom lobby browsers
-/// require `game_flags & 0x1800 == 0`.
+/// `GAME_QUICK_MATCH` (`0x800`) from `wol_lobby::channels`: the bit a Quick
+/// Match or Quick Co-op create sets (`runners.rs:273`). In-game Quick Match
+/// guests require `game_flags & 0x1800 != 0` in `admit()`, while custom lobby
+/// browsers (including custom tournament rooms) require `game_flags & 0x1800 == 0`.
 pub const GAME_QUICK_MATCH_FLAG: u32 = 0x800;
-pub const GAME_QUICK_COOP_FLAG: u32 = 0x1000;
 const OFFICIAL_CATEGORIES_URL: &str = "https://vera20k.org/maps/categories.json";
 
 #[derive(Debug, Clone, Serialize)]
@@ -1709,12 +1708,14 @@ impl LobbyManager {
         password: &str,
         ranked: bool,
         tournament: u32,
+        quick_match: bool,
     ) -> Result<LobbyEventsPayload, String> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return Err("Room name cannot be empty.".to_string());
         }
-        let payload = create_room_payload(trimmed, max_users, password, ranked, tournament);
+        let payload =
+            create_room_payload(trimmed, max_users, password, ranked, tournament, quick_match);
         self.send_command(app, "create", payload).await
     }
 
@@ -3282,8 +3283,6 @@ fn record_watch_started_events(store: &mut HashMap<String, Value>, events: &[Val
     }
 }
 
-/// The room file the game reads (VERA20k `docs/en/spawn.md`, "Online rooms"): the room's
-/// `official_ruleset` and `options` as the lobby sent them, from an `options`, `game_started` or
 /// Update session-tracked match and room start-term state (`room_tournament`,
 /// `room_quick_coop`, `active_match_id`, `watch_started`) from lobby events.
 fn update_session_from_events(sess: &mut ActiveSession, events: &[Value]) {
@@ -3316,8 +3315,10 @@ fn update_session_from_events(sess: &mut ActiveSession, events: &[Value]) {
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
                     sess.room_tournament = tournament;
+                    // Quick Co-op rooms set GAME_QUICK_MATCH (`0x800`) with `tournament == 0`
+                    // (`docs/en/lobby-protocol.md`, `shell_wol::lobby::runners`).
                     sess.room_quick_coop =
-                        (game_flags & u64::from(GAME_QUICK_COOP_FLAG)) != 0 && tournament == 0;
+                        (game_flags & u64::from(GAME_QUICK_MATCH_FLAG)) != 0 && tournament == 0;
                 } else if ch_kind.is_some() {
                     sess.room_tournament = 0;
                     sess.room_quick_coop = false;
@@ -3342,7 +3343,9 @@ fn update_session_from_events(sess: &mut ActiveSession, events: &[Value]) {
     }
 }
 
-/// `watch_started` payload.
+/// The room file the game reads (VERA20k `docs/en/spawn.md`, "Online rooms"): the room's
+/// `official_ruleset`, `options`, and optional WOL start terms (`tournament`, `quick_coop`)
+/// as the lobby sent them, from an `options`, `game_started` or `watch_started` payload.
 pub fn room_file_json(room: &Value) -> Result<String, String> {
     let ruleset = room
         .get("official_ruleset")
@@ -3458,8 +3461,9 @@ fn create_room_payload(
     password: &str,
     ranked: bool,
     tournament: u32,
+    quick_match: bool,
 ) -> Value {
-    let game_flags = if tournament != 0 {
+    let game_flags = if quick_match {
         GAME_QUICK_MATCH_FLAG
     } else {
         0
@@ -4305,17 +4309,22 @@ mod tests {
 
     #[test]
     fn quick_match_create_sets_game_quick_match_flag_so_in_game_wol_guests_admit_it() {
-        let custom = create_room_payload("My Custom Room", 4, "", true, 0);
+        let custom = create_room_payload("My Custom Room", 4, "", true, 0, false);
         assert_eq!(custom["channel"]["tournament"], 0);
         assert_eq!(custom["channel"]["game_flags"], 0);
         assert_eq!(custom["channel"]["ex_info"], ROOM_EX_INFO);
         assert!(custom.get("ranked").is_none());
 
-        let unranked = create_room_payload("Fun Room", 4, "pw", false, 0);
+        let unranked = create_room_payload("Fun Room", 4, "pw", false, 0, false);
         assert_eq!(unranked["ranked"], false);
         assert_eq!(unranked["channel"]["game_flags"], 0);
 
-        let qm = create_room_payload("Host's_game", 2, "", true, 1);
+        // Custom tournament rooms keep game_flags=0 so WOL lobby browsers list and admit them.
+        let custom_tourney = create_room_payload("Tourney Room", 2, "", true, 1, false);
+        assert_eq!(custom_tourney["channel"]["tournament"], 1);
+        assert_eq!(custom_tourney["channel"]["game_flags"], 0);
+
+        let qm = create_room_payload("Host's_game", 2, "", true, 1, true);
         assert_eq!(qm["channel"]["tournament"], 1);
         assert_eq!(qm["channel"]["game_flags"], GAME_QUICK_MATCH_FLAG);
         assert_eq!(qm["channel"]["game_flags"], 0x800);
@@ -5052,8 +5061,22 @@ mod tests {
             })],
         );
         assert_eq!(sess.room_tournament, 1);
+        assert!(!sess.room_quick_coop);
 
-        // Returning to a chat channel (visit absent) clears room_tournament.
+        // Quick Co-op rooms use GAME_QUICK_MATCH (0x800) with tournament=0.
+        update_session_from_events(
+            &mut sess,
+            &[json!({
+                "kind": "joined",
+                "payload": {
+                    "channel": { "kind": 41, "name": "CoopHost's_game", "tournament": 0, "game_flags": 0x800 }
+                }
+            })],
+        );
+        assert_eq!(sess.room_tournament, 0);
+        assert!(sess.room_quick_coop);
+
+        // Returning to a chat channel (visit absent) clears room_tournament and room_quick_coop.
         update_session_from_events(
             &mut sess,
             &[json!({

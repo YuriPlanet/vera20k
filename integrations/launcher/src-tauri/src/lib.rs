@@ -567,6 +567,7 @@ async fn lobby_create_room(
     password: Option<String>,
     ranked: Option<bool>,
     tournament: Option<u32>,
+    quick_match: Option<bool>,
 ) -> Result<LobbyEventsPayload, String> {
     lobby
         .create_room(
@@ -576,6 +577,7 @@ async fn lobby_create_room(
             password.as_deref().unwrap_or(""),
             ranked.unwrap_or(true),
             tournament.unwrap_or(0),
+            quick_match.unwrap_or(false),
         )
         .await
 }

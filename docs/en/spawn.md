@@ -45,8 +45,9 @@ mode's digest in `game_modes`, the `map` given (`file`, `byte_length`, `digest` 
 `map_metadata.digest`, `source_sha256` for `ExpectedMapDigest`, `effective_digest`) and its
 `max_start_waypoints`, the `Side=` values (`countries`), the `Color=` values (`colors`), the
 `campaigns` a single-player launch may start (each mission's `scenario`, `name` and the `briefing`
-text the game shows, empty when it has none), the official 2-player retail maps eligible for Quick
-Match (`quick_match_maps`, `{file, name}` in catalog order), and `"generate_map": true` when the
+text the game shows, empty when it has none), the official 2-player Yuri's Revenge retail maps from
+`missionsmd.pkt` eligible for Quick Match (`quick_match_maps`, `{file, name}` in catalog order;
+empty in classic RA2 mode and on standalone client installs), and `"generate_map": true` when the
 build has the random-map command below. A build without it
 lacks the field and would start the game for `--generate-map`, so check it first.
 `max_offline_houses` is the most houses a launch with one human and no `[Relay]` section seats,
