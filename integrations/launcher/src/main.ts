@@ -7458,8 +7458,7 @@ function renderTeamMenuOptionsHtml(
   seats: readonly TeamSeatView[],
   mustAlly: boolean,
   maxTeams: number,
-  includeCoreTools = true,
-  placeholder?: string
+  includeCoreTools = true
 ): string {
   const tt = tr().teamTools;
   const refusals = getTeamToolRefusals(seats, mustAlly, maxTeams);
@@ -7467,8 +7466,9 @@ function renderTeamMenuOptionsHtml(
     const ref = refusals[tool];
     return `<option value="${tool}" ${ref ? 'disabled' : ''}>${esc(formatTeamToolLabel(tool, ref))}</option>`;
   };
+  // The list shows its full name, as VERA's own Skirmish page and rooms do.
   return `
-    <option value="" selected disabled>${esc(placeholder || tt.quickTeamSetup)}</option>
+    <option value="" selected disabled>${esc(tt.quickTeamSetup)}</option>
     ${includeCoreTools ? `${opt('starts')}${opt('colors')}${opt('balance')}` : ''}
     <optgroup label="${esc(tt.quickTeamsHeading)}">
       ${TEAM_PRESET_IDS.map((p) => opt(p)).join('')}
@@ -7478,7 +7478,6 @@ function renderTeamMenuOptionsHtml(
 
 function renderSeatMenuOptionsHtml(
   counts: SeatCounts,
-  placeholder?: string,
   extraActions: readonly SeatActionItem[] = []
 ): string {
   const tt = tr().teamTools;
@@ -7488,8 +7487,9 @@ function renderSeatMenuOptionsHtml(
     if (removeIdx >= 0) items.splice(removeIdx, 0, ...extraActions);
     else items.push(...extraActions);
   }
+  // The list shows its full name, as VERA's own Skirmish page and rooms do.
   return `
-    <option value="" selected disabled>${esc(placeholder || tt.bulkSeatActions)}</option>
+    <option value="" selected disabled>${esc(tt.bulkSeatActions)}</option>
     ${items
       .map(
         (item) =>
@@ -11840,10 +11840,10 @@ function renderRoomStudio(stage: HTMLElement): void {
               isHost
                 ? `<span class="mx-1 h-3.5 w-px bg-[#52a0f2]/20 shrink-0"></span>
                   <select id="room-team-menu" class="inline-select h-7 w-auto min-w-[5.6rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.quickTeamSetup)}">
-                    ${renderTeamMenuOptionsHtml(roomSeatViews, roomMode.must_ally, roomMode.class === 'Cooperative' ? 0 : 15, false, L('Presets', '快捷分队', 'Vorlagen', 'จัดทีมด่วน', 'Chia đội'))}
+                    ${renderTeamMenuOptionsHtml(roomSeatViews, roomMode.must_ally, roomMode.class === 'Cooperative' ? 0 : 15, false)}
                   </select>
                   <select id="room-seat-menu" class="inline-select h-7 w-auto min-w-[4.8rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.bulkSeatActions)}">
-                    ${renderSeatMenuOptionsHtml(roomSeatCounts, L('Seats', '座位', 'Plätze', 'ที่นั่ง', 'Chỗ ngồi'))}
+                    ${renderSeatMenuOptionsHtml(roomSeatCounts)}
                   </select>`
                 : ''
             }
@@ -16750,10 +16750,10 @@ function renderSkirmishPreview(stage: HTMLElement): void {
             <button id="sk-colors-btn" ${teamsInUse(skSeatViews).length < 2 ? 'disabled' : ''} title="${esc(rTr.teamColors)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${teamsInUse(skSeatViews).length < 2 ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Colors', '配色', 'Farben', 'สีทีม', 'Màu đội'))}</button>
             <span class="mx-1 h-3.5 w-px bg-[#52a0f2]/20 shrink-0"></span>
             <select id="sk-team-menu" class="inline-select h-7 w-auto min-w-[5.6rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.quickTeamSetup)}">
-              ${renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true, L('Presets', '快捷分队', 'Vorlagen', 'จัดทีมด่วน', 'Chia đội'))}
+              ${renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true)}
             </select>
             <select id="sk-seat-menu" class="inline-select h-7 w-auto min-w-[4.8rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.bulkSeatActions)}">
-              ${renderSeatMenuOptionsHtml(skSeatCounts, L('Seats', '座位', 'Plätze', 'ที่นั่ง', 'Chỗ ngồi'), skExtraSeatActions)}
+              ${renderSeatMenuOptionsHtml(skSeatCounts, skExtraSeatActions)}
             </select>
           </div>
         </div>

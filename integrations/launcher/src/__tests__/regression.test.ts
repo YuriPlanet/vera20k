@@ -1561,6 +1561,9 @@ describe('Frontend regression suite', () => {
     // Bulk Seat Actions: Fill with Brutal AI fills up to the map's 12-player capacity
     const seatMenu = document.querySelector<HTMLSelectElement>('#sk-seat-menu')!;
     expect(seatMenu).not.toBeNull();
+    // Both lists show their full names, as VERA's own Skirmish page does
+    expect(seatMenu.options[0].textContent).toBe('Bulk Seat Actions');
+    expect(document.querySelector<HTMLSelectElement>('#sk-team-menu')!.options[0].textContent).toBe('Quick Team Setup');
     seatMenu.value = 'fill-hard';
     seatMenu.dispatchEvent(new Event('change'));
     expect(app.state.skirmish.seats.length).toBe(12);
@@ -1695,6 +1698,9 @@ describe('Frontend regression suite', () => {
 
     // Close All Open Seats
     const roomSeatMenu = document.querySelector<HTMLSelectElement>('#room-seat-menu')!;
+    // Both lists show their full names, as VERA's own rooms do
+    expect(roomSeatMenu.options[0].textContent).toBe('Bulk Seat Actions');
+    expect(document.querySelector<HTMLSelectElement>('#room-team-menu')!.options[0].textContent).toBe('Quick Team Setup');
     roomSeatMenu.value = 'close-all';
     roomSeatMenu.dispatchEvent(new Event('change'));
     expect(app.state.activeRoom.closedSeats).toBe(app.state.activeRoom.maxUsers - initialHumans);
@@ -4513,7 +4519,7 @@ describe('Frontend regression suite', () => {
     const menuItems = Array.from(document.querySelectorAll<HTMLButtonElement>('#vera-select-menu [data-select-opt-idx]')).map(
       (b) => b.textContent?.trim()
     );
-    expect(menuItems).not.toContain('Presets');
+    expect(menuItems).not.toContain('Quick Team Setup');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
     const creditsSel = document.getElementById('room-credits-sel') as HTMLSelectElement;
