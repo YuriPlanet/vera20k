@@ -2812,7 +2812,7 @@ Type=BogusType
         let ini = IniFile::from_str(
             "[Strike]\nType=GenericWarhead\nSW.Warhead=Payload\nSW.Damage=75\n\
              [Delivery]\nType=UnitDelivery\nDeliver.Types=UNIT\n\
-             [Reveal]\nType=PsychicReveal\nMoney.Amount=-500\nRechargeTime=2\n\
+             [Reveal]\nType=PsychicReveal\nRechargeTime=2\n\
              Action=PsychicReveal\nRange=7\nLineMultiplier=2\nSW.RequiresTarget=unknown-mask\n",
         );
         for id in ["Strike", "Delivery"] {
