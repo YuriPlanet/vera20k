@@ -910,6 +910,16 @@ impl ObjectType {
         self.placement_preview_translucency
     }
 
+    /// Phobos `StartFacing=`; `None` inherits `[General] BuildingStartFacing=`.
+    pub fn start_facing(&self) -> Option<i32> {
+        self.start_facing
+    }
+
+    /// Phobos `StartFacing.Random=`; `None` inherits the rules global.
+    pub fn start_facing_random(&self) -> Option<bool> {
+        self.start_facing_random
+    }
+
     /// Native fixed-ART ShadowIndex, retained by the ordered Type reader.
     pub const fn voxel_shadow_index(&self) -> i32 {
         self.voxel_shadow_index

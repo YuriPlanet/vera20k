@@ -623,6 +623,35 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
+        // Phobos `[General] BuildingStartFacing[.Random]` and a BuildingType's
+        // `StartFacing[.Random]` decide the direction a new building appears
+        // in, so they are part of the match's identity while Phobos plays.
+        // A stock game that authors none of them hashes nothing.
+        let building_start_facing_changed = self.general.building_start_facing != 0
+            || self.general.building_start_facing_random
+            || self.object_list.iter().any(|object| {
+                object.category == crate::rules::object_type::ObjectCategory::Building
+                    && (object.start_facing().is_some() || object.start_facing_random().is_some())
+            });
+        if self.phobos && building_start_facing_changed {
+            b"phobos-building-start-facing-v1".hash(&mut hasher);
+            self.general.building_start_facing.hash(&mut hasher);
+            self.general.building_start_facing_random.hash(&mut hasher);
+            self.object_list
+                .iter()
+                .filter(|object| {
+                    object.category == crate::rules::object_type::ObjectCategory::Building
+                })
+                .map(|object| {
+                    (
+                        &object.id,
+                        object.start_facing(),
+                        object.start_facing_random(),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
+        }
         if self.object_list.iter().any(|object| {
             object.health_bar_permanent()
                 || object.health_bar_hide()
