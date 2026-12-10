@@ -768,7 +768,8 @@ fn after_loading(error_card: bool, rules_loaded: bool, straight_to_match: bool) 
 
 /// The game is left in the ordinary way. A start still on its way to the menu
 /// did not fail, the player closed it; one that ended on the error card did,
-/// whenever the card came up, and Quit is the card's only way out.
+/// whenever the card came up and whichever way off it the player took (Quit,
+/// or the app bundle's and the AppImage's Try Again).
 fn on_leaving(error_card: bool) -> Verdict {
     if error_card {
         Verdict::Failed

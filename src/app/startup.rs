@@ -26,6 +26,9 @@ pub(crate) struct Startup {
     /// The "import game files" dialog on the startup-failure card: what step it
     /// is on, and therefore which buttons the card shows.
     asset_import: AssetImport,
+    /// A folder the startup-failure card's Open Folder could not show: the
+    /// card says where it is instead.
+    unopened_folder: Option<std::path::PathBuf>,
 }
 
 impl Startup {
@@ -37,6 +40,7 @@ impl Startup {
             status_drawn: false,
             status_card: CardUi::default(),
             asset_import: AssetImport::default(),
+            unopened_folder: None,
         }
     }
 
@@ -101,5 +105,16 @@ impl Startup {
     /// The import dialog, for the status card that steps it.
     pub(crate) fn asset_import_mut(&mut self) -> &mut AssetImport {
         &mut self.asset_import
+    }
+
+    /// The folder Open Folder could not show, for the card to name.
+    pub(crate) fn unopened_folder(&self) -> Option<&std::path::Path> {
+        self.unopened_folder.as_deref()
+    }
+
+    /// Open Folder could not show `folder`: a button that only writes to the
+    /// log looks broken.
+    pub(crate) fn set_unopened_folder(&mut self, folder: std::path::PathBuf) {
+        self.unopened_folder = Some(folder);
     }
 }

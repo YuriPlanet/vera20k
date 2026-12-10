@@ -2781,8 +2781,8 @@ impl ApplicationHandler for App {
         }
         // Asked once AppKit has launched and activated the app; macOS keeps a
         // chooser from any other process behind the app the player was using.
-        if std::mem::take(&mut self.ask_for_game_folder) && !super::app_bundle::ensure_game_folder()
-        {
+        let game_folder_setup = std::mem::take(&mut self.ask_for_game_folder);
+        if game_folder_setup && !super::app_bundle::ensure_game_folder() {
             log::info!("No game folder chosen; exiting");
             event_loop.exit();
             return;
@@ -2819,6 +2819,9 @@ impl ApplicationHandler for App {
             self.spawn_request
                 .as_ref()
                 .and_then(crate::app::frontend::cncnet_spawn::SpawnRequest::room_ra2_mode),
+            game_folder_setup
+                .then(super::app_bundle::own_game_folder)
+                .flatten(),
         );
         let result = if capture_dimensions.is_some() {
             result.and_then(super::initialize::InitializationStep::finish_synchronously)
