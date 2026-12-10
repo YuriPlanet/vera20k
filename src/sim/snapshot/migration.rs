@@ -271,6 +271,13 @@ const PHOBOS_SPAWNER_CTOR: &[u8] = &[
     1, 0, 0, 0, 0, 0, 0, 0, 1, // cells_per_anim: low 1, high 0, values 1
     0, // particle: None
 ];
+// VERA's experimental per-factory production queues keep the orders waiting
+// for a factory (`ProductionState::demand`); `FactoryHolder` gains
+// `PlayerBuilding` and `Command` the three per-factory orders, appended so
+// the older tags keep their places. Every earlier world played without the
+// switch, so it converts with no waiting order.
+const PER_FACTORY_QUEUES: u32 = 0xD0D3_C2A0;
+const PER_FACTORY_DEMAND: (&str, &[&str]) = ("ProductionState", &["demand"]);
 
 /// An empty `AttachEffectList` as the codec writes it: one zero length.
 const EMPTY_ATTACH_EFFECT_LIST: &[u8] = &[0; 8];
@@ -319,7 +326,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_JUMPJET_CLIMB
+        && snapshot_layout() == PER_FACTORY_QUEUES
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2317,23 +2324,33 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
-        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE | PHOBOS_INSIGNIA => &[],
+        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE | PHOBOS_INSIGNIA
+        | PHOBOS_JUMPJET_CLIMB => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
-    // only the custom-insignia extension is newer.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_INSIGNIA {
-        &[CRASH_ROT]
+    // only the custom-insignia extension is newer. No earlier writer stores
+    // the per-factory waiting orders.
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_JUMPJET_CLIMB {
+        &[PER_FACTORY_DEMAND]
+    } else if source == PHOBOS_INSIGNIA {
+        &[CRASH_ROT, PER_FACTORY_DEMAND]
     } else if source == PHOBOS_PIP_SCALE {
-        &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
+        &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT, PER_FACTORY_DEMAND]
     } else if source == PHOBOS_ORE_SPAWNERS {
-        &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
+        &[
+            WEED_STORAGE,
+            PROCESSED_TYPE_INSIGNIA,
+            CRASH_ROT,
+            PER_FACTORY_DEMAND,
+        ]
     } else {
         &[
             TERRAIN_READ_SPAWNER,
             WEED_STORAGE,
             PROCESSED_TYPE_INSIGNIA,
             CRASH_ROT,
+            PER_FACTORY_DEMAND,
         ]
     };
     Some(save_codec::PreviousLayout {
@@ -2369,7 +2386,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | BOT_SEATS
             | PHOBOS_ORE_SPAWNERS
             | PHOBOS_PIP_SCALE
-            | PHOBOS_INSIGNIA => &[],
+            | PHOBOS_INSIGNIA
+            | PHOBOS_JUMPJET_CLIMB => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2409,7 +2427,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | BOT_SEATS
             | PHOBOS_ORE_SPAWNERS
             | PHOBOS_PIP_SCALE
-            | PHOBOS_INSIGNIA => &[],
+            | PHOBOS_INSIGNIA
+            | PHOBOS_JUMPJET_CLIMB => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2440,7 +2459,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_JUMPJET_CLIMB {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PER_FACTORY_QUEUES {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2598,7 +2617,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_JUMPJET_CLIMB
+            || snapshot_layout() != PER_FACTORY_QUEUES
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2703,7 +2722,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_JUMPJET_CLIMB);
+        assert_eq!(snapshot_layout(), PER_FACTORY_QUEUES);
     }
 
     #[test]
@@ -2765,6 +2784,7 @@ mod tests {
                 WEED_STORAGE,
                 PROCESSED_TYPE_INSIGNIA,
                 CRASH_ROT,
+                PER_FACTORY_DEMAND,
             ]
         );
 
@@ -2794,7 +2814,12 @@ mod tests {
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
+            &[
+                WEED_STORAGE,
+                PROCESSED_TYPE_INSIGNIA,
+                CRASH_ROT,
+                PER_FACTORY_DEMAND
+            ]
         );
 
         let state = crate::sim::economy::Economy::default();
@@ -2814,7 +2839,7 @@ mod tests {
         assert!(previous.absent_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
+            &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT, PER_FACTORY_DEMAND]
         );
     }
 
@@ -2824,7 +2849,31 @@ mod tests {
         assert!(previous.absent_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
         assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[CRASH_ROT]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[CRASH_ROT, PER_FACTORY_DEMAND]
+        );
+    }
+
+    /// The jumpjet-climb writer lacks only the per-factory waiting orders,
+    /// and a production state it wrote reads back with none.
+    #[test]
+    fn the_jumpjet_climb_writer_lacks_only_the_per_factory_waiting_orders() {
+        let previous = previous_layout(PHOBOS_JUMPJET_CLIMB).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[PER_FACTORY_DEMAND]);
+
+        let state = crate::sim::production::ProductionState::default();
+        let old = save_codec::serialize_previous(&state, &previous).unwrap();
+        assert!(old.len() < save_codec::serialize(&state).unwrap().len());
+        let mut missing = Vec::new();
+        let (decoded, rest): (crate::sim::production::ProductionState, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 1, "only the waiting orders are absent");
+        assert!(decoded.demands().is_empty());
     }
 
     #[test]
@@ -3386,7 +3435,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_JUMPJET_CLIMB);
+            assert_eq!(migrated.layout, PER_FACTORY_QUEUES);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -3478,7 +3527,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_JUMPJET_CLIMB
+            || snapshot_layout() != PER_FACTORY_QUEUES
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

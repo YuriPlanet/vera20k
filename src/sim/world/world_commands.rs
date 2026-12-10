@@ -268,6 +268,17 @@ impl Selection {
 }
 
 impl Simulation {
+    /// VERA `PerFactoryQueues=yes` plays for the houses people control: a
+    /// computer house's order (a Wasm module's, a bot seat's) keeps stock
+    /// production.
+    fn plays_per_factory<'k>(&self, rules: &RuleSet, owner: impl Into<InternKey<'k>>) -> bool {
+        rules.general.per_factory_queues
+            && self
+                .interner
+                .key_id(owner.into())
+                .is_some_and(|owner| super::owner_is_human(&self.session, &self.houses, owner))
+    }
+
     /// Execute4C70E1..4C718A hands the packet selector to the existing House
     /// production owners. Keep it intact until this call; neither the issuing
     /// client's type interner nor its then-current Factory head is authority.
@@ -305,6 +316,38 @@ impl Simulation {
                 type_index: event.type_index,
                 naval: event.naval != 0,
             };
+            // VERA `PerFactoryQueues=yes`: a native production event names
+            // its type for any of the house's factories (ALL), as a
+            // per-factory order with nothing selected does.
+            if self.plays_per_factory(rules, owner)
+                && let Some(object) = selection.object_type(rules)
+            {
+                let type_id = object.id.as_str();
+                return match event.event {
+                    ProductionEvent::Produce => {
+                        production::queue_demand(self, rules, owner, type_id, &[], false, effects)
+                    }
+                    ProductionEvent::Suspend => {
+                        CommandRefusal::Other.unless(production::suspend_at_factory(
+                            self,
+                            owner,
+                            production::category_for_object(object),
+                            &[],
+                            None,
+                        ))
+                    }
+                    ProductionEvent::Abandon | ProductionEvent::AbandonAll => CommandRefusal::Other
+                        .unless(production::cancel_demand(
+                            self,
+                            rules,
+                            owner,
+                            type_id,
+                            &[],
+                            event.event == ProductionEvent::AbandonAll,
+                            effects,
+                        )),
+                };
+            }
             return match event.event {
                 ProductionEvent::Produce => {
                     production::enqueue_selected(self, rules, owner, selection, effects, false)
@@ -1261,7 +1304,8 @@ impl Simulation {
             )),
             // Production events act on the event's own house (the
             // EventClass header's house id); the payload names no owner.
-            Command::QueueProduction { type_id } => {
+            Command::QueueProduction { type_id }
+            | Command::QueueProductionAtFactory { type_id, .. } => {
                 // VERA: a Wasm module's house order passes the checks its
                 // house's player would (RFC 0001 6g), where a computer
                 // house's own CanBuild asks no prerequisites.
@@ -1285,6 +1329,27 @@ impl Simulation {
                 {
                     return Err(CommandRefusal::Prerequisite);
                 }
+                // VERA `PerFactoryQueues=yes`: the order waits for a factory
+                // in its scope (docs/en/multi-factory-production.md).
+                if self.plays_per_factory(rules, command_owner) {
+                    let (scope, repeat) = match cmd {
+                        Command::QueueProductionAtFactory {
+                            scope_buildings,
+                            repeat,
+                            ..
+                        } => (&scope_buildings[..], *repeat),
+                        _ => (&[][..], false),
+                    };
+                    return production::queue_demand(
+                        self,
+                        rules,
+                        command_owner,
+                        *type_id,
+                        scope,
+                        repeat,
+                        frame_effects,
+                    );
+                }
                 production::production_selection(&self.interner, rules, *type_id).and_then(
                     |selection| {
                         production::enqueue_selected(
@@ -1298,7 +1363,25 @@ impl Simulation {
                     },
                 )
             }
-            Command::SuspendProduction { category } => {
+            Command::SuspendProduction { category }
+            | Command::SuspendProductionAtFactory { category, .. } => {
+                if self.plays_per_factory(rules, command_owner) {
+                    let (scope, type_id) = match cmd {
+                        Command::SuspendProductionAtFactory {
+                            scope_buildings,
+                            type_id,
+                            ..
+                        } => (&scope_buildings[..], *type_id),
+                        _ => (&[][..], None),
+                    };
+                    return CommandRefusal::Other.unless(production::suspend_at_factory(
+                        self,
+                        command_owner,
+                        *category,
+                        scope,
+                        type_id,
+                    ));
+                }
                 CommandRefusal::Other.unless(production::suspend_production(
                     &self.interner,
                     &mut self.production,
@@ -1379,7 +1462,25 @@ impl Simulation {
                     frame_effects,
                 )
             }
-            Command::CancelProductionByType { type_id, all } => {
+            Command::CancelProductionByType { type_id, all }
+            | Command::CancelProductionAtFactory { type_id, all, .. } => {
+                if self.plays_per_factory(rules, command_owner) {
+                    let scope = match cmd {
+                        Command::CancelProductionAtFactory {
+                            scope_buildings, ..
+                        } => &scope_buildings[..],
+                        _ => &[][..],
+                    };
+                    return CommandRefusal::Other.unless(production::cancel_demand(
+                        self,
+                        rules,
+                        command_owner,
+                        *type_id,
+                        scope,
+                        *all,
+                        frame_effects,
+                    ));
+                }
                 let naval = self
                     .interner
                     .object_type(*type_id, rules)

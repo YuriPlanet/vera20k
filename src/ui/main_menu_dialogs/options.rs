@@ -1181,10 +1181,15 @@ pub enum LauncherCheckboxId {
     /// Experimental: the sidebar splits Vehicles into Vehicles, Aircraft and
     /// Naval tabs (`[VERA] SidebarSixTabs=`), under `ExperimentalMaster`.
     SidebarSixTabs,
+    /// Experimental: every factory building has its own production queue
+    /// (`[VERA] PerFactoryQueues=`), under `ExperimentalMaster`. A rule
+    /// switch the next offline scenario reads (`rules::personal_rules`);
+    /// network games play without it.
+    PerFactoryQueues,
 }
 
 impl LauncherCheckboxId {
-    pub const COUNT: usize = Self::SidebarSixTabs as usize + 1;
+    pub const COUNT: usize = Self::PerFactoryQueues as usize + 1;
 
     /// Whether the box is an experimental feature under `ExperimentalMaster`.
     pub const fn is_experimental(self) -> bool {
@@ -1192,7 +1197,7 @@ impl LauncherCheckboxId {
         if matches!(self, Self::TouchHudCompactDrawers) {
             return true;
         }
-        matches!(self, Self::SidebarSixTabs)
+        matches!(self, Self::SidebarSixTabs | Self::PerFactoryQueues)
     }
 
     /// Whether a toggle publishes: retail's three apply with the accepted
@@ -1421,6 +1426,7 @@ pub const ROWS: &[Row] = {
             "ExperimentalMaster"
         ),
         row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
+        row!(Experimental, Checkbox(PerFactoryQueues), "PerFactoryQueues"),
         #[cfg(target_os = "android")]
         row!(
             Experimental,
