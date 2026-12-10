@@ -129,11 +129,14 @@ Jumpjet 处于 `Ground` 时还会同时设置 `PrimaryFacing`；有炮塔的单�
 - `src/sim/world/display_registry.rs`：Air 图层锁定。
 - `src/sim/combat/parallel_fire.rs` 与 `src/sim/combat/world_fire.rs`：把
   Phase 3 决策中的 `OmniFire` 瞄准带到开火访问。
+- `tools/spatial_oracle/jumpjet_climb.py`：选中的斜向拐角格的原版地面采样。
 
 ## 残留
 
-- 预判用 Phobos 的截断三角函数按整数格步采样；拐角旁格规则已复现，但除平
-  地和斜线夹具外尚未用原生捕获验证。
+- 预判用 Phobos 的截断三角函数按整数格步采样；拐角旁格规则已复现，
+  `tools/spatial_oracle/jumpjet_climb.json` 对选中的拐角格执行原版地面查询，
+  覆盖 level 与桥面用例；完整预判仍是 Phobos 扩展代码，不是重放的 gamemd
+  例程。
 - `JumpjetClimbIgnoreBuilding=` 是高度规则而非碰撞：低空 Jumpjet 会明显穿
   过建筑，Phobos 文档也是这样描述的。
 - `JumpjetRotateOnCrash=` 在 Phobos 中标注为后续可能调整；VERA 跟随当前

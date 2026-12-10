@@ -154,12 +154,17 @@ Locomotor.
 - `src/sim/world/display_registry.rs`: die Air-Ebenen-Sperre.
 - `src/sim/combat/parallel_fire.rs` und `src/sim/combat/world_fire.rs`: die
   `OmniFire`-Ausrichtung von der Phase-3-Entscheidung bis zum Feuern.
+- `tools/spatial_oracle/jumpjet_climb.py`: native Bodenproben der ausgewählten
+  diagonalen Eckzellen.
 
 ## Restpunkte
 
 - Die Vorausschau tastet ganzzahlige Zellschritte mit Phobos' abschneidender
-  Trigonometrie ab; die Eck-Nachbarzellenregel ist nachgebildet, aber außer
-  flachen und diagonalen Fixtures nicht gegen einen nativen Capture geprüft.
+  Trigonometrie ab; die Eck-Nachbarzellenregel ist nachgebildet, und
+  `tools/spatial_oracle/jumpjet_climb.json` führt die ursprüngliche
+  Bodenabfrage für die ausgewählten Eckzellen aus, einschließlich Level- und
+  Brückenfällen. Die vollständige Vorausschau bleibt ein Phobos-Extension-
+  Rumpf, keine nachgespielte gamemd-Routine.
 - `JumpjetClimbIgnoreBuilding=` ist eine Höhenregel, keine Kollision: Ein
   tieffliegender Jumpjet kann sichtbar durch ein Gebäude fliegen, wie Phobos
   dokumentiert.

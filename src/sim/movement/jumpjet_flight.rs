@@ -3461,6 +3461,56 @@ mod tests {
         assert_eq!(predicted.0, BRIDGE_DECK_HEIGHT_LEPTONS);
     }
 
+    /// Phobos `getAntiAliasingCell` must pick the side named by the native
+    /// floor corpus, not the other diagonal neighbour. The corpus executes
+    /// `MapClass::GetCellFloorHeight` at the sampled cells and supplies their
+    /// level/bridge values to the production predictor.
+    #[test]
+    fn phobos_predictor_matches_native_diagonal_side_cells() {
+        let trig = TrigTable::embedded();
+        let rows: Value = serde_json::from_str(crate::test_fixture::text(
+            "tools/spatial_oracle/jumpjet_climb.json",
+        ))
+        .expect("corpus parses");
+        let rows = rows.as_array().expect("row list");
+        assert_eq!(rows.len(), 6);
+        for row in rows {
+            let name = row["name"].as_str().expect("row name");
+            let input = &row["input"];
+            let start = &input["start"];
+            let mut host = edge_host(trig, Vec::new(), Vec::new());
+            host.location = [
+                int(&start[0]) as i32,
+                int(&start[1]) as i32,
+                int(&start[2]) as i32,
+            ];
+            host.frame = 0;
+            host.phobos = true;
+            for cell in input["cells"].as_array().expect("cells") {
+                let at = (int(&cell["cell"][0]) as i16, int(&cell["cell"][1]) as i16);
+                let level = int(&cell["level"]) as i32;
+                if cell["bridge"].as_bool().expect("bridge") {
+                    host.bridges.push(at);
+                } else {
+                    let height =
+                        level.wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS);
+                    host.tops.push((at, height));
+                }
+            }
+            let mut params = JumpjetFlightParams::default();
+            params.climb_ignore_building = input["ignore_building"].as_bool().expect("ignore");
+            let mut flight = eastbound_flight(input["speed"].as_f64().expect("speed"));
+            flight.facing.snap(int(&input["facing"]) as u16, host.frame);
+            let predicted =
+                predicted_reference_height(&params, &flight, [0, 0, 0], &host, host.location);
+            assert_eq!(
+                predicted.0,
+                int(&row["native"]["expected_max"]) as i32,
+                "{name}"
+            );
+        }
+    }
+
     /// Phobos `CrashROT=` replaces the stock `0x2D00` per-frame spin.
     #[test]
     fn crash_rot_replaces_the_stock_spin() {

@@ -143,12 +143,16 @@ did, without any key. When the Jumpjet is `Ground` it also turns
 - `src/sim/world/display_registry.rs`: the Air-layer lock.
 - `src/sim/combat/parallel_fire.rs` and `src/sim/combat/world_fire.rs`: the
   `OmniFire` aim carried from the Phase 3 decision to the fire visit.
+- `tools/spatial_oracle/jumpjet_climb.py`: native floor samples for the
+  selected diagonal side cells.
 
 ## Residuals
 
 - The predictor samples integer cell steps with Phobos's truncating
-  trigonometry; the corner side-cell rule is reproduced but not exercised
-  against a native capture beyond the flat and diagonal fixtures.
+  trigonometry; the corner side-cell rule is reproduced, and
+  `tools/spatial_oracle/jumpjet_climb.json` executes the original floor lookup
+  for the selected corner cells, including level and bridge cases. The full
+  predictor remains a Phobos extension body, not a replayed gamemd routine.
 - `JumpjetClimbIgnoreBuilding=` is a height rule, not collision: a low-flying
   Jumpjet can visibly pass through a building, as Phobos documents.
 - `JumpjetRotateOnCrash=` is marked for later adjustment in Phobos; VERA

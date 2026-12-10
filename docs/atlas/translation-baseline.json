@@ -1819,13 +1819,13 @@
     },
     "de/phobos-jumpjet-climb.md": {
       "source": "en/phobos-jumpjet-climb.md",
-      "sourceHash": "13dab824367ade70ae88451fcaabe72f00353a62ead0dabdeecf4e469f600261",
-      "translationHash": "dc1795c46455b2e022baa26c1677e999ce0063f2f26636eeab5e1b055e0402f7"
+      "sourceHash": "be2f200b3c16d004329bdc4eb810c0e137d6c428f9d6861295ccf667276f1de5",
+      "translationHash": "894fc295995a1da0ee9288a2159ef56c2c58dd5341965e59c1e80984fc872697"
     },
     "zh-CN/phobos-jumpjet-climb.md": {
       "source": "en/phobos-jumpjet-climb.md",
-      "sourceHash": "13dab824367ade70ae88451fcaabe72f00353a62ead0dabdeecf4e469f600261",
-      "translationHash": "b52f9d8107de6e349151dc0901b6c327fa0399bf51f114e2e78237cb606cc20e"
+      "sourceHash": "be2f200b3c16d004329bdc4eb810c0e137d6c428f9d6861295ccf667276f1de5",
+      "translationHash": "bc56b65227a16612200e4ee440f46657793394116cfd7c681bd74e63523ebd0c"
     }
   }
 }
