@@ -37,6 +37,8 @@ sidebar midpoint `+50` on X and row 2 on Y. It is gated by
 - `UseWeeds.ReadinessAnimationPercentage=` (default 0.9) drives the
   almost-ready animation stage; below the amount the timer rests at 15 frames
   once the store reaches this fraction, and 915 frames below it.
+- `ShowTimer=` is forced off for a weed-charged Super, as Phobos does, so a
+  mod's `ShowTimer=yes` cannot make it draw a recharge countdown.
 
 `Type=ChemMissile` no longer exists; a Chem Missile can be rebuilt from an
 ordinary Super with these keys.

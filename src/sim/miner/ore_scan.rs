@@ -210,9 +210,9 @@ fn tiberium_value(
 }
 
 /// The scan's ranking value. Ore uses `CellClass::Get_Tiberium_Value`; a
-/// weed cell has no `TiberiumClass`, so its `OverlayData` ranks equal ring
-/// hits (native `Search_For_Weed @ 0x004DD150` keeps the last hit in the
-/// first ring, which [`best_in_rings`]'s `tie_last` reproduces).
+/// weed cell has no value at all in `Search_For_Weed @ 0x004DD150` — every
+/// admitted cell ties, and [`best_in_rings`]'s `tie_last` keeps the last hit in
+/// the first ring (the native ring body writes `bestcell` on each hit).
 fn harvest_field_value(
     field: HarvestField,
     overlays: Option<&OverlayGrid>,
@@ -222,9 +222,7 @@ fn harvest_field_value(
 ) -> Result<i32, TiberiumImageError> {
     match field {
         HarvestField::Ore => tiberium_value(overlays, rules, overlay_registry, cell),
-        HarvestField::Weed => Ok(overlays
-            .filter(|grid| cell.0 < grid.width() && cell.1 < grid.height())
-            .map_or(0, |grid| i32::from(grid.cell(cell.0, cell.1).overlay_data))),
+        HarvestField::Weed => Ok(1),
     }
 }
 
@@ -903,6 +901,28 @@ mod tests {
     /// The original4DCF26..4DCF97 query seam, excluding the prior playfield
     /// gate and later LandType/CanEnter. Expected arguments and reach verdicts
     /// come from native execution, not from the Rust scan.
+    #[test]
+    fn weed_rings_keep_the_last_equal_hit() {
+        // `Search_For_Weed` (0x004DD150) writes `bestcell` on every admitted
+        // cell and stops at the first ring with any hit. Every weed cell has
+        // the same rank, so the last visited cell of ring 1 wins.
+        let mut visited = Vec::new();
+        let chosen = best_in_rings(None, None, (10, 10), 2, true, |_, _, candidate| {
+            visited.push(candidate);
+            Ok(Some(((candidate.0 as u16, candidate.1 as u16), 1)))
+        })
+        .unwrap();
+        assert_eq!(chosen, Some((11, 11)));
+        assert_eq!(visited.len(), 12, "a full ring visits 12 cells");
+
+        // The ore scan keeps its strict comparison: the first equal hit wins.
+        let chosen = best_in_rings(None, None, (10, 10), 2, false, |_, _, candidate| {
+            Ok(Some(((candidate.0 as u16, candidate.1 as u16), 1)))
+        })
+        .unwrap();
+        assert_eq!(chosen, Some((9, 9)));
+    }
+
     #[test]
     fn native_bridge_harvest_reach_matches_all_seven_original_seams() {
         use crate::rules::ini_parser::IniFile;

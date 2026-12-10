@@ -141,6 +141,13 @@ pub(crate) fn draw_weeds_counter(
         return;
     }
     let text = total.max(0).to_string();
+    let tint = side.color.map_or(tint, |color| {
+        [
+            f32::from(color[0]) / 255.0,
+            f32::from(color[1]) / 255.0,
+            f32::from(color[2]) / 255.0,
+        ]
+    });
     let width = font.text_width(&text) as f32;
     let center = view.panel_rect.x + view.panel_rect.w / 2.0 + 50.0 + side.offset[0] as f32;
     let x = (center - width / 2.0).round();
@@ -283,7 +290,7 @@ mod tests {
 
         let side = crate::rules::phobos_weeds_counter::WeedsCounterSideSettings {
             offset: [10, -4],
-            color: None,
+            color: Some([255, 128, 0]),
         };
         let mut hud = TextHud::default();
         hud.begin();
@@ -304,6 +311,7 @@ mod tests {
             (view.panel_rect.x + view.panel_rect.w / 2.0 + 50.0 + 10.0 - width / 2.0).round();
         assert_eq!(first.position[0], expected_x);
         assert_eq!(first.position[1], view.panel_rect.y.round() + 2.0 - 4.0);
+        assert_eq!(first.tint, [1.0, 128.0 / 255.0, 0.0]);
     }
 
     #[test]

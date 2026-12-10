@@ -1983,12 +1983,33 @@ pub fn superweapon_views_for_owner(
             continue;
         };
         let paid_source = paid_pair_source(rules, sw_type);
-        let display = inst.sidebar_display(
+        let mut display = inst.sidebar_display(
             sw_type,
             current_frame,
             charge_to_drain_ratio(rules, sw_type),
             ares,
         );
+        // Phobos cameo progress for a weed Super (`Hooks.cpp:130-145`):
+        // `StorageTimer` draws `store * 54 / Amount`, otherwise there is no
+        // progress bar; `Ready` keeps the ordinary full stage.
+        if sw_type.use_weeds && !inst.is_ready {
+            if sw_type.use_weeds_storage_timer {
+                let total = sim
+                    .houses
+                    .get(owner)
+                    .map_or(0, |house| house.economy().weed_storage_total());
+                display.stage = weeds_cameo_stage(
+                    total,
+                    sw_type
+                        .use_weeds_amount
+                        .unwrap_or(rules.general.weed_capacity),
+                );
+                display.draw_progress = true;
+            } else {
+                display.stage = 0;
+                display.draw_progress = false;
+            }
+        }
         let native_can_fire = if paid_source.is_some() {
             sim.paid_super_weapon_selection(*owner)
                 .is_some_and(|selection| selection.destination == inst.type_id)
@@ -2104,6 +2125,15 @@ pub fn superweapon_views_for_owner(
         });
     }
     views
+}
+
+/// Phobos `GetWeedsPercentage`'s cameo stage: `total * 54 / amount`, capped at
+/// 54. The store and amount are whole bales, so this stays integer.
+pub(crate) fn weeds_cameo_stage(total: i64, amount: i32) -> i32 {
+    if amount <= 0 {
+        return 0;
+    }
+    (total.max(0).saturating_mul(54) / i64::from(amount)).min(54) as i32
 }
 
 /// The decision `SuperClass_AI_UseWeeds` (hook `0x6CBD2C`) makes on one visit.
@@ -3664,7 +3694,7 @@ fn grant_super(
     if !instance.apply_grant_state(sw, rules, session.binary_frame(), one_time, on_hold) {
         return false;
     }
-    instance.timer_place = (sw.show_timer && !passive).then_some(place);
+    instance.timer_place = (sw.shows_timer() && !passive).then_some(place);
     if !sw.manual_control {
         Simulation::release_super_anim(substrate, super_weapons, owner, type_id);
     }

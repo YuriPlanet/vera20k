@@ -3,7 +3,7 @@
 //! The step is the branch's whole decision: the amount is consumed once, and
 //! below it the 15/915-frame timer values only stage the building animation.
 
-use super::weed_charge_step;
+use super::{weed_charge_step, weeds_cameo_stage};
 
 #[test]
 fn enough_weeds_consume_one_charge_and_are_ready() {
@@ -44,4 +44,14 @@ fn a_zero_amount_never_charges() {
     assert!(!step.ready);
     assert!(!step.consumed);
     assert_eq!(step.timer_left, 915);
+}
+
+#[test]
+fn the_storage_timer_stage_is_store_times_54_over_amount() {
+    assert_eq!(weeds_cameo_stage(0, 56), 0);
+    assert_eq!(weeds_cameo_stage(28, 56), 27);
+    assert_eq!(weeds_cameo_stage(55, 56), 53);
+    assert_eq!(weeds_cameo_stage(56, 56), 54);
+    assert_eq!(weeds_cameo_stage(500, 56), 54, "capped at a full clock");
+    assert_eq!(weeds_cameo_stage(10, 0), 0, "no division by zero");
 }

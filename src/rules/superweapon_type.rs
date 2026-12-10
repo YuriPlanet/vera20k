@@ -843,6 +843,13 @@ fn sw_range_or_radius(range: (f32, i32), default_radius: i32) -> (f32, i32) {
 }
 
 impl SuperWeaponType {
+    /// Phobos `SuperClass_AI_UseWeeds` forces `ShowTimer=false` for a
+    /// weed-charged Super (`Ext/SWType/Hooks.cpp:158`), so it never draws a
+    /// recharge countdown or takes the large-Super sidebar zone.
+    pub fn shows_timer(&self) -> bool {
+        self.show_timer && !self.use_weeds
+    }
+
     /// Whether this type's `Action=` (`+0xBC`) is the ActionType named
     /// `action`. An absent `Action=` keeps the constructor's action 0, `None`.
     pub fn has_action(&self, action: &str) -> bool {
@@ -2808,9 +2815,10 @@ DisableableFromShell=yes
         let ini = IniFile::from_str(
             "[ChemMissile]\nType=GenericWarhead\n\
              UseWeeds=yes\nUseWeeds.Amount=120\n\
+             ShowTimer=yes\n\
              UseWeeds.StorageTimer=yes\n\
              UseWeeds.ReadinessAnimationPercentage=0.75\n\
-             [Plain]\nType=GenericWarhead\n",
+             [Plain]\nType=GenericWarhead\nShowTimer=yes\n",
         );
         let sw =
             SuperWeaponType::from_ini_section("ChemMissile", ini.section("ChemMissile").unwrap());
@@ -2818,8 +2826,10 @@ DisableableFromShell=yes
         assert_eq!(sw.use_weeds_amount, Some(120));
         assert!(sw.use_weeds_storage_timer);
         assert!((sw.use_weeds_readiness_animation_percentage - 0.75).abs() < 1e-9);
+        assert!(!sw.shows_timer(), "UseWeeds forces ShowTimer off");
 
         let plain = SuperWeaponType::from_ini_section("Plain", ini.section("Plain").unwrap());
+        assert!(plain.shows_timer());
         assert!(!plain.use_weeds);
         assert_eq!(plain.use_weeds_amount, None);
         assert!(!plain.use_weeds_storage_timer);

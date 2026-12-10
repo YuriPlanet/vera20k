@@ -19,6 +19,7 @@ Phobos 把《尤里的复仇》里休眠的《泰伯利亚之日》藤蔓代码�
 - `UseWeeds.Amount=`（默认 `[General] WeedCapacity=`）是每次充能消耗的数量。
 - `UseWeeds.StorageTimer=`（默认 no）在侧边栏计时器里显示仓库百分比。
 - `UseWeeds.ReadinessAnimationPercentage=`（默认 0.9）驱动“即将就绪”动画阶段；数量不足时，仓库达到该比例后计时器停在 15 帧，低于则停在 915 帧。
+- `ShowTimer=` 对消耗藤蔓的超武强制关闭，与 Phobos 一致；Mod 写 `ShowTimer=yes` 也不会显示充能倒计时。
 
 `Type=ChemMissile` 已不存在；用普通超武加上述键即可重建化学导弹。
 

@@ -754,9 +754,10 @@ pub(super) fn process_miner(
 /// after it, and the search's scan its answer for a Wasm module's word
 /// ([`MinerAsk`]); the state goes on from `at`.
 ///
-/// RESIDUAL: the Weeder= short search (`0x0073E76C`), dormant (no retail
-/// Weeder=); an archive that is an object (the base-defence responder's
-/// post) is not re-taken as a destination: VERA assigns cell archives only.
+/// RESIDUAL: `Weeder=` takes this long scan, while native's shorter scan
+/// (`0x0073E76C`) is not modeled; an archive that is an object (the
+/// base-defence responder's post) is not re-taken as a destination: VERA
+/// assigns cell archives only.
 fn harvest_looking(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -1379,9 +1380,13 @@ pub(crate) fn harvest_ore_tick_for_test(
 ///   removal re-arms the stage at `HarvesterLoadRate` and answers true. A
 ///   density-0 cell clears for nothing: false, stage untouched.
 ///
-/// RESIDUAL: the Weeder= branch (`0x0073D4F4`, `HarvesterLoadRate * 3`),
-/// dormant (no retail Weeder=). Cargo retains native tiberium identities but uses whole bales
-/// where native keeps float StorageClass amounts (see the Unload residual).
+/// - `Weeder=` takes the `0x0073D4A6..0x0073D570` arm: `Reduce_Weed` redraws
+///   the vein field without reducing Tiberium, then one bale is added, and a
+///   second when the hold is still below full. The stage re-arms at
+///   `HarvesterLoadRate * 3`.
+///
+/// Cargo retains native tiberium identities but uses whole bales where native
+/// keeps float StorageClass amounts (see the Unload residual).
 fn harvest_ore_tick(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
@@ -1872,13 +1877,16 @@ fn handle_going_to_idle(
 ) {
     // 73EF1F selects the first ground Building before its type flags; no
     // dying filter or later matching refinery can replace that identity.
-    if let Some(refinery_sid) = occupancy
+    // Phobos `UnitClass_MissionHarvest_AllOreGathered` (0x73EEA6) accepts a
+    // `Weeder=` building as well, so a weeder parked on its home pad drives
+    // off instead of queuing Guard on it.
+    if let Some(home_sid) = occupancy
         .first_building_on_layer(snap.rx, snap.ry, MovementLayer::Ground)
         .filter(|&sid| {
             entities.get(sid).is_some_and(|building| {
                 interner
                     .object_type(building.type_ref(), rules)
-                    .is_some_and(|kind| kind.refinery)
+                    .is_some_and(|kind| kind.refinery || kind.weeder)
             })
         })
     {
@@ -1898,7 +1906,7 @@ fn handle_going_to_idle(
             map,
             rules,
             snap.entity_id,
-            refinery_sid,
+            home_sid,
         );
     }
     // Queue_Mission(Guard, 0) after the pad exit's setter, which its note
