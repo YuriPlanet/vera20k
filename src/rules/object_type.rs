@@ -2680,6 +2680,12 @@ pub struct ObjectType {
     /// leaves the map.
     pub reveal_to_all: bool,
 
+    /// Phobos `RevealToAll.Radius=`: the radius in cells its `RevealToAll=`
+    /// reveal passes to `UpdateSight` (`0x446816`, `0x4ADE55`); `None` uses
+    /// `Sight=` (`BuildingTypeExt::RevealToAll_Radius.Get(pType->Sight)`).
+    /// Read through `phobos_read`, so the key itself selects Phobos.
+    reveal_to_all_radius: Option<i32>,
+
     // -- Naval flags --
     /// Building requires water placement (WaterBound=yes in INI).
     /// When set, the placement validator checks the water speed column instead

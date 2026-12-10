@@ -489,6 +489,13 @@ impl ObjectType {
         &self.infiltration
     }
 
+    /// Phobos `RevealToAll.Radius=`: the radius in cells a `RevealToAll=`
+    /// building's reveal passes to `UpdateSight` (`0x446816`, `0x4ADE55`), or
+    /// `None` for its `Sight=`. The caller gates it on `RuleSet::phobos()`.
+    pub fn reveal_to_all_radius(&self) -> Option<i32> {
+        self.reveal_to_all_radius
+    }
+
     /// Ares `SpyEffect.RevealProduction`, which the status text asks.
     pub fn spy_reveals_production(&self) -> bool {
         self.infiltration.reveal_production
