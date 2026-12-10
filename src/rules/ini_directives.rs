@@ -38,8 +38,11 @@
 //! `$Inherits` expansion runs after includes; its policy here is the VERA
 //! adaptation from baixiong443's ra2-mono `IniFile`, not a native directive
 //! claim. The raw byte parser and deserializer never load other files:
-//! expansion is an opted-in source-selection step, selected by compile
-//! features for gameplay and available to read-only probes for both dialects.
+//! expansion is an opted-in source-selection step, selected by the document's
+//! own data in every build (`DirectiveOptions::production`) and available to
+//! read-only probes for both dialects. `-Include` and `-Inheritance` are launch
+//! switches natively; VERA has no launch switch, so the `[$Include]` section
+//! and the `$Inherits=` entry are the switches.
 //! Copies are charged against one aggregate expanded-text budget per root load
 //! before they are made, so a small document cannot grow its retained store by
 //! inheriting one parent into many children.
@@ -114,15 +117,21 @@ impl Default for DirectiveOptions {
 
 impl DirectiveOptions {
     /// Dialects this read can execute: Ares' on a thread that reads the Ares
-    /// way (`ares_switch::ares_way`: a game that ships `ares.mix`), Phobos'
-    /// in a build with it. Natively one launch runs one dialect: Phobos
-    /// `-Include` swaps `$Include` in for the Ares hooks. VERA has no such
-    /// switch, so a game with both keeps both, and a document that uses
-    /// `$Include` takes over from its `[#include]`.
+    /// way (`ares_switch::ares_way`: a game that ships `ares.mix`), Phobos' in
+    /// every build.
+    ///
+    /// Natively one launch runs one dialect: Phobos `-Include` restores the
+    /// vanilla bytes over the Ares hooks, and its `-Inheritance` enables
+    /// `$Inherits`. VERA has no launch switch, so the document's own data is
+    /// the switch: a `[$Include]` section runs the Phobos dialect in place of
+    /// its `[#include]`, and a `$Inherits=` entry runs inheritance, in any INI
+    /// and every build. A game with both keeps both; a document that uses
+    /// `$Include` takes over from its `[#include]`. Retail data holds neither
+    /// section nor entry, so a retail game stays on the physical parse.
     pub fn production() -> Self {
         Self {
             ares: crate::rules::ares_switch::ares_way(),
-            phobos: crate::rules::PHOBOS_ENABLED,
+            phobos: true,
             ..Self::default()
         }
     }
@@ -686,6 +695,19 @@ fn walk_ares_includes(
     Ok(())
 }
 
+/// Phobos resolves a parent through `INIClass::GetSection`, whose CRC lookup
+/// ignores case. A native parse keeps that lookup; the compatibility
+/// projection's `first_section` map is exact, so fall back to the first
+/// section spelled the same ignoring ASCII case. Both parses then inherit the
+/// same parent.
+fn parent_position(ini: &IniFile, name: &str) -> Option<usize> {
+    ini.section_position(name).or_else(|| {
+        ini.sections
+            .iter()
+            .position(|section| section.name.eq_ignore_ascii_case(name))
+    })
+}
+
 fn inherit(
     ini: &mut IniFile,
     name: &str,
@@ -709,12 +731,13 @@ fn inherit(
         .unwrap_or_default()
         .into_iter()
         .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
         .collect::<Vec<_>>();
     let mut success = true;
     for parent in parents {
         // Expansion only sets keys, so section positions stay valid across
         // the recursion below.
-        let Some(parent_index) = ini.section_position(&parent) else {
+        let Some(parent_index) = parent_position(ini, &parent) else {
             traversal.report(
                 DiagnosticKind::InheritanceParentMissing,
                 Some(&parent),

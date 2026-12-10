@@ -115,6 +115,12 @@ snapshot. Other included resources must match locally. Required game and mod
 assets still have to be installed. The game restores local INIs when leaving.
 Direct launcher sessions and authored LAN campaigns retain their own selection.
 
+Phobos `[$Include]` dependencies travel the same way in every build, and a
+`$Inherits=` expansion enters the snapshot's effective digest. A released build
+that expanded neither computes a different digest from the same mod, so a mixed
+room refuses Start as a rules difference, and a rollback plays that build's own
+expansion. Retail data carries neither key, so a retail room is unchanged.
+
 A recording of a room match keeps its verified INI snapshot, compressed, in
 the replay startup. Playback verifies and binds it before loading the map,
 including on an offline installation whose personal files have been restored.
