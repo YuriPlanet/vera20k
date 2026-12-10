@@ -91,6 +91,7 @@ released_saves! {
     main_sidebar_collapse: "main-sidebar-collapse", 0xE0D6_64DC, Skirmish;
     bot_seats_05756bb86: "bot-seats-05756bb86", 0xDFF2_CD6E, Skirmish;
     phobos_shields_c6e403ccd: "phobos-shields-c6e403ccd", 0xDCC4_2271, Skirmish;
+    per_factory_681c6ef84: "per-factory-681c6ef84", 0xB417_3A32, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
