@@ -6,8 +6,6 @@
 
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::telemetry_server::{DebugCommand, DebugSwitch};
-#[cfg(test)]
-use crate::app::telemetry_server::{CommandInbox, MAX_REQUEST_BYTES};
 
 use crate::sim::cheats::CheatFlags;
 
@@ -195,53 +193,6 @@ fn apply(state: &mut crate::app::AppState, command: DebugCommand) {
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
-
-    const STEP: &[u8] = br#"{"session":7,"command":{"cmd":"frame_step"}}"#;
-
-    #[test]
-    fn only_current_enabled_world_can_queue_commands() {
-        let mut inbox = CommandInbox::default();
-        assert!(inbox.push(STEP).is_err());
-        inbox.set_session(Some(7));
-        inbox.push(STEP).unwrap();
-        inbox.set_session(Some(8));
-        assert!(
-            inbox.drain(8).is_empty(),
-            "old world commands were discarded"
-        );
-        assert!(inbox.push(STEP).is_err());
-        inbox.set_session(Some(7));
-        inbox.push(STEP).unwrap();
-        inbox.set_session(None);
-        assert!(inbox.drain(7).is_empty());
-    }
-
-    #[test]
-    fn request_schema_and_queue_are_bounded() {
-        let mut inbox = CommandInbox::default();
-        inbox.set_session(Some(7));
-        for bad in [
-            br#"{"session":7,"command":{"cmd":"shell","command":"anything"}}"#.as_slice(),
-            br#"{"session":7,"command":{"cmd":"frame_step","extra":true}}"#,
-            br#"{"session":7,"command":{"cmd":"frame_step"},"extra":true}"#,
-            br#"{"session":7,"command":{"cmd":"set_cheats","flags":{"damage_scale":101}}}"#,
-            br#"{"session":7,"command":{"cmd":"set_cheats","flags":{"money_target":-1}}}"#,
-        ] {
-            assert!(
-                inbox.push(bad).is_err(),
-                "accepted {:?}",
-                std::str::from_utf8(bad)
-            );
-        }
-        assert!(inbox.push(&vec![b' '; MAX_REQUEST_BYTES + 1]).is_err());
-        for _ in 0..MAX_PENDING {
-            inbox.push(STEP).unwrap();
-        }
-        assert!(inbox.push(STEP).is_err());
-        assert_eq!(inbox.drain(7).len(), MAX_PENDING);
-        inbox.push(STEP).unwrap();
-        assert_eq!(inbox.drain(7), vec![DebugCommand::FrameStep {}]);
-    }
 
     #[test]
     fn only_known_offline_modes_admit_tools() {

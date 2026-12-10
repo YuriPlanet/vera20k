@@ -2880,20 +2880,36 @@ impl App {
                 }
             }
         }
-        state.renderer.performance_overlay.encode(
+        let overlay_now = crate::util::time::Instant::now();
+        let (match_panel, sim_cpu) = if state.renderer.performance_overlay.is_visible() {
+            let collect_sample = state.renderer.performance_overlay.sample_due(overlay_now);
+            (
+                performance_match_panel(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.screen,
+                    &state.match_state,
+                    &state.settings,
+                    collect_sample,
+                ),
+                if collect_sample {
+                    state.match_state.sim_runtime.simulation_thread_cpu()
+                } else {
+                    std::time::Duration::ZERO
+                },
+            )
+        } else {
+            (None, std::time::Duration::ZERO)
+        };
+        state.renderer.performance_overlay.encode_at(
             &state.renderer.gpu,
             &state.renderer.batch_renderer,
             &mut encoder,
             &output.texture,
             &state.renderer.bit_font,
-            performance_match_panel(
-                &state.platform,
-                &state.renderer,
-                &state.frontend.screen,
-                &state.match_state,
-                &state.settings,
-            ),
-            state.match_state.sim_runtime.simulation_thread_cpu(),
+            match_panel,
+            sim_cpu,
+            overlay_now,
         );
         if state.frontend.screen == GameScreen::InGame
             && let Some(offset_px) = runtime_pass.screen_shake_offset
@@ -3533,12 +3549,14 @@ fn performance_match_sample(
     })
 }
 
+#[cfg_attr(target_os = "android", allow(unused_variables))]
 fn performance_match_panel(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     screen: &GameScreen,
     match_state: &crate::app::match_runtime::state::MatchState,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    collect_sample: bool,
 ) -> Option<crate::app::diagnostics::performance_overlay::MatchPanel> {
     use crate::app::diagnostics::performance_overlay::{MatchPanel, PanelPlacement};
     if *screen != GameScreen::InGame {
@@ -3574,10 +3592,14 @@ fn performance_match_panel(
     );
     Some(MatchPanel {
         placement: PanelPlacement::top_left(left, top, width as f32 * scale, scale),
-        sample: performance_match_sample(
-            &match_state.sim_runtime,
-            platform.frame_pacer.loop_counts(),
-        ),
+        sample: collect_sample
+            .then(|| {
+                performance_match_sample(
+                    &match_state.sim_runtime,
+                    platform.frame_pacer.loop_counts(),
+                )
+            })
+            .flatten(),
     })
 }
 

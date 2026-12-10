@@ -13,7 +13,7 @@ mod resource_load;
 pub(crate) mod save_migration {
     pub(crate) use crate::sim::snapshot::repository::SaveMigrationError;
 }
-#[cfg(any(target_os = "android", test))]
+#[cfg(target_os = "android")]
 pub(crate) use vera20k_app_leaf::app::persistence::chat_hint;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) use vera20k_app_leaf::app::persistence::startup_backend;

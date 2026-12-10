@@ -615,3 +615,42 @@ fn ra2_mode_network_computers_start_on_no_team() {
         assert_eq!(rows, [(1, team), (2, team)], "RA2 Mode {ra2}");
     }
 }
+
+/// Exercises the `ShellRules` (Leaf) + `SimHost` (Match) seam end-to-end:
+/// on main-menu network pages the shell's rules answer while a finished world
+/// is still installed on `SimHost`; elsewhere the installed world's rules
+/// answer, falling back to shell rules when no world is installed.
+#[test]
+fn active_rules_answers_shell_rules_on_network_pages_with_installed_sim_host() {
+    use crate::app::match_runtime::sim_host::SimHost;
+    use crate::app::shell_route::ShellRoute;
+    use crate::app::shell_rules::{RulesSource, ShellRules, active_rules};
+    use crate::app::GameScreen;
+    use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+    use crate::sim::{runtime::SimRuntime, world::Simulation};
+    use std::ptr;
+
+    let shell = ShellRules::new(Some(
+        RuleSet::from_ini(&IniFile::from_str("")).expect("empty rules"),
+    ));
+    let shell_rules = shell.rules().expect("shell rules");
+    let answer = |route: ShellRoute, screen: GameScreen, host: &SimHost| -> *const RuleSet {
+        active_rules(RulesSource::of(route, &screen), &shell, host.rules()).expect("rules answer")
+    };
+    let mut host = SimHost::default();
+    host.install(Some(SimRuntime::from_simulation(Simulation::new())));
+    let world_rules = host.rules().expect("installed world rules");
+    assert!(!ptr::eq(world_rules, shell_rules));
+    let lan_lobby = answer(ShellRoute::LanLobby, GameScreen::MainMenu, &host);
+    assert!(ptr::eq(lan_lobby, shell_rules));
+    let skirmish = answer(ShellRoute::Skirmish, GameScreen::MainMenu, &host);
+    assert!(ptr::eq(skirmish, world_rules));
+    let in_game = answer(ShellRoute::NetworkSetup, GameScreen::InGame, &host);
+    assert!(ptr::eq(in_game, world_rules));
+    let empty = answer(
+        ShellRoute::Skirmish,
+        GameScreen::MainMenu,
+        &SimHost::default(),
+    );
+    assert!(ptr::eq(empty, shell_rules));
+}

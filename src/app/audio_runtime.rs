@@ -65,7 +65,7 @@ fn apply_theme_action_to_output(
 }
 
 pub struct AppAudioRuntime {
-    pub master_groups: AudioMasterGroups,
+    master_groups: AudioMasterGroups,
     /// `mute_for_restore`'s current state.
     restore_muted: bool,
     /// Always-present device-independent Theme owner.

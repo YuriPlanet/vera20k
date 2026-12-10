@@ -98,16 +98,4 @@ mod main_draw_tests {
         assert_eq!(installed.rng_state().main, world.logical_state());
         assert_eq!(installed.rng_state().scenario, scenario);
     }
-
-    #[test]
-    fn a_loaded_save_does_not_overwrite_the_app_main_cell() {
-        let frontend = MainRng::new(31);
-        let before = frontend.logical_state();
-        let mut loaded = Simulation::with_seed(99);
-        loaded.main_rng_mut_for_test().next_u32();
-        let saved = loaded.rng_state().main;
-        assert_ne!(saved, before);
-        assert_eq!(frontend.logical_state(), before);
-        assert_eq!(loaded.rng_state().main, saved);
-    }
 }

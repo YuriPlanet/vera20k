@@ -4248,6 +4248,9 @@ impl ApplicationHandler for App {
                     )
                 },
                 |state| {
+                    if !state.frontend.mods.has_pending_poll() {
+                        return None;
+                    }
                     let rules = crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(
                             state.frontend.shell_route,

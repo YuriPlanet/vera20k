@@ -248,6 +248,13 @@ impl PerformanceOverlay {
         self.frame.borrow_mut().message_top
     }
 
+    /// Whether [`encode_at`](Self::encode_at) at `now` will close the current
+    /// sampling window and consume a [`MatchSample`]. Callers can skip
+    /// collecting per-match counters and CPU time when this returns `false`.
+    pub fn sample_due(&self, now: Instant) -> bool {
+        self.visible && self.frame.borrow().stats.due(now)
+    }
+
     /// Call exactly once after all content has reached the acquired window
     /// surface, including synchronous loading repaints, before submission.
     /// `font` is the process font; `in_match` places the panel over a
@@ -265,8 +272,34 @@ impl PerformanceOverlay {
         in_match: Option<MatchPanel>,
         simulation_cpu: Duration,
     ) {
+        self.encode_at(
+            gpu,
+            batch,
+            encoder,
+            destination,
+            font,
+            in_match,
+            simulation_cpu,
+            Instant::now(),
+        );
+    }
+
+    /// Like [`encode`](Self::encode), using a caller-captured `now` paired with
+    /// [`sample_due`](Self::sample_due) so window closure and sample collection
+    /// share the exact same timestamp.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_at(
+        &self,
+        gpu: &GpuContext,
+        batch: &BatchRenderer,
+        encoder: &mut wgpu::CommandEncoder,
+        destination: &wgpu::Texture,
+        font: &BitFont,
+        in_match: Option<MatchPanel>,
+        simulation_cpu: Duration,
+        now: Instant,
+    ) {
         let mut frame = self.frame.borrow_mut();
-        let now = Instant::now();
         // Keep measuring while hidden, so the first shown frame has a rate.
         frame.timer.sample(now);
         gpu.timer()

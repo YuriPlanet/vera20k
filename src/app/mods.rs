@@ -819,11 +819,17 @@ impl Mods {
         }
     }
 
+    /// Whether [`poll`](Self::poll) has a pending startup record or notice to
+    /// inspect; callers can skip resolving menu state when this is false.
+    pub fn has_pending_poll(&self) -> bool {
+        self.record.is_some() || self.notice.is_some() || self.rules_file_notice.is_some()
+    }
+
     /// Once the main menu has been at rest for [`MENU_SETTLE`]: a start with a
     /// mod has passed, and a mod that is not in use, or a VERARULES.INI that
     /// is no longer read, is explained.
     pub fn poll(&mut self, main_menu_at_rest: bool) -> ModPoll {
-        if self.record.is_none() && self.notice.is_none() && self.rules_file_notice.is_none() {
+        if !self.has_pending_poll() {
             return ModPoll::Idle;
         }
         if !main_menu_at_rest {

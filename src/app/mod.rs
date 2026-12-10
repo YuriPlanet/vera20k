@@ -133,7 +133,7 @@ mod redraw_policy;
 pub(crate) use vera20k_app_leaf::app::rmg_prep;
 pub(crate) use vera20k_app_leaf::app::session_types;
 pub(crate) use vera20k_app_leaf::app::process_assets;
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf_host))]
 mod process_assets_session_tests;
 use vera20k_app_leaf::app::process_exit;
 use vera20k_app_leaf::app::process_random;
