@@ -52,16 +52,20 @@ dropped bomb.
 An Infantry survivor also clears `ShouldDeploy`, plays `Swim` in water or
 `Ready` on land unless its current sequence is already the one Phobos tests,
 and scatters from the landing cell unless it is the cell content's tail. A
-Unit survivor runs `UnitClass::UpdatePosition(PCPType::During)`.
+Unit survivor runs `UnitClass::UpdatePosition(PCPType::During)`, reason 1,
+which skips the MCV deploy retry that reasons 0 and 2 make
+(`UnitClass::Per_Cell_Process @ 0x00739EC0`).
 
-Phobos also sets `OnParachuted` when a type conversion catches a non-jumpjet
-object in the air and gives it a non-Fly/non-Hover locomotor. For an object
+Phobos also sets `OnParachuted` when a type conversion leaves an object in
+the air with a locomotor that is not Fly, Hover or Jumpjet. It tests the new
+type's locomotor, so a jumpjet turned into a ground type falls and a ground
+type turned into a jumpjet keeps flying. For an object
 that is still `IsABomb`, the next clear landing consumes that flag and skips
 the custom ratio hit, so the converted object lands without falling damage;
 an impassable landing cell still takes the crash death.
 
-With the Phobos switch off, the stock landing hit is unchanged: current Health
-through the C4 warhead.
+With the Phobos switch off, none of the keys is played and the stock landing
+hit is unchanged: current Health through the C4 warhead.
 
 ## Native sites
 
@@ -84,7 +88,7 @@ Phobos `ObjectClass_Update_FallingDown_ToDead` at `0x5F4021`
   flag and the free-fall start.
 - `sim/game_entity/type_conversion.rs` — the in-air conversion branch that
   starts a free fall and sets `OnParachuted`.
-- `sim/movement/per_cell.rs` — reason 0 (`During`) for the Unit survivor's
+- `sim/movement/per_cell.rs` — reason 1 (`During`) for the Unit survivor's
   `UpdatePosition`.
 - `rules/ruleset/config_hash.rs` — the global and per-type values enter the
   multiplayer rules digest while Phobos plays.

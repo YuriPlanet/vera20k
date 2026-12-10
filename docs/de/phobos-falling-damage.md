@@ -57,11 +57,15 @@ Ein überlebender Infanterist löscht außerdem `ShouldDeploy`, spielt im Wasser
 `Swim` oder an Land `Ready`, sofern seine aktuelle Sequenz nicht bereits die
 von Phobos geprüfte ist, und zerstreut sich von der Aufprallzelle, sofern er
 nicht das Ende der Zelleninhalt-Liste ist. Ein überlebender Unit-Aufprall ruft
-`UnitClass::UpdatePosition(PCPType::During)` auf.
+`UnitClass::UpdatePosition(PCPType::During)` auf, Reason 1, die den
+MCV-Aufbauversuch der Reasons 0 und 2 auslässt
+(`UnitClass::Per_Cell_Process @ 0x00739EC0`).
 
-Phobos setzt außerdem `OnParachuted`, wenn eine Typänderung ein
-Nicht-Jumpjet-Objekt in der Luft erfasst und ihm einen Nicht-Fly-/Nicht-Hover-
-Locomotor gibt. Für ein Objekt, das weiterhin `IsABomb` ist, verbraucht der
+Phobos setzt außerdem `OnParachuted`, wenn eine Typänderung ein Objekt in der
+Luft mit einem Locomotor zurücklässt, der weder Fly noch Hover noch Jumpjet
+ist. Geprüft wird der Locomotor des neuen Typs: Ein Jumpjet, der zu einem
+Bodentyp wird, stürzt, und ein Bodentyp, der zum Jumpjet wird, fliegt weiter.
+Für ein Objekt, das weiterhin `IsABomb` ist, verbraucht der
 nächste freie Aufprall dieses Flag und überspringt den benutzerdefinierten
 Anteilsschaden, sodass das umgewandelte Objekt ohne Sturzschaden landet; eine
 nicht betretbare Aufprallzelle tötet weiterhin durch den Absturz.
@@ -91,7 +95,7 @@ Fall-Update-Routine von `ObjectClass::AI`. Die Typwerte werden in
   `OnParachuted`-Flag und der Start des freien Falls.
 - `sim/game_entity/type_conversion.rs` — der Luft-Typänderungszweig, der einen
   freien Fall startet und `OnParachuted` setzt.
-- `sim/movement/per_cell.rs` — Reason 0 (`During`) für
+- `sim/movement/per_cell.rs` — Reason 1 (`During`) für
   `UpdatePosition` des überlebenden Units.
 - `rules/ruleset/config_hash.rs` — bei aktivem Phobos gehen globale und
   Typwerte in die Mehrspieler-Regelprüfsumme ein.

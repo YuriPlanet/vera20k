@@ -96,6 +96,7 @@ released_saves! {
     main_2eb13ccd5f: "main-2eb13ccd5f", 0xF14A_5A5B, Skirmish;
     phobos_jumpjet_climb: "phobos-jumpjet-climb", 0xF7DB_4561, Skirmish;
     per_factory_5b310138a: "per-factory-5b310138a", 0xD0D3_C2A0, Skirmish;
+    phobos_falling_damage_868d0ea91: "phobos-falling-damage-868d0ea91", 0xF101_8E42, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

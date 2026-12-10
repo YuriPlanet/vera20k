@@ -32,7 +32,7 @@ FallingDownDamage.AllowEMP=        ; 默认继承 [CombatDamage]
 
 步兵存活者还会清除 `ShouldDeploy`；水面播放 `Swim`，陆地播放 `Ready`，除非当前序列已经是 Phobos 所比较的那个；若它不是落点格内容链的尾端，还会从落地格驱散。单位存活者调用 `UnitClass::UpdatePosition(PCPType::During)`。
 
-Phobos 还会在类型转换时，把空中、非 Jumpjet 的对象转换为非 Fly、非 Hover 类型，并给它设置 `OnParachuted`。对于仍处于 `IsABomb` 状态的对象，下一次正常落地会消费该标志并跳过自定义比例伤害，使转换后的对象无坠落伤害地着陆；落地格不可进入时仍按碰撞死亡处理。
+当类型转换让空中对象的 Locomotor 变为既非 Fly、非 Hover、也非 Jumpjet 时，Phobos 还会给它设置 `OnParachuted`。它检查的是新类型的 Locomotor：Jumpjet 转为地面类型会坠落，地面类型转为 Jumpjet 则继续飞行。对于仍处于 `IsABomb` 状态的对象，下一次正常落地会消费该标志并跳过自定义比例伤害，使转换后的对象无坠落伤害地着陆；落地格不可进入时仍按碰撞死亡处理。
 
 Phobos 开关关闭时，原版落地伤害不变：通过 C4 弹头扣除当前生命值。
 
@@ -47,7 +47,7 @@ Phobos 的 `ObjectClass_Update_FallingDown_ToDead`（`0x5F4021`，`src/Ext/Techn
 - `sim/movement/parachute_descent.rs` — `object_ai_fall` 的落地分支：桥面/水面判定、不可进入格检查、EMP 门、比例回退、自定义伤害值以及存活后的步兵/单位善后。
 - `sim/object_fall.rs`、`sim/game_entity.rs` — 临时的 `OnParachuted` 标志和自由落体启动。
 - `sim/game_entity/type_conversion.rs` — 空中类型转换时启动自由落体并设置 `OnParachuted` 的分支。
-- `sim/movement/per_cell.rs` — 单位存活者 `UpdatePosition` 使用的 reason 0（`During`）。
+- `sim/movement/per_cell.rs` — 单位存活者 `UpdatePosition` 使用的 reason 1（`During`），它跳过 reason 0 和 2 才有的 MCV 展开重试（`UnitClass::Per_Cell_Process @ 0x00739EC0`）。
 - `rules/ruleset/config_hash.rs` — Phobos 启用时，全局和每类型值进入多人规则摘要。
 
 ## 残留
