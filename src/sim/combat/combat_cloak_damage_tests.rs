@@ -30,8 +30,16 @@ use crate::sim::intern::test_interner;
 const TICK: u64 = 100;
 
 fn dolphin_rules() -> RuleSet {
-    RuleSet::from_ini(&IniFile::from_str(
-        "[General]\nCloakingStages=9\n\
+    dolphin_rules_with("")
+}
+
+fn phobos_dolphin_rules() -> RuleSet {
+    dolphin_rules_with("Phobos=yes\n")
+}
+
+fn dolphin_rules_with(general_extra: &str) -> RuleSet {
+    let text = format!(
+        "[General]\n{general_extra}CloakingStages=9\n\
          [AudioVisual]\nCloakSound=NavalUnitEmerge\n\
          [Warheads]\n0=SonicWH\n1=AllyBlindWH\n2=NoDecloakWH\n\
          [VehicleTypes]\n0=DLPH\n1=DEST\n\
@@ -46,8 +54,8 @@ fn dolphin_rules() -> RuleSet {
          Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [AllyBlindWH]\nAffectsAllies=no\n\
          Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    ))
-    .expect("dolphin damage fixture")
+    );
+    RuleSet::from_ini(&IniFile::from_str(&text)).expect("dolphin damage fixture")
 }
 
 fn live(mut entity: GameEntity) -> GameEntity {
@@ -193,10 +201,9 @@ fn a_hit_on_an_already_dead_cloaked_dolphin_never_reaches_the_uncloak() {
 /// Phobos `TechnoClass_ReceiveDamage_Decloak @ 0x00702819`: the warhead's
 /// `DecloakDamagedTargets` value replaces the retail unconditional
 /// `StartUncloaking(0)`.
-#[cfg(feature = "phobos")]
 #[test]
 fn phobos_decloak_damaged_targets_no_keeps_a_surviving_cloaked_victim_hidden() {
-    let rules = dolphin_rules();
+    let rules = phobos_dolphin_rules();
     let mut entities = store("DEST", "Americans");
     entities
         .get_mut(2)
@@ -222,6 +229,54 @@ fn phobos_decloak_damaged_targets_no_keeps_a_surviving_cloaked_victim_hidden() {
     assert_eq!(
         surfaced.cloak_state, 3,
         "the default warhead still starts uncloaking"
+    );
+    assert_eq!(cloak_sounds(&surfaced.sounds).len(), 1);
+}
+
+/// A warhead that leaves the key unset reads `[General]
+/// DecloakDamagedTargets=no`; the global key both opens the Phobos switch and
+/// keeps the victim hidden.
+#[test]
+fn phobos_global_decloak_no_keeps_a_surviving_cloaked_victim_hidden() {
+    let rules = dolphin_rules_with("DecloakDamagedTargets=no\n");
+    let mut entities = store("DEST", "Americans");
+    entities
+        .get_mut(2)
+        .expect("victim present")
+        .health
+        .set_for_test(600);
+
+    let hidden = hit(&mut entities, &rules, "SonicWH", &HouseAllianceMap::new());
+    assert_eq!(hidden.victim_hp, 560);
+    assert_eq!(hidden.cloak_state, 2, "the global key suppresses the call");
+    assert!(
+        cloak_sounds(&hidden.sounds).is_empty(),
+        "no CloakSound: {:?}",
+        hidden.sounds
+    );
+}
+
+/// `[General] Phobos=no` is the data master switch: it keeps the Phobos key's
+/// value out of the native slot, so retail's unconditional uncloak remains.
+#[test]
+fn stock_damage_still_uncloaks_against_a_phobos_no_warhead() {
+    let rules = dolphin_rules_with("Phobos=no\n");
+    let mut entities = store("DEST", "Americans");
+    entities
+        .get_mut(2)
+        .expect("victim present")
+        .health
+        .set_for_test(600);
+
+    let surfaced = hit(
+        &mut entities,
+        &rules,
+        "NoDecloakWH",
+        &HouseAllianceMap::new(),
+    );
+    assert_eq!(
+        surfaced.cloak_state, 3,
+        "the switch-off game keeps the native uncloak"
     );
     assert_eq!(cloak_sounds(&surfaced.sounds).len(), 1);
 }
