@@ -291,6 +291,24 @@ const ON_PARACHUTED: (&str, &[&str]) = ("ObjectFallState", &["on_parachuted"]);
 // gather animation it played. Empty lists are zero bytes and need no fill.
 const PHOBOS_ORE_GATHERING: u32 = 0x9991_E97E;
 const PROCESSED_TYPE_ORE_GATHERING: (&str, &[&str]) = ("ProcessedType", &["ore_gathering"]);
+// Phobos' crate improvements keep four `[CrateRules]` values on `CrateRules`:
+// whether `FreeMCV` was written, `CrateOnlyOnLand`, `UnitCrateVehicleCap` and
+// `FreeMCV.CreditsThreshold`. No earlier writer stored them, so older worlds
+// convert with the Phobos constructor values: absent, off, 50 and 1500.
+const PHOBOS_CRATE_IMPROVEMENTS: u32 = 0xA0BB_A6FD;
+const CRATE_RULES_FIELDS: (&str, &[&str]) = (
+    "CrateRules",
+    &[
+        "free_mcv_present",
+        "crate_only_on_land",
+        "unit_crate_vehicle_cap",
+        "free_mcv_credits_threshold",
+    ],
+);
+/// `UnitCrateVehicleCap=`'s Phobos default, 50.
+const VEHICLE_CAP_FIFTY: &[u8] = &[50, 0, 0, 0];
+/// `FreeMCV.CreditsThreshold=`'s Phobos default, 1500.
+const CREDITS_THRESHOLD_1500: &[u8] = &[0xDC, 0x05, 0, 0];
 
 /// An empty `AttachEffectList` as the codec writes it: one zero length.
 const EMPTY_ATTACH_EFFECT_LIST: &[u8] = &[0; 8];
@@ -339,7 +357,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_ORE_GATHERING
+        && snapshot_layout() == PHOBOS_CRATE_IMPROVEMENTS
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2343,23 +2361,32 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_INSIGNIA
         | PHOBOS_JUMPJET_CLIMB
         | PER_FACTORY_QUEUES
-        | PHOBOS_FALLING_DAMAGE => &[],
+        | PHOBOS_FALLING_DAMAGE
+        | PHOBOS_ORE_GATHERING => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
     // only the custom-insignia extension is newer. No earlier writer stores
     // the per-factory waiting orders, none before the falling-damage writer
-    // stores `OnParachuted`, and none before the harvester-gathering writer
-    // stores the `OreGathering.*` lists.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_FALLING_DAMAGE {
-        &[PROCESSED_TYPE_ORE_GATHERING]
+    // stores `OnParachuted`, none before the harvester-gathering writer
+    // stores the `OreGathering.*` lists, and none before the crate-improvement
+    // writer stores the four Phobos `[CrateRules]` values.
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_ORE_GATHERING {
+        &[CRATE_RULES_FIELDS]
+    } else if source == PHOBOS_FALLING_DAMAGE {
+        &[PROCESSED_TYPE_ORE_GATHERING, CRATE_RULES_FIELDS]
     } else if source == PER_FACTORY_QUEUES {
-        &[ON_PARACHUTED, PROCESSED_TYPE_ORE_GATHERING]
+        &[
+            ON_PARACHUTED,
+            PROCESSED_TYPE_ORE_GATHERING,
+            CRATE_RULES_FIELDS,
+        ]
     } else if source == PHOBOS_JUMPJET_CLIMB {
         &[
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            CRATE_RULES_FIELDS,
         ]
     } else if source == PHOBOS_INSIGNIA {
         &[
@@ -2367,6 +2394,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            CRATE_RULES_FIELDS,
         ]
     } else if source == PHOBOS_PIP_SCALE {
         &[
@@ -2375,6 +2403,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            CRATE_RULES_FIELDS,
         ]
     } else if source == PHOBOS_ORE_SPAWNERS {
         &[
@@ -2384,6 +2413,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            CRATE_RULES_FIELDS,
         ]
     } else {
         &[
@@ -2394,6 +2424,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PER_FACTORY_DEMAND,
             ON_PARACHUTED,
             PROCESSED_TYPE_ORE_GATHERING,
+            CRATE_RULES_FIELDS,
         ]
     };
     Some(save_codec::PreviousLayout {
@@ -2411,6 +2442,12 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             ),
             ("Economy", "weed_storage", EMPTY_WEED_STORAGE),
             ("JumpjetFlightParams", "crash_rot", NEG_ONE_I32),
+            ("CrateRules", "unit_crate_vehicle_cap", VEHICLE_CAP_FIFTY),
+            (
+                "CrateRules",
+                "free_mcv_credits_threshold",
+                CREDITS_THRESHOLD_1500,
+            ),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -2432,7 +2469,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_INSIGNIA
             | PHOBOS_JUMPJET_CLIMB
             | PER_FACTORY_QUEUES
-            | PHOBOS_FALLING_DAMAGE => &[],
+            | PHOBOS_FALLING_DAMAGE
+            | PHOBOS_ORE_GATHERING => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2475,7 +2513,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_INSIGNIA
             | PHOBOS_JUMPJET_CLIMB
             | PER_FACTORY_QUEUES
-            | PHOBOS_FALLING_DAMAGE => &[],
+            | PHOBOS_FALLING_DAMAGE
+            | PHOBOS_ORE_GATHERING => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2506,7 +2545,9 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_ORE_GATHERING {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
+        || target != PHOBOS_CRATE_IMPROVEMENTS
+    {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2664,7 +2705,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_ORE_GATHERING
+            || snapshot_layout() != PHOBOS_CRATE_IMPROVEMENTS
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2769,7 +2810,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_ORE_GATHERING);
+        assert_eq!(snapshot_layout(), PHOBOS_CRATE_IMPROVEMENTS);
     }
 
     #[test]
@@ -2834,6 +2875,7 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                CRATE_RULES_FIELDS,
             ]
         );
 
@@ -2870,6 +2912,7 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                CRATE_RULES_FIELDS,
             ]
         );
 
@@ -2896,6 +2939,7 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                CRATE_RULES_FIELDS,
             ]
         );
     }
@@ -2913,6 +2957,7 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                CRATE_RULES_FIELDS,
             ]
         );
     }
@@ -2931,6 +2976,7 @@ mod tests {
                 PER_FACTORY_DEMAND,
                 ON_PARACHUTED,
                 PROCESSED_TYPE_ORE_GATHERING,
+                CRATE_RULES_FIELDS,
             ]
         );
 
@@ -2955,7 +3001,7 @@ mod tests {
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[PROCESSED_TYPE_ORE_GATHERING]
+            &[PROCESSED_TYPE_ORE_GATHERING, CRATE_RULES_FIELDS]
         );
 
         let empty = crate::rules::object_type::PhobosOreGathering::default();
@@ -2964,6 +3010,44 @@ mod tests {
         let decoded: crate::rules::object_type::PhobosOreGathering =
             save_codec::deserialize(&encoded).unwrap();
         assert_eq!(decoded, empty);
+    }
+
+    /// The ore-gathering writer lacks only the four Phobos crate-rule values,
+    /// and converts them with the constructor defaults: absent, off, 50, 1500.
+    #[test]
+    fn the_ore_gathering_writer_lacks_only_the_crate_rules_improvements() {
+        let previous = previous_layout(PHOBOS_ORE_GATHERING).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[CRATE_RULES_FIELDS]);
+
+        // The fills are the codec's encoding of the values, not hand bytes.
+        assert_eq!(save_codec::serialize(&50i32).unwrap(), VEHICLE_CAP_FIFTY);
+        assert_eq!(
+            save_codec::serialize(&1500i32).unwrap(),
+            CREDITS_THRESHOLD_1500
+        );
+
+        let mut current = crate::rules::crate_rules::CrateRules::default();
+        current.free_mcv_present = true;
+        current.crate_only_on_land = true;
+        current.unit_crate_vehicle_cap = 7;
+        current.free_mcv_credits_threshold = 9;
+        let older = save_codec::serialize_previous(&current, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (crate::rules::crate_rules::CrateRules, _) =
+            save_codec::deserialize_previous(&older, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(
+            missing.len(),
+            4,
+            "only the four crate-rule values are absent"
+        );
+        assert!(!decoded.free_mcv_present);
+        assert!(!decoded.crate_only_on_land);
+        assert_eq!(decoded.unit_crate_vehicle_cap, 50);
+        assert_eq!(decoded.free_mcv_credits_threshold, 1500);
     }
 
     #[test]
@@ -3525,7 +3609,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_ORE_GATHERING);
+            assert_eq!(migrated.layout, PHOBOS_CRATE_IMPROVEMENTS);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -3617,7 +3701,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_ORE_GATHERING
+            || snapshot_layout() != PHOBOS_CRATE_IMPROVEMENTS
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
