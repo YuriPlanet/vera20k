@@ -534,7 +534,7 @@ pub struct AnimTypeRuntimeConfig {
     /// Phobos `AnimTypeExt::HideIfNoOre_Threshold` (`src/Ext/AnimType/Body.h`,
     /// read as a `Valueable<int>` with constructor default 0): the smallest
     /// contained tiberium value at which a `HideIfNoOre=` anim still draws.
-    #[cfg(feature = "phobos")]
+    /// Read in every build; only a game with Phobos on uses it.
     pub hide_if_no_ore_threshold: i32,
     /// Fixed ARTMD `IsAnimatedTiberium=`, AnimType+0x360: constructor427530
     /// defaults false; ReadINI427D00 retains the prior bool on absent input.
@@ -761,7 +761,6 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             tiberium_chain_reaction,
             is_tiberium,
             hide_if_no_ore,
-            #[cfg(feature = "phobos")]
             hide_if_no_ore_threshold,
             is_animated_tiberium,
             tiberium_spread_radius,
@@ -845,8 +844,13 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
         tiberium_chain_reaction.hash(state);
         is_tiberium.hash(state);
         hide_if_no_ore.hash(state);
-        #[cfg(feature = "phobos")]
-        hide_if_no_ore_threshold.hash(state);
+        // Phobos `HideIfNoOre.Threshold=`: zero is the constructor default and
+        // leaves the stock `== 0` test, so an absent key adds nothing and a
+        // stock game keeps its configuration identity.
+        if *hide_if_no_ore_threshold != 0 {
+            b"phobos-hide-if-no-ore-threshold-v1".hash(state);
+            hide_if_no_ore_threshold.hash(state);
+        }
         is_animated_tiberium.hash(state);
         tiberium_spread_radius.hash(state);
         tiberium_spawn_type.hash(state);
@@ -1169,10 +1173,11 @@ fn parse_anim_runtime_config(section: &IniSection) -> AnimTypeRuntimeConfig {
         tiberium_chain_reaction: section.read_bool("TiberiumChainReaction", false),
         is_tiberium: section.read_bool("IsTiberium", false),
         hide_if_no_ore: section.read_bool("HideIfNoOre", false),
-        #[cfg(feature = "phobos")]
-        hide_if_no_ore_threshold: crate::rules::ares_switch::not_ares_read(|| {
-            section.read_ares_int("HideIfNoOre.Threshold", 0)
-        }),
+        // Phobos `AnimTypeExt::HideIfNoOre_Threshold` is a `Valueable<int>`
+        // with constructor default 0. Read in every build; ART reads do not
+        // decide the Phobos switch, so a mod that only sets this key asks for
+        // Phobos with `[General] Phobos=yes`.
+        hide_if_no_ore_threshold: section.read_phobos_int("HideIfNoOre.Threshold", 0),
         is_animated_tiberium: section.read_bool("IsAnimatedTiberium", false),
         tiberium_spread_radius: section.read_int("TiberiumSpreadRadius", 0),
         // The Type references (`TiberiumSpawnType=`, `Spawns=`, `Warhead=`,

@@ -223,14 +223,17 @@ impl Simulation {
                 rules,
                 overlay_registry,
             )?;
-            // Phobos' `AnimClass_AI_Early @ 0x423B95` replacement keeps the same
-            // gate and compares instead: `GetContainedTiberiumValue() <=
-            // abs(HideIfNoOre.Threshold)`. `wrapping_abs` keeps the native
-            // two's-complement result for INT_MIN, where C++'s `abs` overflows.
-            #[cfg(feature = "phobos")]
-            let hidden = value <= config.hide_if_no_ore_threshold.wrapping_abs();
-            #[cfg(not(feature = "phobos"))]
-            let hidden = value == 0;
+            // Phobos' `AnimClass_AI_Early @ 0x423B95` replacement keeps the
+            // same gate and compares instead: `GetContainedTiberiumValue() <=
+            // abs(HideIfNoOre.Threshold)`. A game with Phobos off keeps the
+            // stock equality, so retail data still hides only at zero.
+            // `wrapping_abs` keeps the native two's-complement result for
+            // INT_MIN, where C++'s `abs` overflows.
+            let hidden = if rules.phobos() {
+                value <= config.hide_if_no_ore_threshold.wrapping_abs()
+            } else {
+                value == 0
+            };
             self.substrate.set_anim_hidden(id, hidden);
         }
 
