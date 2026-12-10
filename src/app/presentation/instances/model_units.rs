@@ -51,7 +51,7 @@ use crate::rules::voxel_frame_catalog::NO_SPAWN_ALT_SUFFIX;
 
 /// The declared model `type_id`, the drawn type of a unit's voxel draw
 /// (`instances::units::drawn_model_id`), draws, if any. A `NoSpawnAlt=`
-/// unit with its spawns away draws `<type>WO`, as `%sWO` names its VXL: when
+/// unit with its spawns away draws `<Image>WO`, as `%sWO` names its VXL: when
 /// the type declares `Model=`, that is the model's `NAMEWO.glb`, else the
 /// main model ([`DeclaredModel::no_spawn_alt`]).
 pub(super) fn declared_model_of<'r>(

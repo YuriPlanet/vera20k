@@ -42,8 +42,7 @@ use crate::render::unit_pose_cache::VxlPoseFrameCache;
 use crate::rules::house_colors::{self, HouseColorIndex};
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::voxel_frame_catalog::{
-    NO_SPAWN_ALT_SUFFIX, object_draws_turret_parts, object_indexed_turret_count,
-    object_voxel_turret_index,
+    object_draws_turret_parts, object_indexed_turret_count, object_voxel_turret_index,
 };
 #[cfg(test)]
 use crate::sim::movement::slope_transition::SLOPE_TRANSITION_FRAMES;
@@ -99,22 +98,23 @@ fn vxl_body_tint(
 /// presentation-time query: live but non-docked children still select the
 /// alternate model, and no spawn-manager AI cadence participates.
 ///
-/// The name is the drawn type's own spelling plus `WO`: the rules' name,
-/// borrowed, when that spelling is the section's; a type reached through a
-/// differently cased name keeps its spelling in a name built here.
+/// The name is the drawn type's voxel image plus `WO`, the same name
+/// `voxel_model_plan::load_generic` loaded the pair under. Using the section
+/// name here would draw a file the loaders never resolve whenever `Image=`
+/// points at another type's art.
 fn no_spawn_alt_type_id<'a>(
     base_type: &'a str,
+    rules: Option<&'a crate::rules::ruleset::RuleSet>,
     object: Option<&'a crate::rules::object_type::ObjectType>,
     docked_spawns: Option<usize>,
 ) -> Option<Cow<'a, str>> {
-    let model = object?.no_spawn_alt_model()?;
-    (docked_spawns == Some(0)).then(|| {
-        if model.strip_suffix(NO_SPAWN_ALT_SUFFIX) == Some(base_type) {
-            Cow::Borrowed(model)
-        } else {
-            Cow::Owned(format!("{base_type}{NO_SPAWN_ALT_SUFFIX}"))
-        }
-    })
+    let object = object?;
+    if docked_spawns != Some(0) || !object.no_spawn_alt() {
+        return None;
+    }
+    Some(Cow::Owned(
+        crate::rules::voxel_frame_catalog::no_spawn_alt_variant_id(base_type, rules),
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1877,6 +1877,7 @@ pub(crate) fn drawn_model_id<'a>(
         Cow::Borrowed(interner.resolve(disguise_type))
     } else if let Some(no_spawn_alt_type) = no_spawn_alt_type_id(
         base_type,
+        rules,
         object,
         entity
             .spawn_manager

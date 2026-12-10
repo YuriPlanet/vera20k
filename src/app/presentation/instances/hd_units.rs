@@ -60,11 +60,13 @@ fn image_name(part: &VoxelPart) -> SmolStr {
 /// The body VXL image stem that `type_id` draws.
 ///
 /// Ordinary types resolve through `rules.loaded_voxel_model(type_id)`. A
-/// `NoSpawnAlt=yes` unit with its spawns away draws `<ID>WO`, which has no
-/// rules section of its own: the unit atlas loads that VXL by name, whatever
-/// the base type's `Image=` (`voxel_frame_catalog::unit_atlas_variants`), and
-/// so does its picture. Ares `WaterImage=` variants without a rules section of
-/// their own also resolve by name.
+/// `NoSpawnAlt=yes` unit with its spawns away draws `<Image>WO`, which has no
+/// rules section of its own: the unit atlas loads that VXL by name
+/// (`voxel_frame_catalog::unit_atlas_variants`), and so does its picture. A
+/// type that reuses another's art through `Image=` therefore draws the donor's
+/// `WO` art, the pair the loaders format from ImageFile (`0x005F8110`). Ares
+/// `WaterImage=` variants without a rules section of their own also resolve by
+/// name.
 fn body_image_for(rules: &crate::rules::ruleset::RuleSet, type_id: &str) -> Option<SmolStr> {
     if let Some(voxel) = rules.loaded_voxel_model(type_id) {
         return Some(image_name(voxel.main()?));
@@ -240,6 +242,7 @@ mod tests {
 1=VLAD
 2=DEST
 3=HTNK
+4=DRED
 [V3]
 NoSpawnAlt=yes
 Turret=no
@@ -253,16 +256,25 @@ Turret=yes
 [HTNK]
 NoSpawnAlt=no
 Turret=yes
+[DRED]
+NoSpawnAlt=yes
+Turret=no
 ",
         ))
         .expect("rules for NoSpawnAlt HD picture lookup");
 
         assert_eq!(body_image_for(&rules, "V3WO").as_deref(), Some("V3WO"));
         assert_eq!(body_image_for(&rules, "v3wo").as_deref(), Some("V3WO"));
-        // The atlas draws VLADWO.VXL whatever VLAD's `Image=`; so does HD art.
-        assert_eq!(body_image_for(&rules, "VLADWO").as_deref(), Some("VLADWO"));
+        // VLAD reuses DRED's art, so its `WO` pair is DREDWO, the file the
+        // loaders format from ImageFile; VLADWO is not a name anything loads.
+        assert_eq!(body_image_for(&rules, "DREDWO").as_deref(), Some("DREDWO"));
         assert_eq!(body_image_for(&rules, "DESTWO").as_deref(), Some("DESTWO"));
         assert_eq!(body_image_for(&rules, "HTNKWO"), None);
+        // The atlas seeds the same name the draw asks for, or the empty rack
+        // draws nothing (the `unit_body_draw_tests` seed invariant).
+        let vlad = crate::rules::voxel_frame_catalog::unit_atlas_variants("VLAD", Some(&rules));
+        assert!(vlad.contains(&"DREDWO".to_string()), "{vlad:?}");
+        assert!(!vlad.contains(&"VLADWO".to_string()), "{vlad:?}");
     }
 
     #[test]

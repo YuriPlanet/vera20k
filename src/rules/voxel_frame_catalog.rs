@@ -65,7 +65,12 @@ pub fn unit_atlas_variants(type_id: &str, rules: Option<&RuleSet>) -> Vec<String
         // its own slot (hooks 0x5F8277, 0x5F848C) and draws it as the body
         // (UnitClass_DrawVXL_NoSpawnAlt 10041460, hook 0x73B6E3), so a
         // Turret=yes type keeps its turret there; this composite omits it.
-        variants.push(format!("{type_id}{NO_SPAWN_ALT_SUFFIX}"));
+        //
+        // The pair is named `%sWO` from the voxel image, not the section:
+        // 0x005F8110 formats every model name from ImageFile, so a type that
+        // reuses another type's art through `Image=` draws that art's `WO`
+        // file (`voxel_model_plan::load_generic` loads the same name).
+        variants.push(no_spawn_alt_variant_id(type_id, rules));
     }
 
     if rules.is_some_and(RuleSet::ares) {
@@ -113,6 +118,15 @@ pub fn voxel_image_id(type_id: &str, rules: Option<&RuleSet>) -> String {
         }
     };
     image.trim().to_uppercase()
+}
+
+/// The `%sWO` model id a `NoSpawnAlt=yes` type selects while no spawn is
+/// docked: its voxel image plus `WO`. Both loaders format the pair from
+/// ImageFile (`0x005F8110`; `voxel_model_plan::load_generic`), so a type that
+/// reuses another type's art through `Image=` draws that art's `WO` file
+/// rather than a section-named one that need not exist.
+pub fn no_spawn_alt_variant_id(type_id: &str, rules: Option<&RuleSet>) -> String {
+    format!("{}{}", voxel_image_id(type_id, rules), NO_SPAWN_ALT_SUFFIX)
 }
 
 /// Unit draw's indexed count: `TurretCount > 0 && !IsGattling` (73B8D9).

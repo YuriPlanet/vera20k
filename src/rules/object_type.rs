@@ -1667,10 +1667,11 @@ pub struct ObjectType {
     /// a *parent* it shortens the per-launch delay from 20 to 9 frames. No stock
     /// YR parent sets it, so the 9-frame branch is unreachable in stock play.
     pub missile_spawn: bool,
-    /// `NoSpawnAlt=yes` — swap to the `<TYPE>WO` art while the pool is empty.
-    /// Holds that art's name, built once from the section name; `None` for
-    /// `NoSpawnAlt=no`.
-    no_spawn_alt_model: Option<String>,
+    /// `NoSpawnAlt=yes` — swap to the `<Image>WO` art while the pool is empty.
+    /// The name is not stored here: the `WO` model is named from the type's
+    /// voxel image (`voxel_frame_catalog::no_spawn_alt_variant_id`), and
+    /// `Image=` is read after this constructor (`object_image::read_input`).
+    no_spawn_alt: bool,
 
     // -- Slave Miner / economy fields --
     /// Infantry type enslaved/spawned by this unit (Enslaves= in rules.ini, YR only).

@@ -446,13 +446,7 @@ impl ObjectType {
 
     /// `NoSpawnAlt=yes`.
     pub fn no_spawn_alt(&self) -> bool {
-        self.no_spawn_alt_model.is_some()
-    }
-
-    /// The `<TYPE>WO` art a `NoSpawnAlt=yes` type draws while no spawn is
-    /// docked, named after the section.
-    pub fn no_spawn_alt_model(&self) -> Option<&str> {
-        self.no_spawn_alt_model.as_deref()
+        self.no_spawn_alt
     }
 
     /// `SmallVisceroid=` or `LargeVisceroid=` of a VehicleType (UnitType
