@@ -38,8 +38,10 @@
 //! attach/remove lists and blocks on a TechnoType, WarheadType and WeaponType,
 //! and a WarheadType's `Crit.*` block with `[CombatDamage]`'s crit globals),
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
-//! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), and the optional
-//! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
+//! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), optional warhead
+//! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
+//! `DecloakDamagedTargets`), and the optional superweapon sidebar
+//! (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
 //! a SuperWeaponType's sidebar keys), and custom insignia (`[InsigniaTypes]`,
 //! the `[AudioVisual] DrawInsignia.*` and `[General]
 //! DisguiseBlinkingVisibility` globals, a country/house type's

@@ -1767,7 +1767,8 @@ pub struct GeneralRules {
     pub allow_damage_on_self: bool,
     /// Phobos `[General] DecloakDamagedTargets` (`RulesExt`, default true):
     /// the fallback for a warhead's `Nullable<bool>` when the warhead section
-    /// leaves it unset.
+    /// leaves it unset. The key is read in every build and only applied while
+    /// the Phobos switch is on.
     pub decloak_damaged_targets: bool,
     /// Phobos `[CombatDamage] ROF.RandomDelay` (`RulesExt`,
     /// `PartialVector2D<int>`, default `{0, 2}`): the full rearm's jitter
