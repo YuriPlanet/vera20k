@@ -60,3 +60,7 @@ timer uses the same current-frame anchor and `start + delay` expiry as YRpp's
 - The Ares/Phobos keys apply to the no-factory block only; the emergency
   state-four sale and `Manage_Build_Queue`'s hunts stay unconditional, as in
   Phobos.
+- A Wasm extension module that claims `Forces` for the house skips this regroup
+  whatever the key says ([what a claim takes over](wasm-modules/status.md));
+  Phobos has no such claim, and with no module claiming it the path matches its
+  hook.

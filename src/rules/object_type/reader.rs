@@ -7,7 +7,7 @@ use glam::IVec3;
 
 use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
-use crate::rules::jumpjet_params::JumpjetParams;
+use crate::rules::jumpjet_params::{JumpjetDefaults, JumpjetParams};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::phobos_switch::phobos_read;
 use crate::rules::terrain_rules::LandType;
@@ -49,6 +49,17 @@ impl ObjectType {
     /// owner (`native_processing`) reads keep their constructor values here;
     /// `RuleSet::from_processed_rules` publishes that owner's retained result.
     pub fn from_ini_section(id: &str, section: &IniSection, category: ObjectCategory) -> Self {
+        Self::from_ini_section_with_defaults(id, section, category, &JumpjetDefaults::default())
+    }
+
+    /// Phobos: the same reader with the game's `[JumpjetControls]` defaults
+    /// for every absent per-type jumpjet key.
+    pub fn from_ini_section_with_defaults(
+        id: &str,
+        section: &IniSection,
+        category: ObjectCategory,
+        jumpjet_defaults: &JumpjetDefaults,
+    ) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
         let (locomotor, locomotor_alias) =
             crate::rules::locomotor_type::resolve_installed_kind_with_alias(
@@ -941,7 +952,34 @@ impl ObjectType {
             // the parameter copy at `0x0054AD30` reads `+0xD70`..`+0xD8C` off
             // the type — so carrying them on every `ObjectType`, as
             // `TechnoTypeClass` does, changes nothing for other locomotors.
-            jumpjet_params: JumpjetParams::from_ini_section(section),
+            jumpjet_params: JumpjetParams::from_ini_section_with_defaults(
+                section,
+                &jumpjet_defaults.params,
+            ),
+            jumpjet_params_stock: JumpjetParams::from_ini_section(section),
+            jumpjet_climb_ignore_building: phobos_read(|| {
+                section
+                    .read_phobos_nullable_bool("JumpjetClimbIgnoreBuilding", None)
+                    .unwrap_or(jumpjet_defaults.climb_ignore_building)
+            }),
+            jumpjet_rotate_on_crash: phobos_read(|| {
+                section
+                    .read_phobos_nullable_bool("JumpjetRotateOnCrash", None)
+                    .unwrap_or(jumpjet_defaults.rotate_on_crash)
+            }),
+            jumpjet_allow_layer_deviation: phobos_read(|| {
+                section
+                    .read_phobos_nullable_bool("JumpjetAllowLayerDeviation", None)
+                    .unwrap_or(jumpjet_defaults.allow_layer_deviation)
+            }),
+            jumpjet_crash_rot: phobos_read(|| {
+                section
+                    .read_phobos_nullable_int("CrashROT", None)
+                    .unwrap_or(-1)
+            }),
+            no_turret_track_target: phobos_read(|| {
+                section.read_phobos_nullable_bool("NoTurret.TrackTarget", None)
+            }),
 
             // Crush properties. `Crushable=` is the one key whose default is
             // category-dependent: the ObjectTypeClass constructor clears the
