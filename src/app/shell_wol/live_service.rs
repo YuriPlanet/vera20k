@@ -80,9 +80,37 @@ pub(super) use sign_in::{
     expire_launcher_exchange, launcher_offer, launcher_pending, remembered_name,
 };
 use sign_in::{
-    forget_deleted_account, forget_sign_in, remember_online_name, remember_sign_in, settings_dir,
-    sign_in_credential,
+    forget_deleted_account_storage, forget_sign_in, remember_online_name, remember_sign_in,
+    settings_dir, sign_in_credential,
 };
+
+/// The lobby has deleted this account. Forget only credentials and profile
+/// entries that still name it, even if the original form has closed.
+pub(super) fn forget_deleted_account(
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    game_config: Option<&crate::util::config::GameConfig>,
+    settings: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
+    lobby: &str,
+    name: &str,
+) {
+    forget_deleted_account_storage(
+        &mut frontend.launcher_sign_in,
+        game_config,
+        settings,
+        lobby,
+        name,
+    );
+    let globals = &mut frontend.wol_account;
+    if globals.nickname.eq_ignore_ascii_case(name) {
+        globals.nickname.clear();
+        globals.password.clear();
+        globals.remember = false;
+    }
+    if let Some(super::WolPage::Login(login)) = frontend.wol.as_mut().map(|visit| &mut visit.page) {
+        login.account_deleted(dialogs, name);
+    }
+}
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 use crate::app::lobby_http::DEFAULT_LOBBY_URL;

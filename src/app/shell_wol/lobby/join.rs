@@ -452,18 +452,10 @@ pub(super) enum JoinErrorReply {
 /// VERA's lobby refused a join because the host kicked this player within
 /// five minutes: 0x80040072 with the HRESULT customer bit, so it shows the
 /// join ban's text without the channel ban's exit from the lobby.
-pub(crate) const KEPT_OUT_JOIN_ERROR: u32 = 0xA004_0072;
-
-/// VERA's lobby refused a Create because another open room has that name.
-pub(crate) const ROOM_NAME_TAKEN: u32 = 0xA004_0073;
+pub(crate) use crate::app::services_protocol::{
+    KEPT_OUT_JOIN_ERROR, ROOM_NAME_TAKEN, WATCH_MATCH_ACTIVE, WATCH_UNKNOWN_MATCH, WATCHERS_FULL,
+};
 const ROOM_NAME_TAKEN_TEXT: &str = "VERA:RoomNameTaken";
-
-/// VERA's lobby refused a `watch` (docs/en/lobby-protocol.md "Watching"): 409
-/// `unknown_match` (the match ended, or this player may not watch it),
-/// `match_active` (this player plays one) or `watchers_full`.
-pub(crate) const WATCH_UNKNOWN_MATCH: u32 = 0xA004_0074;
-pub(crate) const WATCH_MATCH_ACTIVE: u32 = 0xA004_0075;
-pub(crate) const WATCHERS_FULL: u32 = 0xA004_0076;
 /// The modern list's tag of a match to watch.
 pub(super) const WATCH_LIST_TAG: &str = "VERA:WatchListTag";
 /// The modern list's tag of a match the player may not watch, and what

@@ -208,9 +208,12 @@ impl GatedProgressSink<'_> {
 
     fn service(&mut self) -> anyhow::Result<()> {
         if let Some(network) = self.network.as_mut() {
+            let rows = &mut *self.progress_row;
             network.milestone(
                 gamemd_ftol_positive_domain(self.progress.current_percent()),
-                self.progress_row,
+                |session, source, percent| {
+                    accept_network_loading_progress_row(session, rows, source, percent);
+                },
             )?;
         }
         Ok(())
@@ -1818,7 +1821,10 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
                     state.platform.capture.running(),
                 )?
             {
-                return network.resume(&mut native.progress_row);
+                let rows = &mut native.progress_row;
+                return network.resume(|session, source, percent| {
+                    accept_network_loading_progress_row(session, rows, source, percent);
+                });
             }
             Ok(true)
         })();

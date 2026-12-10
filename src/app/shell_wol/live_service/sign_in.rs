@@ -7,11 +7,8 @@ use super::DEFAULT_LOBBY_URL;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 use super::lobby_base_url;
 use super::{LiveService, http};
-use crate::app::frontend::state::FrontendState;
 use crate::app::persistence::account;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::shell_wol::WolVisit;
-use crate::ui::shell::controller::DialogController;
 use crate::util::config::GameConfig;
 
 /// The configured lobby's origin, as [`LiveService::open`] takes it without an
@@ -26,12 +23,12 @@ fn configured_lobby() -> Option<String> {
 
 /// The name this computer signs in to without its password on this visit's
 /// lobby (docs/en/lobby-protocol.md "Accounts").
-pub(in crate::app::shell_wol) fn remembered_name(
-    wol: Option<&WolVisit>,
+pub(crate) fn remembered_name(
+    service: Option<&LiveService>,
     launcher: &super::LauncherSignIn,
     game_config: Option<&GameConfig>,
 ) -> Option<String> {
-    let lobby = visit_lobby(wol)?;
+    let lobby = visit_lobby(service)?;
     // The launcher's sign-in comes first; it signs in without a password too.
     launcher.name(&lobby).or_else(|| {
         let dir = game_config?.paths.settings_dir();
@@ -40,8 +37,8 @@ pub(in crate::app::shell_wol) fn remembered_name(
 }
 
 /// The lobby this visit signs in to.
-fn visit_lobby(wol: Option<&WolVisit>) -> Option<String> {
-    match wol?.live_service.as_ref() {
+fn visit_lobby(service: Option<&LiveService>) -> Option<String> {
+    match service {
         Some(service) => Some(service.lobby.clone()),
         None => configured_lobby(),
     }
@@ -50,10 +47,10 @@ fn visit_lobby(wol: Option<&WolVisit>) -> Option<String> {
 /// What the launcher's sign-in offers this online visit
 /// ([`super::launcher_sign_in`]).
 pub(crate) fn launcher_offer(
-    wol: Option<&WolVisit>,
+    service: Option<&LiveService>,
     launcher: &super::LauncherSignIn,
 ) -> super::LauncherOffer {
-    match visit_lobby(wol) {
+    match visit_lobby(service) {
         Some(lobby) => launcher.offer(&lobby),
         None => super::LauncherOffer::None,
     }
@@ -61,18 +58,18 @@ pub(crate) fn launcher_offer(
 
 /// Whether the startup ticket exchange for this visit's lobby is still running.
 pub(crate) fn launcher_pending(
-    wol: Option<&WolVisit>,
+    service: Option<&LiveService>,
     launcher: &super::LauncherSignIn,
 ) -> bool {
-    visit_lobby(wol).is_some_and(|lobby| launcher.pending(&lobby))
+    visit_lobby(service).is_some_and(|lobby| launcher.pending(&lobby))
 }
 
 /// Mark a still-running exchange for this visit's lobby as failed.
 pub(crate) fn expire_launcher_exchange(
-    wol: Option<&WolVisit>,
+    service: Option<&LiveService>,
     launcher: &super::LauncherSignIn,
 ) {
-    if let Some(lobby) = visit_lobby(wol) {
+    if let Some(lobby) = visit_lobby(service) {
         launcher.expire(&lobby);
     }
 }
@@ -124,17 +121,16 @@ pub(super) fn forget_sign_in(settings: Option<&std::path::Path>, service: &LiveS
     }
 }
 
-/// The lobby has deleted this account. Forget only credentials and profile
-/// entries that still name it, even if the original form has closed.
-pub(super) fn forget_deleted_account(
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
+/// The lobby has deleted this account. Forget the persisted launcher sign-in,
+/// account file entry, and saved `[VERA] OnlineName=`.
+pub(super) fn forget_deleted_account_storage(
+    launcher: &mut super::LauncherSignIn,
     game_config: Option<&GameConfig>,
     settings: &mut RetailOptionsProfile,
     lobby: &str,
     name: &str,
 ) {
-    frontend.launcher_sign_in.forget_name(lobby, name);
+    launcher.forget_name(lobby, name);
     if let Some(dir) = settings_dir(game_config)
         && let Err(error) = account::forget(dir, lobby, Some(name))
     {
@@ -142,15 +138,6 @@ pub(super) fn forget_deleted_account(
     }
     if settings.online_name().eq_ignore_ascii_case(name) {
         remember_online_name(game_config, settings, "");
-    }
-    let globals = &mut frontend.wol_account;
-    if globals.nickname.eq_ignore_ascii_case(name) {
-        globals.nickname.clear();
-        globals.password.clear();
-        globals.remember = false;
-    }
-    if let Some(super::WolPage::Login(login)) = frontend.wol.as_mut().map(|visit| &mut visit.page) {
-        login.account_deleted(dialogs, name);
     }
 }
 

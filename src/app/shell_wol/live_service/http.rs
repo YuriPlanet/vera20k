@@ -639,7 +639,7 @@ impl RequestFailure {
             // The host kicked this player from the room within five minutes.
             Some("room_kept_out") if status == 403 => Self::ChannelRejected {
                 status,
-                code: crate::app::shell_wol::lobby::KEPT_OUT_JOIN_ERROR,
+                code: crate::app::services_protocol::KEPT_OUT_JOIN_ERROR,
             },
             Some("room_full") if status == 409 => Self::ChannelRejected {
                 status,
@@ -647,7 +647,7 @@ impl RequestFailure {
             },
             Some("name_unavailable") if status == 409 => Self::ChannelRejected {
                 status,
-                code: crate::app::shell_wol::lobby::ROOM_NAME_TAKEN,
+                code: crate::app::services_protocol::ROOM_NAME_TAKEN,
             },
             Some("room_unavailable") if status == 409 => Self::ChannelRejected {
                 status,
@@ -659,7 +659,7 @@ impl RequestFailure {
             // (docs/en/lobby-protocol.md "Watching").
             Some("watchers_full") if status == 409 => Self::ChannelRejected {
                 status,
-                code: crate::app::shell_wol::lobby::WATCHERS_FULL,
+                code: crate::app::services_protocol::WATCHERS_FULL,
             },
             Some("invalid_options") if status == 400 => Self::InvalidOptions,
             Some("stale_revision") if status == 409 => Self::StaleRevision,
@@ -747,12 +747,12 @@ impl RequestFailure {
             Self::AlreadyFinished if operation == "finish" => CommandFailure::AlreadyFinished,
             // `watch` of a match that ended or that this player may not watch.
             Self::AlreadyFinished if operation == "watch" => {
-                CommandFailure::Rejected(crate::app::shell_wol::lobby::WATCH_UNKNOWN_MATCH)
+                CommandFailure::Rejected(crate::app::services_protocol::WATCH_UNKNOWN_MATCH)
             }
             // Only a refused `watch` says why; other commands get the plain
             // refusal below.
             Self::MatchActive if operation == "watch" => {
-                CommandFailure::Rejected(crate::app::shell_wol::lobby::WATCH_MATCH_ACTIVE)
+                CommandFailure::Rejected(crate::app::services_protocol::WATCH_MATCH_ACTIVE)
             }
             Self::ChannelRejected { code, .. } => CommandFailure::Rejected(*code),
             Self::InvalidOptions => CommandFailure::InvalidOptions,
@@ -1689,7 +1689,7 @@ mod stream;
 pub(super) use browser::{RequestOwner, start as start_browser};
 
 #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
-pub(in crate::app::shell_wol) use browser::browser_stats;
+pub(crate) use browser::browser_stats;
 
 #[cfg(all(test, tests_app))]
 mod tests {
@@ -1752,12 +1752,12 @@ mod tests {
         let kept_out = RequestFailure::response(403, br#"{"error":{"code":"room_kept_out"}}"#);
         assert_eq!(
             kept_out.command_failure("join"),
-            CommandFailure::Rejected(crate::app::shell_wol::lobby::KEPT_OUT_JOIN_ERROR)
+            CommandFailure::Rejected(crate::app::services_protocol::KEPT_OUT_JOIN_ERROR)
         );
         let taken = RequestFailure::response(409, br#"{"error":{"code":"name_unavailable"}}"#);
         assert_eq!(
             taken.command_failure("create"),
-            CommandFailure::Rejected(crate::app::shell_wol::lobby::ROOM_NAME_TAKEN)
+            CommandFailure::Rejected(crate::app::services_protocol::ROOM_NAME_TAKEN)
         );
         let full = RequestFailure::response(409, br#"{"error":{"code":"room_full"}}"#);
         assert_eq!(

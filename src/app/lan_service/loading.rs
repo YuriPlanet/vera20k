@@ -3,7 +3,6 @@
 //! their original owners; this view owns no transport, inbox or progress copy.
 
 use super::*;
-use crate::app::loading::progress_row::LoadingProgressRowSnapshot;
 use crate::app::match_runtime::session::MatchSession;
 use crate::net::global::GlobalMessageRef;
 use crate::net::lan_messages::ingame::{LoadingProgressMessage, SCOPED_LOADING_MAGIC};
@@ -53,7 +52,7 @@ impl<'a> LoadingNetworkService<'a> {
     pub(crate) fn milestone(
         &mut self,
         percent: i32,
-        rows: &mut LoadingProgressRowSnapshot,
+        mut on_progress: impl FnMut(&mut MatchSession, usize, i32),
     ) -> anyhow::Result<()> {
         //69AF64 reads the displayed percentage, so RMG cadence is already
         //applied exactly once by the loading sink, never by this transport.
@@ -63,7 +62,7 @@ impl<'a> LoadingNetworkService<'a> {
         };
         service.drain_loading_reports(self.session)?;
         let now = loading_bucket();
-        self.pump(rows, now)?;
+        self.pump(now, &mut on_progress)?;
         self.service
             .as_deref_mut()
             .expect("the service was present at the top")
@@ -78,14 +77,17 @@ impl<'a> LoadingNetworkService<'a> {
             .finish_loading_drain(loading_bucket())
         {
             std::thread::sleep(std::time::Duration::from_millis(20));
-            self.pump(rows, loading_bucket())?;
+            self.pump(loading_bucket(), &mut on_progress)?;
         }
         Ok(())
     }
 
     /// Resume the same bounded ACK wait after the browser has delivered events.
     #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) fn resume(&mut self, rows: &mut LoadingProgressRowSnapshot) -> anyhow::Result<bool> {
+    pub(crate) fn resume(
+        &mut self,
+        mut on_progress: impl FnMut(&mut MatchSession, usize, i32),
+    ) -> anyhow::Result<bool> {
         if self
             .service
             .as_deref()
@@ -94,7 +96,7 @@ impl<'a> LoadingNetworkService<'a> {
             return Ok(true);
         }
         let now = loading_bucket();
-        self.pump(rows, now)?;
+        self.pump(now, &mut on_progress)?;
         Ok(self
             .service
             .as_deref_mut()
@@ -102,7 +104,11 @@ impl<'a> LoadingNetworkService<'a> {
             .finish_loading_drain(now))
     }
 
-    fn pump(&mut self, rows: &mut LoadingProgressRowSnapshot, now: u32) -> anyhow::Result<()> {
+    fn pump(
+        &mut self,
+        now: u32,
+        on_progress: &mut impl FnMut(&mut MatchSession, usize, i32),
+    ) -> anyhow::Result<()> {
         let service = self
             .service
             .as_deref_mut()
@@ -129,12 +135,7 @@ impl<'a> LoadingNetworkService<'a> {
             }
             match decode_progress(self.session, scope, incoming) {
                 Ok(Some((source, percent))) => {
-                    super::super::loading::pump::accept_network_loading_progress_row(
-                        self.session,
-                        rows,
-                        source,
-                        percent,
-                    );
+                    on_progress(self.session, source, percent);
                 }
                 Ok(None) => {}
                 Err(error) => log::debug!("Ignored loading progress: {error:#}"),
@@ -349,6 +350,7 @@ impl LanService {
 #[cfg(all(test, tests_app))]
 mod tests {
     use super::*;
+    use crate::app::loading::progress_row::LoadingProgressRowSnapshot;
 
     #[test]
     fn deferred_loading_drain_keeps_its_deadline_and_reliable_queue() {
@@ -380,17 +382,13 @@ mod tests {
     #[test]
     fn controlled_loading_retains_report_intents_without_masking_a_broken_live_service() {
         let (mut service, mut session, _, _, _, _) = super::super::loading_test_pair();
-        let mut rows = LoadingProgressRowSnapshot::from_launch_session(
-            session.network_setup().unwrap(),
-            crate::rules::skirmish_colors::SkirmishColorMode::VANILLA,
-        );
         assert!(LoadingNetworkService::borrow(&mut session, None, false).is_err());
         {
             let mut controlled = LoadingNetworkService::borrow(&mut session, None, true)
                 .unwrap()
                 .unwrap();
-            controlled.milestone(30, &mut rows).unwrap();
-            controlled.milestone(100, &mut rows).unwrap();
+            controlled.milestone(30, |_, _, _| {}).unwrap();
+            controlled.milestone(100, |_, _, _| {}).unwrap();
         }
         assert_eq!(
             session.take_network_loading_progress_reports(),
@@ -688,7 +686,14 @@ mod tests {
             LoadingNetworkService::borrow(&mut guest_session, Some(&mut guest), false)
                 .unwrap()
                 .unwrap()
-                .pump(&mut guest_rows, now)
+                .pump(now, &mut |session, source, percent| {
+                    crate::app::loading::pump::accept_network_loading_progress_row(
+                        session,
+                        &mut guest_rows,
+                        source,
+                        percent,
+                    );
+                })
                 .unwrap();
             //The ordinary global FIFO consumer still sees every other control.
             loop {
@@ -770,7 +775,14 @@ mod tests {
         LoadingNetworkService::borrow(&mut guest_session, Some(&mut guest), false)
             .unwrap()
             .unwrap()
-            .pump(&mut guest_rows, now)
+            .pump(now, &mut |session, source, percent| {
+                crate::app::loading::pump::accept_network_loading_progress_row(
+                    session,
+                    &mut guest_rows,
+                    source,
+                    percent,
+                );
+            })
             .unwrap();
         assert_eq!(
             guest_rows.participants[0]

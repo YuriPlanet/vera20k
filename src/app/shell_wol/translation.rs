@@ -23,20 +23,7 @@ use crate::ui::shell::controller::DialogController;
 
 /// Where a translation is shown: under a WOL transcript line, with that
 /// line's prefix and colour, or as a match message row from its sender.
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) enum TranslatedLine {
-    /// `visit`: a line of the public lobby a visitor looks round from their
-    /// room, which goes to the lobby page while they still do.
-    Wol {
-        prefix: Vec<u16>,
-        color: u32,
-        visit: bool,
-    },
-    Match {
-        name: String,
-        color: i32,
-    },
-}
+pub(crate) use crate::app::services_protocol::TranslatedLine;
 
 /// A line another player wrote reached the screen; `localized` says it is
 /// the lobby's own line, shown from its phrases in the interface language.

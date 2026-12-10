@@ -1168,14 +1168,7 @@ impl Chat {
     }
 }
 
-// Deliberately no Debug: the ticket and keys are relay credentials.
-pub(crate) struct DecodedRelayGrant {
-    pub(crate) ticket: Vec<u8>,
-    pub(crate) key: [u8; 32],
-    pub(crate) payload_key: [u8; 32],
-    pub(crate) ordering_certificate: Vec<u8>,
-    pub(crate) federation: Option<Vec<u8>>,
-}
+pub(crate) use crate::app::services_protocol::DecodedRelayGrant;
 
 pub(super) fn relay_uuid(value: &str) -> Result<[u8; 16]> {
     ensure!(

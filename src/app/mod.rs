@@ -152,6 +152,7 @@ pub(crate) use vera20k_app_leaf::app::restart;
 pub(crate) use vera20k_app_leaf::app::rules_parts;
 use vera20k_app_leaf::app::saved_games_page;
 pub(crate) use vera20k_app_leaf::app::scenario_catalog;
+pub(crate) mod services_protocol;
 mod shell_campaign;
 pub(crate) mod shell_lan;
 mod shell_load_saved_game;

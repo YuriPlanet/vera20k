@@ -22,7 +22,6 @@ use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::audio::sfx::SfxPlayer;
 use crate::net::lan_messages::setup;
 use crate::render::gpu::GpuContext;
-use crate::skirmish_launch::SkirmishHumanSlot;
 use crate::ui::lan_shell::*;
 use crate::ui::room_limits::RoomLimits;
 use crate::ui::shell::controller::DialogController;
@@ -79,13 +78,7 @@ enum RejoinEnd {
 
 pub(crate) use crate::app::match_protocol::lan::{LanServiceEvent, LanServiceRequest};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LanJoinAcceptance {
-    pub(crate) game_id: u64,
-    pub(crate) local: SkirmishHumanSlot,
-    pub(crate) host: SkirmishHumanSlot,
-    pub(crate) observer_row: Option<u8>,
-}
+pub(crate) use crate::app::services_protocol::LanJoinAcceptance;
 
 #[derive(Debug, Clone)]
 struct PendingJoin {

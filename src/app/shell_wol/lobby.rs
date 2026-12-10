@@ -93,7 +93,7 @@ use join::JoinErrorReply;
 #[cfg(test)]
 use join::join_error_reply;
 pub(crate) use join::{
-    KEPT_OUT_JOIN_ERROR, ROOM_NAME_TAKEN, WATCH_MATCH_ACTIVE, WATCH_UNKNOWN_MATCH, WATCHERS_FULL,
+    WATCH_MATCH_ACTIVE, WATCH_UNKNOWN_MATCH, WATCHERS_FULL,
 };
 use join::{
     QUEUED_LIST_TAG, RUNNING_LIST_TAG, RUNNING_NOT_WATCHABLE, WATCH_LIST_TAG, created,
@@ -195,11 +195,7 @@ const LADDER_BATCH_LIMIT: usize = 20;
 const LADDER_LISTED_USERS: usize = 100;
 
 /// The decoded result of a joined channel: its record and its users.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolJoined {
-    pub(crate) channel: WolChannel,
-    pub(crate) members: Vec<WolMember>,
-}
+pub(crate) use crate::app::services_protocol::WolJoined;
 
 #[derive(Debug, Clone)]
 enum Step {
