@@ -716,7 +716,7 @@ mod tests {
         let ini_str: &str = "\
 [VehicleTypes]\n0=NOGUARD\n1=WITHGUARD\n2=ONLYPRIMARY\n\
 3=AREAGUARD\n4=ZEROAREA\n5=MAXCUSTOM\n6=EIGHTAREA\n7=PATROLMAX\n\
-8=TURRETED\n9=GATTLETURRET\n\n\
+8=TURRETED\n9=GATTLETURRET\n10=NEGATIVEAREA\n\n\
 [NOGUARD]\nStrength=100\nArmor=heavy\nSpeed=6\nPrimary=ShortGun\nSecondary=LongGun\n\n\
 [WITHGUARD]\nStrength=100\nArmor=heavy\nSpeed=6\nPrimary=ShortGun\nSecondary=LongGun\n\
 GuardRange=9\n\n\
@@ -731,6 +731,8 @@ AreaGuardRange=9\nMaxGuardRange=10\n\n\
 AreaGuardRange=8\n\n\
 [PATROLMAX]\nStrength=100\nArmor=heavy\nSpeed=6\nPrimary=ShortGun\nSecondary=LongGun\n\
 GuardRange=9\nMaxGuardRange=6\n\n\
+[NEGATIVEAREA]\nStrength=100\nArmor=heavy\nSpeed=6\nPrimary=ShortGun\nSecondary=LongGun\n\
+GuardRange=4\nAreaGuardRange=-2\n\n\
 [TURRETED]\nStrength=100\nArmor=heavy\nSpeed=6\nTurretCount=1\nWeaponCount=2\n\
 Weapon1=ShortGun\nWeapon2=LongGun\n\n\
 [GATTLETURRET]\nStrength=100\nArmor=heavy\nSpeed=6\nTurretCount=1\nIsGattling=yes\n\
@@ -951,6 +953,35 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
         );
     }
 
+    /// `AreaGuardRange=` is a `Nullable<Leptons>`, so it reads signed: control 0
+    /// returns a negative override unchanged, and the ring walk then runs no
+    /// rings (native keeps any nonzero radius on that path, `0x006F9056 jne`).
+    /// The doubled controls clamp it to zero, and Patrol's floor replaces it
+    /// (asked directly: an Area Guard scanner never asks control 2, native only
+    /// selects it for mission `0x19` at `0x006F8FFB`).
+    #[test]
+    fn negative_area_guard_range_reads_signed() {
+        let rules = test_rules();
+        let object = obj(&rules, "NEGATIVEAREA");
+        assert_eq!(guard_range_leptons(object, true), -2 * 256);
+        assert_eq!(
+            threat_range_leptons(object, 2, 0, Some(MissionType::AreaGuard)),
+            0x700,
+            "the patrol floor replaces a negative range"
+        );
+        let range = type_guard_weapon_range(&rules, object, 0);
+        assert_eq!(
+            scan_range(object, 1, range, false, Some(MissionType::AreaGuard)),
+            ScanRange::Hard(-2 * 256),
+            "control 0 returns the signed override unchanged"
+        );
+        assert_eq!(
+            scan_range(object, 2, range, false, Some(MissionType::AreaGuard)),
+            ScanRange::CanFireAt,
+            "a negative doubled range clamps to zero and takes the walk bound"
+        );
+    }
+
     /// `MaxGuardRange=` caps the range after the native doubling. Its default
     /// is 16 cells, so an 8-cell AreaGuardRange already reaches the cap; a
     /// smaller per-type cap applies to the doubled value, and Patrol's floor
@@ -996,6 +1027,23 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
             ),
             ScanRange::Hard(6 * 256),
             "Patrol's 7-cell floor is applied before MaxGuardRange=6, so the cap wins"
+        );
+
+        // Phobos' `AreaThreats` candidate check reads the same owner
+        // (`object_threat_range`), so the cap has to arrive there too.
+        let mut scanner =
+            crate::sim::game_entity::GameEntity::test_default(1, "MAXCUSTOM", "Test", 0, 0);
+        scanner.mission.set_current_for_test(
+            crate::sim::mission::MissionId::from_known(MissionType::AreaGuard),
+            0,
+        );
+        let mut entities = crate::sim::entity_store::EntityStore::new();
+        entities.insert(scanner);
+        let interner = crate::sim::intern::test_interner();
+        assert_eq!(
+            object_threat_range(&entities, &interner, 1, &rules),
+            10 * 256,
+            "the AreaThreats candidate range is the same capped GetGuardRange(1)"
         );
     }
 

@@ -25,7 +25,7 @@ AreaGuardRange=   ; 浮点数，单位为格；未设置时沿用 GuardRange
 ## VERA20K 中的归属
 
 - `rules/object_type.rs` — 每类型的 `area_guard_range`、`max_guard_range` lepton 值，以及 16 格的构造默认值。
-- `rules/object_type/reader.rs` — 两个 Phobos 读取，包括 `AreaGuardRange` 的 nullable 清除标记。
+- `rules/object_type/reader.rs` — 两个 Phobos 读取，包括 `AreaGuardRange` 的 `<default>` 清除。
 - `rules/ini_value.rs` — `read_phobos_nullable_leptons`，即 `Nullable<Leptons>` 读取器及其 `ReadDouble`/F2I 转换。
 - `rules/ruleset/config_hash.rs` — Phobos 配置哈希中的非默认类型值。
 - `sim/combat/threat_range.rs` — `guard_range_leptons`（覆盖与零值决策）、`guard_weapon_range`（按开关选择武器回退形态）、`stock_guard_weapon_range`/`turret_guard_weapon_range`（原版的槽位 0/1 较大值与 Phobos 的当前炮塔）和 `threat_range_leptons`（加倍、巡逻下限与封顶）。

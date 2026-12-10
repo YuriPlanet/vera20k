@@ -996,15 +996,25 @@ impl IniSection {
     }
 
     /// Phobos `Nullable<Leptons>::Read`: a successful `ReadDouble` in cells
-    /// sets the lepton value and presence; the nullable clearing tokens clear
-    /// it, while absent, empty and failed reads keep the current pair.
+    /// sets the lepton value and presence; `<default>` clears it, while an
+    /// absent key, an empty value or text `ReadDouble` rejects keeps the
+    /// current pair. Unlike [`Self::read_phobos_nullable_with`], `none` and
+    /// `<none>` are not clearing tokens here: Phobos' `Nullable::Read` resets
+    /// only on `<default>` (and a blank value), so `none` reaches
+    /// `ReadDouble`, fails and keeps the value already there.
     pub fn read_phobos_nullable_leptons(&self, key: &str, current: Option<i32>) -> Option<i32> {
-        self.read_phobos_nullable_with(key, current, |raw| {
-            parse_phobos_double(raw).map(|cells| {
-                crate::util::native_x87::X87Chop53::ftol_f64_low_masked(
-                    cells * f64::from(crate::util::lepton::LEPTONS_PER_CELL_I32),
-                )
-            })
+        self.read_string_with(key, 2048, current, |current, raw| {
+            if raw.eq_ignore_ascii_case("<default>") {
+                None
+            } else {
+                parse_phobos_double(raw)
+                    .map(|cells| {
+                        crate::util::native_x87::X87Chop53::ftol_f64_low_masked(
+                            cells * f64::from(crate::util::lepton::LEPTONS_PER_CELL_I32),
+                        )
+                    })
+                    .or(current)
+            }
         })
     }
 
@@ -2310,6 +2320,32 @@ mod tests {
         let mut section = IniSection::new("Control".to_string());
         section.set("Edge", "air");
         assert_eq!(section.read_edge("Edge", -1), 4);
+    }
+
+    /// Phobos `Nullable<Leptons>`: `<default>` clears the value, a number
+    /// replaces it in leptons, and `none`/`<none>` are not clearing tokens —
+    /// `ReadDouble` rejects them and the value already there stays.
+    #[test]
+    fn read_phobos_nullable_leptons_clears_only_on_default() {
+        let ini = sec("[S]\nDefault=<default>\nNumber=3\nNone=none\nAngle=<none>\nBroken=x\n");
+        let section = ini.section("S").unwrap();
+        assert_eq!(
+            section.read_phobos_nullable_leptons("Default", Some(768)),
+            None
+        );
+        assert_eq!(section.read_phobos_nullable_leptons("Number", None), Some(768));
+        assert_eq!(
+            section.read_phobos_nullable_leptons("None", Some(768)),
+            Some(768)
+        );
+        assert_eq!(
+            section.read_phobos_nullable_leptons("Angle", Some(768)),
+            Some(768)
+        );
+        assert_eq!(
+            section.read_phobos_nullable_leptons("Broken", Some(768)),
+            Some(768)
+        );
     }
 
     #[test]

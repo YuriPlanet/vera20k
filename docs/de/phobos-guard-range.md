@@ -25,7 +25,7 @@ Quelle: Phobos ersetzt `TechnoClass::GetGuardRange @ 0x00707E60` durch einen Hoo
 ## Zuständigkeit in VERA20K
 
 - `rules/object_type.rs` — die Lepton-Werte `area_guard_range` und `max_guard_range` pro Typ sowie der Konstruktorstandard von 16 Zellen.
-- `rules/object_type/reader.rs` — die beiden Phobos-Lesungen, einschließlich der Nullable-Löschmarker für `AreaGuardRange`.
+- `rules/object_type/reader.rs` — die beiden Phobos-Lesungen, einschließlich der `<default>`-Löschung für `AreaGuardRange`.
 - `rules/ini_value.rs` — `read_phobos_nullable_leptons`, der `Nullable<Leptons>`-Leser und seine `ReadDouble`/F2I-Umwandlung.
 - `rules/ruleset/config_hash.rs` — die nicht standardmäßigen Typwerte im Phobos-Konfigurationshash.
 - `sim/combat/threat_range.rs` — `guard_range_leptons` (Überschreibung und Nullentscheidung), `guard_weapon_range` (wählt die Waffen-Fallback-Form nach dem Schalter), `stock_guard_weapon_range`/`turret_guard_weapon_range` (die native größere von Slot 0/1 und der Phobos-Stromturm) und `threat_range_leptons` (Verdopplung, Patrouillenuntergrenze und Obergrenze).

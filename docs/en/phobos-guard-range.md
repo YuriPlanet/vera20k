@@ -46,8 +46,8 @@ cells) in `src/Ext/TechnoType/Body.h`; both are read in
 
 - `rules/object_type.rs` — the per-type `area_guard_range` and
   `max_guard_range` lepton values and the 16-cell constructor default.
-- `rules/object_type/reader.rs` — the two Phobos reads, including the nullable
-  clearing tokens for `AreaGuardRange`.
+- `rules/object_type/reader.rs` — the two Phobos reads, including
+  `AreaGuardRange`'s `<default>` clearing.
 - `rules/ini_value.rs` — `read_phobos_nullable_leptons`, the `Nullable<Leptons>`
   reader and its `ReadDouble`/F2I conversion.
 - `rules/ruleset/config_hash.rs` — the non-default type values in the Phobos
