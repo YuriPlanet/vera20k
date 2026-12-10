@@ -1472,6 +1472,7 @@ pub(crate) mod tests {
         cells_with_overlay(overlays, registry, "WOOD")
     }
 
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn scenario_start_crate_missing_map_size_authority_invents_no_rectangle() {
         let rules = crate_ruleset("CrateMinimum=1\nCrateMaximum=1\n");
@@ -1492,6 +1493,7 @@ pub(crate) mod tests {
     /// `MapClass::Place_Crate @ 0x0056BEC0`: one commit at the snapped
     /// requested cell with only the slot timer's draw; a fixed powerup lands
     /// in the overlay data byte, the random one (`0x14`) leaves the Mark's.
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn place_crate_commits_at_the_requested_cell_with_one_timer_draw() {
         let rules = crate_ruleset("");
@@ -1518,6 +1520,7 @@ pub(crate) mod tests {
     ///483558..483570 therefore refuses every nonzero raw occupation bit.
     /// The scenario-start snap never returns an occupied Cell, so this enters
     /// at the slot.
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn crate_slot_any_raw_ground_occupation_bit_ghosts() {
         let rules = crate_ruleset("CrateMinimum=1\nCrateMaximum=1\n");
@@ -1556,6 +1559,7 @@ pub(crate) mod tests {
     /// Non-crate5FD03D uses both ignore flags1; SceneInit5FCFE7 skips
     /// passability and5FD079 skips Overrides. Exercise the actual shared
     /// constructor and lifecycle, without the crate caller's scope bracket.
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn ordinary_overlay_constructor_keeps_its_own_ignore_and_scope_policy() {
         // The flagged ordinary overlay may enter germination even though this
@@ -1722,6 +1726,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn crate_placement_forced_post_precheck_failures_are_timed_ghosts() {
         let rules = crate_ruleset("CrateMinimum=1\nCrateMaximum=1\nCrateRegen=3\n");
@@ -1753,6 +1758,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn wall_crate_mark_clears_and_restores_nested_placement_scope_on_refusal() {
         let registry = dense_registry(0, &[(0, "WALLCRATE", "Wall=yes\nLand=Wall\n")]);
@@ -1819,6 +1825,7 @@ pub(crate) mod tests {
         (rules, registry)
     }
 
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn restored_crate_regeneration_keeps_light_independent_of_depth() {
         use crate::sim::scenario_session::{ScenarioLightingProfile, ScenarioLightingState};
@@ -1926,6 +1933,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn ordinary_cell_anim_spawns_after_visible_or_failed_ordinary_mark() {
         let (rules, registry) = cell_anim_crate_rules_and_registry();
@@ -2037,6 +2045,7 @@ pub(crate) mod tests {
     /// whose CliffBack test reads cell (0, 1)'s missing neighbours (-1, 1)
     /// and (-1, 2). An ordinary Overlay whose projection waits for its batch
     /// makes those reads inside Mark all the same, and the batch makes none.
+    #[cfg(tests_sim_c_g)]
     #[test]
     fn a_deferred_ordinary_recalc_keeps_its_neighbour_reads_inside_mark() {
         let registry = OverlayTypeRegistry::from_ini(

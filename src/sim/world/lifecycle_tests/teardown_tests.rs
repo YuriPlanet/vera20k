@@ -10,6 +10,7 @@ use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
 use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn building_destructor_power_owner_uses_unsampled_health_and_game_state_gate() {
     use crate::sim::power_system::PowerState;
@@ -36,6 +37,7 @@ fn building_destructor_power_owner_uses_unsampled_health_and_game_state_gate() {
     }
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
     use crate::rules::ini_parser::IniFile;
@@ -231,6 +233,7 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
     }
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn deferred_queue_indexes_and_saved_continuation_handle_twenty_thousand_identities() {
     use super::{DeferredDeleteQueue, DeferredDeleteTicket};
@@ -286,6 +289,7 @@ fn deferred_queue_indexes_and_saved_continuation_handle_twenty_thousand_identiti
     assert_eq!(hash(&queue), hash(&restored));
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn receiver_fatal_limbo_clears_elevated_ground_occupation() {
     let mut sim = Simulation::new();
@@ -308,6 +312,7 @@ fn receiver_fatal_limbo_clears_elevated_ground_occupation() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn receiver_fatal_limbo_clears_sparse_map_dummy_reservation() {
     let mut sim = Simulation::new();
@@ -338,6 +343,7 @@ fn receiver_fatal_limbo_clears_sparse_map_dummy_reservation() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn uninit_clears_aircraft_bridge_occupation() {
     let mut sim = Simulation::new();
@@ -363,6 +369,7 @@ fn uninit_clears_aircraft_bridge_occupation() {
     assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(3, 4), 0);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_04_11_structure_mark_clears_full_smudge_footprints_and_refinery_hole() {
     let mut sim = Simulation::with_seed(1);

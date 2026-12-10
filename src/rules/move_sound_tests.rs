@@ -111,6 +111,7 @@ pub fn assert_binding(rules: &RuleSet, expected: &Value, context: &str) {
     );
 }
 
+#[cfg(tests_rules_a_n)]
 #[test]
 fn move_sound_and_body_rates_begin_with_original_constructor_defaults() {
     let corpus = native();
@@ -125,6 +126,7 @@ fn move_sound_and_body_rates_begin_with_original_constructor_defaults() {
     assert_eq!(json!(object.idle_rate), original["idle_rate"]);
 }
 
+#[cfg(tests_rules_a_n)]
 #[test]
 fn move_sound_selected_physical_layers_and_reader_history_match_original() {
     let corpus = native();
@@ -194,6 +196,7 @@ fn authored_rules(root: &IniFile, sounds: SoundRegistry) -> RuleSet {
         .0
 }
 
+#[cfg(tests_rules_a_n)]
 #[test]
 fn resolved_sound_lists_participate_in_simulation_identity_without_catalog_ordinals() {
     let corpus = native();
@@ -247,6 +250,7 @@ fn resolved_sound_lists_participate_in_simulation_identity_without_catalog_ordin
     );
 }
 
+#[cfg(tests_rules_a_n)]
 #[test]
 fn registered_none_and_reserved_bracketed_none_follow_original_list_lookup() {
     let corpus = native();

@@ -75,6 +75,7 @@ pub fn lines(row: &Value) -> Vec<SurfaceLine> {
     lines
 }
 
+#[cfg(tests_render_a_r)]
 #[test]
 fn original_spacing_signed_division_and_wrapping_length_are_consumed() {
     for row in corpus()["fps_rows"].as_array().unwrap() {
@@ -112,6 +113,7 @@ fn original_spacing_signed_division_and_wrapping_length_are_consumed() {
     }
 }
 
+#[cfg(tests_render_a_r)]
 #[test]
 fn original_world_segments_preclipped_xy_depth_and_rgb565_match() {
     for row in drawing_rows() {

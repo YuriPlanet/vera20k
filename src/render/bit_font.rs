@@ -1210,6 +1210,7 @@ pub mod tests {
 
     /// The random map dialog's completed fairness report fits its Progress
     /// caption (`ui::skirmish_shell::random_map_page`).
+    #[cfg(tests_render_a_r)]
     #[test]
     fn completed_fairness_caption_fits_its_rect() {
         let (caption, area) =
@@ -1281,6 +1282,7 @@ pub mod tests {
         }
     }
 
+    #[cfg(tests_render_a_r)]
     #[test]
     fn text_width_with_tab() {
         let font = make_test_font(&[(b'a' as u16, 6), (b'b' as u16, 6)], 4);
@@ -1293,6 +1295,7 @@ pub mod tests {
 
     /// Native's stand-in is the `X` glyph with its 1-bit rows inverted, so the
     /// cell fills where the glyph was clear and keeps the source width byte.
+    #[cfg(tests_render_a_r)]
     #[test]
     fn the_missing_glyph_stand_in_complements_the_mask() {
         let src = FntGlyph {
@@ -1316,6 +1319,7 @@ pub mod tests {
         );
     }
 
+    #[cfg(tests_render_a_r)]
     #[test]
     fn text_width_with_missing_glyph() {
         let font = make_test_font(&[(b'a' as u16, 6)], 4);
@@ -1324,6 +1328,7 @@ pub mod tests {
         assert_eq!(font.text_width("aX"), 13);
     }
 
+    #[cfg(tests_render_a_r)]
     #[test]
     fn wrap_layout_single_char_overflow_accepted() {
         let font = make_test_font(&[(b'a' as u16, 20)], 4);
@@ -1333,6 +1338,7 @@ pub mod tests {
         assert_eq!(layout.lines[0].width, 21);
     }
 
+    #[cfg(tests_render_a_r)]
     #[test]
     fn wrap_layout_crlf_one_newline() {
         let font = make_test_font(&[(b'a' as u16, 6), (b'b' as u16, 6)], 4);
@@ -1341,6 +1347,7 @@ pub mod tests {
         assert_eq!(layout.height, CELL_HEIGHT * 2);
     }
 
+    #[cfg(tests_render_a_r)]
     #[test]
     fn text_label_glyph_count_and_colors_match_the_original_paired_paths() {
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -1411,6 +1418,7 @@ pub mod tests {
         assert_eq!(label_controls, 8);
     }
 
+    #[cfg(tests_render_a_r)]
     #[test]
     fn missing_color_xor_starts_from_the_surface_unit() {
         // Path-A yellow is (248, 252, 0) in bytes, (31, 63, 0) in units.

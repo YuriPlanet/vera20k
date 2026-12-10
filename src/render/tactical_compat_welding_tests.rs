@@ -133,6 +133,7 @@ pub fn prepared_points(input: &Value, draws: &Value) -> Vec<PreparedSparkPoint> 
 /// The CPU half of ParticleDraw62CEC0: gates, projection, candidate Z and
 /// the interpolated colour. The GPU test of these rows covers A, Z and the
 /// store.
+#[cfg(tests_render_s_z)]
 #[test]
 fn welding_point_preparation_matches_original_particle_draw() {
     let rows = native()["spark_draw_cases"].as_array().unwrap();

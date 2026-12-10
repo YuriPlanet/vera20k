@@ -28,6 +28,7 @@ fn gsi_01_05_damage_rules() -> crate::rules::ruleset::RuleSet {
     .expect("Logic-slot damage fixture rules")
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
     let rules = receiver_authority_rules();
@@ -142,6 +143,7 @@ fn wave_pointer_expiry_target_survives_dying_then_uninit_starts_decay_tail() {
     assert!(wave.decaying(), "null target activates the decay/fade tail");
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn wave_pointer_expiry_ignores_unrelated_object_and_preserves_owner_link() {
     let mut sim = Simulation::new();
@@ -184,6 +186,7 @@ fn wave_pointer_expiry_ignores_unrelated_object_and_preserves_owner_link() {
     assert_eq!(sim.active_wave_links.wave_of(owner_id), Some(wave_id));
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn terminal_type_zero_wave_with_empty_recorded_vector_has_no_damage_area_tail() {
     let rules = gsi_01_05_damage_rules();
@@ -233,6 +236,7 @@ fn terminal_type_zero_wave_with_empty_recorded_vector_has_no_damage_area_tail() 
     assert_eq!(sim.substrate.pending_delete.object_ids(), vec![wave_id]);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn wave_elite_ambient_damage_carries_within_cell_and_resets_on_next_cell() {
     let rules =
@@ -378,6 +382,7 @@ fn wave_elite_ambient_damage_carries_within_cell_and_resets_on_next_cell() {
 /// head of `UnitClass::ReceiveDamage` (`0x00737CB6..0x00737D2E`): it takes no
 /// damage and leaves the wave's shared damage alone, so the cell's next
 /// occupant takes the whole `AmbientDamage=`, not the flak-halved value.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn wave_shared_damage_passes_a_unit_inside_its_war_factory() {
     let rules =
@@ -473,6 +478,7 @@ fn wave_shared_damage_passes_a_unit_inside_its_war_factory() {
     assert_eq!(health(second_id), 90);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
     let ini = crate::rules::ini_parser::IniFile::from_str(
@@ -576,6 +582,7 @@ fn wave_tail_consumes_wall_roll_before_mandatory_cliff_chance_roll() {
     assert!(sim.map.dynamic_terrain_cells.is_empty());
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn wave_fatal_death_weapon_starts_crater_with_live_smudge_authority() {
     assert_direct_fatal_death_weapon_starts_crater(false);

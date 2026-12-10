@@ -4,6 +4,7 @@
 
 use super::*;
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn lifecycle_authority_alive_queued_object_remains_queued() {
     let mut sim = Simulation::new();
@@ -35,6 +36,7 @@ fn attack_fixture(current: MissionType, suspended: MissionId) -> MissionTestFixt
 /// Pins the three clauses that make the detach sweep different from the expiry
 /// one: the Restore runs before the target clear, the clear is skipped when the
 /// Restore replaced the target, and the walk is descending.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn detach_sweep_restores_before_clearing_target_in_descending_id_order() {
     let rules = receiver_authority_rules();
@@ -115,6 +117,7 @@ fn detach_sweep_restores_before_clearing_target_in_descending_id_order() {
 /// Restore writes nothing, so the conditional null-out is the clause that fires
 /// and the attacker is left with no target â€” which is what hands it to the
 /// Attack handler's idle exit on its next dispatch.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn detach_sweep_clears_target_when_no_mission_was_suspended() {
     let mut sim = Simulation::new();
@@ -164,6 +167,7 @@ fn detach_sweep_clears_target_when_no_mission_was_suspended() {
 /// A cell target is not the departing Techno pointer, so the live-object detach
 /// sweep does not match it. AreaDamage and cliff callers explicitly invoke
 /// the same restore-first sweep with their retained Cell identity.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn detach_sweep_never_matches_a_cell_target() {
     let mut sim = Simulation::new();
@@ -197,6 +201,7 @@ fn detach_sweep_never_matches_a_cell_target() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn bridge_cell_success_restores_before_conditional_target_clear() {
     let rules = receiver_authority_rules();
@@ -236,6 +241,7 @@ fn bridge_cell_success_restores_before_conditional_target_clear() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn infantry_raw_owner_remains_the_marking_house_after_live_owner_change() {
     let mut sim = Simulation::new();
@@ -258,6 +264,7 @@ fn infantry_raw_owner_remains_the_marking_house_after_live_owner_change() {
 /// `0x00707A51`) cannot fail natively. VERA's preflight can refuse it, here
 /// for an archived NavCom that names no object; the broadcast must carry on
 /// and still clear the expiring target.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn target_expiry_carries_on_when_the_suspended_mission_cannot_be_restored() {
     let rules = receiver_authority_rules();

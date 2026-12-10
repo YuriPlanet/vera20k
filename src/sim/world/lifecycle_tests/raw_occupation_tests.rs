@@ -4,6 +4,7 @@
 
 use super::*;
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_04_12_common_raw_occupation_high_nonstructural_unit_keeps_native_stale_ground_bit() {
     let mut sim = Simulation::new();
@@ -29,6 +30,7 @@ fn gsi_04_12_common_raw_occupation_high_nonstructural_unit_keeps_native_stale_gr
     assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(3, 4), 0);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_04_12_common_raw_occupation_building_foundation_is_ground_only() {
     let mut sim = Simulation::new();
@@ -64,6 +66,7 @@ fn gsi_04_12_common_raw_occupation_building_foundation_is_ground_only() {
 
 /// Mark asks the object's layer (vt+0x78, `0x004D37A6`), which a Drive
 /// locomotor answers as Ground whatever VERA's path layer says.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_04_12_common_raw_occupation_follows_the_layer_query_not_the_path_layer() {
     let mut sim = Simulation::new();
@@ -77,6 +80,7 @@ fn gsi_04_12_common_raw_occupation_follows_the_layer_query_not_the_path_layer() 
     assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(5, 6), 0);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_04_12_object_raw_occupation_production_fly_tick_unmarks_takeoff_and_marks_landing() {
     let mut sim = Simulation::new();
@@ -164,6 +168,7 @@ fn gsi_04_12_object_raw_occupation_production_fly_tick_unmarks_takeoff_and_marks
     assert_eq!(sim.substrate.raw_cell_occupation.ground_bits(3, 4), 0x40);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_05_05_fly_takeoff_commits_absolute_z_after_remove_process() {
     let mut sim = Simulation::new();
@@ -204,6 +209,7 @@ fn gsi_05_05_fly_takeoff_commits_absolute_z_after_remove_process() {
     assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(3, 4), 0);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_05_05_object_raw_occupation_uses_exact_sloped_ground_z_for_put_and_remove() {
     let mut sim = Simulation::new();
@@ -255,6 +261,7 @@ fn gsi_05_05_object_raw_occupation_uses_exact_sloped_ground_z_for_put_and_remove
     assert_eq!(sim.substrate.raw_cell_occupation.deck_bits(3, 4), 0);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_05_05_mapless_fly_uses_dummy_ground_then_bridge_height() {
     let mut sim = Simulation::new();

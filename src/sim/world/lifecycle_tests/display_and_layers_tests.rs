@@ -16,6 +16,7 @@ use crate::sim::world::sim_object_admission::admit_projectile;
 use crate::sim::world::sim_object_admission::admit_wave;
 use crate::sim::world::sim_state_access::retain_process_state_for_load;
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn production_air_wrapper_keeps_fly_exact_producer_and_reads_live_dummy() {
     let mut sim = Simulation::new();
@@ -69,6 +70,7 @@ fn production_air_wrapper_keeps_fly_exact_producer_and_reads_live_dummy() {
     assert_eq!(dummy.slope_type, 1);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
     use crate::util::fixed_math::{SIM_ONE, SIM_ZERO};
@@ -212,6 +214,7 @@ fn fly_cross_level_move_lands_on_destination_surface_after_restore() {
     }
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn pre_logic_save_observes_input_and_unsorted_ground_before_first_tick() {
     use super::{FrameEffects, TickLane, display_layers::DisplayLayer};
@@ -271,6 +274,7 @@ fn pre_logic_save_observes_input_and_unsorted_ground_before_first_tick() {
     assert_eq!(runtime.simulation.session().tick(), 1);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn display_lifecycle_is_independent_of_logic_and_survives_production_save() {
     use super::display_layers::DisplayLayer;
@@ -343,6 +347,7 @@ fn display_lifecycle_is_independent_of_logic_and_survives_production_save() {
     ));
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
     use super::display_layers::DisplayLayer;
@@ -621,6 +626,7 @@ fn mixed_display_lifecycle_matches_original_sequences_and_save_restore() {
     }
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn jumpjet_process_compares_live_layer_queries_not_cached_registration() {
     use super::display_layers::DisplayLayer;
@@ -695,6 +701,7 @@ fn jumpjet_process_compares_live_layer_queries_not_cached_registration() {
 /// UnInit an owner (landing retry's C4 receiver). Mark5F5850 refuses the
 /// Limbo owner; store removal expires the Display registration so no later
 /// Ground walk meets a removed identity.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn display_registration_expires_with_a_resubmitted_uninit_owner() {
     use super::display_layers::DisplayLayer;

@@ -6,10 +6,13 @@ the group owns. A test module carries its group's cfg,
 `#[cfg(all(test, tests_<group>))]`; the crate's build script switches every
 group on unless the `test-focus` feature narrows the build to the named ones
 (src/test_group_cfgs.rs). tools.cargo_run picks the group from a test filter.
+In a crate of two or more groups, a test that every test build would compile
+(one in a shared test module) carries its own group's cfg, `#[cfg(tests_<group>)]`.
 See tools/README.md ("Test groups"). Standard library only; Python >= 3.11.
 
-    python -m tools.group_tests check    every test module names its own group
-    python -m tools.group_tests tag      write each test module's group cfg
+    python -m tools.group_tests check    every test module, and every test a shared
+                                         module holds, names its own group
+    python -m tools.group_tests tag      write those group cfgs
     python -m tools.group_tests list     groups, prefixes and test module counts
     python -m tools.group_tests lend MODULE GROUP
                                          let GROUP's build compile test module MODULE
@@ -439,6 +442,266 @@ def group_terms(mod: TestMod, own: str, borrowers: list[str] | None = None) -> l
     return terms
 
 
+# Test functions that every test build of their crate compiles: those in a shared
+# or test-support module, or in a module no test cfg gates. Each carries its own
+# group's cfg, so another group's build compiles the module's helpers without its
+# tests. Finding them walks each crate's module tree from its root.
+
+# Every branch starts with one fixed character, so the regex engine skips the rest
+# of the text in C. A raw or byte string is found at its quote (see _scan).
+_TOKEN = re.compile(
+    r'//[^\n]*'
+    r'|/\*'
+    r'|"'
+    r"|'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|[^\n])|[^\\'\n])'"
+    r'|#!?\['
+    r'|mod\s+([A-Za-z_]\w*)\s*([;{])'
+)
+# Inside an inline module its braces count too, to find where it ends.
+_TOKEN_IN_MODULE = re.compile(_TOKEN.pattern + r'|[{}]')
+_STRING_REST = re.compile(r'(?:\\.|[^"\\])*"', re.S)
+_BETWEEN_ATTRIBUTES = re.compile(r'(?:\s+|//[^\n]*)*')
+_ITEM_MOD = re.compile(r'(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*([;{])')
+_ITEM_FN = re.compile(
+    r'(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:async|const|unsafe|extern\s+"[^"]*")\s+)*fn\s+([A-Za-z_]\w*)')
+_PATH_ATTRIBUTE = re.compile(r'path\s*=\s*"([^"]+)"')
+_BLOCK_EDGE = re.compile(r'/\*|\*/')
+
+
+@dataclass
+class _Module:
+    name: str
+    cfgs: list[str]     # the expressions of its `#[cfg(...)]` attributes
+    path: str | None    # its `#[path = "..."]`
+    shared: bool        # its cfg line carries SHARED_MARK
+
+
+@dataclass
+class _Test:
+    start: int          # the `#` of its `#[test]`
+    indent: str | None  # the indentation before `#[test]`, None when other text precedes it
+    cfgs: list[str]
+    name: str
+    enclosing: list[_Module]  # the inline modules around it, outermost first
+
+
+def _identifier_tail(text: str, index: int) -> bool:
+    """Whether the `r` at INDEX ends a longer identifier rather than starting a raw string
+    (`br"` is a raw byte string)."""
+    before = text[index - 1] if index else ''
+    if before == 'b':
+        before = text[index - 2] if index > 1 else ''
+    return before.isalnum() or before == '_'
+
+
+def _bracket_end(text: str, start: int) -> int | None:
+    """Index after the bracket that closes the one at START, skipping string literals."""
+    depth = 0
+    index = start
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            rest = _STRING_REST.match(text, index + 1)
+            if rest is None:
+                return None
+            index = rest.end()
+            continue
+        if char in '[({':
+            depth += 1
+        elif char in '])}':
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return None
+
+
+def _scan(text: str) -> tuple[list[tuple[_Module, list[_Module]]], list[_Test]]:
+    """The file modules TEXT declares (each with the inline modules around it) and
+    its test functions. Comments and literals are skipped, not parsed as code."""
+    declared, tests = [], []
+    # The blocks open around the scan from the outermost inline module in: each an
+    # inline module's body, or None for any other block. Outside every inline
+    # module no brace matters, and none is counted.
+    stack: list[_Module | None] = []
+    position = 0
+    while match := (_TOKEN_IN_MODULE if stack else _TOKEN).search(text, position):
+        token = match.group()
+        position = match.end()
+        first = token[0]
+        if token.startswith('//') or first == "'":
+            continue
+        if token == '/*':
+            depth = 1
+            while depth and (edge := _BLOCK_EDGE.search(text, position)):
+                depth += 1 if edge.group() == '/*' else -1
+                position = edge.end()
+            if depth:
+                break
+        elif first == '"':
+            # `r"`, `r#"`, `br##"` open a raw string: no escapes, closed by `"` and as many `#`.
+            begin = match.start()
+            while begin and text[begin - 1] == '#':
+                begin -= 1
+            hashes = match.start() - begin
+            raw = begin and text[begin - 1] == 'r' and not _identifier_tail(text, begin - 1)
+            if raw:
+                close = text.find('"' + '#' * hashes, position)
+                position = len(text) if close < 0 else close + 1 + hashes
+            else:
+                rest = _STRING_REST.match(text, position)
+                position = rest.end() if rest else len(text)
+        elif first == '{':
+            stack.append(None)
+        elif first == '}':
+            if stack:
+                stack.pop()
+        elif first == 'm':
+            if match.start() and (text[match.start() - 1].isalnum() or text[match.start() - 1] == '_'):
+                position = match.start() + 1
+                continue
+            module = _Module(match.group(1), [], None, False)
+            if match.group(2) == '{':
+                stack.append(module)
+            else:
+                declared.append((module, [entry for entry in stack if entry is not None]))
+        else:  # an attribute
+            if text.startswith('#![', match.start()):
+                position = _bracket_end(text, match.start() + 2) or len(text)
+                continue
+            # A run of outer attributes, then the item they belong to.
+            attributes = []  # (start, inner text, rest of its line)
+            cursor = match.start()
+            while text.startswith('#[', cursor):
+                end = _bracket_end(text, cursor + 1)
+                if end is None:
+                    return declared, tests
+                line_end = text.find('\n', end)
+                attributes.append((cursor, text[cursor + 2:end - 1].strip(),
+                                   text[end:len(text) if line_end < 0 else line_end]))
+                cursor = _BETWEEN_ATTRIBUTES.match(text, end).end()
+            position = cursor
+            cfgs = [inner[4:-1] for _, inner, _ in attributes if inner.startswith('cfg(') and inner.endswith(')')]
+            item = _ITEM_MOD.match(text, cursor)
+            if item:
+                paths = [found.group(1) for _, inner, _ in attributes
+                         if (found := _PATH_ATTRIBUTE.fullmatch(inner))]
+                module = _Module(item.group(1), cfgs, paths[-1] if paths else None,
+                                 any(SHARED_MARK in rest for _, inner, rest in attributes if inner.startswith('cfg(')))
+                position = item.end()
+                if item.group(2) == '{':
+                    stack.append(module)
+                else:
+                    declared.append((module, [entry for entry in stack if entry is not None]))
+                continue
+            marks = [start for start, inner, _ in attributes if inner == 'test']
+            if marks:
+                line_start = text.rfind('\n', 0, marks[0]) + 1
+                before = text[line_start:marks[0]]
+                name = _ITEM_FN.match(text, cursor)
+                tests.append(_Test(marks[0], before if not before.strip() else None, cfgs,
+                                   name.group(1) if name else '?', [entry for entry in stack if entry is not None]))
+    return declared, tests
+
+
+def _module_files(root: Path, crate: Crate):
+    """Each file of CRATE's module tree: its path relative to ROOT, module path, the
+    modules above it from the crate root down, text and test functions."""
+    found, seen = [], set()
+
+    def visit(relative: Path, module: str, mod_rs: bool, above: list[_Module]):
+        relative = Path(os.path.normpath(relative))
+        if relative in seen or not (root / relative).is_file():
+            return
+        seen.add(relative)
+        text = (root / relative).read_bytes().decode('utf-8')
+        declared, tests = _scan(text) if 'mod' in text or '#[test]' in text else ([], [])
+        found.append((relative, module, above, text, tests))
+        own = relative.parent if mod_rs else relative.parent / relative.stem
+        for node, enclosing in declared:
+            child = '::'.join(part for part in (module, *(entry.name for entry in enclosing), node.name) if part)
+            base = own.joinpath(*(entry.path or entry.name for entry in enclosing))
+            chain = [*above, *enclosing, node]
+            if node.path:
+                visit((base if enclosing else relative.parent) / node.path, child, True, chain)
+            elif (root / base / f'{node.name}.rs').is_file():
+                visit(base / f'{node.name}.rs', child, False, chain)
+            else:
+                visit(base / node.name / 'mod.rs', child, True, chain)
+
+    visit(Path(crate.crate_root), '', True, [])
+    return found
+
+
+@dataclass
+class UngroupedTest:
+    path: Path          # absolute
+    start: int          # the `#` of its `#[test]`
+    line: int
+    indent: str | None
+    test: str           # the test's path, as libtest names it
+    group: str          # the cfg of the group that owns it
+    package: str
+
+
+# Folders whose tests need not carry their groups yet: the client's get theirs as it
+# is split into crates. Drop an entry once `tag` has run there.
+UNGROUPED_TESTS_ALLOWED_UNDER = ('src/app/',)
+
+
+def ungrouped_tests(root: Path, crates: dict[str, Crate]) -> tuple[list[UngroupedTest], list[str]]:
+    """Test functions that every test build of their crate compiles, and the tests
+    two crates compile in different groups: no one cfg serves both, so `tag` leaves
+    those alone. A crate with one group compiles it in every focused build already."""
+    found: dict[tuple[Path, int], UngroupedTest] = {}
+    conflicts: dict[tuple[Path, int], str] = {}
+    for crate in crates.values():
+        if len(crate.groups) < 2:
+            continue
+        for relative, module, above, text, tests in _module_files(root, crate):
+            if relative.as_posix().startswith(UNGROUPED_TESTS_ALLOWED_UNDER):
+                continue
+            for test in tests:
+                chain = [*above, *test.enclosing]
+                if any(_GROUP_TERM.search(cfg) for node in chain for cfg in node.cfgs) or any(
+                        _GROUP_TERM.search(cfg) for cfg in test.cfgs):
+                    continue
+                gated = [node for node in chain if any(_conjuncts(cfg) is not None for cfg in node.cfgs)]
+                if gated and not gated[-1].shared:
+                    continue  # an untagged test module: `tag` gives the whole module its group
+                path = '::'.join(part for part in (module, *(node.name for node in test.enclosing), test.name)
+                                 if part)
+                group = crate.group_of(path)
+                if group is None:
+                    continue
+                entry = UngroupedTest(root / relative, test.start, text.count('\n', 0, test.start) + 1,
+                                      test.indent, path, cfg_name(group), crate.package)
+                known = found.setdefault((entry.path, entry.start), entry)
+                if known.group != entry.group:
+                    conflicts[entry.path, entry.start] = (
+                        f'{relative.as_posix()}:{entry.line}: test {path} belongs to {known.group} in '
+                        f'{known.package} and to {entry.group} in {entry.package}; move it to a file one crate compiles')
+    return [test for key, test in found.items() if key not in conflicts], list(conflicts.values())
+
+
+def _tag_tests(tests: list[UngroupedTest]) -> int:
+    """Write each test's group cfg above its `#[test]`; returns how many."""
+    by_file: dict[Path, list[UngroupedTest]] = {}
+    for test in tests:
+        by_file.setdefault(test.path, []).append(test)
+    for path, items in by_file.items():
+        text = path.read_bytes().decode('utf-8')
+        newline = '\r\n' if '\r\n' in text else '\n'
+        for test in sorted(items, key=lambda item: -item.start):
+            if test.indent is None:
+                text = f'{text[:test.start]}#[cfg({test.group})] {text[test.start:]}'
+            else:
+                begin = test.start - len(test.indent)
+                text = f'{text[:begin]}{test.indent}#[cfg({test.group})]{newline}{text[begin:]}'
+        path.write_bytes(text.encode('utf-8'))
+    return len(tests)
+
+
 def problems(root: Path, crates: dict[str, Crate] | None = None) -> list[str]:
     """What keeps a focused build from compiling exactly its group's tests."""
     crates = crates or load(root)
@@ -474,7 +737,11 @@ def problems(root: Path, crates: dict[str, Crate] | None = None) -> list[str]:
     for crate in crates.values():
         for group in sorted(set(crate.groups) - used[crate.package]):
             found.append(f'{crate.package}: test group {group} owns no test module')
-    return found
+    tests, conflicts = ungrouped_tests(root, crates)
+    for test in tests:
+        found.append(f'{test.path.relative_to(root).as_posix()}:{test.line}: test {test.test} compiles in every '
+                     f'test build of {test.package}; give it {test.group}: run python -m tools.group_tests tag')
+    return found + conflicts
 
 
 def rewrite(edits: list[tuple[TestMod, str]]) -> int:
@@ -495,7 +762,8 @@ def rewrite(edits: list[tuple[TestMod, str]]) -> int:
 
 
 def tag(root: Path, crates: dict[str, Crate] | None = None) -> int:
-    """Write each test module's group cfg; returns how many attributes changed."""
+    """Write each test module's group cfg, then the cfg of each test that every test
+    build would compile; returns how many attributes changed."""
     crates = crates or load(root)
     edits = []
     for mod in test_modules(root, crates):
@@ -506,7 +774,9 @@ def tag(root: Path, crates: dict[str, Crate] | None = None) -> int:
         known = {cfg_name(name) for name in crate.groups}
         borrowers = [name for name in mod.named if name in known]
         edits.append((mod, attribute(group_terms(mod, cfg_name(group), borrowers), mod.indent)))
-    return rewrite(edits)
+    changed = rewrite(edits)
+    # Then the tests a shared module still compiles in every build (modules may have moved).
+    return changed + _tag_tests(ungrouped_tests(root, crates)[0])
 
 
 def lend(root: Path, module: str, group: str, crates: dict[str, Crate] | None = None) -> None:
@@ -545,7 +815,7 @@ def main(argv: list[str] | None = None) -> int:
             print(error, file=sys.stderr)
             return 2
     if options.command == 'tag':
-        print(f'{tag(root, crates)} test module attributes changed')
+        print(f'{tag(root, crates)} test group attributes changed')
     if options.command == 'list':
         counts: dict[tuple[str, str | None], int] = {}
         for mod in test_modules(root, crates):

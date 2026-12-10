@@ -214,7 +214,10 @@ Test code that more than one group uses:
 
 - A test module that code outside the groups uses (a `#[cfg(test)]` function or
   impl in production files) is marked `#[cfg(test)] // shared by test groups` and
-  compiles in every test build.
+  compiles in every test build. In a crate of two or more groups its tests each
+  carry their own group above `#[test]`, `#[cfg(tests_sim_c_g)]`, so another
+  group's build compiles the module's helpers without its tests. A test that two
+  crates compile under different groups gets no cfg: `check` asks to move it.
 - A test module another group's tests use lists that group after its own:
   `#[cfg(all(test, any(tests_sim_h_o, tests_sim_movement)))]`.
   `python -m tools.group_tests lend <test module path> <group>` writes it, and
@@ -227,9 +230,9 @@ every test instead, in the same run, and says so; `lend` the module the error
 names to repair the group.
 
 A new `#[cfg(test)] mod tests` works without a group: it compiles in every test
-build. `python -m tools.group_tests tag` writes each test module's group, `check`
-lists the modules that are out of step, and a focused run prints the first of
-them once Cargo finishes (it checks while Cargo builds; the check only advises).
+build. `python -m tools.group_tests tag` writes each test module's group and the
+group of each test a shared module holds, `check` lists what is out of step, and a
+focused run prints the first of them once Cargo finishes (it checks while Cargo builds; the check only advises).
 To add or split a group, edit the table and the features in the crate's
 Cargo.toml, then run `tag` and build the new groups once.
 

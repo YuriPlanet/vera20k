@@ -93,6 +93,7 @@ pub fn control_rules(corpus: &Value, input: &Value) -> RuleSet {
         .0
 }
 
+#[cfg(tests_rules_a_n)]
 #[test]
 fn scalar_voice_defaults_and_retained_reached_passes_match_original_readers() {
     let corpus = native();

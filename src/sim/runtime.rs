@@ -1757,6 +1757,7 @@ pub fn finalize_constructed_scenario(
     // lighting owner. Discarding this prefix loses pre-building CellAnim light.
     Ok(output)
 }
+#[cfg(tests_sim_p_s)]
 #[test]
 fn finalization_keeps_populated_neighbor_counts() {
     use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_flat_cell};

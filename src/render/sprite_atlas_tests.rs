@@ -74,6 +74,7 @@ fn one_object_world(
     (store, crate::sim::intern::test_interner())
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 #[ignore = "slow; CI runs it"]
 fn retail_shp_vehicle_keys_include_the_native_embedded_shadow_half() {
@@ -166,6 +167,7 @@ fn retail_shp_vehicle_keys_include_the_native_embedded_shadow_half() {
     }
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 fn ordinary_building_atlas_retains_native_completed_health_frames() {
     // The production draw path uses GetCurrentFrame43EF90 for completed
@@ -217,6 +219,7 @@ fn ordinary_building_atlas_retains_native_completed_health_frames() {
     );
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 #[ignore = "requires the retail archives and a headless wgpu adapter"]
 fn retail_gapowr_atlas_registers_native_embedded_shadow_frames() {
@@ -325,6 +328,7 @@ fn retail_gapowr_atlas_registers_native_embedded_shadow_frames() {
     ));
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 fn registered_underscore_building_requests_make_frames_from_buildup_asset() {
     use crate::rules::ini_parser::IniFile;
@@ -423,6 +427,7 @@ fn registered_underscore_building_requests_make_frames_from_buildup_asset() {
 /// shadow, must be admitted with the type: a key the atlas lacks draws
 /// nothing, which hid the whole retail GAGATE_A once its health dropped
 /// (#3592). Before this coverage only frames 0/1 and their shadows were.
+#[cfg(tests_render_s_z)]
 #[test]
 fn gate_structure_keys_cover_every_stage_and_damaged_stage_frame() {
     use crate::rules::ini_parser::IniFile;
@@ -494,6 +499,7 @@ fn gate_structure_keys_cover_every_stage_and_damaged_stage_frame() {
 /// `Firestorm.Wall` body draws its connection frame (UpdateFirewall
 /// 10013280), so the atlas holds each one its SHP has, with its shadow. With
 /// only frames 0/1 a section joined to its neighbours drew nothing.
+#[cfg(tests_render_s_z)]
 #[test]
 fn an_ares_firestorm_wall_body_holds_every_connection_frame_its_shp_has() {
     use crate::rules::ini_parser::IniFile;
@@ -540,6 +546,7 @@ fn an_ares_firestorm_wall_body_holds_every_connection_frame_its_shp_has() {
     assert_eq!(frames, expected);
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 fn raw_infantry_atlas_covers_saved_native_signed_remainders() {
     // The existing80-row receipt executes only signed native modulo, not
@@ -575,6 +582,7 @@ fn raw_infantry_atlas_covers_saved_native_signed_remainders() {
     assert_eq!(rows.len(), 80);
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 fn building_anim_shadow_frames_follow_each_attached_palette_context() {
     let directory = StoredFrameTestDirectory::new();
@@ -732,6 +740,7 @@ pub fn palette_probe_page(palette: &Palette) -> NativePaletteProbe {
 /// one custom-palette type; every theater has its `LIB<suffix>.PAL`
 /// (`0x00627590`), and the statue's body bakes against `LIBUBN.PAL` with the
 /// house ramp over 16..31 (`0x0068C3B0`), not against the unit palette.
+#[cfg(tests_render_s_z)]
 #[test]
 #[ignore = "slow; CI runs it"]
 fn retail_statue_bakes_against_the_theater_lib_palette() {
@@ -809,6 +818,7 @@ fn retail_statue_bakes_against_the_theater_lib_palette() {
 /// Production Rules layering, atlas load/refresh, texture growth and a real
 /// indexed Batch sprite with a row beyond 255. Synthetic regression, not a
 /// rendered retail/native parity claim. Actual mod resources are unnecessary.
+#[cfg(tests_render_s_z)]
 #[test]
 #[ignore = "requires a wgpu adapter; production indexed draw and palette texture readback"]
 fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
@@ -1156,6 +1166,7 @@ fn building_palette_groups_survive_refresh_and_palette_texture_growth() {
     }
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 fn building_type_bounds_match_native_header_recipe() {
     // Inputs are supplied metadata from the original465570 execution, not
@@ -1233,6 +1244,7 @@ fn building_type_bounds_match_native_header_recipe() {
     );
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 #[ignore = "slow; CI runs it"]
 fn building_type_bounds_publish_with_color_growth_type_growth_and_abort() {
@@ -1328,6 +1340,7 @@ fn building_type_bounds_publish_with_color_growth_type_growth_and_abort() {
 /// VERA-only, experimental (docs/en/zoom-one-pass.md, "picture streaming"): a
 /// 4x picture's frames reach the atlas's pages at game pixels, one texel
 /// each, and its file is handed on to stream at 4x while zoomed in.
+#[cfg(tests_render_s_z)]
 #[test]
 fn a_4x_picture_is_paged_at_game_pixels_and_streams_its_resolution() {
     use crate::rules::ini_parser::IniFile;

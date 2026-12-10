@@ -42,6 +42,7 @@ fn gsi_05_04_guided_projectile(
     spawn
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn homing_ground_impact_reaches_damage_and_cleanup_through_runtime_frame() {
     use crate::rules::ini_parser::IniFile;
@@ -207,6 +208,7 @@ fn homing_ground_impact_reaches_damage_and_cleanup_through_runtime_frame() {
     }
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn homing_mode_one_fuse_snaps_to_cell_location_below_bridge_aim_point() {
     let mut sim = Simulation::new();
@@ -411,6 +413,7 @@ fn gsi_05_02_mixed_fixture() -> (Simulation, [u64; 6]) {
     (sim, mixed)
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_05_02_mixed_six_family_order_roundtrips_and_dispatches_every_slot() {
     let (sim, mixed) = gsi_05_02_mixed_fixture();
@@ -501,6 +504,7 @@ fn gsi_05_02_mixed_six_family_order_roundtrips_and_dispatches_every_slot() {
 /// registration/removal contract across all six object families — member
 /// gate, tail append, first-match compacting erase, flag repair, and the
 /// unrepresented-id rejection.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn substrate_registration_and_removal_dispatch_is_order_identical() {
     let (mut sim, mixed) = gsi_05_02_mixed_fixture();
@@ -653,6 +657,7 @@ fn substrate_registration_and_removal_dispatch_is_order_identical() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_05_02_lethal_terrain_unregisters_and_inactive_slot_cannot_roundtrip() {
     let rules =
@@ -743,6 +748,7 @@ fn gsi_05_02_lethal_terrain_unregisters_and_inactive_slot_cannot_roundtrip() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_05_04_high_flying_source_and_target_become_explicit_null() {
     let native: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -856,6 +862,7 @@ fn gsi_05_04_high_flying_source_and_target_become_explicit_null() {
     // this pointer-lifecycle comparison deliberately does not compare it.
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_05_02_graph_restore_allows_static_terrain_and_requires_fired_objects() {
     let mut terrain = Simulation::new();

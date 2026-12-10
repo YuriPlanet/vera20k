@@ -543,6 +543,7 @@ pub fn sprite(position: [f32; 2], size: [f32; 2], z_adjust: f32) -> SpriteInstan
     }
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 #[ignore = "requires a GPU; executes actual production snapshot/edit/upload"]
 fn production_shadow_exhausts_all_65536_destination_words() {
@@ -622,6 +623,7 @@ fn production_shadow_exhausts_all_65536_destination_words() {
 
 /// StripDraw401 uses the same native packed-half kernel with no Z reads or
 /// writes. An output-local camera/scratch must not inherit the tactical view.
+#[cfg(tests_render_s_z)]
 #[test]
 #[ignore = "requires a GPU; executes the production no-Z packed surface"]
 fn production_no_z_mask_exhausts_words_and_preserves_depth() {
@@ -740,6 +742,7 @@ fn production_no_z_mask_exhausts_words_and_preserves_depth() {
     }
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 #[ignore = "requires a GPU; executes native N=1 words through the no-Z UI compositor"]
 fn production_no_z_ui_half_blend_matches_native_controls() {
@@ -860,6 +863,7 @@ fn production_no_z_ui_half_blend_matches_native_controls() {
     }
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 #[ignore = "requires a GPU; original signed/store/repeat leaf cases"]
 fn production_tree_signed_depth_and_repeated_overlap_match_original_leaves() {
@@ -986,6 +990,7 @@ fn production_tree_signed_depth_and_repeated_overlap_match_original_leaves() {
     );
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 #[ignore = "requires a GPU; original clipped row fixture through the production owner"]
 fn production_tree_clipping_and_viewport_origin_match_original_rows() {
@@ -1195,6 +1200,7 @@ pub fn seed_depth_grid(
 /// goldens: LoadPipAssets5F76B0 ->709AEF/70A0B5..1D9 ->CC_Draw_Shape4AED70.
 /// The readback protects the shared resource upload/UV/origin/transparency and
 /// production status pipeline; gameplay count/flash admission is tested by app.
+#[cfg(tests_render_s_z)]
 #[test]
 #[ignore = "requires GPU and physical retail assets; actual PIPS2 centered resource/status draw"]
 fn retail_pips2_centered_strip_preserves_native_frames_palette_and_scissor() {
@@ -1379,6 +1385,7 @@ pub fn assert_native_color_and_depth(
 
 /// A frame's instance uploads are copies recorded ahead of its passes, out of
 /// staging chunks the pool reuses once a submission has copied out of them.
+#[cfg(tests_render_s_z)]
 #[test]
 #[ignore = "requires a GPU; draws instances the pool's recorded uploads wrote"]
 fn recorded_uploads_reach_the_passes_after_them_frame_after_frame() {

@@ -12,6 +12,7 @@ use crate::sim::world::sim_object_admission::debug_assert_logic_membership_consi
 #[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::sim_object_admission::set_logic_order_for_test;
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn lifecycle_authority_reveal_mark_failure_keeps_adjusted_coords_alive_limbo() {
     let mut sim = Simulation::new();
@@ -44,6 +45,7 @@ fn lifecycle_authority_reveal_mark_failure_keeps_adjusted_coords_alive_limbo() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn lifecycle_authority_reveal_early_reject_commits_nothing() {
     let mut sim = Simulation::new();
@@ -63,6 +65,7 @@ fn lifecycle_authority_reveal_early_reject_commits_nothing() {
     assert!(sim.lifecycle_test_events.is_empty());
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn lifecycle_authority_reveal_rejects_an_already_marked_limbo_object() {
     let mut sim = Simulation::new();
@@ -89,6 +92,7 @@ fn lifecycle_authority_reveal_rejects_an_already_marked_limbo_object() {
     assert!(sim.lifecycle_test_events.is_empty());
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn lifecycle_authority_logic_append_failure_leaves_flag_clear() {
     let mut sim = Simulation::new();
@@ -117,6 +121,7 @@ fn lifecycle_authority_logic_append_failure_leaves_flag_clear() {
     assert!(sim.lifecycle_test_events.is_empty());
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn particle_logic_membership_uses_the_object_local_guard_and_rebuilds_it() {
     let mut sim = Simulation::new();
@@ -201,6 +206,7 @@ fn particle_logic_membership_uses_the_object_local_guard_and_rebuilds_it() {
     assert!(sim.live_object_order_snapshot().is_empty());
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn lifecycle_authority_uninit_removal_boundary_sees_alive_marked_target() {
     let mut sim = Simulation::new();
@@ -232,6 +238,7 @@ fn lifecycle_authority_uninit_removal_boundary_sees_alive_marked_target() {
     assert!(removal < conceal);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn lifecycle_authority_set_logic_order_for_test_synchronizes_all_membership_flags() {
     let mut sim = Simulation::new();

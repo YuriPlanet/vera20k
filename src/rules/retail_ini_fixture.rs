@@ -418,6 +418,7 @@ pub fn retail_rules_owner(
     sources.into_owner(sounds, eva).expect("cold startup")
 }
 
+#[cfg(tests_rules_o_z)]
 #[test]
 fn archive_gate_requires_only_explicit_inputs_without_environment_mutation() {
     assert!(open_retail_assets(None, false).unwrap().is_none());
@@ -435,6 +436,7 @@ fn archive_gate_requires_only_explicit_inputs_without_environment_mutation() {
     }
 }
 
+#[cfg(tests_rules_o_z)]
 #[test]
 fn retail_requirement_values_preserve_extracted_ini_policy() {
     for value in [None, Some(OsStr::new("")), Some(OsStr::new("0"))] {

@@ -4,6 +4,7 @@
 use super::*;
 use crate::render::unit_atlas::{PoseTilt, UnitModel, UnitSpriteKey, VxlLayer};
 
+#[cfg(tests_render_s_z)]
 #[test]
 fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
     let Some(battle) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
@@ -94,6 +95,7 @@ fn physical_destroyer_pose_uses_loaded_hull_and_omits_unregistered_guns() {
 /// Existing original Unit73BA4C..73BC26 controls already execute the entire
 /// uncached gun arm. The new ship consumer must call that same numeric owner
 /// for a flat unrolled hull, including relative facing and translated pitch.
+#[cfg(tests_render_s_z)]
 #[test]
 fn ship_parts_reuse_native_unit_uncached_gun_arm_controls() {
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -166,6 +168,7 @@ pub fn native_ground_pose(input: &serde_json::Value) -> GroundPose {
     }
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 fn original_ship_matrices_loaded_half_sizes_and_physical_hull_rasters_match() {
     assert_native_ground_matrices_and_parts(native_ship_corpus(), "DEST", "ship");
@@ -175,6 +178,7 @@ pub fn native_drive_corpus() -> &'static serde_json::Value {
     crate::test_fixture::json("tools/spatial_oracle/drive_draw_drone_tilt.json")
 }
 
+#[cfg(tests_render_s_z)]
 #[test]
 fn original_drive_matrices_and_physical_hull_turret_barrel_rasters_match() {
     assert_native_ground_matrices_and_parts(native_drive_corpus(), "MTNK", "drive");

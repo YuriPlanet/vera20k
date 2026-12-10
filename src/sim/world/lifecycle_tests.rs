@@ -341,6 +341,7 @@ pub(super) fn gsi_05_02_projectile(source_id: u64, fuse_frames: Option<u16>) -> 
 /// aircraft's PointerExpired repair loses the missile's target instead of
 /// substituting the pad's ground cell — native's low-flying repair flew the
 /// shot into the airbase.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
     let mut rules =

@@ -537,6 +537,7 @@ fn color_descriptor(size: [u32; 2]) -> wgpu::TextureDescriptor<'static> {
     }
 }
 
+#[cfg(tests_render_a_r)]
 #[test]
 #[ignore = "requires a wgpu adapter; run explicitly"]
 fn shaped_sprites_use_original_gradient_seed() {
@@ -582,6 +583,7 @@ fn shaped_sprites_use_original_gradient_seed() {
     }
 }
 
+#[cfg(tests_render_a_r)]
 #[test]
 #[ignore = "requires a wgpu adapter; run explicitly"]
 fn depth_sprite_preserves_batch_tint_and_opacity() {
@@ -620,6 +622,7 @@ fn depth_sprite_preserves_batch_tint_and_opacity() {
 /// instructions were executed over a synthetic palette covering every channel
 /// byte. Every N27/N53 row and 240..254 mask lane reaches the production WGSL
 /// entrypoint with production vertex ABI, sRGB textures and framebuffer writes.
+#[cfg(tests_render_a_r)]
 #[test]
 #[ignore = "requires a wgpu adapter; run explicitly"]
 fn native_palette_tables_match_all_ordinary_shader_pixels() {
@@ -700,6 +703,7 @@ fn native_palette_tables_match_all_ordinary_shader_pixels() {
 /// after the conversion, as the tinted blitters OR it (`0x00494CD9`,
 /// `0x00498293`, `0x004993C2`; `tools/superweapon_oracle.py` `blitters`),
 /// and never reaches a source hole.
+#[cfg(tests_render_a_r)]
 #[test]
 #[ignore = "requires a wgpu adapter; run explicitly"]
 fn colour_word_ors_into_every_ordinary_shader_pixel() {
@@ -759,6 +763,7 @@ fn colour_word_ors_into_every_ordinary_shader_pixel() {
     }
 }
 
+#[cfg(tests_render_a_r)]
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn native_shp_loader_atlas_palette_indices_reach_production_pixels() {
@@ -800,6 +805,7 @@ fn native_shp_loader_atlas_palette_indices_reach_production_pixels() {
     }
 }
 
+#[cfg(tests_render_a_r)]
 #[test]
 #[ignore = "requires a GPU adapter"]
 fn indexed_shp_pages_draw_the_pixels_their_rgba_pages_drew() {

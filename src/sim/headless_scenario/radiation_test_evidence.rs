@@ -393,12 +393,14 @@ pub fn visit_paid_deso_light_lifecycle(
     );
 }
 
+#[cfg(tests_scenario)]
 #[test]
 #[ignore = "slow; requires physical retail paid Iraqi production through ordinary deploy/undeploy and complete radiation lifetime"]
 fn paid_deso_deploy_undeploy_retires_its_source_through_normal_frames() {
     assert_paid_deso_lifecycle("tools/map_observation.radiation-light.example.json");
 }
 
+#[cfg(tests_scenario)]
 #[test]
 #[ignore = "slow; requires physical retail paid Snow Iraqi production through ordinary deploy/undeploy and complete radiation lifetime"]
 fn paid_snow_deso_deploy_undeploy_retires_its_source_through_normal_frames() {

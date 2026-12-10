@@ -34,6 +34,7 @@ fn player_house(sim: &mut Simulation) {
 /// XYZ through Mark, which skips an Infantry's raw receiver
 /// (`0x0047E9EA` / `0x0047EAFE`): his bit stays on the head his acceptance
 /// marked, after it cleared his old spot (`0x0075C2A0` / `0x0075C5F1`).
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
     use crate::sim::components::DriveCoord;
@@ -136,6 +137,7 @@ fn walk_boundary_relinks_current_xyz_and_leaves_the_raw_bit_on_the_head() {
     assert!(repair_sounds(&sim).is_empty());
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn production_fresh_head_and_raw_history_match_original_walk_producer() {
     use crate::sim::components::DriveCoord;
@@ -354,6 +356,7 @@ fn repair_sounds(sim: &Simulation) -> Vec<bool> {
         .collect()
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn repair_pointer_expiry_uses_descending_infantry_registry_and_preserves_paid_heads() {
     use crate::sim::components::NavTargetRef;
@@ -439,6 +442,7 @@ fn repair_pointer_expiry_uses_descending_infantry_registry_and_preserves_paid_he
     );
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
     use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -515,6 +519,7 @@ fn hut_queries_pending_uninit_and_active_tube_exit_before_other_gates() {
 /// An unrelated stock-kind Rocketeer still receives +4C before the hut gate.
 /// Covers production construction/order and native phase0 activation; full
 /// Jumpjet flight/landing and a Rocketeer actually occupying the hut are separate.
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
     use crate::sim::{components::DriveCoord, snapshot::GameSnapshot};
@@ -769,6 +774,7 @@ fn repair_queries_unrelated_rocketeer_after_move_and_snapshot_restore() {
     }
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn jumpjet_query_fields_hash_and_restore_as_one_suspended_instance() {
     use crate::rules::locomotor_type::LocomotorKind;
@@ -872,6 +878,7 @@ fn jumpjet_query_fields_hash_and_restore_as_one_suspended_instance() {
     assert_eq!(loco.jumpjet_runtime(), Some(&retained));
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn failed_jumpjet_stop_stock_fatal_receiver_precedes_cache_retirement() {
     use crate::sim::{components::DriveCoord, movement::jumpjet_movement::JumpjetRuntime};
@@ -979,6 +986,7 @@ fn accept_destination(sim: &mut Simulation, id: u64, rules: &RuleSet) {
     timing.accept(e);
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage() {
     use crate::map::resolved_terrain::zone_class;
@@ -1351,6 +1359,7 @@ fn floating_ordinary_bridge_middle_collapses_kills_units_and_opens_water_passage
     );
 }
 
+#[cfg(tests_sim_world_a_b)]
 #[test]
 fn collapse_detached_bridges_no_keeps_retail_floating_middle_and_alters_config_hash() {
     use crate::map::resolved_terrain::zone_class;

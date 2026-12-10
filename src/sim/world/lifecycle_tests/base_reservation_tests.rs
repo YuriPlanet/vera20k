@@ -27,6 +27,7 @@ fn gsi_04_16_dustbowl_bounds() -> crate::sim::cell_rect::PlayfieldBounds {
     }
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_04_05_reservation_successful_reveal_marks_expanded_rect_after_lists() {
     let mut sim = Simulation::new();
@@ -83,6 +84,7 @@ fn gsi_04_05_reservation_successful_reveal_marks_expanded_rect_after_lists() {
     assert!(cell_marked < reservation_marked && reservation_marked < display);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_04_16_dustbowl_conyard_unlimbo_uses_local_size_edge() {
     let mut sim = Simulation::new();
@@ -102,6 +104,7 @@ fn gsi_04_16_dustbowl_conyard_unlimbo_uses_local_size_edge() {
     assert_eq!(house.waypoint_edge(), 2);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_04_16_caoild_reveal_and_owner_change_preserve_waypoint_edges() {
     let mut sim = Simulation::new();
@@ -126,6 +129,7 @@ fn gsi_04_16_caoild_reveal_and_owner_change_preserve_waypoint_edges() {
     assert_eq!(sim.houses.get(&new_owner).unwrap().waypoint_edge(), 3);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_04_05_reservation_failed_reveal_never_writes() {
     let mut sim = Simulation::new();
@@ -143,6 +147,7 @@ fn gsi_04_05_reservation_failed_reveal_never_writes() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_04_05_reservation_clear_removes_perimeter_but_retains_bounds() {
     let mut sim = Simulation::new();
@@ -165,6 +170,7 @@ fn gsi_04_05_reservation_clear_removes_perimeter_but_retains_bounds() {
     assert_eq!(sim.substrate.base_reservations.raw_mask(None, 10, 10), 0);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_04_05_reservation_origins_truncate_after_first_spacing_subtraction() {
     assert_eq!(
@@ -178,6 +184,7 @@ fn gsi_04_05_reservation_origins_truncate_after_first_spacing_subtraction() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_04_05_reservation_repair_replays_multicell_neighbor_for_every_hit() {
     let mut sim = Simulation::new();

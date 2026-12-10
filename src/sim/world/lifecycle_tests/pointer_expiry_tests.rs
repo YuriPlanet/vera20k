@@ -6,6 +6,7 @@ use super::*;
 use crate::sim::particles::spawn::spawn_particle_system;
 use crate::sim::world::lifecycle::reveal_particle_system;
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn lifecycle_authority_transport_uninits_passengers_in_cargo_order_before_carrier_notify() {
     let mut sim = Simulation::new();
@@ -86,6 +87,7 @@ fn lifecycle_authority_transport_uninits_passengers_in_cargo_order_before_carrie
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn pointer_expiry_clears_live_target_and_navigation_refs() {
     let mut sim = Simulation::new();
@@ -129,6 +131,7 @@ fn pointer_expiry_clears_live_target_and_navigation_refs() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn target_expiry_rearms_passive_scan_and_restores_suspended_mission() {
     let rules = receiver_authority_rules();
@@ -191,6 +194,7 @@ fn target_expiry_rearms_passive_scan_and_restores_suspended_mission() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn techno_spark_pointer_expiry_is_exact_and_independent_of_control() {
     use super::lifecycle::PointerExpiryControl;
@@ -263,6 +267,7 @@ fn techno_spark_pointer_expiry_is_exact_and_independent_of_control() {
     }
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn completed_empty_smoke_limbo_clears_every_matching_techno_before_late_drain() {
     let mut sim = Simulation::new();
@@ -440,6 +445,7 @@ fn completed_empty_smoke_limbo_clears_every_matching_techno_before_late_drain() 
 
 // Ares simulates this Smoke system itself (hooks 0x62DF05, 0x62FD60) and
 // builds no ParticleClass children.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn particle_system_physical_disposal_removes_retained_child_air_entries() {
     let rules =
@@ -503,6 +509,7 @@ fn particle_system_physical_disposal_removes_retained_child_air_entries() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn expiring_mixed_size_passenger_updates_transport_total_exactly() {
     let mut sim = Simulation::new();
@@ -543,6 +550,7 @@ fn expiring_mixed_size_passenger_updates_transport_total_exactly() {
     assert_eq!(cargo.total_size(), 1);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gsi_05_03_duplicate_uninit_repeats_direct_expiry_and_queue_but_finalizes_once() {
     let mut sim = Simulation::new();
@@ -724,6 +732,7 @@ fn gsi_05_03_duplicate_uninit_repeats_direct_expiry_and_queue_but_finalizes_once
 
 /// UnInit records the destruction once; the tracking leaves with the
 /// destructor at the drain, once however often the object was queued.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn lifecycle_authority_uninit_records_once_and_the_drain_removes_the_tracking() {
     let mut sim = Simulation::new();

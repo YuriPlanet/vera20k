@@ -93,6 +93,7 @@ pub mod tests {
         )
     }
 
+    #[cfg(tests_render_s_z)]
     #[test]
     fn cached_unit_waterline_matches_original_capture_and_repeated_draws() {
         let mut visits = 0;

@@ -42,6 +42,7 @@ pub fn rules(row: &Value) -> RuleSet {
     rules
 }
 
+#[cfg(tests_rules_a_n)]
 #[test]
 fn fixed_art_custom_geometry_affects_configuration_hash_and_rejects_unsupported_sizes() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);

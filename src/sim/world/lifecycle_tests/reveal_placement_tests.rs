@@ -10,6 +10,7 @@ use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 /// cell; IsFogged5865E0 always returns false in active YR. The original
 /// foreign-owner entry/PUT contrast retains41C and changes41B only in the
 /// admitted cases. This protects the shared gate used by Foot and Building.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn native_trigger_reveal_cell_put_discovers_unshrouded_campaign_resident() {
     use crate::sim::vision::{FogState, OwnerVisibility};
@@ -98,6 +99,7 @@ fn drive_ship_slope_rules() -> crate::rules::ruleset::RuleSet {
     crate::rules::ruleset::RuleSet::from_ini(&ini).expect("Drive/Ship slope rules")
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn grounded_ramp_reveal_commits_native_height_before_occupation() {
     // Ground=52 and deck=468 are original-code results in
@@ -162,6 +164,7 @@ fn grounded_ramp_reveal_commits_native_height_before_occupation() {
 /// at GetHeight 0.
 /// Ground=52 is the original-code result ramp_1_sub_128_128 in
 /// tools/ramp_height_vectors.json.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn every_unit_locomotor_takes_the_floor_clamp_at_unlimbo() {
     for kind in [
@@ -202,6 +205,7 @@ fn every_unit_locomotor_takes_the_floor_clamp_at_unlimbo() {
 
 /// A reveal without terrain keeps no exact Z, and a falling object keeps
 /// the Z its drop gave it.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn grounded_reveal_keeps_headless_inputs_and_the_drop_z() {
     let mut sim = Simulation::new();
@@ -246,6 +250,7 @@ fn grounded_reveal_keeps_headless_inputs_and_the_drop_z() {
     assert!(entity.is_falling_down());
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn grounded_ramp_position_survives_snapshot_and_idle_continuation() {
     let mut sim = Simulation::with_seed(71);
@@ -309,6 +314,7 @@ fn grounded_ramp_position_survives_snapshot_and_idle_continuation() {
     }
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn drive_ship_slope_production_spawn_unlimbo_snaps_without_manual_rocking_state() {
     let rules = drive_ship_slope_rules();
@@ -375,6 +381,7 @@ fn drive_ship_slope_production_spawn_unlimbo_snaps_without_manual_rocking_state(
     }
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn drive_ship_slope_failed_reveal_does_not_snap_or_consume_rng() {
     let mut sim = Simulation::with_seed(0x510fe);
@@ -408,6 +415,7 @@ fn drive_ship_slope_failed_reveal_does_not_snap_or_consume_rng() {
     assert_eq!(sim.scenario_rng.logical_state(), rng_before);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn techno_playfield_ctor_unlimbo_and_movement_hysteresis() {
     use crate::map::playfield::PlayfieldBounds;

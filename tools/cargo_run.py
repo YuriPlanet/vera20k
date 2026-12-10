@@ -809,7 +809,7 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
             if table:
                 save_source_hashes(table, hashes, seen)
             if focus:
-                # The group check reads every test module (about a second) and
+                # The group check reads every module file (about 1.5 s) and
                 # only advises: it runs while Cargo builds, which leaves this
                 # thread waiting, and reports once the build lock is free.
                 from tools.group_tests import problems

@@ -193,6 +193,7 @@ fn defeat_local_viewer(
     assert!(sim.fog.whole_map_revealed_for_owner(defeated));
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn defeated_gap_viewer_keeps_old_counter_and_suppresses_new_hostile_gaps() {
     let (mut sim, rules, defeated, alive, gap_owner) = fixture();
@@ -242,6 +243,7 @@ fn defeated_gap_viewer_keeps_old_counter_and_suppresses_new_hostile_gaps() {
     assert!(!sim.fog.has_ground_bits(alive, 20, 20));
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn defeated_gap_viewer_does_not_reenter_hostile_gap_after_shroud_reset() {
     let (mut sim, rules, defeated, alive, gap_owner) = fixture();
@@ -320,6 +322,7 @@ fn reveal_inserted_sight(sim: &mut Simulation, rules: &RuleSet, id: u64) {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn explicit_power_off_removes_gap_before_the_operational_visit_and_on_defers_add() {
     let (mut sim, rules, a, b, _) = fixture();
@@ -348,6 +351,7 @@ fn explicit_power_off_removes_gap_before_the_operational_visit_and_on_defers_add
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gap_operational_original_gate_and_native_order_corpus() {
     let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
@@ -617,6 +621,7 @@ pub fn gap_operational_power_loss_views() -> Vec<(
     views
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gap_operational_spy_sat_rechecks_live_candidates_per_viewer() {
     let (mut sim, rules, a, owner, b) = fixture();
@@ -717,6 +722,7 @@ fn gap_operational_spy_sat_rechecks_live_candidates_per_viewer() {
     assert_eq!(sim.fog.gap_sources()[&a].len(), 1);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn spy_sat_gap_reentry_and_removal_publish_the_native_ground_bits() {
     let (mut sim, rules, viewer, owner, _) = fixture();
@@ -760,6 +766,7 @@ fn spy_sat_gap_reentry_and_removal_publish_the_native_ground_bits() {
     assert_eq!(ground(&sim), 0);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn gap_operational_owner_change_reveals_sight_before_new_gap_and_death_removes() {
     let (mut sim, rules, a, owner, _) = fixture();
@@ -925,6 +932,7 @@ pub fn nontransitive_source_gap_views() -> Vec<(vision::FogState, InternedId, In
 /// sits two Cells north of the generator's own Cell. The view rebuild keeps
 /// that disc for the hostile viewer and the owner's friendly gap fog alike,
 /// and taking the generator offline removes it.
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn a_raised_gap_generator_centres_its_circle_by_its_height() {
     let (mut sim, rules, a, b, _) = fixture();
@@ -965,6 +973,7 @@ fn a_raised_gap_generator_centres_its_circle_by_its_height() {
     assert_eq!(disc(&sim), (false, false, false, false));
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn alliance_callbacks_skip_only_the_allied_map_between_gap_maps() {
     // House order a, b, c. c's gap generator takes the Map4ADEE0/4ADCD0 gap

@@ -1441,6 +1441,7 @@ mod tests {
 
     /// DropIn (`0x005F4160`) writes no Location: an object falling onto the
     /// deck keeps its Z when the deck goes, and falls on to the ground.
+    #[cfg(tests_sim_world_a_b)]
     #[test]
     fn drop_in_keeps_a_falling_objects_z_and_it_falls_to_the_ground() {
         let mut sim = Simulation::new();
@@ -1535,6 +1536,7 @@ mod tests {
     /// The hut sweep's seed steps along the physical span axis of the
     /// matched overlay range, not the walker family, and canonicalizes along
     /// that axis by its in-band back lanes.
+    #[cfg(tests_sim_world_a_b)]
     #[test]
     fn cabhut_seed_canonicalization_follows_in_band_back_lanes() {
         type Case<'a> = (
@@ -1594,6 +1596,7 @@ mod tests {
     /// The hut-collapse walk creates its pre-destroy presentation effects from
     /// Scenario only. A non-terminal one-step fixture makes the receiver real
     /// without adding BlowUpBridge fallout draws after the walker effects.
+    #[cfg(tests_sim_world_a_b)]
     #[test]
     fn hut_collapse_walker_presentation_uses_scenario_only() {
         let mut sim = Simulation::new();
@@ -1694,6 +1697,7 @@ mod tests {
     /// lockstep on every multi-match cell. `damage_dispatch::dispatch_event` is used directly
     /// so only the per-block gate draws are measured (the debris/explosion
     /// draws happen later in the cascade).
+    #[cfg(tests_sim_world_a_b)]
     #[test]
     fn dispatcher_in_band_cell_consumes_two_block_strength_draws() {
         let mut sim = Simulation::new();
@@ -1758,6 +1762,7 @@ mod tests {
     /// The fallback's starter and anchor (0x0057418A..0x00574355) through the
     /// live cells, for each starter kind, with the hut at (9, 10) and the
     /// starter three cells east.
+    #[cfg(tests_sim_world_a_b)]
     #[test]
     fn the_hut_fallback_anchor_follows_the_starter_flags() {
         let hut = (9, 10);
@@ -1841,6 +1846,7 @@ mod tests {
     /// `is_ramp` accepts; the end walk (0x0057449E..0x0057454B) stops at the
     /// first tile `is_end` accepts in the back direction. Both give up where
     /// they leave the cell-array rectangle.
+    #[cfg(tests_sim_world_a_b)]
     #[test]
     fn the_hut_fallback_walks_stop_at_ramp_and_end_tiles() {
         let tiles = HighBridgeRimTiles::from_ini(
@@ -1892,6 +1898,7 @@ mod tests {
 
     /// Debris helper short-circuits when the required BridgeExplosion list is
     /// empty. MetallicDebris alone does not enable BlowUpBridge presentation.
+    #[cfg(tests_sim_world_a_b)]
     #[test]
     fn bridge_debris_requires_bridge_explosion_list() {
         let mut sim = Simulation::new();

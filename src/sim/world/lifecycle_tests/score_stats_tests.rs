@@ -3,6 +3,7 @@
 
 use super::*;
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn score_stats_credit_the_killer_and_charge_the_victim_once() {
     let rules = crate::rules::ruleset::RuleSet::from_ini(
@@ -45,6 +46,7 @@ fn score_stats_credit_the_killer_and_charge_the_victim_once() {
     assert_eq!(killer.economy().score(), 900);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn score_stats_come_from_the_kill_record_captured_at_destruction() {
     // Dying infantry linger in the logic vector before they are removed. The
@@ -80,6 +82,7 @@ fn score_stats_come_from_the_kill_record_captured_at_destruction() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn score_stats_ignore_a_removal_that_was_not_a_destruction() {
     // Selling or otherwise despawning a healthy object is not a loss.
@@ -100,6 +103,7 @@ fn score_stats_ignore_a_removal_that_was_not_a_destruction() {
     assert_eq!(sim.houses.get(&owner).unwrap().stats().losses(), 0);
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn score_stats_count_a_self_inflicted_kill_but_award_no_points() {
     // Self-inflicted destruction (own death weapon, own splash) is both a loss
@@ -139,6 +143,7 @@ fn score_stats_count_a_self_inflicted_kill_but_award_no_points() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn score_stats_count_a_house_twenty_victim_as_a_kill_not_a_loss() {
     // Native's 20-entry kill tables end before House 20: a unit kill of that
@@ -188,6 +193,7 @@ fn score_stats_count_a_house_twenty_victim_as_a_kill_not_a_loss() {
     );
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn dont_score_victims_book_no_kill_no_loss_and_no_points() {
     // Stock `DontScore=yes` covers SLAV and the three spawner missiles
@@ -222,6 +228,7 @@ fn dont_score_victims_book_no_kill_no_loss_and_no_points() {
     assert_eq!(killer.economy().score(), 0, "no phantom points");
 }
 
+#[cfg(tests_sim_world_c_o)]
 #[test]
 fn deposits_and_kills_feed_the_one_score() {
     // House+0x54E8 has two feeders. Drive the kills through the real award

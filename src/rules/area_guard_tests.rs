@@ -96,6 +96,7 @@ pub fn assert_voices(rules: &RuleSet, type_name: &str, expected: &Value, context
     assert_eq!(json!(actual), expected["names"], "{context}");
 }
 
+#[cfg(tests_rules_a_n)]
 #[test]
 fn guard_sound_and_default_voice_begin_with_executed_constructor_defaults() {
     let corpus = native();
@@ -108,6 +109,7 @@ fn guard_sound_and_default_voice_begin_with_executed_constructor_defaults() {
     }
 }
 
+#[cfg(tests_rules_a_n)]
 #[test]
 fn guard_and_voice_readers_retain_native_values_through_every_physical_layer() {
     let corpus = native();
@@ -140,6 +142,7 @@ fn reader_control_ini(section: &str, default_key: &str, row: &Value) -> IniFile 
     IniFile::from_str(&text)
 }
 
+#[cfg(tests_rules_a_n)]
 #[test]
 fn default_voice_reader_matches_native_order_duplicates_retention_and_capacity() {
     let corpus = native();
@@ -158,6 +161,7 @@ fn default_voice_reader_matches_native_order_duplicates_retention_and_capacity()
     }
 }
 
+#[cfg(tests_rules_a_n)]
 #[test]
 fn guard_sound_reader_matches_native_registered_name_and_failed_lookup_retention() {
     let corpus = native();
@@ -213,6 +217,7 @@ fn authored_rules(root: &IniFile, sounds: SoundRegistry) -> RuleSet {
         .0
 }
 
+#[cfg(tests_rules_a_n)]
 #[test]
 fn resolved_default_voice_list_changes_identity_independently_of_catalog_ordinals() {
     let corpus = native();
