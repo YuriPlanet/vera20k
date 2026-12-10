@@ -163,7 +163,8 @@ pub(crate) fn clear_typed_codes_for_network_session(
 /// `menu_assets` says the game archives loaded; `details` is the failure.
 /// A `windows` player starts vera20k.exe from a folder of their choosing; the
 /// macOS app and the Linux AppImage keep config.toml in their data folder and
-/// set up the game folder on first launch (`app_bundle`).
+/// set up the game folder on first launch (`app_bundle`), or else ask for the
+/// game in their own game folder (`StartupFiles::copy_game_to`).
 fn shell_error_card(
     windows: bool,
     files: &crate::app::initialize::StartupFiles,
@@ -214,13 +215,21 @@ fn shell_error_card(
             } else {
                 "VERA:GameFilesNotFound"
             });
-            let advice = tr_fill(
-                match windows {
-                    true => "VERA:GameFilesAdviceWindows",
-                    false => "VERA:GameFilesAdviceUnix",
-                },
-                &[("config", &config)],
-            );
+            // The app bundle and the AppImage play a game copied into their
+            // own game folder; the card's buttons open it and start again.
+            let advice = match files.copy_game_to() {
+                Some(folder) => tr_fill(
+                    "VERA:GameFilesAdviceCopy",
+                    &[("own_folder", &folder.display()), ("config", &config)],
+                ),
+                None => tr_fill(
+                    match windows {
+                        true => "VERA:GameFilesAdviceWindows",
+                        false => "VERA:GameFilesAdviceUnix",
+                    },
+                    &[("config", &config)],
+                ),
+            };
             let game_files = game_installation_label(game_files);
             (
                 title,
@@ -1018,10 +1027,8 @@ impl App {
                 }
                 (title, text)
             };
-        let buttons = crate::app::frontend::status_screen::shell_error_buttons(
-            startup.asset_import(),
-            process_assets,
-        );
+        let buttons =
+            crate::app::frontend::status_screen::shell_error_buttons(startup, process_assets);
         crate::app::frontend::status_screen::render(
             renderer,
             &frontend.screen,
@@ -3165,6 +3172,7 @@ mod status_error_tests {
         let files = StartupFiles {
             config_file: crate::util::config::GameConfig::path_for(&launch, &executable).ok(),
             problem: Some(StartupProblem::of_config_load(&error)),
+            own_game_folder: None,
         };
         let _ = std::fs::remove_dir_all(&root);
         let details = format!("{error:#}");
@@ -3176,6 +3184,8 @@ mod status_error_tests {
         let files = StartupFiles {
             config_file: None,
             problem: Some(StartupProblem::Settings(Some("/locked/VERA20k".into()))),
+            // Not asked for while the settings folder stops the launch.
+            own_game_folder: Some("/locked/VERA20k/ra2".into()),
         };
         let (title, text) = shell_error_card(
             true,
@@ -3191,19 +3201,31 @@ mod status_error_tests {
 
     #[test]
     fn the_game_files_card_gives_this_platforms_advice_and_real_paths() {
-        let files = StartupFiles {
+        let mut files = StartupFiles {
             config_file: Some("~/.local/share/VERA20k/config.toml".into()),
             problem: None,
+            own_game_folder: None,
         };
         let log = Path::new("~/.local/share/VERA20k/logs/ra2.log");
         let (title, text) = shell_error_card(false, &files, false, None, Some(log), "missing");
         assert_eq!(title, "Game files not found");
         assert!(!text.contains("vera20k.exe"), "{text}");
+        assert!(!text.contains("Try Again"), "{text}");
         assert!(text.contains("VERA20k/config.toml"), "{text}");
         assert!(text.contains("VERA20k/logs/ra2.log"), "{text}");
 
         let (_, text) = shell_error_card(true, &files, false, None, Some(log), "missing");
         assert!(text.contains("Copy vera20k.exe"), "{text}");
+
+        // The app bundle and the AppImage ask for a copy in their own folder.
+        files.own_game_folder = Some("~/.local/share/VERA20k/ra2".into());
+        let (title, text) = shell_error_card(false, &files, false, None, Some(log), "missing");
+        assert_eq!(title, "Game files not found");
+        assert!(
+            text.contains("press Try Again:\n~/.local/share/VERA20k/ra2"),
+            "{text}"
+        );
+        assert!(text.contains("VERA20k/config.toml"), "{text}");
     }
 
     #[test]
@@ -3214,6 +3236,7 @@ mod status_error_tests {
         let files = StartupFiles {
             config_file: Some("C:/\u{6e38}\u{620f}/config.toml".into()),
             problem: None,
+            own_game_folder: None,
         };
         let details = "Could not load the game archives: IO error reading asset file: \
 \u{7cfb}\u{7edf}\u{627e}\u{4e0d}\u{5230}\u{6307}\u{5b9a}\u{7684}\u{8def}\u{5f84}\u{3002} (os error 3)";

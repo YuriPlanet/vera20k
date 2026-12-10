@@ -208,6 +208,16 @@ On Windows, use forward slashes (`"C:/Games/Red Alert 2"`), escaped backslashes
 (`"C:\\Games\\Red Alert 2"`), or single-quoted literal strings (`'C:\Games\Red Alert 2'`).
 Unescaped single backslashes inside double quotes fail TOML parsing.
 
+Until `ra2_dir` names a folder with the game, the macOS `.app` and the Linux AppImage set it
+for you when they start. A game copied into `ra2` in the VERA20k folder
+(`~/.local/share/VERA20k/ra2` on Linux) is used without a question. Otherwise they look for
+the game: on macOS in Wine wrappers, CrossOver bottles and `~/.wine`; on Linux next to the
+AppImage, in Steam and Wine prefixes, then up to three folders down in your home folder and
+four down on removable drives (`/media`, `/run/media`). They offer the first folder found,
+or open a folder chooser. On Linux, these questions need Zenity or KDialog: without either,
+the first folder found is used. When there is still no game, the error screen asks you to
+copy it into that `ra2` folder, with buttons that open the folder and start VERA20k again.
+
 You do not need to put anything in the game folder. Loose files placed there apply to every
 launch (with or without a mod), so keep mod work in `Mods/` instead.
 

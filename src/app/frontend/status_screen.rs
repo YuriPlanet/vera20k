@@ -57,6 +57,11 @@ pub(crate) enum Action {
     CancelImport,
     /// Dismiss the finished import dialog.
     CloseImport,
+    /// Show the own game folder the startup-failure card asks the player to
+    /// copy the game into (`StartupFiles::copy_game_to`).
+    OpenGameFolder,
+    /// Start again, which looks for the game anew (`app_bundle`).
+    TryAgain,
 }
 
 impl Action {
@@ -72,6 +77,8 @@ impl Action {
             Self::Choose(Pick::Zip) => return crate::i18n::tr("VERA:ChooseZip").into(),
             Self::CancelImport => return crate::i18n::tr("VERA:Cancel").into(),
             Self::CloseImport => return crate::i18n::tr("VERA:Close").into(),
+            Self::OpenGameFolder => return crate::i18n::tr("VERA:OpenGameFolder").into(),
+            Self::TryAgain => return crate::i18n::tr("VERA:TryAgain").into(),
             // The game's own labels, on the in-game cards.
             Self::Resume => ("GUI:ResumeMission", "Resume Mission"),
             Self::Abort => ("GUI:AbortMission", "Abort Mission"),
@@ -206,6 +213,24 @@ impl Action {
                 state.startup.asset_import_mut().close();
                 state.platform.window.request_redraw();
             }
+            Self::OpenGameFolder => {
+                if let Some(folder) = state.startup.files().copy_game_to() {
+                    // Made at start only where nothing could ask for a
+                    // folder (`app_bundle`), and the player may remove it.
+                    if let Err(error) = std::fs::create_dir_all(folder) {
+                        log::warn!("Cannot create {}: {error}", folder.display());
+                    }
+                    crate::app::web_link::open_folder(folder);
+                }
+            }
+            // Like Quit, it writes no settings over a failed start. The next
+            // copy looks for the game again before its window opens.
+            Self::TryAgain => {
+                state
+                    .exit
+                    .ask_restart(crate::app::restart::Restart::GameFolder);
+                event_loop.exit();
+            }
         }
     }
 }
@@ -259,10 +284,9 @@ impl Buttons {
             saved_games,
             exit,
         ) {
-            InputLayer::Page(ModalPage::ShellError) => Some(Self::for_shell_error(
-                startup.asset_import(),
-                process_assets,
-            )),
+            InputLayer::Page(ModalPage::ShellError) => {
+                Some(Self::for_shell_error(startup, process_assets))
+            }
             InputLayer::Screen(ScreenPage::ResultCard) => Some(Self::for_result(frontend)),
             InputLayer::Screen(ScreenPage::InGameCard) => Some(
                 if match_state.match_presentation.in_game_menu == InGameMenuState::AbortConfirm {
@@ -281,14 +305,18 @@ impl Buttons {
 
     /// The startup-failure card: the plain quit, or the import dialog's step
     /// while one is open. Without a loaded installation the import is the way
-    /// out that does not need a file browser.
-    fn for_shell_error(asset_import: &AssetImport, process_assets: &ProcessAssets) -> Self {
+    /// out that does not need a file browser. The app bundle and the AppImage
+    /// without the game show the folder to copy it into, then start again.
+    fn for_shell_error(startup: &Startup, process_assets: &ProcessAssets) -> Self {
         use crate::ui::asset_import::ImportStep;
-        match asset_import.step() {
+        match startup.asset_import().step() {
             ImportStep::Closed
                 if crate::ui::asset_import::AVAILABLE && process_assets.manager().is_none() =>
             {
                 Self(&[Action::ImportAssets, Action::Quit])
+            }
+            ImportStep::Closed if startup.files().copy_game_to().is_some() => {
+                Self(&[Action::OpenGameFolder, Action::TryAgain, Action::Quit])
             }
             ImportStep::Closed => Self::QUIT,
             ImportStep::Choose | ImportStep::Failed(_) => Self(&[
@@ -305,11 +333,8 @@ impl Buttons {
 
 /// The buttons the startup-failure card shows right now, for the render path
 /// that paints the same decision `handle_event` acts on.
-pub(crate) fn shell_error_buttons(
-    asset_import: &AssetImport,
-    process_assets: &ProcessAssets,
-) -> Buttons {
-    Buttons::for_shell_error(asset_import, process_assets)
+pub(crate) fn shell_error_buttons(startup: &Startup, process_assets: &ProcessAssets) -> Buttons {
+    Buttons::for_shell_error(startup, process_assets)
 }
 
 /// The card's buttons as gui nodes, in click order: the gui runs hover, press
@@ -1018,6 +1043,38 @@ mod tests {
         assert!(two[0].x + two[0].w <= two[1].x);
         let span = two[1].x + two[1].w - two[0].x;
         assert!((two[0].x + span / 2 - layout.width / 2).abs() <= 1);
+    }
+
+    /// The app bundle's and the AppImage's card without the game offers
+    /// their own game folder and a fresh start, Escape still quitting; a
+    /// launch the player's own files stopped keeps the plain quit.
+    #[test]
+    fn a_card_without_the_game_offers_the_own_game_folder_and_a_fresh_start() {
+        use crate::app::initialize::{StartupFiles, StartupProblem};
+        use crate::assets::asset_manager::MediaArchiveMode;
+        if crate::ui::asset_import::AVAILABLE {
+            // Android imports the game instead.
+            return;
+        }
+        let assets = ProcessAssets::new(MediaArchiveMode::STOCK_DIGITAL, false);
+        let buttons = |problem: Option<StartupProblem>, own_game_folder: Option<&str>| {
+            let files = StartupFiles {
+                config_file: None,
+                problem,
+                own_game_folder: own_game_folder.map(Into::into),
+            };
+            shell_error_buttons(&Startup::new(files, None), &assets).actions()
+        };
+        let own = Some("/data/VERA20k/ra2");
+        let offered = buttons(None, own);
+        assert_eq!(
+            offered,
+            [Action::OpenGameFolder, Action::TryAgain, Action::Quit]
+        );
+        assert!(offered[..2].iter().all(|action| !action.cancels()));
+        assert_eq!(buttons(None, None), [Action::Quit]);
+        let settings = Some(StartupProblem::Settings(None));
+        assert_eq!(buttons(settings, own), [Action::Quit]);
     }
 
     #[test]

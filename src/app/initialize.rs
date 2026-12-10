@@ -211,6 +211,22 @@ pub(crate) struct StartupFiles {
     pub(crate) config_file: Option<std::path::PathBuf>,
     /// Why the launch has no game configuration, when it has none.
     pub(crate) problem: Option<StartupProblem>,
+    /// The own game folder of a launch from the app bundle or the AppImage
+    /// (`app_bundle::own_game_folder`), when the game folder it uses lacks
+    /// the game.
+    pub(crate) own_game_folder: Option<std::path::PathBuf>,
+}
+
+impl StartupFiles {
+    /// Where the error card asks the player to copy the game, offering to
+    /// open the folder and start again: the own game folder, unless the
+    /// player's own files stopped the launch first.
+    pub(crate) fn copy_game_to(&self) -> Option<&std::path::Path> {
+        match self.problem {
+            None => self.own_game_folder.as_deref(),
+            Some(_) => None,
+        }
+    }
 }
 
 /// Which of the player's own files stopped startup, so the error card does
@@ -396,7 +412,12 @@ impl App {
             })
             .inspect_err(|error| startup_problem = Some(StartupProblem::of_config_load(error)))
             .and_then(|config| {
-                if capture_dimensions.is_none() {
+                // VERA.INI waits for the game: written before it, an empty one
+                // would stand for an import of the game folder's RA2MD.INI that
+                // never happened.
+                if capture_dimensions.is_none()
+                    && crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir)
+                {
                     let imported =
                         crate::app::persistence::profile_file::import_legacy(&config.paths);
                     if let Err(error) = imported {
@@ -438,6 +459,12 @@ impl App {
         let startup_files = StartupFiles {
             config_file: GameConfig::path(),
             problem: startup_problem,
+            own_game_folder: game_config
+                .as_ref()
+                .filter(|config| {
+                    !crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir)
+                })
+                .and_then(|_| crate::app::app_bundle::own_game_folder()),
         };
         let mut options_load = select_startup_options_load(
             capture_dimensions,
