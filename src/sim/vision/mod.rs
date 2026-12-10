@@ -1726,6 +1726,17 @@ impl FogState {
         }
     }
 
+    /// The other half of [`Self::thaw_all_fogged_objects`], after a reset
+    /// store: every cell `viewer`'s map no longer knows carries the object
+    /// stamp again, so the fog that returns over a building freezes it once
+    /// its whole foundation is covered. VERA-only, as the thaw is.
+    pub(crate) fn stamp_unmapped_objects_fogged(&mut self, viewer: InternedId) {
+        self.note_shared_write();
+        if let Some(vis) = self.by_owner.get_mut(&viewer) {
+            vis.stamp_unmapped_objects_fogged();
+        }
+    }
+
     /// Building4519A8..B2 copies its fog flag to a replacement slot Anim.
     pub(crate) fn inherit_object_fog(&mut self, parent: u64, child: u64) {
         let viewers: Vec<_> = self

@@ -322,6 +322,20 @@ impl OwnerVisibility {
         self.dummy_visibility.cache.objects_fogged = false;
     }
 
+    /// VERA: put the Cell140 bit400000 stamp back on every cell a bulk reset
+    /// store left unmapped, as `Full_Init`'s `FogCell` pass over the
+    /// never-mapped cells leaves a new map (`initialize_fog_of_war`). The
+    /// reset stores write no stamp, so without this a building whose
+    /// foundation is only partly seen again never passes `IsAllFogged`
+    /// (0x00457A10) and the returning fog cannot freeze it.
+    pub(super) fn stamp_unmapped_objects_fogged(&mut self) {
+        for cache in &mut self.map_cell_edge_cache {
+            if !cache.initialized {
+                cache.objects_fogged = true;
+            }
+        }
+    }
+
     /// Store `index`'s ground bits, listing the cell for the next shroud-edge
     /// refresh when they change.
     pub(super) fn set_ground_bits(&mut self, index: usize, bits: u8) {

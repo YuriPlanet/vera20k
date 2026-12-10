@@ -19,7 +19,8 @@ so a mod that changed one of these keys keeps its own value.
 ## Engine fixes
 
 Each fix was already ported for Ares or NPatch games, except the aircraft double shot, the hover
-wall slide and the captured War Factory, which are VERA's own, and the two-barrelled vehicle's
+wall slide, the captured War Factory and the building frozen in fog, which are VERA's own, and the
+two-barrelled vehicle's
 single shots, VERA's narrower form of NPatch's fix; the switch turns on the same code without the
 rest of either extension.
 
@@ -81,6 +82,7 @@ rules set `AlternateSingleBurstUnitSides=yes` plays that key as before and loads
 | A War Factory captured while it lets a vehicle out keeps the vehicle in its bay | `TechnoClass::ChangeOwner` queues Guard on the captured building (`0x00701524..0x0070156E`) even when it is a War Factory in Unload; the factory is ready at once, so Guard replaces Unload: a vehicle captured before the door opens never leaves the bay, and one already driving out leaves the door open behind it. | The captured factory keeps Unload, so the vehicle drives out for the new owner and the door closes. | Neither fixes it (#3593). |
 | A Night Hawk destroyed on the ground kills its passengers, with no kill credit | `UnitClass::ReceiveDamage` stops every `Crashable=` transport's passenger escape (`0x00737FB0`) and leaves them to its Crash, which refuses a unit on the ground (`0x004DEBB6`); its UnInit then kills the cargo with no killer (`KillPassengers(NULL)`, `0x005F660D`). | A grounded `Crashable=` transport lets its passengers out like any other transport; an airborne one still crashes with them. | NPatch plays the same fix (NPExt changelog item 29, #2958). |
 | A vehicle with two side-by-side barrels fires every single shot from the same barrel | With `Burst=1`, `TechnoClass::FireAt` stores the burst index's remainder (`idiv` at `0x006FF2C5`, stored at `0x006FF2CB`), which wraps to 0, so a Unit whose fire FLH has a side offset always fires from one side. | A Unit's `Burst=1` weapon with a non-zero side offset alternates sides; a unit firing from its centre line keeps it. | VERA's form of #2949: NPatch alternates every Unit's `Burst=1` shot, a single barrel's included. An explicit `[General] AlternateSingleBurstUnitSides=` in the rules or a map decides this one whatever the box says. |
+| With Fog of War, a building a Spy Satellite reveals stays frozen | A building under fog is frozen: it draws as a stored picture and refuses clicks (`BuildingClass::FreezeInFog @ 0x00457AA0`). Only `CellClass::CleanFog @ 0x00486BF0` thaws it, and `MapClass::Reveal @ 0x00577D90` stores its cells in bulk without calling it. So after a whole-map reveal an Engineer cannot capture a frozen tech building and its animations stay missing until a unit walks up. | The reveal thaws every building frozen on that player's map. After the map is shrouded again, the returning fog freezes a building once its whole foundation is covered, also when only part of it was seen. | VERA's own fix (#5909). Only games with Fog of War freeze buildings. |
 
 No fix applies twice: a game with Ares or NPatch's fixes already on plays that fix once, in the
 form the table names.
