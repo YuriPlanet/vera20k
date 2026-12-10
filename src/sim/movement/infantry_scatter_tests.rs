@@ -425,7 +425,9 @@ fn damage_gates_match_original_execution() {
             )),
         );
         if flag("team", false) {
-            sim.team_script_vm.create_team(owner, type_ref, vec![1], 0);
+            sim.team_script_vm
+                .vm_mut()
+                .create_team(owner, type_ref, vec![1], 0);
         }
         let admitted = sim
             .infantry_scatter_admitted(

@@ -2,13 +2,17 @@
 layout: default
 title: "可选的 Phobos 电厂增强器"
 lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # 可选的 Phobos 电厂增强器
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-用 `--features phobos` 构建后，建筑可以提高附近电厂的输出、缩放电厂受损后的输出损失，并在放置电厂时显示增强器的范围。
+每份构建（包括发布构建）都带这个 Phobos 功能；游戏规则里出现它的任一键时，这个键会为这局游戏打开 Phobos（见[开关](phobos.md#phobos开关)）。零售数据不含这些键，因此零售对局按原版运行。建筑可以提高附近电厂的输出、缩放电厂受损后的输出损失，并在放置电厂时显示增强器的范围。
 
 ```ini
 [SOMEBUILDING]                     ; rulesmd.ini BuildingType

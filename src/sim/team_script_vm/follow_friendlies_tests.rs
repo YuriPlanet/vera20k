@@ -38,22 +38,25 @@ impl Fixture {
             .unwrap();
         let owner = sim.interner.intern("Russians");
         let script = sim.interner.intern("FOLLOW");
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::Scenario,
-            actions: vec![
-                TeamScriptAction {
-                    action_id: 10,
-                    argument: 0,
-                },
-                TeamScriptAction {
-                    action_id: 2,
-                    argument: 0,
-                },
-            ],
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::Scenario,
+                actions: vec![
+                    TeamScriptAction {
+                        action_id: 10,
+                        argument: 0,
+                    },
+                    TeamScriptAction {
+                        action_id: 2,
+                        argument: 0,
+                    },
+                ],
+            });
         let team = sim
             .team_script_vm
+            .vm_mut()
             .create_team(owner, script, vec![member], 0);
         Self {
             sim,
@@ -75,29 +78,8 @@ impl Fixture {
     }
 
     fn center(&mut self) -> Option<TeamTarget> {
-        team_calc_center(
-            self.sim.playfield_bounds(),
-            self.sim.object_placement_scope_depth(),
-            &self.sim.substrate.occupancy,
-            &self.sim.substrate.raw_cell_occupation,
-            &self.sim.substrate.entities, &self.sim.substrate.slave_managers,
-            &self.sim.substrate.voxel_anims,
-            &self.sim.interner,
-            &self.sim.type_tech_levels,
-            &self.sim.terrain_objects,
-            &self.sim.session,
-            &self.sim.debug_tools,
-            &self.sim.fog,
-            &self.sim.house_alliances,
-            &mut self.sim.team_script_vm,
-            &self.sim.houses,
-            self.sim.map.resolved_terrain.as_ref(),
-            self.sim.map.overlay_grid.as_ref(),
-            &self.sim.ares_firestorm,
-            self.team,
-            &self.rules,
-        );
-        self.sim.team_script_vm.team(self.team).unwrap().zone
+        self.sim.team_calc_center(self.team, &self.rules);
+        self.sim.team_script_vm.vm().team(self.team).unwrap().zone
     }
 
     fn put(&mut self, id: u64, delta: [i32; 3]) {
@@ -168,15 +150,26 @@ fn follow_friendlies_arrival_uses_shared_completion_and_next_step_restores_mean_
         let mut f = Fixture::new();
         let friendly = f.spawn("TANK", "Russians", 5, 4);
         f.put(friendly, [128, 0, 0]);
-        f.sim.team_script_vm.teams.get_mut(&f.team).unwrap().formed = formed;
+        f.sim
+            .team_script_vm
+            .vm_mut()
+            .teams
+            .get_mut(&f.team)
+            .unwrap()
+            .formed = formed;
         f.step();
         assert_eq!(
-            f.sim.team_script_vm.team(f.team).unwrap().advance_pending(),
+            f.sim
+                .team_script_vm
+                .vm()
+                .team(f.team)
+                .unwrap()
+                .advance_pending(),
             formed
         );
         if formed {
             f.step();
-            assert_eq!(f.sim.team_script_vm.team(f.team).unwrap().cursor(), 1);
+            assert_eq!(f.sim.team_script_vm.vm().team(f.team).unwrap().cursor(), 1);
             assert_eq!(f.center(), Some(TeamTarget::Cell { x: 4, y: 4 }));
         }
     }
@@ -186,12 +179,18 @@ fn follow_friendlies_arrival_uses_shared_completion_and_next_step_restores_mean_
 fn follow_friendlies_missing_candidate_keeps_coordinate_move_mission_fallback() {
     let mut f = Fixture::new();
     let fallback = Some(TeamTarget::Cell { x: 18, y: 18 });
-    let state = f.sim.team_script_vm.teams.get_mut(&f.team).unwrap();
+    let state = f
+        .sim
+        .team_script_vm
+        .vm_mut()
+        .teams
+        .get_mut(&f.team)
+        .unwrap();
     state.zone = Some(TeamTarget::Object(f.member));
     state.focus = state.zone;
     state.mission_target = fallback;
     f.step();
-    let state = f.sim.team_script_vm.team(f.team).unwrap();
+    let state = f.sim.team_script_vm.vm().team(f.team).unwrap();
     assert_eq!(state.zone, None);
     assert_eq!(state.closest_member, None);
     assert_eq!(state.focus, fallback);
@@ -230,8 +229,8 @@ fn follow_friendlies_snapshot_keeps_focus_and_continues_reselection_without_rng_
     let bytes = GameSnapshot::save(&f.sim, 0, 0, "follow-fixture", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
     assert_eq!(
-        restored.team_script_vm.team(f.team),
-        f.sim.team_script_vm.team(f.team)
+        restored.team_script_vm.vm().team(f.team),
+        f.sim.team_script_vm.vm().team(f.team)
     );
     for sim in [&mut f.sim, &mut restored] {
         sim.substrate
@@ -242,13 +241,13 @@ fn follow_friendlies_snapshot_keeps_focus_and_continues_reselection_without_rng_
             .set_for_test(0);
         sim.team_step_script(f.team, &f.rules, None, &mut FrameEffects::default());
         assert_eq!(
-            sim.team_script_vm.team(f.team).unwrap().zone,
+            sim.team_script_vm.vm().team(f.team).unwrap().zone,
             Some(TeamTarget::Object(second))
         );
     }
     assert_eq!(
-        restored.team_script_vm.team(f.team),
-        f.sim.team_script_vm.team(f.team)
+        restored.team_script_vm.vm().team(f.team),
+        f.sim.team_script_vm.vm().team(f.team)
     );
 }
 
@@ -280,7 +279,7 @@ fn follow_friendlies_placement_scope_admits_limbo_without_leaking() {
             &sim.debug_tools,
             &sim.fog,
             &sim.house_alliances,
-            &mut sim.team_script_vm,
+            sim.team_script_vm.vm_mut(),
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
@@ -290,7 +289,7 @@ fn follow_friendlies_placement_scope_admits_limbo_without_leaking() {
         )
     });
     assert_eq!(
-        f.sim.team_script_vm.team(team).unwrap().zone,
+        f.sim.team_script_vm.vm().team(team).unwrap().zone,
         Some(TeamTarget::Object(friendly))
     );
     assert_eq!(f.center(), None, "scope does not leak to later calls");

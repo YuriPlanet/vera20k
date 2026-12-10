@@ -106,7 +106,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::temporal::temporal_release_chain_no_idle;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -494,7 +494,7 @@ impl Simulation {
                     &mut self.trigger_effects,
                     &mut self.sound_events,
                     &self.projectiles,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &mut self.houses,
                     &mut self.reveal_viewers,
                     &mut self.map,
@@ -530,7 +530,7 @@ impl Simulation {
                 &self.session,
                 &self.debug_tools,
                 &mut self.scenario_rng,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &mut self.houses,
                 self.map.zone_grid.as_ref(),
                 self.map.path_grid.as_deref(),
@@ -753,7 +753,7 @@ fn mplayer_defeated(
     trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     reveal_viewers: &mut RevealViewers,
     map: &mut WorldMap,
@@ -1128,7 +1128,7 @@ fn outcome_savour_frames(session: &ScenarioSession, rules: &RuleSet) -> i32 {
 /// +298 is the same timer AllowWin Tags and Flag_To_Die mutate;
 /// action67's argument1 preserves it. Native minutes conversion and
 /// network ten-frame alignment stay with outcome_savour_frames.
-pub fn flag_house_to_win(
+pub(crate) fn flag_house_to_win(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &mut ScenarioSession,
@@ -1172,7 +1172,7 @@ pub fn flag_house_to_win(
 
 /// `HouseClass::Flag_To_Lose4FCBD0`: clear Win first, accept Lost only
 /// once, then use the same timer/effect owners as Flag_To_Win.
-pub fn flag_house_to_lose(
+pub(crate) fn flag_house_to_lose(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &mut ScenarioSession,
@@ -1637,7 +1637,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_firestorm,
@@ -1765,7 +1765,7 @@ pub(crate) fn house_type_is_civilian(
 /// `SetOriginalOwnerToCivilian` (`0x00472341`), AnimClass::AI's
 /// MakeInfantry owner (`0x004249A7`), `CheckAutoSellOrCivilian`
 /// (`0x0045823D`) and FreeSlaves (`0x006B0B0B`).
-pub fn civilian_side_house(
+pub(crate) fn civilian_side_house(
     interner: &StringInterner,
     houses: &Houses,
     rules: &RuleSet,
@@ -1916,3 +1916,57 @@ fn take_blowup_trace() -> Vec<EntityDamageEvent> {
 #[cfg(all(test, tests_sim_world_c_o))]
 #[path = "house_defeat_tests.rs"]
 mod tests;
+
+impl super::Simulation {
+    /// `flag_house_to_win` on the world's owners.
+    pub fn flag_house_to_win(
+        &mut self,
+        owner: InternedId,
+        rules: &RuleSet,
+        skip_timer: bool,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        flag_house_to_win(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.trigger_effects,
+            &mut self.sound_events,
+            &mut self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            owner,
+            rules,
+            skip_timer,
+            effects,
+        )
+    }
+
+    /// `flag_house_to_lose` on the world's owners.
+    pub fn flag_house_to_lose(
+        &mut self,
+        owner: InternedId,
+        rules: &RuleSet,
+        skip_timer: bool,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        flag_house_to_lose(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.trigger_effects,
+            &mut self.sound_events,
+            &mut self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            owner,
+            rules,
+            skip_timer,
+            effects,
+        )
+    }
+}

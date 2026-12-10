@@ -53,7 +53,7 @@ use crate::sim::production::ProductionState;
 use crate::sim::production::{CanBuild, can_build};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::trigger_runtime::TriggerRuntime;
 #[cfg(test)]
 use crate::sim::world::Simulation;
@@ -196,7 +196,7 @@ pub(crate) fn choose(
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     rng: &mut SimRng,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     triggers: &TriggerRuntime,
     ext_modules: &ExtModules,
@@ -812,7 +812,7 @@ fn candidates(
     production: &ProductionState,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
-    team_script_vm: &TeamScriptVm,
+    team_script_vm: &dyn TeamRoster,
     houses: &Houses,
     triggers: &TriggerRuntime,
     ext_modules: &ExtModules,
@@ -837,27 +837,16 @@ fn candidates(
             .and_then(|index| usize::try_from(index).ok())
             .filter(|&index| index < type_count)
     };
-    let vm = team_script_vm;
-    let teams: Vec<(i32, Vec<usize>)> = vm
-        .teams_in_order()
-        .filter(|team| {
-            team.owner() == owner
-                && team
-                    .team_type_id()
-                    .is_some_and(|team_type| team.wants_members(vm.reinforce(team_type)))
-        })
-        .map(|team| {
-            let needed = vm
-                .needed_types(team, |id| {
-                    entity_store
-                        .get(id)
-                        .map(crate::sim::team_script_vm::member_type_identity)
-                })
+    let teams: Vec<(i32, Vec<usize>)> = team_script_vm
+        .needs_of_house(owner, entity_store)
+        .into_iter()
+        .map(|(created_frame, needed)| {
+            let needed = needed
                 .into_iter()
                 .filter(|member_type| member_type.category == category)
                 .filter_map(|member_type| type_index(member_type.id))
                 .collect();
-            (team.created_frame(), needed)
+            (created_frame, needed)
         })
         .collect();
     // With no need tallied, the tally asks IsRecruitable of no object and
@@ -961,7 +950,7 @@ fn tally<T>(
 /// Native has no Health gate: retained Infantry corpses still cover needs.
 /// `is_active` only excludes VERA's records awaiting native-equivalent removal.
 fn is_recruitable(
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     rules: &RuleSet,
     entity: &GameEntity,
     owner: InternedId,

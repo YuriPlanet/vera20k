@@ -189,10 +189,18 @@ struct ModuleFacts {
     local_look: LocalLook,
     /// Captured only while the match has status templates.
     status: Option<StatusFacts>,
+    /// The live weapon slot an insignia's `WeaponN` selection reads.
+    current_weapon_number: i32,
+    /// A transport's cargo, which the passenger insignia and PipScale draw.
+    cargo: Option<Cargo>,
 }
 
 impl ModuleFacts {
     fn capture(entity: &GameEntity, at: &Capture<'_>, seen: Seen) -> Option<Box<Self>> {
+        let cargo = entity.passenger_role().cargo().map(|cargo| Cargo {
+            count: cargo.count(),
+            total_size: cargo.total_size(),
+        });
         let facts = Self {
             tint: entity.module_tint(),
             image: at
@@ -215,11 +223,15 @@ impl ModuleFacts {
                 .copied()
                 .unwrap_or_default(),
             status: at.status_amounts.then(|| StatusFacts::capture(entity, at)),
+            current_weapon_number: entity.current_weapon_number(),
+            cargo,
         };
         let plain = facts.tint.is_none()
             && facts.image.is_none()
             && facts.local_look == LocalLook::default()
-            && facts.status.is_none();
+            && facts.status.is_none()
+            && facts.current_weapon_number == 0
+            && facts.cargo.is_none();
         (!plain).then(|| Box::new(facts))
     }
 }
@@ -270,8 +282,6 @@ struct Answers {
     is_fully_deployed: bool,
     unit_deploying: bool,
     current_turret_index: i32,
-    #[cfg(feature = "phobos")]
-    current_weapon_number: i32,
     is_falling_down: bool,
     is_warped_out: bool,
     is_warping_in: bool,
@@ -285,7 +295,6 @@ struct Answers {
     building_online: bool,
     building_cloak_stage: u8,
     driver_killed: bool,
-    #[cfg(feature = "phobos")]
     is_power_plant_enhancer_active: bool,
     emp_remaining: i32,
     is_under_emp: bool,
@@ -310,8 +319,6 @@ impl Answers {
             is_fully_deployed: entity.is_fully_deployed(),
             unit_deploying: entity.unit_deploying(),
             current_turret_index: entity.current_turret_index(),
-            #[cfg(feature = "phobos")]
-            current_weapon_number: entity.current_weapon_number(),
             is_falling_down: entity.is_falling_down(),
             is_warped_out: entity.is_warped_out(),
             is_warping_in: entity.is_warping_in(),
@@ -324,7 +331,6 @@ impl Answers {
             building_online: entity.building_online(),
             building_cloak_stage: entity.building_cloak_stage(),
             driver_killed: entity.driver_killed(),
-            #[cfg(feature = "phobos")]
             is_power_plant_enhancer_active: entity.is_power_plant_enhancer_active(),
             emp_remaining: entity.emp_remaining(),
             is_under_emp: entity.is_under_emp(unit_death_counter),
@@ -943,9 +949,14 @@ impl ObjectRecord {
         self.answers.current_turret_index
     }
 
-    #[cfg(feature = "phobos")]
     pub(crate) fn current_weapon_number(&self) -> i32 {
-        self.answers.current_weapon_number
+        self.module
+            .as_ref()
+            .map_or(0, |facts| facts.current_weapon_number)
+    }
+
+    pub(crate) fn cargo(&self) -> Option<&Cargo> {
+        self.module.as_ref().and_then(|facts| facts.cargo.as_ref())
     }
 
     pub(crate) fn is_falling_down(&self) -> bool {
@@ -996,7 +1007,6 @@ impl ObjectRecord {
         self.answers.driver_killed
     }
 
-    #[cfg(feature = "phobos")]
     pub(crate) fn is_power_plant_enhancer_active(&self) -> bool {
         self.answers.is_power_plant_enhancer_active
     }
@@ -1252,41 +1262,27 @@ impl Tether {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PassengerRole {
     inside_transport: bool,
-    #[cfg(feature = "phobos")]
-    cargo: Option<Cargo>,
 }
 
 impl PassengerRole {
     fn of(role: &crate::sim::passenger::PassengerRole) -> Self {
         Self {
             inside_transport: role.is_inside_transport(),
-            #[cfg(feature = "phobos")]
-            cargo: role.cargo().map(|cargo| Cargo {
-                count: cargo.count(),
-                total_size: cargo.total_size(),
-            }),
         }
     }
 
     pub(crate) fn is_inside_transport(&self) -> bool {
         self.inside_transport
     }
-
-    #[cfg(feature = "phobos")]
-    pub(crate) fn cargo(&self) -> Option<&Cargo> {
-        self.cargo.as_ref()
-    }
 }
 
 /// A transport's `PassengerCargo` as drawing reads it.
-#[cfg(feature = "phobos")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Cargo {
     count: u32,
     total_size: i32,
 }
 
-#[cfg(feature = "phobos")]
 impl Cargo {
     pub(crate) fn count(&self) -> u32 {
         self.count

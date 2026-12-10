@@ -481,6 +481,7 @@ impl RuleSet {
                             &country.attach_effect_initial_delays,
                             &country.attach_effect_recreation_delays,
                             country.attach_effect_attach_on_owner_change,
+                            country.disguise_blinking_visibility,
                         ),
                     )
                 })
@@ -858,11 +859,10 @@ impl RuleSet {
                 .map(|(name, terrain)| (name, terrain.armor_id())),
         )
         .hash(&mut hasher);
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos() {
             // TerrainTypeExt::LoadFromINI retains these across Process calls.
             // They change spawner placement, particle births and RNG draws.
-            b"phobos-retained-ore-spawners-v1".hash(&mut hasher);
+            b"phobos-retained-ore-spawners-v2".hash(&mut hasher);
             Self::by_upper_id(
                 self.terrain_object_types
                     .iter()
@@ -1819,6 +1819,7 @@ impl RuleSet {
             self.general.ai_fire_sale_delay.hash(&mut hasher);
             self.general.ai_all_to_hunt.hash(&mut hasher);
             self.general.gather_when_mcv_deploy.hash(&mut hasher);
+            self.general.unit_power_drain.hash(&mut hasher);
             self.general.art_image_swap.hash(&mut hasher);
             b"phobos-alternate-flh-v1".hash(&mut hasher);
             self.general.alternate_flh_on_turret.hash(&mut hasher);

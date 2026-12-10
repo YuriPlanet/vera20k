@@ -110,7 +110,6 @@ pub(crate) use spawn::spawn_move_flash;
 pub(crate) use spawn::spawn_named_anim;
 pub(crate) use spawn::trigger_drop_zone_flare;
 pub(crate) use spawn::trigger_meteor_shower;
-pub use spawn::trigger_play_anim_at_cell;
 pub(crate) use spawn::trigger_play_anim_at_waypoint;
 pub(crate) use spawn::{AnimConstructorInput, anim_constructor_draws};
 pub use store::AnimStore;

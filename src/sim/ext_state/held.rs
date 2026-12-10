@@ -143,7 +143,7 @@ struct HeldAnim {
 }
 
 impl ActionHeld {
-    pub fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.conversions.is_empty()
             && self.forbidden.is_empty()
             && self.doors.is_empty()
@@ -154,13 +154,13 @@ impl ActionHeld {
 
     /// A held animation lives in engine memory across module callbacks. Bound
     /// the total, including attachments waiting for their owner to reappear.
-    pub fn can_hold_anim(&self) -> bool {
+    pub(crate) fn can_hold_anim(&self) -> bool {
         self.anims.len() < 65_536
     }
 
     /// A `DoorOpen` write: draw `object`'s door open or shut, or (`None`)
     /// as it is.
-    pub fn hold_door(&mut self, object: u64, open: Option<bool>) {
+    pub(crate) fn hold_door(&mut self, object: u64, open: Option<bool>) {
         match open {
             Some(open) => self.doors.insert(object, open),
             None => self.doors.remove(&object),
@@ -174,7 +174,7 @@ impl ActionHeld {
 
     /// The production controls as checksum bytes, `None` when no house
     /// holds any.
-    pub fn house_controls_bytes(&self) -> Option<impl Iterator<Item = u8> + '_> {
+    pub(super) fn house_controls_bytes(&self) -> Option<impl Iterator<Item = u8> + '_> {
         (!self.houses.is_empty()).then(|| {
             self.houses.iter().flat_map(|(house, c)| {
                 house
@@ -186,7 +186,7 @@ impl ActionHeld {
     }
 
     /// Stores `house`'s production controls; the defaults drop the entry.
-    pub fn set_house_controls(&mut self, house: u32, controls: HouseControls) {
+    pub(crate) fn set_house_controls(&mut self, house: u32, controls: HouseControls) {
         if controls == HouseControls::default() {
             self.houses.remove(&house);
         } else {
@@ -195,7 +195,7 @@ impl ActionHeld {
     }
 
     /// `ImageOverride`: draws `object` as `image`, or as itself with `None`.
-    pub fn set_image(&mut self, object: u64, image: Option<String>) {
+    pub(crate) fn set_image(&mut self, object: u64, image: Option<String>) {
         match image {
             Some(image) => self.images.insert(object, image),
             None => self.images.remove(&object),
@@ -204,7 +204,7 @@ impl ActionHeld {
 
     /// After `AttachAnim` attached `anim` to `object`: kept for `frames`
     /// frames from `frame`, or until `DetachAnim` when `frames` is negative.
-    pub fn hold_anim(
+    pub(crate) fn hold_anim(
         &mut self,
         anim: Option<AnimId>,
         object: u64,
@@ -226,7 +226,7 @@ impl ActionHeld {
 
     /// `DetachAnim`: takes the animations `origin` keeps on `object`, those
     /// of AnimType `anim_type` only unless it is -1; the live ones' IDs.
-    pub fn take_anims_of(
+    pub(crate) fn take_anims_of(
         &mut self,
         object: u64,
         anim_type: i32,
@@ -248,7 +248,7 @@ impl ActionHeld {
     /// After `Convert` turned `object` from `original`: a timed conversion
     /// (`frames` > 0) undoes at `frame + frames`, a permanent one (0) keeps
     /// the new type.
-    pub fn note_conversion(
+    pub(crate) fn note_conversion(
         &mut self,
         object: u64,
         original: TechnoTypeReference,
@@ -267,7 +267,7 @@ impl ActionHeld {
     }
 
     /// `AllowType`: forbids or allows TechnoType `type_id` to house `house`.
-    pub fn allow_type(&mut self, house: u32, type_id: u32, allow: bool) {
+    pub(crate) fn allow_type(&mut self, house: u32, type_id: u32, allow: bool) {
         if allow {
             self.forbidden.remove(&(house, type_id));
         } else {
@@ -275,7 +275,7 @@ impl ActionHeld {
         }
     }
 
-    pub fn forget_object(&mut self, object: u64) {
+    pub(super) fn forget_object(&mut self, object: u64) {
         self.images.remove(&object);
         self.doors.remove(&object);
         self.conversions.remove(&object);
@@ -298,7 +298,7 @@ impl ActionHeld {
     }
 }
 
-pub fn held_anim_hidden(entity: &crate::sim::game_entity::GameEntity) -> bool {
+pub(crate) fn held_anim_hidden(entity: &crate::sim::game_entity::GameEntity) -> bool {
     entity.lifecycle.in_limbo() || entity.cloak().is_some_and(|cloak| cloak.is_fully_cloaked())
 }
 
@@ -338,11 +338,44 @@ pub fn ext_module_image(ext_modules: &ExtModules, id: u64) -> Option<&str> {
     ext_modules.held.images.get(&id).map(String::as_str)
 }
 
-/// The module phase's kept animations, in attach order: one whose time
-/// is up or whose object left the game is destroyed and dropped; one
-/// whose object is in limbo or fully cloaked is destroyed and kept; one
-/// that is gone or no longer the object's while it shows is made again.
-pub fn maintain_ext_module_anims(
+impl Simulation {
+    /// The module phase's kept animations, in attach order: one whose time
+    /// is up or whose object left the game is destroyed and dropped; one
+    /// whose object is in limbo or fully cloaked is destroyed and kept; one
+    /// that is gone or no longer the object's while it shows is made again.
+    pub fn maintain_ext_module_anims(&mut self, rules: &RuleSet) {
+        maintain_ext_module_anims(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            &mut self.ext_modules,
+            rules,
+        );
+    }
+}
+
+/// [`Simulation::maintain_ext_module_anims`] over the stores it touches.
+fn maintain_ext_module_anims(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -455,7 +488,7 @@ pub fn maintain_ext_module_anims(
 /// 0, the type's loops, draw flags `0x600`, at the object's GetCoords.
 /// `None` for an object not on the map or an animation that does not
 /// construct.
-pub fn spawn_attached_anim(
+pub(crate) fn spawn_attached_anim(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -537,7 +570,7 @@ pub fn spawn_attached_anim(
 }
 
 /// Destroys a module-kept animation the engine has not destroyed yet.
-pub fn destroy_held_anim(
+pub(crate) fn destroy_held_anim(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -596,7 +629,7 @@ pub fn destroy_held_anim(
 }
 
 /// Whether a module's `IgnorePrerequisites` holds for `owner`.
-pub fn ext_module_ignores_prerequisites(
+pub(crate) fn ext_module_ignores_prerequisites(
     houses: &Houses,
     ext_modules: &ExtModules,
     owner: InternedId,
@@ -622,7 +655,7 @@ impl ExtModules {
 }
 
 /// Whether a module's `AllowType` forbade `obj` to `owner`.
-pub fn ext_module_forbids(
+pub(crate) fn ext_module_forbids(
     houses: &Houses,
     ext_modules: &ExtModules,
     rules: &RuleSet,
@@ -659,6 +692,240 @@ impl Simulation {
             if !self.convert_techno_type(object, &original, rules, frame_effects) {
                 log::info!(target: "ext_module", "timed Convert of {object} could not revert");
             }
+        }
+    }
+
+    /// A Wasm module's `AttachAnim`: one pass of animation `index` on
+    /// object `id`, as team script action 51 attaches one to each member.
+    /// `frames` other than 0 keeps it looping that many frames for
+    /// `origin`, or until `DetachAnim` when negative; a held animation of
+    /// an object in limbo or fully cloaked waits unseen. `false` when the
+    /// object is not alive, no more animations may be held, or the
+    /// animation does not construct.
+    pub fn attach_module_anim(
+        &mut self,
+        rules: &RuleSet,
+        id: u64,
+        index: i32,
+        origin: super::ModuleSource,
+        frames: i64,
+    ) -> bool {
+        let Some(target) = self
+            .substrate
+            .entities
+            .get(id)
+            .filter(|entity| entity.lifecycle.object_alive())
+        else {
+            return false;
+        };
+        let held = frames != 0;
+        if held && !self.ext_modules.held.can_hold_anim() {
+            return false;
+        }
+        let anim = if held && held_anim_hidden(target) {
+            None
+        } else {
+            let Some(anim) = self.spawn_module_anim(rules, id, index, held) else {
+                return false;
+            };
+            Some(anim)
+        };
+        if held {
+            let frame = self.session.binary_frame();
+            self.ext_modules
+                .held
+                .hold_anim(anim, id, index, origin, frames, frame);
+        }
+        true
+    }
+
+    /// A Wasm module's `Convert`: object `id` becomes TechnoType
+    /// `destination` through `Simulation::convert_techno_type` and stops
+    /// any module push; `frames` > 0 converts it back that many frames
+    /// later (`ActionHeld::note_conversion`). `false` when it has no type
+    /// or does not convert.
+    pub fn convert_for_module(
+        &mut self,
+        id: u64,
+        destination: &TechnoTypeReference,
+        frames: u32,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let original = self
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|entity| crate::sim::world::entity_object_type(&self.interner, entity, rules))
+            .map(|object| TechnoTypeReference {
+                category: object.category,
+                id: object.id.clone(),
+            });
+        let Some(original) = original else {
+            return false;
+        };
+        if !self.convert_techno_type(id, destination, rules, frame_effects) {
+            return false;
+        }
+        let frame = self.session.binary_frame();
+        self.ext_modules
+            .held
+            .note_conversion(id, original, frames, frame);
+        self.ext_modules.motions_mut().end_push(id);
+        true
+    }
+
+    /// A Wasm module's `AllowType`: forbids TechnoType `type_id` to the
+    /// house at array index `house`, or lifts this forbid, which CanBuild
+    /// reads (`ext_module_forbids`).
+    pub fn set_module_type_allowed(&mut self, house: u32, type_id: u32, allow: bool) {
+        self.ext_modules.held.allow_type(house, type_id, allow);
+    }
+
+    /// Whether object `id` takes a Wasm module's `DoorOpen`: `Ok` for a war
+    /// factory or a gate, `Unsupported` for other objects, `Gone` when there
+    /// is no such object.
+    pub fn module_door_answer(&self, id: u64, rules: &RuleSet) -> vera20k_wasm_ext_abi::Status {
+        use vera20k_wasm_ext_abi::Status;
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return Status::Gone;
+        };
+        let drawn = entity.category() == crate::map::entities::EntityCategory::Structure
+            && crate::sim::world::entity_object_type(&self.interner, entity, rules)
+                .is_some_and(|object| object.weapons_factory || object.gate);
+        if drawn {
+            Status::Ok
+        } else {
+            Status::Unsupported
+        }
+    }
+
+    /// A Wasm module's `DoorOpen`: a war factory's or gate's door draws open
+    /// (`Some(true)`) or shut until `None` lets it show its own state; the
+    /// door and what it lets through run on. Other objects answer as
+    /// [`Self::module_door_answer`] does.
+    pub fn set_module_door(
+        &mut self,
+        id: u64,
+        open: Option<bool>,
+        rules: &RuleSet,
+    ) -> vera20k_wasm_ext_abi::Status {
+        let answer = self.module_door_answer(id, rules);
+        if answer == vera20k_wasm_ext_abi::Status::Ok {
+            self.ext_modules.held.hold_door(id, open);
+        }
+        answer
+    }
+
+    /// A Wasm module's production controls for the house at array index
+    /// `house` (`IgnorePrerequisites`, `InstantProduction`). A change of
+    /// `IgnorePrerequisites` asks for the house's tech-tree recheck
+    /// (House+0x1FC), as the trainer's Tech All does, so its sidebar and
+    /// superweapons follow at the late house step. `false` when there is no
+    /// such house.
+    pub fn set_module_house_controls(&mut self, house: u32, controls: HouseControls) -> bool {
+        let Some(owner) = self.houses.order().get(house as usize).copied() else {
+            return false;
+        };
+        let was = self
+            .ext_modules
+            .held
+            .house_controls(house)
+            .ignore_prerequisites;
+        self.ext_modules.held.set_house_controls(house, controls);
+        if was != controls.ignore_prerequisites {
+            self.houses.request_house_tech_tree_recheck(owner);
+        }
+        true
+    }
+
+    /// `ImageOverride` as a whole: object `id` draws as TechnoType `image`,
+    /// or as itself with `None` (`ActionHeld::set_image`); the draw finds
+    /// the type by its interned name, and the atlas checks the new look.
+    pub fn set_module_image(&mut self, id: u64, image: Option<String>) {
+        if let Some(image) = image.as_deref() {
+            self.interner.intern(image);
+        }
+        self.ext_modules.held.set_image(id, image);
+        self.substrate.entities.note_look(id);
+    }
+
+    /// `AttachAnim`'s animation ([`spawn_attached_anim`]): one pass of
+    /// animation `index` on object `id`, looping for the module when
+    /// `held`. `None` when it does not construct.
+    fn spawn_module_anim(
+        &mut self,
+        rules: &RuleSet,
+        id: u64,
+        index: i32,
+        held: bool,
+    ) -> Option<AnimId> {
+        spawn_attached_anim(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            rules,
+            id,
+            index,
+            held,
+        )
+    }
+
+    /// `DetachAnim`: destroys the animations `origin` keeps on object `id`,
+    /// those of AnimType `anim_type` only unless it is -1
+    /// (`ActionHeld::take_anims_of`).
+    pub fn detach_module_anims(
+        &mut self,
+        id: u64,
+        anim_type: i32,
+        origin: super::ModuleSource,
+        rules: &RuleSet,
+    ) {
+        let taken = self.ext_modules.held.take_anims_of(id, anim_type, origin);
+        for anim in taken {
+            destroy_held_anim(
+                self.object_placement_scope_depth(),
+                &mut self.substrate,
+                &mut self.interner,
+                &self.building_upgrade_art_names,
+                &mut self.terrain_objects,
+                &self.ore_growth_config,
+                &mut self.ore_growth_state,
+                &self.session,
+                &mut self.scenario_rng,
+                &mut self.native_unique_ids,
+                &mut self.fog,
+                &mut self.lifecycle_test_events,
+                &mut self.sound_events,
+                &mut self.projectiles,
+                &mut self.waves,
+                &mut self.expiry_listeners,
+                &mut self.map.resolved_terrain,
+                &self.map.shared_cell_dummy,
+                &mut self.map.overlay_grid,
+                &mut self.map.smudge_grid,
+                &mut self.dirty_cells,
+                &self.power_states,
+                &mut self.alpha_shapes,
+                anim,
+                rules,
+            );
         }
     }
 }

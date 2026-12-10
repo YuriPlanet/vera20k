@@ -158,7 +158,7 @@ impl Simulation {
     /// The live hostile gap on a computer house's map, which has no client
     /// fog plane. Use the same operating state, centre and radius as a
     /// player's map callback.
-    pub fn hostile_gap_for_viewer(
+    pub(crate) fn hostile_gap_for_viewer(
         &self,
         entity: &crate::sim::game_entity::GameEntity,
         viewer: InternedId,
@@ -532,7 +532,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &mut self.houses,
             &self.map,
             &self.ares_firestorm,

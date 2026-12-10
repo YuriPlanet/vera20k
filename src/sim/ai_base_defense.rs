@@ -191,8 +191,7 @@ impl<'r> CoverBuilding<'r> {
 /// One coverage grid over the house's reserved bounds (`HouseClass+0x5754`
 /// left, top, width, height), zeroed for each choice
 /// (`0x00506F65..0x00506FDD`).
-#[doc(hidden)]
-pub struct CoverageGrid {
+pub(crate) struct CoverageGrid {
     left: i32,
     top: i32,
     width: i32,

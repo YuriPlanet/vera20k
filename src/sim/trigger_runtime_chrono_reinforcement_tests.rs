@@ -396,6 +396,7 @@ fn chrono_reinforcement_reader_dispatch_placement_and_process_match_original() {
             let team_type = sim.interner.get(input["name"].as_str().unwrap()).unwrap();
             let team = sim
                 .team_script_vm
+                .vm()
                 .teams_in_order()
                 .find(|team| team.team_type_id() == Some(team_type))
                 .unwrap();

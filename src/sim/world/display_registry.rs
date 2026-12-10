@@ -504,6 +504,8 @@ impl Simulation {
     }
 }
 
+/// The display layer object `id` draws on, as the display registry files
+/// it; `None` for no such object.
 pub fn entity_display_layer(
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,

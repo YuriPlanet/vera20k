@@ -37,8 +37,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::cell_content::cell_overlay;
@@ -76,7 +75,7 @@ struct EntryReadContext<'a> {
     debug_tools: &'a DebugTools,
     fog: &'a FogState,
     alliances: &'a HouseAlliances,
-    teams: &'a TeamScriptVm,
+    teams: &'a dyn TeamRoster,
     houses: &'a Houses,
     terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     overlays: Option<&'a OverlayGrid>,
@@ -652,7 +651,7 @@ pub(crate) fn infantry_can_enter(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -713,7 +712,7 @@ pub fn foot_can_enter(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -763,7 +762,7 @@ pub(crate) fn foot_can_enter_with_facts(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -847,7 +846,7 @@ pub(crate) fn aircraft_can_enter(
     entities: &EntityStore,
     session: &ScenarioSession,
     fog: &FogState,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     cell: (i16, i16),
@@ -875,7 +874,7 @@ pub(crate) fn aircraft_can_enter_cell(
     entities: &EntityStore,
     session: &ScenarioSession,
     fog: &FogState,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     cell: Cell,
@@ -889,10 +888,9 @@ pub(crate) fn aircraft_can_enter_cell(
     // checks the candidate retained Cell with
     // MapClass::Is_Cell_In_Playfield_CellClass @ 0x00578540 (mode 1).
     // Only an outside cell returns before the owner checks.
-    if member_team_is_moving_outside_playfield(
+    if teams.member_team_is_moving_outside_playfield(
         playfield_bounds,
         session,
-        teams,
         resolved_terrain,
         id,
     ) {
@@ -935,7 +933,7 @@ pub(crate) fn building_can_enter(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -1002,7 +1000,6 @@ impl Simulation {
     /// (`0x006EAEE0`), Jumpjet State 4 (`0x0054C66D`) and Teleport's Unit arm
     /// (`0x0071911D`). Each decides what an answer VERA cannot read (`Err`)
     /// means for it; native has no such state. Teleport refuses the request.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn mover_can_enter(
         &self,
         id: u64,
@@ -1024,7 +1021,7 @@ impl Simulation {
             &self.debug_tools,
             &self.fog,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
@@ -1061,7 +1058,7 @@ impl Simulation {
 /// (`0x006EAEE0`), Jumpjet State 4 (`0x0054C66D`) and Teleport's Unit arm
 /// (`0x0071911D`). Each decides what an answer VERA cannot read (`Err`)
 /// means for it; native has no such state. Teleport refuses the request.
-pub fn mover_can_enter(
+pub(crate) fn mover_can_enter(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     object_placement_scope_depth: u32,
     occupancy: &OccupancyGrid,
@@ -1074,7 +1071,7 @@ pub fn mover_can_enter(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -1158,7 +1155,7 @@ pub(super) fn classify_object(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -1459,7 +1456,7 @@ pub fn foot_entry_receiver<'a>(
     debug_tools: &'a DebugTools,
     fog: &'a FogState,
     alliances: &'a HouseAlliances,
-    teams: &'a TeamScriptVm,
+    teams: &'a dyn TeamRoster,
     houses: &'a Houses,
     terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     overlays: Option<&'a OverlayGrid>,
@@ -2860,7 +2857,7 @@ mod tests {
                         debug_tools: &sim.debug_tools,
                         fog: &sim.fog,
                         alliances: &sim.house_alliances,
-                        teams: &sim.team_script_vm,
+                        teams: &*sim.team_script_vm,
                         houses: &sim.houses,
                         terrain: sim.map.resolved_terrain.as_ref(),
                         overlays: sim.map.overlay_grid.as_ref(),
@@ -2882,7 +2879,7 @@ mod tests {
                     &sim.substrate.entities,
                     &sim.session,
                     &sim.fog,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     sim.map.resolved_terrain.as_ref(),
                     id,
                     Cell::Dummy
@@ -2893,16 +2890,17 @@ mod tests {
             );
             assert_eq!(probe(&sim, Cell::Dummy), Ok(0));
             let script_id = sim.intern("REPAIR_WAYPOINT_EFFECT");
-            sim.team_script_vm
-                .register_script(crate::sim::team_script_vm::TeamScriptDefinition {
+            sim.team_script_vm.vm_mut().register_script(
+                crate::sim::team_script_vm::TeamScriptDefinition {
                     id: script_id,
                     actions: vec![crate::sim::team_script_vm::TeamScriptAction {
                         action_id: 3,
                         argument: 0,
                     }],
                     source: crate::rules::team_ai_ini::TeamAiDefinitionSource::FixedAimd,
-                });
-            sim.team_script_vm.create_team(
+                },
+            );
+            sim.team_script_vm.vm_mut().create_team(
                 entity.owner(),
                 script_id,
                 vec![id],
@@ -2912,7 +2910,7 @@ mod tests {
                 crate::sim::team_script_vm::member_team_is_moving_outside_playfield(
                     sim.playfield_bounds(),
                     &sim.session,
-                    &sim.team_script_vm,
+                    sim.team_script_vm.vm(),
                     sim.map.resolved_terrain.as_ref(),
                     id
                 )
@@ -3023,7 +3021,7 @@ mod tests {
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
@@ -3086,7 +3084,7 @@ mod tests {
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
@@ -3176,7 +3174,7 @@ mod tests {
                 debug_tools: &sim.debug_tools,
                 fog: &sim.fog,
                 alliances: &sim.house_alliances,
-                teams: &sim.team_script_vm,
+                teams: &*sim.team_script_vm,
                 houses: &sim.houses,
                 terrain: sim.map.resolved_terrain.as_ref(),
                 overlays: sim.map.overlay_grid.as_ref(),
@@ -3335,7 +3333,7 @@ mod tests {
                 debug_tools: &sim.debug_tools,
                 fog: &sim.fog,
                 alliances: &sim.house_alliances,
-                teams: &sim.team_script_vm,
+                teams: &*sim.team_script_vm,
                 houses: &sim.houses,
                 terrain: sim.map.resolved_terrain.as_ref(),
                 overlays: sim.map.overlay_grid.as_ref(),
@@ -3433,7 +3431,7 @@ mod tests {
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),

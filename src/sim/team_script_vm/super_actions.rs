@@ -56,7 +56,6 @@ use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::actions::team_assign_mission_target;
 use crate::sim::team_script_vm::actions::team_find_target_building;
 use crate::sim::team_script_vm::actions::team_leader;
 use crate::sim::team_script_vm::actions::team_quarry_threat;
@@ -103,7 +102,7 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.entities,
                 &self.interner,
-                &self.team_script_vm,
+                self.team_script_vm.vm(),
                 team_id,
                 rules,
             )
@@ -133,7 +132,7 @@ impl Simulation {
                         &self.substrate.entities,
                         &self.substrate.voxel_anims,
                         &self.terrain_objects,
-                        &self.team_script_vm,
+                        self.team_script_vm.vm(),
                         self.map.resolved_terrain.as_ref(),
                         team_id,
                     ) {
@@ -149,7 +148,7 @@ impl Simulation {
                 }
                 Some((_, SuperStep::Finish)) | None => {}
             }
-            if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+            if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                 team.advance_pending = true;
             }
         }
@@ -178,7 +177,7 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.entities,
             &self.interner,
-            &self.team_script_vm,
+            self.team_script_vm.vm(),
             team_id,
             rules,
         )
@@ -214,7 +213,7 @@ impl Simulation {
                         &self.substrate.entities,
                         &self.interner,
                         &self.house_alliances,
-                        &self.team_script_vm,
+                        self.team_script_vm.vm(),
                         &self.houses,
                         self.map.resolved_terrain.as_ref(),
                         team_id,
@@ -235,7 +234,7 @@ impl Simulation {
                         &self.fog,
                         &self.house_alliances,
                         &self.active_wave_links,
-                        &self.team_script_vm,
+                        self.team_script_vm.vm(),
                         &self.houses,
                         &mut self.scan_batch,
                         self.map.zone_grid.as_ref(),
@@ -256,7 +255,7 @@ impl Simulation {
                         &self.substrate.entities,
                         &self.substrate.voxel_anims,
                         &self.terrain_objects,
-                        &self.team_script_vm,
+                        self.team_script_vm.vm(),
                         self.map.resolved_terrain.as_ref(),
                         team_id,
                     )
@@ -284,31 +283,13 @@ impl Simulation {
                         registry,
                         frame_effects,
                     );
-                    team_assign_mission_target(
-                        self.playfield_bounds(),
-                        &self.substrate.occupancy,
-                        &mut self.substrate.entities,
-                        &self.substrate.miners,
-                        &mut self.substrate.call_follow_ups,
-                        &self.substrate.voxel_anims,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.house_alliances,
-                        &mut self.team_script_vm,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        team_id,
-                        Some(target),
-                        rules,
-                    );
+                    self.team_assign_mission_target(team_id, Some(target), rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                 }
             }
             Some((_, _, SuperStep::Finish)) | None => {}
         }
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+        if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
             team.advance_pending = true;
         }
     }
@@ -381,7 +362,7 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.entities,
             &self.interner,
-            &self.team_script_vm,
+            self.team_script_vm.vm(),
             team_id,
             rules,
         )
@@ -439,7 +420,7 @@ impl Simulation {
                     &self.substrate.entities,
                     &self.substrate.voxel_anims,
                     &self.terrain_objects,
-                    &self.team_script_vm,
+                    self.team_script_vm.vm(),
                     self.map.resolved_terrain.as_ref(),
                     team_id,
                 ))
@@ -458,7 +439,7 @@ impl Simulation {
             }
         }
         if (fire || found.is_none())
-            && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
+            && let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id)
         {
             team.advance_pending = true;
         }

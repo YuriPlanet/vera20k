@@ -597,7 +597,7 @@ fn brutal_vera_replaces_a_capped_harvester_with_the_next_legal_unit() {
         &f.sim.session,
         &f.sim.debug_tools,
         &mut f.sim.scenario_rng,
-        &f.sim.team_script_vm,
+        &*f.sim.team_script_vm,
         &mut f.sim.houses,
         &f.sim.trigger_runtime,
         &f.sim.ext_modules,
@@ -787,16 +787,12 @@ fn a_script_veto_advances_the_commander_to_a_permitted_order() {
     for denied in ["TANK", "PLAIN"] {
         let (mut f, first, second) = brutal_factory_fixture_with(&extra);
         let handle = f.rules.type_handle(denied).unwrap().0;
-        let trigger = crate::sim::trigger_runtime::ModuleTrigger {
-            source: crate::sim::ext_modules::ModuleSource::Map,
-            house: None,
+        let def = vera20k_wasm_ext_abi::triggers::TriggerDef {
+            house: -1,
             repeat: vera20k_wasm_ext_abi::triggers::Repeat::Repeating,
             difficulty: 0b111,
             flags: 0,
-            enabled: true,
-            created: 0,
-            poll_start: 0,
-            scope: crate::sim::trigger_runtime::TriggerScope::Global,
+            decide_key: handle as i32,
             events: vec![vera20k_wasm_ext_abi::triggers::EventDef {
                 kind: vera20k_wasm_ext_abi::decide::EVENT_PRODUCTION_QUEUED,
                 op: 0,
@@ -806,9 +802,15 @@ fn a_script_veto_advances_the_commander_to_a_permitted_order() {
                 clauses: Vec::new(),
             }],
             actions: Vec::new(),
-            ini: false,
-            decide_key: handle as i32,
         };
+        let trigger = crate::sim::trigger_runtime::ModuleTrigger::new(
+            crate::sim::ext_modules::ModuleSource::Map,
+            &def,
+            None,
+            crate::sim::trigger_runtime::TriggerScope::Global,
+            Vec::new(),
+            0,
+        );
         f.sim
             .trigger_runtime
             .module_triggers_mut()
@@ -821,7 +823,7 @@ fn a_script_veto_advances_the_commander_to_a_permitted_order() {
                         .trigger_runtime
                         .module_triggers()
                         .get(1)
-                        .is_some_and(|t| t.decide_key == ask.0.event.id);
+                        .is_some_and(|t| t.decide_key() == ask.0.event.id);
                     crate::sim::ext_modules::Decided {
                         answer: Some(if vetoed { 0 } else { 1 }),
                         unasked: false,
@@ -1108,19 +1110,7 @@ fn commander_and_module_keep_their_own_building_delivery_across_a_claim() {
 
     fn claim(f: &mut Fixture, bits: u8) {
         assert_eq!(
-            crate::sim::ext_modules::claim_for_test(
-                &f.sim.substrate.occupancy,
-                &mut f.sim.substrate.entities,
-            &f.sim.substrate.miners,
-                &f.sim.interner,
-                &mut f.sim.houses,
-                f.sim.map.resolved_terrain.as_ref(),
-                &mut f.sim.ext_modules,
-                f.sim.session.binary_frame(),
-                "AIHouse",
-                bits,
-                &f.rules,
-            ),
+            f.sim.claim_for_test("AIHouse", bits, &f.rules),
             vera20k_wasm_ext_abi::Status::Ok
         );
     }
@@ -1325,6 +1315,7 @@ fn legacy_brutal_save_keeps_its_ore_bonus_and_finishes_its_factory_order() {
             refinery,
             crate::rules::tiberium_type::TiberiumTypeId(0),
             8,
+            None,
         );
         assert_eq!(
             f.sim.houses[&f.owner].economy().available_money() - money,

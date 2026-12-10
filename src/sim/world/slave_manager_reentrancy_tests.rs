@@ -126,7 +126,7 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
     }
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &mut sim.trigger_runtime,
         &teams,
         &rules,
@@ -215,7 +215,7 @@ impl Scene {
             &self.sim.session,
             &mut self.sim.object_placement_scope,
             &mut self.sim.scenario_rng,
-            &mut self.sim.team_script_vm,
+            self.sim.team_script_vm.vm_mut(),
             &self.sim.houses,
             &self.sim.map,
             &mut self.sim.trigger_runtime,
@@ -232,12 +232,14 @@ impl Scene {
             if self
                 .sim
                 .team_script_vm
+                .vm()
                 .team(team)
                 .is_some_and(|team| team.formed())
             {
                 let mut members: Vec<_> = self
                     .sim
                     .team_script_vm
+                    .vm()
                     .team(team)
                     .unwrap()
                     .members()
@@ -439,7 +441,10 @@ fn retail_harvest_mission_refuses_the_slave_team_recruitment() {
     // TeamAI scans before the object turns. Every candidate enters this
     // visit on Harvest; a later natural return on Move has another gate.
     s.frame();
-    assert_eq!(s.sim.team_script_vm.team(team).unwrap().member_count(), 0);
+    assert_eq!(
+        s.sim.team_script_vm.vm().team(team).unwrap().member_count(),
+        0
+    );
     for id in s.slaves {
         let slave = s.sim.entities().get(id).unwrap();
         assert_eq!(slave.seldom.slave.owner(), Some(s.master));

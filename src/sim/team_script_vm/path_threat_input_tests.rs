@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::object_type::ObjectCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::retail_ini_fixture;
 use crate::rules::rule_policy::RulePolicy;
@@ -109,7 +110,11 @@ fn original_team_avoid_threats_defaults_survive_production_fixed_map_reads() {
         let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
         assert!(diagnostics.is_empty(), "{row}: {diagnostics:?}");
         let id = interner.intern("FINISH_TEAM");
-        assert_eq!(vm.team_type_ini[&id].avoid_threats, expected, "{row}");
+        assert_eq!(
+            vm.definitions.team_type_ini(id).unwrap().avoid_threats(),
+            expected,
+            "{row}"
+        );
         assert_eq!(
             registry
                 .team_type_read_sequence()
@@ -180,12 +185,16 @@ fn retail_hills_battle_mtnk_and_all_stock_team_overrides_match_original_readers(
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let rows = packet["retail_aimd"]["teams"].as_array().unwrap();
     assert_eq!(rows.len(), 163);
-    assert_eq!(vm.team_type_ini.len(), rows.len());
+    assert_eq!(vm.definitions.team_types().len(), rows.len());
     let mut enabled = 0;
     for row in rows {
         let id = interner.intern(row["name"].as_str().unwrap());
         let expected = row["native"].as_u64().unwrap() != 0;
-        assert_eq!(vm.team_type_ini[&id].avoid_threats, expected, "{row}");
+        assert_eq!(
+            vm.definitions.team_type_ini(id).unwrap().avoid_threats(),
+            expected,
+            "{row}"
+        );
         enabled += usize::from(expected);
     }
     assert_eq!(enabled, 51);

@@ -86,10 +86,11 @@ fn scene_with_members(argument: i32, plant: bool, members: Value) -> Replay {
     let parsed =
         TeamAiIniRegistry::from_sources(&ini, &IniFile::from_str(""), RulePolicy::stock_campaign());
     assert!(parsed.diagnostics.is_empty());
-    let script = scene.sim.team_script_vm.teams[&scene.team].script_id;
+    let script = scene.sim.team_script_vm.vm().teams[&scene.team].script_id;
     scene
         .sim
         .team_script_vm
+        .vm_mut()
         .register_script(TeamScriptDefinition {
             id: script,
             source: TeamAiDefinitionSource::Scenario,
@@ -105,6 +106,7 @@ fn scene_with_members(argument: i32, plant: bool, members: Value) -> Replay {
     scene
         .sim
         .team_script_vm
+        .vm_mut()
         .teams
         .get_mut(&scene.team)
         .unwrap()
@@ -158,14 +160,15 @@ fn plant(scene: &mut Replay, owner: &str, at: (u16, u16)) -> u64 {
 }
 
 fn set_only_enemy(scene: &mut Replay, only_enemy: bool) {
-    let team_type = scene.sim.team_script_vm.teams[&scene.team]
+    let team_type = scene.sim.team_script_vm.vm().teams[&scene.team]
         .team_type_id
         .unwrap();
     scene
         .sim
         .team_script_vm
-        .team_type_ini
-        .get_mut(&team_type)
+        .vm_mut()
+        .definitions
+        .team_type_ini_mut_for_test(team_type)
         .unwrap()
         .only_target_house_enemy = only_enemy;
 }
@@ -177,7 +180,7 @@ fn action56_runs_from_parsed_script_through_the_real_chrono_pair() {
         step(&mut scene),
         vec![("SW3".into(), (12, 13)), ("SW4".into(), (20, 21))]
     );
-    let state = &scene.sim.team_script_vm.teams[&scene.team];
+    let state = &scene.sim.team_script_vm.vm().teams[&scene.team];
     assert!(state.refusal.is_none());
     assert!(state.advance_pending);
     assert_eq!(state.mission_target, scene.plant.map(TeamTarget::Object));
@@ -199,7 +202,7 @@ fn action56_runs_from_parsed_script_through_the_real_chrono_pair() {
         step(&mut scene).is_empty(),
         "the next step must not fire the pair again"
     );
-    assert_eq!(scene.sim.team_script_vm.teams[&scene.team].cursor, 1);
+    assert_eq!(scene.sim.team_script_vm.vm().teams[&scene.team].cursor, 1);
 }
 
 #[test]
@@ -211,6 +214,7 @@ fn action56_uses_the_leaders_house_for_both_supers_and_primary_enemy() {
     scene
         .sim
         .team_script_vm
+        .vm_mut()
         .teams
         .get_mut(&scene.team)
         .unwrap()
@@ -219,7 +223,7 @@ fn action56_uses_the_leaders_house_for_both_supers_and_primary_enemy() {
     let events = step(&mut scene);
     assert_eq!(events.last(), Some(&("SW4".into(), (20, 21))));
     assert_eq!(
-        scene.sim.team_script_vm.teams[&scene.team].mission_target,
+        scene.sim.team_script_vm.vm().teams[&scene.team].mission_target,
         scene.plant.map(TeamTarget::Object)
     );
     assert!(!source(&mut scene).is_ready());
@@ -244,7 +248,7 @@ fn action56_missing_building_type_target_or_super_finishes_without_spending() {
         }
         let rng = scene.sim.scenario_rng.native_state_hex();
         assert!(step(&mut scene).is_empty(), "case {case}");
-        let state = &scene.sim.team_script_vm.teams[&scene.team];
+        let state = &scene.sim.team_script_vm.vm().teams[&scene.team];
         assert!(state.advance_pending, "case {case}");
         assert!(state.refusal.is_none());
         assert!(source(&mut scene).is_ready());
@@ -259,17 +263,17 @@ fn action56_a_waiting_script_roundtrips_without_extra_action_state() {
     source(&mut scene).set_charge_start_tick_for_test(5000);
     source(&mut scene).set_charge_duration_for_test(100);
     assert!(step(&mut scene).is_empty());
-    assert!(!scene.sim.team_script_vm.teams[&scene.team].advance_pending);
-    let bytes = save_codec::serialize(&scene.sim.team_script_vm).unwrap();
+    assert!(!scene.sim.team_script_vm.vm().teams[&scene.team].advance_pending);
+    let bytes = save_codec::serialize(scene.sim.team_script_vm.vm()).unwrap();
     let restored: TeamScriptVm = save_codec::deserialize(&bytes).unwrap();
     assert_eq!(
         restored.team(scene.team),
-        scene.sim.team_script_vm.team(scene.team)
+        scene.sim.team_script_vm.vm().team(scene.team)
     );
-    scene.sim.team_script_vm = restored;
+    scene.sim.team_script_vm = restored.into();
     source(&mut scene).set_is_ready_for_test(true);
     assert_eq!(step(&mut scene).len(), 2);
-    assert!(scene.sim.team_script_vm.teams[&scene.team].advance_pending);
+    assert!(scene.sim.team_script_vm.vm().teams[&scene.team].advance_pending);
 }
 
 #[test]
@@ -282,7 +286,7 @@ fn action56_does_not_require_a_weapon_or_revealed_target() {
     scene.sim.fog = crate::sim::vision::FogState::new(32, 32);
     assert_eq!(step(&mut scene).last(), Some(&("SW4".into(), (20, 21))));
     assert_eq!(
-        scene.sim.team_script_vm.teams[&scene.team].mission_target,
+        scene.sim.team_script_vm.vm().teams[&scene.team].mission_target,
         scene.plant.map(TeamTarget::Object)
     );
 }
@@ -295,6 +299,7 @@ fn action56_missing_centre_or_primary_enemy_finishes_safely() {
             scene
                 .sim
                 .team_script_vm
+                .vm_mut()
                 .teams
                 .get_mut(&scene.team)
                 .unwrap()
@@ -310,7 +315,7 @@ fn action56_missing_centre_or_primary_enemy_finishes_safely() {
             set_only_enemy(&mut scene, true);
         }
         assert!(step(&mut scene).is_empty());
-        assert!(scene.sim.team_script_vm.teams[&scene.team].advance_pending);
+        assert!(scene.sim.team_script_vm.vm().teams[&scene.team].advance_pending);
         assert!(source(&mut scene).is_ready());
     }
 }

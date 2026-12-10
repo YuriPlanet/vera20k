@@ -54,13 +54,19 @@ fn team_lookup_fixed_ai_uses_final_map_names_and_dependencies() {
         let rng = sim.scenario_rng.native_state_hex();
         let diagnostics = install_team_ai_registry(
             &mut sim.interner,
-            &mut sim.team_script_vm,
+            &mut *sim.team_script_vm,
             &mut sim.trigger_runtime,
             &registry,
             &rules,
         );
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let trigger = sim.team_script_vm.ai_triggers_in_order().next().unwrap().0;
+        let trigger = sim
+            .team_script_vm
+            .vm()
+            .ai_triggers_in_order()
+            .next()
+            .unwrap()
+            .0;
         assert_eq!(trigger.primary_team_type, sim.interner.get("FIRST"));
         assert_eq!(trigger.secondary_team_type, sim.interner.get("MAP"));
         assert_eq!(
@@ -210,6 +216,7 @@ fn run_native_action(
         .collect();
     let teams_before: Vec<_> = sim
         .team_script_vm
+        .vm()
         .teams_in_order()
         .map(|team| save_codec::serialize(team).unwrap())
         .collect();
@@ -245,6 +252,7 @@ fn run_native_action(
     );
     let teams_after: Vec<_> = sim
         .team_script_vm
+        .vm()
         .teams_in_order()
         .map(|team| save_codec::serialize(team).unwrap())
         .collect();
@@ -263,12 +271,15 @@ fn install_team_scene(
     };
     let script = sim.interner.intern("SCRIPT");
     let task_force = sim.interner.intern("TASKFORCE");
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: script,
-        actions: Vec::new(),
-        source: TeamAiDefinitionSource::FixedAimd,
-    });
     sim.team_script_vm
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: script,
+            actions: Vec::new(),
+            source: TeamAiDefinitionSource::FixedAimd,
+        });
+    sim.team_script_vm
+        .vm_mut()
         .register_task_force(TeamTaskForceDefinition {
             id: task_force,
             group: -1,
@@ -277,29 +288,33 @@ fn install_team_scene(
         });
     let team_types = [sim.interner.intern("T0"), sim.interner.intern("T1")];
     for (index, id) in team_types.iter().copied().enumerate() {
-        sim.team_script_vm.register_team_type(TeamTypeDefinition {
-            id,
-            script_id: script,
-            task_force_id: task_force,
-            priority: 0,
-            is_base_defense: index == 1,
-            suicide: false,
-            aggressive: false,
-            combined_movement_zone: MovementZone::Normal,
-            base_zone_relation_enforced: false,
-            transport_crossing_required: false,
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_team_type(TeamTypeDefinition {
+                id,
+                script_id: script,
+                task_force_id: task_force,
+                priority: 0,
+                is_base_defense: index == 1,
+                suicide: false,
+                aggressive: false,
+                combined_movement_zone: MovementZone::Normal,
+                base_zone_relation_enforced: false,
+                transport_crossing_required: false,
+            });
     }
     let trigger = sim.interner.intern("AI_TRIGGER");
-    sim.team_script_vm
-        .register_ai_trigger(crate::sim::ai_team_creation::tests::ai_trigger(
+    sim.team_script_vm.vm_mut().register_ai_trigger(
+        crate::sim::ai_team_creation::tests::ai_trigger(
             trigger,
             team_types[0],
             None,
             crate::util::native_x87::NativeF64Bits::from_bits(100.0_f64.to_bits()),
-        ));
+        ),
+    );
     let old_team = sim
         .team_script_vm
+        .vm_mut()
         .create_team_from_type(owner, team_types[1], &[], 7);
     (old_team, team_types)
 }
@@ -373,7 +388,8 @@ fn ai_activation_replays_original_action_to_timer_selector_histories() {
         sim.houses.reorder_for_test(&houses.to_vec());
         supply_rng(&mut sim, &row["initial_rng_full"]);
         let (old_team, team_types) = install_team_scene(&mut sim, houses[0]);
-        let old_bytes = save_codec::serialize(sim.team_script_vm.team(old_team).unwrap()).unwrap();
+        let old_bytes =
+            save_codec::serialize(sim.team_script_vm.vm().team(old_team).unwrap()).unwrap();
         for (step_index, step) in row["steps"].as_array().unwrap().iter().enumerate() {
             let context = format!("{name} step{step_index}");
             if let Some(action) = step.get("action") {
@@ -387,6 +403,7 @@ fn ai_activation_replays_original_action_to_timer_selector_histories() {
                 .set_binary_frame_for_test(number(&update["frame"]) as u32);
             let before_ids: Vec<_> = sim
                 .team_script_vm
+                .vm()
                 .teams_in_order()
                 .map(|team| team.id())
                 .collect();
@@ -439,6 +456,7 @@ fn ai_activation_replays_original_action_to_timer_selector_histories() {
             assert_house_summary(&sim, owner, &update["after"], &context);
             let actual_created: Vec<_> = sim
                 .team_script_vm
+                .vm()
                 .teams_in_order()
                 .filter(|team| !before_ids.contains(&team.id()))
                 .map(|team| {
@@ -469,7 +487,16 @@ fn ai_activation_replays_original_action_to_timer_selector_histories() {
             );
             let autocreate: Vec<_> = team_types
                 .iter()
-                .map(|id| i32::from(sim.team_script_vm.team_type_ini(*id).unwrap().autocreate))
+                .map(|id| {
+                    i32::from(
+                        sim.team_script_vm
+                            .vm()
+                            .definitions()
+                            .team_type_ini(*id)
+                            .unwrap()
+                            .autocreate,
+                    )
+                })
                 .collect();
             let native_autocreate: Vec<_> = update["autocreate_after"]
                 .as_array()
@@ -479,7 +506,7 @@ fn ai_activation_replays_original_action_to_timer_selector_histories() {
                 .collect();
             assert_eq!(autocreate, native_autocreate, "{context}: Autocreate marks");
             assert_eq!(
-                save_codec::serialize(sim.team_script_vm.team(old_team).unwrap()).unwrap(),
+                save_codec::serialize(sim.team_script_vm.vm().team(old_team).unwrap()).unwrap(),
                 old_bytes,
                 "{context}: existing Team retained"
             );
@@ -557,7 +584,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
     sim.session.install_waypoints(&map.waypoints);
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &mut sim.trigger_runtime,
         &teams,
         &rules,
@@ -653,7 +680,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
             .all(|id| sim.houses[id].ai_activation().ai_triggers_active)
     );
     let (old_team, _) = install_team_scene(&mut sim, targets[0]);
-    let old_bytes = save_codec::serialize(sim.team_script_vm.team(old_team).unwrap()).unwrap();
+    let old_bytes = save_codec::serialize(sim.team_script_vm.vm().team(old_team).unwrap()).unwrap();
     assert!(!sim.dispatch_live_tag_event(
         stop_tag,
         TagEventInput {
@@ -718,7 +745,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
             assert_eq!(candidate.houses[id].team_creation().timer(), timers[index]);
         }
         assert_eq!(
-            save_codec::serialize(candidate.team_script_vm.team(old_team).unwrap()).unwrap(),
+            save_codec::serialize(candidate.team_script_vm.vm().team(old_team).unwrap()).unwrap(),
             old_bytes
         );
         let explicit = candidate
@@ -728,6 +755,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
         assert!(
             candidate
                 .team_script_vm
+                .vm()
                 .teams_in_order()
                 .any(|team| team.team_type_id() == Some(explicit))
         );
@@ -746,7 +774,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
                     }
             })
             .unwrap();
-        let count = candidate.team_script_vm.teams_in_order().count();
+        let count = candidate.team_script_vm.vm().teams_in_order().count();
         assert!(candidate.apply_live_trigger_action(
             scripted,
             TriggerActionContext {
@@ -759,7 +787,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
             None,
             &mut FrameEffects::default()
         ));
-        assert!(candidate.team_script_vm.teams_in_order().count() > count);
+        assert!(candidate.team_script_vm.vm().teams_in_order().count() > count);
         let frame = candidate.session.binary_frame() as i32;
         let mut rng_check = candidate.scenario_rng.clone();
         for id in &targets {
@@ -785,7 +813,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
             rng_check.native_state_hex()
         );
         assert_eq!(
-            save_codec::serialize(candidate.team_script_vm.team(old_team).unwrap()).unwrap(),
+            save_codec::serialize(candidate.team_script_vm.vm().team(old_team).unwrap()).unwrap(),
             old_bytes
         );
         let after = GameSnapshot::save(candidate, 0, 0, "ALL05UMD.MAP", 0);
@@ -1122,7 +1150,8 @@ fn house_team_controls_ordered_tag_history_preserves_native_due_selection_and_sa
         .unwrap()
         .set_enemy_house_for_test(Some(houses[1]));
     let (old_team, types) = install_team_scene(&mut sim, houses[0]);
-    let old_team_bytes = save_codec::serialize(sim.team_script_vm.team(old_team).unwrap()).unwrap();
+    let old_team_bytes =
+        save_codec::serialize(sim.team_script_vm.vm().team(old_team).unwrap()).unwrap();
     super::tests::install_event_ingress_map(
         &mut sim,
         &rules,
@@ -1163,7 +1192,7 @@ fn house_team_controls_ordered_tag_history_preserves_native_due_selection_and_sa
         rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng
     );
-    assert_eq!(sim.team_script_vm.teams_in_order().count(), 1);
+    assert_eq!(sim.team_script_vm.vm().teams_in_order().count(), 1);
 
     let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "Team controls", 0);
     let loaded = crate::sim::snapshot::GameSnapshot::load(&saved)
@@ -1200,13 +1229,14 @@ fn house_team_controls_ordered_tag_history_preserves_native_due_selection_and_sa
     );
     let created: Vec<_> = sim
         .team_script_vm
+        .vm()
         .teams_in_order()
         .filter(|team| team.id() != old_team)
         .map(|team| team.team_type_id())
         .collect();
     assert_eq!(created, vec![Some(types[0])]);
     assert_eq!(
-        save_codec::serialize(sim.team_script_vm.team(old_team).unwrap()).unwrap(),
+        save_codec::serialize(sim.team_script_vm.vm().team(old_team).unwrap()).unwrap(),
         old_team_bytes
     );
     assert_eq!(

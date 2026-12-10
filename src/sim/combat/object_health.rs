@@ -7,7 +7,7 @@ use crate::util::native_x87::{MaskedX87Chop53 as X87, MaskedX87Ordering, NativeF
 /// Signed actual ObjectClass health (`ObjectClass+0x6C`, Strength), owned by
 /// this module: constructors start it with [`Health::new`], ReceiveDamage's
 /// commit below writes it, and every other writer goes through
-/// [`Health::set`] or [`Health::heal`]. The live ObjectType's `strength` is
+/// `Health::set` or [`Health::heal`]. The live ObjectType's `strength` is
 /// the cap and ratio denominator; EstimatedHealth (`+0x70`) is independent
 /// state these writes never update.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -35,7 +35,7 @@ impl Health {
     /// completed repair (an engineer's, the repair step's or the depot's), a
     /// spawn reload and a slave heal store the type's Strength; map
     /// admission, conversion and crew survival store their computed value.
-    pub fn set(&mut self, value: i32) {
+    pub(crate) fn set(&mut self, value: i32) {
         self.current = value;
     }
 
@@ -450,6 +450,49 @@ pub(super) fn commit(
         }
     }
     result
+}
+
+impl crate::sim::world::Simulation {
+    /// A Wasm module's `Health` write: object `id`'s health with no kill
+    /// credit or damage events, as the heal cheat sets it, clamped to its
+    /// type's Strength; a building's house refreshes its power. It neither
+    /// kills nor revives: a value of 0 or less, or a dying object, is
+    /// `Refused` (killing without credit needs the death owner's own path),
+    /// and a dead one is `Gone`.
+    pub fn set_object_health(
+        &mut self,
+        id: u64,
+        value: i64,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> vera20k_wasm_ext_abi::Status {
+        use vera20k_wasm_ext_abi::Status;
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return Status::Gone;
+        };
+        let Some(strength) = crate::sim::world::entity_object_type(&self.interner, entity, rules)
+            .map(|object| object.strength)
+        else {
+            return Status::Refused;
+        };
+        if !entity.lifecycle.object_alive() {
+            return Status::Gone;
+        }
+        if value <= 0 || entity.death.is_dying() || entity.health.current() <= 0 {
+            return Status::Refused;
+        }
+        let health = i32::try_from(value)
+            .unwrap_or(i32::MAX)
+            .min(strength.max(1));
+        let Some(entity) = self.substrate.entities.get_mut(id) else {
+            return Status::Gone;
+        };
+        entity.health.set(health);
+        if entity.category() == crate::map::entities::EntityCategory::Structure {
+            let owner = entity.owner();
+            Self::invalidate_house_power(&self.houses, &mut self.power_states, owner, true);
+        }
+        Status::Ok
+    }
 }
 
 #[cfg(all(test, tests_sim_combat_d_z))]

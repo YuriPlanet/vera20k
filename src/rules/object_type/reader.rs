@@ -515,10 +515,8 @@ impl ObjectType {
             pixel_selection_bracket_delta: section.read_int("PixelSelectionBracketDelta", 0),
             // Constructor default; the ordered retained TechnoType reader
             // accumulates these keys over every reached pass.
-            #[cfg(feature = "phobos")]
             phobos_insignia: crate::rules::insignia_type::PhobosInsignia::default(),
             ares_insignia: crate::rules::insignia_type::AresInsignia::default(),
-            #[cfg(feature = "phobos")]
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),
@@ -1092,6 +1090,26 @@ impl ObjectType {
                 .unwrap_or_default(),
             pips_draw_for_all: section.read_bool("PipsDrawForAll", false),
             pip_wrap: section.read_int("PipWrap", 0),
+            ammo_pip_frame: phobos_read(|| section.read_phobos_int("AmmoPipFrame", 13)),
+            empty_ammo_pip_frame: phobos_read(|| section.read_phobos_int("EmptyAmmoPipFrame", -1)),
+            ammo_pip_wrap_start_frame: phobos_read(|| {
+                section.read_phobos_int("AmmoPipWrapStartFrame", 14)
+            }),
+            ammo_pip_size: phobos_read(|| {
+                section.read_phobos_nullable_int_pair("AmmoPipSize", None)
+            }),
+            ammo_pip_offset: phobos_read(|| section.read_phobos_int_pair("AmmoPipOffset", [0, 0])),
+            show_spawns_pips: phobos_read(|| section.read_bool("ShowSpawnsPips", true)),
+            spawns_pip_frame: phobos_read(|| section.read_phobos_int("SpawnsPipFrame", 1)),
+            empty_spawns_pip_frame: phobos_read(|| {
+                section.read_phobos_int("EmptySpawnsPipFrame", 0)
+            }),
+            spawns_pip_size: phobos_read(|| {
+                section.read_phobos_nullable_int_pair("SpawnsPipSize", None)
+            }),
+            spawns_pip_offset: phobos_read(|| {
+                section.read_phobos_int_pair("SpawnsPipOffset", [0, 0])
+            }),
             unit_absorb: section.read_bool("UnitAbsorb", false),
             infantry_absorb: section.read_bool("InfantryAbsorb", false),
             grinding: section.read_bool("Grinding", false),
@@ -1309,31 +1327,32 @@ impl ObjectType {
             cloak_radius_in_cells: section.read_int("CloakRadiusInCells", 20) as i8,
             cloak_generator: section.read_bool("CloakGenerator", false),
             // Phobos `BuildingTypeExt::ExtData::LoadFromINIFile` reads these
-            // through INI_EX and its 2048-byte buffer.
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_power_plants: section
-                .read_list("PowerPlantEnhancer.PowerPlants", 0x800)
-                .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
-                .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_range: (section
-                .read_phobos_double("PowerPlantEnhancer.Range", 0.0)
-                * crate::util::lepton::LEPTONS_PER_CELL_I32 as f64)
+            // through INI_EX and its 2048-byte buffer. A value found here turns
+            // Phobos on for the game (`rules::phobos_switch`), so a mod that
+            // sets one of these keys gets the enhancer without a special build.
+            power_plant_enhancer_power_plants: phobos_read(|| {
+                section
+                    .read_list("PowerPlantEnhancer.PowerPlants", 0x800)
+                    .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                    .unwrap_or_default()
+            }),
+            power_plant_enhancer_range: (phobos_read(|| {
+                section.read_phobos_double("PowerPlantEnhancer.Range", 0.0)
+            }) * crate::util::lepton::LEPTONS_PER_CELL_I32 as f64)
                 as i32,
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_amount: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_int("PowerPlantEnhancer.Amount", 0)
+            power_plant_enhancer_amount: phobos_read(|| {
+                section.read_phobos_int("PowerPlantEnhancer.Amount", 0)
             }),
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_factor: section
-                .read_phobos_nullable_double("PowerPlantEnhancer.Factor", Some(1.0))
-                .map_or(0.0, |factor| factor as f32),
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_max_count: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_int("PowerPlantEnhancer.MaxCount", -1)
+            power_plant_enhancer_factor: phobos_read(|| {
+                section.read_phobos_nullable_double("PowerPlantEnhancer.Factor", Some(1.0))
+            })
+            .map_or(0.0, |factor| factor as f32),
+            power_plant_enhancer_max_count: phobos_read(|| {
+                section.read_phobos_int("PowerPlantEnhancer.MaxCount", -1)
             }),
-            #[cfg(feature = "phobos")]
-            power_plant_damage_factor: section.read_phobos_double("PowerPlant.DamageFactor", 1.0),
+            power_plant_damage_factor: phobos_read(|| {
+                section.read_phobos_double("PowerPlant.DamageFactor", 1.0)
+            }),
         }
     }
 }

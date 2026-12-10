@@ -24,9 +24,7 @@ use crate::sim::passenger::add_cargo_members;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
-use crate::sim::team_script_vm::team_assign_mission_target;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::aircraft_fire_location::aircraft_cell_free_for_landing;
@@ -117,7 +115,7 @@ impl Simulation {
             &self.session,
             self.object_placement_scope.depth(),
             &mut self.scenario_rng,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             self.map.zone_grid.as_ref(),
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
@@ -152,7 +150,7 @@ pub(crate) fn aircraft_find_attack_cell(
     session: &ScenarioSession,
     object_placement_scope_depth: u32,
     rng: &mut SimRng,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -162,10 +160,9 @@ pub(crate) fn aircraft_find_attack_cell(
 ) -> Option<NavTargetRef> {
     let target = target?;
     if object_placement_scope_active(object_placement_scope_depth)
-        || member_team_is_moving_outside_playfield(
+        || teams.member_team_is_moving_outside_playfield(
             playfield_bounds,
             session,
-            teams,
             resolved_terrain,
             id,
         )
@@ -561,11 +558,10 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
         // `0x00416EE4..0x00416EF5` rereads the team and the NavCom after the
         // destination setter.
         if let Some(team) = self.sim.team_script_vm.team_of(self.id) {
-            let target = self
-                .nav()
-                .map(|nav| crate::sim::combat::TargetKind::from(nav).into());
-            team_assign_mission_target(
-                self.sim.playfield_bounds(),
+            let target = self.nav().map(crate::sim::combat::TargetKind::from);
+            let playfield_bounds = self.sim.playfield_bounds();
+            self.sim.team_script_vm.team_assign_mission_target(
+                playfield_bounds,
                 &self.sim.substrate.occupancy,
                 &mut self.sim.substrate.entities,
                 &self.sim.substrate.miners,
@@ -575,7 +571,6 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
                 &self.sim.terrain_objects,
                 &self.sim.session,
                 &self.sim.house_alliances,
-                &mut self.sim.team_script_vm,
                 &self.sim.houses,
                 self.sim.map.resolved_terrain.as_ref(),
                 self.sim.map.overlay_grid.as_ref(),

@@ -30,5 +30,5 @@ PowerSurplus.ScaleToDrainAmount=0 ; 整数
 
 ## 残留
 
-- Phobos 的 `AI.Power` 键与单位耗电（`UnitPowerDrain`）尚未移植。没有它们时，Phobos 统计原版的耗电、执行原版的检查，VERA 也是如此。
+- Phobos 的 `AI.Power` 键尚未移植。没有它们时，Phobos 统计原版的耗电、执行原版的检查，VERA 也是如此。单位耗电是独立功能，见[单位耗电](phobos-unit-power.md)。
 - `HouseClass::ComputerTakeover`（0x50A5C0）也会读取备用额度。原版只有空模拟器断线会调用它（0x5F031A），VERA 没有移植。

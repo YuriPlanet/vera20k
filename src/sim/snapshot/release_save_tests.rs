@@ -91,7 +91,9 @@ released_saves! {
     main_sidebar_collapse: "main-sidebar-collapse", 0xE0D6_64DC, Skirmish;
     bot_seats_05756bb86: "bot-seats-05756bb86", 0xDFF2_CD6E, Skirmish;
     phobos_shields_c6e403ccd: "phobos-shields-c6e403ccd", 0xDCC4_2271, Skirmish;
-    per_factory_681c6ef84: "per-factory-681c6ef84", 0xB417_3A32, Skirmish;
+    phobos_ore_spawners_0e5acfe8e: "phobos-ore-spawners-0e5acfe8e", 0xCD11_912E, Skirmish;
+    phobos_pip_scale_b6e9c163d: "phobos-pip-scale-b6e9c163d", 0xB79B_9874, Skirmish;
+    main_2eb13ccd5f: "main-2eb13ccd5f", 0xF14A_5A5B, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

@@ -55,10 +55,7 @@ use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
 use crate::sim::pathfinding::{CODE2_CHAIN_MAX_HOPS, TrainSearchPose};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::leave_team;
-use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
-use crate::sim::team_script_vm::team_stray;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -699,7 +696,7 @@ impl Simulation {
             &self.debug_tools,
             &self.fog,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             self.map.resolved_terrain.as_ref(),
@@ -725,7 +722,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.session,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             self.map.path_grid.as_deref(),
@@ -775,7 +772,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -794,7 +791,7 @@ impl Simulation {
                     &mut self.substrate.entities,
                     &mut self.substrate.call_follow_ups,
                     &self.session,
-                    &mut self.team_script_vm,
+                    &mut *self.team_script_vm,
                     &self.houses,
                     &mut self.trigger_runtime,
                     self.map.resolved_terrain.as_ref(),
@@ -833,7 +830,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_firestorm,
@@ -866,7 +863,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -901,7 +898,7 @@ pub(crate) fn foot_stop_driver(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
@@ -1018,7 +1015,7 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.session,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &mut self.path_batch,
             self.map.resolved_terrain.as_ref(),
             request,
@@ -1078,7 +1075,7 @@ impl Simulation {
                     let threat_memo = self.map.zone_grid.as_ref().and_then(|zones| {
                         let coeff = foot_path_threat_coefficient(
                             &self.substrate.entities,
-                            &self.team_script_vm,
+                            &*self.team_script_vm,
                             id,
                         );
                         if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(
@@ -1116,7 +1113,7 @@ impl Simulation {
                         &self.debug_tools,
                         &self.fog,
                         &self.house_alliances,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &self.houses,
                         self.map.zone_grid.as_ref(),
                         self.map.resolved_terrain.as_ref(),
@@ -1443,7 +1440,7 @@ pub(super) fn foot_core_search(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -1578,7 +1575,7 @@ pub(crate) fn foot_search_allows_hierarchy(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &EntityStore,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     request: &FootPathRequest,
     is_train: bool,
@@ -1601,7 +1598,7 @@ pub(crate) fn foot_search_allows_hierarchy(
 /// with its Team's AvoidThreats.
 pub(super) fn foot_path_threat_coefficient(
     entities: &EntityStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     id: u64,
 ) -> crate::util::native_x87::NativeF64Bits {
     entities
@@ -1646,7 +1643,7 @@ pub(crate) fn finish_find_path_failure(
     entities: &mut EntityStore,
     call_follow_ups: &mut CallFollowUps,
     session: &ScenarioSession,
-    teams: &mut TeamScriptVm,
+    teams: &mut dyn TeamRoster,
     houses: &Houses,
     triggers: &mut TriggerRuntime,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -1679,12 +1676,12 @@ pub(crate) fn finish_find_path_failure(
         //(0x6A4210/0x6A4220) writes its own +65, which VERA's Ship END
         //does not read; Walk's (0x4B6650/0x4B6660) are empty.
         store_drive_end_permission(entities, id, false);
-        leave_team(
+        crate::sim::teams::leave_team(
             object_placement_scope_depth,
             entities,
             call_follow_ups,
             session,
-            teams,
+            &mut *teams,
             houses,
             triggers,
             id,
@@ -1713,7 +1710,7 @@ impl Simulation {
             &mut self.substrate.entities,
             &mut self.substrate.call_follow_ups,
             &self.session,
-            &mut self.team_script_vm,
+            &mut *self.team_script_vm,
             &self.houses,
             &mut self.trigger_runtime,
             self.map.resolved_terrain.as_ref(),
@@ -1745,7 +1742,7 @@ pub(crate) fn find_path_failure_tail(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -1906,7 +1903,7 @@ pub(super) fn find_path_target_answer(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -1985,7 +1982,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.session,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             self.map.path_grid.as_deref(),
@@ -2017,7 +2014,7 @@ pub(crate) fn find_path_goal_for_answer(
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
@@ -2087,7 +2084,7 @@ pub(crate) fn find_path_redirect(
     entities: &EntityStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
@@ -2110,7 +2107,7 @@ pub(crate) fn find_path_redirect(
             //team's stray (TeamClass::Get_Stray 0x6F03B0), anyone else
             //within CloseEnough.
             let keep_within = match teams.team_of(id) {
-                Some(team_id) => team_stray(teams, team_id, rules),
+                Some(team_id) => teams.team_stray(team_id, rules),
                 None => rules.general.close_enough,
             };
             //0x4D3944..0x4D3A2B: |+48 coordinate - target centre| with z.
@@ -2343,7 +2340,7 @@ pub(crate) fn estimate_zone_cost(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &EntityStore,
     interner: &StringInterner,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -2384,7 +2381,7 @@ pub(crate) fn estimate_zone_cost_in_query(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &EntityStore,
     interner: &StringInterner,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -2419,7 +2416,7 @@ fn estimate_zone_cost_in(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &EntityStore,
     interner: &StringInterner,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -2643,7 +2640,7 @@ pub fn foot_allows_outside_playfield(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &EntityStore,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     is_train: bool,
@@ -2665,7 +2662,7 @@ fn actor_allows_outside_playfield(
     playfield_bounds: Option<PlayfieldBounds>,
     actor: &crate::sim::game_entity::GameEntity,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
     is_train: bool,
@@ -2676,7 +2673,7 @@ fn actor_allows_outside_playfield(
     if is_train || actor.is_mission_only() || actor.mission.effective().raw() == 4 {
         return true;
     }
-    member_team_is_moving_outside_playfield(playfield_bounds, session, teams, terrain, id)
+    teams.member_team_is_moving_outside_playfield(playfield_bounds, session, terrain, id)
 }
 
 /// `FootClass::IsInSameZoneAs @ 0x004DBA50` (vt+0x2C4): the target's
@@ -2692,7 +2689,7 @@ pub(crate) fn foot_is_in_same_zone_as(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     zone_grid: Option<&ZoneGrid>,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
@@ -2732,7 +2729,7 @@ pub fn foot_path_zone_precheck(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     zone_grid: Option<&ZoneGrid>,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
@@ -2772,7 +2769,7 @@ pub(crate) fn foot_can_reach_navigation_cell(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
@@ -2805,7 +2802,7 @@ fn actor_can_reach_navigation_cell(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     id: u64,
@@ -3022,7 +3019,7 @@ mod tests {
             &sim.substrate.entities,
             &sim.interner,
             &sim.terrain_objects,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.zone_grid.as_ref(),
             sim.map.path_grid.as_deref(),
@@ -3251,7 +3248,7 @@ mod tests {
         crate::sim::team_script_vm::join_team_for_test(
             &sim.substrate.entities,
             &mut sim.interner,
-            &mut sim.team_script_vm,
+            sim.team_script_vm.vm_mut(),
             &[id],
             false,
             false,

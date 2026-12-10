@@ -2,9 +2,9 @@
 //! itself replays the original in `recruit_oracle_tests`).
 
 use super::*;
+use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
-use crate::sim::team_script_vm::membership::team_recruit;
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// A forming team of `Russians` whose TaskForce asks for `entries` (type,
@@ -41,7 +41,7 @@ fn forming_team(entries: &[(&str, i32)]) -> (Simulation, RuleSet, u64, [u64; 2],
             count,
         })
         .collect();
-    let vm = &mut sim.team_script_vm;
+    let vm = sim.team_script_vm.vm_mut();
     vm.register_script(TeamScriptDefinition {
         id: script,
         source: TeamAiDefinitionSource::FixedAimd,
@@ -82,32 +82,7 @@ fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
 
     let mut walks = membership::RecruitWalks::default();
     assert!(
-        team_recruit(
-            sim.playfield_bounds(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
-            &mut sim.substrate.call_follow_ups,
-            &sim.substrate.voxel_anims,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.object_placement_scope,
-            &sim.fog,
-            &sim.house_alliances,
-            &mut sim.team_script_vm,
-            &sim.houses,
-            &sim.map,
-            &sim.ares_firestorm,
-            &mut sim.trigger_runtime,
-            team,
-            0,
-            &mut walks,
-            None,
-            &rules
-        )
+        sim.team_recruit(team, 0, &mut walks, None, &rules)
         .is_some()
     );
 
@@ -116,13 +91,19 @@ fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
         lookups < 2 * owned,
         "{lookups} lookups for {owned} owned infantry"
     );
-    let members: Vec<u64> = sim.team_script_vm.team(team).unwrap().members().collect();
+    let members: Vec<u64> = sim
+        .team_script_vm
+        .vm()
+        .team(team)
+        .unwrap()
+        .members()
+        .collect();
     assert_eq!(
         members,
         [near],
         "the centreless team takes the E1 nearest the origin"
     );
-    assert_eq!(sim.team_script_vm.team_for_member(far), None);
+    assert_eq!(sim.team_script_vm.vm().team_for_member(far), None);
 }
 
 /// Two short entries of one class walk the house's infantry once: the second
@@ -142,7 +123,13 @@ fn short_entries_of_one_class_walk_the_house_once() {
         lookups < 2 * owned,
         "{lookups} lookups for {owned} owned infantry"
     );
-    let members: Vec<u64> = sim.team_script_vm.team(team).unwrap().members().collect();
+    let members: Vec<u64> = sim
+        .team_script_vm
+        .vm()
+        .team(team)
+        .unwrap()
+        .members()
+        .collect();
     assert_eq!(
         members,
         [near_e3, near_e1],

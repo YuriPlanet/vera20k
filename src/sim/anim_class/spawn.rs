@@ -965,7 +965,7 @@ pub(crate) fn trigger_play_anim_at_waypoint(
 
 /// [`Self::trigger_play_anim_at_waypoint`] after the waypoint's cell is
 /// resolved; a Wasm module's `SpawnAnim` passes its cell.
-pub fn trigger_play_anim_at_cell(
+pub(crate) fn trigger_play_anim_at_cell(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -2332,4 +2332,43 @@ pub(super) fn anim_random_rate(
     config
         .random_rate_logic_frames
         .map(|(low, high)| rng.next_range_u32_inclusive(u32::from(low), u32::from(high)) as u16)
+}
+
+impl crate::sim::world::Simulation {
+    /// `trigger_play_anim_at_cell` on the world's owners: animation
+    /// `anim_type_index` at `cell`, for `house`. Whether it played.
+    pub fn play_anim_at_cell(
+        &mut self,
+        rules: &RuleSet,
+        anim_type_index: i32,
+        cell: (i16, i16),
+        house: Option<InternedId>,
+    ) -> bool {
+        trigger_play_anim_at_cell(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.houses,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            rules,
+            anim_type_index,
+            cell,
+            house,
+        )
+    }
 }

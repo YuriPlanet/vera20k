@@ -8,7 +8,12 @@ use std::num::NonZero;
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::time::Duration;
 
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(any(
+    test,
+    feature = "test-support",
+    feature = "video",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
 use rodio::{DeviceSinkBuilder, MixerDeviceSink};
 use rodio::{Player, Source};
 
@@ -60,7 +65,7 @@ const STEREO: NonZero<u16> = NonZero::new(2).unwrap();
     feature = "video",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 )))]
-type MusicOutput = MixerDeviceSink;
+type MusicOutput = crate::audio::tap_output::SharedOutput;
 /// Shares the SFX player's browser output; see [`crate::audio::web_output`].
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 type MusicOutput = crate::audio::web_output::WebAudioSink;
@@ -183,7 +188,25 @@ pub struct MusicPlayer {
     held: bool,
 }
 
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+/// The client opens the shared tapped output, so the dashboard streams the
+/// same mix the player hears (`audio::tap_output`).
+#[cfg(all(
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+    not(any(test, feature = "test-support", feature = "video"))
+))]
+fn open_music_sink(
+    health: &crate::audio::output_health::OutputHealth,
+    _device: Option<rodio::cpal::Device>,
+) -> Result<crate::audio::tap_output::SharedOutput, String> {
+    crate::audio::tap_output::SharedOutput::open(health.choice())
+        .ok_or_else(|| "no audio output".to_owned())
+}
+
+/// Tests and a capture (`--features video`) keep rodio's own sink.
+#[cfg(all(
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+    any(test, feature = "test-support", feature = "video")
+))]
 fn open_music_sink(
     health: &crate::audio::output_health::OutputHealth,
     device: Option<rodio::cpal::Device>,

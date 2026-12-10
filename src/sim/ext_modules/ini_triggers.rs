@@ -848,10 +848,10 @@ impl SimExtIniTriggers for Simulation {
         }
         for (index, spec) in ini.triggers.iter().enumerate() {
             let Some((source, def)) = resolve_ini_trigger(
-                &self.interner,
-                &self.houses,
-                &self.trigger_runtime,
-                &self.ext_modules,
+                self.interner(),
+                self.houses(),
+                self.trigger_runtime(),
+                self.ext_modules(),
                 rules,
                 spec,
             )?
@@ -867,9 +867,7 @@ impl SimExtIniTriggers for Simulation {
                 }
                 Err(invalid) => return Err(format!("[{section}] {}", invalid.0)),
             };
-            self.trigger_runtime
-                .module_triggers_mut()
-                .mark_ini(handle as u64);
+            self.module_triggers_mut().mark_ini(handle as u64);
             let bound = ini
                 .bindings
                 .iter()

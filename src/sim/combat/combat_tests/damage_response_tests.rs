@@ -748,6 +748,7 @@ fn retail_infantry_postlude_hunts_and_idles() {
                     let owner = victim.owner();
                     let script = sim.interner.intern("Script");
                     sim.team_script_vm
+                        .vm_mut()
                         .create_team(owner, script, vec![ids[0]], 0);
                 }
             },
@@ -952,7 +953,7 @@ fn retail_berserk_gi_targets_its_own_house() {
             &sim.fog,
             &sim.house_alliances,
             &sim.active_wave_links,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.zone_grid.as_ref(),
             sim.map.path_grid.as_deref(),
@@ -1028,7 +1029,7 @@ fn retail_gi_scan_asks_only_its_own_house_about_allies() {
             &sim.fog,
             &sim.house_alliances,
             &sim.active_wave_links,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.zone_grid.as_ref(),
             sim.map.path_grid.as_deref(),

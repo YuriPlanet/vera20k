@@ -58,7 +58,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
     );
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &mut sim.trigger_runtime,
         &teams,
         &rules,
@@ -103,9 +103,29 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
     let owner = Simulation::scenario_house_named(&sim.houses, "BadGuy1 House").unwrap();
     let player = sim.session.current_house().unwrap();
     let team_type = sim.interner.get("0BC12B7C").unwrap();
-    assert_eq!(sim.team_script_vm.team_type_ini[&team_type].group, 7);
-    assert!(!sim.team_script_vm.team_type_ini[&team_type].recruiter);
-    assert!(sim.team_script_vm.first_team_of_type(team_type).is_none());
+    assert_eq!(
+        sim.team_script_vm
+            .vm()
+            .definitions
+            .team_type_ini(team_type)
+            .unwrap()
+            .group(),
+        7
+    );
+    assert!(
+        !sim.team_script_vm
+            .vm()
+            .definitions
+            .team_type_ini(team_type)
+            .unwrap()
+            .recruiter()
+    );
+    assert!(
+        sim.team_script_vm
+            .vm()
+            .first_team_of_type(team_type)
+            .is_none()
+    );
 
     // Techno::DiscoveredBy6F4960 -> attached event4 at6F4A18 -> the active
     // TAction::Execute4 call6DEB6E -> CreateTeam6F09C0 constructs an empty Team.
@@ -114,7 +134,11 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
         player,
         UninitContext::new(&rules),
     ));
-    let team = sim.team_script_vm.first_team_of_type(team_type).unwrap();
+    let team = sim
+        .team_script_vm
+        .vm()
+        .first_team_of_type(team_type)
+        .unwrap();
     let team_id = team.id();
     assert_eq!(team.owner(), owner);
     assert_eq!(team.member_count(), 0);
@@ -132,6 +156,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
         sim.advance_tick(&[], Some(&rules), None, None, 67);
         let team = sim
             .team_script_vm
+            .vm()
             .team(team_id)
             .expect("stock guard script stays live");
         assert!(team.refusal().is_none(), "{:?}", team.refusal());
@@ -142,7 +167,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
     }
     // TeamAI6E9281 -> Recruit6EAA90 reads each Infantry's +214, populated
     // by ReadINI51FD89; Recruiter=no admits these matching Group7 members.
-    let team = sim.team_script_vm.team(team_id).unwrap();
+    let team = sim.team_script_vm.vm().team(team_id).unwrap();
     assert_eq!(team.members().collect::<BTreeSet<_>>(), members);
     assert!(
         team.formed() && reached_attack,
@@ -150,7 +175,10 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
     );
     for &member in &members {
         assert_eq!(
-            sim.team_script_vm.team_for_member(member).map(|(id, _)| id),
+            sim.team_script_vm
+                .vm()
+                .team_for_member(member)
+                .map(|(id, _)| id),
             Some(team_id)
         );
     }
@@ -158,16 +186,16 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
         &mut sim.substrate,
         &sim.session,
         &sim.object_placement_scope,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &sim.houses,
         &mut sim.trigger_runtime,
         team_id,
         &rules,
     );
     sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
-    assert!(sim.team_script_vm.team(team_id).is_none());
+    assert!(sim.team_script_vm.vm().team(team_id).is_none());
     for member in members {
-        assert_eq!(sim.team_script_vm.team_for_member(member), None);
+        assert_eq!(sim.team_script_vm.vm().team_for_member(member), None);
         assert!(sim.entities().get(member).unwrap().lifecycle.object_alive());
         assert_eq!(sim.entities().get(member).unwrap().object_group(), 7);
     }

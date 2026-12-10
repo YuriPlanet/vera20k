@@ -7,7 +7,6 @@ use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::team_script_vm::actions::canonical_team_cell;
-use crate::sim::team_script_vm::actions::team_assign_mission_target;
 use crate::sim::team_script_vm::actions::team_leader;
 
 impl Simulation {
@@ -22,7 +21,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(team) = self.team_script_vm.team(team_id) else {
+        let Some(team) = self.team_script_vm.vm().team(team_id) else {
             return;
         };
         let owner = team.owner();
@@ -34,7 +33,7 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.entities,
                 &self.interner,
-                &self.team_script_vm,
+                self.team_script_vm.vm(),
                 team_id,
                 rules,
             )
@@ -67,6 +66,7 @@ impl Simulation {
                     .next_range_i32_inclusive(0, peers.len() as i32 - 1);
                 let peer = peers[index as usize];
                 self.team_script_vm
+                    .vm_mut()
                     .teams
                     .get_mut(&team_id)
                     .expect("the scouting Team is live")
@@ -103,7 +103,7 @@ impl Simulation {
                         self.object_placement_scope_depth(),
                         &self.substrate.entities,
                         &self.interner,
-                        &self.team_script_vm,
+                        self.team_script_vm.vm(),
                         team_id,
                         rules,
                     )
@@ -141,25 +141,7 @@ impl Simulation {
                             (x as i16, y as i16),
                         )
                     });
-                    team_assign_mission_target(
-                        self.playfield_bounds(),
-                        &self.substrate.occupancy,
-                        &mut self.substrate.entities,
-                        &self.substrate.miners,
-                        &mut self.substrate.call_follow_ups,
-                        &self.substrate.voxel_anims,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.house_alliances,
-                        &mut self.team_script_vm,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        team_id,
-                        target,
-                        rules,
-                    );
+                    self.team_assign_mission_target(team_id, target, rules);
                     self.apply_call_follow_ups(rules, effects);
                 }
             }
@@ -169,6 +151,7 @@ impl Simulation {
                 house.mark_scouted_house(peer, order);
             }
             self.team_script_vm
+                .vm_mut()
                 .teams
                 .get_mut(&team_id)
                 .expect("the scouting Team is live")
@@ -177,7 +160,7 @@ impl Simulation {
         self.team_coordinate_move(team_id, rules, registry, effects);
         // 6EEB94..6EEBC2 overwrites CoordinateMove's completion result: only
         // finding no unmarked peer at entry completes this script action.
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+        if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
             team.advance_pending = completed;
         }
     }

@@ -212,7 +212,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
     let _ = crate::sim::team_script_vm::join_team_for_test(
         &sim.substrate.entities,
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &[harvester],
         false,
         false,
@@ -335,6 +335,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
     );
     assert!(
         sim.team_script_vm()
+            .vm()
             .teams_in_order()
             .all(|team| !team.members().any(|member| member == harvester)),
         "Foot UnInit removes the sold object from its team"

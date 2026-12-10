@@ -9,7 +9,7 @@
 //! the existing miner hold; other four-slot float storage refuses explicitly. Team
 //! retention of an off-map Dummy Cell identity remains a TeamTarget residual.
 
-use super::{TeamScriptAction, TeamTarget, TeamTypeHouse};
+use super::{TeamTarget, TeamTypeHouse};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
@@ -38,11 +38,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::actions::canonical_team_cell;
 use crate::sim::team_script_vm::actions::team_air_transports;
-use crate::sim::team_script_vm::membership::destroy_team;
-use crate::sim::team_script_vm::membership::team_add_member;
-use crate::sim::team_script_vm::orders::team_member_assign_target;
-use crate::sim::team_script_vm::orders::team_member_queue_mission;
-use crate::sim::team_script_vm::orders::team_member_set_destination;
 use crate::sim::team_script_vm::team_ai::team_target_coord;
 use crate::sim::tiberium::resource_type_for_tiberium_slot;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -80,7 +75,7 @@ fn team_type_house(
     team_type: InternedId,
     rules: &RuleSet,
 ) -> Option<InternedId> {
-    match teams.team_type_ini.get(&team_type)?.house? {
+    match teams.definitions.team_type_ini(team_type)?.house()? {
         TeamTypeHouse::Country(country) => house_by_country_index(interner, houses, country, rules),
         TeamTypeHouse::PlayerAt(slot) => house_by_trigger_selector(
             interner,
@@ -108,9 +103,9 @@ fn ares_reinforcement_house_valid(
         return false;
     };
     let country = teams
-        .team_type_ini
-        .get(&team_type)
-        .is_some_and(|metadata| matches!(metadata.house, Some(TeamTypeHouse::Country(_))));
+        .definitions
+        .team_type_ini(team_type)
+        .is_some_and(|metadata| matches!(metadata.house(), Some(TeamTypeHouse::Country(_))));
     country
         || !session.rule_policy().uses_house_team_rules()
         || !houses.get(&house).is_some_and(|state| state.is_defeated())
@@ -122,7 +117,7 @@ fn team_initial_zone(
     terrain: Option<&ResolvedTerrainGrid>,
     team_type: InternedId,
 ) -> Option<TeamTarget> {
-    let waypoint = teams.team_type_ini.get(&team_type)?.waypoint;
+    let waypoint = teams.definitions.team_type_ini(team_type)?.waypoint();
     session
         .waypoint_cell(waypoint)
         .filter(|&cell| cell != (0, 0))
@@ -146,7 +141,7 @@ impl Simulation {
             &self.interner,
             &self.session,
             &mut self.scenario_rng,
-            &mut self.team_script_vm,
+            self.team_script_vm.vm_mut(),
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             &mut self.trigger_runtime,
@@ -212,6 +207,26 @@ pub(crate) fn construct_team_unlimited(
     Some(team)
 }
 
+impl crate::sim::world::Simulation {
+    /// [`construct_team_unlimited`] over this world.
+    pub(crate) fn construct_team_unlimited(
+        &mut self,
+        team_type: InternedId,
+        owner: InternedId,
+    ) -> Option<u64> {
+        construct_team_unlimited(
+            &self.interner,
+            &self.session,
+            &mut self.scenario_rng,
+            self.team_script_vm.vm_mut(),
+            self.map.resolved_terrain.as_ref(),
+            &mut self.trigger_runtime,
+            team_type,
+            owner,
+        )
+    }
+}
+
 /// Trigger4 original6DEB6B brackets CreateTeam with A8E7AC. Recruiting
 /// remains in TeamAI's normal same-frame visit, using real class arrays.
 pub(crate) fn trigger_create_team(
@@ -261,7 +276,7 @@ impl Simulation {
             && !ares_reinforcement_house_valid(
                 &self.interner,
                 &self.session,
-                &self.team_script_vm,
+                self.team_script_vm.vm(),
                 &self.houses,
                 team_type,
                 rules,
@@ -269,13 +284,20 @@ impl Simulation {
         {
             return (false, None);
         }
-        let Some(definition) = self.team_script_vm.team_types.get(&team_type).copied() else {
+        let Some(definition) = self
+            .team_script_vm
+            .vm()
+            .definitions
+            .team_type(team_type)
+            .copied()
+        else {
             return (false, None);
         };
         let Some(task_force) = self
             .team_script_vm
-            .task_forces
-            .get(&definition.task_force_id)
+            .vm()
+            .definitions
+            .task_force(definition.task_force_id)
         else {
             return (false, None);
         };
@@ -284,20 +306,20 @@ impl Simulation {
         }
         let metadata = self
             .team_script_vm
-            .team_type_ini
-            .get(&team_type)
+            .vm()
+            .definitions
+            .team_type_ini(team_type)
             .copied()
             .unwrap_or_default();
         //65D90F..65D970: an empty referenced program gains Guard(0), in
         //that same ScriptType owner. No duplicate fallback Script instance.
-        let Some(script) = self.team_script_vm.scripts.get_mut(&definition.script_id) else {
+        if !self
+            .team_script_vm
+            .vm_mut()
+            .definitions
+            .guard_empty_script(definition.script_id)
+        {
             return (false, None);
-        };
-        if script.actions.is_empty() {
-            script.actions.push(TeamScriptAction {
-                action_id: 5,
-                argument: 0,
-            });
         }
         let Some(members) = self.create_reinforcement_members(team_type, rules, effects) else {
             return (false, None);
@@ -305,7 +327,7 @@ impl Simulation {
         let Some(owner) = team_type_house(
             &self.interner,
             &self.session,
-            &self.team_script_vm,
+            self.team_script_vm.vm(),
             &self.houses,
             team_type,
             rules,
@@ -313,7 +335,7 @@ impl Simulation {
             return (false, None);
         };
         let waypoint = if waypoint_override == -1 {
-            metadata.waypoint
+            metadata.waypoint()
         } else {
             waypoint_override
         };
@@ -321,7 +343,7 @@ impl Simulation {
         //65D9E6..65DB20: before ordinary placement, an all-Infantry chain
         //with a nonzero origin can leave through a nearby building. This is
         //the live-game47C520 query; keep its ground-list and last-match order.
-        let receiver = if !metadata.droppod
+        let receiver = if !metadata.droppod()
             && origin != (0, 0)
             && members.iter().all(|&id| {
                 self.substrate
@@ -426,7 +448,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 self.map.resolved_terrain.as_ref(),
             );
-        let placed = if metadata.droppod {
+        let placed = if metadata.droppod() {
             self.place_paradrop_reinforcement_members(
                 team_type, &members, origin, rules, registry, effects,
             )
@@ -480,7 +502,7 @@ impl Simulation {
             && !ares_reinforcement_house_valid(
                 &self.interner,
                 &self.session,
-                &self.team_script_vm,
+                self.team_script_vm.vm(),
                 &self.houses,
                 team_type,
                 rules,
@@ -488,34 +510,41 @@ impl Simulation {
         {
             return (false, None);
         }
-        let Some(definition) = self.team_script_vm.team_types.get(&team_type).copied() else {
+        let Some(definition) = self
+            .team_script_vm
+            .vm()
+            .definitions
+            .team_type(team_type)
+            .copied()
+        else {
             return (false, None);
         };
         if self
             .team_script_vm
-            .task_forces
-            .get(&definition.task_force_id)
+            .vm()
+            .definitions
+            .task_force(definition.task_force_id)
             .is_none_or(|task_force| task_force.entries.is_empty())
         {
             return (false, None);
         }
         let metadata = self
             .team_script_vm
-            .team_type_ini
-            .get(&team_type)
+            .vm()
+            .definitions
+            .team_type_ini(team_type)
             .copied()
             .unwrap_or_default();
-        let Some(script) = self.team_script_vm.scripts.get_mut(&definition.script_id) else {
+        if !self
+            .team_script_vm
+            .vm_mut()
+            .definitions
+            .guard_empty_script(definition.script_id)
+        {
             // A missing ScriptType allocation is outside the installed VM's
             // definition closure. Do not manufacture a second script owner.
             log::warn!("Chrono reinforcement requires a resolved ScriptType");
             return (false, None);
-        };
-        if script.actions.is_empty() {
-            script.actions.push(TeamScriptAction {
-                action_id: 5,
-                argument: 0,
-            });
         }
         let Some(members) = self.create_reinforcement_members(team_type, rules, effects) else {
             //65ECD2 dereferences an empty returned chain before its null test.
@@ -526,7 +555,7 @@ impl Simulation {
         //65ECD2 clears Team.OwnsType. Rust's registry already owns definitions;
         //destroy_team never deletes the borrowed TeamType or ScriptType.
         let waypoint = if waypoint_override == -1 {
-            metadata.waypoint
+            metadata.waypoint()
         } else {
             waypoint_override
         };
@@ -695,7 +724,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                self.team_script_vm.vm(),
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,
@@ -775,7 +804,7 @@ impl Simulation {
         let review = team_type_house(
             &self.interner,
             &self.session,
-            &self.team_script_vm,
+            self.team_script_vm.vm(),
             &self.houses,
             team_type,
             rules,
@@ -860,15 +889,16 @@ impl Simulation {
             .mark();
         let metadata = self
             .team_script_vm
-            .team_type_ini
-            .get(&team_type)
+            .vm()
+            .definitions
+            .team_type_ini(team_type)
             .copied()
             .unwrap_or_default();
-        let spawn_cell = if metadata.use_transport_origin {
+        let spawn_cell = if metadata.use_transport_origin() {
             // GetTransportWaypoint6F18E0: -1 produces the shared zero cell;
             // other inputs read the Scenario waypoint owner68BCC0.
             self.session
-                .waypoint_cell(metadata.transport_waypoint)
+                .waypoint_cell(metadata.transport_waypoint())
                 .unwrap_or((0, 0))
         } else {
             //65DC11 rereads head+21C after the carrier constructor. The
@@ -897,50 +927,11 @@ impl Simulation {
             };
             (cell.0 as i16, cell.1 as i16)
         };
-        team_member_queue_mission(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.substrate.miners,
-            &self.interner,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            plane,
-            MissionType::ParadropApproach,
-            rules,
-        );
-        team_member_set_destination(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            plane,
-            None,
-            rules,
-        );
+        self.team_member_queue_mission(plane, MissionType::ParadropApproach, rules);
+        self.team_member_set_destination(plane, None, rules);
         self.apply_call_follow_ups(rules, effects);
         let canonical_target = canonical_team_cell(self.map.resolved_terrain.as_ref(), target);
-        team_member_assign_target(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            plane,
-            canonical_target,
-            rules,
-        );
+        self.team_member_assign_target(plane, canonical_target, rules);
         self.apply_call_follow_ups(rules, effects);
         //65DC9B..65DCC6 builds CoordStruct from the literal signed start
         //cell center with Z0 (not Cell's ground GetCoords), inside A8E7AC.
@@ -1014,17 +1005,23 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Option<Vec<u64>> {
-        let definition = *self.team_script_vm.team_types.get(&team_type)?;
+        let definition = *self.team_script_vm.vm().definitions.team_type(team_type)?;
         let metadata = self
             .team_script_vm
-            .team_type_ini
-            .get(&team_type)
+            .vm()
+            .definitions
+            .team_type_ini(team_type)
             .copied()
             .unwrap_or_default();
         let task_force_id = definition.task_force_id;
-        let entries = &self.team_script_vm.task_forces.get(&task_force_id)?.entries;
+        let entries = &self
+            .team_script_vm
+            .vm()
+            .definitions
+            .task_force(task_force_id)?
+            .entries;
         let full_cargo = metadata
-            .full
+            .full()
             .then(|| {
                 let slot = TiberiumTypeId(0);
                 let ty = rules.tiberium_types.get(slot)?;
@@ -1036,7 +1033,7 @@ impl Simulation {
         // veterancy/AddMember. The whole-bale hold has no room for a capacity
         // beyond u16 and no bale without a slot0 descriptor; these refusals
         // are representation boundaries, not native admission rules.
-        if metadata.full
+        if metadata.full()
             && entries.iter().any(|entry| {
                 entry.count > 0
                     && rules
@@ -1059,23 +1056,15 @@ impl Simulation {
         let owner = team_type_house(
             &self.interner,
             &self.session,
-            &self.team_script_vm,
+            self.team_script_vm.vm(),
             &self.houses,
             team_type,
             rules,
         )?;
-        let team = construct_team_unlimited(
-            &self.interner,
-            &self.session,
-            &mut self.scenario_rng,
-            &mut self.team_script_vm,
-            self.map.resolved_terrain.as_ref(),
-            &mut self.trigger_runtime,
-            team_type,
-            owner,
-        )?;
+        let team = self.construct_team_unlimited(team_type, owner)?;
         let state = self
             .team_script_vm
+            .vm_mut()
             .teams
             .get_mut(&team)
             .expect("constructed Team");
@@ -1084,8 +1073,12 @@ impl Simulation {
         //65DDAB/65DDD1: scan all TaskForce entries, regardless of amount,
         // using the existing aircraft-transport decision6EF470. When any
         // type is Naval, only naval transports enter the carrier chain.
-        let air_transports = team_air_transports(&self.interner, &self.team_script_vm, team, rules);
-        let entries = self.team_script_vm.task_force_entries_of(task_force_id);
+        let air_transports =
+            team_air_transports(&self.interner, self.team_script_vm.vm(), team, rules);
+        let entries = self
+            .team_script_vm
+            .vm()
+            .task_force_entries_of(task_force_id);
         let any_naval = entries.iter().any(|entry| {
             rules
                 .object_in_category(
@@ -1096,8 +1089,9 @@ impl Simulation {
         });
         let has_unload_script = self
             .team_script_vm
-            .scripts
-            .get(&definition.script_id)
+            .vm()
+            .definitions
+            .script(definition.script_id)
             .is_some_and(|script| script.actions.iter().any(|action| action.action_id == 8));
         let mut members = Vec::new();
         let mut transports = Vec::new();
@@ -1105,7 +1099,11 @@ impl Simulation {
         // whole simulation, and nothing they run writes TaskForce
         // definitions (only the registry install does).
         for index in 0..entries.len() {
-            let Some(entry) = self.team_script_vm.task_force_entry(task_force_id, index) else {
+            let Some(entry) = self
+                .team_script_vm
+                .vm()
+                .task_force_entry(task_force_id, index)
+            else {
                 break;
             };
             let Some(object) = rules.object_in_category(
@@ -1114,7 +1112,7 @@ impl Simulation {
             ) else {
                 continue;
             };
-            let full_storage = if metadata.full {
+            let full_storage = if metadata.full() {
                 object.storage.max(0)
             } else {
                 0
@@ -1146,45 +1144,21 @@ impl Simulation {
                     .entities
                     .get_mut(member)
                     .expect("constructed member");
-                match metadata.veteran_level {
+                match metadata.veteran_level() {
                     0 => entity.veterancy.set_rookie(),
                     2 => entity.veterancy.set_veteran(),
                     3 => entity.veterancy.set_elite(),
                     _ => {}
                 }
                 let bracket = self.object_placement_scope.open();
-                team_add_member(
-                    self.playfield_bounds(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &mut self.substrate.entities,
-                    &mut self.substrate.slave_managers,
-                    &mut self.substrate.call_follow_ups,
-                    &self.substrate.voxel_anims,
-                    &self.interner,
-                    &self.type_tech_levels,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &self.object_placement_scope,
-                    &self.fog,
-                    &self.house_alliances,
-                    &mut self.team_script_vm,
-                    &self.houses,
-                    &self.map,
-                    &self.ares_firestorm,
-                    &mut self.trigger_runtime,
-                    team,
-                    member,
-                    false,
-                    rules,
-                );
+                self.team_add_member(team, member, false, rules);
                 self.apply_call_follow_ups(rules, effects);
                 self.object_placement_scope.close(bracket);
                 //65DEE4 explicitly initiates each new member, even when it
                 //was not the first one AddMember prepended.
                 if let Some(link) = self
                     .team_script_vm
+                    .vm_mut()
                     .teams
                     .get_mut(&team)
                     .and_then(|team| team.members.iter_mut().find(|link| link.id == member))
@@ -1192,7 +1166,7 @@ impl Simulation {
                     link.initiated = true;
                 }
                 let is_transport =
-                    metadata.full
+                    metadata.full()
                         && self.substrate.entities.get(member).is_some_and(|entity| {
                             entity.category()
                                 == if air_transports {
@@ -1212,16 +1186,7 @@ impl Simulation {
             }
         }
         if members.is_empty() && transports.is_empty() {
-            destroy_team(
-                &mut self.substrate,
-                &self.session,
-                &self.object_placement_scope,
-                &mut self.team_script_vm,
-                &self.houses,
-                &mut self.trigger_runtime,
-                team,
-                rules,
-            );
+            self.destroy_team(team, rules);
             self.apply_call_follow_ups(rules, effects);
             return None;
         }
@@ -1416,18 +1381,7 @@ impl Simulation {
                     };
                     if placed {
                         if !aircraft {
-                            team_member_queue_mission(
-                                &self.substrate.occupancy,
-                                &mut self.substrate.entities,
-                                &self.substrate.miners,
-                                &self.interner,
-                                &self.houses,
-                                self.map.resolved_terrain.as_ref(),
-                                self.session.binary_frame(),
-                                member,
-                                MissionType::Guard,
-                                rules,
-                            );
+                            self.team_member_queue_mission(member, MissionType::Guard, rules);
                             // TeamTypeClass::Place_Reinforcement_Members at 0x0065E46B
                             // commences Guard immediately, even at a War Factory exit.
                             let _ = self
@@ -1464,7 +1418,7 @@ impl Simulation {
                                 &self.debug_tools,
                                 &self.fog,
                                 &self.house_alliances,
-                                &self.team_script_vm,
+                                self.team_script_vm.vm(),
                                 &self.houses,
                                 self.map.resolved_terrain.as_ref(),
                                 self.map.overlay_grid.as_ref(),
@@ -1580,21 +1534,7 @@ impl Simulation {
             rules,
             registry,
         );
-        team_member_set_destination(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            member,
-            Some(target),
-            rules,
-        );
+        self.team_member_set_destination(member, Some(target), rules);
         self.apply_call_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(member) {
             entity

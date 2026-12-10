@@ -101,7 +101,7 @@ fn world(row: &Value) -> Simulation {
         crate::sim::team_script_vm::join_team_for_test(
             &sim.substrate.entities,
             &mut sim.interner,
-            &mut sim.team_script_vm,
+            sim.team_script_vm.vm_mut(),
             &[1],
             false,
             false,
@@ -130,7 +130,7 @@ fn removal_past_the_map_matches_native() {
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             sim.map.resolved_terrain.as_ref(),
             1,
             &rules,
@@ -185,7 +185,7 @@ fn removal_releases_the_planes_sounds() {
         &sim.substrate.entities,
         &sim.terrain_objects,
         &sim.session,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         sim.map.resolved_terrain.as_ref(),
         1
     ));
@@ -197,7 +197,7 @@ fn removal_releases_the_planes_sounds() {
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         sim.map.resolved_terrain.as_ref(),
         1,
         &rules

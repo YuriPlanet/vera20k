@@ -20,7 +20,7 @@ fn retail_guard_slower_center_keeps_yuri_within_stray() {
     else {
         return;
     };
-    let state = &sim.team_script_vm.teams[&team];
+    let state = &sim.team_script_vm.vm().teams[&team];
     assert_eq!(state.zone, Some(TeamTarget::Cell { x: 14, y: 10 }));
     assert_eq!(state.closest_member, Some(actors[0]));
     let yuri = sim.entities().get(actors[2]).unwrap();
@@ -49,7 +49,7 @@ fn retail_guard_slower_no_orders_yuri_to_the_unweighted_center() {
         return;
     };
     assert_eq!(
-        sim.team_script_vm.teams[&team].zone,
+        sim.team_script_vm.vm().teams[&team].zone,
         Some(TeamTarget::Cell { x: 13, y: 10 })
     );
     let yuri = sim.entities().get(actors[2]).unwrap();
@@ -70,7 +70,7 @@ fn retail_guard_slower_center_falls_back_when_infantry_cannot_enter_water() {
     else {
         return;
     };
-    let state = &sim.team_script_vm.teams[&team];
+    let state = &sim.team_script_vm.vm().teams[&team];
     assert_eq!(state.closest_member, Some(actors[0]));
     assert_eq!(state.zone, Some(TeamTarget::Object(actors[0])));
     assert_ne!(
@@ -86,7 +86,7 @@ fn retail_guard_slower_center_falls_back_when_infantry_cannot_enter_water() {
             &sim.debug_tools,
             &sim.fog,
             &sim.house_alliances,
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
@@ -113,7 +113,7 @@ fn retail_guard_slower_center_weights_an_unarmed_fast_member_once() {
         return;
     };
     assert_eq!(
-        sim.team_script_vm.teams[&team].zone,
+        sim.team_script_vm.vm().teams[&team].zone,
         Some(TeamTarget::Cell { x: 15, y: 10 })
     );
 }
@@ -163,14 +163,19 @@ impl Fixture {
             .register(HouseState::new(owner, 0, None, false, 0, 10));
         install_team_ai_registry(
             &mut sim.interner,
-            &mut sim.team_script_vm,
+            sim.team_script_vm.vm_mut(),
             &mut sim.trigger_runtime,
             &registry,
             &rules,
         );
         let team_type = sim.interner.get("05FBBBEC-G").unwrap();
         assert_eq!(
-            sim.team_script_vm.team_type_ini[&team_type].guard_slower,
+            sim.team_script_vm
+                .vm()
+                .definitions
+                .team_type_ini(team_type)
+                .unwrap()
+                .guard_slower(),
             guard_slower
         );
         let mut kinds = vec!["BRUTE", "BRUTE", "YURI", "VIRUS"];
@@ -201,7 +206,7 @@ impl Fixture {
             &sim.interner,
             &sim.session,
             &mut sim.scenario_rng,
-            &mut sim.team_script_vm,
+            sim.team_script_vm.vm_mut(),
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             &mut sim.trigger_runtime,
@@ -213,12 +218,12 @@ impl Fixture {
         for frame in 100..110 {
             sim.session.set_binary_frame_for_test(frame);
             sim.run_team_ai_pass(&rules, Some(&overlays), &mut FrameEffects::default());
-            if sim.team_script_vm.teams[&team].current_action(&sim.team_script_vm) == 5 {
+            if sim.team_script_vm.vm().teams[&team].current_action(sim.team_script_vm.vm()) == 5 {
                 break;
             }
         }
-        let state = &sim.team_script_vm.teams[&team];
-        assert_eq!(state.current_action(&sim.team_script_vm), 5);
+        let state = &sim.team_script_vm.vm().teams[&team];
+        assert_eq!(state.current_action(sim.team_script_vm.vm()), 5);
         for (&id, x) in actors.iter().zip(xs) {
             foot_set_location_marked(
                 sim.playfield_bounds(),

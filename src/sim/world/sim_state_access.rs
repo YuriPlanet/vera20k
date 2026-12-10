@@ -21,7 +21,6 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::overlay_grid::recalc_overlay_passability;
 use crate::sim::pathfinding::terrain_speed;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
-use crate::sim::power_system::PowerState;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::MainRng;
 use crate::sim::rng::SimRng;
@@ -29,7 +28,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioPauseChange;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 
@@ -446,8 +445,8 @@ impl Simulation {
         &self.waves
     }
 
-    pub fn team_script_vm(&self) -> &TeamScriptVm {
-        &self.team_script_vm
+    pub fn team_script_vm(&self) -> &dyn TeamRoster {
+        &*self.team_script_vm
     }
 
     pub fn houses(&self) -> &crate::sim::houses::Houses {
@@ -463,6 +462,21 @@ impl Simulation {
 
     pub fn zone_grid(&self) -> Option<&ZoneGrid> {
         self.map.zone_grid.as_ref()
+    }
+
+    /// The live TechnoType tech levels (TechnoType+634 writes).
+    pub fn type_tech_levels(&self) -> &super::TypeTechLevels {
+        &self.type_tech_levels
+    }
+
+    /// The opt-in trainer state (nothing in a normal build).
+    pub fn debug_tools(&self) -> &super::DebugTools {
+        &self.debug_tools
+    }
+
+    /// The live wave links, by firer.
+    pub fn active_wave_links(&self) -> &crate::sim::wave::ActiveWaveLinks {
+        &self.active_wave_links
     }
 
     pub fn resolved_terrain(&self) -> Option<&ResolvedTerrainGrid> {
@@ -553,8 +567,8 @@ impl Simulation {
         self.dirty_cells.radar_generation()
     }
 
-    pub fn power_states(&self) -> &BTreeMap<InternedId, PowerState> {
-        self.power_states.as_map()
+    pub fn power_states(&self) -> &crate::sim::power_system::PowerStates {
+        &self.power_states
     }
 
     pub fn super_weapons(
@@ -1476,6 +1490,16 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn zone_grid_mut_for_test(&mut self) -> &mut Option<ZoneGrid> {
+        &mut self.map.zone_grid
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn team_script_vm_mut_for_test(&mut self) -> &mut dyn TeamRoster {
+        &mut *self.team_script_vm
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn house_alliances_mut_for_test(&mut self) -> &mut HouseAllianceMap {
         self.house_alliances.as_map_mut_for_test()
     }
@@ -1508,7 +1532,9 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn power_states_mut_for_test(&mut self) -> &mut BTreeMap<InternedId, PowerState> {
+    pub fn power_states_mut_for_test(
+        &mut self,
+    ) -> &mut BTreeMap<InternedId, crate::sim::power_system::PowerState> {
         self.power_states.map_mut_for_test()
     }
 

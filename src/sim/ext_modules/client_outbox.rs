@@ -15,7 +15,7 @@ impl SimExtClientOutbox for Simulation {
     /// it has no subject. Event sites call it through
     /// [`Simulation::raise_module_event`] and the `OrderRefused` raise.
     fn forward_client_event(&mut self, rules: &RuleSet, event: &ModuleEvent) {
-        if !self.trigger_runtime.forwards_to_clients(event.kind) {
+        if !self.trigger_runtime().forwards_to_clients(event.kind) {
             return;
         }
         let owner = match event.subject {
@@ -23,7 +23,7 @@ impl SimExtClientOutbox for Simulation {
             subject => self
                 .entities()
                 .get(subject)
-                .and_then(|entity| self.houses.index_of(entity.owner()))
+                .and_then(|entity| self.houses().index_of(entity.owner()))
                 .and_then(|index| u32::try_from(index).ok()),
         };
         let Some(owner) = owner else {
@@ -38,9 +38,10 @@ impl SimExtClientOutbox for Simulation {
             event,
             Some(event.house.unwrap_or(owner)),
         );
-        self.ext_modules.push_client_sim_event(ClientSimEvent {
-            house: house_ref(owner as usize),
-            record: record.to_bytes(),
-        });
+        self.ext_modules_mut()
+            .push_client_sim_event(ClientSimEvent {
+                house: house_ref(owner as usize),
+                record: record.to_bytes(),
+            });
     }
 }

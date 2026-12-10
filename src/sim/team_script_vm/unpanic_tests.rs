@@ -67,7 +67,7 @@ fn scene(extra: &str) -> Option<(RuleSet, Simulation, u64, u64)> {
     intern_rule_type_ids(&mut sim.interner, &rules);
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &mut sim.trigger_runtime,
         &registry,
         &rules,
@@ -83,13 +83,13 @@ fn scene(extra: &str) -> Option<(RuleSet, Simulation, u64, u64)> {
         member_type: member_type_identity(sim.entities().get(actor).unwrap()),
     };
     let kind = sim.interner.get("E1PanicTeam").unwrap();
-    let team = sim.team_script_vm.create_team_from_type(
+    let team = sim.team_script_vm.vm_mut().create_team_from_type(
         owner,
         kind,
         &[member],
         sim.session.binary_frame() as i32,
     );
-    assert!(sim.team_script_vm.team(team).unwrap().formed());
+    assert!(sim.team_script_vm.vm().team(team).unwrap().formed());
     Some((rules, sim, team, actor))
 }
 
@@ -136,7 +136,7 @@ fn unpanic_uses_the_type_gate_and_preserves_stance_and_clocks() {
             rng,
             "the callbacks draw nothing"
         );
-        let state = sim.team_script_vm.team(team).unwrap();
+        let state = sim.team_script_vm.vm().team(team).unwrap();
         assert_eq!(state.cursor(), 1);
         assert!(state.advance_pending());
         assert!(state.refusal().is_none());
@@ -171,7 +171,7 @@ fn retail_map_script_unpanics_then_releases_the_surviving_gi() {
         infantry.is_prone(),
         "the existing Down owner accepts stock GI fear"
     );
-    assert_eq!(sim.team_script_vm.team(team).unwrap().cursor(), 0);
+    assert_eq!(sim.team_script_vm.vm().team(team).unwrap().cursor(), 0);
 
     tick(&mut sim, &rules);
     let infantry = sim.entities().get(actor).unwrap().infantry.unwrap();
@@ -184,17 +184,23 @@ fn retail_map_script_unpanics_then_releases_the_surviving_gi() {
         infantry.is_prone(),
         "direct zero is not natural positive-fear decay"
     );
-    assert_eq!(sim.team_script_vm.team(team).unwrap().cursor(), 1);
+    assert_eq!(sim.team_script_vm.vm().team(team).unwrap().cursor(), 1);
 
     tick(&mut sim, &rules);
-    assert_eq!(sim.team_script_vm.team(team).unwrap().cursor(), 2);
-    assert!(sim.team_script_vm.team(team).unwrap().advance_pending());
+    assert_eq!(sim.team_script_vm.vm().team(team).unwrap().cursor(), 2);
+    assert!(
+        sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .advance_pending()
+    );
     tick(&mut sim, &rules);
     assert!(
-        sim.team_script_vm.team(team).is_none(),
+        sim.team_script_vm.vm().team(team).is_none(),
         "EOF destroys the Team"
     );
-    assert!(sim.team_script_vm.team_for_member(actor).is_none());
+    assert!(sim.team_script_vm.vm().team_for_member(actor).is_none());
     for _ in 0..8 {
         tick(&mut sim, &rules);
         let entity = sim

@@ -546,8 +546,7 @@ impl SellBackGates {
 /// sale (`UpdateRepairAndPower`, `0x0045080D` -> `0x00450813`). Nothing is
 /// left for an object that is not a building, which Sell_Back refuses
 /// before its effects.
-#[allow(clippy::too_many_arguments)]
-pub fn leave_sell_back(
+pub(crate) fn leave_sell_back(
     entities: &EntityStore,
     call_follow_ups: &mut crate::sim::world::CallFollowUps,
     interner: &StringInterner,

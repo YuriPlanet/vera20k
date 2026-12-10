@@ -47,7 +47,7 @@ fn recruiting_team_fixture() -> (Simulation, RuleSet, u64, [u64; 2]) {
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &mut sim.trigger_runtime,
         &registry,
         &rules,
@@ -65,7 +65,7 @@ fn recruiting_team_fixture() -> (Simulation, RuleSet, u64, [u64; 2]) {
         &sim.interner,
         &sim.session,
         &mut sim.scenario_rng,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
@@ -80,6 +80,7 @@ fn recruiting_team_fixture() -> (Simulation, RuleSet, u64, [u64; 2]) {
 fn trigger_weight(sim: &Simulation) -> NativeF64Bits {
     let (_, record) = sim
         .team_script_vm
+        .vm()
         .ai_triggers_in_order()
         .next()
         .expect("trigger A");
@@ -95,6 +96,7 @@ fn a_recruiting_team_survives_save_load() {
     assert_eq!(
         original
             .team_script_vm
+            .vm()
             .team(team_id)
             .unwrap()
             .member_count(),
@@ -122,7 +124,7 @@ fn a_recruiting_team_survives_save_load() {
         let actual = restored.advance_tick(&[], Some(&rules), None, None, 67);
         assert_eq!(expected.state_hash, actual.state_hash);
     }
-    assert!(restored.team_script_vm.team(team_id).is_none());
+    assert!(restored.team_script_vm.vm().team(team_id).is_none());
     assert_eq!(trigger_weight(&original), trigger_weight(&restored));
 }
 
@@ -136,12 +138,16 @@ fn team_member_order_is_hashed() {
     ] {
         let owner = sim.interner.intern("Americans");
         let script = sim.interner.intern("TEAM_OPENING");
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::FixedAimd,
-            actions: Vec::new(),
-        });
-        sim.team_script_vm.create_team(owner, script, members, 0);
+        sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::FixedAimd,
+                actions: Vec::new(),
+            });
+        sim.team_script_vm
+            .vm_mut()
+            .create_team(owner, script, members, 0);
     }
 
     assert_ne!(forward.state_hash(), reverse.state_hash());
@@ -175,7 +181,7 @@ fn production_install_resolves_both_ai_team_buffers_in_fixed_and_map_passes() {
     assert!(
         install_team_ai_registry(
             &mut sim.interner,
-            &mut sim.team_script_vm,
+            &mut *sim.team_script_vm,
             &mut sim.trigger_runtime,
             &registry,
             &rules
@@ -183,7 +189,7 @@ fn production_install_resolves_both_ai_team_buffers_in_fixed_and_map_passes() {
         .is_empty()
     );
 
-    let triggers: Vec<_> = sim.team_script_vm.ai_triggers_in_order().collect();
+    let triggers: Vec<_> = sim.team_script_vm.vm().ai_triggers_in_order().collect();
     assert_eq!(triggers.len(), 2);
     let fixed = triggers[0].0;
     let map = triggers[1].0;
@@ -218,7 +224,7 @@ fn production_install_keeps_fixed_and_scenario_resolution_losses_as_diagnostics(
     resolve_type_handles(&mut fixed_sim.interner, &mut fixed_sim.rule_handles, &rules);
     let fixed_diagnostics = install_team_ai_registry(
         &mut fixed_sim.interner,
-        &mut fixed_sim.team_script_vm,
+        &mut *fixed_sim.team_script_vm,
         &mut fixed_sim.trigger_runtime,
         &fixed_registry,
         &rules,
@@ -234,7 +240,11 @@ fn production_install_keeps_fixed_and_scenario_resolution_losses_as_diagnostics(
     );
     // TaskForceClass::ReadINI 0x006E8420 drops the member and keeps the rest.
     assert_eq!(
-        fixed_sim.team_script_vm.registry_counts(),
+        fixed_sim
+            .team_script_vm
+            .vm()
+            .definitions()
+            .registry_counts(),
         (1, 1, 1, 1),
         "a stale fixed-AIMD name is diagnosed and the registry still installs"
     );
@@ -242,6 +252,8 @@ fn production_install_keeps_fixed_and_scenario_resolution_losses_as_diagnostics(
     assert!(
         fixed_sim
             .team_script_vm
+            .vm()
+            .definitions()
             .task_force(force)
             .expect("F installs")
             .entries
@@ -268,7 +280,7 @@ fn production_install_keeps_fixed_and_scenario_resolution_losses_as_diagnostics(
     );
     let scenario_diagnostics = install_team_ai_registry(
         &mut scenario_sim.interner,
-        &mut scenario_sim.team_script_vm,
+        &mut *scenario_sim.team_script_vm,
         &mut scenario_sim.trigger_runtime,
         &scenario_registry,
         &rules,
@@ -283,7 +295,11 @@ fn production_install_keeps_fixed_and_scenario_resolution_losses_as_diagnostics(
         }]
     );
     assert_eq!(
-        scenario_sim.team_script_vm.registry_counts(),
+        scenario_sim
+            .team_script_vm
+            .vm()
+            .definitions()
+            .registry_counts(),
         (2, 1, 1, 1),
         "scenario-origin omissions remain diagnosed, nonfatal overlays"
     );
@@ -310,7 +326,7 @@ fn fixed_trigger_naming_an_absent_team_type_installs_without_a_team() {
 
     let diagnostics = install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &mut sim.trigger_runtime,
         &registry,
         &rules,
@@ -325,7 +341,11 @@ fn fixed_trigger_naming_an_absent_team_type_installs_without_a_team() {
         }]
     );
     let vm = &sim.team_script_vm;
-    let trigger = vm.ai_trigger(vm.ai_trigger_order()[0]).unwrap();
+    let trigger = vm
+        .vm()
+        .definitions()
+        .ai_trigger(vm.vm().definitions().ai_trigger_order()[0])
+        .unwrap();
     assert_eq!(trigger.primary_team_type, None);
 }
 
@@ -356,7 +376,7 @@ fn production_install_diagnoses_fixed_resolution_loss_under_same_identity_map_ov
 
     let diagnostics = install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &mut sim.trigger_runtime,
         &registry,
         &rules,
@@ -379,7 +399,7 @@ fn production_install_diagnoses_fixed_resolution_loss_under_same_identity_map_ov
     );
     // TeamTypeClass::ReadINI 0x006F1090 allocates the missing Script.
     assert_eq!(
-        sim.team_script_vm.registry_counts(),
+        sim.team_script_vm.vm().definitions().registry_counts(),
         (1, 2, 1, 1),
         "the fixed losses stay diagnosed and the overlaid registry installs"
     );
@@ -415,7 +435,7 @@ fn team_fixture(
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &mut sim.trigger_runtime,
         &registry,
         &rules,
@@ -443,7 +463,7 @@ fn team_fixture(
         &sim.interner,
         &sim.session,
         &mut sim.scenario_rng,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
@@ -492,14 +512,14 @@ fn a_computer_aircraft_team_flies_to_its_gathering_cell() {
             );
             arrived[n] |= near_seed(entity.position.rx(), entity.position.ry());
         }
-        if sim.team_script_vm.team(team_id).is_none() {
+        if sim.team_script_vm.vm().team(team_id).is_none() {
             break;
         }
     }
     assert!(sent, "a member was sent near {seed:?}");
     assert_eq!(arrived, [true; 2], "both aircraft flew there");
     assert!(
-        sim.team_script_vm.team(team_id).is_none(),
+        sim.team_script_vm.vm().team(team_id).is_none(),
         "the team arrived and its script ran to the end"
     );
 }
@@ -531,6 +551,7 @@ fn ares_gather_actions_add_their_argument_to_the_distance() {
             sim.advance_tick(&[], Some(&rules), None, None, 67);
             if let Some(target) = sim
                 .team_script_vm
+                .vm()
                 .team(team_id)
                 .and_then(|team| team.mission_target_for_test())
             {

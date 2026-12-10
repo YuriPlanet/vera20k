@@ -274,18 +274,22 @@ pub fn command_request(
 /// or the consecutive commands of one house with the same number and target,
 /// as a player's click sends them. Not saved: it starts again each frame.
 #[derive(Default)]
-pub struct CommandSerial {
+pub(crate) struct CommandSerial {
     frame: u32,
     groups: u32,
     last: Option<(InternedId, i32, u64, Option<(u16, u16)>)>,
 }
 
 impl CommandSerial {
-    pub fn begin_group(&mut self) {
+    pub(super) fn begin_group(&mut self) {
         self.last = None;
     }
 
-    pub fn serial(&mut self, frame: u32, key: (InternedId, i32, u64, Option<(u16, u16)>)) -> i64 {
+    pub(crate) fn serial(
+        &mut self,
+        frame: u32,
+        key: (InternedId, i32, u64, Option<(u16, u16)>),
+    ) -> i64 {
         if self.frame != frame {
             *self = Self {
                 frame,

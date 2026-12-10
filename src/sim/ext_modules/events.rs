@@ -160,7 +160,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::module_stock_event_holds;
 use crate::sim::trigger_runtime::stock_team_type_name;
@@ -336,7 +336,7 @@ impl Host<'_, '_> {
 
     /// The scope variable `var` was declared with.
     fn var_scope(&self, var: i32) -> Result<VarScope, Invalid> {
-        variable_scope(self.sim.ext_modules.vars(), var)
+        variable_scope(self.sim.ext_modules().vars(), var)
     }
 
     /// What `trigger_create` accepts of one event, and what it binds to:
@@ -357,7 +357,7 @@ impl Host<'_, '_> {
             | EVENT_HOUSE_POWER_POLL
             | EVENT_ORDER_REFUSED => TriggerScope::Global,
             // A registered module event: object or global as registered.
-            EVENT_MODULE => match self.sim.ext_modules.ini().event_is_global(def.id) {
+            EVENT_MODULE => match self.sim.ext_modules().ini().event_is_global(def.id) {
                 Some(true) => TriggerScope::Global,
                 Some(false) => object,
                 None => return invalid(format!("no module event {}", def.id)),
@@ -435,7 +435,7 @@ impl Host<'_, '_> {
                 Some(Ref::Waypoint(_)) => return Ok(Err(Status::NotFound)),
                 _ => return invalid(format!("{:#x} is not a cell", def.value)),
             },
-            EVENT_VARIABLE_POLL => match variable_scope(self.sim.ext_modules.vars(), def.id)? {
+            EVENT_VARIABLE_POLL => match variable_scope(self.sim.ext_modules().vars(), def.id)? {
                 VarScope::Object => object,
                 VarScope::Global | VarScope::House => TriggerScope::Global,
             },
@@ -463,7 +463,7 @@ impl Host<'_, '_> {
     /// in range, variables in their tables, a known TechnoType, TeamType or
     /// SuperWeaponType, an existing waypoint (`NotFound` otherwise).
     fn check_stock_arguments(&self, def: &EventDef) -> Result<Option<Status>, Invalid> {
-        let houses = self.sim.houses.order().len() as i64;
+        let houses = self.sim.houses().order().len() as i64;
         let in_range = |range: std::ops::Range<i64>| match range.contains(&def.value) {
             true => Ok(None),
             false => Err(Invalid(format!(
@@ -480,8 +480,8 @@ impl Host<'_, '_> {
                 .ok()
                 .and_then(|waypoint| {
                     trigger_waypoint_location(
-                        &self.sim.session,
-                        self.sim.map.resolved_terrain.as_ref(),
+                        self.sim.session(),
+                        self.sim.resolved_terrain(),
                         waypoint,
                     )
                 })
@@ -501,7 +501,7 @@ impl Host<'_, '_> {
             23 => named(
                 usize::try_from(def.id)
                     .ok()
-                    .and_then(|id| stock_team_type_name(&self.sim.trigger_runtime, id))
+                    .and_then(|id| stock_team_type_name(self.sim.trigger_runtime(), id))
                     .is_some(),
                 "TeamType",
             ),
@@ -512,7 +512,7 @@ impl Host<'_, '_> {
             77 => match stock_type_name(self.rules, def) {
                 Some(_) => Ok(i32::try_from(def.value)
                     .ok()
-                    .and_then(|waypoint| self.sim.session.waypoint_cell(waypoint))
+                    .and_then(|waypoint| self.sim.session().waypoint_cell(waypoint))
                     .is_none()
                     .then_some(Status::NotFound)),
                 None => named(false, "SuperWeaponType"),
@@ -529,7 +529,7 @@ pub(super) fn module_event_admits(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     power_states: &PowerStates,
@@ -616,26 +616,26 @@ impl SimExtEvents for Simulation {
     /// of the module phase: stock and Ares House and logic events on their
     /// stock cadence, the 4.4 polls on their interval.
     fn poll_module_events(&mut self, rules: &RuleSet, frame_effects: &mut FrameEffects<'_>) {
-        let triggers = self.trigger_runtime.module_triggers();
+        let triggers = self.trigger_runtime().module_triggers();
         if !triggers.kinds().iter().any(|&kind| is_polled(kind)) {
             return;
         }
-        let frame = self.session.binary_frame();
+        let frame = self.session().binary_frame();
         let mut scans = PhaseScans::default();
-        for handle in self.trigger_runtime.module_triggers().handles() {
-            let Some(trigger) = self.trigger_runtime.module_triggers().get(handle) else {
+        for handle in self.trigger_runtime().module_triggers().handles() {
+            let Some(trigger) = self.trigger_runtime().module_triggers().get(handle) else {
                 continue;
             };
-            if !trigger.enabled {
+            if !trigger.enabled() {
                 continue;
             }
             let (global, poll_start, source) =
-                (trigger.is_global(), trigger.poll_start, trigger.source);
-            let fixed_house = trigger.house;
+                (trigger.is_global(), trigger.poll_start(), trigger.source());
+            let fixed_house = trigger.house();
             // Only a trigger's own actions change the objects during the polls.
-            let acts = trigger.actions.iter().any(|a| a.kind != ACTION_MODULE);
+            let acts = trigger.actions().iter().any(|a| a.kind != ACTION_MODULE);
             let polls: Vec<(usize, EventDef)> = trigger
-                .events
+                .events()
                 .iter()
                 .enumerate()
                 .filter(|(_, def)| is_polled(def.kind))
@@ -660,9 +660,9 @@ impl SimExtEvents for Simulation {
                 };
                 let holders = if !global {
                     due_poll_holders(
-                        &self.substrate.entities,
-                        &self.interner,
-                        &self.trigger_runtime,
+                        self.entities(),
+                        self.interner(),
+                        self.trigger_runtime(),
                         rules,
                         handle,
                         due,
@@ -674,19 +674,12 @@ impl SimExtEvents for Simulation {
                     continue;
                 };
                 let house = fixed_house.or_else(|| {
-                    module_trigger_house(
-                        &self.substrate.entities,
-                        &self.interner,
-                        &self.houses,
-                        rules,
-                        0,
-                    )
+                    module_trigger_house(self.entities(), self.interner(), self.houses(), rules, 0)
                 });
                 for holder in holders {
                     let reading = self.module_poll_reading(rules, source, &def, holder, house);
                     let holds = reading.is_some_and(|reading| def.compares(reading));
                     if !self
-                        .trigger_runtime
                         .module_triggers_mut()
                         .poll_edge(handle, holder, bit, holds)
                     {

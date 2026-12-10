@@ -21,7 +21,6 @@ use crate::sim::building_power::ares_refresh_temporal_factories;
 use crate::sim::combat::CombatLightRequest;
 use crate::sim::combat::ScreenShakeUpdate;
 use crate::sim::light_sources::LightingSources;
-use crate::sim::multiplayer_checksum::compute_multiplayer_frame_checksum;
 use crate::sim::scenario_post_map::refresh_bridge_runtime_after_crate_mark;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::FrameChannel;
@@ -1110,24 +1109,7 @@ impl Simulation {
         {
             self.frame_sync_checksum = Some(FrameSyncChecksum {
                 frame: self.session.binary_frame(),
-                checksum: compute_multiplayer_frame_checksum(
-                    &self.substrate.logic,
-                    &self.substrate.display,
-                    &self.substrate.entities,
-                    &self.substrate.anims,
-                    &self.substrate.voxel_anims,
-                    &self.substrate.spotlights,
-                    &self.substrate.particle_systems,
-                    &self.terrain_objects,
-                    &mut self.scenario_rng,
-                    &self.projectiles,
-                    &self.waves,
-                    &self.houses,
-                    self.map.smudge_grid.as_ref(),
-                    &self.trigger_runtime,
-                    &self.ext_modules,
-                    self.session.binary_frame(),
-                ),
+                checksum: self.multiplayer_frame_checksum(),
             });
         }
 

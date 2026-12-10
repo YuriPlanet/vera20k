@@ -54,7 +54,7 @@ fn retail_pavement_resident_gate_survives_normal_loader_asset_drop() {
     let map = std::env::var("VERA20K_XMP34U4_MAP").unwrap_or_else(|_| "xmp34u4.map".into());
     let scenario = crate::headless_scenario::load(&retail, &map, 0x0B21_D6E5).unwrap();
     let sim = scenario.sim();
-    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.resolved_terrain().unwrap();
     let corpus = native_corpus();
     // This plain road receiver is the case skipped by the old BRS-only writer.
     let cell = terrain.cell(66, 102).unwrap();

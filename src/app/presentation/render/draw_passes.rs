@@ -1377,76 +1377,88 @@ pub(super) fn dispatch_draw_passes(
     // column and the bar's to the strip left of it, scaled by the Sidebar
     // size. The copies scissor themselves.
     let (target_width, target_height) = renderer.composition_size(&frontend.screen);
-    if let Some(surface) = renderer.sidebar_surface.as_ref() {
-        // The touch HUD's floating column shows only its radar.
-        #[cfg(any(
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        ))]
-        let hud_area = crate::app::mobile_hud::column_copy_area(match_state, surface.frame());
-        #[cfg(not(any(
-            target_os = "android",
-            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-        )))]
-        let hud_area: Option<crate::ui::sidebar::Rect> = None;
-        match hud_area {
+    // A whole-map picture is battlefield only: a subscribed viewer draws the
+    // battlefield alone (`telemetry_map_view`). The sidebar is anchored to
+    // window coordinates, which land in the middle of the spectator's
+    // dedicated whole-map target instead of outside it; skip both its blit
+    // and its frame-pixel text. Normal matches never set this flag, so their
+    // sidebar is unchanged.
+    #[cfg(feature = "telemetry-dashboard")]
+    let map_picture = renderer.spectator_view_size.is_some();
+    #[cfg(not(feature = "telemetry-dashboard"))]
+    let map_picture = false;
+    if !map_picture {
+        if let Some(surface) = renderer.sidebar_surface.as_ref() {
+            // The touch HUD's floating column shows only its radar.
             #[cfg(any(
                 target_os = "android",
                 all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
             ))]
-            Some(area) => surface.composite_area(
-                renderer.gpu.queue(),
-                &mut pass,
-                renderer.frame_scale(&frontend.screen),
-                (target_width, target_height),
-                area,
-                crate::app::presentation::sidebar_render::touch_hud_side(
-                    match_state,
-                    crate::app::shell_rules::active_rules(
-                        rules_source,
-                        shell_rules,
-                        &match_state.sim_runtime,
+            let hud_area = crate::app::mobile_hud::column_copy_area(match_state, surface.frame());
+            #[cfg(not(any(
+                target_os = "android",
+                all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+            )))]
+            let hud_area: Option<crate::ui::sidebar::Rect> = None;
+            match hud_area {
+                #[cfg(any(
+                    target_os = "android",
+                    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+                ))]
+                Some(area) => surface.composite_area(
+                    renderer.gpu.queue(),
+                    &mut pass,
+                    renderer.frame_scale(&frontend.screen),
+                    (target_width, target_height),
+                    area,
+                    crate::app::presentation::sidebar_render::touch_hud_side(
+                        match_state,
+                        crate::app::shell_rules::active_rules(
+                            rules_source,
+                            shell_rules,
+                            &match_state.sim_runtime,
+                        ),
                     ),
                 ),
-            ),
-            _ => surface.composite(
-                &mut pass,
-                renderer.frame_scale(&frontend.screen),
-                (target_width, target_height),
-            ),
+                _ => surface.composite(
+                    &mut pass,
+                    renderer.frame_scale(&frontend.screen),
+                    (target_width, target_height),
+                ),
+            }
         }
-    }
-    // The column's text, where its copy would resample it, over the copy
-    // within the column (`sidebar_surface::column_text`).
-    if let crate::app::presentation::sidebar_surface::ColumnText::Frame(_) =
-        crate::app::presentation::sidebar_surface::column_text(
-            platform,
-            renderer,
-            &frontend.screen,
-            match_state,
-            settings,
-        )
-    {
-        let [x, y, width, height] = renderer.frame_to_composition(
-            &frontend.screen,
-            crate::app::state::sidebar_frame(
+        // The column's text, where its copy would resample it, over the copy
+        // within the column (`sidebar_surface::column_text`).
+        if let crate::app::presentation::sidebar_surface::ColumnText::Frame(_) =
+            crate::app::presentation::sidebar_surface::column_text(
                 platform,
-                settings,
                 renderer,
                 &frontend.screen,
-                &match_state.match_presentation.sidebar_layout_spec,
+                match_state,
+                settings,
             )
-            .column(),
-        );
-        pass.set_scissor_rect(x, y, width, height);
-        for key in crate::app::presentation::sidebar_surface::TEXT_LAYERS {
-            draw_pooled_ui_passthrough(
-                &mut pass,
-                &renderer.batch_renderer,
-                pool,
-                Some(renderer.bit_font.atlas()),
-                key,
+        {
+            let [x, y, width, height] = renderer.frame_to_composition(
+                &frontend.screen,
+                crate::app::state::sidebar_frame(
+                    platform,
+                    settings,
+                    renderer,
+                    &frontend.screen,
+                    &match_state.match_presentation.sidebar_layout_spec,
+                )
+                .column(),
             );
+            pass.set_scissor_rect(x, y, width, height);
+            for key in crate::app::presentation::sidebar_surface::TEXT_LAYERS {
+                draw_pooled_ui_passthrough(
+                    &mut pass,
+                    &renderer.batch_renderer,
+                    pool,
+                    Some(renderer.bit_font.atlas()),
+                    key,
+                );
+            }
         }
     }
     pass.set_scissor_rect(0, 0, target_width, target_height);
@@ -1721,7 +1733,7 @@ pub(crate) fn draw_software_cursor(
     let Some(texture) = cursor.and_then(|draw| software_cursor_texture(presentation, draw)) else {
         return;
     };
-    let mut pass = begin_main_load_pass(encoder, view, renderer.depth_target.view());
+    let mut pass = begin_main_load_pass(encoder, view, renderer.depth_target.surface_view());
     pass.set_scissor_rect(
         0,
         0,

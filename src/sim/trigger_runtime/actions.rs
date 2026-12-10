@@ -30,7 +30,6 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::chrono_screen::start_chrono_screen;
-use crate::sim::team_script_vm::trigger_create_team;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::ares::ares_execute_action;
 use crate::sim::trigger_runtime::lifecycle::trigger_difficulty;
@@ -274,7 +273,7 @@ impl Simulation {
         true
     }
 
-    pub fn apply_live_trigger_action(
+    pub(crate) fn apply_live_trigger_action(
         &mut self,
         action: &RuntimeAction,
         context: TriggerActionContext,
@@ -513,7 +512,7 @@ impl Simulation {
                     &mut self.house_alliances,
                     &mut self.sound_events,
                     &self.projectiles,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &mut self.houses,
                     &mut self.reveal_viewers,
                     &self.map.path_grid,
@@ -539,7 +538,7 @@ impl Simulation {
                     &mut self.house_alliances,
                     &mut self.sound_events,
                     &self.projectiles,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &mut self.houses,
                     &mut self.reveal_viewers,
                     &self.map.path_grid,
@@ -688,7 +687,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -1370,9 +1369,8 @@ impl Simulation {
                     let team_id = self
                         .interner
                         .intern(&self.trigger_runtime.definitions.team_types[team]);
-                    Self::flash_teams_of_type(
+                    self.team_script_vm.flash_teams_of_type(
                         &mut self.substrate,
-                        &self.team_script_vm,
                         team_id,
                         value.unwrap_or(0),
                     );
@@ -1386,19 +1384,20 @@ impl Simulation {
                     .interner
                     .intern(&self.trigger_runtime.definitions.team_types[team]);
                 if action.kind == 4 {
-                    return trigger_create_team(
-                        &self.interner,
-                        &self.session,
-                        &mut self.object_placement_scope,
-                        &mut self.scenario_rng,
-                        &mut self.team_script_vm,
-                        &self.houses,
-                        &self.map,
-                        &mut self.trigger_runtime,
-                        team_id,
-                        rules,
-                    )
-                    .is_some();
+                    return self
+                        .team_script_vm
+                        .trigger_create_team(
+                            &self.interner,
+                            &self.session,
+                            &mut self.object_placement_scope,
+                            &mut self.scenario_rng,
+                            &self.houses,
+                            &self.map,
+                            &mut self.trigger_runtime,
+                            team_id,
+                            rules,
+                        )
+                        .is_some();
                 }
                 // Action7@6DEBAE calls65D8E0 with the TeamType waypoint. Action80
                 //6DEBD0 passes its+44 override to the same65D8E0 owner;

@@ -357,3 +357,148 @@ impl crate::sim::world::ObjectSubstrate {
         }
     }
 }
+
+/// The member virtuals above for code that holds the whole world.
+impl crate::sim::world::Simulation {
+    /// [`team_member_queue_mission`] over this world.
+    pub(super) fn team_member_queue_mission(
+        &mut self,
+        id: u64,
+        mission: MissionType,
+        rules: &RuleSet,
+    ) {
+        team_member_queue_mission(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.substrate.miners,
+            &self.interner,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            mission,
+            rules,
+        )
+    }
+
+    /// [`team_member_queue_mission_starting`] over this world.
+    pub(super) fn team_member_queue_mission_starting(
+        &mut self,
+        id: u64,
+        mission: MissionType,
+        rules: &RuleSet,
+    ) {
+        team_member_queue_mission_starting(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.substrate.miners,
+            &self.interner,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            mission,
+            rules,
+        )
+    }
+
+    /// [`team_member_queue_mission_id`] over this world.
+    pub(super) fn team_member_queue_mission_id(
+        &mut self,
+        id: u64,
+        mission: MissionId,
+        rules: &RuleSet,
+    ) {
+        team_member_queue_mission_id(
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.substrate.miners,
+            &self.interner,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            mission,
+            rules,
+        )
+    }
+
+    /// [`team_member_commence`] over this world.
+    pub(super) fn team_member_commence(&mut self, id: u64, rules: &RuleSet) {
+        team_member_commence(
+            &mut self.substrate,
+            &self.interner,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.session.binary_frame(),
+            id,
+            rules,
+        )
+    }
+
+    /// [`team_member_clear_target`] over this world.
+    pub(super) fn team_member_clear_target(&mut self, id: u64, rules: &RuleSet) {
+        team_member_clear_target(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            rules,
+        )
+    }
+
+    /// [`team_member_assign_target`] over this world.
+    pub(super) fn team_member_assign_target(
+        &mut self,
+        id: u64,
+        target: TeamTarget,
+        rules: &RuleSet,
+    ) {
+        team_member_assign_target(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            target,
+            rules,
+        )
+    }
+
+    /// [`team_member_set_destination`] over this world.
+    pub(super) fn team_member_set_destination(
+        &mut self,
+        id: u64,
+        target: Option<TeamTarget>,
+        rules: &RuleSet,
+    ) {
+        team_member_set_destination(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            target,
+            rules,
+        )
+    }
+}

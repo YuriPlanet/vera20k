@@ -318,7 +318,7 @@ impl NativeRulesRegistryState {
             ares_armors: ares_way.then(ArmorCatalog::default),
             phobos_radiation_types: Some(RadiationTypeCatalog::with_default()),
             phobos_shield_types: None,
-            phobos_insignia_types: crate::rules::PHOBOS_ENABLED.then(InsigniaTypeCatalog::default),
+            phobos_insignia_types: Some(InsigniaTypeCatalog::default()),
             phobos_digital_display_types: None,
             phobos_attach_effect_types: Some(AttachEffectTypeCatalog::default()),
             ares_global_controls: AresGlobalControls::default(),

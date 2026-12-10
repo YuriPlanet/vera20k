@@ -62,40 +62,22 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        if !self.team_script_vm.teams.contains_key(&team_id) {
+        if !self.team_script_vm.vm().teams.contains_key(&team_id) {
             return;
         }
         // The walk reads a copy: a member's join or move can change the list.
-        let members = self.team_script_vm.copy_members(team_id);
+        let members = self.team_script_vm.vm_mut().copy_members(team_id);
         'walk: {
             let mut unloaded = true;
             for (position, &member) in members.iter().enumerate() {
-                team_member_join_up(
-                    &self.substrate.occupancy,
-                    &mut self.substrate.entities,
-                    &self.substrate.miners,
-                    &mut self.substrate.call_follow_ups,
-                    &self.substrate.voxel_anims,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.object_placement_scope,
-                    &self.house_alliances,
-                    &mut self.team_script_vm,
-                    &self.houses,
-                    &self.map,
-                    team_id,
-                    position,
-                    member,
-                    rules,
-                );
+                self.team_member_join_up(team_id, position, member, rules);
                 self.apply_call_follow_ups(rules, frame_effects);
                 let Some(entity) = self.substrate.entities.get(member) else {
                     continue;
                 };
                 if !member_is_live_joined(
                     entity,
-                    team_member_initiated(&self.team_script_vm, team_id, position, member),
+                    team_member_initiated(self.team_script_vm.vm(), team_id, position, member),
                     self.object_placement_scope_active(),
                 ) || entity.passenger_role().passenger_count() == 0
                 {
@@ -117,57 +99,19 @@ impl Simulation {
                 {
                     continue;
                 }
-                team_member_set_destination(
-                    &self.substrate.entities,
-                    &mut self.substrate.call_follow_ups,
-                    &self.substrate.voxel_anims,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.house_alliances,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                    member,
-                    None,
-                    rules,
-                );
+                self.team_member_set_destination(member, None, rules);
                 self.apply_call_follow_ups(rules, frame_effects);
-                team_member_clear_target(
-                    &self.substrate.entities,
-                    &mut self.substrate.call_follow_ups,
-                    &self.substrate.voxel_anims,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.house_alliances,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                    member,
-                    rules,
-                );
+                self.team_member_clear_target(member, rules);
                 self.apply_call_follow_ups(rules, frame_effects);
-                team_member_queue_mission(
-                    &self.substrate.occupancy,
-                    &mut self.substrate.entities,
-                    &self.substrate.miners,
-                    &self.interner,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    self.session.binary_frame(),
-                    member,
-                    MissionType::Unload,
-                    rules,
-                );
+                self.team_member_queue_mission(member, MissionType::Unload, rules);
             }
             if !unloaded {
                 break 'walk;
             }
             let transport_class =
-                team_air_transports(&self.interner, &self.team_script_vm, team_id, rules)
+                team_air_transports(&self.interner, self.team_script_vm.vm(), team_id, rules)
                     .then_some(EntityCategory::Aircraft);
-            let vm = &self.team_script_vm;
+            let vm = self.team_script_vm.vm();
             let returns = vm
                 .teams
                 .get(&team_id)
@@ -185,33 +129,9 @@ impl Simulation {
                     continue;
                 }
                 if transport && returns {
-                    team_remove_member(
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate.entities,
-                        &mut self.substrate.call_follow_ups,
-                        &self.session,
-                        &mut self.team_script_vm,
-                        &self.houses,
-                        &mut self.trigger_runtime,
-                        team_id,
-                        member,
-                        false,
-                    );
+                    self.team_remove_member(team_id, member, false);
                     self.apply_call_follow_ups(rules, frame_effects);
-                    team_member_clear_target(
-                        &self.substrate.entities,
-                        &mut self.substrate.call_follow_ups,
-                        &self.substrate.voxel_anims,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.house_alliances,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        member,
-                        rules,
-                    );
+                    self.team_member_clear_target(member, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                     let archive = self
                         .substrate
@@ -219,98 +139,27 @@ impl Simulation {
                         .get(member)
                         .and_then(GameEntity::archive_target)
                         .map(TeamTarget::from);
-                    team_member_set_destination(
-                        &self.substrate.entities,
-                        &mut self.substrate.call_follow_ups,
-                        &self.substrate.voxel_anims,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.house_alliances,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        member,
-                        archive,
-                        rules,
-                    );
+                    self.team_member_set_destination(member, archive, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
-                    team_member_queue_mission(
-                        &self.substrate.occupancy,
-                        &mut self.substrate.entities,
-                        &self.substrate.miners,
-                        &self.interner,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.session.binary_frame(),
-                        member,
-                        MissionType::Move,
-                        rules,
-                    );
-                    team_member_commence(
-                        &mut self.substrate,
-                        &self.interner,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.session.binary_frame(),
-                        member,
-                        rules,
-                    );
+                    self.team_member_queue_mission(member, MissionType::Move, rules);
+                    self.team_member_commence(member, rules);
                     self.substrate.team_member_clear_archive_target(member);
                 } else if (transport && matches!(argument, 2 | 3))
                     || (!transport && matches!(argument, 1 | 3))
                 {
-                    team_remove_member(
-                        self.object_placement_scope_depth(),
-                        &mut self.substrate.entities,
-                        &mut self.substrate.call_follow_ups,
-                        &self.session,
-                        &mut self.team_script_vm,
-                        &self.houses,
-                        &mut self.trigger_runtime,
-                        team_id,
-                        member,
-                        false,
-                    );
+                    self.team_remove_member(team_id, member, false);
                     self.apply_call_follow_ups(rules, frame_effects);
-                    team_member_clear_target(
-                        &self.substrate.entities,
-                        &mut self.substrate.call_follow_ups,
-                        &self.substrate.voxel_anims,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.house_alliances,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        member,
-                        rules,
-                    );
+                    self.team_member_clear_target(member, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
-                    team_member_set_destination(
-                        &self.substrate.entities,
-                        &mut self.substrate.call_follow_ups,
-                        &self.substrate.voxel_anims,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.house_alliances,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        member,
-                        None,
-                        rules,
-                    );
+                    self.team_member_set_destination(member, None, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                 }
             }
-            if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+            if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                 team.advance_pending = true;
             }
         }
-        self.team_script_vm.restore_member_ids(members);
+        self.team_script_vm.vm_mut().restore_member_ids(members);
     }
 
     /// Script action 9 (`TeamClass::Script_Deploy @ 0x006ED4D0`, `first`
@@ -341,39 +190,21 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        if !self.team_script_vm.teams.contains_key(&team_id) {
+        if !self.team_script_vm.vm().teams.contains_key(&team_id) {
             return;
         }
         // The walk reads a copy: a member's join or move can change the list.
-        let members = self.team_script_vm.copy_members(team_id);
+        let members = self.team_script_vm.vm_mut().copy_members(team_id);
         let mut deployed = true;
         for (position, &member) in members.iter().enumerate() {
-            team_member_join_up(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.substrate.miners,
-                &mut self.substrate.call_follow_ups,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.object_placement_scope,
-                &self.house_alliances,
-                &mut self.team_script_vm,
-                &self.houses,
-                &self.map,
-                team_id,
-                position,
-                member,
-                rules,
-            );
+            self.team_member_join_up(team_id, position, member, rules);
             self.apply_call_follow_ups(rules, frame_effects);
             let Some(entity) = self.substrate.entities.get(member) else {
                 continue;
             };
             if !member_is_live_joined(
                 entity,
-                team_member_initiated(&self.team_script_vm, team_id, position, member),
+                team_member_initiated(self.team_script_vm.vm(), team_id, position, member),
                 self.object_placement_scope_active(),
             ) {
                 continue;
@@ -471,68 +302,19 @@ impl Simulation {
                     registry,
                 );
                 if placeable {
-                    team_member_set_destination(
-                        &self.substrate.entities,
-                        &mut self.substrate.call_follow_ups,
-                        &self.substrate.voxel_anims,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.house_alliances,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        member,
-                        None,
-                        rules,
-                    );
+                    self.team_member_set_destination(member, None, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
-                    team_member_clear_target(
-                        &self.substrate.entities,
-                        &mut self.substrate.call_follow_ups,
-                        &self.substrate.voxel_anims,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.house_alliances,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        member,
-                        rules,
-                    );
+                    self.team_member_clear_target(member, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
-                    team_member_queue_mission(
-                        &self.substrate.occupancy,
-                        &mut self.substrate.entities,
-                        &self.substrate.miners,
-                        &self.interner,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.session.binary_frame(),
-                        member,
-                        MissionType::Unload,
-                        rules,
-                    );
+                    self.team_member_queue_mission(member, MissionType::Unload, rules);
                 }
             } else if deployer && !unloading {
-                team_member_queue_mission(
-                    &self.substrate.occupancy,
-                    &mut self.substrate.entities,
-                    &self.substrate.miners,
-                    &self.interner,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    self.session.binary_frame(),
-                    member,
-                    MissionType::Unload,
-                    rules,
-                );
+                self.team_member_queue_mission(member, MissionType::Unload, rules);
             }
         }
-        if deployed && let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+        if deployed && let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
             team.advance_pending = true;
         }
-        self.team_script_vm.restore_member_ids(members);
+        self.team_script_vm.vm_mut().restore_member_ids(members);
     }
 }

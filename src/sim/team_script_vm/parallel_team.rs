@@ -584,7 +584,7 @@ mod tests {
             debug_tools: &sim.debug_tools,
             fog: &sim.fog,
             alliances: &sim.house_alliances,
-            teams: &sim.team_script_vm,
+            teams: sim.team_script_vm.vm(),
             houses: &sim.houses,
             ext_modules: &sim.ext_modules,
             scan_batch: &sim.scan_batch,
@@ -604,7 +604,7 @@ mod tests {
             prep.take_precomputed_center(
                 1,
                 false,
-                &sim.team_script_vm,
+                sim.team_script_vm.vm(),
                 &sim.substrate.entities,
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
@@ -638,12 +638,15 @@ mod tests {
             category: ObjectCategory::Infantry,
             id: sim.interner.intern("E1"),
         };
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::FixedAimd,
-            actions: Vec::new(),
-        });
         sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::FixedAimd,
+                actions: Vec::new(),
+            });
+        sim.team_script_vm
+            .vm_mut()
             .register_task_force(TeamTaskForceDefinition {
                 id: task_force,
                 source: TeamAiDefinitionSource::FixedAimd,
@@ -653,25 +656,28 @@ mod tests {
                     count: 2,
                 }],
             });
-        sim.team_script_vm.register_team_type(TeamTypeDefinition {
-            id: team_type,
-            script_id: script,
-            task_force_id: task_force,
-            priority: 0,
-            is_base_defense: false,
-            suicide: false,
-            aggressive: false,
-            combined_movement_zone: MovementZone::Normal,
-            base_zone_relation_enforced: true,
-            transport_crossing_required: false,
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_team_type(TeamTypeDefinition {
+                id: team_type,
+                script_id: script,
+                task_force_id: task_force,
+                priority: 0,
+                is_base_defense: false,
+                suicide: false,
+                aggressive: false,
+                combined_movement_zone: MovementZone::Normal,
+                base_zone_relation_enforced: true,
+                transport_crossing_required: false,
+            });
         let team_id = sim
             .team_script_vm
+            .vm_mut()
             .construct_team(team_type, owner, TeamLimitScope::PerHouse, 0, false, None)
             .unwrap();
         // Add e1_a so the team has a real member and center, while remaining short on slot 0 (1/2).
         assert!(sim.team_add_member(team_id, e1_a, false, &rules));
-        if let Some(team) = sim.team_script_vm.teams.get_mut(&team_id) {
+        if let Some(team) = sim.team_script_vm.vm_mut().teams.get_mut(&team_id) {
             team.altered = false;
             team.reforming = true;
         }
@@ -694,7 +700,7 @@ mod tests {
             &sim.debug_tools,
             &sim.fog,
             &sim.house_alliances,
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
@@ -718,7 +724,7 @@ mod tests {
                 debug_tools: &sim.debug_tools,
                 fog: &sim.fog,
                 alliances: &sim.house_alliances,
-                teams: &sim.team_script_vm,
+                teams: sim.team_script_vm.vm(),
                 houses: &sim.houses,
                 ext_modules: &sim.ext_modules,
                 scan_batch: &sim.scan_batch,
@@ -759,7 +765,7 @@ mod tests {
             prep.take_precomputed_center(
                 team_id,
                 true,
-                &sim.team_script_vm,
+                sim.team_script_vm.vm(),
                 &sim.substrate.entities,
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
@@ -770,7 +776,7 @@ mod tests {
             .take_precomputed_center(
                 team_id,
                 false,
-                &sim.team_script_vm,
+                sim.team_script_vm.vm(),
                 &sim.substrate.entities,
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
@@ -809,23 +815,28 @@ mod tests {
             category: ObjectCategory::Infantry,
             id: sim.interner.intern("E1"),
         };
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script_idle,
-            source: TeamAiDefinitionSource::FixedAimd,
-            actions: vec![TeamScriptAction {
-                action_id: 2,
-                argument: 0,
-            }],
-        });
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script_reveal,
-            source: TeamAiDefinitionSource::FixedAimd,
-            actions: vec![TeamScriptAction {
-                action_id: 36,
-                argument: 0,
-            }],
-        });
         sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script_idle,
+                source: TeamAiDefinitionSource::FixedAimd,
+                actions: vec![TeamScriptAction {
+                    action_id: 2,
+                    argument: 0,
+                }],
+            });
+        sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script_reveal,
+                source: TeamAiDefinitionSource::FixedAimd,
+                actions: vec![TeamScriptAction {
+                    action_id: 36,
+                    argument: 0,
+                }],
+            });
+        sim.team_script_vm
+            .vm_mut()
             .register_task_force(TeamTaskForceDefinition {
                 id: tf_low,
                 source: TeamAiDefinitionSource::FixedAimd,
@@ -836,6 +847,7 @@ mod tests {
                 }],
             });
         sim.team_script_vm
+            .vm_mut()
             .register_task_force(TeamTaskForceDefinition {
                 id: tf_high,
                 source: TeamAiDefinitionSource::FixedAimd,
@@ -845,36 +857,42 @@ mod tests {
                     count: 2,
                 }],
             });
-        sim.team_script_vm.register_team_type(TeamTypeDefinition {
-            id: tt_low,
-            script_id: script_reveal,
-            task_force_id: tf_low,
-            priority: 1,
-            is_base_defense: false,
-            suicide: false,
-            aggressive: false,
-            combined_movement_zone: MovementZone::Normal,
-            base_zone_relation_enforced: true,
-            transport_crossing_required: false,
-        });
-        sim.team_script_vm.register_team_type(TeamTypeDefinition {
-            id: tt_high,
-            script_id: script_idle,
-            task_force_id: tf_high,
-            priority: 10,
-            is_base_defense: false,
-            suicide: false,
-            aggressive: false,
-            combined_movement_zone: MovementZone::Normal,
-            base_zone_relation_enforced: true,
-            transport_crossing_required: false,
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_team_type(TeamTypeDefinition {
+                id: tt_low,
+                script_id: script_reveal,
+                task_force_id: tf_low,
+                priority: 1,
+                is_base_defense: false,
+                suicide: false,
+                aggressive: false,
+                combined_movement_zone: MovementZone::Normal,
+                base_zone_relation_enforced: true,
+                transport_crossing_required: false,
+            });
+        sim.team_script_vm
+            .vm_mut()
+            .register_team_type(TeamTypeDefinition {
+                id: tt_high,
+                script_id: script_idle,
+                task_force_id: tf_high,
+                priority: 10,
+                is_base_defense: false,
+                suicide: false,
+                aggressive: false,
+                combined_movement_zone: MovementZone::Normal,
+                base_zone_relation_enforced: true,
+                transport_crossing_required: false,
+            });
         let low_team = sim
             .team_script_vm
+            .vm_mut()
             .construct_team(tt_low, owner, TeamLimitScope::PerHouse, 0, false, None)
             .unwrap();
         let high_team = sim
             .team_script_vm
+            .vm_mut()
             .construct_team(tt_high, owner, TeamLimitScope::PerHouse, 0, false, None)
             .unwrap();
         // Place e1_a in low_team (group 2); leave e1_b free (group -1), and give
@@ -909,7 +927,7 @@ mod tests {
                 debug_tools: &sim.debug_tools,
                 fog: &sim.fog,
                 alliances: &sim.house_alliances,
-                teams: &sim.team_script_vm,
+                teams: sim.team_script_vm.vm(),
                 houses: &sim.houses,
                 ext_modules: &sim.ext_modules,
                 scan_batch: &sim.scan_batch,
@@ -952,7 +970,7 @@ mod tests {
         assert_eq!(sim.substrate.entities.get(e1_b).unwrap().object_group(), -2);
 
         // Non-allowlisted script action (36 = RevealEntireMap) invalidates prep cleanly.
-        if let Some(team) = sim.team_script_vm.teams.get_mut(&low_team) {
+        if let Some(team) = sim.team_script_vm.vm_mut().teams.get_mut(&low_team) {
             team.formed = true;
             team.cursor = 0;
             team.advance_pending = false;
@@ -1004,12 +1022,15 @@ mod tests {
             category: ObjectCategory::Infantry,
             id: sim.interner.intern("E1"),
         };
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::FixedAimd,
-            actions,
-        });
         sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::FixedAimd,
+                actions,
+            });
+        sim.team_script_vm
+            .vm_mut()
             .register_task_force(TeamTaskForceDefinition {
                 id: task_force,
                 source: TeamAiDefinitionSource::FixedAimd,
@@ -1019,27 +1040,30 @@ mod tests {
                     count: 1,
                 }],
             });
-        sim.team_script_vm.register_team_type(TeamTypeDefinition {
-            id: team_type,
-            script_id: script,
-            task_force_id: task_force,
-            priority: 0,
-            is_base_defense: false,
-            suicide: false,
-            aggressive: false,
-            combined_movement_zone: MovementZone::Normal,
-            base_zone_relation_enforced: true,
-            transport_crossing_required: false,
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_team_type(TeamTypeDefinition {
+                id: team_type,
+                script_id: script,
+                task_force_id: task_force,
+                priority: 0,
+                is_base_defense: false,
+                suicide: false,
+                aggressive: false,
+                combined_movement_zone: MovementZone::Normal,
+                base_zone_relation_enforced: true,
+                transport_crossing_required: false,
+            });
         let teams = members
             .into_iter()
             .map(|member| {
                 let team_id = sim
                     .team_script_vm
+                    .vm_mut()
                     .construct_team(team_type, owner, TeamLimitScope::PerHouse, 0, false, None)
                     .unwrap();
                 assert!(sim.team_add_member(team_id, member, false, rules));
-                let team = sim.team_script_vm.teams.get_mut(&team_id).unwrap();
+                let team = sim.team_script_vm.vm_mut().teams.get_mut(&team_id).unwrap();
                 team.formed = true;
                 team.full_strength = true;
                 team.under_strength = false;
@@ -1075,46 +1099,57 @@ mod tests {
         let prepare =
             |sim: &Simulation| prepare_team_pass(&sim.team_prep_view(&rules, &dummy), &teams);
         let runs_now = |sim: &Simulation| {
-            let team = &sim.team_script_vm.teams[&team_id];
-            !team_update_can_wait(&sim.session, &sim.team_script_vm, &sim.houses, team)
+            let team = &sim.team_script_vm.vm().teams[&team_id];
+            !team_update_can_wait(&sim.session, sim.team_script_vm.vm(), &sim.houses, team)
         };
 
         let prep = prepare(&sim);
         assert_eq!(
-            prep.turn(0, &sim.team_script_vm),
+            prep.turn(0, sim.team_script_vm.vm()),
             Some(false),
             "action 11 waits"
         );
-        assert_eq!(prep.turn(1, &sim.team_script_vm), None, "no team there");
-        assert!(sim.team_script_vm.teams.get(&team_id).is_some());
+        assert_eq!(prep.turn(1, sim.team_script_vm.vm()), None, "no team there");
+        assert!(sim.team_script_vm.vm().teams.get(&team_id).is_some());
         assert_eq!(
-            prep.turn(0, &sim.team_script_vm),
+            prep.turn(0, sim.team_script_vm.vm()),
             Some(false),
             "after a read"
         );
-        sim.team_script_vm.teams.get_mut(&team_id).unwrap().altered = true;
-        assert_eq!(prep.turn(0, &sim.team_script_vm), None);
+        sim.team_script_vm
+            .vm_mut()
+            .teams
+            .get_mut(&team_id)
+            .unwrap()
+            .altered = true;
+        assert_eq!(prep.turn(0, sim.team_script_vm.vm()), None);
         assert!(runs_now(&sim), "an altered team updates at once");
 
         let prep = prepare(&sim);
-        assert_eq!(prep.turn(0, &sim.team_script_vm), Some(true));
-        assert!(sim.team_script_vm.scripts.get_mut(&script).is_some());
+        assert_eq!(prep.turn(0, sim.team_script_vm.vm()), Some(true));
+        assert!(
+            sim.team_script_vm
+                .vm_mut()
+                .definitions
+                .script_mut_for_test(script)
+                .is_some()
+        );
         assert_eq!(
-            prep.turn(0, &sim.team_script_vm),
+            prep.turn(0, sim.team_script_vm.vm()),
             None,
             "a script taken for writing"
         );
 
         let prep = prepare(&sim);
-        sim.team_script_vm.mark_autocreate(script);
+        sim.team_script_vm.vm_mut().mark_autocreate(script);
         assert_eq!(
-            prep.turn(0, &sim.team_script_vm),
+            prep.turn(0, sim.team_script_vm.vm()),
             Some(true),
             "no TeamType of the name"
         );
-        sim.team_script_vm.mark_autocreate(team_type);
+        sim.team_script_vm.vm_mut().mark_autocreate(team_type);
         assert_eq!(
-            prep.turn(0, &sim.team_script_vm),
+            prep.turn(0, sim.team_script_vm.vm()),
             None,
             "a TeamType taken for writing"
         );
@@ -1134,7 +1169,12 @@ mod tests {
         let (empty_team, live_team) = (teams[0], teams[1]);
         // Empty the first team (already `has_been_full`) and mark it altered so
         // `team_recalc` destroys it cleanly without side effects.
-        let t0 = sim.team_script_vm.teams.get_mut(&empty_team).unwrap();
+        let t0 = sim
+            .team_script_vm
+            .vm_mut()
+            .teams
+            .get_mut(&empty_team)
+            .unwrap();
         t0.members.clear();
         t0.has_been_full = true;
         t0.altered = true;
@@ -1151,11 +1191,11 @@ mod tests {
             outcome,
             crate::sim::team_script_vm::team_ai::TeamRecalcOutcome::DestroyedCleanEmpty
         );
-        assert!(sim.team_script_vm.teams.get(&empty_team).is_none());
+        assert!(sim.team_script_vm.vm().teams.get(&empty_team).is_none());
         let taken = prep.take_precomputed_center(
             live_team,
             false,
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             &sim.substrate.entities,
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,

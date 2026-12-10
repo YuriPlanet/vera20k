@@ -49,13 +49,19 @@ fn retreat(sim: &mut Simulation, id: u64) {
 fn team(sim: &mut Simulation, id: u64, action: TeamScriptAction) -> u64 {
     let owner = sim.substrate.entities.get(id).unwrap().owner();
     let script = sim.interner.intern("EXIT-CONTROL");
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: script,
-        source: TeamAiDefinitionSource::FixedAimd,
-        actions: vec![action],
-    });
     sim.team_script_vm
-        .create_team(owner, script, vec![id], sim.session.binary_frame() as i32)
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![action],
+        });
+    sim.team_script_vm.vm_mut().create_team(
+        owner,
+        script,
+        vec![id],
+        sim.session.binary_frame() as i32,
+    )
 }
 
 /// The stored membership is the earlier promotion, not a fresh geometry test.
@@ -323,7 +329,7 @@ fn a_retail_grizzly_team_walks_out_and_retires_through_the_production_tick() {
             argument: 0,
         },
     );
-    sim.team_script_vm.seek_line_for_test(team, 0);
+    sim.team_script_vm.vm_mut().seek_line_for_test(team, 0);
     let grid = path_grid_snapshot(&sim.map.path_grid).unwrap();
     let mut moved = false;
     let mut last = None;

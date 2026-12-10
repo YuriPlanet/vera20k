@@ -17,9 +17,7 @@ const DECK_SHUN: i32 = 3;
 
 /// Whether `cell` is part of a bridge's deck.
 fn deck_at(sim: &Simulation, cell: (u16, u16)) -> bool {
-    sim.map
-        .resolved_terrain
-        .as_ref()
+    sim.resolved_terrain()
         .and_then(|terrain| terrain.cell(cell.0, cell.1))
         .is_some_and(|cell| cell.bridge_facts.has_structural_bridge())
 }
@@ -258,7 +256,7 @@ fn engineer_reaches(
     cell: (u16, u16),
     radius: i32,
 ) -> bool {
-    if sim.map.zone_grid.is_none() {
+    if sim.zone_grid().is_none() {
         return true;
     }
     unit_reaches(sim, profiles, engineer, cell, radius)
@@ -289,7 +287,7 @@ pub(super) fn engineers(
     };
     let frame = view.frame;
     let cut_off = state.land_reach == Some(false);
-    let fog_of_war = sim.session.game_options().fog_of_war;
+    let fog_of_war = sim.session().game_options().fog_of_war;
     follow_engineer_trips(sim, profiles, state, view, log);
     // While the land army cannot reach the enemy, the broken bridges its
     // engineers cannot get to alive: the army clears the ground around the
@@ -502,14 +500,17 @@ pub(super) fn engineers(
                 {
                     return None;
                 }
-                let repairable = sim.interner.object_type(b.type_id, rules).is_some_and(|obj| {
-                    let eng_repairable = if rules.ares() {
-                        obj.building_type_ext().engineer_repairable(obj.repairable)
-                    } else {
-                        obj.repairable
-                    };
-                    !obj.naval && !obj.is_1x1_with_undeploy() && eng_repairable
-                });
+                let repairable = sim
+                    .interner()
+                    .object_type(b.type_id, rules)
+                    .is_some_and(|obj| {
+                        let eng_repairable = if rules.ares() {
+                            obj.building_type_ext().engineer_repairable(obj.repairable)
+                        } else {
+                            obj.repairable
+                        };
+                        !obj.naval && !obj.is_1x1_with_undeploy() && eng_repairable
+                    });
                 repairable.then_some((profile.cost, b.id, b.cell))
             })
             .collect();
@@ -560,7 +561,7 @@ pub(super) fn engineers(
         // they stay safe and within boarding reach of empty Repair IFVs.
         let mut recalled = false;
         if distance_sq(engineer.cell, view.base_center) > 12 * 12 {
-            let home = if sim.map.zone_grid.is_some() {
+            let home = if sim.zone_grid().is_some() {
                 reach_of(sim, profiles, engineer)
                     .and_then(|reach| reach_cell(sim, reach, view.base_center, 6))
             } else {
@@ -648,14 +649,13 @@ fn follow_engineer_trips(
     view: &View,
     log: &mut Vec<String>,
 ) {
-    let fog_of_war = sim.session.game_options().fog_of_war;
+    let fog_of_war = sim.session().game_options().fog_of_war;
     follow_trips(
         state,
         view,
         fog_of_war,
         |target_id| {
-            sim.substrate
-                .entities
+            sim.entities()
                 .get(target_id)
                 .and_then(|entity| profiles.get(entity.type_ref()))
                 .is_some_and(|profile| profile.capturable_tech && !profile.bridge_hut)
@@ -672,14 +672,16 @@ fn follow_engineer_trips(
         |target_id, cell| {
             // Only consulted when the engineer is already dead/consumed under
             // Fog of War to distinguish mission success vs loss in logs.
-            sim.substrate.entities.get(target_id).is_some_and(|entity| {
+            sim.entities().get(target_id).is_some_and(|entity| {
                 entity.is_alive()
                     && !entity.in_limbo()
                     && profiles.get(entity.type_ref()).is_some_and(|profile| {
                         (profile.capturable_tech
-                            && !sim
-                                .house_alliances
-                                .is_allied(&sim.interner, view.owner, entity.owner()))
+                            && !sim.house_alliances().is_allied(
+                                sim.interner(),
+                                view.owner,
+                                entity.owner(),
+                            ))
                             || (profile.bridge_hut
                                 && crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(
                                     sim, cell,
@@ -913,7 +915,7 @@ fn engineer_moves_toward(
     engineer: &Own,
     cell: (u16, u16),
 ) -> bool {
-    let dest = if sim.map.zone_grid.is_some() {
+    let dest = if sim.zone_grid().is_some() {
         let Some(reach) = reach_of(sim, profiles, engineer) else {
             return false;
         };

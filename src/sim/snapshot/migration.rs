@@ -238,12 +238,41 @@ const BOT_SEATS: u32 = 0xDFF2_CD6E;
 // no modifier window, no live idle animation and no chosen name.
 const PHOBOS_SHIELDS: u32 = 0xDCC4_2271;
 
+// The retained TerrainType read state now stores the Phobos ore-spawner
+// extension in every build, where earlier writers compiled it out. It is the
+// last field of `TerrainTypeReadState`, so every earlier layout lacks it.
+const PHOBOS_ORE_SPAWNERS: u32 = 0xCD11_912E;
+// The Phobos PipScale writer stores each House's four weed-storage slots in
+// `Economy::weed_storage`. Every earlier world has no weed store, so it
+// converts with four zero bales, which is how a Weeder house started.
+const PHOBOS_PIP_SCALE: u32 = 0xB79B_9874;
+const WEED_STORAGE: (&str, &[&str]) = ("Economy", &["weed_storage"]);
+const EMPTY_WEED_STORAGE: &[u8] = &[0; 32];
+const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns_tiberium_ext"]);
+// This writer stores Phobos insignia in every build and also includes the
+// PipScale writer's weed store. `ProcessedType.phobos_insignia` is all-zero in
+// its constructor, so the historical decoder's absent-field bytes already read
+// as the value an older world needs.
+const PHOBOS_INSIGNIA: u32 = 0xF14A_5A5B;
+const PROCESSED_TYPE_INSIGNIA: (&str, &[&str]) = ("ProcessedType", &["phobos_insignia"]);
+/// `PhobosSpawnsTiberium::ctor()` as the codec writes it: type 0, range 1,
+/// growth stage `{3}`, one cell per animation and no particle. An old stock
+/// save restored with the launch setting On must get these Phobos defaults,
+/// not all zeros.
+const PHOBOS_SPAWNER_CTOR: &[u8] = &[
+    0, 0, 0, 0, // tiberium_type
+    1, 0, 0, 0, // range
+    3, 0, 0, 0, 0, 0, 0, 0, 1, // growth_stage: low 3, high 0, values 1
+    1, 0, 0, 0, 0, 0, 0, 0, 1, // cells_per_anim: low 1, high 0, values 1
+    0, // particle: None
+];
 // VERA's experimental per-factory production queues keep the orders waiting
 // for a factory (`ProductionState::demand`); `FactoryHolder` gains
 // `PlayerBuilding` and `Command` the three per-factory orders, appended so
-// the older tags keep their places. Older worlds played without the switch:
-// they convert with no waiting order.
-const PER_FACTORY_QUEUES: u32 = 0xB417_3A32;
+// the older tags keep their places. Every earlier world played without the
+// switch, so it converts with no waiting order.
+const PER_FACTORY_QUEUES: u32 = 0xB6D2_5159;
+const PER_FACTORY_DEMAND: (&str, &[&str]) = ("ProductionState", &["demand"]);
 
 /// An empty `AttachEffectList` as the codec writes it: one zero length.
 const EMPTY_ATTACH_EFFECT_LIST: &[u8] = &[0; 8];
@@ -492,9 +521,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         "ShieldTimers",
         &["self_healing_wh_modifier", "respawn_wh_modifier"],
     );
-    // The per-factory waiting orders joined `ProductionState` after the
-    // shield writer; older worlds convert with none.
-    const PER_FACTORY_DEMAND: (&str, &[&str]) = ("ProductionState", &["demand"]);
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
             STORM_MORE,
@@ -561,7 +587,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -627,7 +652,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -692,7 +716,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -754,7 +777,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -815,7 +837,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -873,7 +894,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -930,7 +950,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -985,7 +1004,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -1039,7 +1057,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -1091,7 +1108,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -1139,7 +1155,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -1188,7 +1203,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -1235,7 +1249,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -1283,7 +1296,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -1330,7 +1342,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -1378,7 +1389,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -1426,7 +1436,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -1472,7 +1481,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -1517,7 +1525,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -1562,7 +1569,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -1607,7 +1613,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -1651,7 +1656,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         DRIVER_POLICY => &[
             STORM_MORE,
@@ -1694,7 +1698,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1736,7 +1739,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         NPATCH_SETTING => &[
             STORM_MORE,
@@ -1782,7 +1784,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1822,7 +1823,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
             STORM_MORE,
@@ -1858,7 +1858,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
             STORM_MORE,
@@ -1893,7 +1892,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         STORM_INSTANCES => &[
             NPATCH_DEPOSIT,
@@ -1927,7 +1925,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         NPATCH_SENSOR_DEPOSIT => &[
             HOUSE_AI,
@@ -1960,7 +1957,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         VERA_AI_PROFILE | BUNKER_AIR => &[
             HOUSE_COMMANDER,
@@ -1992,7 +1988,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         VERA_AI_COMMANDER => &[
             PHOBOS_KEYS,
@@ -2023,7 +2018,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         RA2_BUILDING_DROP => &[
             HOUSE_COMMANDER,
@@ -2054,7 +2048,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         COMMANDER_AND_BUILDING_DROP => &[
             PHOBOS_KEYS,
@@ -2084,7 +2077,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => &[
             NPATCH_SIDE_FIELDS,
@@ -2113,7 +2105,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         NPATCH_SIDE_FEATURES
         | COMMANDER_ORDERS_AND_NPATCH_SIDES
@@ -2144,7 +2135,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[
             AIRSTRIKE_MARKER,
@@ -2170,7 +2160,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         RA2_BASE_DEFENSE => &[
             AIRSTRIKE_MARKER,
@@ -2196,7 +2185,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         PHOBOS_AIRSTRIKE_MARKER => &[
             PHOBOS_ALTERNATE_FLH_OFFSETS,
@@ -2221,7 +2209,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         RADIATION_SITE_IDS => &[
             AUTO_DEATH_FIELDS,
@@ -2241,7 +2228,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         PHOBOS_ALTERNATE_FLH => &[
             RADIATION_WIRE_FIELDS,
@@ -2265,7 +2251,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         AUTO_DEATH_AND_PASSENGER_DELETION => &[
             PHOBOS_FORCE_FIELDS,
@@ -2280,7 +2265,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         PHOBOS_MOVE_TEAM_STATE => &[
             UPGRADE_LIMIT_OPTION,
@@ -2293,7 +2277,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         UPGRADE_CRATE_LIMIT => &[
             EXTRA_CRATES_OPTION,
@@ -2304,7 +2287,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         EXTRA_UPGRADE_CRATES => &[
             PHOBOS_ATTACH_EFFECT_FIELDS,
@@ -2313,7 +2295,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         PHOBOS_ATTACH_EFFECT => &[
             EXTRA_CRATES_OPTION,
@@ -2323,7 +2304,6 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES => &[
             PHOBOS_SIDEBAR_EXPANDED,
@@ -2331,30 +2311,48 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
         PHOBOS_SIDEBAR_COLLAPSE => &[
             BOT_SEAT_CLAIMS,
             BOT_FILE_NAMES,
             PHOBOS_SHIELD_STATE_FIELDS,
             PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
         ],
-        BOT_SEATS => &[
-            PHOBOS_SHIELD_STATE_FIELDS,
-            PHOBOS_SHIELD_TIMER_FIELDS,
-            PER_FACTORY_DEMAND,
-        ],
-        PHOBOS_SHIELDS => &[PER_FACTORY_DEMAND],
+        BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
+        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE | PHOBOS_INSIGNIA => &[],
         _ => return None,
+    };
+    // The PipScale writer already has the spawner and weed-storage fields;
+    // only the custom-insignia extension is newer. No earlier writer stores
+    // the per-factory waiting orders.
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_INSIGNIA {
+        &[PER_FACTORY_DEMAND]
+    } else if source == PHOBOS_PIP_SCALE {
+        &[PROCESSED_TYPE_INSIGNIA, PER_FACTORY_DEMAND]
+    } else if source == PHOBOS_ORE_SPAWNERS {
+        &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA, PER_FACTORY_DEMAND]
+    } else {
+        &[
+            TERRAIN_READ_SPAWNER,
+            WEED_STORAGE,
+            PROCESSED_TYPE_INSIGNIA,
+            PER_FACTORY_DEMAND,
+        ]
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
+        common_absent_fields,
         absent_fills: &[
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
             ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
             ("Seldom", "phobos_attach_effects", EMPTY_ATTACH_EFFECT_LIST),
             ("SavedSidebarOrder", "sw_sidebar_expanded", &[1]),
+            (
+                "TerrainTypeReadState",
+                "spawns_tiberium_ext",
+                PHOBOS_SPAWNER_CTOR,
+            ),
+            ("Economy", "weed_storage", EMPTY_WEED_STORAGE),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -2371,7 +2369,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | EXTRA_UPGRADE_CRATES
             | PHOBOS_ATTACH_EFFECT
             | BOT_SEATS
-            | PHOBOS_SHIELDS => &[],
+            | PHOBOS_ORE_SPAWNERS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2409,7 +2407,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | EXTRA_UPGRADE_CRATES
             | PHOBOS_ATTACH_EFFECT
             | BOT_SEATS
-            | PHOBOS_SHIELDS => &[],
+            | PHOBOS_ORE_SPAWNERS => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2666,7 +2664,6 @@ mod tests {
         "ShieldTimers",
         &["self_healing_wh_modifier", "respawn_wh_modifier"],
     );
-    const PER_FACTORY_FIELDS: (&str, &[&str]) = ("ProductionState", &["demand"]);
 
     #[test]
     fn old_tunnel_cursor_may_wait_at_the_exit_but_not_pass_it() {
@@ -2718,7 +2715,6 @@ mod tests {
                 ("SavedSlot", &["name"][..]),
                 SHIELD_FIELDS,
                 SHIELD_TIMER_FIELDS,
-                PER_FACTORY_FIELDS,
             ]
         );
         assert!(
@@ -2746,22 +2742,97 @@ mod tests {
     }
 
     #[test]
-    fn the_previous_bot_seats_writer_lacks_only_the_shield_windows_and_waiting_orders() {
+    fn the_previous_bot_seats_writer_lacks_only_the_shield_windows() {
         let previous = previous_layout(BOT_SEATS).unwrap();
         assert_eq!(
             previous.absent_fields,
-            &[SHIELD_FIELDS, SHIELD_TIMER_FIELDS, PER_FACTORY_FIELDS]
+            &[SHIELD_FIELDS, SHIELD_TIMER_FIELDS]
         );
         assert!(previous.removed_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
     }
 
     #[test]
-    fn the_previous_shield_writer_lacks_only_the_per_factory_waiting_orders() {
+    fn the_shields_writer_lacks_the_later_extensions() {
         let previous = previous_layout(PHOBOS_SHIELDS).unwrap();
-        assert_eq!(previous.absent_fields, &[PER_FACTORY_FIELDS]);
-        assert!(previous.removed_fields.is_empty());
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[
+                TERRAIN_READ_SPAWNER,
+                WEED_STORAGE,
+                PROCESSED_TYPE_INSIGNIA,
+                PER_FACTORY_DEMAND
+            ]
+        );
+
+        let state = crate::rules::terrain_object_type::TerrainTypeReadState::new();
+        let old = save_codec::serialize_previous(&state, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (_decoded, rest): (crate::rules::terrain_object_type::TerrainTypeReadState, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 1, "only the appended extension is absent");
+        assert_eq!(missing[0].1, PHOBOS_SPAWNER_CTOR);
+    }
+
+    #[test]
+    fn the_ore_spawner_constructor_fill_matches_the_codec() {
+        let encoded =
+            save_codec::serialize(&crate::rules::terrain_object_type::PhobosSpawnsTiberium::ctor())
+                .unwrap();
+        assert_eq!(encoded, PHOBOS_SPAWNER_CTOR);
+    }
+
+    #[test]
+    fn the_ore_spawner_writer_lacks_the_later_house_and_insignia() {
+        let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
+        assert!(previous.absent_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA, PER_FACTORY_DEMAND]
+        );
+
+        let state = crate::sim::economy::Economy::default();
+        let old = save_codec::serialize_previous(&state, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (crate::sim::economy::Economy, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].1, EMPTY_WEED_STORAGE);
+        assert_eq!(decoded.weed_storage_total(), 0);
+    }
+
+    #[test]
+    fn the_pip_scale_writer_lacks_the_custom_insignia() {
+        let previous = previous_layout(PHOBOS_PIP_SCALE).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[PROCESSED_TYPE_INSIGNIA, PER_FACTORY_DEMAND]
+        );
+    }
+
+    /// The custom-insignia writer lacks only the per-factory waiting orders,
+    /// and a production state it wrote reads back with none.
+    #[test]
+    fn the_insignia_writer_lacks_only_the_per_factory_waiting_orders() {
+        let previous = previous_layout(PHOBOS_INSIGNIA).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[PER_FACTORY_DEMAND]);
+
+        let state = crate::sim::production::ProductionState::default();
+        let old = save_codec::serialize_previous(&state, &previous).unwrap();
+        assert!(old.len() < save_codec::serialize(&state).unwrap().len());
+        let mut missing = Vec::new();
+        let (decoded, rest): (crate::sim::production::ProductionState, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 1, "only the waiting orders are absent");
+        assert!(decoded.demands().is_empty());
     }
 
     #[test]
@@ -2829,7 +2900,6 @@ mod tests {
                 ("SavedSlot", &["name"][..]),
                 SHIELD_FIELDS,
                 SHIELD_TIMER_FIELDS,
-                PER_FACTORY_FIELDS,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2853,7 +2923,6 @@ mod tests {
                 ("SavedSlot", &["name"][..]),
                 SHIELD_FIELDS,
                 SHIELD_TIMER_FIELDS,
-                PER_FACTORY_FIELDS,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2876,7 +2945,6 @@ mod tests {
                 ("SavedSlot", &["name"][..]),
                 SHIELD_FIELDS,
                 SHIELD_TIMER_FIELDS,
-                PER_FACTORY_FIELDS,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2897,7 +2965,6 @@ mod tests {
                 ("SavedSlot", &["name"][..]),
                 SHIELD_FIELDS,
                 SHIELD_TIMER_FIELDS,
-                PER_FACTORY_FIELDS,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2961,7 +3028,6 @@ mod tests {
                 ("SavedSlot", &["name"][..]),
                 SHIELD_FIELDS,
                 SHIELD_TIMER_FIELDS,
-                PER_FACTORY_FIELDS,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -3195,7 +3261,6 @@ mod tests {
                     ("SavedSlot", &["name"][..]),
                     SHIELD_FIELDS,
                     SHIELD_TIMER_FIELDS,
-                    PER_FACTORY_FIELDS,
                 ]
             );
             assert!(previous.removed_fields.is_empty());
@@ -3290,7 +3355,6 @@ mod tests {
                 ("SavedSlot", &["name"][..]),
                 SHIELD_FIELDS,
                 SHIELD_TIMER_FIELDS,
-                PER_FACTORY_FIELDS,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -3348,9 +3412,8 @@ mod tests {
         // airstrike marker, Phobos' AlternateFLH weapon offsets, the
         // radiation identities, the projectiles' fallback Houses and #5835's
         // Phobos AutoDeath state, then this branch's house force and team move
-        // tuning, the shield recovery windows and idle animation, and the
-        // per-factory waiting orders. The building facts keep their original
-        // bytes.
+        // tuning, the shield recovery windows and idle animation. The building
+        // facts keep their original bytes.
         let owners: Vec<_> = previous
             .absent_fields
             .iter()
@@ -3391,7 +3454,6 @@ mod tests {
                 "SavedSlot",
                 "ShieldState",
                 "ShieldTimers",
-                "ProductionState",
             ]
         );
         // A Building stamps all six facts; nesting them one struct deeper
@@ -3538,8 +3600,8 @@ mod tests {
         )
         .unwrap();
         // The AI profile, then the commander and the bench handicap, sit
-        // before the policy; the House's limbo counters and the two Phobos
-        // force fields sit after it.
+        // before the policy; the House's two 32-byte stores, its limbo counters
+        // and the two Phobos force fields sit after it.
         let widths: Vec<(usize, usize)> = added
             .iter()
             .map(|&(offset, fill)| (offset, fill.len()))
@@ -3550,12 +3612,13 @@ mod tests {
             (_, 3),
             (policy_offset, 4),
             (_, 32),
+            (_, 32),
             (_, 1),
             (_, 1),
         ] = widths.as_slice()
         else {
             panic!(
-                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters and the two Phobos force fields: {widths:?}"
+                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, two stores, limbo counters and the two Phobos force fields: {widths:?}"
             );
         };
         // The preceding byte was the external controller's ownership flag.

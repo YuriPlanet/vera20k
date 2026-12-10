@@ -59,7 +59,7 @@ fn respond(sim: &mut Simulation, rules: &RuleSet) {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &sim.substrate.occupancy,
-        &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
+        &mut sim.substrate.entities,
         &sim.bombs,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,
@@ -71,7 +71,7 @@ fn respond(sim: &mut Simulation, rules: &RuleSet) {
         &sim.fog,
         &sim.house_alliances,
         &sim.active_wave_links,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &sim.houses,
         &sim.map,
         &sim.power_states,
@@ -173,7 +173,7 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
         category: ObjectCategory::Infantry,
         id: member_type,
     };
-    teams.register_script(TeamScriptDefinition {
+    teams.vm_mut().register_script(TeamScriptDefinition {
         id: script_id,
         source: TeamAiDefinitionSource::FixedAimd,
         actions: vec![TeamScriptAction {
@@ -181,7 +181,7 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
             argument: 0,
         }],
     });
-    teams.register_task_force(TeamTaskForceDefinition {
+    teams.vm_mut().register_task_force(TeamTaskForceDefinition {
         id: task_force_id,
         source: TeamAiDefinitionSource::FixedAimd,
         group: -1,
@@ -190,7 +190,7 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
             count: 1,
         }],
     });
-    teams.register_team_type(TeamTypeDefinition {
+    teams.vm_mut().register_team_type(TeamTypeDefinition {
         id: team_type_id,
         script_id,
         task_force_id,
@@ -202,7 +202,7 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
         base_zone_relation_enforced: true,
         transport_crossing_required: false,
     });
-    let team_id = teams.create_team_from_type(
+    let team_id = teams.vm_mut().create_team_from_type(
         victim_owner,
         team_type_id,
         &[TeamScriptMember {
@@ -216,9 +216,17 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
 
     respond(&mut sim, &rules);
 
-    assert!(sim.team_script_vm.team(team_id).unwrap().member_count() == 0);
+    assert!(
+        sim.team_script_vm
+            .vm()
+            .team(team_id)
+            .unwrap()
+            .member_count()
+            == 0
+    );
     assert_eq!(
         sim.team_script_vm
+            .vm()
             .team(team_id)
             .unwrap()
             .response_suspension_state(),
@@ -404,7 +412,7 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
         test_intern("LOW_TEAM"),
     );
     let teams = &mut sim.team_script_vm;
-    teams.register_script(TeamScriptDefinition {
+    teams.vm_mut().register_script(TeamScriptDefinition {
         id: script_id,
         source: TeamAiDefinitionSource::FixedAimd,
         actions: vec![TeamScriptAction {
@@ -412,7 +420,7 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
             argument: 0,
         }],
     });
-    teams.register_task_force(TeamTaskForceDefinition {
+    teams.vm_mut().register_task_force(TeamTaskForceDefinition {
         id: task_force_id,
         source: TeamAiDefinitionSource::FixedAimd,
         group: -1,
@@ -421,7 +429,7 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
             count: 1,
         }],
     });
-    teams.register_team_type(TeamTypeDefinition {
+    teams.vm_mut().register_team_type(TeamTypeDefinition {
         id: team_type_id,
         script_id,
         task_force_id,
@@ -433,7 +441,7 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
         base_zone_relation_enforced: true,
         transport_crossing_required: false,
     });
-    let team_id = teams.create_team_from_type(
+    let team_id = teams.vm_mut().create_team_from_type(
         test_intern("Victim"),
         team_type_id,
         &[TeamScriptMember {
@@ -446,7 +454,14 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
 
     respond(&mut sim, &rules);
 
-    assert_eq!(sim.team_script_vm.team(team_id).unwrap().member_count(), 0);
+    assert_eq!(
+        sim.team_script_vm
+            .vm()
+            .team(team_id)
+            .unwrap()
+            .member_count(),
+        0
+    );
     let defender = sim.substrate.entities.get(3).unwrap();
     assert_eq!(defender.attack_target.target(), Some(TargetKind::Entity(2)));
     assert_eq!(
@@ -665,4 +680,86 @@ fn ra2_base_response_admits_by_the_warhead_verses() {
             "{defender}"
         );
     }
+}
+
+#[test]
+fn commander_control_suppresses_native_base_defense_response() {
+    use crate::rules::vera_ai::AiProfile;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::house_state::HouseDifficulty;
+    use crate::sim::mission::MissionType;
+    use crate::sim::combat::BaseDefenseResponseCallSite;
+
+    let rules = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+        "[General]\nComputerBaseDefenseResponse=3\nBaseDefenseDelay=0.25\n\
+         [Countries]\n0=Americans\n1=Russians\n\
+         [BuildingTypes]\n0=POWR\n\
+         [InfantryTypes]\n0=E1\n[Warheads]\n0=SA\n\
+         [POWR]\nStrength=500\nCost=800\n\
+         [E1]\nStrength=125\nSpeed=4\nSight=5\nThreatPosed=10\nPrimary=M60\n\
+         [M60]\nDamage=15\nROF=20\nRange=4\nWarhead=SA\nProjectile=BULLET\n\
+         [BULLET]\nAG=yes\n[SA]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
+    ))
+    .unwrap();
+    let mut sim = rival_arena(&rules, 7);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+    let computer = sim.interner.get("Russians").unwrap();
+    let victim = sim
+        .spawn_object("POWR", "Russians", 8, 8, 0, &rules)
+        .unwrap();
+    let defender = sim
+        .spawn_object("E1", "Russians", 14, 14, 0, &rules)
+        .unwrap();
+    let attacker = sim
+        .spawn_object("E1", "Americans", 10, 8, 0, &rules)
+        .unwrap();
+
+    // Brutal VERA commander house suppresses native RespondToBaseAttack.
+    {
+        let house = sim.houses.get_mut(&computer).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Vera, &rules, 0, 0);
+        assert!(house.commander_controls_units(&rules));
+    }
+    sim.respond_to_base_attack(
+        &rules,
+        BaseDefenseResponseCallSite::BuildingPrelude,
+        victim,
+        attacker,
+    );
+    sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
+    assert_eq!(
+        sim.entities().get(defender).unwrap().attack_target.target(),
+        None,
+        "Brutal VERA commander suppresses native RespondToBaseAttack target assignment"
+    );
+
+    // Original AI computer house still triggers native RespondToBaseAttack.
+    {
+        let house = sim.houses.get_mut(&computer).unwrap();
+        house.set_difficulty_for_test(HouseDifficulty::Hard);
+        house.play_ai_profile(AiProfile::Original, &rules, 0, 0);
+        assert!(!house.commander_controls_units(&rules));
+    }
+    sim.respond_to_base_attack(
+        &rules,
+        BaseDefenseResponseCallSite::BuildingPrelude,
+        victim,
+        attacker,
+    );
+    sim.apply_call_follow_ups(&rules, &mut crate::sim::world::FrameEffects::default());
+    assert_eq!(
+        sim.entities().get(defender).unwrap().attack_target.target(),
+        Some(crate::sim::combat::TargetKind::Entity(attacker)),
+        "Original AI keeps native RespondToBaseAttack target assignment"
+    );
+    let defender_mission = &sim.entities().get(defender).unwrap().mission;
+    assert!(matches!(
+        defender_mission
+            .current()
+            .known()
+            .or(defender_mission.queued().known()),
+        Some(MissionType::Rescue | MissionType::AreaGuard)
+    ));
 }

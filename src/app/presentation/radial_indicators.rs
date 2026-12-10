@@ -87,8 +87,6 @@ pub(crate) fn build(
     let (Some(sim), Some(frame), Some(rules)) = (sim, frame, rules) else {
         return RadialIndicators { draws: Vec::new() };
     };
-    #[cfg(not(feature = "phobos"))]
-    let _ = show_power_plant_enhancer_range;
     let mut draws = Vec::new();
     //6DBE39..72 walks CurrentObjects FORWARD. Overlapping destination edits
     //must retain this order, independently of EntityStore allocation order.
@@ -146,8 +144,8 @@ pub(crate) fn build(
     // Extras @ 0x6DBEA3 filters by 1.5 * range cells from the current
     // foundation center cell, then calls Game::DrawRadialIndicator(false,
     // true, coords, owner color, range, false, true).
-    #[cfg(feature = "phobos")]
     if show_power_plant_enhancer_range
+        && rules.phobos()
         && let (Some(armed), Some(center_cell)) = (armed_building, cursor_cell)
         && let Some(player) = sim.session().current_house()
     {

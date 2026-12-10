@@ -29,6 +29,27 @@ pub struct ProductionState {
     demand: DemandQueue,
 }
 
+impl crate::sim::world::Simulation {
+    /// The live rules' one writer, a Wasm module's `rules_set` during a
+    /// match: `value` (INI text) to an allowlisted production `key` of
+    /// `section` ([`crate::sim::production::LiveProductionRules::write`]).
+    /// Every house's builds take the new rate at the end of the module
+    /// phase, once however many writes there were.
+    pub fn write_live_rule(
+        &mut self,
+        rules: &crate::rules::ruleset::RuleSet,
+        section: &str,
+        key: &str,
+        value: &str,
+    ) -> crate::sim::production::LiveWrite {
+        let written = self.production.live_rules.write(rules, section, key, value);
+        if matches!(written, crate::sim::production::LiveWrite::Written) {
+            self.ext_modules.note_live_rule_write();
+        }
+        written
+    }
+}
+
 impl ProductionState {
     /// The next global production order, retained across House and building factories.
     pub fn next_enqueue_order(&self) -> u64 {
@@ -78,11 +99,6 @@ impl ProductionState {
     /// The production rules in force over the reader output.
     pub fn live_rules(&self) -> &crate::sim::production::LiveProductionRules {
         &self.live_rules
-    }
-
-    /// The live rules' one writer: the Wasm module host's `rules_set`.
-    pub fn live_rules_mut(&mut self) -> &mut crate::sim::production::LiveProductionRules {
-        &mut self.live_rules
     }
 
     pub(in crate::sim::production) fn edit_factories(&mut self) -> FactoryEdit<'_> {

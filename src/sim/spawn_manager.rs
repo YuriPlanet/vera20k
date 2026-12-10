@@ -1789,7 +1789,7 @@ impl SpawnHost for WorldSpawn<'_, '_> {
             &mut self.sim.scenario_rng,
             &self.sim.fog,
             &self.sim.house_alliances,
-            &self.sim.team_script_vm,
+            &*self.sim.team_script_vm,
             &self.sim.houses,
             self.sim.map.path_grid.as_deref(),
             self.sim.map.resolved_terrain.as_ref(),

@@ -679,7 +679,10 @@ pub(crate) fn finish_presentation_assets(
     let building_zshape =
         crate::render::building_zshape::BuildingZShape::load(gpu, batch, asset_manager);
     if building_zshape.is_none() {
-        log::warn!("BUILDNGZ.SHA not loaded: building bodies write flat depth");
+        log::warn!(
+            "{} not loaded: building bodies write flat depth",
+            crate::render::building_zshape::buildngz_file()
+        );
     }
     // Ares draws every cursor through the scenario's [MouseCursors] list
     // (`render::cursor_atlas`, hook 0x5BDC8C).

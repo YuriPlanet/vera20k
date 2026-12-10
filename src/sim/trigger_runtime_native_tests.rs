@@ -95,7 +95,7 @@ fn loss_threshold_events_match_original_incoming_house_and_signed_counters() {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.session,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
@@ -223,7 +223,7 @@ fn naval_land_events_match_original_signed_tracking_and_country_selection() {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.session,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
@@ -693,7 +693,7 @@ fn building_loss_event_matches_original_tracked_count_and_country_order() {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.session,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
@@ -795,7 +795,7 @@ fn damage_source_event44_matches_original_registered_house_index() {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.session,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
@@ -990,7 +990,7 @@ fn entered_cell_predicates_match_original_country_and_retained_house_identity() 
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.session,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
@@ -2058,6 +2058,7 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
         &sim.interner,
         sim.session.binary_frame(),
         false,
+        (0, 0),
     );
     assert_eq!(
         json!(sim.power_states[&owner].total_output()),
@@ -2169,6 +2170,7 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
         &sim.interner,
         sim.session.binary_frame(),
         false,
+        (0, 0),
     );
     assert_eq!(
         json!(sim.power_states[&owner].total_output()),
@@ -2806,7 +2808,7 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         &sim.terrain_objects,
         &sim.projectiles,
         &sim.waves,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         sim.map.smudge_grid.as_ref(),
@@ -2866,7 +2868,7 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
                 &sim.terrain_objects,
                 &sim.projectiles,
                 &sim.waves,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.smudge_grid.as_ref(),
@@ -2894,7 +2896,7 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         &sim.terrain_objects,
         &sim.projectiles,
         &sim.waves,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         sim.map.smudge_grid.as_ref(),
@@ -2929,7 +2931,7 @@ fn restored_live_owner_rejects_dangling_definitions_instances_and_attachments() 
         &sim.terrain_objects,
         &sim.projectiles,
         &sim.waves,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         sim.map.smudge_grid.as_ref(),
@@ -3116,7 +3118,7 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
         );
         install_team_ai_registry(
             &mut sim.interner,
-            &mut sim.team_script_vm,
+            &mut *sim.team_script_vm,
             &mut sim.trigger_runtime,
             &registry,
             &rules,
@@ -3136,7 +3138,7 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
             &sim.interner,
             &sim.session,
             &mut sim.scenario_rng,
-            &mut sim.team_script_vm,
+            sim.team_script_vm.vm_mut(),
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             &mut sim.trigger_runtime,
@@ -3191,7 +3193,7 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
                 "author_refs": sim.trigger_runtime.tag(author_tag).unwrap().refs,
                 "team_refs": team_tag.map(|tag| sim.trigger_runtime.tag(tag).unwrap().refs),
                 "has_team": sim.team_script_vm.team_for_member(member).is_some(),
-                "team_count": sim.team_script_vm.team(team).unwrap().taskforce_counts_for_test()[0],
+                "team_count": sim.team_script_vm.vm().team(team).unwrap().taskforce_counts_for_test()[0],
             })
         };
         let native_state = |value: &Value| {
@@ -3227,7 +3229,7 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
                     &sim.object_placement_scope,
                     &sim.fog,
                     &sim.house_alliances,
-                    &mut sim.team_script_vm,
+                    sim.team_script_vm.vm_mut(),
                     &sim.houses,
                     &sim.map,
                     &sim.ares_firestorm,
@@ -3246,7 +3248,8 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
         sim.team_script_vm = save_codec::deserialize::<TeamScriptVm>(
             &save_codec::serialize(&sim.team_script_vm).unwrap(),
         )
-        .unwrap();
+        .unwrap()
+        .into();
         assert_eq!(
             state(&sim),
             after_add,
@@ -3679,7 +3682,7 @@ fn physical_retail_sov01_registration_and_enable_timers_match_original_at_all_di
                         &sim.interner,
                         &sim.session,
                         &mut sim.scenario_rng,
-                        &sim.team_script_vm,
+                        &*sim.team_script_vm,
                         &sim.houses,
                         sim.map.resolved_terrain.as_ref(),
                         &sim.power_states,
@@ -4419,7 +4422,7 @@ pub(super) fn replay_native_histories(rows: impl Iterator<Item = Value>) -> usiz
                     &sim.terrain_objects,
                     &sim.projectiles,
                     &sim.waves,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     &sim.houses,
                     sim.map.resolved_terrain.as_ref(),
                     sim.map.smudge_grid.as_ref(),

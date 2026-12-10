@@ -619,7 +619,7 @@ fn simulation_config_hash_covers_effective_projectile_launch_art_and_load() {
             &bytes,
             11,
             reordered.simulation_config_hash(),
-            &sim.session.map_name()
+            sim.session().map_name()
         )
         .is_ok()
     );
@@ -629,7 +629,7 @@ fn simulation_config_hash_covers_effective_projectile_launch_art_and_load() {
                 &bytes,
                 11,
                 changed.simulation_config_hash(),
-                &sim.session.map_name()
+                sim.session().map_name()
             ),
             Err(SnapshotError::RulesMismatch { .. })
         ));
