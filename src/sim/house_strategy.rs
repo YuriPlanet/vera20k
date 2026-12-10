@@ -144,7 +144,13 @@ fn bias_base_center_to_spawn(sim: &mut Simulation, rules: &RuleSet, owner: Inter
     let mut nearest: Option<(u16, u16)> = None;
     let mut nearest_distance = 131_072_i64;
     for (_, entity) in sim.substrate.entities.iter_sorted() {
-        if entity.owner() != owner || !entity.lifecycle.object_alive() || entity.in_limbo() {
+        // `ConYards` holds `BuildingClass` objects; a unit whose type carries
+        // `ConstructionYard=` is not one of them.
+        if entity.owner() != owner
+            || entity.category() != EntityCategory::Structure
+            || !entity.lifecycle.object_alive()
+            || entity.in_limbo()
+        {
             continue;
         }
         let Some(ty) = sim.interner.object_type(entity.type_ref(), rules) else {

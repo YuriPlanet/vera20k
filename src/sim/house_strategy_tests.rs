@@ -1314,16 +1314,18 @@ fn anger_rescan_reading_anger_first_picks_as_the_full_rescan() {
 
 /// Phobos `AIBiasSpawnCell` (`0x4FD538`): the nearest pick repeats native's
 /// `Health > 0` filter, so a zero-health yard nearer the spawn does not take
-/// the centre from the living yard.
+/// the centre from the living yard. `ConYards` holds buildings, so a unit whose
+/// type carries `ConstructionYard=` is neither counted nor picked.
 #[test]
 fn the_spawn_bias_skips_a_zero_health_yard() {
     let rules = RuleSet::from_ini_with_fixed_art_for_test(
         &IniFile::from_str(
-            "[General]\n[AI]\nAIBiasSpawnCell=yes\n[InfantryTypes]\n[VehicleTypes]\n\
+            "[General]\n[AI]\nAIBiasSpawnCell=yes\n[InfantryTypes]\n[VehicleTypes]\n0=YARDU\n\
              [AircraftTypes]\n[BuildingTypes]\n0=YARDA\n1=YARDB\n\
-             [YARDA]\nConstructionYard=yes\n[YARDB]\nConstructionYard=yes\n",
+             [YARDA]\nConstructionYard=yes\n[YARDB]\nConstructionYard=yes\n\
+             [YARDU]\nConstructionYard=yes\n",
         ),
-        &IniFile::from_str("[YARDA]\nFoundation=4x4\n[YARDB]\nFoundation=4x4\n"),
+        &IniFile::from_str("[YARDA]\nFoundation=4x4\n[YARDB]\nFoundation=4x4\n[YARDU]\n"),
     )
     .unwrap();
     assert!(rules.general.ai_bias_spawn_cell);
@@ -1367,11 +1369,36 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
             .set_in_limbo_for_test(false);
     }
 
+    // A unit on the spawn cell whose type carries the flag: native's
+    // `ConYards` holds no units, so this must not count or become the centre.
+    sim.substrate
+        .entities
+        .insert(GameEntity::new_at_frame_zero_for_test(
+            3,
+            5,
+            5,
+            0,
+            0,
+            owner,
+            Health::new(500),
+            sim.interner.intern("YARDU"),
+            EntityCategory::Unit,
+            0,
+            5,
+            false,
+        ));
+    sim.substrate
+        .entities
+        .get_mut(3)
+        .unwrap()
+        .lifecycle
+        .set_in_limbo_for_test(false);
+
     bias_base_center_to_spawn(&mut sim, &rules, owner);
 
     assert_eq!(
         sim.houses[&owner].base_center(),
         Some((22, 22)),
-        "the living yard takes the centre, not the nearer zero-health one"
+        "the living yard takes the centre, not the nearer zero-health yard or unit"
     );
 }

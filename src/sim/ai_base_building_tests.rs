@@ -1088,3 +1088,60 @@ fn ai_forbid_con_yard_keeps_a_human_houses_repair() {
         "the human house still starts its repair"
     );
 }
+
+/// `NumConYards` (`ConYards.Count`) counts `BuildingClass` objects: a unit
+/// whose type carries `ConstructionYard=yes` must not answer the
+/// `AIAutoDeployMCV` / `AISetBaseCenter` gate.
+#[test]
+fn a_unit_with_the_yard_flag_is_not_a_construction_yard() {
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[BuildingTypes]\n0=YARD\n[VehicleTypes]\n0=YARDU\n\
+             [InfantryTypes]\n[AircraftTypes]\n\
+             [YARD]\nConstructionYard=yes\n[YARDU]\nConstructionYard=yes\n",
+        ),
+        &IniFile::from_str("[YARD]\nFoundation=2x2\n[YARDU]\n"),
+    )
+    .unwrap();
+    let mut sim = Simulation::new();
+    let owner = sim.interner.intern("AIHouse");
+    sim.houses
+        .register(HouseState::new(owner, 0, None, false, 10_000, 10));
+    for (id, name, category) in [
+        (
+            1u64,
+            "YARD",
+            crate::map::entities::EntityCategory::Structure,
+        ),
+        (2, "YARDU", crate::map::entities::EntityCategory::Unit),
+    ] {
+        sim.substrate.entities.insert(
+            crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+                id,
+                12,
+                12,
+                0,
+                0,
+                owner,
+                crate::sim::combat::Health::new(500),
+                sim.interner.intern(name),
+                category,
+                0,
+                5,
+                false,
+            ),
+        );
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .lifecycle
+            .set_in_limbo_for_test(false);
+    }
+
+    assert_eq!(
+        con_yard_count(&sim.substrate.entities, &sim.interner, &rules, owner),
+        1,
+        "only the building counts"
+    );
+}

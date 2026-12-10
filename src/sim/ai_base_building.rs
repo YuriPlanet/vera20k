@@ -2274,7 +2274,8 @@ pub(crate) fn suggest_new_object<'r>(
 /// `HouseClass`'s `NumConYards` (`ConYards.Count`): the owner's living
 /// Construction Yards, limbo excluded. The Phobos `[AI]` gates read it at
 /// `0x740A11` (`AIAutoDeployMCV`), `0x739889` (`AISetBaseCenter`) and
-/// `0x4FD538` (`AIBiasSpawnCell`).
+/// `0x4FD538` (`AIBiasSpawnCell`). `ConYards` holds `BuildingClass` objects, so
+/// a unit whose type carries the flag does not count.
 pub(crate) fn con_yard_count(
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
@@ -2284,7 +2285,10 @@ pub(crate) fn con_yard_count(
     entities
         .iter_sorted()
         .filter(|(_, entity)| {
-            entity.owner() == owner && entity.lifecycle.object_alive() && !entity.in_limbo()
+            entity.owner() == owner
+                && entity.category() == EntityCategory::Structure
+                && entity.lifecycle.object_alive()
+                && !entity.in_limbo()
         })
         .filter(|(_, entity)| {
             interner
