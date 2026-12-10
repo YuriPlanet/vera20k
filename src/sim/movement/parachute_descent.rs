@@ -22,12 +22,17 @@
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
+use crate::rules::locomotor_type::{MovementZone, SpeedType};
+use crate::rules::terrain_rules::LandType;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::set_anim_owner_object;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::cell_rect::CellPassabilityArgs;
+use crate::sim::cell_rect::CellRef;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::cell_rect::check_cell_passability;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
@@ -36,6 +41,7 @@ use crate::sim::light_sources::LightingSources;
 use crate::sim::light_sources::retain_anim_cell_light;
 use crate::sim::movement::ground_pose::set_object_height;
 use crate::sim::native_identity::NativeUniqueIdCursor;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::ore_growth::OreGrowthConfig;
 use crate::sim::ore_growth::OreGrowthState;
 use crate::sim::overlay_grid::OverlayGrid;
@@ -52,14 +58,15 @@ use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
-use crate::sim::world::FrameEffects;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::WorldMap;
 use crate::sim::world::entity_display_layer;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::mark_entity_put_leaving_discovery;
 use crate::sim::world::lifecycle::unmark_entity_remove;
+use crate::sim::world::{FrameEffects, Simulation};
 
 /// Begin parachute descent for an entity at world Z `drop_z` (leptons).
 /// Returns `true` on success.
@@ -183,7 +190,15 @@ impl crate::sim::world::Simulation {
             //5F4001..5F400E: resubmit only when the live layer changed.
             Self::submit_object_display(&mut self.substrate, id, layer);
         }
-        if let Some(health) = self
+        // Phobos `Hooks.cpp` 1031-1032: the landing hook always reads and clears
+        // `OnParachuted`, before the IsABomb test.
+        let on_parachuted = landed
+            && self
+                .substrate
+                .entities
+                .get_mut(id)
+                .is_some_and(|entity| entity.take_on_parachuted());
+        if let Some((health, type_ref, rx, ry, emp_remaining, is_infantry, is_unit, source)) = self
             .substrate
             .entities
             .get(id)
@@ -193,26 +208,281 @@ impl crate::sim::world::Simulation {
                     && e.was_dropped_as_bomb()
                     && e.health.current() > 0
             })
-            .map(|e| e.health.current())
+            .map(|e| {
+                (
+                    e.health.current(),
+                    e.type_ref(),
+                    e.position.rx(),
+                    e.position.ry(),
+                    e.emp_remaining(),
+                    e.infantry.is_some(),
+                    e.category() == crate::map::entities::EntityCategory::Unit,
+                    crate::sim::movement::foot_coordinate::current_coordinate(e),
+                )
+            })
         {
-            //5F402B copies current Health+6C into a local packet (not Strength).
-            let c4 = self.interner.intern(&rules.bridge_warheads.c4_name);
-            let hit = crate::sim::combat::EntityDamageEvent::direct_receiver(
-                id,
-                health,
-                0,
-                crate::sim::combat::RAD_NO_ATTACKER,
-                None,
-                c4,
-                crate::sim::combat::ReceiverCallFlags {
-                    ignore_defenses: true,
-                    arg6: true,
-                },
-            );
-            self.commit_direct_damage_receiver(rules, registry, hit, effects);
+            // The custom landing is Phobos' hook: with the switch off no
+            // type resolves here and the stock arm below deals current Health.
+            let object_type = self
+                .interner
+                .object_type(type_ref, rules)
+                .filter(|_| rules.phobos());
+            let custom = object_type.is_some();
+            let object_type = object_type.map(|object_type| {
+                (
+                    object_type.speed_type,
+                    object_type.movement_zone,
+                    object_type.phobos_falling_down_damage,
+                    object_type.phobos_falling_down_damage_water,
+                    object_type.phobos_falling_down_allow_emp,
+                    object_type.strength,
+                )
+            });
+            let landing_cell = object_type.map(|(speed_type, movement_zone, ..)| {
+                falling_landing_cell_state(
+                    &self.map,
+                    &self.substrate.raw_cell_occupation,
+                    rx,
+                    ry,
+                    speed_type,
+                    movement_zone,
+                )
+            });
+            let in_water = landing_cell.is_some_and(|cell| cell.in_water);
+            let blocked = landing_cell.is_some_and(|cell| cell.blocked);
+            let mut skip_cleanup = false;
+            let damage = if let Some((_, _, land_ratio, water_ratio, allow_emp, strength)) =
+                object_type
+            {
+                if blocked {
+                    // A landing cell the unit cannot enter is a crash death,
+                    // even for an `OnParachuted` type-change fall. Phobos
+                    // returns before `IsABomb=false` and the landing cleanup.
+                    skip_cleanup = true;
+                    health
+                } else if on_parachuted {
+                    // Phobos wraps the whole custom block in `if (!onParachuted)`;
+                    // the untouched damage value is zero.
+                    0
+                } else if !allow_emp.unwrap_or(rules.combat_damage.phobos_falling_down_allow_emp)
+                    && emp_remaining > 0
+                {
+                    // Phobos `FallingDownDamage.AllowEMP=no`: an EMP-locked
+                    // bomb keeps the stock all-current-Health death.
+                    skip_cleanup = true;
+                    health
+                } else {
+                    let ratio = if in_water {
+                        water_ratio
+                            .or(rules.combat_damage.phobos_falling_down_damage_water)
+                            .or(land_ratio)
+                            .unwrap_or(rules.combat_damage.phobos_falling_down_damage)
+                    } else {
+                        land_ratio.unwrap_or(rules.combat_damage.phobos_falling_down_damage)
+                    };
+                    falling_damage_from_ratio(ratio, health, strength)
+                }
+            } else {
+                // Stock 0x5F402B copies current Health, not Strength.
+                health
+            };
+            if damage > 0 {
+                let c4 = self.interner.intern(&rules.bridge_warheads.c4_name);
+                let hit = crate::sim::combat::EntityDamageEvent::direct_receiver(
+                    id,
+                    damage,
+                    0,
+                    crate::sim::combat::RAD_NO_ATTACKER,
+                    None,
+                    c4,
+                    crate::sim::combat::ReceiverCallFlags {
+                        ignore_defenses: true,
+                        // Phobos `Hooks.cpp` passes `false` for the sixth
+                        // argument on every custom landing hit; the stock
+                        // landing hit keeps gamemd's `true`.
+                        arg6: !custom,
+                    },
+                );
+                self.commit_direct_damage_receiver(rules, registry, hit, effects);
+            }
+            if skip_cleanup {
+                // Hooks.cpp returns to `SkipGameCode` right after the crash or
+                // EMP hit: no `IsABomb=false`, no landed Infantry/Unit tail.
+                return Ok((landed, changed));
+            }
+            // Phobos `Hooks.cpp` 1095-1130: `damage == 0` or a hit that leaves
+            // the object alive runs the landing cleanup.
+            let alive =
+                self.substrate.entities.get(id).is_some_and(|entity| {
+                    !entity.lifecycle.in_limbo() && entity.health.current() > 0
+                });
+            if custom && alive {
+                let (doing, layer) = self
+                    .substrate
+                    .entities
+                    .get_mut(id)
+                    .filter(|entity| !entity.lifecycle.in_limbo())
+                    .map(|entity| {
+                        entity.clear_dropped_as_bomb();
+                        let doing = if is_infantry {
+                            entity.mission_leaf.set_infantry_pending_deploy(0);
+                            entity
+                                .mission_leaf
+                                .as_infantry()
+                                .map_or(-1, |leaf| leaf.doing())
+                        } else {
+                            -1
+                        };
+                        (doing, entity.movement_layer_or_ground())
+                    })
+                    .unwrap_or((-1, crate::sim::movement::locomotor::MovementLayer::Ground));
+                if is_infantry {
+                    // Phobos `Hooks.cpp` 1101-1114: `ShouldDeploy=false`, then
+                    // `PlayAnim(Swim)` in water unless already swimming, or
+                    // `PlayAnim(Ready)` on land unless already guarding.
+                    if in_water {
+                        if doing != super::infantry_action::DO_SWIM {
+                            self.infantry_do_action(
+                                id,
+                                super::infantry_action::DO_SWIM,
+                                true,
+                                rules,
+                            )
+                            .map_err(|error| {
+                                crate::sim::world::FrameAdvanceError::new(
+                                    self.session.tick(),
+                                    self.session.binary_frame(),
+                                    id,
+                                    error,
+                                )
+                            })?;
+                        }
+                    } else if doing != super::infantry_action::DO_GUARD {
+                        self.infantry_do_action(id, super::infantry_action::DO_READY, true, rules)
+                            .map_err(|error| {
+                                crate::sim::world::FrameAdvanceError::new(
+                                    self.session.tick(),
+                                    self.session.binary_frame(),
+                                    id,
+                                    error,
+                                )
+                            })?;
+                    }
+                    // Phobos `Hooks.cpp` 1116-1126: only an infantry that is not
+                    // the tail of the landing cell's list scatters.
+                    let is_tail = self
+                        .substrate
+                        .occupancy
+                        .get(rx, ry)
+                        .map(|cell| cell.snapshot_layer(layer))
+                        .is_some_and(|occupants| occupants.last().is_some_and(|&tail| tail == id));
+                    if !is_tail {
+                        self.infantry_scatter_from(
+                            id,
+                            (source.x, source.y),
+                            crate::sim::movement::ScatterFlags::new(true, false),
+                            rules,
+                            registry,
+                            effects,
+                        )
+                        .map_err(|error| {
+                            crate::sim::world::FrameAdvanceError::new(
+                                self.session.tick(),
+                                self.session.binary_frame(),
+                                id,
+                                error,
+                            )
+                        })?;
+                    }
+                } else if is_unit {
+                    // Phobos `Hooks.cpp` 1127-1130: `UpdatePosition(During)`.
+                    // Run the common Unit tail without arrival-only arms.
+                    self.per_cell_process(
+                        id,
+                        super::PerCellReason::During,
+                        rules,
+                        registry,
+                        effects,
+                    )?;
+                }
+            }
         }
         Ok((landed, changed))
     }
+}
+
+/// The landing cell facts Phobos `Hooks.cpp` 1072-1078 and
+/// `Foot/Body.cpp` 772-785 read: the deck flag selects the water arm, and an
+/// impassable cell turns a bomb into a crash death.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FallingLandingCell {
+    pub on_bridge: bool,
+    pub in_water: bool,
+    pub blocked: bool,
+}
+
+/// Phobos 0x5F4021: `onBridge` is the landing cell's deck, not the
+/// object's retained OnBridge byte (the deck is already gone in a bridge
+/// collapse). A missing map cell is clear and dry.
+pub(crate) fn falling_landing_cell_state(
+    map: &WorldMap,
+    raw_cell_occupation: &RawCellOccupationGrid,
+    rx: u16,
+    ry: u16,
+    speed_type: SpeedType,
+    movement_zone: MovementZone,
+) -> FallingLandingCell {
+    let cell = map
+        .resolved_terrain
+        .as_ref()
+        .and_then(|terrain| terrain.cell(rx, ry));
+    let on_bridge = cell.is_some_and(|cell| cell.has_bridge_deck);
+    let in_water = !on_bridge
+        && cell
+            .and_then(|cell| LandType::from_index(cell.land_type))
+            .is_some_and(|land| matches!(land, LandType::Water | LandType::Beach));
+    let blocked = cell.is_some_and(|cell| {
+        !check_cell_passability(
+            &CellRef::Real(cell),
+            CellPassabilityArgs {
+                speed_type,
+                ignore_infantry: true,
+                ignore_vehicles: true,
+                zone: None,
+                movement_zone,
+                level: None,
+                is_bridge: on_bridge,
+            },
+            &crate::sim::cell_rect::cell_passability_map(
+                raw_cell_occupation,
+                map.zone_grid.as_ref(),
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+            ),
+        )
+        .admits()
+    });
+    FallingLandingCell {
+        on_bridge,
+        in_water,
+        blocked,
+    }
+}
+
+/// Phobos 0x5F408B..0x5F40A0: a negative ratio multiplies the current
+/// Health, `0..=1` multiplies the type's `Strength=`, and a value above 1 is
+/// already an absolute damage amount. Rust's float-to-int cast truncates
+/// toward zero and saturates at the integer bounds, so custom data cannot
+/// produce an undefined native conversion.
+fn falling_damage_from_ratio(ratio: f64, health: i32, strength: i32) -> i32 {
+    let value = if ratio < 0.0 {
+        f64::from(health) * -ratio
+    } else if ratio <= 1.0 {
+        f64::from(strength) * ratio
+    } else {
+        ratio
+    };
+    value as i32
 }
 
 /// Construct the falling object's canopy.

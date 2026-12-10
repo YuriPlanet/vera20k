@@ -550,6 +550,15 @@ impl ObjectType {
             // accumulates these keys over every reached pass.
             phobos_insignia: crate::rules::insignia_type::PhobosInsignia::default(),
             ares_insignia: crate::rules::insignia_type::AresInsignia::default(),
+            phobos_falling_down_damage: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_double("FallingDownDamage", None)
+            }),
+            phobos_falling_down_damage_water: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_double("FallingDownDamage.Water", None)
+            }),
+            phobos_falling_down_allow_emp: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("FallingDownDamage.AllowEMP", None)
+            }),
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),

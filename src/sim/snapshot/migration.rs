@@ -278,6 +278,12 @@ const PHOBOS_SPAWNER_CTOR: &[u8] = &[
 // switch, so it converts with no waiting order.
 const PER_FACTORY_QUEUES: u32 = 0xD0D3_C2A0;
 const PER_FACTORY_DEMAND: (&str, &[&str]) = ("ProductionState", &["demand"]);
+// Phobos' custom falling damage keeps `TechnoExt::OnParachuted` beside the
+// fall state (`ObjectFallState::on_parachuted`): an in-air type change raises
+// it and the landing reads and clears it. No earlier world could raise it, so
+// every older object converts with it clear.
+const PHOBOS_FALLING_DAMAGE: u32 = 0xF101_8E42;
+const ON_PARACHUTED: (&str, &[&str]) = ("ObjectFallState", &["on_parachuted"]);
 
 /// An empty `AttachEffectList` as the codec writes it: one zero length.
 const EMPTY_ATTACH_EFFECT_LIST: &[u8] = &[0; 8];
@@ -326,7 +332,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PER_FACTORY_QUEUES
+        && snapshot_layout() == PHOBOS_FALLING_DAMAGE
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2325,24 +2331,33 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ],
         BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
         PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE | PHOBOS_INSIGNIA
-        | PHOBOS_JUMPJET_CLIMB => &[],
+        | PHOBOS_JUMPJET_CLIMB | PER_FACTORY_QUEUES => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
     // only the custom-insignia extension is newer. No earlier writer stores
-    // the per-factory waiting orders.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_JUMPJET_CLIMB {
-        &[PER_FACTORY_DEMAND]
+    // the per-factory waiting orders, and none before the falling-damage
+    // writer stores `OnParachuted`.
+    let common_absent_fields: &[(&str, &[&str])] = if source == PER_FACTORY_QUEUES {
+        &[ON_PARACHUTED]
+    } else if source == PHOBOS_JUMPJET_CLIMB {
+        &[PER_FACTORY_DEMAND, ON_PARACHUTED]
     } else if source == PHOBOS_INSIGNIA {
-        &[CRASH_ROT, PER_FACTORY_DEMAND]
+        &[CRASH_ROT, PER_FACTORY_DEMAND, ON_PARACHUTED]
     } else if source == PHOBOS_PIP_SCALE {
-        &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT, PER_FACTORY_DEMAND]
+        &[
+            PROCESSED_TYPE_INSIGNIA,
+            CRASH_ROT,
+            PER_FACTORY_DEMAND,
+            ON_PARACHUTED,
+        ]
     } else if source == PHOBOS_ORE_SPAWNERS {
         &[
             WEED_STORAGE,
             PROCESSED_TYPE_INSIGNIA,
             CRASH_ROT,
             PER_FACTORY_DEMAND,
+            ON_PARACHUTED,
         ]
     } else {
         &[
@@ -2351,6 +2366,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PROCESSED_TYPE_INSIGNIA,
             CRASH_ROT,
             PER_FACTORY_DEMAND,
+            ON_PARACHUTED,
         ]
     };
     Some(save_codec::PreviousLayout {
@@ -2387,7 +2403,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ORE_SPAWNERS
             | PHOBOS_PIP_SCALE
             | PHOBOS_INSIGNIA
-            | PHOBOS_JUMPJET_CLIMB => &[],
+            | PHOBOS_JUMPJET_CLIMB
+            | PER_FACTORY_QUEUES => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2428,7 +2445,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ORE_SPAWNERS
             | PHOBOS_PIP_SCALE
             | PHOBOS_INSIGNIA
-            | PHOBOS_JUMPJET_CLIMB => &[],
+            | PHOBOS_JUMPJET_CLIMB
+            | PER_FACTORY_QUEUES => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2459,7 +2477,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PER_FACTORY_QUEUES {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_FALLING_DAMAGE {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2617,7 +2635,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PER_FACTORY_QUEUES
+            || snapshot_layout() != PHOBOS_FALLING_DAMAGE
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2722,7 +2740,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PER_FACTORY_QUEUES);
+        assert_eq!(snapshot_layout(), PHOBOS_FALLING_DAMAGE);
     }
 
     #[test]
@@ -2785,6 +2803,7 @@ mod tests {
                 PROCESSED_TYPE_INSIGNIA,
                 CRASH_ROT,
                 PER_FACTORY_DEMAND,
+                ON_PARACHUTED,
             ]
         );
 
@@ -2818,7 +2837,8 @@ mod tests {
                 WEED_STORAGE,
                 PROCESSED_TYPE_INSIGNIA,
                 CRASH_ROT,
-                PER_FACTORY_DEMAND
+                PER_FACTORY_DEMAND,
+                ON_PARACHUTED,
             ]
         );
 
@@ -2839,7 +2859,12 @@ mod tests {
         assert!(previous.absent_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT, PER_FACTORY_DEMAND]
+            &[
+                PROCESSED_TYPE_INSIGNIA,
+                CRASH_ROT,
+                PER_FACTORY_DEMAND,
+                ON_PARACHUTED,
+            ]
         );
     }
 
@@ -2851,7 +2876,7 @@ mod tests {
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[CRASH_ROT, PER_FACTORY_DEMAND]
+            &[CRASH_ROT, PER_FACTORY_DEMAND, ON_PARACHUTED]
         );
     }
 
@@ -2863,7 +2888,10 @@ mod tests {
         assert!(previous.absent_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
         assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[PER_FACTORY_DEMAND]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[PER_FACTORY_DEMAND, ON_PARACHUTED]
+        );
 
         let state = crate::sim::production::ProductionState::default();
         let old = save_codec::serialize_previous(&state, &previous).unwrap();
@@ -3435,7 +3463,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PER_FACTORY_QUEUES);
+            assert_eq!(migrated.layout, PHOBOS_FALLING_DAMAGE);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -3527,7 +3555,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PER_FACTORY_QUEUES
+            || snapshot_layout() != PHOBOS_FALLING_DAMAGE
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

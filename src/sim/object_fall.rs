@@ -1,8 +1,9 @@
 //! Retained ObjectClass fall state, shared by Techno and flaming Anim hosts.
 
 /// Object constructor5F3900 clears +2C/+84/+8D/+8E/+8F. ObjectAI5F3FBC
-/// updates the rate after movement and landing callbacks; landing clears only
-/// +8D.
+/// updates the rate after movement and landing callbacks; stock landing clears
+/// only +8D. Phobos `0x5F40B4` additionally clears +8F when the custom landing
+/// damage leaves the object alive.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ObjectFallState {
     rate: i32,
@@ -19,6 +20,11 @@ pub struct ObjectFallState {
     /// and writes it ([`Self::observe_falling_edge`]). Not in the world hash.
     #[serde(default)]
     was_falling: bool,
+    /// Phobos `TechnoExt::OnParachuted`, set while an in-air type change
+    /// starts a free fall and consumed by the landing hook. This is not
+    /// gamemd's Object+84 attached-Anim flag.
+    #[serde(default)]
+    on_parachuted: bool,
     dropped_as_bomb: bool,
 }
 
@@ -28,6 +34,7 @@ const DEFAULT_FALL_STATE: ObjectFallState = ObjectFallState {
     parachute_animation: None,
     falling: false,
     was_falling: false,
+    on_parachuted: false,
     dropped_as_bomb: false,
 };
 
@@ -77,10 +84,37 @@ impl ObjectFallState {
         self.dropped_as_bomb
     }
 
+    /// Phobos `TechnoExt::OnParachuted`: a transient marker set by the in-air
+    /// type-change branch and read once by the landing hook.
+    #[inline]
+    pub fn on_parachuted(&self) -> bool {
+        self.on_parachuted
+    }
+
+    /// Phobos `FootExt::UpdateTypeData` raises it when an in-air type change
+    /// starts a free fall onto a cell the new type can enter.
+    #[inline]
+    pub fn mark_on_parachuted(&mut self) {
+        self.on_parachuted = true;
+    }
+
+    /// Read-and-clear at the top of Phobos `ObjectClass_Update_FallingDown_ToDead`
+    /// (`0x5F4021`).
+    #[inline]
+    pub fn take_on_parachuted(&mut self) -> bool {
+        std::mem::take(&mut self.on_parachuted)
+    }
+
     #[inline]
     pub fn begin_bomb(&mut self) {
         self.falling = true;
         self.dropped_as_bomb = true;
+    }
+
+    /// Phobos `0x5F40B4`: a landing bomb that survives clears `IsABomb`.
+    #[inline]
+    pub fn clear_bomb(&mut self) {
+        self.dropped_as_bomb = false;
     }
 
     /// Ares 3.0 ObjectClass_SpawnParachuted_Animation (10047C60, hook

@@ -547,6 +547,11 @@
       "sourceHash": "c31c0868b488a11091c9a98294a892d1384e8b3f30fecb576dbd0901743bd62c",
       "translationHash": "ef073825a8155fa230ae79f2181f6fc49a37cc1a556274fbd2fe50cc817bf540"
     },
+    "de/phobos-falling-damage.md": {
+      "source": "en/phobos-falling-damage.md",
+      "sourceHash": "e07dee53274b0f6c6ea9cf3cbe09beeba029d04a4e2f93361952b45a8db61004",
+      "translationHash": "627223bb2a6072951efd9ca014c6def2f2038b3882bc8539a4d0b70fd8562d50"
+    },
     "de/phobos-decloak-damaged-targets.md": {
       "source": "en/phobos-decloak-damaged-targets.md",
       "sourceHash": "1706f658732aad2a26521ca7dadd6ac1224a94ad99e8e08a9a42a35707e75b31",
@@ -1436,6 +1441,11 @@
       "source": "en/phobos-custom-radiation.md",
       "sourceHash": "c31c0868b488a11091c9a98294a892d1384e8b3f30fecb576dbd0901743bd62c",
       "translationHash": "ba7728da4c34c4c788dbe44833222aa66371b4db643b4bf4168cf8b6f7728539"
+    },
+    "zh-CN/phobos-falling-damage.md": {
+      "source": "en/phobos-falling-damage.md",
+      "sourceHash": "e07dee53274b0f6c6ea9cf3cbe09beeba029d04a4e2f93361952b45a8db61004",
+      "translationHash": "2c798db1c255e37f820f75ef398b3dc70706ab22a7ba5385234fd5a4e3e0099b"
     },
     "zh-CN/phobos-decloak-damaged-targets.md": {
       "source": "en/phobos-decloak-damaged-targets.md",
