@@ -67,6 +67,11 @@ impl TeamView for TeamScriptState {
     }
 
     #[cfg(feature = "telemetry")]
+    fn task_force_id(&self) -> Option<InternedId> {
+        Self::task_force_id(self)
+    }
+
+    #[cfg(feature = "telemetry")]
     fn formed(&self) -> bool {
         Self::formed(self)
     }
