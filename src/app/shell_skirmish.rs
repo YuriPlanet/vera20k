@@ -396,6 +396,7 @@ impl App {
         frontend.skirmish_shell_state.choose_map_modal = None;
         frontend.skirmish_shell_state.validation_modal = None;
         frontend.skirmish_shell_state.game_options = None;
+        frontend.skirmish_shell_state.superweapons = None;
         // The presets page is a sub-page of the same dialog: leaving it must not
         // bring the page back with 遭遇戰.
         frontend.skirmish_shell_state.random_map_setup_modal = None;
@@ -747,7 +748,7 @@ impl App {
 
     /// Back from the Superweapons page: its rows become the profile's limits
     /// and the next scenario's rules.
-    fn close_skirmish_superweapons(
+    pub(super) fn close_skirmish_superweapons(
         platform: &PlatformState,
         config: &crate::app::config::Config,
         frontend: &mut FrontendState,

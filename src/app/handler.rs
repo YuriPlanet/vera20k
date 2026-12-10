@@ -1215,6 +1215,19 @@ impl App {
             );
             return true;
         }
+        // The Superweapons page lies over Game Options, so BACK leaves it
+        // first, as its Back button does.
+        if state.frontend.skirmish_shell_state.superweapons.is_some() {
+            Self::close_skirmish_superweapons(
+                &state.platform,
+                &state.config,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &mut state.process_assets,
+                &mut state.settings,
+            );
+            return true;
+        }
         if state.frontend.skirmish_shell_state.game_options.is_some() {
             Self::close_skirmish_game_options(
                 &state.platform,

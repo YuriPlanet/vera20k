@@ -36,7 +36,14 @@ pub(super) fn push_game_options_box(
     atlas: &SkirmishShellChromeAtlas,
     layout: &GameOptionsLayout,
 ) {
-    let Some(open) = frontend.skirmish_shell_state.game_options else {
+    let shell = &frontend.skirmish_shell_state;
+    // The Superweapons page is the top dialog while it is open. Syncing Game
+    // Options under it would push Game Options over the page, and the page's
+    // own sync would push the page again, on every redraw.
+    if shell.superweapons.is_some() {
+        return;
+    }
+    let Some(open) = shell.game_options else {
         return;
     };
     let Some(root) = sync(dialogs, &open, layout) else {
