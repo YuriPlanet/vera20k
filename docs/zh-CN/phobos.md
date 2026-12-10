@@ -19,6 +19,7 @@ VERA20K 为一部分 Phobos 扩展提供 Rust 原生行为。它不加载 Phobos
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
+- [AI 基地建造键](phobos-ai-base-building.md)
 - [AI spare power](phobos-power-surplus.md)
 - [单位耗电](phobos-unit-power.md)
 - [Target zone scan](phobos-target-zone.md)

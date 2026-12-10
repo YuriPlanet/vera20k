@@ -402,6 +402,42 @@ pub struct GeneralRules {
     /// house at `MaxIQLevels` (`0x004FC0FF`), and a human house's MakeAlly
     /// (`0x004F9C5F`), run Computer_Paranoid. Retail yes.
     pub paranoid: bool,
+    /// Phobos `[AI] AIAutoDeployMCV=` (default true). `RulesExt::ExtData`
+    /// reads it in `LoadBeforeTypeData`; the deploy gate is
+    /// `UnitClass_Mission_Guard_AIAutoDeployMCV @ 0x740A11` (Phobos
+    /// `Hooks.Placing.cpp`): `false` skips the Guard arm's Unload request at
+    /// `0x740A50` while the owner already has a Construction Yard
+    /// (`NumConYards > 0`).
+    pub ai_auto_deploy_mcv: bool,
+    /// Phobos `[AI] AISetBaseCenter=` (default true). The gate
+    /// `UnitClass_TryToDeploy_AISetBaseCenter @ 0x739889` skips the base-center
+    /// and RefreshBuildOptionsAfterDeploy block (`0x73992B`) while the owner
+    /// already has more than one Construction Yard (`NumConYards > 1`).
+    pub ai_set_base_center: bool,
+    /// Phobos `[AI] AIBiasSpawnCell=` (default false). The hook
+    /// `HouseClass_AIHouseUpdate_CheckAIBaseCenter @ 0x4FD538` re-centres the
+    /// base on the living Construction Yard nearest the house's spawn waypoint
+    /// when the owner has more than one; single-player campaigns ignore it
+    /// (`SessionClass::IsCampaign`).
+    pub ai_bias_spawn_cell: bool,
+    /// Phobos `[AI] AIForbidConYard=` (default false). Two gates:
+    /// `BaseClass_GetBaseNodeIndex_CheckValidBaseNode @ 0x42EB8E` rejects a
+    /// placed Construction Yard node, and
+    /// `BuildingClass_KickOutUnit_CleanUpAIBuildingSpace @ 0x4451F8` marks the
+    /// node placed and fails the build without placing. A computer house
+    /// therefore stops rebuilding and repairing its yard.
+    pub ai_forbid_con_yard: bool,
+    /// Phobos `[AI] AINodeWallsOnly=` (default false). The gates
+    /// `MapClass_BuildingToFirestormWall_SkipExtraWalls @ 0x5885D1` and
+    /// `MapClass_BuildingToWall_SkipExtraWalls @ 0x5887C1` connect a wall run
+    /// only from a cell that is one of the house's base nodes (same cell and
+    /// wall type); a computer house only.
+    pub ai_node_walls_only: bool,
+    /// Phobos `[AI] AICleanWallNode=` (default false). The
+    /// `BuildingClass_KickOutUnit_CleanUpAIBuildingSpace @ 0x4451F8` gate
+    /// refuses a wall whose eight neighbours hold no `ProtectWithWall=`
+    /// building; the failure path (`0x4454E6`) removes the wall node.
+    pub ai_clean_wall_node: bool,
     /// Low byte of `CliffBackImpassability=` in `[General]`, as
     /// `read_cliff_back_impassability` reads it. Byte 0 skips the scan; only
     /// byte 2 can write Rock.
@@ -2205,6 +2241,12 @@ impl Default for GeneralRules {
             ally_change_allowed: true,
             comp_easy_bonus: true,
             paranoid: true,
+            ai_auto_deploy_mcv: true,
+            ai_set_base_center: true,
+            ai_bias_spawn_cell: false,
+            ai_forbid_con_yard: false,
+            ai_node_walls_only: false,
+            ai_clean_wall_node: false,
             tunnel_speed: SimFixed::ONE,
             missile_rot_var: 0.25,
             safety_altitude: 500,
@@ -2979,6 +3021,20 @@ impl GeneralRules {
         // Constructor66760E..66761E supplies PathDelay0.016 and blockage60.
         let ai = ini.section_or_empty("AI");
         let paranoid = ai.read_bool("Paranoid", defaults.paranoid);
+        // Phobos `RulesExt::ExtData::LoadBeforeTypeData` reads these six
+        // `[AI]` keys beside Paranoid; each one's presence is a Phobos input.
+        let ai_auto_deploy_mcv =
+            phobos_read(|| ai.read_bool("AIAutoDeployMCV", defaults.ai_auto_deploy_mcv));
+        let ai_set_base_center =
+            phobos_read(|| ai.read_bool("AISetBaseCenter", defaults.ai_set_base_center));
+        let ai_bias_spawn_cell =
+            phobos_read(|| ai.read_bool("AIBiasSpawnCell", defaults.ai_bias_spawn_cell));
+        let ai_forbid_con_yard =
+            phobos_read(|| ai.read_bool("AIForbidConYard", defaults.ai_forbid_con_yard));
+        let ai_node_walls_only =
+            phobos_read(|| ai.read_bool("AINodeWallsOnly", defaults.ai_node_walls_only));
+        let ai_clean_wall_node =
+            phobos_read(|| ai.read_bool("AICleanWallNode", defaults.ai_clean_wall_node));
         // RulesProcess668EC0 reaches 671EA0 independently of ReadGeneral too.
         let allies_allowed = ini
             .section_or_empty("MultiplayerDialogSettings")
@@ -3115,6 +3171,12 @@ impl GeneralRules {
                 allies_allowed,
                 ally_change_allowed,
                 paranoid,
+                ai_auto_deploy_mcv,
+                ai_set_base_center,
+                ai_bias_spawn_cell,
+                ai_forbid_con_yard,
+                ai_node_walls_only,
+                ai_clean_wall_node,
                 psychic_reveal_activate_sound,
                 psychic_reveal_radius,
                 extra_unit_light,
@@ -3405,6 +3467,12 @@ impl GeneralRules {
             ally_change_allowed,
             comp_easy_bonus: defaults.comp_easy_bonus,
             paranoid,
+            ai_auto_deploy_mcv,
+            ai_set_base_center,
+            ai_bias_spawn_cell,
+            ai_forbid_con_yard,
+            ai_node_walls_only,
+            ai_clean_wall_node,
             // Saturating: an out-of-range literal scans as infinity.
             tunnel_speed: SimFixed::saturating_from_num(
                 general.read_double("TunnelSpeed", 1.0) as f32

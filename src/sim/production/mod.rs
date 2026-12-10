@@ -145,6 +145,8 @@ pub(crate) use self::production_tech::factory_category_for_building;
 pub(crate) use self::wall_placement::{
     autofill_walls, linked_overlay_id as linked_wall_overlay_id,
 };
+#[cfg(test)]
+pub(crate) use self::wall_placement::wall_cell_is_base_node;
 
 #[cfg(test)] // shared by test groups
 #[path = "production_tests.rs"]

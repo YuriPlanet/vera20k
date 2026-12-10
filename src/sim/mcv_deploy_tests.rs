@@ -2,6 +2,7 @@ use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::deploy::can_deploy_slash_unload;
+use crate::sim::house_state::HouseState;
 use crate::sim::movement::FacingClass;
 use crate::sim::world::TickResult;
 
@@ -368,7 +369,7 @@ fn continuation_result_and_rotation_edge_match_original_blocks() {
             finish_initial_attempt(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
-            &sim.substrate.miners,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
@@ -496,4 +497,75 @@ fn try_to_deploy_sites_match_the_original_table() {
         })
         .collect();
     assert_eq!(native, TRY_TO_DEPLOY_SITES);
+}
+
+/// Phobos `[AI] AIAutoDeployMCV=` (`UnitClass_Mission_Guard_AIAutoDeployMCV @
+/// 0x740A11`): with the key off, a base-building computer house that already
+/// owns a Construction Yard no longer queues Unload in Guard.
+#[test]
+fn ai_auto_deploy_mcv_skips_the_guard_unload_with_a_yard() {
+    let text = "[General]\nAIAlternateProductionCreditCutoff=2000\n[AI]\nBuildConst=YARD\n\
+        [BuildingTypes]\n0=YARD\n[VehicleTypes]\n0=AMCV\n\
+        [YARD]\nStrength=1000\nConstructionYard=yes\n\
+        [AMCV]\nStrength=1000\nSpeed=5\nDeploysInto=YARD\n\
+        [Clear]\nBuildable=yes\n";
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(text),
+        &IniFile::from_str("[YARD]\nFoundation=2x2\n[AMCV]\n"),
+    )
+    .unwrap();
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    let owner = sim.interner.intern("AIHouse");
+    let country = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(owner, 0, Some(country), false, 10_000, 10));
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_ai_activation_for_test(crate::sim::house_state::HouseAiActivationLatches {
+            auto_base_building: true,
+            ..Default::default()
+        });
+    sim.spawn_object("YARD", "AIHouse", 12, 12, 0, &rules)
+        .unwrap();
+    assert!(
+        crate::sim::ai_base_building::owner_has_con_yard(
+            &sim.substrate.entities,
+            &sim.interner,
+            &rules,
+            owner,
+        ),
+        "the spawned yard is a Construction Yard"
+    );
+    let mcv = sim
+        .spawn_object("AMCV", "AIHouse", 20, 22, 0, &rules)
+        .unwrap();
+
+    let unload = |rules: &RuleSet| {
+        guard_queues_unload(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &sim.ext_modules,
+            mcv,
+            rules,
+        )
+    };
+    assert!(unload(&rules), "the default still queues Unload");
+
+    rules.general.ai_auto_deploy_mcv = false;
+    rules.set_phobos_for_test(true);
+    assert!(
+        !unload(&rules),
+        "a house that already owns a yard keeps its MCV in Guard"
+    );
+    rules.set_phobos_for_test(false);
+    assert!(
+        unload(&rules),
+        "with the Phobos switch off the key does nothing"
+    );
 }

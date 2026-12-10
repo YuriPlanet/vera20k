@@ -211,6 +211,16 @@ impl BasePlanState {
         selected
     }
 
+    /// Phobos `[AI] AIForbidConYard=`: the KickOutUnit gate marks the node
+    /// placed without a building (`pBaseNode->Placed = true; Attempts = 0`,
+    /// `0x4451F8`).
+    pub fn mark_placed(&mut self, index: usize) {
+        if let Some(node) = self.nodes.get_mut(index) {
+            node.filled = true;
+            node.retry_count = 0;
+        }
+    }
+
     /// Apply the BuildingClass Limbo BasePlan invalidation pass.
     ///
     /// Native authority is `FUN_0050A490 @ 0x0050A490`, called by

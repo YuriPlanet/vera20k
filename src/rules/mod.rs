@@ -136,6 +136,9 @@ pub mod npatch_switch;
 pub mod invulnerability_rules;
 pub mod phobos_parallel_ai_queues;
 pub mod phobos_switch;
+#[cfg(all(test, tests_rules_o_z))]
+#[path = "phobos_ai_base_building_tests.rs"]
+mod phobos_ai_base_building_tests;
 #[cfg(all(test, tests_rules_o_z, feature = "phobos"))]
 #[path = "phobos_infantry_deploy_tests.rs"]
 mod phobos_infantry_deploy_tests;

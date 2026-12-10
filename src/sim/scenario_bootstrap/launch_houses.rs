@@ -3,10 +3,10 @@
 //! shroud option and the AI opening credit grant.
 
 use super::{
-    NativeStartAssignment, PreFillScenarioPrefixPlanError,
-    StockOfflinePrefixProjection, ares_place_starting_construction_yard,
-    ares_settle_starting_construction_yards, launch_mcv_type_for_country, place_starting_mcv,
-    place_unholy_base_units, seed_starting_extra_units_with_overlay_registry,
+    NativeStartAssignment, PreFillScenarioPrefixPlanError, StockOfflinePrefixProjection,
+    ares_place_starting_construction_yard, ares_settle_starting_construction_yards,
+    launch_mcv_type_for_country, place_starting_mcv, place_unholy_base_units,
+    seed_starting_extra_units_with_overlay_registry,
 };
 use crate::map::houses::{HouseRoster, normalize_house_name};
 use crate::map::map_file::MapFile;
@@ -581,7 +581,10 @@ fn apply_resolved_skirmish_launch_session(
         );
     }
 
-    let bounds = crate::sim::scenario_bootstrap::native_start_bounds_from_session(sim.session(), resolved_terrain);
+    let bounds = crate::sim::scenario_bootstrap::native_start_bounds_from_session(
+        sim.session(),
+        resolved_terrain,
+    );
     let (_starts, start_assignment) = match start_resolution {
         LaunchStartResolution::Prefix(plan) => {
             // The same immutable table already drove the first loading markers.

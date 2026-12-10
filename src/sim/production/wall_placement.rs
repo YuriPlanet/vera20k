@@ -178,6 +178,38 @@ pub(super) fn autofill_cells(
     cells
 }
 
+/// Phobos `AINodeWallsOnly=yes` (`0x5887C1`, `0x5885D1`): the cell the run
+/// extends into (`origin + direction`) must be one of the house's base nodes of
+/// the same wall type.
+pub(crate) fn wall_cell_is_base_node(
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    object_type: &ObjectType,
+    cell: (u16, u16),
+) -> bool {
+    let (Some(type_index), Ok(rx), Ok(ry)) = (
+        rules.building_type_index(&object_type.id),
+        i16::try_from(cell.0),
+        i16::try_from(cell.1),
+    ) else {
+        return false;
+    };
+    houses.get(&owner).is_some_and(|house| {
+        house.base_plan().nodes().iter().any(|node| {
+            node.type_or_control == type_index
+                && crate::sim::base_plan::unpack_base_plan_cell(node.packed_cell) == (rx, ry)
+        })
+    })
+}
+
+fn offset_cell(origin: (u16, u16), dx: i32, dy: i32) -> Option<(u16, u16)> {
+    Some((
+        u16::try_from(i32::from(origin.0) + dx).ok()?,
+        u16::try_from(i32::from(origin.1) + dy).ok()?,
+    ))
+}
+
 /// `MapClass588750`: after successful origin Unlimbo, construct every filler
 /// nearest-to-click in cardinal order and call its ordinary Building Unlimbo.
 /// Both HousePlace4FB29A and BuildingExit445408 reach this same scan.
@@ -194,7 +226,24 @@ pub(crate) fn autofill_walls(
     let Some(overlay_id) = linked_overlay_id(object_type, registry) else {
         return;
     };
-    for direction in CARDINAL_DIRECTIONS {
+    // Phobos `AINodeWallsOnly=yes` (`MapClass_BuildingToWall_SkipExtraWalls @
+    // 0x5887C1` and `MapClass_BuildingToFirestormWall_SkipExtraWalls @
+    // 0x5885D1`): per direction, the cell the run extends into (origin plus
+    // the direction step; the hook's count is zeroed for each direction at
+    // `0x58878C`) must be a base node of that wall type. A direction whose
+    // adjacent cell is not a node is skipped whole.
+    let node_gate = rules.phobos()
+        && rules.general.ai_node_walls_only
+        && !crate::sim::world::owner_is_human(&sim.session, &sim.houses, owner);
+    for (dx, dy) in CARDINAL_DIRECTIONS {
+        if node_gate {
+            let Some(cell) = offset_cell(origin, dx, dy) else {
+                continue;
+            };
+            if !wall_cell_is_base_node(&sim.houses, rules, owner, object_type, cell) {
+                continue;
+            }
+        }
         let gap = scan_autofill_direction(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
@@ -214,7 +263,7 @@ pub(crate) fn autofill_walls(
             origin,
             owner,
             overlay_id,
-            direction,
+            (dx, dy),
             None,
         );
         for (rx, ry) in gap {
