@@ -444,6 +444,44 @@ impl ProcessAssets {
         }
     }
 
+    /// The superweapon names the loaded rules carry, in `[SuperWeaponTypes]`
+    /// order, for the Game Options' Superweapons page.
+    pub(crate) fn superweapon_entries(&self) -> Vec<(String, String)> {
+        let Some(rules) = self.native_rules.as_ref() else {
+            return Vec::new();
+        };
+        let root = rules.selected_rules_root();
+        crate::rules::personal_rules::superweapon_names(root)
+            .into_iter()
+            .map(|name| {
+                // The page shows the superweapon's own caption; a type without
+                // `UIName=` keeps its name, as the sidebar does.
+                let caption = root
+                    .section(&name)
+                    .and_then(|section| section.read_name("UIName", 0x20))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| name.clone());
+                (name, caption)
+            })
+            .collect()
+    }
+
+    /// The Game Options' Superweapons page: the next offline scenario's rules
+    /// read it, as the limit above.
+    pub(crate) fn set_superweapon_limits(
+        &mut self,
+        limits: &std::collections::BTreeMap<String, u8>,
+    ) {
+        self.personal_rules.clear_superweapon_limits();
+        for (name, limit) in limits {
+            self.personal_rules
+                .set_superweapon_limit_for(name, i32::from(*limit));
+        }
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_superweapon_limits(limits);
+        }
+    }
+
     /// The Options page's Building Production Queue: the next offline
     /// scenario's rules read it.
     pub(crate) fn set_building_production_queue(&mut self, on: bool) {

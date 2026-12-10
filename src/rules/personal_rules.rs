@@ -31,6 +31,14 @@ pub struct PersonalRules {
     /// reads it from the rules every peer, save and replay reads. A network
     /// room shares its host's ([`HostRules`](crate::skirmish_launch::HostRules)).
     building_production_queue: bool,
+    /// The per-superweapon limits (`[VERA] SuperweaponLimits=` in VERA.INI and
+    /// the Game Options' Superweapons page). Keyed by the name
+    /// `SuperWeapon=`/`SuperWeapon2=` writes, so a mod's own supers are
+    /// reached by the name the engine reads. A value is that superweapon's
+    /// most, 0 keeping it out of the game; a superweapon without an entry
+    /// follows [`Self::superweapon_limit`]. Empty while none is set on its own.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    superweapon_limits: std::collections::BTreeMap<String, u8>,
     /// VERA experimental: the Experimental page's per-factory production
     /// queues box (`[VERA] PerFactoryQueues=` under `ExperimentalMaster=` in
     /// VERA.INI). Every factory building has its own production queue: it
@@ -122,6 +130,25 @@ impl PersonalRules {
         self.original_ai
     }
 
+    /// The per-superweapon limits the Game Options' Superweapons page writes,
+    /// keyed by the name `SuperWeapon=` writes.
+    pub fn superweapon_limits(&self) -> &std::collections::BTreeMap<String, u8> {
+        &self.superweapon_limits
+    }
+
+    /// Sets one superweapon's own limit from that page: 0 keeps it out of the
+    /// game and a larger value is at most [`SUPERWEAPON_LIMIT_MAX`]. Taking
+    /// the entry back is [`Self::clear_superweapon_limits`], which returns the
+    /// superweapon to [`Self::superweapon_limit`].
+    pub fn set_superweapon_limit_for(&mut self, name: &str, limit: i32) {
+        let limit = limit.clamp(0, i32::from(SUPERWEAPON_LIMIT_MAX)) as u8;
+        self.superweapon_limits.insert(name.to_string(), limit);
+    }
+
+    pub fn clear_superweapon_limits(&mut self) {
+        self.superweapon_limits.clear();
+    }
+
     pub fn set_fix_original_bugs(&mut self, on: bool) {
         self.fix_original_bugs = on;
     }
@@ -148,6 +175,7 @@ impl PersonalRules {
     fn changes_rules(&self) -> bool {
         self.terrain_deformation
             || self.superweapon_limit != 0
+            || !self.superweapon_limits.is_empty()
             || self.building_production_queue
             || self.original_ai
             || self.fix_original_bugs
@@ -180,8 +208,12 @@ impl PersonalRules {
             return Cow::Borrowed(root);
         }
         let mut options = String::new();
-        if self.superweapon_limit != 0 {
-            options.push_str(&superweapon_limit(root, self.superweapon_limit));
+        if self.superweapon_limit != 0 || !self.superweapon_limits.is_empty() {
+            options.push_str(&superweapon_limit(
+                root,
+                self.superweapon_limit,
+                &self.superweapon_limits,
+            ));
         }
         if self.terrain_deformation {
             options.push_str(&terrain_deformation(root));
@@ -224,6 +256,11 @@ impl PersonalRules {
         }
         if self.superweapon_limit != 0 {
             header.push_str(&format!("SuperweaponLimit={}\n", self.superweapon_limit));
+        }
+        // The page is its own switch: it hashes even while the global limit is
+        // Off, so two rooms that differ only on it still refuse each other.
+        for (name, limit) in &self.superweapon_limits {
+            header.push_str(&format!("SuperweaponLimits.{name}={limit}\n"));
         }
         if self.building_production_queue {
             header.push_str("BuildingProductionQueue=yes\n");
@@ -364,36 +401,139 @@ pub const fn admitted_superweapon_limit(limit: i32) -> u8 {
     }
 }
 
+/// The superweapon names the Game Options' Superweapons page lists: the ones
+/// a building with a `BuildLimit=` of its own gives through `SuperWeapon=` or
+/// `SuperWeapon2=`, which are the ones a row can change. They come in
+/// `[SuperWeaponTypes]` order, then any the list leaves out in
+/// `[BuildingTypes]` order. A name is listed once.
+pub fn superweapon_names(root: &IniFile) -> Vec<String> {
+    let mut given: Vec<&str> = Vec::new();
+    let buildings = root.section_or_empty("BuildingTypes");
+    for name in buildings.keys().filter_map(|key| buildings.read_name(key, 0x20)) {
+        let Some(building) = root.section(name) else {
+            continue;
+        };
+        if !(1..i32::MAX).contains(&building.read_int("BuildLimit", i32::MAX)) {
+            continue;
+        }
+        for field in ["SuperWeapon", "SuperWeapon2"] {
+            if let Some(superweapon) = building.read_name(field, 0x20) {
+                if !superweapon.is_empty() && !given.contains(&superweapon) {
+                    given.push(superweapon);
+                }
+            }
+        }
+    }
+    let supers = root.section_or_empty("SuperWeaponTypes");
+    let mut names: Vec<String> = Vec::new();
+    let listed = supers.keys().filter_map(|key| supers.read_name(key, 0x20));
+    for name in listed.chain(given.iter().copied()) {
+        if given.contains(&name) && !names.iter().any(|seen| seen == name) {
+            names.push(name.to_string());
+        }
+    }
+    names
+}
+
+/// The Game Options' per-superweapon page as `[VERA] SuperweaponLimits=`
+/// writes it: `Name=Value` pairs joined by commas, in name order.
+pub fn format_superweapon_limits(
+    limits: &std::collections::BTreeMap<String, u8>,
+) -> String {
+    limits
+        .iter()
+        .map(|(name, limit)| format!("{name}={limit}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Reads [`format_superweapon_limits`] back. A pair without `=`, a name the
+/// rules never read, or a value outside 0 to [`SUPERWEAPON_LIMIT_MAX`] is
+/// dropped, so a hand-edited profile line cannot reach the rules.
+pub fn parse_superweapon_limits(text: &str) -> std::collections::BTreeMap<String, u8> {
+    let mut limits = std::collections::BTreeMap::new();
+    for pair in text.split(',') {
+        let Some((name, value)) = pair.split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        let Ok(value) = value.trim().parse::<i32>() else {
+            continue;
+        };
+        if name.is_empty() || !(0..=i32::from(SUPERWEAPON_LIMIT_MAX)).contains(&value) {
+            continue;
+        }
+        limits.insert(name.to_string(), value as u8);
+    }
+    limits
+}
+
 /// Superweapon Limit's rules: each `[BuildingTypes]` entry of `root` whose
 /// `SuperWeapon=` or `SuperWeapon2=` names a Super and whose positive
 /// `BuildLimit=` is below `limit` (retail's six superweapons, each limited
 /// to one) may be built `limit` times, each charging its own shot. A building with
 /// no limit, such as a Battle Lab or a radar, keeps the house's one charge.
+/// `per_superweapon` narrows this name by name: a superweapon named there takes
+/// its own value instead, 0 leaving its building unbuildable, and a building
+/// giving several supers takes the narrowest one.
 /// Names read as the Rules reader reads them: list entries and Supers into
 /// 32 bytes (`RulesClass::Process @ 0x00668BF0`), `BuildLimit=` with its
 /// constructor's default, no limit.
-fn superweapon_limit(root: &IniFile, limit: u8) -> String {
+fn superweapon_limit(
+    root: &IniFile,
+    limit: u8,
+    per_superweapon: &std::collections::BTreeMap<String, u8>,
+) -> String {
     let list = root.section_or_empty("BuildingTypes");
     let mut options = String::new();
     for name in list.keys().filter_map(|key| list.read_name(key, 0x20)) {
         let Some(building) = root.section(name) else {
             continue;
         };
-        let provides = ["SuperWeapon", "SuperWeapon2"].into_iter().any(|key| {
-            building
-                .read_name(key, 0x20)
-                .is_some_and(|sw| !crate::rules::ini_parser::is_native_none_type_name(sw))
-        });
+        // The supers this building gives, as the Rules reader reads the names.
+        let mut provided: Vec<&str> = Vec::new();
+        for key in ["SuperWeapon", "SuperWeapon2"] {
+            if let Some(sw) = building.read_name(key, 0x20)
+                && !crate::rules::ini_parser::is_native_none_type_name(sw)
+            {
+                provided.push(sw);
+            }
+        }
+        if provided.is_empty() {
+            continue;
+        }
+        // Counted as the constructor does: no `BuildLimit=` is no limit, so
+        // only a building retail already limits can be raised or lowered here.
         let own = building.read_int("BuildLimit", i32::MAX);
-        if provides && (1..i32::from(limit)).contains(&own) {
+        if !(1..i32::MAX).contains(&own) {
+            continue;
+        }
+        // A superweapon named on the page speaks for its building. A building
+        // that gives several takes the narrowest limit among them, so one
+        // superweapon set to zero keeps the whole building out of the game.
+        let named = provided
+            .iter()
+            .filter_map(|sw| per_superweapon.get(*sw).copied())
+            .min();
+        let effective = match named {
+            // A named limit is exact: it raises, lowers, or at 0 keeps the
+            // superweapon out of the game.
+            Some(value) => value,
+            // An unnamed one follows Superweapon Limit, and only a building
+            // below it is raised, as before this page existed.
+            None if limit != 0 && (1..i32::from(limit)).contains(&own) => limit,
+            None => continue,
+        };
+        if effective == 0 {
+            options.push_str(&format!("[{name}]\nBuildLimit=0\n"));
+        } else {
             options.push_str(&format!(
-                "[{name}]\nBuildLimit={limit}\nSuperWeaponPerBuilding=yes\n"
+                "[{name}]\nBuildLimit={effective}\nSuperWeaponPerBuilding=yes\n"
             ));
         }
     }
     options
 }
-
 #[cfg(all(test, tests_rules_o_z))]
 mod tests {
     use super::*;
@@ -748,5 +888,106 @@ mod tests {
             scenario(99),
             ([(20, true), (i32::MAX, false), (1, false)], true)
         );
+    }
+
+    #[test]
+    fn the_page_lists_each_superweapon_once_in_list_order_then_by_building() {
+        let root = IniFile::from_str(
+            "[SuperWeaponTypes]\n0=NukeSpecial\n1=IronCurtainSpecial\n\
+             [BuildingTypes]\n0=NAMISL\n1=GAIRON\n2=GATECH\n\
+             [NAMISL]\nSuperWeapon=NukeSpecial\nBuildLimit=1\n\
+             [GAIRON]\nSuperWeapon=ChronosphereSpecial\nBuildLimit=1\n\
+             [GATECH]\nSuperWeapon2=IronCurtainSpecial\nBuildLimit=1\n",
+        );
+        assert_eq!(
+            superweapon_names(&root),
+            [
+                "NukeSpecial".to_string(),
+                "IronCurtainSpecial".to_string(),
+                "ChronosphereSpecial".to_string(),
+            ]
+        );
+    }
+
+    /// A row changes only a building with a `BuildLimit=` of its own, so a
+    /// superweapon no such building gives has no row: the spy plane and the
+    /// paradrops come from buildings a house may build freely.
+    #[test]
+    fn the_page_lists_only_superweapons_a_limited_building_gives() {
+        let root = IniFile::from_str(
+            "[SuperWeaponTypes]\n0=NukeSpecial\n1=SpyPlaneSpecial\n2=ParaDropSpecial\n\
+             [BuildingTypes]\n0=NAMISL\n1=NARADR\n2=CAAIRP\n\
+             [NAMISL]\nSuperWeapon=NukeSpecial\nBuildLimit=1\n\
+             [NARADR]\nSuperWeapon=SpyPlaneSpecial\n\
+             [CAAIRP]\nSuperWeapon=ParaDropSpecial\nBuildLimit=-1\n",
+        );
+        assert_eq!(superweapon_names(&root), ["NukeSpecial".to_string()]);
+    }
+
+    #[test]
+    fn a_named_row_leaves_a_building_without_a_build_limit_alone() {
+        let root = b"[BuildingTypes]\n0=NAMISL\n1=NARADR\n2=AMRADR\n\
+            [NAMISL]\nSuperWeapon=NukeSpecial\nBuildLimit=1\n\
+            [NARADR]\nSuperWeapon=SpyPlaneSpecial\n\
+            [AMRADR]\nSuperWeapon=AmericanParaDropSpecial\n";
+        let mut owner = sources(root)
+            .into_owner(Default::default(), Default::default())
+            .unwrap();
+        let mut limits = std::collections::BTreeMap::new();
+        limits.insert("NukeSpecial".to_string(), 0u8);
+        limits.insert("SpyPlaneSpecial".to_string(), 0u8);
+        limits.insert("AmericanParaDropSpecial".to_string(), 3u8);
+        owner.set_superweapon_limits(&limits);
+        let (rules, _, _, _) = owner
+            .load_scenario(
+                NativeScenarioRulesPrefix::NonCampaign(None),
+                &IniFile::empty(),
+            )
+            .unwrap()
+            .into_parts();
+        let building = |name: &str| {
+            let object = rules.object(name).unwrap();
+            (object.build_limit, object.super_weapon_per_building)
+        };
+        assert_eq!(building("NAMISL"), (0, false));
+        // The radar buildings keep no limit and the house's one charge,
+        // whatever their rows say.
+        assert_eq!(building("NARADR"), (i32::MAX, false));
+        assert_eq!(building("AMRADR"), (i32::MAX, false));
+    }
+    #[test]
+    fn a_named_superweapon_takes_its_own_limit_and_zero_keeps_it_out() {
+        let root = b"[BuildingTypes]\n0=NAMISL\n1=GAIRON\n2=GATECH\n\
+            [NAMISL]\nSuperWeapon=NukeSpecial\nBuildLimit=1\n\
+            [GAIRON]\nSuperWeapon=IronCurtainSpecial\nBuildLimit=1\n\
+            [GATECH]\nSuperWeapon=IonCannonSpecial\nSuperWeapon2=NukeSpecial\n\
+            BuildLimit=1\n";
+        let limits = |nuke: i32, ion: i32| {
+            let mut owner = sources(root)
+                .into_owner(Default::default(), Default::default())
+                .unwrap();
+            let mut limits = std::collections::BTreeMap::new();
+            limits.insert("NukeSpecial".to_string(), nuke as u8);
+            limits.insert("IonCannonSpecial".to_string(), ion as u8);
+            owner.set_superweapon_limits(&limits);
+            let (rules, _, _, _) = owner
+                .load_scenario(
+                    NativeScenarioRulesPrefix::NonCampaign(None),
+                    &IniFile::empty(),
+                )
+                .unwrap()
+                .into_parts();
+            let building = |name: &str| {
+                let object = rules.object(name).unwrap();
+                (object.build_limit, object.super_weapon_per_building)
+            };
+            [building("NAMISL"), building("GAIRON"), building("GATECH")]
+        };
+        // A named superweapon takes its own value and leaves the ones the page
+        // did not name on Superweapon Limit, which is off here.
+        assert_eq!(limits(4, 2), [(4, true), (1, false), (2, true)]);
+        // Zero keeps that superweapon's building out of the game, and the
+        // building that gives two supers follows the narrower of them.
+        assert_eq!(limits(0, 3), [(0, false), (1, false), (0, false)]);
     }
 }

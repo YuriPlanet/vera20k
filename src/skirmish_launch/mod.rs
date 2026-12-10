@@ -649,7 +649,9 @@ impl HostRules {
 
     /// The host's own rules as its room shares them: its Terrain Deformation
     /// box, Superweapon Limit, Building Production Queue and Fix Original
-    /// Gameplay Bugs box.
+    /// Gameplay Bugs box. The Game Options' Superweapons page stays the
+    /// player's own: the lobby takes only the room rules it knows, so a room
+    /// plays the Superweapon Limit alone.
     pub fn from_own(own: &PersonalRules) -> Self {
         Self {
             terrain_deformation: own.terrain_deformation(),
@@ -1937,6 +1939,41 @@ pub fn battle_session(
 mod tests {
     use super::*;
 
+    /// A room does not carry the Superweapons page: the lobby takes only
+    /// the room rules it knows, so a host's rows stay out of what the room
+    /// sends and plays, and its Superweapon Limit goes as before.
+    #[test]
+    fn a_room_does_not_carry_the_superweapons_page() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_superweapon_limit_for("NukeSpecial", 0);
+        own.set_superweapon_limit_for("IronCurtainSpecial", 4);
+        let shared = HostRules::from_own(&own);
+        assert!(shared.is_empty());
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::json!({})
+        );
+        assert!(
+            shared
+                .personal_rules()
+                .unwrap()
+                .superweapon_limits()
+                .is_empty()
+        );
+        own.set_superweapon_limit(6);
+        let shared = HostRules::from_own(&own);
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::json!({"superweapon_limit": 6})
+        );
+        assert!(
+            shared
+                .personal_rules()
+                .unwrap()
+                .superweapon_limits()
+                .is_empty()
+        );
+    }
     /// A room sends its host's Superweapon Limit as the number, and a guest
     /// plays one past the slider's end at the most it allows.
     #[test]

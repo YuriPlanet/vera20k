@@ -85,3 +85,23 @@ Not covered yet: a building switched off or under EMP keeps charging its own sho
 building keeps the superweapon granted; with Ares, its own nuke launch still uses one silo; the
 Phobos superweapon sidebar shows no count; and the computer players build their base from their own
 lists, so they rarely build more than one of each.
+
+## Each superweapon on its own
+
+**Game Options** also carries a **Superweapons** button, whose page lists each
+superweapon a building with a build limit gives (the same buildings **Superweapon
+Limit** changes) with its own slider: a house
+may build that superweapon's buildings up to the value, and **0 keeps it out of
+the game**. A row left alone follows **Superweapon Limit** as before, so the page
+is an override and not a second global setting. A building that gives two
+superweapons follows the narrower of their values, so one superweapon at 0 leaves
+that building unbuildable.
+
+The page writes `[VERA] SuperweaponLimits=` as `Name=Value` pairs, and the rules
+composer sets those buildings' `BuildLimit=` (with `SuperWeaponPerBuilding=yes`
+above 1) per superweapon name, so a mod's own supers are reached by the name the
+engine reads rather than by a table here. A row above 1 counts one charged shot
+per building, exactly as the global limit does; a row at 0 removes the building
+from the sidebar. The page is for skirmish: a LAN or online room plays its
+host's Superweapon Limit without the page, and a save keeps the rules it was
+started with.
