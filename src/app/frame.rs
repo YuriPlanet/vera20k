@@ -1665,6 +1665,9 @@ impl App {
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
+            let now_u32 = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
+            let pass_lapsed =
+                crate::app::shell_wol::relay_pass_lapsed(state.frontend.wol.as_ref(), now_u32);
             crate::app::input::messages::show_status_notices(
                 &state.platform,
                 &state.renderer,
@@ -1674,6 +1677,7 @@ impl App {
                 rules_source,
                 &state.shell_rules,
                 &state.settings,
+                pass_lapsed,
             );
             crate::app::input::messages::update(
                 &state.platform,

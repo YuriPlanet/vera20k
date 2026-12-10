@@ -66,7 +66,7 @@ impl Worker {
     }
 }
 
-pub(in crate::app::shell_wol::live_service) struct Finished {
+pub(crate) struct Finished {
     visit: Weak<()>,
     active: Weak<()>,
     transfer: u64,
@@ -320,6 +320,7 @@ mod tests {
     ) -> anyhow::Result<Option<crate::rules::room_inis::RoomIniPack>> {
         let mut client = Client::new(
             Arc::new(AtomicBool::new(false)),
+            "test-build".into(),
             ureq::Agent::new_with_defaults(),
             String::new(),
         );
@@ -419,6 +420,7 @@ mod tests {
     fn a_replaced_maps_upload_still_delivers_room_events_without_advancing_the_new_transfer() {
         let mut client = Client::new(
             Arc::new(AtomicBool::new(false)),
+            "test-build".into(),
             ureq::Agent::new_with_defaults(),
             String::new(),
         );

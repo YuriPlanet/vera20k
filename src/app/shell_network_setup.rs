@@ -23,7 +23,7 @@ pub(crate) use service::{
 };
 mod team_menus;
 mod teams;
-pub(crate) use teams::{lobby_refused_newest_option, lobby_refused_option, starts_needed};
+pub(crate) use teams::{lobby_refused_newest_option, lobby_refused_option};
 pub(crate) mod view;
 mod wol;
 pub(crate) use actions::{
@@ -513,19 +513,7 @@ pub(crate) fn external(protocol: Option<&NetworkSetupProtocol>) -> bool {
     protocol.is_some_and(|protocol| protocol.external)
 }
 
-/// The network visit an external launch enters: GameMode 4 (relay) or 3
-/// (direct LAN) with the launcher's canonical session admitted as this
-/// client's setup. Source 0 is the room owner, as in the lobby's
-/// `game_started` users, and the direct host.
-pub(crate) fn accept_external_session(
-    session: &mut crate::app::match_runtime::session::MatchSession,
-    launch: SkirmishLaunchSession,
-    context: crate::app::match_runtime::session::NetworkReturnContext,
-) -> anyhow::Result<()> {
-    let host = launch.local_player_index == 0;
-    session.enter_network(context);
-    session.accept_network_setup(launch, host, None, false)
-}
+pub(crate) use crate::app::match_protocol::network_setup::accept_external_session;
 
 /// Install an external launch's setup without a dialog
 /// (`NetworkSetupProtocol::dialogless`): the launcher already agreed the

@@ -1641,7 +1641,7 @@ impl LiveRoundFlow {
                         self.config.as_ref().is_some_and(|config| config.latency),
                     )? =>
             {
-                if crate::app::shell_wol::online_cleanup_pending(
+                if crate::app::shell_wol_driver::online_cleanup_pending(
                     &state.frontend,
                     &state.match_state,
                 ) {
@@ -1678,7 +1678,7 @@ impl LiveRoundFlow {
                     "visits_retired":visits_retired,"setup_retired":setup_retired,
                     "transport_retired":transport_retired,"session_retired":session_retired,
                     "scenario_retired":scenario_retired,
-                    "online_cleanup_pending":crate::app::shell_wol::online_cleanup_pending(&state.frontend, &state.match_state),
+                    "online_cleanup_pending":crate::app::shell_wol_driver::online_cleanup_pending(&state.frontend, &state.match_state),
                     "online_logout_acknowledged":acknowledged}));
                 self.record(
                     frame,

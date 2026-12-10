@@ -178,7 +178,8 @@ mod shell_saved_seeds;
 mod shell_skirmish;
 mod shell_skirmish_setups;
 mod shell_skirmish_team_menus;
-mod shell_wol;
+pub(crate) mod shell_wol;
+pub(crate) mod shell_wol_driver;
 pub(crate) mod sidebar_projection;
 #[cfg(all(test, tests_app))]
 mod sidebar_projection_tests;

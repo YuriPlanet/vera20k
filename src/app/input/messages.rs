@@ -1776,6 +1776,7 @@ pub(crate) fn show_status_notices(
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
+    pass_lapsed: bool,
 ) {
     use crate::ui::messages::NoticeSlot;
     if frontend.screen != GameScreen::InGame {
@@ -1789,8 +1790,6 @@ pub(crate) fn show_status_notices(
     let rgb = grey_rgb(rules);
     let delay_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
     let now_u32 = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
-    let pass_lapsed =
-        crate::app::shell_wol::relay_pass_lapsed(frontend.wol.as_ref(), now_u32);
     let network = crate::app::match_runtime::network_match::recovery_notice(
         match_state.live_network.as_ref(),
         &match_state.sim_runtime,

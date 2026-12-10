@@ -64,7 +64,7 @@ pub(crate) fn received(
 /// in one; a translation that outlived its screen is dropped, and so is one
 /// that arrives after the chosen language changed or that the translator
 /// says was already in it.
-pub(super) fn show(
+pub(crate) fn show(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,

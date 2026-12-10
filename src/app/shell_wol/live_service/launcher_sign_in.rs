@@ -256,31 +256,31 @@ impl LauncherSignIn {
 
     /// The launcher's token for `nickname` on `lobby`, which a sign-in with no
     /// password uses.
-    pub(super) fn credential(&self, lobby: &str, nickname: &str) -> Option<String> {
+    pub(crate) fn credential(&self, lobby: &str, nickname: &str) -> Option<String> {
         self.slot().credential(lobby, nickname)
     }
 
     /// The player left online: the next visit shows the sign-in form, which
     /// still offers the launcher's name.
-    pub(super) fn signed_out(&self) {
+    pub(crate) fn signed_out(&self) {
         self.slot().auto = false;
     }
 
     /// The lobby refused the launcher's sign-in: no launcher sign-in for the
     /// rest of this run.
-    pub(super) fn forget(&self) {
+    pub(crate) fn forget(&self) {
         self.slot().state = State::Idle;
     }
 
     /// Forget the launcher's sign-in if it belonged to `lobby`; returns true
     /// when a launcher sign-in was dropped so callers leave unrelated
     /// `Account.json` entries alone.
-    pub(super) fn forget_for(&self, lobby: &str) -> bool {
+    pub(crate) fn forget_for(&self, lobby: &str) -> bool {
         self.slot().forget_for(lobby)
     }
 
     /// Forget the launcher's sign-in when it matches `(lobby, nickname)`.
-    pub(super) fn forget_name(&self, lobby: &str, nickname: &str) {
+    pub(crate) fn forget_name(&self, lobby: &str, nickname: &str) {
         self.slot().forget_name(lobby, nickname);
     }
 }
@@ -301,7 +301,7 @@ fn exchange(lobby: &str, ticket: &str, edition: &str) -> Option<SignIn> {
     let mut response = agent
         .post(format!("{lobby}/v1/sign-in-tokens"))
         .header("User-Agent", super::http::USER_AGENT)
-        .header("Vera-Version", env!("CARGO_PKG_VERSION"))
+        .header("Vera-Version", crate::app::lobby_http::CLIENT_VERSION)
         .send_json(request_body(ticket, edition))
         .ok()?;
     if response.status().as_u16() != 200 {
@@ -348,7 +348,7 @@ fn parse(lobby: &str, body: &Value) -> Option<SignIn> {
 
 /// What a failed sign-in says: the launcher's note first when the sign-in
 /// was the launcher's, then the lobby's reason.
-pub(super) fn note(launcher: bool, message: &str) -> String {
+pub(crate) fn note(launcher: bool, message: &str) -> String {
     if !launcher {
         return message.to_owned();
     }

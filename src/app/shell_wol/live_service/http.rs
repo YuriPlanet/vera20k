@@ -21,7 +21,7 @@ use crate::ui::chat_translation::{ChatLanguage, ChatReply};
 use serde_json::Value;
 use serde_json::json;
 
-pub(super) enum MapIo {
+pub(crate) enum MapIo {
     OfficialRulesPack {
         pin: Box<crate::rules::room_inis::OfficialRuleset>,
         mode: String,
@@ -71,7 +71,7 @@ pub(super) enum MapIo {
     },
 }
 
-pub(super) enum Request {
+pub(crate) enum Request {
     Map {
         transfer: u64,
         active: std::sync::Weak<()>,
@@ -144,7 +144,7 @@ pub(super) enum Request {
 
 /// How a sign-in proves its name (docs/en/lobby-protocol.md "Accounts"). It
 /// holds a password or a remembered sign-in, so it has no Debug.
-pub(super) enum Credential {
+pub(crate) enum Credential {
     /// No password: a guest, or `name_claimed` for an account's name.
     Guest,
     /// A name assigned by Play as Guest, which may be replaced on a collision.
@@ -317,7 +317,7 @@ fn queue_arrivals(
     }
 }
 
-pub(super) enum Response {
+pub(crate) enum Response {
     OfficialRulesPack {
         transfer: u64,
         pin: Box<crate::rules::room_inis::OfficialRuleset>,
@@ -439,7 +439,7 @@ pub(super) enum Response {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum TranslateFailure {
+pub(crate) enum TranslateFailure {
     /// No translator, model failure, budget or limit: try again later.
     Unavailable,
     /// The lobby refused this line or language (400).
@@ -460,26 +460,18 @@ const MAX_UPGRADE_MESSAGE_CHARS: usize = 160;
 // match is told the lobby connection was lost: about a minute.
 const LOBBY_LOST_POLLS: u8 = 6;
 
-/// The build two games must share to play together (will be passed in from
-/// Entry when `Layer::Services` extracts into its own crate).
-pub(super) fn local_build_version() -> String {
-    concat!(
-        env!("CARGO_PKG_VERSION"),
-        ":",
-        env!("VERA20K_NETWORK_BUILD")
-    )
-    .to_owned()
-}
-
 /// What a game says about itself when it signs in, over either transport
 /// (docs/en/lobby-protocol.md "Sign-in headers"). It names its version here
 /// too, since a browser cannot set the User-Agent released games name it in.
 /// The browser's gateway forwards only the headers it lists
 /// (tools/wasm/gateway/server.mjs).
-fn sign_in_headers(changes: &str) -> [(&'static str, String); 7] {
+fn sign_in_headers(build_version: &str, changes: &str) -> [(&'static str, String); 7] {
     [
-        ("Vera-Version", env!("CARGO_PKG_VERSION").to_owned()),
-        ("Vera-Build", local_build_version()),
+        (
+            "Vera-Version",
+            crate::app::lobby_http::CLIENT_VERSION.to_owned(),
+        ),
+        ("Vera-Build", build_version.to_owned()),
         ("Vera-Quick-Match", "1".to_owned()),
         ("Vera-Host-Handover", "1".to_owned()),
         ("Vera-Watch-AI", "1".to_owned()),
@@ -602,7 +594,7 @@ fn plain_message(value: Option<&Value>) -> Option<String> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CommandFailure {
+pub(crate) enum CommandFailure {
     Retryable,
     Rejected(u32),
     AlreadyFinished,
@@ -616,7 +608,7 @@ pub(super) enum CommandFailure {
 }
 
 impl CommandFailure {
-    pub(super) fn wol_code(self) -> u32 {
+    pub(crate) fn wol_code(self) -> u32 {
         match self {
             Self::Rejected(code) => code,
             _ => 0x8000_4005,
@@ -781,6 +773,7 @@ impl RequestFailure {
 
 struct Client {
     stopping: Arc<AtomicBool>,
+    build_version: String,
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     agent: ureq::Agent,
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -873,6 +866,7 @@ impl Client {
     /// A client on its transport before any sign-in.
     fn new(
         stopping: Arc<AtomicBool>,
+        build_version: String,
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         agent: ureq::Agent,
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -882,6 +876,7 @@ impl Client {
     ) -> Self {
         Self {
             stopping,
+            build_version,
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             agent,
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -907,6 +902,7 @@ impl Client {
     fn sibling(&self) -> Self {
         Self::new(
             Arc::clone(&self.stopping),
+            self.build_version.clone(),
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
             self.agent.clone(),
             #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
@@ -1032,7 +1028,7 @@ impl Client {
                 // game does not say so, and its gateway would not forward it
                 // (FORWARDED_HEADERS), so its matches stay on one relay.
                 request = request.header("Vera-Relay-Federation", "1");
-                for (name, value) in sign_in_headers(&self.changes) {
+                for (name, value) in sign_in_headers(&self.build_version, &self.changes) {
                     request = request.header(name, value);
                 }
             }
@@ -1105,6 +1101,7 @@ fn spawn_translator(client: &Client, output: &Sender<Response>) -> Option<Sender
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(super) fn run(
     base: String,
+    build_version: String,
     input: Receiver<Request>,
     output: Sender<Response>,
     stopping: Arc<AtomicBool>,
@@ -1116,7 +1113,7 @@ pub(super) fn run(
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(12)))
         .build();
-    let client = Client::new(stopping, config.into(), base);
+    let client = Client::new(stopping, build_version, config.into(), base);
     let translator = spawn_translator(&client, &output);
     run_loop(client, input, output, translator);
 }
@@ -1137,7 +1134,7 @@ macro_rules! platform_await {
     };
 }
 
-mod map_io;
+pub(crate) mod map_io;
 
 macro_rules! serial_driver {
     ($($asynchronous:tt)?) => {
@@ -1717,6 +1714,7 @@ mod tests {
     fn test_client() -> Client {
         Client::new(
             Arc::new(AtomicBool::new(false)),
+            "test-build".into(),
             ureq::Agent::new_with_defaults(),
             String::new(),
         )
@@ -2167,6 +2165,7 @@ mod tests {
         let client = || {
             Client::new(
                 Arc::new(AtomicBool::new(false)),
+                "test-build".into(),
                 ureq::Agent::new_with_defaults(),
                 format!("http://{address}"),
             )

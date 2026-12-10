@@ -110,13 +110,13 @@ use visit::{
     back_to_room, selected_admits, take_visit, visit_failed, visit_joined, visit_room_left,
     visit_settles, visit_user_joined, visit_user_left,
 };
-pub(super) use visit::{page_target, visit_ends};
+pub(crate) use visit::{page_target, visit_ends};
 pub(crate) use visit::{visit_lobby, visiting};
 
 /// The list wait `0x0077F120` gives up after 30 s.
 const LIST_WAIT: Duration = Duration::from_millis(30_000);
 // The initial VERA public lobby; native diagnostic catalogs keep their rooms.
-pub(super) const PUBLIC_LOBBY_NAME: &str = "Lob_41_2";
+pub(crate) const PUBLIC_LOBBY_NAME: &str = "Lob_41_2";
 /// The modern UI's name for `PUBLIC_LOBBY_NAME` in place of its base name
 /// `TXT_LOB_3` (index `2 % 8`, retail "German Bunker"); the legacy UI keeps
 /// the retail names.
@@ -315,16 +315,16 @@ impl Step {
 }
 
 /// Bind the transport request to the existing join/create step before sending.
-pub(super) fn bind_online_request(wol: Option<&mut WolVisit>, id: u64) -> bool {
+pub(crate) fn bind_online_request(wol: Option<&mut WolVisit>, id: u64) -> bool {
     lobby_mut(wol).is_some_and(|lobby| lobby.step.bind_online_request(id, Instant::now()))
 }
 
 /// Whether a response still belongs to the current lobby admission.
-pub(super) fn online_request_pending(wol: Option<&WolVisit>, id: u64) -> bool {
+pub(crate) fn online_request_pending(wol: Option<&WolVisit>, id: u64) -> bool {
     lobby(wol).is_some_and(|lobby| lobby.step.accepts_online_result(id))
 }
 
-pub(super) fn switching_room(wol: Option<&WolVisit>) -> bool {
+pub(crate) fn switching_room(wol: Option<&WolVisit>) -> bool {
     lobby(wol).is_some_and(|lobby| matches!(lobby.step, Step::SwitchingRoom { .. }))
 }
 
@@ -332,7 +332,7 @@ pub(super) fn switching_room(wol: Option<&WolVisit>) -> bool {
 /// that reducer's run is the returned step. Stale failures cannot close a
 /// different attempt, even for the same room.
 #[must_use]
-pub(super) fn online_request_failed(
+pub(crate) fn online_request_failed(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -435,7 +435,7 @@ pub(crate) enum Runner {
 }
 
 /// Result of an ordinary refresh of the public lobby's watch list.
-pub(super) enum WatchListRefresh {
+pub(crate) enum WatchListRefresh {
     Failed,
     Listed,
     Unsupported,
@@ -592,7 +592,7 @@ impl WolLobby {
 
     /// The grant answered the watch command. The map transfer and relay
     /// admission now own their deadlines while the lobby keeps the wait box.
-    pub(super) fn watch_granted(&mut self, granted: &str) {
+    pub(crate) fn watch_granted(&mut self, granted: &str) {
         if let Step::Watching { match_id, request } = &mut self.step
             && match_id == granted
         {
@@ -726,7 +726,7 @@ fn lobby_mut(wol: Option<&mut WolVisit>) -> Option<&mut WolLobby> {
 
 /// The request can finish after the player entered a room. The retained public
 /// transcript owns its notice even while the room covers it.
-pub(super) fn watch_list_refresh(
+pub(crate) fn watch_list_refresh(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -1271,7 +1271,7 @@ fn show_box(
 }
 
 /// Replace the open lobby box's text, for a VERA-specific reason.
-pub(super) fn replace_box_body(wol: Option<&mut WolVisit>, body: &str) -> bool {
+pub(crate) fn replace_box_body(wol: Option<&mut WolVisit>, body: &str) -> bool {
     let Some((message, _)) = lobby_mut(wol).and_then(|lobby| lobby.message.as_mut()) else {
         return false;
     };
@@ -1509,7 +1509,7 @@ fn await_room(frontend: &mut FrontendState, dialogs: &mut DialogController, stri
 
 /// VERA: the lobby refused to keep the room (one from before rooms came
 /// back), so a runner waiting for it goes on to the chat lobby.
-pub(super) fn room_refused(
+pub(crate) fn room_refused(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     shell_layout: &ShellLayout,
@@ -1538,7 +1538,7 @@ pub(super) fn room_refused(
     }
 }
 
-pub(super) fn awaiting_room(session: &MatchSession) -> bool {
+pub(crate) fn awaiting_room(session: &MatchSession) -> bool {
     session.awaiting_wol_room_return()
 }
 

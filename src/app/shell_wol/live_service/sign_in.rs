@@ -75,14 +75,14 @@ pub(crate) fn expire_launcher_exchange(
 }
 
 /// The folder of VERA.INI, which holds `Account.json`.
-pub(super) fn settings_dir(game_config: Option<&GameConfig>) -> Option<&std::path::Path> {
+pub(crate) fn settings_dir(game_config: Option<&GameConfig>) -> Option<&std::path::Path> {
     game_config.map(|config| config.paths.settings_dir())
 }
 
 /// Guest entry sends no credential. Account entry sends the typed password
 /// or the remembered token for this name. If that token disappeared since
 /// the dialog opened, the account must enter its password.
-pub(super) fn sign_in_credential(
+pub(crate) fn sign_in_credential(
     settings: Option<&std::path::Path>,
     service: &LiveService,
     nickname: &str,
@@ -105,7 +105,7 @@ pub(super) fn sign_in_credential(
 }
 
 /// Drop this computer's remembered sign-in, here and at the lobby.
-pub(super) fn forget_sign_in(settings: Option<&std::path::Path>, service: &LiveService) {
+pub(crate) fn forget_sign_in(settings: Option<&std::path::Path>, service: &LiveService) {
     let Some(dir) = settings else {
         return;
     };
@@ -123,7 +123,7 @@ pub(super) fn forget_sign_in(settings: Option<&std::path::Path>, service: &LiveS
 
 /// The lobby has deleted this account. Forget the persisted launcher sign-in,
 /// account file entry, and saved `[VERA] OnlineName=`.
-pub(super) fn forget_deleted_account_storage(
+pub(crate) fn forget_deleted_account_storage(
     launcher: &mut super::LauncherSignIn,
     game_config: Option<&GameConfig>,
     settings: &mut RetailOptionsProfile,
@@ -144,7 +144,7 @@ pub(super) fn forget_deleted_account_storage(
 /// VERA: keep the name the lobby accepted as `[VERA] OnlineName=`, so the
 /// next visit's login starts with it
 /// ([`crate::ui::wol_login::WolLoginState::open_online`]).
-pub(super) fn remember_online_name(
+pub(crate) fn remember_online_name(
     game_config: Option<&GameConfig>,
     settings: &mut RetailOptionsProfile,
     nickname: &str,
@@ -161,7 +161,7 @@ pub(super) fn remember_online_name(
 
 /// Keep the sign-in the lobby gave a password sign-in with Remember password,
 /// in place of another account's, which the lobby then forgets.
-pub(super) fn remember_sign_in(
+pub(crate) fn remember_sign_in(
     settings: Option<&std::path::Path>,
     service: &LiveService,
     name: &str,

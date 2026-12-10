@@ -4087,7 +4087,7 @@ impl ApplicationHandler for App {
                     None
                 },
                 crate::app::shell_lan::poll,
-                crate::app::shell_wol::poll,
+                crate::app::shell_wol_driver::poll,
                 |state| {
                     let rules_source = crate::app::shell_rules::RulesSource::of(
                         state.frontend.shell_route,

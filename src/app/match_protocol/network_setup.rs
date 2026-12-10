@@ -2,11 +2,13 @@
 //! (`Layer::Match`).
 
 use crate::app::match_protocol::campaign_room::CampaignRoom;
-use crate::app::match_runtime::session::NetworkMapMetadata;
+use crate::app::match_runtime::session::{MatchSession, NetworkMapMetadata, NetworkReturnContext};
 use crate::app::session_types::NetworkVacancy;
 use crate::skirmish_launch::{
-    NETWORK_PLAYER_SLOT_COUNT, SkirmishHumanSlot, SkirmishLaunchSession, SkirmishLocalSlot,
+    LaunchTeam, NETWORK_PLAYER_SLOT_COUNT, SkirmishHumanSlot, SkirmishLaunchSession,
+    SkirmishLocalSlot,
 };
+use crate::ui::multiplayer_setup::SetupFlavor;
 use crate::ui::wol_chat::WolChatLine;
 
 /// One server user record of the game channel at OnGameStart. `flags` bit0
@@ -196,4 +198,48 @@ pub enum NetworkSetupEvent {
     Negotiated {
         result: u8,
     },
+}
+
+/// A room needs a start per playing participant, or one per playing team
+/// plus a start per unteamed participant when the room shares bases.
+pub fn starts_needed(launch: &SkirmishLaunchSession, shared: bool, flavor: SetupFlavor) -> i32 {
+    let people = launch.humans.iter().filter(|human| !human.is_observer());
+    if !shared {
+        let ai = match flavor {
+            SetupFlavor::Wol => launch.opponents.len() as i32,
+            SetupFlavor::Lan => launch.ai_player_count,
+        };
+        return people.count() as i32 + ai;
+    }
+    // Online the lobby counts every published player. LAN shares bases among
+    // the people bound to rows; a node awaiting its row occupies no base yet.
+    let people =
+        people.filter(|human| flavor == SetupFlavor::Wol || human.raw_slot_index.is_some());
+    let mut teams = Vec::new();
+    let mut alone = 0;
+    for team in people
+        .map(|human| human.slot.team)
+        .chain(launch.opponents.iter().map(|ai| ai.team))
+    {
+        match team {
+            LaunchTeam::Team(team) if !teams.contains(&team) => teams.push(team),
+            LaunchTeam::Team(_) => {}
+            LaunchTeam::None => alone += 1,
+        }
+    }
+    (teams.len() + alone) as i32
+}
+
+/// The network visit an external launch enters: GameMode 4 (relay) or 3
+/// (direct LAN) with the launcher's canonical session admitted as this
+/// client's setup. Source 0 is the room owner, as in the lobby's
+/// `game_started` users, and the direct host.
+pub fn accept_external_session(
+    session: &mut MatchSession,
+    launch: SkirmishLaunchSession,
+    context: NetworkReturnContext,
+) -> anyhow::Result<()> {
+    let host = launch.local_player_index == 0;
+    session.enter_network(context);
+    session.accept_network_setup(launch, host, None, false)
 }

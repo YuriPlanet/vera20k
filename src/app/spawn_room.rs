@@ -87,7 +87,7 @@ impl SpawnRoom {
             .selected_map_file
             .as_deref()
             .context("the room names no map")?;
-        crate::app::shell_network_setup::maps::validate_room_map_name(file)?;
+        crate::app::match_protocol::maps::validate_room_map_name(file)?;
         launch
             .options
             .host_rules
@@ -309,10 +309,7 @@ pub(crate) fn download_official_rules(
         );
         let mut response = agent
             .get(&url)
-            .header(
-                "User-Agent",
-                concat!("VERA20k/", env!("CARGO_PKG_VERSION"), " probe"),
-            )
+            .header("User-Agent", crate::app::lobby_http::PROBE_USER_AGENT)
             .call()
             .context("the lobby did not answer")?;
         let status = response.status().as_u16();
@@ -549,7 +546,7 @@ mod tests {
             room.apply(&mut launch).unwrap();
         }
         let mut session = MatchSession::default();
-        crate::app::shell_network_setup::accept_external_session(
+        crate::app::match_protocol::network_setup::accept_external_session(
             &mut session,
             launch,
             crate::app::match_runtime::session::NetworkReturnContext::Wol,
@@ -726,7 +723,7 @@ mod tests {
             room.apply(&mut launch).unwrap();
         }
         let mut session = MatchSession::default();
-        crate::app::shell_network_setup::accept_external_session(
+        crate::app::match_protocol::network_setup::accept_external_session(
             &mut session,
             launch,
             crate::app::match_runtime::session::NetworkReturnContext::Wol,

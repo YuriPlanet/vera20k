@@ -7,8 +7,8 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
 pub(crate) use crate::app::match_protocol::maps::{
-    GeneratedMapManifest, accept_generated_manifest, checked_staging, generated_selection,
-    host_generated_manifest, staging_digest, transfer_length, validate_room_map_name,
+    GeneratedMapManifest, checked_staging, generated_selection, host_generated_manifest,
+    staging_digest, validate_room_map_name,
 };
 use crate::app::match_runtime::session::{MatchSession, NetworkMapMetadata};
 use crate::app::process_assets::ProcessAssets;

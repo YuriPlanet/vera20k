@@ -12,8 +12,10 @@ pub const DEFAULT_LOBBY_URL: &str = match option_env!("VERA20K_LOBBY_URL") {
     Some(value) => value,
     None => PUBLIC_LOBBY_URL,
 };
+pub const CLIENT_VERSION: &str = env!("VERA20K_VERSION");
 pub const USER_AGENT: &str =
     concat!("VERA20k/", env!("VERA20K_VERSION"), " multiplayer-client");
+pub const PROBE_USER_AGENT: &str = concat!("VERA20k/", env!("VERA20K_VERSION"), " probe");
 
 /// The configured lobby's HTTPS origin: the build's, or `VERA20K_LOBBY_URL`
 /// for staging.

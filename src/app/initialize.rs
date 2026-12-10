@@ -1525,7 +1525,7 @@ impl App {
                         network_setup_protocol: None,
                         wol_art: Vec::new(),
                         wol_buddies: Default::default(),
-                        wol_test_buddies: crate::app::shell_wol::test_service_buddies(),
+                        wol_test_buddies: crate::app::shell_wol_driver::test_service_buddies(),
                         wol_test_guest: Default::default(),
                         wol_lobby_globals: Default::default(),
                         wol_preferences: Default::default(),

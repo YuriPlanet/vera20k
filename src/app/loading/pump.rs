@@ -1370,7 +1370,7 @@ fn service_network_loading_boundary(
             context.session_mode() == crate::app::match_runtime::session::SessionMode::Wol
         })
     {
-        super::super::shell_wol::poll(state);
+        super::super::shell_wol_driver::poll(state);
     }
     if network_loading_active(&state.frontend.screen, &state.loading) {
         super::super::lan_service_driver::poll(

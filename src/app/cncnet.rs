@@ -639,7 +639,7 @@ impl App {
                 let mode = network.session.mode.override_file.clone();
                 // A room's rules digest is compared once its official rules
                 // are in (`begin_spawned_match`).
-                crate::app::shell_wol::begin_spawned_match(
+                crate::app::shell_wol_driver::begin_spawned_match(
                     state,
                     network.session,
                     relay,
@@ -812,7 +812,7 @@ impl App {
             ExternalMatchResult::Quit,
         );
         crate::web::request_exit(state.external_launch.error());
-        crate::app::shell_wol::discard_spawned_visit(&mut state.frontend);
+        crate::app::shell_wol_driver::discard_spawned_visit(&mut state.frontend);
         if state.match_state.lan_service.is_some() {
             let fallback_name = state
                 .frontend

@@ -1288,7 +1288,7 @@ pub(crate) enum MatchMap<'a> {
 
 /// The pairing this game hosts: a private `Start` whose host
 /// [`start_role`] finds to be the local player. The guest builds nothing.
-pub(super) fn hosted_pairing(
+pub(crate) fn hosted_pairing(
     local: &str,
     text: &str,
     private: bool,
@@ -1303,7 +1303,7 @@ pub(super) fn hosted_pairing(
 /// The host's options for the VERA20K Online pairing it hosts
 /// ([`hosted_pairing`]), which the `Start` message carries (`[0xB73714]`);
 /// `None` for a pairing that cannot be built (logged).
-pub(super) fn online_start_options(
+pub(crate) fn online_start_options(
     frontend: &mut FrontendState,
     maps: &Maps,
     game_config: Option<&GameConfig>,
@@ -1331,7 +1331,7 @@ pub(super) fn online_start_options(
     }
 }
 
-pub(super) fn complete_online_pairing(
+pub(crate) fn complete_online_pairing(
     match_state: &crate::app::match_runtime::state::MatchState,
     frontend: &mut crate::app::frontend::state::FrontendState,
     process_assets: &mut crate::app::process_assets::ProcessAssets,

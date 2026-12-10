@@ -1002,7 +1002,7 @@ pub(super) fn message_box(strings: &Strings, body: String, yes_no: bool) -> Shel
 
 /// A VERA-specific box over the current WOL page, whose OK returns to the
 /// welcome (the online visit's sign-in). False outside WOL.
-pub(super) fn show_text_box(
+pub(crate) fn show_text_box(
     frontend: &mut FrontendState,
     dialogs: &mut DialogController,
     window: &crate::app::state::PlatformWindow,
@@ -1028,7 +1028,7 @@ pub(super) fn show_text_box(
 
 /// A live-service refusal whose reason no CSF label carries: the box its
 /// failure opened shows `body` instead. False when no box is open.
-pub(super) fn replace_open_box_body(
+pub(crate) fn replace_open_box_body(
     wol: Option<&mut WolVisit>,
     window: &crate::app::state::PlatformWindow,
     body: &str,
