@@ -813,7 +813,10 @@ fn in_air_type_conversion_tests_the_destination_locomotor() {
          Locomotor={{92612C46-F71F-11d1-AC9F-006008055BB5}}\n",
         CUSTOM_EXTRA.replace("1=TESTCAR\n", "1=TESTCAR\n2=TESTJET\n")
     );
-    for (from, to, falls) in [("TESTJET", "TESTCAR", true), ("TRANSPORT", "TESTJET", false)] {
+    for (from, to, falls) in [
+        ("TESTJET", "TESTCAR", true),
+        ("TRANSPORT", "TESTJET", false),
+    ] {
         let (mut sim, rules, _) = super::entry_test_fixture::fixture_with_rules_and_fixed_art(
             &extra,
             &IniFile::from_str(ART),
