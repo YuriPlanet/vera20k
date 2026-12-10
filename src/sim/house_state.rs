@@ -969,8 +969,8 @@ pub struct HouseState {
     #[serde(default = "enemy_search_timer_at_construction")]
     enemy_search_timer: CdTimer,
     /// The team timer and `RatioAITriggerTeam=` (`HouseClass+0x5798`/`+0x57A0`,
-    /// `+0x565C`), owned by `sim::ai_team_creation`. Persisted and hashed
-    /// (schema v238).
+    /// `+0x565C`), owned by the computer's team creation (`ai_team_creation`
+    /// in `vera20k-sim-teams`). Persisted and hashed (schema v238).
     #[serde(default)]
     team_creation: crate::sim::teams::HouseTeamCreation,
     /// Native House bytes `+0x1EE`, `+0x1EF`, `+0x1F2`, and `+0x1F3`. All four
@@ -1691,8 +1691,9 @@ impl HouseState {
     /// `RatioAITriggerTeam=` (read after the launch houses are built) and
     /// trigger op 76 still overwrite it. `TeamDelayPercent=` re-paces the first
     /// team timer here; every later one is scaled at its restart
-    /// (`ai_team_creation::update_team_creation`), which keeps the personality
-    /// in rules instead of duplicating it into the house's saved state.
+    /// (`ai_team_creation::update_team_creation` in `vera20k-sim-teams`),
+    /// which keeps the personality in rules instead of duplicating it into the
+    /// house's saved state.
     pub(crate) fn apply_commander_strategy(
         &mut self,
         definition: &crate::rules::personality::PersonalityDef,

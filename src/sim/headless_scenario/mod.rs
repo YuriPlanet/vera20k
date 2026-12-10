@@ -1252,10 +1252,12 @@ pub trait ScenarioModules: ExtRulesHook {
 }
 
 /// No module and no driver: `vera20k-sim`'s own tests and test scenes, which
-/// cannot link the crates above. Their scenes have no module and no VERA AI
-/// house, and their computer houses form no team; a test that needs any of
-/// those runs above this crate, or attaches the team scripts after the load
-/// (`team_script_vm::attach`), which is what loading with them does.
+/// cannot link the crates above, and the tests above it that build a world
+/// the same way. Their scenes have no module, their computer houses form no
+/// team and their VERA AI commanders stay idle. A test of the team scripts
+/// attaches them after the load (`vera20k_sim_teams::attach`), which is what
+/// loading with them does; one whose map seats a VERA AI commander runs it
+/// idle on purpose (`Simulation::run_commanders_idle_for_test`).
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) struct NoPlugins;
 

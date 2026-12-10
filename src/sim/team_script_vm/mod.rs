@@ -46,7 +46,7 @@ use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF64Bits}
 
 pub mod actions;
 mod follow_friendlies;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod follow_friendlies_tests;
 mod membership;
 mod parallel_team;
@@ -363,12 +363,6 @@ impl TeamScriptState {
         self.phobos_move_close_enough
     }
 
-    /// The saved `MoveMissionEndMode`: 0 leader, 1 any member, 2 all members.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn phobos_move_mission_end_mode(&self) -> i32 {
-        self.phobos_move_mission_end_mode
-    }
-
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -546,6 +540,7 @@ impl TeamScriptState {
         self.phobos_attack_item
     }
 
+    /// The saved `MoveMissionEndMode`: 0 leader, 1 any member, 2 all members.
     #[cfg(any(test, feature = "test-support"))]
     pub fn phobos_move_mission_end_mode_for_test(&self) -> i32 {
         self.phobos_move_mission_end_mode
@@ -1916,25 +1911,25 @@ pub(crate) fn join_team_for_test(
     teams.create_team_from_type(owner, team_type_id, &candidates, 0)
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod dormant_tests;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod interplay_tests;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod group_recruitment_tests;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod oracle_tests;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod path_threat_input_tests;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod recruit_candidates_tests;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod recruit_oracle_tests;
-#[cfg(all(test, any(tests_sim_t_z, tests_sim_trigger)))]
+#[cfg(all(test, tests_sim_teams))]
 pub(crate) mod reinforcements_tests;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod type_conversion_tests;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod vera_only_distance_tests;
 
 /// Hash `count` member ids as the `Vec<u64>` they were once copied into
@@ -1958,7 +1953,7 @@ fn hash_member_ids(count: usize, ids: impl Iterator<Item = u64>, hasher: &mut im
 /// VERA's own bound for [`hash_member_ids`]'s stack layout.
 const INLINE_MEMBER_IDS: usize = 64;
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod tests {
     /// The member fold feeds the state hasher what hashing a `Vec<u64>` of
     /// the members fed it, on either side of the stack layout's bound.

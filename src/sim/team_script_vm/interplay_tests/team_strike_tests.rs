@@ -99,6 +99,9 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
     launch.options.crates = false;
     let mut scenario = load_session(&retail, &map_name, 0x5EED_0001, launch).unwrap();
     crate::sim::team_script_vm::attach(&mut scenario.runtime.simulation);
+    // The computer plays VERA AI with no commander driver, as the core's
+    // tests run it: its commander stays idle.
+    scenario.runtime.simulation.run_commanders_idle_for_test();
     let map_hash = scenario.map.ini.content_hash();
     let runtime = &mut scenario.runtime;
     let sim = &mut runtime.simulation;
@@ -368,6 +371,7 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
             .unwrap()
             .sim;
             crate::sim::team_script_vm::attach(&mut loaded);
+            loaded.run_commanders_idle_for_test();
             loaded.retain_player_load_process_for_test(SnapshotProcessState::Live(sim));
             loaded.bind_shared_cell_dummy(crate::map::resolved_terrain::SharedCellDummy::fresh());
             loaded.reconstruct_map_dummy_for_test();

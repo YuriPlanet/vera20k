@@ -11,6 +11,14 @@ use crate::sim::world::UninitContext;
 use super::Simulation;
 
 impl Simulation {
+    /// Runs this world's VERA AI commanders idle on purpose, as a test above
+    /// this crate without the commander driver does: a commander without the
+    /// driver is reported and logged, and a debug build does not stop. A world
+    /// read from a save starts without it.
+    pub fn run_commanders_idle_for_test(&mut self) {
+        self.commander_driver.run_idle_for_test();
+    }
+
     pub fn trigger_runtime_mut_for_test(&mut self) -> &mut TriggerRuntime {
         &mut self.trigger_runtime
     }

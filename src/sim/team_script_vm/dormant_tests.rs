@@ -51,6 +51,16 @@ fn world(rules: &RuleSet, attach_first: bool, attach_last: bool) -> Simulation {
     sim
 }
 
+/// `sim` as a test of the stand-in runs it: without the scripts on purpose.
+fn on_purpose(mut sim: Simulation) -> Simulation {
+    sim.team_script_vm_mut()
+        .as_any_mut()
+        .downcast_mut::<DormantTeams>()
+        .expect("the stand-in")
+        .run_without_scripts_for_test();
+    sim
+}
+
 fn stands_in(sim: &Simulation) -> bool {
     sim.team_script_vm().as_any().is::<DormantTeams>()
 }
@@ -73,7 +83,7 @@ fn roster_hash(sim: &Simulation) -> u64 {
 #[test]
 fn a_new_world_saves_and_hashes_the_same_with_and_without_the_scripts() {
     let rules = rules();
-    let without = world(&rules, false, false);
+    let without = on_purpose(world(&rules, false, false));
     let early = world(&rules, true, false);
     let late = world(&rules, false, true);
     assert!(stands_in(&without) && !stands_in(&early) && !stands_in(&late));
@@ -144,7 +154,7 @@ fn a_saves_live_team_passes_through_a_world_without_the_scripts() {
 
     // Read without the scripts: the team is kept as saved and saved back,
     // and no roster question sees it.
-    let mut loaded = GameSnapshot::load(&bytes).unwrap().sim;
+    let mut loaded = on_purpose(GameSnapshot::load(&bytes).unwrap().sim);
     assert!(stands_in(&loaded));
     assert_eq!(loaded.team_script_vm().team_of(member), None);
     assert_eq!(loaded.team_script_vm().saved().unwrap(), saved);
