@@ -13,7 +13,6 @@
 
 use std::sync::Arc;
 
-use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::shell_route::ShellRoute;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -23,7 +22,7 @@ use crate::ui::game_screen::GameScreen;
 
 /// The rules the shell's pages read while no world answers for them, and
 /// the overlay types the last world loaded.
-pub(crate) struct ShellRules {
+pub struct ShellRules {
     /// Game data from rules.ini: the startup-shell rules loaded at boot for
     /// menu presentation; match paths read the runtime-bound copy
     /// ([`active_rules`]).
@@ -38,7 +37,7 @@ pub(crate) struct ShellRules {
 impl ShellRules {
     /// The rules startup loaded, if it did; no overlay types until a world
     /// loads.
-    pub(crate) fn new(startup: Option<RuleSet>) -> Self {
+    pub fn new(startup: Option<RuleSet>) -> Self {
         Self {
             rules: startup,
             preview_overlays: None,
@@ -46,14 +45,14 @@ impl ShellRules {
     }
 
     /// The shell's rules, whatever world is installed.
-    pub(crate) fn rules(&self) -> Option<&RuleSet> {
+    pub fn rules(&self) -> Option<&RuleSet> {
         self.rules.as_ref()
     }
 
     /// Project the process registry's multiplayer Countries into the shell's
     /// rules (`ProcessAssets::project_multiplayer_countries`), as a network
     /// room's setup starts from them.
-    pub(crate) fn project_network_countries(&mut self, process_assets: &ProcessAssets) {
+    pub fn project_network_countries(&mut self, process_assets: &ProcessAssets) {
         if let Some(rules) = self.rules.as_mut() {
             process_assets.project_multiplayer_countries(rules);
         }
@@ -61,14 +60,14 @@ impl ShellRules {
 
     /// Keep the overlay types an installed world loaded, for the random-map
     /// preview after the world goes.
-    pub(crate) fn retain_preview_overlays(&mut self, registry: Option<Arc<OverlayTypeRegistry>>) {
+    pub fn retain_preview_overlays(&mut self, registry: Option<Arc<OverlayTypeRegistry>>) {
         self.preview_overlays = registry;
     }
 }
 
 /// Where the active rules come from, by the page shown.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum RulesSource {
+pub enum RulesSource {
     /// The shell's rules, even while a finished world is retained.
     Shell,
     /// The installed world's rules (the published copy while lent,
@@ -80,7 +79,7 @@ impl RulesSource {
     /// The source for `route` on `screen`: the shell's on the main menu's
     /// network pages (WOL, a WOL or LAN lobby, network setup), the world's
     /// otherwise.
-    pub(crate) fn of(route: ShellRoute, screen: &GameScreen) -> Self {
+    pub fn of(route: ShellRoute, screen: &GameScreen) -> Self {
         if *screen == GameScreen::MainMenu
             && (matches!(route, ShellRoute::Wol | ShellRoute::WolLobby)
                 || route == ShellRoute::LanLobby
@@ -98,42 +97,38 @@ impl RulesSource {
 
 /// The active rules: runtime-bound during a match, startup-shell rules
 /// otherwise, and the shell's on the network pages ([`RulesSource::of`]).
-pub(crate) fn active_rules<'a>(
+pub fn active_rules<'a>(
     source: RulesSource,
     shell: &'a ShellRules,
-    sim: &'a SimHost,
+    live_rules: Option<&'a RuleSet>,
 ) -> Option<&'a RuleSet> {
     match source {
         RulesSource::Shell => shell.rules(),
-        RulesSource::MatchThenShell => sim
-            .runtime()
-            .map(|rt| &rt.resources.rules)
-            .or(shell.rules()),
+        RulesSource::MatchThenShell => live_rules.or(shell.rules()),
     }
 }
 
 /// The overlay registry: runtime-bound during a match, shell-retained
 /// (last loaded) otherwise — exactly the old field's lifecycle.
-pub(crate) fn active_overlays<'a>(
+pub fn active_overlays<'a>(
     shell: &'a ShellRules,
-    sim: &'a SimHost,
+    live_rules: Option<&'a RuleSet>,
 ) -> Option<&'a OverlayTypeRegistry> {
-    sim.runtime()
-        .map(|rt| rt.resources.rules.overlay_registry())
+    live_rules
+        .map(RuleSet::overlay_registry)
         .or(shell.preview_overlays.as_deref())
 }
 
 /// The colours a lobby lists under `rules`; YR's eight before any rules
 /// load.
-pub(crate) fn lobby_colors(rules: Option<&RuleSet>) -> SkirmishColorMode {
+pub fn lobby_colors(rules: Option<&RuleSet>) -> SkirmishColorMode {
     rules.map(RuleSet::skirmish_colors).unwrap_or_default()
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
-    use crate::sim::{runtime::SimRuntime, world::Simulation};
     use std::ptr;
 
     /// On the main menu's network pages the shell's rules answer while a
@@ -145,24 +140,19 @@ mod tests {
             RuleSet::from_ini(&IniFile::from_str("")).expect("empty rules"),
         ));
         let shell_rules = shell.rules().expect("shell rules");
-        let answer = |route: ShellRoute, screen: GameScreen, host: &SimHost| -> *const RuleSet {
-            active_rules(RulesSource::of(route, &screen), &shell, host).expect("rules answer")
-        };
-        let mut host = SimHost::default();
-        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
-        let world_rules = &host.runtime().expect("installed world").resources.rules;
-        assert!(!ptr::eq(world_rules, shell_rules));
-        let lan_lobby = answer(ShellRoute::LanLobby, GameScreen::MainMenu, &host);
+        let answer =
+            |route: ShellRoute, screen: GameScreen, live: Option<&RuleSet>| -> *const RuleSet {
+                active_rules(RulesSource::of(route, &screen), &shell, live).expect("rules answer")
+            };
+        let world = RuleSet::from_ini(&IniFile::from_str("")).expect("world rules");
+        assert!(!ptr::eq(&world, shell_rules));
+        let lan_lobby = answer(ShellRoute::LanLobby, GameScreen::MainMenu, Some(&world));
         assert!(ptr::eq(lan_lobby, shell_rules));
-        let skirmish = answer(ShellRoute::Skirmish, GameScreen::MainMenu, &host);
-        assert!(ptr::eq(skirmish, world_rules));
-        let in_game = answer(ShellRoute::NetworkSetup, GameScreen::InGame, &host);
-        assert!(ptr::eq(in_game, world_rules));
-        let empty = answer(
-            ShellRoute::Skirmish,
-            GameScreen::MainMenu,
-            &SimHost::default(),
-        );
+        let skirmish = answer(ShellRoute::Skirmish, GameScreen::MainMenu, Some(&world));
+        assert!(ptr::eq(skirmish, &world));
+        let in_game = answer(ShellRoute::NetworkSetup, GameScreen::InGame, Some(&world));
+        assert!(ptr::eq(in_game, &world));
+        let empty = answer(ShellRoute::Skirmish, GameScreen::MainMenu, None);
         assert!(ptr::eq(empty, shell_rules));
     }
 }

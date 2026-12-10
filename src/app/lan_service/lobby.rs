@@ -257,7 +257,7 @@ fn lobby_request(
                 },
                 join_nonce: nonce,
                 admission_nonce: [0; 16],
-                version: super::shell_network_setup::agreement::version(),
+                version: super::local_build_version(),
                 rules_digest: String::new(),
             };
             let join = LanMessage::join_request(&name, &[], request)?.with_session_proof(&proof)?;
@@ -450,7 +450,7 @@ fn join_denial(
                 && match_state.session.network_endpoint(index) == Some(endpoint)
         })
     });
-    if proof.version != super::shell_network_setup::agreement::version() {
+    if proof.version != super::local_build_version() {
         Some(8)
     } else if !match_state.session.host()
         || frontend
@@ -525,7 +525,7 @@ fn send_join_denial(
         }),
         join_nonce: proof.join_nonce,
         admission_nonce: proof.admission_nonce,
-        version: super::shell_network_setup::agreement::version(),
+        version: super::local_build_version(),
         rules_digest: String::new(),
     };
     let denied = LanMessage::join_denied(reason).with_session_proof(&denied_proof)?;
@@ -821,7 +821,7 @@ pub(super) fn cancel_join(
         .ok_or_else(|| anyhow::anyhow!("cancel has no proof"))?;
     if !state.match_state.session.host()
         || state.frontend.network_setup_protocol.is_none()
-        || proof.version != super::shell_network_setup::agreement::version()
+        || proof.version != super::local_build_version()
     {
         return Ok(());
     }

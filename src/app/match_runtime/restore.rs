@@ -15,7 +15,7 @@ pub(crate) fn commit_prepared_load(
 ) {
     // Complete the outgoing frame with its live transport and before the
     // radar FIFO publishes a service input between frames.
-    crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -62,7 +62,7 @@ pub(crate) fn commit_prepared_load(
         &mut state.match_state.input,
     );
     // The outgoing replay closes before the process dummy and runtime change.
-    crate::app::match_runtime::sim_tick::close_replay_segment_for_new_timeline(state);
+    crate::app::match_runtime::sim_tick_driver::close_replay_segment_for_new_timeline(state);
     // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
     // and NPatch (#2931): clear residual screen shake on scenario transitions.
     let reset_screen_shake = crate::app::should_reset_scenario_screen_shake(
@@ -72,7 +72,7 @@ pub(crate) fn commit_prepared_load(
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
     );
     crate::app::reset_scenario_exit_runtime(
@@ -87,7 +87,7 @@ pub(crate) fn commit_prepared_load(
         &mut state.match_state.sim_runtime,
     );
     crate::app::audio_runtime::bind_match_eva_context(
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.runtime(),
         &mut state.audio,
     );
     // All preparation has succeeded. Surface allocation and saved camera
@@ -156,7 +156,8 @@ pub(crate) fn commit_prepared_load(
     state.match_state.scenario_elapsed_clock = committed.elapsed_clock;
     #[cfg(feature = "telemetry-dashboard")]
     crate::app::telemetry_capture::reset_observation(&mut state.diag, &mut state.match_state);
-    super::scenario_pause::load_clock(&mut state.match_state.match_presentation, wall_ms);
+    state.match_state.match_presentation.scenario_pause =
+        super::scenario_pause::ScenarioPauseClock::after_load(wall_ms);
     let pause_effects = state
         .match_state
         .sim_runtime
@@ -168,7 +169,7 @@ pub(crate) fn commit_prepared_load(
             )
         });
     // Load rearms614; reapply physical audio without a new pause acquisition.
-    super::scenario_pause::resume(
+    crate::app::input::campaign_input::resume_pause(
         &state.frontend.screen,
         &mut state.match_state,
         &mut state.audio,
@@ -225,7 +226,7 @@ pub(crate) fn commit_prepared_load(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     state.match_state.match_presentation.has_radar =
         crate::app::presentation::building_anim::local_has_radar(&state.match_state, rules);
@@ -268,7 +269,7 @@ pub(crate) fn commit_prepared_load(
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -284,8 +285,10 @@ pub(crate) fn commit_prepared_load(
     // MouseLoad5BE092 restores incoming Power; SidebarNoInit6A4F89/94
     // rearms only slide. Sample after world adoption so diagnostic time uses
     // the incoming tick too. Rejected preparation never reaches this commit.
-    let power_ms =
-        crate::app::diagnostics::state::radar_presentation_ms(&state.diag, &state.match_state);
+    let power_ms = crate::app::diagnostics::state::radar_presentation_ms(
+        &state.diag,
+        state.match_state.sim_runtime.committed_tick(),
+    );
     let mut power = committed.power_bar_anim;
     power.reanchor_after_load(power_ms);
     state.match_state.match_presentation.power_bar_anim = power;
@@ -314,7 +317,8 @@ pub(crate) fn commit_prepared_load(
     }
 
     crate::app::audio_runtime::bind_match_theme_context(
-        &state.match_state,
+        state.match_state.sim_runtime.runtime(),
+        state.match_state.local_player_owner(),
         &state.process_assets,
         &mut state.audio,
     );
@@ -442,7 +446,7 @@ pub(crate) fn commit_prepared_load(
     );
     // Apply after the incoming local view, so lock cleanup cannot be undone
     // by the saved targeting/cursor projection.
-    super::sim_tick::apply_trigger_effects(state, &pause_effects);
+    super::sim_tick_driver::apply_trigger_effects(state, &pause_effects);
     // A save carries no client module (RFC 0001 section 10): the restored
     // match reads the mod's and the map's again and installs them as a new
     // match does; `client_on_start` comes with its first frame.

@@ -567,7 +567,7 @@ fn apply(state: &mut AppState, command: Command) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -677,7 +677,7 @@ fn cameo_tab(state: &AppState, id: &str) -> Option<SidebarTab> {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     )?;
     let object = rules.object(id)?;
     Some(SidebarTab::for_category_in_mode(
@@ -696,7 +696,7 @@ fn select_type(state: &mut AppState, type_name: &str) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
     );
     let Some(sim) = state
@@ -746,7 +746,7 @@ fn select_type(state: &mut AppState, type_name: &str) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -782,7 +782,7 @@ fn select(state: &mut AppState, ids: Vec<u64>) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -808,7 +808,7 @@ fn keep_category(state: &mut AppState, kind: &str) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
     );
     let Some(sim) = state
@@ -843,7 +843,7 @@ fn select_all_type(state: &mut AppState, type_name: &str) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let ids: Vec<u64> = sim
         .entities()
@@ -884,7 +884,7 @@ fn selected_building(state: &AppState) -> Option<u64> {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
     );
     let [id] = selected[..] else {
@@ -942,7 +942,7 @@ fn building_order(state: &mut AppState, action: &str) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -1050,7 +1050,7 @@ pub(crate) fn aim_touch(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     &state.settings,
                 );
@@ -1073,7 +1073,7 @@ pub(crate) fn aim_touch(
                     );
                     state.match_state.input.cursor_x = vx as f32 + vw as f32 / 2.0;
                     state.match_state.input.cursor_y = vy as f32 + vh as f32 / 2.0;
-                    crate::app::match_runtime::sim_tick::update_building_placement_preview(
+                    crate::app::input::camera::update_building_placement_preview(
                         &state.platform,
                         &state.renderer,
                         &state.frontend,
@@ -1127,7 +1127,7 @@ pub(crate) fn aim_touch(
         crate::app::shell_rules::active_rules(
             rules_source,
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         &state.settings,
     );
@@ -1140,7 +1140,7 @@ pub(crate) fn aim_touch(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             &state.settings,
         );
@@ -1171,7 +1171,7 @@ pub(crate) fn aim_touch(
                 );
                 state.match_state.input.cursor_x = vx as f32 + vw as f32 / 2.0;
                 state.match_state.input.cursor_y = vy as f32 + vh as f32 / 2.0;
-                crate::app::match_runtime::sim_tick::update_building_placement_preview(
+                crate::app::input::camera::update_building_placement_preview(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
@@ -1233,7 +1233,7 @@ fn object_under_cursor(state: &AppState) -> Option<u64> {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
     )?
     .techno()
@@ -1318,7 +1318,7 @@ pub(crate) fn long_press(state: &mut AppState) -> bool {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         &state.settings,
     ) {
@@ -1350,7 +1350,7 @@ pub(crate) fn tapped(state: &mut AppState) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         &state.settings,
     ) {
@@ -1563,7 +1563,7 @@ fn snapshot(state: &mut AppState) -> Value {
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
             &state.shell_rules,
-            &match_state.sim_runtime,
+            match_state.sim_runtime.rules(),
         ),
     );
 
@@ -1611,7 +1611,7 @@ fn snapshot(state: &mut AppState) -> Value {
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             &state.settings,
             state.config.high_terrain_building_lift(),
@@ -1673,7 +1673,7 @@ fn snapshot(state: &mut AppState) -> Value {
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
             &state.shell_rules,
-            &match_state.sim_runtime,
+            match_state.sim_runtime.rules(),
         ),
     );
     if let Some(runtime) = match_state.sim_runtime.runtime() {
@@ -1799,10 +1799,14 @@ fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
     else {
         return Default::default();
     };
-    match_state.sim_runtime.ensure_frame();
+    match_state
+        .match_presentation
+        .ensure_frame(&mut match_state.sim_runtime);
     let (Some(runtime), Some(frame)) = (
         match_state.sim_runtime.presentation(),
-        match_state.sim_runtime.frame(),
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime),
     ) else {
         return Default::default();
     };
@@ -1854,7 +1858,7 @@ fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
     presentation
         .sidebar_projection
         .model
-        .apply_cameo_draw_state(&mut scratch, sim, frame, rules, owner, armed_building);
+        .apply_cameo_draw_state(&mut scratch, sim, &frame, rules, owner, armed_building);
     let six_tabs = state.settings.effective_six_tabs();
     let mut items = Vec::new();
     let mut supers = Vec::new();

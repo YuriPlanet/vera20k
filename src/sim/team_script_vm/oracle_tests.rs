@@ -5,7 +5,8 @@
 use serde_json::Value;
 
 use super::*;
-use crate::sim::ai_team_creation::tests::{ai_trigger, dword, flag, index, rows};
+use crate::sim::ai_team_creation::tests::ai_trigger;
+use crate::sim::ai_team_oracle_fixture::{dword, flag, index, rows};
 use crate::sim::intern::StringInterner;
 
 fn bits(value: &Value) -> NativeF64Bits {

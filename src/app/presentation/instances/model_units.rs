@@ -146,7 +146,7 @@ pub(crate) fn begin_model_frame(state: &mut AppState, camera_zoom: f32) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     )
     .is_some_and(|rules| rules.declares_models())
     {
@@ -334,14 +334,20 @@ pub(super) fn emit_model_unit(
         draw.draw_state,
         bounds,
     );
+    let frame = state
+        .match_state
+        .match_presentation
+        .frame(&state.match_state.sim_runtime);
     let split = super::foot_depth::unit_bridge_split(
         &state.match_state.sim_runtime,
+        frame.as_deref(),
         draw.entity,
         true,
         draw.depth_xyz,
     );
     let z_adjust = super::foot_depth::unit_z_adjust(
         &state.match_state.sim_runtime,
+        frame.as_deref(),
         draw.entity,
         true,
         Some(draw.depth_xyz),

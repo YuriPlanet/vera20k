@@ -925,7 +925,7 @@ pub(crate) fn via_key_edge(
         return;
     }
     let sound =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| {
                 if down {
                     rules.general.start_planning_mode_sound.as_deref()
@@ -976,7 +976,7 @@ pub(crate) fn drop_click(match_state: &mut MatchState) -> bool {
     // With the Planning Mode key held, the click is a waypoint and the drop
     // click stays armed.
     if match_state.input.ferry.waypoint_click() {
-        let clicked = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+        let clicked = crate::app::input::camera::screen_point_to_world_cell(
             match_state,
             match_state.input.cursor_x,
             match_state.input.cursor_y,
@@ -997,7 +997,7 @@ pub(crate) fn drop_click(match_state: &mut MatchState) -> bool {
     if transports.is_empty() {
         return false;
     }
-    let clicked = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+    let clicked = crate::app::input::camera::screen_point_to_world_cell(
         match_state,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -1094,7 +1094,7 @@ fn find_armed_preview(match_state: &MatchState) -> Option<(Vec<Cell>, Cell, bool
     let sim = &runtime.simulation;
     let owner =
         preferred_local_owner_name(match_state).and_then(|name| sim.interner().get(&name))?;
-    let clicked = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+    let clicked = crate::app::input::camera::screen_point_to_world_cell(
         match_state,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -1151,7 +1151,9 @@ pub(crate) struct FerryRing {
 /// The routes that show their marks: only a selected transport's.
 /// Drawing reads the objects from the presentation frame.
 fn shown_routes(match_state: &MatchState) -> Vec<&FerryRoute> {
-    let frame = match_state.sim_runtime.frame();
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
     match_state
         .input
         .ferry
@@ -1159,6 +1161,7 @@ fn shown_routes(match_state: &MatchState) -> Vec<&FerryRoute> {
         .iter()
         .filter(|route| {
             frame
+                .as_deref()
                 .and_then(|frame| frame.object(route.transport))
                 .is_some_and(|entity| entity.selection.is_selected())
         })
@@ -1194,7 +1197,9 @@ pub(crate) fn waypoint_paths(match_state: &MatchState) -> Vec<FerryPath> {
     let ferry = &match_state.input.ferry;
     if ferry.armed
         && !ferry.pending_via.is_empty()
-        && let Some(frame) = match_state.sim_runtime.frame()
+        && let Some(frame) = match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
     {
         for id in selected_transports(match_state) {
             if let Some(entity) = frame.object(id) {

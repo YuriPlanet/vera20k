@@ -142,7 +142,7 @@ pub(crate) fn resolve_status_texts(
     strings: &crate::app::strings::Strings,
 ) {
     let ares_status_texts =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .filter(|rules| rules.ares())
             .map(|rules| {
                 crate::app::presentation::sidebar_build::ares_status_texts(rules, |label| {
@@ -284,7 +284,7 @@ pub(crate) fn install_world_presentation(
     // changed pair drops it and the next paint rebuilds with the side's art;
     // the process-lifetime slot 0 (`PUDLGBGN`) is not part of the hook, which
     // runs only when Ares plays in the game (`RuleSet::ares`).
-    if crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    if crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
         .is_some_and(|rules| rules.ares())
     {
         let side = match_state
@@ -334,7 +334,10 @@ pub(crate) fn install_world_presentation(
     // Ctrl+Alt+H flips it from there and writes it back to the profile.
     let help = settings.convenience_help();
     match_state.match_presentation.convenience_help = help;
-    match_state.sim_runtime.show_status_rows(help);
+    match_state
+        .match_presentation
+        .frame_cache
+        .show_status_rows(&match_state.sim_runtime, help);
     match_state.match_presentation.house_roster = map.house_roster;
     strings.install_world(assets.csf);
     match_state.match_presentation.theater_name = map.theater_name;
@@ -370,7 +373,7 @@ pub(crate) fn install_world_presentation(
     match_state.match_presentation.beacon_art = build_beacon_art(
         renderer,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
     );
     match_state.match_presentation.shroud_buffer =
@@ -644,10 +647,9 @@ pub(crate) fn finish_fresh_scenario_read(state: &mut AppState, mut result: init:
 pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadResult) {
     // Retiring Radar may record a service input after the outgoing frame.
     // Publish that frame before the retire/reset sequence.
-    crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
-    crate::app::match_runtime::scenario_pause::reset_clock(
-        &mut state.match_state.match_presentation,
-    );
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+    state.match_state.match_presentation.scenario_pause = Default::default();
+    state.match_state.match_presentation.narrative_sync = Default::default();
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -701,7 +703,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     );
 
     // Close the outgoing diagnostic timeline before replacing its runtime.
-    crate::app::match_runtime::sim_tick::close_replay_segment_for_new_timeline(state);
+    crate::app::match_runtime::sim_tick_driver::close_replay_segment_for_new_timeline(state);
     // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
     // and NPatch (#2931): clear residual screen shake on scenario transitions.
     let reset_screen_shake =
@@ -711,7 +713,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ));
     crate::app::reset_scenario_exit_runtime(
         &mut state.frontend,
@@ -735,6 +737,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             .random_map_retention
             .discard_pending_mapgen_on_simulation_install();
     } else if let Some(outgoing) = state.match_state.sim_runtime.take_runtime() {
+        state.match_state.match_presentation.retire_frame();
         // The generic fallback drops its resident Simulation. MapGen is
         // process-global in gamemd, so retain its cursor before that drop.
         let continuation = outgoing.simulation.mapgen_continuation_for_fresh_load();
@@ -775,7 +778,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             .hand_mode_to_world(runtime.simulation.session().game_mode());
     }
     crate::app::audio_runtime::bind_match_eva_context(
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.runtime(),
         &mut state.audio,
     );
     // Only an actually-carried lease returns. A fallback result must not wipe
@@ -827,7 +830,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     ) {
         state
             .match_state
@@ -850,8 +853,10 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     // ClearScene685573 -> Mouse5BDF50 -> Sidebar6A5030 -> Power63F730:
     // fresh matches clear the retained Power fields. The saved-load route
     // shares install_world_presentation but has a distinct NoInit contract.
-    let wall_ms =
-        crate::app::diagnostics::state::radar_presentation_ms(&state.diag, &state.match_state);
+    let wall_ms = crate::app::diagnostics::state::radar_presentation_ms(
+        &state.diag,
+        state.match_state.sim_runtime.committed_tick(),
+    );
     state
         .match_state
         .match_presentation
@@ -980,7 +985,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -1021,7 +1026,8 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     // `Is_Allowed`'s `Side=` gate compares the local player's side.
     let music_now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     crate::app::audio_runtime::bind_match_theme_context(
-        &state.match_state,
+        state.match_state.sim_runtime.runtime(),
+        state.match_state.local_player_owner(),
         &state.process_assets,
         &mut state.audio,
     );
@@ -1185,7 +1191,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             crate::app::frontend::skirmish_shell_render::prepare_in_game_pictures(
                 &state.renderer,
@@ -1196,7 +1202,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 (state.config.game_config()).map(|config| config.paths.settings_dir()),
             );
             if !initial_replay_effects.is_empty() {
-                crate::app::match_runtime::sim_tick::apply_trigger_effects(
+                crate::app::match_runtime::sim_tick_driver::apply_trigger_effects(
                     state,
                     &initial_replay_effects,
                 );

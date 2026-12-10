@@ -1328,7 +1328,7 @@ pub(crate) fn cancel_network_loading(state: &mut AppState, text: &str) -> bool {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         crate::app::shell_lan::append_chat(
             &state.renderer,
@@ -1458,7 +1458,7 @@ fn play_startup_personal_rules(
 
 pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // Retiring the Radar FIFO can record an outgoing scenario service.
-    crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
     // gamemd reaches Play_Movie only from the shell, whose own Bink loop ends
     // the clip before any caller can start a match, so a scenario load never
     // runs behind a playing movie. VERA's quickplay shortcut loads one while
@@ -1524,7 +1524,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         )
         .map(crate::rules::ruleset::RuleSet::skirmish_colors),
     );
@@ -1555,7 +1555,7 @@ pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
     ) {
         // ReadScenario68479D..6847C9 projects raw HouseType+BC; ctor-only
@@ -2682,7 +2682,10 @@ fn prepare_loading_session(
             }
             // VERA: the mod's map additions, read once a start, for the
             // matches they reach.
-            let additions = if crate::app::mod_additions::reach(request.startup()) {
+            let additions = if crate::app::mod_additions::reach(
+                request.startup().match_spec().rules().mod_map_additions(),
+                request.startup().physical_map_file(),
+            ) {
                 process_assets.map_additions(assets)
             } else {
                 Ok(None)
@@ -3087,7 +3090,7 @@ pub(crate) fn ensure_native_loading_atlas(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             )
             .and_then(|rules| {
                 let schemes = &rules.color_schemes;
@@ -3180,7 +3183,7 @@ pub(crate) fn ensure_native_loading_atlas(
         .zip(crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,
-            &match_state.sim_runtime,
+            match_state.sim_runtime.rules(),
         ))
         .map(|((composition, skirmish_colors), rules)| {
             composition
@@ -3219,7 +3222,7 @@ pub(crate) fn ensure_native_loading_atlas(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     row.variant,
                     row.country_index,
@@ -3477,7 +3480,7 @@ fn advance_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::match_runtime::network_match::post_connection_line(
+                crate::app::match_runtime::network_match_driver::post_connection_line(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
@@ -3497,7 +3500,7 @@ fn advance_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,

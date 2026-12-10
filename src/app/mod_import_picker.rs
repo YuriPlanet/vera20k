@@ -11,22 +11,22 @@ use crate::app::state::PlatformWindow;
 /// Android: the system file manager, through the activity
 /// (`util::mod_actions`); its copy reaches Add Mod later.
 #[cfg(target_os = "android")]
-pub(super) fn available() -> bool {
+pub fn available() -> bool {
     crate::util::mod_actions::available()
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-pub(super) const fn available() -> bool {
+pub const fn available() -> bool {
     true
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn available() -> bool {
+pub fn available() -> bool {
     super::system_dialog::DialogTool::installed().is_some()
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn pick(_window: &PlatformWindow, title: &str) -> io::Result<Vec<PathBuf>> {
+pub fn pick(_window: &PlatformWindow, title: &str) -> io::Result<Vec<PathBuf>> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
     use objc2_foundation::{NSArray, NSString};
@@ -74,12 +74,12 @@ enum Selection {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-pub(super) fn pick(window: &PlatformWindow, title: &str) -> io::Result<Vec<PathBuf>> {
+pub fn pick(window: &PlatformWindow, title: &str) -> io::Result<Vec<PathBuf>> {
     pick_kind(window, title, Selection::Zips)
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-pub(super) fn pick_folders(window: &PlatformWindow, title: &str) -> io::Result<Vec<PathBuf>> {
+pub fn pick_folders(window: &PlatformWindow, title: &str) -> io::Result<Vec<PathBuf>> {
     pick_kind(window, title, Selection::Folders)
 }
 

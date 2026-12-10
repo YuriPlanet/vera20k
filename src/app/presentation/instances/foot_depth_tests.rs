@@ -315,18 +315,22 @@ fn interpolated_voxel_split_waits_for_the_displayed_bridge_cell() {
         .bridge_facts
         .raw_flags = 0x100;
     let mut host = crate::app::match_runtime::sim_host::SimHost::default();
+    let cache = crate::app::presentation::frame_cache::PresentationFrameCache::default();
     host.install(Some(rt));
-    let record = host.frame().unwrap().object(id).unwrap();
+    let frame = cache.frame(&host).unwrap();
+    let record = frame.object(id).unwrap();
     // The leading part of this step is adjacent to the bridge. Its trailing
     // part is one cell farther away and keeps the ordinary blit.
     assert!(super::unit_bridge_split(
         &host,
+        Some(&frame),
         record,
         true,
         [edge + 1, y, 0]
     ));
     assert!(!super::unit_bridge_split(
         &host,
+        Some(&frame),
         record,
         true,
         [edge - 1, y, 0]

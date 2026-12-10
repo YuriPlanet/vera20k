@@ -30,13 +30,13 @@ VeraAI=no   ; Standard: ja
 
 ## Was sie ändert
 
-Jeder Schlüssel unten ist ein Regelschlüssel, den die Original-KI bereits liest. Ein Computer, der VERA-KI spielt, liest an seiner Stelle VERAs Wert; alles andere ist die KI des Originalspiels und die Regeln der Partie. Die Werte sind ins Spiel eingebaut (`src/rules/vera_ai.ini`); ein Mod oder eine Karte ändert sie nicht. Listen laufen wie die Listen der Regeln vom härtesten Fall zuerst: Brutal, Mittel, Leicht.
+Jeder Schlüssel unten ist ein Regelschlüssel, den die Original-KI bereits liest. Ein Computer, der VERA-KI spielt, liest an seiner Stelle VERAs Wert; alles andere ist die KI des Originalspiels und die Regeln der Partie. Die Werte sind ins Spiel eingebaut (`src/rules/vera_ai.ini`); ein Mod oder eine Karte ändert sie nicht. Listen laufen wie die Listen der Regeln vom härtesten Fall zuerst: Brutal, Mittel, Leicht. Retail schreibt `TeamDelays=` mit Easy zuerst, die Schwierigkeitstabelle liest sie mit Brutal zuerst. `RepairDelay=` stammt aus den Schwierigkeitsabschnitten; `SetDifficulty` (`0x4F6EC0`) gibt Brutal die `[Easy]`-Zeile und Easy die `[Difficult]`-Zeile. Die Retail-Spalte listet, was jeder Schwierigkeitsgrad spielt, Brutal zuerst.
 
 | Schlüssel | VERA-KI | Retail | Was er entscheidet |
 | --- | --- | --- | --- |
 | `TeamDelays=` | 900,1500,3000 | 2000,2500,3500 | Frames zwischen den Prüfungen zur Teamerstellung, also wie oft Teams ausrücken. Die erste Prüfung addiert weiterhin die Phase des Hauses, 175 Frames pro Haus. |
 | `TotalAITeamCap=` | 45,35,30 | 30,30,30 | Die meisten Teams, die das Haus gleichzeitig führt. |
-| `AlliedBaseDefenseCounts=` | 30,22,6 | 25,20,6 | Basisverteidigungen in einem alliierten Basisplan. |
+| `AlliedBaseDefenseCounts=` | 30,22,6 | 25,20,6 | Basisverteidigungs-Knoten, die ein alliierter Basisplan einfügt. |
 | `SovietBaseDefenseCounts=` | 30,24,6 | 25,22,6 | Dasselbe für die Sowjets. |
 | `ThirdBaseDefenseCounts=` | 30,24,6 | 25,22,6 | Dasselbe für Yuri. |
 | `RepairDelay=` | .01,.015,.05 | .02,.02,.05 | Minuten, die ein beschädigtes Gebäude wartet, bevor das Haus erneut über seine Reparatur entscheidet. Retail hat einen Wert je Schwierigkeitsabschnitt. |

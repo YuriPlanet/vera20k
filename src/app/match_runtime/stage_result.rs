@@ -26,7 +26,7 @@ pub(crate) fn open(state: &mut AppState, outcome: HouseOutcomeKind) {
         abort(state, Some("VERA:CampaignStageUnavailable"));
         return;
     }
-    let _ = super::sim_tick::flush_replay_log(state);
+    let _ = super::sim_tick_driver::flush_replay_log(state);
     App::destroy_current_shell_dialog(&mut state.frontend, &mut state.dialogs);
     state.frontend.screen = GameScreen::MainMenu;
     state.frontend.shell_route = crate::app::shell_route::ShellRoute::MainMenu;
@@ -364,7 +364,7 @@ fn commit(state: &mut AppState, now_ms: u64) {
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 mod tests {
     use super::*;
     use crate::net::live_commands::{LiveCommandMode, StartupAgreement};

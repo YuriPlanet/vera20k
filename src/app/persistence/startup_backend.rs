@@ -66,7 +66,7 @@ static FORCED: OnceLock<wgpu::Backend> = OnceLock::new();
 /// The APIs this start asks wgpu for: the one `[VERA] GraphicsAPI=` names
 /// (`forced`), else the Windows API the record leaves when the other failed
 /// at a start, else wgpu's primary set.
-pub(crate) fn backends(
+pub fn backends(
     settings_dir: Option<&Path>,
     forced: Option<wgpu::Backend>,
 ) -> wgpu::Backends {
@@ -97,7 +97,7 @@ pub(crate) fn backends(
 /// driver that hangs) is not tried in its place. After the record's API
 /// (DirectX 12 on a Windows without it), it is the primary set; the record
 /// stays.
-pub(crate) fn after_failure(asked: wgpu::Backends) -> Option<wgpu::Backends> {
+pub fn after_failure(asked: wgpu::Backends) -> Option<wgpu::Backends> {
     // The attempt returned, so it did not hang: its marker blames no API.
     forget_start();
     after_failure_of(asked, FORCED.get().copied(), || match SETTINGS_DIR.get() {
@@ -155,7 +155,7 @@ fn recorded_in(dir: &Path) -> wgpu::Backends {
 /// The start has chosen its adapter and is about to ask the driver for a
 /// device (`GpuContext::new`): leave the marker that [`backends`] reads as
 /// this API's failure if startup never finishes.
-pub(crate) fn starting(info: &wgpu::AdapterInfo) {
+pub fn starting(info: &wgpu::AdapterInfo) {
     if !cfg!(target_os = "windows") {
         return;
     }
@@ -167,7 +167,7 @@ pub(crate) fn starting(info: &wgpu::AdapterInfo) {
 /// Startup failed or died for a reason that is not the graphics API's (a
 /// missing file, a panic on a working device): the marker goes, so the next
 /// start keeps its API.
-pub(crate) fn forget_start() {
+pub fn forget_start() {
     if let Some(dir) = SETTINGS_DIR.get() {
         forget_start_in(dir);
     }
@@ -176,7 +176,7 @@ pub(crate) fn forget_start() {
 /// Startup has finished on the process's device
 /// (`render::gpu::device_identity`): its API works here, so it leaves the
 /// record and the start marker. A loss from now on is play's.
-pub(crate) fn start_finished() {
+pub fn start_finished() {
     STARTED.store(true, Ordering::Release);
     if let (Some(dir), Some(identity)) = (SETTINGS_DIR.get(), crate::render::gpu::device_identity())
     {
@@ -191,7 +191,7 @@ pub(crate) fn start_finished() {
 /// startup, without a settings directory, off Windows, once both APIs have
 /// failed, and while `[VERA] GraphicsAPI=` names an API, which the next start
 /// asks for again whatever the record says.
-pub(crate) fn record_loss() -> Option<wgpu::Backend> {
+pub fn record_loss() -> Option<wgpu::Backend> {
     if STARTED.load(Ordering::Acquire) || !cfg!(target_os = "windows") {
         return None;
     }
@@ -247,7 +247,7 @@ fn note_unfinished_in(dir: &Path) -> Option<wgpu::Backend> {
 }
 
 /// The API's name as the player knows it.
-pub(crate) fn api_name(api: wgpu::Backend) -> &'static str {
+pub fn api_name(api: wgpu::Backend) -> &'static str {
     match api {
         wgpu::Backend::Vulkan => "Vulkan",
         wgpu::Backend::Dx12 => "DirectX 12",
@@ -353,7 +353,7 @@ fn api_of(line: &str) -> Option<wgpu::Backend> {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use wgpu::Backend::{Dx12, Gl, Vulkan};

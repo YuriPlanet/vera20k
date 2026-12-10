@@ -150,7 +150,7 @@ impl TacticalCaptureSession {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             validate_loaded_resources(&state.match_state, rules, &state.process_assets)?;
             let sim = &state
@@ -212,7 +212,7 @@ impl TacticalCaptureSession {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             )
             .context("loaded rules absent")?;
             let mut rule_types = Vec::new();
@@ -335,7 +335,7 @@ impl TacticalCaptureSession {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             self.record_map_frame(&state.match_state, rules, state.audio.sfx_player.as_ref())?;
             self.post_l0_started_at = Some(Instant::now());
@@ -384,7 +384,7 @@ impl TacticalCaptureSession {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             self.record_map_frame(&state.match_state, rules, state.audio.sfx_player.as_ref())?;
         }
@@ -474,7 +474,7 @@ impl TacticalCaptureSession {
             let rules = crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             )
             .context("command rules absent")?;
             let (payload, bindings) = command.resolve(sim, rules)?;
@@ -571,7 +571,7 @@ impl TacticalCaptureSession {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             let before = MapInputObservation::capture(&state.match_state, rules, local_input)?;
             let right = scheduled.gesture.is_right_button();
@@ -634,7 +634,7 @@ impl TacticalCaptureSession {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         Some(MapCommandBarGestureReceipt::capture(
                             &state.platform,
@@ -662,7 +662,7 @@ impl TacticalCaptureSession {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         let position = crate::app::presentation::sidebar_render::minimap_object_click_position(&state.platform, &state.renderer, &state.frontend, &state.match_state, rules, &state.settings, *entity_id)
                             .context("requested object has no retained clickable radar pixel")?;
@@ -743,7 +743,7 @@ impl TacticalCaptureSession {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     let target = crate::app::presentation::sidebar_render::minimap_camera_target(
                         &state.platform,
@@ -948,7 +948,7 @@ impl TacticalCaptureSession {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             let after = MapInputObservation::capture(&state.match_state, rules, local_input)?;
             let clock_after = MapClock::capture(&state.match_state.sim_runtime)?;

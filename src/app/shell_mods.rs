@@ -265,7 +265,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -1562,7 +1562,7 @@ impl App {
         }];
         // The dialog's art covers the page, so the cursor it covered is drawn
         // again here, above the art.
-        let cursor = crate::app::frontend::shell_pass::top_software_cursor(
+        let cursor = crate::app::frontend::shell_cursor::top_software_cursor(
             platform,
             renderer,
             shell_art,

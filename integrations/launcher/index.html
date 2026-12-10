@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/assets/vera_icon.png" />
-    <title>VERA 20 000 LAUNCHER</title>
+    <title>VERA 20000 LAUNCHER</title>
   </head>
   <body class="select-none text-sm">
     <!-- Full-Bleed Real-Time 8K Spinning Planet Earth (with instant fallback) -->
@@ -75,67 +75,69 @@
     </div>
 
     <!-- PERSISTENT BOTTOM SOCIAL & CHAT BAR -->
-    <footer class="fixed bottom-0 inset-x-0 z-30 h-11 px-4 flex items-center justify-between gap-3 pointer-events-none">
-      <div class="pointer-events-auto flex items-center gap-2 min-w-0">
-        <div id="engine-running-pill" class="hidden items-center gap-2 h-8 px-3 rounded-[4px] floating-glass border-[#35e285]/60 text-xs text-[#d8ffea] shrink-0">
-          <span class="w-2 h-2 rounded-full bg-[#35e285] live-dot text-[#35e285]"></span>
-          <span id="engine-running-label" class="font-mono font-semibold"></span>
-          <button id="engine-stop-btn" class="px-2 py-0.5 rounded-[3px] bg-[#52181d]/80 hover:bg-[#7a2028] border border-[#f87171]/50 text-[#fecaca] text-xs font-semibold cursor-pointer"></button>
-        </div>
-        <div id="live-activity-hud" class="hidden items-center h-8 rounded-[5px] overflow-hidden live-hud-pill min-w-0 max-w-[48vw] sm:max-w-[350px] lg:max-w-[470px]"></div>
-      </div>
-
-      <div class="pointer-events-auto relative flex items-center gap-1.5 ml-auto shrink-0">
-        <!-- FLOATING EXPANDABLE CHAT OVERLAY (flush-aligned to bottom chat bar) -->
-        <div id="chat-drawer" class="hidden absolute bottom-[calc(100%+5px)] right-0 w-full min-w-[300px] max-w-[calc(100vw-2rem)] h-[312px] max-h-[calc(100vh-110px)] chat-drawer-panel rounded-[6px] flex flex-col overflow-hidden">
-          <div id="chat-resize-handle" class="chat-resize-handle group/resize h-2 -mb-1 shrink-0 flex items-center justify-center cursor-ns-resize select-none" title="Drag to resize">
-            <span class="w-8 h-[2.5px] rounded-full bg-[#7ec4ff]/20 group-hover/resize:bg-[#7ec4ff]/65 transition-colors"></span>
+    <footer class="fixed bottom-0 inset-x-0 z-30 h-11 pointer-events-none">
+      <div class="h-full max-w-[1680px] w-full mx-auto px-4 sm:px-6 lg:px-10 xl:px-12 flex items-center justify-between gap-3">
+        <div class="pointer-events-auto flex items-center gap-2 min-w-0">
+          <div id="engine-running-pill" class="hidden items-center gap-2 h-8 px-3 rounded-[4px] floating-glass border-[#35e285]/60 text-xs text-[#d8ffea] shrink-0">
+            <span class="w-2 h-2 rounded-full bg-[#35e285] live-dot text-[#35e285]"></span>
+            <span id="engine-running-label" class="font-mono font-semibold"></span>
+            <button id="engine-stop-btn" class="px-2 py-0.5 rounded-[3px] bg-[#52181d]/80 hover:bg-[#7a2028] border border-[#f87171]/50 text-[#fecaca] text-xs font-semibold cursor-pointer"></button>
           </div>
-          <div class="h-9 shrink-0 px-3.5 flex items-center justify-between gap-2 border-b border-[#52a0f2]/18 bg-[#061124]/45">
-            <div class="flex items-center gap-4 h-full min-w-0">
-              <button data-ctab="lobby" id="ctab-lobby" class="ctab-btn chat-tab h-full -mb-px inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 cursor-pointer"></button>
-              <button data-ctab="room" id="ctab-room" class="ctab-btn chat-tab h-full -mb-px inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 cursor-pointer"></button>
+          <div id="live-activity-hud" class="hidden items-center h-8 rounded-[5px] overflow-hidden live-hud-pill min-w-0 max-w-[48vw] sm:max-w-[350px] lg:max-w-[470px]"></div>
+        </div>
+
+        <div class="pointer-events-auto relative flex items-center gap-1.5 ml-auto shrink-0">
+          <!-- FLOATING EXPANDABLE CHAT OVERLAY (flush-aligned to bottom chat bar) -->
+          <div id="chat-drawer" class="hidden absolute bottom-[calc(100%+5px)] right-0 w-full min-w-[300px] max-w-[calc(100vw-2rem)] h-[312px] max-h-[calc(100vh-110px)] chat-drawer-panel rounded-[6px] flex flex-col overflow-hidden">
+            <div id="chat-resize-handle" class="chat-resize-handle group/resize h-2 -mb-1 shrink-0 flex items-center justify-center cursor-ns-resize select-none" title="Drag to resize">
+              <span class="w-8 h-[2.5px] rounded-full bg-[#7ec4ff]/20 group-hover/resize:bg-[#7ec4ff]/65 transition-colors"></span>
             </div>
-            <div class="flex items-center gap-1 shrink-0">
-              <select id="chat-translate-sel" data-dropdown-max-height="248" class="inline-select h-7 max-w-[7.2rem] pl-2 text-[11px] font-medium text-[#cbe6ff] cursor-pointer" aria-label="Chat translation language"></select>
-              <button id="chat-close-btn" class="ghost-action w-7 h-7 rounded-[4px] inline-flex items-center justify-center text-[#82a8d4] hover:text-white cursor-pointer text-xs" aria-label="Close chat">✕</button>
+            <div class="h-9 shrink-0 px-3.5 flex items-center justify-between gap-2 border-b border-[#52a0f2]/18 bg-[#061124]/45">
+              <div class="flex items-center gap-4 h-full min-w-0">
+                <button data-ctab="lobby" id="ctab-lobby" class="ctab-btn chat-tab h-full -mb-px inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 cursor-pointer"></button>
+                <button data-ctab="room" id="ctab-room" class="ctab-btn chat-tab h-full -mb-px inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide whitespace-nowrap shrink-0 cursor-pointer"></button>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <select id="chat-translate-sel" data-dropdown-max-height="248" class="inline-select h-7 max-w-[7.2rem] pl-2 text-[11px] font-medium text-[#cbe6ff] cursor-pointer" aria-label="Chat translation language"></select>
+                <button id="chat-close-btn" class="ghost-action w-7 h-7 rounded-[4px] inline-flex items-center justify-center text-[#82a8d4] hover:text-white cursor-pointer text-xs" aria-label="Close chat">✕</button>
+              </div>
             </div>
+            <div id="chat-messages" class="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 space-y-2 text-[13px] select-text"></div>
           </div>
-          <div id="chat-messages" class="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 space-y-2 text-[13px] select-text"></div>
-        </div>
 
-        <!-- FLOATING ONLINE PLAYERS DRAWER -->
-        <div id="players-drawer" class="hidden absolute bottom-[calc(100%+5px)] right-0 w-[min(360px,calc(100vw-2rem))] h-[312px] max-h-[calc(100vh-110px)] chat-drawer-panel rounded-[6px] flex flex-col overflow-hidden">
-          <div id="players-resize-handle" class="chat-resize-handle group/resize h-2 -mb-1 shrink-0 flex items-center justify-center cursor-ns-resize select-none" title="Drag to resize">
-            <span class="w-8 h-[2.5px] rounded-full bg-[#7ec4ff]/20 group-hover/resize:bg-[#7ec4ff]/65 transition-colors"></span>
+          <!-- FLOATING ONLINE PLAYERS DRAWER -->
+          <div id="players-drawer" class="hidden absolute bottom-[calc(100%+5px)] right-0 w-[min(360px,calc(100vw-2rem))] h-[312px] max-h-[calc(100vh-110px)] chat-drawer-panel rounded-[6px] flex flex-col overflow-hidden">
+            <div id="players-resize-handle" class="chat-resize-handle group/resize h-2 -mb-1 shrink-0 flex items-center justify-center cursor-ns-resize select-none" title="Drag to resize">
+              <span class="w-8 h-[2.5px] rounded-full bg-[#7ec4ff]/20 group-hover/resize:bg-[#7ec4ff]/65 transition-colors"></span>
+            </div>
+            <div class="h-9 shrink-0 px-3.5 flex items-center justify-between gap-2 border-b border-[#52a0f2]/18 bg-[#061124]/45">
+              <span id="players-drawer-title" class="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-white whitespace-nowrap"></span>
+              <button id="players-close-btn" class="ghost-action w-7 h-7 rounded-[4px] inline-flex items-center justify-center text-[#82a8d4] hover:text-white cursor-pointer text-xs" aria-label="Close players">✕</button>
+            </div>
+            <div class="h-9 shrink-0 px-3.5 flex items-center gap-2 border-b border-[#52a0f2]/12 bg-[#040c1a]/28">
+              <svg class="w-3.5 h-3.5 text-[#5f85ae] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+              <input id="social-filter" type="text" class="flex-1 h-full bg-transparent text-xs text-[#ebf4ff] placeholder:text-[#6286ae] outline-none" />
+            </div>
+            <div id="social-list" class="flex-1 min-h-0 overflow-y-auto px-2 py-2 space-y-0.5"></div>
           </div>
-          <div class="h-9 shrink-0 px-3.5 flex items-center justify-between gap-2 border-b border-[#52a0f2]/18 bg-[#061124]/45">
-            <span id="players-drawer-title" class="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide text-white whitespace-nowrap"></span>
-            <button id="players-close-btn" class="ghost-action w-7 h-7 rounded-[4px] inline-flex items-center justify-center text-[#82a8d4] hover:text-white cursor-pointer text-xs" aria-label="Close players">✕</button>
-          </div>
-          <div class="h-9 shrink-0 px-3.5 flex items-center gap-2 border-b border-[#52a0f2]/12 bg-[#040c1a]/28">
-            <svg class="w-3.5 h-3.5 text-[#5f85ae] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
-            <input id="social-filter" type="text" class="flex-1 h-full bg-transparent text-xs text-[#ebf4ff] placeholder:text-[#6286ae] outline-none" />
-          </div>
-          <div id="social-list" class="flex-1 min-h-0 overflow-y-auto px-2 py-2 space-y-0.5"></div>
-        </div>
 
-        <form id="bottom-chat-form" class="chat-input-shell flex items-center h-8 w-[min(290px,calc(100vw-8.5rem))] sm:w-[clamp(360px,30vw,520px)] rounded-[5px] overflow-hidden">
-          <button type="button" id="chat-channel-prefix" class="h-6 ml-1 px-2 rounded-[3px] inline-flex items-center gap-1.5 bg-[#52a0f2]/12 hover:bg-[#52a0f2]/22 text-[11px] font-medium text-[#9ad2ff] whitespace-nowrap cursor-pointer shrink-0 transition-colors"></button>
-          <input id="bottom-chat-input" type="text" class="flex-1 h-full bg-transparent px-2.5 text-xs text-[#ebf4ff] placeholder:text-[#6e91b8] outline-none" />
-          <button type="submit" class="h-7 w-7 mr-0.5 rounded-[3px] inline-flex items-center justify-center text-[#6f97c4] hover:text-[#d8edff] hover:bg-[#52a0f2]/15 transition-colors cursor-pointer shrink-0" aria-label="Send message">
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+          <form id="bottom-chat-form" class="chat-input-shell flex items-center h-8 w-[min(290px,calc(100vw-8.5rem))] sm:w-[clamp(360px,30vw,520px)] rounded-[5px] overflow-hidden">
+            <button type="button" id="chat-channel-prefix" class="h-6 ml-1 px-2 rounded-[3px] inline-flex items-center gap-1.5 bg-[#52a0f2]/12 hover:bg-[#52a0f2]/22 text-[11px] font-medium text-[#9ad2ff] whitespace-nowrap cursor-pointer shrink-0 transition-colors"></button>
+            <input id="bottom-chat-input" type="text" class="flex-1 h-full bg-transparent px-2.5 text-xs text-[#ebf4ff] placeholder:text-[#6e91b8] outline-none" />
+            <button type="submit" class="h-7 w-7 mr-0.5 rounded-[3px] inline-flex items-center justify-center text-[#6f97c4] hover:text-[#d8edff] hover:bg-[#52a0f2]/15 transition-colors cursor-pointer shrink-0" aria-label="Send message">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+            </button>
+          </form>
+
+          <button id="players-toggle-btn" class="h-8 w-9 rounded-[5px] btn-steel flex items-center justify-center cursor-pointer">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
           </button>
-        </form>
 
-        <button id="players-toggle-btn" class="h-8 w-9 rounded-[5px] btn-steel flex items-center justify-center cursor-pointer">
-          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-        </button>
-
-        <button id="chat-toggle-btn" class="relative h-8 w-9 rounded-[5px] btn-steel flex items-center justify-center cursor-pointer">
-          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
-          <span id="chat-unread-dot" class="hidden absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#62c2ff] shadow-[0_0_6px_rgba(98,194,255,0.95)]"></span>
-        </button>
+          <button id="chat-toggle-btn" class="relative h-8 w-9 rounded-[5px] btn-steel flex items-center justify-center cursor-pointer">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+            <span id="chat-unread-dot" class="hidden absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#62c2ff] shadow-[0_0_6px_rgba(98,194,255,0.95)]"></span>
+          </button>
+        </div>
       </div>
     </footer>
 

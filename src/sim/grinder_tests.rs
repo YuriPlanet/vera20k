@@ -2,15 +2,11 @@
 //! Expected control flow comes from4DFA70,6E9DF9,4D4CB0,51973C; numeric
 //! distance/refund/RNG kernels retain their existing native comparisons.
 
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
-use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 use crate::sim::mission::MissionDispatchTimer;
 use crate::sim::mission::state::MissionTestFixture;
-use crate::sim::snapshot::GameSnapshot;
-use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition};
 use crate::sim::world::intern_rule_type_ids;
 
 fn fixture() -> (Simulation, RuleSet) {
@@ -55,24 +51,6 @@ fn spawn(sim: &mut Simulation, rules: &RuleSet, kind: &str, owner: &str, x: u16,
         .unwrap()
 }
 
-fn team(sim: &mut Simulation, members: Vec<u64>) -> u64 {
-    let script = sim.interner.intern("Grind");
-    let owner = sim.interner.intern("Russians");
-    sim.team_script_vm
-        .vm_mut()
-        .register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::FixedAimd,
-            actions: vec![TeamScriptAction {
-                action_id: 60,
-                argument: 0,
-            }],
-        });
-    sim.team_script_vm
-        .vm_mut()
-        .create_team(owner, script, members, 0)
-}
-
 fn mission(sim: &mut Simulation, id: u64, current: MissionType, queued: MissionId) {
     sim.substrate
         .entities
@@ -89,36 +67,6 @@ fn mission(sim: &mut Simulation, id: u64, current: MissionType, queued: MissionI
             ai_counter: 0,
             dispatch_timer: MissionDispatchTimer::at_frame(0),
         });
-}
-
-#[test]
-fn script60_uses_only_own_grinders_and_releases_members_only_on_success() {
-    let (mut sim, rules) = fixture();
-    crate::sim::team_script_vm::attach(&mut sim);
-    spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
-    let civ = spawn(&mut sim, &rules, "CIV", "Russians", 10, 10);
-    let team = team(&mut sim, vec![civ]);
-    sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
-    let state = sim.team_script_vm.vm().team(team).unwrap();
-    assert_eq!(state.members().collect::<Vec<_>>(), [civ]);
-    assert!(state.advance_pending());
-
-    let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 18, 10);
-    let civ = spawn(&mut sim, &rules, "CIV", "Russians", 10, 12);
-    let team = self::team(&mut sim, vec![civ]);
-    sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
-    assert_eq!(
-        sim.team_script_vm.vm().team(team).unwrap().member_count(),
-        0
-    );
-    assert_eq!(sim.team_script_vm.team_for_member(civ), None);
-    let foot = sim.substrate.entities.get(civ).unwrap();
-    assert_eq!(
-        foot.navigation.nav_com(),
-        Some(NavTargetRef::object(grinder))
-    );
-    assert_eq!(foot.mission.queued().known(), Some(MissionType::Eaten));
-    assert!(!foot.seldom.building_entry.seeking());
 }
 
 #[test]
@@ -147,62 +95,6 @@ fn grinder_seek_keeps_the_last_registered_building_on_distance_ties() {
             .navigation
             .nav_com(),
         Some(NavTargetRef::object(first))
-    );
-}
-
-#[test]
-#[ignore = "slow; CI runs it"]
-fn script60_walks_to_the_grinder_refunds_once_and_resumes_after_save() {
-    let (mut sim, rules) = fixture();
-    crate::sim::team_script_vm::attach(&mut sim);
-    sim.hash_state_every(std::num::NonZeroU64::MIN);
-    let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 18, 10);
-    let civ = spawn(&mut sim, &rules, "CIV", "Russians", 10, 10);
-    let owner = sim.interner.get("Russians").unwrap();
-    let credits = sim.houses[&owner].economy().credits();
-    team(&mut sim, vec![civ]);
-    sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
-    for _ in 0..12 {
-        sim.advance_tick(&[], Some(&rules), None, None, 67);
-    }
-    let moved = sim.substrate.entities.get(civ).unwrap().position.rx();
-    assert!(
-        moved > 10 && moved < 18,
-        "the production Walk must approach before saving: {moved}"
-    );
-    let bytes = GameSnapshot::save_validated(&sim, 0, 0, "Grind approach", 0);
-    let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
-    crate::sim::team_script_vm::attach(&mut restored);
-    restored.restore_after_snapshot_load().unwrap();
-    crate::sim::arena_fixture::flat_ground(&mut restored, &rules);
-    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
-    let mut completed = false;
-    for _ in 0..500 {
-        let a = sim.advance_tick(&[], Some(&rules), None, None, 67);
-        let b = restored.advance_tick(&[], Some(&rules), None, None, 67);
-        assert_eq!(a.state_hash, b.state_hash);
-        if sim.substrate.entities.get(civ).is_none() {
-            completed = true;
-            break;
-        }
-    }
-    assert!(
-        completed,
-        "ordinary Walk must reach PerCell and deferred deletion"
-    );
-    assert!(restored.substrate.entities.get(civ).is_none());
-    assert_eq!(sim.houses[&owner].economy().credits(), credits + 75);
-    for _ in 0..30 {
-        sim.advance_tick(&[], Some(&rules), None, None, 67);
-    }
-    assert_eq!(sim.houses[&owner].economy().credits(), credits + 75);
-    assert!(
-        sim.substrate
-            .entities
-            .get(grinder)
-            .unwrap()
-            .lifecycle
-            .object_alive()
     );
 }
 

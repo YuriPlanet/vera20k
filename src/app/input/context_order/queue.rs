@@ -302,13 +302,13 @@ fn queue_context_order(
     }
     let (target_rx, target_ry) = match target {
         ContextOrderTarget::ScreenPoint(x, y) => {
-            crate::app::match_runtime::sim_tick::screen_point_to_world_cell(match_state, x, y)
+            crate::app::input::camera::screen_point_to_world_cell(match_state, x, y)
         }
         ContextOrderTarget::Radar(target) => target.cell,
     };
     let world_point = match target {
         ContextOrderTarget::ScreenPoint(x, y) => Some(
-            crate::app::match_runtime::sim_tick::screen_point_to_world(&match_state.input, x, y),
+            crate::app::input::camera::screen_point_to_world(&match_state.input, x, y),
         ),
         ContextOrderTarget::Radar(_) => None,
     };
@@ -351,7 +351,7 @@ fn queue_context_order(
     let mut speaker_id: Option<u64> = None;
     let selected_ids = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );

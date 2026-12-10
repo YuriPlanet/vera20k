@@ -7,10 +7,11 @@ description = "VERA20k headless scenario loading with the simulation modules and
 publish = false
 # The manifest sits in `src/headless_scenario/` and declares `headless_scenario`
 # from `mod.rs`: `vera20k-sim`'s scenario loader with the simulation modules
-# (`vera20k-sim-ext`) and the drivers (`vera20k-sim-commander`). Its tests are
-# the ones that need them (`headless_scenario::ext_module_tests` and
-# `headless_scenario::vera_ai_tests`) and the rules' and maps' engine tests
-# (`rules_in_core`, `map_in_core`), without compiling `net` or `app`.
+# (`vera20k-sim-ext`) and the drivers (`vera20k-sim-commander`,
+# `vera20k-sim-teams`). Its tests are the ones that need them
+# (`headless_scenario::ext_module_tests` and `headless_scenario::vera_ai_tests`)
+# and the rules' and maps' engine tests (`rules_in_core`, `map_in_core`),
+# without compiling `net` or `app`.
 build = "../test_groups_build.rs"
 autobins = false
 autotests = false
@@ -46,10 +47,11 @@ wasm = [
     "vera20k-sim/wasm",
     "vera20k-sim-commander/wasm",
     "vera20k-sim-ext/wasm",
+    "vera20k-sim-teams/wasm",
 ]
-wasm-threads = ["wasm", "vera20k-sim-base/wasm-threads", "vera20k-sim/wasm-threads", "vera20k-sim-commander/wasm-threads", "vera20k-sim-ext/wasm-threads"]
+wasm-threads = ["wasm", "vera20k-sim-base/wasm-threads", "vera20k-sim/wasm-threads", "vera20k-sim-commander/wasm-threads", "vera20k-sim-ext/wasm-threads", "vera20k-sim-teams/wasm-threads"]
 dev-overlays = ["vera20k-sim/dev-overlays"]
-telemetry = ["vera20k-util/telemetry", "vera20k-sim-base/telemetry", "vera20k-sim/telemetry", "vera20k-sim-commander/telemetry", "vera20k-sim-ext/telemetry"]
+telemetry = ["vera20k-util/telemetry", "vera20k-sim-base/telemetry", "vera20k-sim/telemetry", "vera20k-sim-commander/telemetry", "vera20k-sim-ext/telemetry", "vera20k-sim-teams/telemetry"]
 unit-ai-split = ["telemetry", "vera20k-sim/unit-ai-split"]
 debug-tools = ["telemetry", "vera20k-sim/debug-tools"]
 test-support = [
@@ -62,6 +64,7 @@ test-support = [
     "vera20k-sim/test-support",
     "vera20k-sim-commander/test-support",
     "vera20k-sim-ext/test-support",
+    "vera20k-sim-teams/test-support",
 ]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
@@ -80,6 +83,7 @@ vera20k-skirmish-launch = { path = "../skirmish_launch" }
 vera20k-sim = { path = "../sim" }
 vera20k-sim-commander = { path = "../sim/vera_commander" }
 vera20k-sim-ext = { path = "../sim/ext_modules" }
+vera20k-sim-teams = { path = "../sim/team_script_vm" }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -96,6 +100,7 @@ vera20k-skirmish-launch = { path = "../skirmish_launch", features = ["test-suppo
 vera20k-sim = { path = "../sim", features = ["dev-overlays", "test-support"] }
 vera20k-sim-commander = { path = "../sim/vera_commander", features = ["test-support"] }
 vera20k-sim-ext = { path = "../sim/ext_modules", features = ["test-support"] }
+vera20k-sim-teams = { path = "../sim/team_script_vm", features = ["test-support"] }
 vera20k-wasm-ext = { path = "../../crates/wasm-ext" }
 fixed = { version = "1", features = ["serde"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

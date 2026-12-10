@@ -63,13 +63,17 @@ Each key below is a rules key the original AI already reads. A computer that
 plays VERA AI reads VERA's value in its place; all else is the original
 game's AI and the match's rules. The values are built into the game
 (`src/rules/vera_ai.ini`); a mod or map does not change them. Lists run hardest
-first, as the rules' own lists do: Brutal, Medium, Easy.
+first, as the rules' own lists do: Brutal, Medium, Easy. Retail writes
+`TeamDelays=` easy first, and the difficulty table reads it hardest first.
+`RepairDelay=` comes from the difficulty sections, where `SetDifficulty`
+(`0x4F6EC0`) gives Hard the `[Easy]` row and Easy the `[Difficult]` row; the
+Retail column lists what each difficulty plays, hardest first.
 
 | Key | VERA AI | Retail | What it decides |
 | --- | --- | --- | --- |
 | `TeamDelays=` | 900,1500,3000 | 2000,2500,3500 | Frames between team-creation checks, so how often teams set out. The first check still adds the house's phase, 175 frames per house. |
 | `TotalAITeamCap=` | 45,35,30 | 30,30,30 | The most teams the house runs at once. |
-| `AlliedBaseDefenseCounts=` | 30,22,6 | 25,20,6 | Base defenses in an Allied base plan. |
+| `AlliedBaseDefenseCounts=` | 30,22,6 | 25,20,6 | Base-defense nodes an Allied base plan inserts. |
 | `SovietBaseDefenseCounts=` | 30,24,6 | 25,22,6 | The same for the Soviets. |
 | `ThirdBaseDefenseCounts=` | 30,24,6 | 25,22,6 | The same for Yuri. |
 | `RepairDelay=` | .01,.015,.05 | .02,.02,.05 | Minutes a damaged building waits before the house decides on its repair again. Retail has one value in each difficulty section. |

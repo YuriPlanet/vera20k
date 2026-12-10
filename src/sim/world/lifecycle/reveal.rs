@@ -359,6 +359,16 @@ impl Simulation {
         self.try_reveal_entity_with_context(stable_id, request, UninitContext::default())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn try_reveal_entity_with_context_for_test(
+        &mut self,
+        stable_id: u64,
+        request: RevealRequest,
+        context: UninitContext<'_>,
+    ) -> RevealOutcome {
+        self.try_reveal_entity_with_context(stable_id, request, context)
+    }
+
     /// A nested receiver Reveal uses the same map authority as its enclosing
     /// destruction transaction. SellBuilding @ 0x00458060 still reaches the
     /// global MapClass membership writer in Techno Unlimbo @ 0x006F6CC0..6CFE.

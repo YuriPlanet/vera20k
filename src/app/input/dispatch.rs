@@ -143,7 +143,7 @@ pub(crate) fn handle_mouse_input(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     if modal_page(
         &state.platform,
@@ -176,7 +176,7 @@ pub(crate) fn handle_mouse_input(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -202,7 +202,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     match modal_page(
         &state.platform,
@@ -247,7 +247,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -419,7 +419,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -505,7 +505,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -541,7 +541,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -647,7 +647,7 @@ fn handle_left_sw_bar_pointer(
         crate::ui::left_sw_bar::LeftSwBarHit::PanelBackground => {}
     }
     play_ui_sounds(
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets.audio_catalog(),
         sfx_player,
         sounds,
@@ -964,7 +964,7 @@ pub(crate) fn tactical_mouse(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     settings,
                 )
@@ -1147,12 +1147,12 @@ fn begin_formation_line(
     }
     let selected = crate::app::input::context_order::formation_unit_count(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     if selected < 2 {
         return false;
     }
-    let world = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let world = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -1240,7 +1240,7 @@ fn left_up_branches(
     // (`0x004ABA16..0x004ABC67`).
     if let Some(type_id) = match_state.input.armed_building_type().map(str::to_owned) {
         let cell = match click {
-            LeftUp::Tactical => crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+            LeftUp::Tactical => crate::app::input::camera::screen_point_to_world_cell(
                 match_state,
                 match_state.input.cursor_x,
                 match_state.input.cursor_y,
@@ -1373,7 +1373,7 @@ fn tactical_left_up(
     // remains.
     let selection_empty = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     )
@@ -1461,7 +1461,7 @@ fn tactical_left_up(
     // beacon mode with nothing selected (0x006929AF); the release places
     // the beacon (0x004AC033).
     if selection_empty && crate::app::input::beacon::mode_active(&match_state.match_presentation) {
-        let cell = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+        let cell = crate::app::input::camera::screen_point_to_world_cell(
             match_state,
             match_state.input.cursor_x,
             match_state.input.cursor_y,
@@ -1549,7 +1549,7 @@ fn tactical_left_up(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             &order,
             min_x,
@@ -1568,7 +1568,7 @@ fn tactical_left_up(
         && selection_empty
     {
         let cell =
-            crate::app::match_runtime::sim_tick::screen_point_to_world_cell(match_state, sx, sy);
+            crate::app::input::camera::screen_point_to_world_cell(match_state, sx, sy);
         if crate::app::input::beacon::beacon_at_cell(match_state, cell) {
             crate::app::input::beacon::select_at_cell(
                 platform,
@@ -1651,7 +1651,7 @@ fn tactical_left_up(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 settings,
                 sx,
@@ -1692,7 +1692,7 @@ fn tactical_left_up(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             &match_state.input.selection_order,
             match_state.input.selection_order_pending,
@@ -1716,7 +1716,7 @@ fn tactical_left_up(
                         crate::app::shell_rules::active_rules(
                             rules_source,
                             shell_rules,
-                            &match_state.sim_runtime,
+                            match_state.sim_runtime.rules(),
                         ),
                     );
                 let world_x: f32 = sx / match_state.input.zoom_level + match_state.input.camera_x;
@@ -1734,7 +1734,7 @@ fn tactical_left_up(
                             crate::app::shell_rules::active_rules(
                                 rules_source,
                                 shell_rules,
-                                &match_state.sim_runtime,
+                                match_state.sim_runtime.rules(),
                             ),
                             sim,
                         ),
@@ -1757,7 +1757,7 @@ fn tactical_left_up(
                             crate::app::shell_rules::active_rules(
                                 rules_source,
                                 shell_rules,
-                                &match_state.sim_runtime,
+                                match_state.sim_runtime.rules(),
                             ),
                             Some(sim.interner()),
                             sim.playfield_bounds().is_some(),
@@ -1770,7 +1770,7 @@ fn tactical_left_up(
                                 crate::app::shell_rules::active_rules(
                                     rules_source,
                                     shell_rules,
-                                    &match_state.sim_runtime,
+                                    match_state.sim_runtime.rules(),
                                 ),
                                 sim,
                             ),
@@ -1784,7 +1784,7 @@ fn tactical_left_up(
                             crate::app::shell_rules::active_rules(
                                 rules_source,
                                 shell_rules,
-                                &match_state.sim_runtime,
+                                match_state.sim_runtime.rules(),
                             ),
                             Some(sim.interner()),
                             sim.playfield_bounds().is_some(),
@@ -1800,7 +1800,7 @@ fn tactical_left_up(
                             crate::app::shell_rules::active_rules(
                                 rules_source,
                                 shell_rules,
-                                &match_state.sim_runtime,
+                                match_state.sim_runtime.rules(),
                             ),
                             sim,
                         ),
@@ -1814,7 +1814,7 @@ fn tactical_left_up(
                         crate::app::shell_rules::active_rules(
                             rules_source,
                             shell_rules,
-                            &match_state.sim_runtime,
+                            match_state.sim_runtime.rules(),
                         ),
                         Some(sim.interner()),
                         sim.playfield_bounds().is_some(),
@@ -1843,7 +1843,7 @@ fn tactical_left_up(
                             crate::app::shell_rules::active_rules(
                                 rules_source,
                                 shell_rules,
-                                &match_state.sim_runtime,
+                                match_state.sim_runtime.rules(),
                             ),
                             sim,
                         ),
@@ -1860,7 +1860,7 @@ fn tactical_left_up(
                         crate::app::shell_rules::active_rules(
                             rules_source,
                             shell_rules,
-                            &match_state.sim_runtime,
+                            match_state.sim_runtime.rules(),
                         ),
                         Some(sim.interner()),
                         sim.playfield_bounds().is_some(),
@@ -1877,7 +1877,7 @@ fn tactical_left_up(
                             crate::app::shell_rules::active_rules(
                                 rules_source,
                                 shell_rules,
-                                &match_state.sim_runtime,
+                                match_state.sim_runtime.rules(),
                             ),
                             sim,
                         ),
@@ -1894,7 +1894,7 @@ fn tactical_left_up(
                         crate::app::shell_rules::active_rules(
                             rules_source,
                             shell_rules,
-                            &match_state.sim_runtime,
+                            match_state.sim_runtime.rules(),
                         ),
                         Some(sim.houses()),
                         Some(sim.interner()),
@@ -2266,8 +2266,8 @@ pub(crate) fn minimap_mouse(
                     renderer,
                     frontend,
                     match_state,
-                    crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-                    crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+                    crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+                    crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
                     settings,
                 ) =>
         {
@@ -2384,7 +2384,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     match modal_page(
         &state.platform,
@@ -2415,7 +2415,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -2447,7 +2447,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -2593,7 +2593,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     // VERA formation line: the drag adds to the line, clamped to the
     // battlefield like the band box's corner.
     if state.match_state.input.formation_line.drawing() {
-        let world = crate::app::match_runtime::sim_tick::screen_point_to_world(
+        let world = crate::app::input::camera::screen_point_to_world(
             &state.match_state.input,
             clamped_endpoint.0,
             clamped_endpoint.1,

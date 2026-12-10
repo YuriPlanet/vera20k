@@ -11,11 +11,9 @@ use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::shell_route::ShellRoute;
 
-mod platform;
-mod platform_window;
-
-pub(crate) use platform::{CapturePresentation, PlatformState};
-pub(crate) use platform_window::PlatformWindow;
+pub(crate) use vera20k_app_leaf::app::state::{
+    CapturePresentation, PlatformState, PlatformWindow, platform,
+};
 
 /// All initialized state. Created in `resumed()` when the window is available.
 /// pub(crate) so the app presentation/render paths can access fields.
@@ -142,15 +140,7 @@ pub(crate) fn reset_scenario_exit_runtime(
     }
 }
 
-/// The shell and offline matches honor the focus-pause setting. Network matches
-/// keep running when another window takes focus.
-pub(crate) fn focus_freeze_from_flags(
-    pause_on_focus_loss: bool,
-    window_active: bool,
-    session: Option<crate::app::match_runtime::session::SessionMode>,
-) -> bool {
-    pause_on_focus_loss && !window_active && session.is_none_or(|mode| mode.is_single_player())
-}
+pub(crate) use crate::app::session_types::focus_freeze_from_flags;
 
 /// Is the match frozen because the window is not the foreground? Only the
 /// configured freeze, and only offline: `Main_Tick` (`0x0055D38D`) sleeps
@@ -287,17 +277,7 @@ pub(crate) fn use_software_cursor(
                 .draws_over_battlefield())
 }
 
-/// The game folder map lookups start from: the configured one, else the
-/// asset manager's.
-pub(crate) fn ra2_dir<'a>(
-    config: &'a crate::app::config::Config,
-    process_assets: &'a crate::app::process_assets::ProcessAssets,
-) -> Option<&'a std::path::Path> {
-    config
-        .game_config()
-        .map(|config| config.paths.ra2_dir.as_path())
-        .or_else(|| process_assets.manager().map(|assets| assets.ra2_dir()))
-}
+pub(crate) use crate::app::config::ra2_dir;
 
 /// The sidebar's place and size in the match frame (`ui::sidebar::frame`),
 /// drawn at the window's pixels when the match zooms. `spec` is the side's
@@ -392,57 +372,10 @@ pub(crate) fn sidebar_frame_for(
     crate::ui::sidebar::SidebarFrame::for_layout(width, height, size.percent(width, height), spec)
 }
 
-/// The app's Main886B88 draws: voices, the theme and the other interface
-/// draws. The app keeps its own process cell; a fresh install moves the
-/// bootstrap cursor into it and the scenario's simulation continues from
-/// there in a cell of its own (`Simulation::install_fresh_process_main`), so
-/// the two threads share no RNG (docs/en/sim-thread.md).
-pub(crate) fn process_main_draws(
-    frontend: &crate::sim::rng::MainRng,
-) -> crate::sim::rng::MainRngDraws {
-    frontend.draws()
-}
+pub(crate) use crate::app::process_random::process_main_draws;
 
 #[cfg(all(test, tests_app))]
 mod main_draw_tests {
-    use super::process_main_draws;
-    use crate::sim::{
-        rng::{MainRng, SimRng},
-        world::Simulation,
-    };
-
-    #[test]
-    fn an_installed_scenario_draws_its_own_main_from_the_installed_cursor() {
-        let frontend = MainRng::new(31);
-        let retained = frontend.draws();
-        let mut installed = Simulation::with_seed(42);
-        let scenario = installed.rng_state().scenario;
-        let mut reference = SimRng::new(42);
-        for _ in 0..7 {
-            assert_eq!(
-                installed.main_rng_mut_for_test().next_u32(),
-                reference.next_u32()
-            );
-        }
-        installed.install_fresh_process_main(&frontend);
-        // The app's cell takes the bootstrap cursor ...
-        assert_eq!(frontend.logical_state(), reference.logical_state());
-        // ... and so does the simulation's, but they draw apart.
-        assert_eq!(installed.rng_state().main, reference.logical_state());
-        let mut world = reference.clone();
-        assert_eq!(
-            process_main_draws(&frontend).ranged(0, 4),
-            reference.next_range_i32_inclusive(0, 4)
-        );
-        assert_eq!(
-            installed.main_rng_mut_for_test().next_u32(),
-            world.next_u32()
-        );
-        assert_eq!(retained.next_u32(), reference.next_u32());
-        assert_eq!(installed.rng_state().main, world.logical_state());
-        assert_eq!(installed.rng_state().scenario, scenario);
-    }
-
     #[test]
     fn reset_scenario_screen_shake_switch_honors_default_no_and_npatch() {
         use super::should_reset_scenario_screen_shake;

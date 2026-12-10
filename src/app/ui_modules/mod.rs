@@ -556,7 +556,7 @@ fn battlefield_cell(state: &AppState, x: f32, y: f32) -> Option<(u16, u16)> {
         && y >= top as f32
         && x < (left + width) as f32
         && y < (top + height) as f32;
-    inside.then(|| crate::app::match_runtime::sim_tick::screen_point_to_world_cell(&state.match_state, x, y))
+    inside.then(|| crate::app::input::camera::screen_point_to_world_cell(&state.match_state, x, y))
 }
 
 /// The battlefield's frame-pixel rect.
@@ -743,7 +743,11 @@ pub(crate) fn install(state: &mut AppState, sources: UiModuleSources) {
         || !ui.status.is_empty()
         || !ui.pending_lines.is_empty()
     {
-        state.match_state.sim_runtime.capture_status_amounts(ui.status.has_templates());
+        state
+            .match_state
+            .match_presentation
+            .frame_cache
+            .capture_status_amounts(&state.match_state.sim_runtime, ui.status.has_templates());
         state.match_state.ui_modules = Some(ui);
         rebind_game_keys(&mut state.match_state);
     }
@@ -757,8 +761,14 @@ pub(crate) fn drop_modules(match_state: &mut MatchState) {
     if match_state.ui_modules.take().is_none() {
         return;
     }
-    match_state.sim_runtime.set_local_looks(Default::default());
-    match_state.sim_runtime.capture_status_amounts(false);
+    match_state
+        .match_presentation
+        .frame_cache
+        .set_local_looks(&match_state.sim_runtime, Default::default());
+    match_state
+        .match_presentation
+        .frame_cache
+        .capture_status_amounts(&match_state.sim_runtime, false);
     let gui = match_state.match_presentation.dialog_ui.gui_mut();
     for origin in [tree::MOD_MODULE, tree::MAP_MODULE, tree::MAP_LAYOUT] {
         gui.remove_origin(origin);
@@ -836,7 +846,7 @@ pub(crate) fn render_frame(state: &mut AppState) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let selected = crate::app::input::dispatch::selected_in_order(&state.match_state, rules);
     let playback = state.match_state.match_diagnostics.is_replay_playback();
@@ -895,8 +905,9 @@ fn publish_local_looks(match_state: &mut MatchState) {
         return;
     };
     match_state
-        .sim_runtime
-        .capture_status_amounts(ui.status.has_templates());
+        .match_presentation
+        .frame_cache
+        .capture_status_amounts(&match_state.sim_runtime, ui.status.has_templates());
     let revision = ui.tree.attached_revision();
     if ui.published_looks == Some(revision) {
         return;
@@ -923,7 +934,10 @@ fn publish_local_looks(match_state: &mut MatchState) {
         look.hidden |= attached.hide_anchor;
     }
     looks.retain(|_, look| look.tint.is_some() || look.hidden);
-    match_state.sim_runtime.set_local_looks(looks);
+    match_state
+        .match_presentation
+        .frame_cache
+        .set_local_looks(&match_state.sim_runtime, looks);
 }
 
 /// The map's `[VeraUI]` buttons clicked this frame run their `Command=` as
@@ -979,7 +993,7 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1013,7 +1027,7 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,

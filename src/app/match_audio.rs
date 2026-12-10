@@ -15,24 +15,33 @@ use crate::sim::world::SimSoundEvent;
 use crate::util::fixed_math::SimFixed;
 
 #[derive(Default)]
-pub(crate) struct MatchAudioState {
+pub struct MatchAudioState {
     /// Sim/app sound events queued for playback this frame.
-    pub(crate) sound_events: SoundEventQueue,
+    pub sound_events: SoundEventQueue,
     /// Sounds the player's own automatic orders cause and this game skips.
-    pub(crate) quiet: QuietSounds,
+    pub quiet: QuietSounds,
 }
 
 impl MatchAudioState {
     /// Reset every per-match latch and drop queued events. Called when a new
     /// match installs and when the player leaves a match for the shell.
-    pub(crate) fn reset_for_new_match(&mut self) {
+    pub fn reset_for_new_match(&mut self) {
         *self = Self::default();
+    }
+
+    /// Queue a local client EVA announcement for this match.
+    pub fn push_local_eva(&mut self, event: &str) {
+        self.sound_events
+            .push(crate::audio::events::GameSoundEvent::Eva {
+                event: event.to_string(),
+                type_override: None,
+            });
     }
 }
 
 /// One simulation sound fact this game expects and skips.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum QuietSound {
+pub enum QuietSound {
     /// [`SimSoundEvent::Repairing`] of this House and building type.
     Repairing {
         owner: InternedId,
@@ -104,7 +113,7 @@ impl QuietSound {
 /// came. Presentation only: the simulation, replays and other players' games
 /// still have every fact.
 #[derive(Debug, Default)]
-pub(crate) struct QuietSounds {
+pub struct QuietSounds {
     /// Each expected fact and the last frame it may come in.
     expected: Vec<(QuietSound, u64)>,
 }
@@ -112,14 +121,14 @@ pub(crate) struct QuietSounds {
 impl QuietSounds {
     /// Skip the next `sound` that comes by frame `until`; `now` is the
     /// current frame, before which lapsed entries are dropped.
-    pub(crate) fn expect(&mut self, sound: QuietSound, now: u64, until: u64) {
+    pub fn expect(&mut self, sound: QuietSound, now: u64, until: u64) {
         self.expected.retain(|&(_, last)| last >= now);
         self.expected.push((sound, until));
     }
 
     /// Whether this game plays `event` at frame `now`: not when an entry
     /// expects it, and that entry is then spent.
-    pub(crate) fn admit(&mut self, event: &SimSoundEvent, now: u64) -> bool {
+    pub fn admit(&mut self, event: &SimSoundEvent, now: u64) -> bool {
         if self.expected.is_empty() {
             return true;
         }
@@ -135,7 +144,7 @@ impl QuietSounds {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_match))]
 mod tests {
     use super::{MatchAudioState, QuietSound, QuietSounds};
     use crate::sim::intern::InternedId;

@@ -33,7 +33,7 @@ pub(crate) mod formation_line;
 pub(crate) mod formation_lock;
 pub(crate) mod chrome_input;
 pub(crate) mod layout_edit;
-pub(crate) mod hotkeys;
+pub(crate) use vera20k_app_leaf::app::input::hotkeys;
 pub(crate) mod ime;
 pub(crate) mod in_game_options;
 pub(crate) mod messages;
@@ -61,7 +61,7 @@ pub(crate) mod sound;
 
 pub(crate) mod keyboard;
 #[cfg(target_os = "macos")]
-pub(crate) mod mac_pointer;
+pub(crate) use vera20k_app_leaf::app::input::mac_pointer;
 pub(crate) mod multiplayer_setup;
 pub(crate) mod campaign_input;
 pub(crate) mod touch;

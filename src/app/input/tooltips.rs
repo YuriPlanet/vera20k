@@ -99,7 +99,11 @@ const TIP_DRAW_PAD: [f32; 2] = [8.0, 4.0];
 pub(crate) const TIP_TEXT_INSET: [f32; 2] = [4.0, 2.0];
 
 pub(crate) fn now_ms(diag: &DiagnosticsState, match_state: &MatchState) -> u64 {
-    crate::app::diagnostics::state::diagnostic_presentation_ms(diag, match_state).unwrap_or_else(
+    crate::app::diagnostics::state::diagnostic_presentation_ms(
+        diag,
+        match_state.sim_runtime.committed_tick(),
+    )
+    .unwrap_or_else(
         || {
             match_state
                 .match_presentation
@@ -575,20 +579,23 @@ fn tactical_tip_at_cursor(
     view: crate::sim::runtime::SimView<'_>,
 ) -> String {
     let input = &match_state.input;
-    let world = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let world = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
         input.cursor_x,
         input.cursor_y,
     );
     let source =
         crate::app::input::entity_pick::presented(config, match_state, rules, view.simulation());
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
     tactical_world_tip_text_for_viewer(
         view,
         source,
         strings.table(),
         world,
         input.cursor_coordinates,
-        match_state.sim_runtime.frame(),
+        frame.as_deref(),
     )
 }
 
@@ -811,7 +818,7 @@ fn sync_in_game_regions(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         settings,
         demand,

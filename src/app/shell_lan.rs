@@ -77,27 +77,7 @@ enum RejoinEnd {
     NameRefused(&'static str),
 }
 
-/// Semantic UI requests consumed by the LAN transport adapter. Controlled
-/// captures use the same boundary; no request manufactures a successful reply.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LanServiceRequest {
-    Refresh,
-    SelectGame {
-        game_id: Option<u64>,
-        change: LanSelectionChange,
-    },
-    NameChanged,
-    Chat {
-        text: Vec<u16>,
-    },
-    Join {
-        game_id: u64,
-        observe: bool,
-    },
-    CancelJoin {
-        game_id: u64,
-    },
-}
+pub(crate) use crate::app::match_protocol::lan::{LanServiceEvent, LanServiceRequest};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LanJoinAcceptance {
@@ -105,22 +85,6 @@ pub(crate) struct LanJoinAcceptance {
     pub(crate) local: SkirmishHumanSlot,
     pub(crate) host: SkirmishHumanSlot,
     pub(crate) observer_row: Option<u8>,
-}
-
-pub(crate) enum LanServiceEvent {
-    Games(Vec<LanGameRow>),
-    /// Projection of discovery, never the admitted MatchSession roster.
-    Players {
-        game_id: Option<u64>,
-        players: Vec<LanPlayerRow>,
-    },
-    JoinDenied {
-        game_id: u64,
-        reason: u32,
-    },
-    JoinCanceled {
-        game_id: u64,
-    },
 }
 
 #[derive(Debug, Clone)]
@@ -309,7 +273,7 @@ impl App {
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets.audio_catalog(),
             sfx_player,
@@ -389,7 +353,7 @@ impl App {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 append_chat(
                     &state.renderer,
@@ -981,7 +945,7 @@ pub(crate) fn dispatch(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets,
                     strings,
@@ -1050,7 +1014,7 @@ pub(crate) fn dispatch(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -1117,7 +1081,7 @@ pub(crate) fn service_event(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets,
                     strings,
@@ -1176,7 +1140,7 @@ pub(crate) fn service_event(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -1286,7 +1250,7 @@ fn rejoin_host(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -1303,7 +1267,7 @@ fn rejoin_host(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
         LanChatLine {
@@ -1552,7 +1516,7 @@ pub(crate) fn key_press(state: &mut AppState, code: Option<KeyCode>, text: Optio
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -1783,7 +1747,7 @@ fn handle_events(state: &mut AppState) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -1842,7 +1806,7 @@ fn handle_events(state: &mut AppState) {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -1890,7 +1854,7 @@ fn handle_events(state: &mut AppState) {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -1907,7 +1871,7 @@ fn handle_events(state: &mut AppState) {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -1933,7 +1897,7 @@ fn handle_events(state: &mut AppState) {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -1977,7 +1941,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         report_error(
             &state.renderer,
@@ -1999,7 +1963,7 @@ pub(crate) fn poll(state: &mut AppState) -> Option<Instant> {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,

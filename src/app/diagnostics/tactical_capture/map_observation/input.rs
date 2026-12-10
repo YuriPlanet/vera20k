@@ -110,7 +110,7 @@ impl MapBuildingPlacementObservation {
         interner: &crate::sim::intern::StringInterner,
     ) -> Self {
         let view = input.building_placement_view();
-        let target = |target: &crate::app::input::state::BuildingPlacementTarget| {
+        let target = |target: &crate::app::types::BuildingPlacementTarget| {
             MapBuildingPlacementTargetObservation {
                 type_id: target.type_id().to_owned(),
                 product_id: target.product_id(),

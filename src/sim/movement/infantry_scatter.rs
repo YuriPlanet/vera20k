@@ -147,8 +147,8 @@ impl Simulation {
     /// (`0x0051D115..0x0051D148`). Then [`infantry_scatter_gates_admit`] on
     /// the Doing the action left. Nothing here draws RNG.
     ///
-    #[cfg(test)]
-    pub(super) fn infantry_scatter_admitted(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn infantry_scatter_admitted_for_test(
         &mut self,
         id: u64,
         flags: ScatterFlags,
@@ -611,7 +611,7 @@ impl Simulation {
         // 0x0051D478 is an immediate locomotor invocation, without another
         // object AI, mission timer, global animation tick or frame-tail
         // deletion.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if answered_process::answer(id) {
             return Ok(false);
         }
@@ -637,20 +637,20 @@ impl Simulation {
 /// replays of oracles that answer the Walk Process slot (`0x0075AC80`) as
 /// not moving: while installed, each Process is recorded and its body does
 /// not run.
-#[cfg(test)] // shared by test groups
-pub(crate) mod answered_process {
+#[cfg(any(test, feature = "test-support"))] // shared by test groups and crates
+pub mod answered_process {
     use std::cell::RefCell;
 
     thread_local! {
         static PROCESSED: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
     }
 
-    pub(crate) fn install() {
+    pub fn install() {
         PROCESSED.with(|seam| *seam.borrow_mut() = Some(Vec::new()));
     }
 
     /// The objects whose Process was answered, in call order.
-    pub(crate) fn finish() -> Vec<u64> {
+    pub fn finish() -> Vec<u64> {
         PROCESSED.with(|seam| seam.borrow_mut().take().unwrap_or_default())
     }
 

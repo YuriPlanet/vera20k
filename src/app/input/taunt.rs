@@ -24,31 +24,7 @@ use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 
-/// The rate limit `[0x00825C88]`: a taunt is sent at most once per 5000 ms
-/// of `timeGetTime`.
-const TAUNT_INTERVAL_MS: i32 = 5000;
-
-/// The process-static `timeGetTime` of the last sent taunt, `[0x00825C88]`.
-/// It starts at -1 (`None`) and nothing resets it between games; its only
-/// writer runs once every gate has passed (`0x005363C6`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct TauntClock {
-    last_ms: Option<u32>,
-}
-
-impl TauntClock {
-    /// `last == -1 || now - last > 5000`: a 32-bit subtraction and a signed
-    /// compare (`0x0053638C..0x00536394`), so the gap survives the
-    /// `timeGetTime` wrap.
-    pub(crate) fn admits(self, now_ms: u64) -> bool {
-        self.last_ms
-            .is_none_or(|last| (now_ms as u32).wrapping_sub(last) as i32 > TAUNT_INTERVAL_MS)
-    }
-
-    pub(crate) fn sent(&mut self, now_ms: u64) {
-        self.last_ms = Some(now_ms as u32);
-    }
-}
+// TauntClock lives in `crate::app::types`.
 
 /// The taunt byte `(country << 4) | (n & 0xF)` (`0x0053641E..0x00536432`).
 /// The country is the local node's `+0x4B`, its `[Countries]` index.
@@ -153,6 +129,7 @@ fn play(
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
+    use crate::app::types::TauntClock;
 
     #[test]
     fn the_clock_admits_the_first_taunt_then_one_per_five_seconds() {

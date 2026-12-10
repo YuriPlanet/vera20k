@@ -74,7 +74,7 @@ pub(crate) fn render_multiplayer_setup<R>(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     ) else {
@@ -89,7 +89,7 @@ pub(crate) fn render_multiplayer_setup<R>(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     );
@@ -351,7 +351,7 @@ pub(crate) fn render_multiplayer_setup<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             &view,
             &look,
@@ -374,7 +374,7 @@ pub(crate) fn render_multiplayer_setup<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 controller.gui(),
@@ -400,7 +400,7 @@ pub(crate) fn render_multiplayer_setup<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 controller.gui(),
@@ -792,7 +792,7 @@ pub(crate) fn render_multiplayer_setup<R>(
                         crate::app::shell_rules::active_rules(
                             rules_source,
                             shell_rules,
-                            &match_state.sim_runtime,
+                            match_state.sim_runtime.rules(),
                         ),
                         strings,
                         controller.gui(),
@@ -832,7 +832,7 @@ pub(crate) fn render_multiplayer_setup<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
             Some(atlas),
@@ -853,7 +853,7 @@ pub(crate) fn render_multiplayer_setup<R>(
         frontend,
         dialogs,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
     ) {
         overlay.controls.extend(page.controls);
@@ -876,7 +876,7 @@ pub(crate) fn render_multiplayer_setup<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
             verify,

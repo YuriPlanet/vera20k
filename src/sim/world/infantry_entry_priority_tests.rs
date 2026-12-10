@@ -109,7 +109,8 @@ fn escape_counter_matches_native_cell_list_and_raw_owner_gates() {
             let moving = input["occupant"] == "moving";
             if infantry {
                 let mut locomotor = LocomotorState::for_test_kind(LocomotorKind::Walk);
-                let LocomotorRuntimePayload::Walk(walk) = locomotor.runtime_payload_mut() else {
+                let LocomotorRuntimePayload::Walk(walk) = locomotor.runtime_payload_mut_for_test()
+                else {
                     unreachable!()
                 };
                 walk.set_moving_for_test(moving);
@@ -147,7 +148,7 @@ fn escape_counter_matches_native_cell_list_and_raw_owner_gates() {
         if input["raw_owner"] == 1 {
             sim.substrate
                 .raw_cell_occupation
-                .mark_ground_infantry(11, 10, bits, enemy);
+                .mark_ground_infantry_for_test(11, 10, bits, enemy);
         } else {
             sim.substrate.raw_cell_occupation.mark_ground(11, 10, bits);
         }

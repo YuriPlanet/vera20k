@@ -246,7 +246,24 @@ pub(crate) fn place_at_cell(
         .is_none_or(|runtime| runtime.simulation.local_player_defeated());
     if !defeated && let Some(house) = beacons::local_house_index(&match_state.sim_runtime) {
         let coord = cell_coord(&match_state.sim_runtime, cell);
-        beacons::place_beacon(
+        let mode = match_state.session_mode();
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let effects = beacons::place_beacon(
+            &mut match_state.match_presentation.beacons,
+            &match_state.sim_runtime,
+            &mut match_state.session,
+            &mut match_state.match_audio,
+            mode,
+            rules,
+            house,
+            coord,
+            None,
+        );
+        apply_beacon_effects(
             platform,
             renderer,
             diag,
@@ -257,9 +274,7 @@ pub(crate) fn place_at_cell(
             strings,
             sounds,
             settings,
-            house,
-            coord,
-            None,
+            effects,
         );
     }
     set_place_beacon_mode(
@@ -315,7 +330,89 @@ pub(crate) fn select_at_cell(
 /// `DeleteCommand 0x00731A10`'s beacon arm: with no planning node to delete,
 /// `DeleteBeacon(-1, -1)` (`0x00731A24`).
 pub(crate) fn delete_selected(match_state: &mut MatchState) {
-    beacons::delete_beacon(match_state, BeaconTarget::Selected);
+    let mode = match_state.session_mode();
+    let effects = beacons::delete_beacon(
+        &mut match_state.match_presentation.beacons,
+        &match_state.sim_runtime,
+        &mut match_state.session,
+        mode,
+        BeaconTarget::Selected,
+    );
+    apply_beacon_minimap_effects(match_state, effects);
+}
+
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_beacon_effects(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    effects: beacons::BeaconEffects,
+) {
+    for message in effects.hud_messages {
+        crate::app::input::messages::post_hud_message(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
+            message,
+        );
+    }
+    apply_beacon_minimap_effects(
+        match_state,
+        beacons::BeaconEffects {
+            hud_messages: Vec::new(),
+            radar_event: effects.radar_event,
+            erase_minimap_coord: effects.erase_minimap_coord,
+        },
+    );
+}
+
+fn apply_beacon_minimap_effects(match_state: &mut MatchState, effects: beacons::BeaconEffects) {
+    if let Some(((rx, ry), eva)) = effects.radar_event
+        && let Some(runtime) = match_state.sim_runtime.runtime()
+    {
+        let tick = runtime.simulation.session().tick();
+        let rules = &runtime.resources.rules;
+        if match_state
+            .match_presentation
+            .minimap
+            .as_mut()
+            .is_some_and(|minimap| {
+                minimap.admit_radar_event(
+                    crate::sim::radar::RadarEventRequest::new(
+                        crate::sim::radar::RadarEventType::BeaconPlaced,
+                        rx,
+                        ry,
+                    ),
+                    tick,
+                    Some(rules),
+                )
+            })
+            && let Some(eva) = eva
+        {
+            match_state.match_audio.push_local_eva(eva);
+        }
+    }
+    if let Some(coord) = effects.erase_minimap_coord
+        && let Some(art) = &match_state.match_presentation.beacon_art
+        && let Some(minimap) = &mut match_state.match_presentation.minimap
+    {
+        minimap.erase_beacon(art, coord);
+    }
 }
 
 #[cfg(all(test, tests_app_input_a_c))]

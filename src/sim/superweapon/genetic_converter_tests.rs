@@ -1213,7 +1213,7 @@ fn a_fourth_infantryman_at_a_full_cells_centre_mutates() {
     {
         let entity = sim.substrate.entities.get_mut(fourth).unwrap();
         entity.position.put_location(centre);
-        entity.set_sub_cell(Some(0));
+        entity.set_sub_cell_for_test(Some(0));
     }
     assert!(Simulation::object_raw_receiver_at(
         &mut sim.substrate,

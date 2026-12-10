@@ -191,7 +191,7 @@ pub(in crate::app::shell_wol) fn quick_match_join_game(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,

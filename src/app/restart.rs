@@ -1,10 +1,12 @@
 //! Starting the game again once this copy has shut down, for a change that
-//! only a fresh start applies: the active mod or game edition.
+//! only a fresh start applies: the active mod or game edition, or the game
+//! folder after a start that found no game.
 //!
 //! The screen that asks for it keeps the request with the process's exit
 //! (`ProcessExit::ask_restart`); the event loop's end hands it to
 //! `entry::finish` (`entry::RunEnd`). The copy that is leaving first saves its
-//! settings, lets go of its files and closes its log, as on any Exit Game;
+//! settings (a failed start has none to save), lets go of its files and closes
+//! its log, as on any Exit Game;
 //! starting the next copy is the last thing it does ([`start_again`], from
 //! `entry::finish`). So the two never write VERA.INI against each other, and
 //! Windows' one-copy gate (`util::single_instance`) is open again. The
@@ -23,12 +25,15 @@ pub enum Restart {
     /// The main menu switched the game edition: use the saved edition
     /// instead of repeating a launch's `-ra2` override.
     Edition,
+    /// The startup error card's Try Again: the app bundle or the AppImage
+    /// looks for the game again, as this copy started.
+    GameFolder,
 }
 
 /// The last act of a copy that shut down in the ordinary way and asked for
 /// `restart`: start the next one. A failure only goes to the log; the choice
 /// that asked for the restart is kept, and the next start by hand uses it.
-pub(crate) fn start_again(restart: Restart) {
+pub fn start_again(restart: Restart) {
     // Android starts and ends an app by its own rules.
     if cfg!(target_os = "android") {
         return;
@@ -66,6 +71,7 @@ fn command(
             .into_iter()
             .filter(|arg| !arg.eq_ignore_ascii_case("-ra2"))
             .collect(),
+        Restart::GameFolder => args,
     };
     let mut command = match package {
         // The app bundle: a new copy, brought forward, while this one is
@@ -85,7 +91,7 @@ fn command(
     command
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 
@@ -129,6 +135,24 @@ mod tests {
             image
                 .get_envs()
                 .any(|(name, value)| name == "APPIMAGE" && value.is_none())
+        );
+    }
+
+    /// Try Again on the startup error card changes no choice: the next copy
+    /// starts with every switch this one had.
+    #[test]
+    fn a_game_folder_restart_keeps_every_switch() {
+        let args: Vec<OsString> = ["--mod", "Winter War", "-ra2"].map(Into::into).to_vec();
+        let image = command(
+            Restart::GameFolder,
+            args,
+            Some("/games/VERA20K.AppImage".into()),
+            "/unused".into(),
+        );
+        assert_eq!(image.get_program(), "/games/VERA20K.AppImage");
+        assert_eq!(
+            image.get_args().collect::<Vec<_>>(),
+            ["--mod", "Winter War", "-ra2"]
         );
     }
 }

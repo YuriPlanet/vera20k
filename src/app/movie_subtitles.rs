@@ -36,8 +36,8 @@ const SUBTITLE_FILE: &str = "subtitlemd.txt";
 const SUBTITLE_FILE_RA2: &str = "subtitle.txt";
 
 /// The subtitle surface `0x006C99D0` allocates (`BSurface(640, 255, 2)`).
-pub(crate) const BAND_WIDTH: i32 = 640;
-pub(crate) const BAND_HEIGHT: i32 = 255;
+pub const BAND_WIDTH: i32 = 640;
+pub const BAND_HEIGHT: i32 = 255;
 
 /// `0x006CA940` (and its inline copy at `0x006CA00D`) store at most this
 /// many units per line.
@@ -55,7 +55,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SubtitleAlign {
+pub enum SubtitleAlign {
     Left,
     Right,
     Center,
@@ -64,19 +64,19 @@ pub(crate) enum SubtitleAlign {
 /// One `SubTitle` (0x18 bytes) with its constructor's defaults
 /// (`0x006C9900`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Subtitle {
+pub struct Subtitle {
     /// Shown from this movie time, in 1/60 s (+0x0).
-    pub(crate) time: u32,
+    pub time: u32,
     /// Shown for this long, in 1/60 s (+0x4).
-    pub(crate) duration: u32,
+    pub duration: u32,
     /// `0xRRGGBB` (+0x8).
-    pub(crate) color: u32,
+    pub color: u32,
     /// One-based text line from the top of the band (+0xC).
-    pub(crate) line: i32,
+    pub line: i32,
     /// (+0x10)
-    pub(crate) align: SubtitleAlign,
+    pub align: SubtitleAlign,
     /// (+0x14); `None` when the cue has no `Text=`.
-    pub(crate) text: Option<String>,
+    pub text: Option<String>,
 }
 
 impl Default for Subtitle {
@@ -94,7 +94,7 @@ impl Default for Subtitle {
 
 impl Subtitle {
     /// The cue's colour as bytes.
-    pub(crate) fn rgb(&self) -> [u8; 3] {
+    pub fn rgb(&self) -> [u8; 3] {
         [
             (self.color >> 16) as u8,
             (self.color >> 8) as u8,
@@ -133,7 +133,7 @@ impl Lines<'_> {
 
 /// `movie`'s cues for the interface language: its own subtitles, then the
 /// game's `subtitlemd.txt` (`0x006C99D0`).
-pub(crate) fn cues_for_movie(assets: Option<&AssetManager>, movie: &str) -> Option<Vec<Subtitle>> {
+pub fn cues_for_movie(assets: Option<&AssetManager>, movie: &str) -> Option<Vec<Subtitle>> {
     // `-ra2` reads `subtitle.txt` first; the MD table remains a fallback so
     // movies absent from the base table still get their cues.
     let game_file = assets.and_then(|assets| {
@@ -157,7 +157,7 @@ fn cues_from(language: Option<&[u8]>, game: Option<&[u8]>, movie: &str) -> Optio
 /// The cues `0x006C9F10` collects for `movie` (the movie file's name without
 /// directory or extension, compared case-insensitively); `None` when the file
 /// names no such movie or the movie has no cue.
-pub(crate) fn movie_subtitles(file: &[u8], movie: &str) -> Option<Vec<Subtitle>> {
+pub fn movie_subtitles(file: &[u8], movie: &str) -> Option<Vec<Subtitle>> {
     // mbstowcs(name, fname, 0x20)
     let movie: Vec<u16> = movie.encode_utf16().take(0x20).collect();
     let (begin, end) = (wide("BeginMovie"), wide("EndMovie"));
@@ -307,7 +307,7 @@ fn clock(value: &[u16]) -> u32 {
 
 /// One movie's cues and the one on screen: `0x006C99D0`'s owner (list +0x0,
 /// next index +0x4, shown cue +0x8).
-pub(crate) struct SubtitleTrack {
+pub struct SubtitleTrack {
     cues: Vec<Subtitle>,
     next: usize,
     shown: Option<usize>,
@@ -318,7 +318,7 @@ pub(crate) struct SubtitleTrack {
 impl SubtitleTrack {
     /// RESIDUAL: a movie slower than one frame per second makes gamemd divide
     /// by zero there; VERA shows no subtitles for it.
-    pub(crate) fn new(cues: Vec<Subtitle>, fps_num: u32, fps_den: u32) -> Option<Self> {
+    pub fn new(cues: Vec<Subtitle>, fps_num: u32, fps_den: u32) -> Option<Self> {
         let fps = fps_num.checked_div(fps_den)?;
         Some(Self {
             cues,
@@ -329,12 +329,12 @@ impl SubtitleTrack {
     }
 
     /// `0x006C9C60` after BinkDoFrame of the one-based Bink `frame`.
-    pub(crate) fn advance(&mut self, frame: u32) {
+    pub fn advance(&mut self, frame: u32) {
         self.advance_with(frame, |_| {});
     }
 
     /// `0x006C9C96`: radar movies deliver every due cue to their HUD callback.
-    pub(crate) fn advance_with(&mut self, frame: u32, mut on_cue: impl FnMut(&Subtitle)) {
+    pub fn advance_with(&mut self, frame: u32, mut on_cue: impl FnMut(&Subtitle)) {
         let now = frame.wrapping_mul(self.ticks_per_frame);
         while self.cues.get(self.next).is_some_and(|cue| cue.time <= now) {
             self.shown = Some(self.next);
@@ -349,7 +349,7 @@ impl SubtitleTrack {
         }
     }
 
-    pub(crate) fn shown(&self) -> Option<&Subtitle> {
+    pub fn shown(&self) -> Option<&Subtitle> {
         self.shown.map(|index| &self.cues[index])
     }
 }
@@ -357,7 +357,7 @@ impl SubtitleTrack {
 /// Where `0x006C9D40` draws a cue whose text measures `text_width` wide, and
 /// `0x00433270` copies it: relative to the movie's top-left, with the band
 /// centred on the movie and bottom-aligned to it.
-pub(crate) fn text_origin(
+pub fn text_origin(
     cue: &Subtitle,
     text_width: i32,
     line_height: i32,
@@ -375,7 +375,7 @@ pub(crate) fn text_origin(
     ]
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

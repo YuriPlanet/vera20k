@@ -344,7 +344,10 @@ fn prepare_save<'a>(
     ));
     log::debug!(
         "Save: captured Power at {}ms: {:?}",
-        crate::app::diagnostics::state::radar_presentation_ms(diag, match_state),
+        crate::app::diagnostics::state::radar_presentation_ms(
+            diag,
+            match_state.sim_runtime.committed_tick(),
+        ),
         presentation.power_bar_anim,
     );
     let map = crate::sim::snapshot::scenario_resources::SavedMapMetadata::capture(
@@ -486,56 +489,99 @@ fn log_save_result(label: &str, result: Result<PathBuf, SaveCommandError>) {
     }
 }
 
+#[cfg(test)]
+use crate::app::persistence::state::PendingSavedGameLoad;
+pub(crate) use crate::app::persistence::state::request_saved_game_load;
 #[cfg(feature = "dev-overlays")]
-pub(crate) fn quickload(
+pub(crate) use crate::app::persistence::state::quickload;
+
+/// Every event-loop turn: check whether an opt-in autosave is due.
+pub(crate) fn poll_autosave(
     platform: &crate::app::PlatformState,
-    persistence: &mut crate::app::persistence::PersistenceState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    persistence: &mut super::PersistenceState,
+    settings: &super::options_profile::RetailOptionsProfile,
+    audio: &crate::app::audio_runtime::AppAudioRuntime,
+    diag: &crate::app::diagnostics::state::DiagnosticsState,
+    process_assets: &crate::app::process_assets::ProcessAssets,
 ) {
-    let path = match persistence.repository.quickload_path_by_modified_time() {
-        Some(p) => p,
-        None => {
+    let minutes = settings.autosave_minutes();
+    let frame = match_state
+        .sim_runtime
+        .runtime()
+        .map(|runtime| runtime.simulation.session().binary_frame());
+    let in_match = *screen == crate::ui::game_screen::GameScreen::InGame && frame.is_some();
+    let single_player = match_state.session_mode().is_single_player();
+    let now = crate::util::time::Instant::now();
+    if !in_match {
+        persistence.autosave.reset();
+        return;
+    }
+    if !persistence
+        .autosave
+        .should_save(now, minutes, single_player, frame)
+    {
+        return;
+    }
+    let map = match_state
+        .sim_runtime
+        .runtime()
+        .map(|runtime| runtime.simulation.session().map_name().to_owned())
+        .unwrap_or_default();
+    let map = map.rsplit_once('.').map_or(map.as_str(), |(stem, _)| stem);
+    match autosave_game(
+        platform,
+        renderer,
+        screen,
+        match_state,
+        persistence,
+        settings,
+        audio,
+        diag,
+        process_assets,
+        &format!("Autosave {map}"),
+    ) {
+        Ok(path) => log::info!("Autosave: {}", path.display()),
+        Err(error) => log::warn!("Autosave failed: {error}"),
+    }
+    persistence
+        .autosave
+        .mark_saved(crate::util::time::Instant::now(), frame);
+}
+
+/// The GameSpeed part of `OptionsClass__ApplyFromInGameDialog @ 0x004E1DE0`:
+/// in a match, the accepted `in_game_options.game_speed` becomes the local
+/// house's speed event, and the frame pacer reads the simulation's speed once
+/// that executes. The in-game menu's Game Controls page applies its slider
+/// through this too.
+pub(crate) fn apply_in_game_speed(match_state: &mut crate::app::match_runtime::state::MatchState) {
+    if match_state.sim_runtime.is_installed() {
+        let owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+        let speed = u8::try_from(match_state.match_presentation.in_game_options.game_speed).ok();
+        let command = speed.and_then(|speed| {
+            super::options::in_game_speed_command(
+                &match_state.sim_runtime.runtime().unwrap().simulation,
+                speed,
+            )
+        });
+        if let Some(command) = command
+            && owner
+                .as_deref()
+                .and_then(|owner| {
+                    crate::app::input::commands::try_schedule_command(match_state, owner, command)
+                })
+                .is_none()
+        {
             log::warn!(
-                "Quickload: no save files found in {}/",
-                persistence.repository.directory().display()
+                "In-game Options could not queue GameSpeed={} for the local house",
+                match_state.match_presentation.in_game_options.game_speed
             );
-            return;
         }
-    };
-    request_saved_game_load(platform, persistence, path);
-}
-
-pub(crate) struct PendingSavedGameLoad {
-    path: PathBuf,
-    presented: bool,
-}
-
-impl PendingSavedGameLoad {
-    fn new(path: PathBuf) -> Self {
-        Self {
-            path,
-            presented: false,
-        }
-    }
-
-    fn advance(&mut self, present: impl FnOnce() -> bool) -> Option<&Path> {
-        if !self.presented {
-            self.presented = present();
-            return None;
-        }
-        Some(self.path.as_path())
-    }
-}
-
-/// LoadOptions559D60 shows F0 before LoadGame67E440. Returning after that
-/// frame gives the browser a paint opportunity before synchronous restoration.
-pub(crate) fn request_saved_game_load(
-    platform: &crate::app::PlatformState,
-    persistence: &mut crate::app::persistence::PersistenceState,
-    path: PathBuf,
-) {
-    if persistence.pending_load.is_none() {
-        persistence.pending_load = Some(PendingSavedGameLoad::new(path));
-        platform.window.request_redraw();
+        // Native network Options retains the old speed when its OutList
+        // insertion fails. Reflect only the accepted pending/current value.
+        crate::app::loading::transitions::sync_in_game_options_speed_from_sim(match_state);
     }
 }
 
@@ -573,7 +619,7 @@ pub(crate) fn pump_saved_game_load(state: &mut AppState) -> Option<bool> {
             }
         }
     }) else {
-        let presented = pending.presented;
+        let presented = pending.is_presented();
         state.persistence.pending_load = Some(pending);
         state.platform.window.request_redraw();
         return Some(presented);
@@ -773,7 +819,6 @@ fn log_prepared_load_error(
         PreparedLoadError::MissingRules | PreparedLoadError::NetworkMatch => {
             log::warn!("Load: {error}")
         }
-        #[cfg(test)]
         PreparedLoadError::MissingCurrentSimulation
         | PreparedLoadError::MissingMapHash
         | PreparedLoadError::MissingTerrainTemplate => log::error!("Load: {error}"),

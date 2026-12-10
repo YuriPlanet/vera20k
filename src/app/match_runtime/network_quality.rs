@@ -53,65 +53,65 @@ impl MsHistogram {
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct NetworkQualityReport {
+pub struct NetworkQualityReport {
     /// Time the record watched the match in play; its catch-up, unfocused and
     /// slowed times are parts of it.
-    pub(crate) played_seconds: f64,
-    pub(crate) catch_up: CatchUpReport,
-    pub(crate) network: DeliveryReport,
-    pub(crate) performance: PerformanceReport,
-    pub(crate) pacing: PacingReport,
-    pub(crate) outcome: OutcomeReport,
+    pub played_seconds: f64,
+    pub catch_up: CatchUpReport,
+    pub network: DeliveryReport,
+    pub performance: PerformanceReport,
+    pub pacing: PacingReport,
+    pub outcome: OutcomeReport,
     /// Coarse OS and CPU architecture tag (e.g. `windows-x64`, `macos-arm64`,
     /// `wasm`); optional for older lobbies.
-    pub(crate) platform: Option<&'static str>,
+    pub platform: Option<&'static str>,
     /// Active simulation tick rate in frames per second.
-    pub(crate) game_speed: Option<u16>,
+    pub game_speed: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct CatchUpReport {
-    pub(crate) episodes: u32,
-    pub(crate) seconds: f64,
+pub struct CatchUpReport {
+    pub episodes: u32,
+    pub seconds: f64,
     /// Frames the relay had sealed past the local simulation, at most.
-    pub(crate) max_backlog_frames: u32,
-    pub(crate) skipped_draws: u64,
+    pub max_backlog_frames: u32,
+    pub skipped_draws: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct DeliveryReport {
-    pub(crate) gaps: u64,
-    pub(crate) repair_pulls: u64,
+pub struct DeliveryReport {
+    pub gaps: u64,
+    pub repair_pulls: u64,
     /// First transmission of a local batch to receipt of its sealed frame.
-    pub(crate) command_round_trip_ms: Option<RoundTripReport>,
+    pub command_round_trip_ms: Option<RoundTripReport>,
     /// The playout reserve the pacer learned from late receipts, at most.
-    pub(crate) max_jitter_reserve_ms: f64,
-    pub(crate) underruns: u64,
+    pub max_jitter_reserve_ms: f64,
+    pub underruns: u64,
     /// How late the waited-for frames arrived after their deadlines, summed
     /// and at most. A wait that ends in a recovery is counted, not timed.
-    pub(crate) underrun_wait_ms: f64,
-    pub(crate) max_underrun_wait_ms: f64,
+    pub underrun_wait_ms: f64,
+    pub max_underrun_wait_ms: f64,
     /// The relay hop as the relay client measured it; null without one.
-    pub(crate) link: Option<LinkReport>,
+    pub link: Option<LinkReport>,
 }
 
 /// One match's relay hop from the adaptive transport's own measurements
 /// (`services/relay/adaptive-transport/spec.md` §10.1).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct LinkReport {
+pub struct LinkReport {
     /// Median smoothed round trip to the relay.
-    pub(crate) rtt_ms_p50: Option<u32>,
+    pub rtt_ms_p50: Option<u32>,
     /// Highest smoothed uplink loss.
-    pub(crate) max_up_loss_permille: u16,
+    pub max_up_loss_permille: u16,
     /// Time the uplink spent lossy and congested (spec §5.2).
-    pub(crate) up_lossy_seconds: f64,
-    pub(crate) up_congested_seconds: f64,
+    pub up_lossy_seconds: f64,
+    pub up_congested_seconds: f64,
     /// Resend timeouts of unacknowledged local batches (spec §4.5).
-    pub(crate) rto_timeouts: u64,
+    pub rto_timeouts: u64,
     /// Stream gaps the relay's repeats or resends closed before any Pull.
-    pub(crate) gaps_repaired_by_push: u64,
+    pub gaps_repaired_by_push: u64,
     /// Highest smoothed arrival jitter of the relay's new turns (spec §4.8).
-    pub(crate) max_arrival_jitter_ms: f64,
+    pub max_arrival_jitter_ms: f64,
 }
 
 impl From<&ClientLinkStats> for LinkReport {
@@ -130,65 +130,61 @@ impl From<&ClientLinkStats> for LinkReport {
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct RoundTripReport {
-    pub(crate) mean: u64,
-    pub(crate) max: u64,
-    pub(crate) samples: u64,
+pub struct RoundTripReport {
+    pub mean: u64,
+    pub max: u64,
+    pub samples: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct PerformanceReport {
-    pub(crate) tick_ms_p50: Option<f32>,
-    pub(crate) tick_ms_p99: Option<f32>,
+pub struct PerformanceReport {
+    pub tick_ms_p50: Option<f32>,
+    pub tick_ms_p99: Option<f32>,
     /// Presents per second while the picture keeps moving; a standing
     /// picture ends an interval (`NetworkQualityStats::picture_stood`).
-    pub(crate) fps_p50: Option<f32>,
+    pub fps_p50: Option<f32>,
     /// The slowest twentieth of presented frames.
-    pub(crate) fps_p5: Option<f32>,
-    pub(crate) unfocused_seconds: f64,
+    pub fps_p5: Option<f32>,
+    pub unfocused_seconds: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct PacingReport {
-    pub(crate) slowdowns: u32,
+pub struct PacingReport {
+    pub slowdowns: u32,
     /// The House named by each slowdown marker, in order.
-    pub(crate) slowed_by: Vec<i8>,
-    pub(crate) slowed_seconds: f64,
+    pub slowed_by: Vec<i8>,
+    pub slowed_seconds: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct OutcomeReport {
-    pub(crate) desync_frame: Option<u32>,
-    pub(crate) reconnects: u32,
-    pub(crate) started: bool,
-    pub(crate) failure: Option<&'static str>,
+pub struct OutcomeReport {
+    pub desync_frame: Option<u32>,
+    pub reconnects: u32,
+    pub started: bool,
+    pub failure: Option<&'static str>,
     /// Each part of the start this game offered the relay, as long as the
     /// match has not started: two games' reports of one match differ in the
     /// part that differs.
-    pub(crate) start_hash: Option<BTreeMap<&'static str, String>>,
+    pub start_hash: Option<BTreeMap<&'static str, String>>,
     /// Subsystem digests captured at the deterministic desync barrier frame
     /// when a mid-match desync halts the game.
-    pub(crate) desync_hash: Option<BTreeMap<&'static str, String>>,
+    pub desync_hash: Option<BTreeMap<&'static str, String>>,
 }
 
 /// Live values for the telemetry dashboard.
 #[derive(Debug, Clone, Copy, Default)]
-#[cfg_attr(
-    not(feature = "telemetry-dashboard"),
-    expect(dead_code, reason = "only the telemetry dashboard reads it")
-)]
-pub(crate) struct NetworkQualityLive {
-    pub(crate) backlog_frames: u32,
-    pub(crate) catching_up: bool,
-    pub(crate) skipped_draws: u64,
-    pub(crate) relay_slowed: bool,
+pub struct NetworkQualityLive {
+    pub backlog_frames: u32,
+    pub catching_up: bool,
+    pub skipped_draws: u64,
+    pub relay_slowed: bool,
 }
 
 // A slowdown list longer than this is still counted, not listed.
 const MAX_SLOWED_BY: usize = 64;
 
 #[derive(Debug, Default)]
-pub(crate) struct NetworkQualityStats {
+pub struct NetworkQualityStats {
     active: bool,
     last_pass: Option<Instant>,
     deferrals_at_start: u64,
@@ -220,7 +216,7 @@ pub(crate) struct NetworkQualityStats {
 
 /// Coarse OS + CPU architecture tag matching the lobby's `platformTag` rule
 /// (`^[a-z0-9_-]{1,24}$`).
-pub(crate) const fn current_platform() -> &'static str {
+pub const fn current_platform() -> &'static str {
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     {
         "wasm"
@@ -275,7 +271,7 @@ pub(crate) const fn current_platform() -> &'static str {
 
 /// Capture the simulation's halted barrier frame, total world digest, and all
 /// 34 subsystem digests for `outcome.desync_hash`.
-pub(crate) fn desync_parts_for(
+pub fn desync_parts_for(
     sim: &crate::sim::world::Simulation,
 ) -> Vec<(&'static str, u64)> {
     // The lobby caps `desync_hash` at 64 entries (same bound as `start_hash`).
@@ -294,7 +290,7 @@ pub(crate) fn desync_parts_for(
 
 impl NetworkQualityStats {
     /// A new world starts a new record; render deferrals are a process total.
-    pub(crate) fn reset(&mut self, render_deferrals: u64) {
+    pub fn reset(&mut self, render_deferrals: u64) {
         *self = Self {
             deferrals_at_start: render_deferrals,
             platform: Some(current_platform()),
@@ -303,22 +299,22 @@ impl NetworkQualityStats {
     }
 
     /// The parts of the start a relay-sequenced match is about to offer.
-    pub(crate) fn record_start_parts(&mut self, parts: Vec<(&'static str, u64)>) {
+    pub fn record_start_parts(&mut self, parts: Vec<(&'static str, u64)>) {
         self.start_parts = parts;
     }
 
     /// Subsystem digests captured once at the deterministic desync barrier frame.
-    pub(crate) fn record_desync_parts(&mut self, parts: Vec<(&'static str, u64)>) {
+    pub fn record_desync_parts(&mut self, parts: Vec<(&'static str, u64)>) {
         if self.desync_parts.is_empty() {
             self.desync_parts = parts;
         }
     }
 
-    pub(crate) fn needs_desync_parts(&self) -> bool {
+    pub fn needs_desync_parts(&self) -> bool {
         self.desync_parts.is_empty()
     }
 
-    pub(crate) fn record_tick(&mut self, tick_ms: f32) {
+    pub fn record_tick(&mut self, tick_ms: f32) {
         if self.active {
             self.tick_ms.record(tick_ms);
         }
@@ -327,12 +323,12 @@ impl NetworkQualityStats {
     /// The presented picture stood through a pass (`redraw_gate`): the next
     /// present follows a picture that needed no draw, not a slow one, so it
     /// starts a new interval.
-    pub(crate) fn picture_stood(&mut self) {
+    pub fn picture_stood(&mut self) {
         self.last_present = None;
     }
 
     /// One presented battlefield picture.
-    pub(crate) fn record_present(&mut self, now: Instant) {
+    pub fn record_present(&mut self, now: Instant) {
         if !self.active {
             return;
         }
@@ -342,7 +338,7 @@ impl NetworkQualityStats {
         }
     }
 
-    pub(crate) fn record_slowdown(&mut self, house: i8) {
+    pub fn record_slowdown(&mut self, house: i8) {
         if !self.active {
             return;
         }
@@ -353,12 +349,12 @@ impl NetworkQualityStats {
     }
 
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) fn live(&self) -> Option<NetworkQualityLive> {
+    pub fn live(&self) -> Option<NetworkQualityLive> {
         self.active.then_some(self.live)
     }
 
     /// The closed report, or the running one while the match is still on.
-    pub(crate) fn report(&self) -> Option<NetworkQualityReport> {
+    pub fn report(&self) -> Option<NetworkQualityReport> {
         self.closed
             .clone()
             .or_else(|| self.active.then(|| self.summarize()))
@@ -428,19 +424,19 @@ impl NetworkQualityStats {
 }
 
 /// Sample one match service pass of an online match in progress.
-pub(crate) fn observe_pass(
+pub fn observe_pass(
     platform: &crate::app::PlatformState,
     screen: &crate::ui::game_screen::GameScreen,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    sim_runtime: &super::sim_host::SimHost,
+    live_network: Option<&crate::net::live_commands::LiveCommandSession>,
+    stats: &mut NetworkQualityStats,
 ) {
     let now = Instant::now();
-    let in_game = *screen == crate::app::GameScreen::InGame;
-    let needs_desync = match_state.network_quality.needs_desync_parts();
-    let sample = match_state
-        .live_network
-        .as_ref()
+    let in_game = *screen == crate::ui::game_screen::GameScreen::InGame;
+    let needs_desync = stats.needs_desync_parts();
+    let sample = live_network
         .filter(|live| in_game && live.uses_sequenced_lockstep())
-        .zip(match_state.sim_runtime.runtime())
+        .zip(sim_runtime.runtime())
         .map(|(live, runtime)| {
             let frame = runtime.simulation.session().binary_frame();
             let reconnecting = live.recovery_status(
@@ -475,15 +471,13 @@ pub(crate) fn observe_pass(
         .as_ref()
         .filter(|(_, _, delivery, _, _)| needs_desync && delivery.desync_frame.is_some())
         .and_then(|_| {
-            match_state
-                .sim_runtime
+            sim_runtime
                 .home_runtime()
                 .map(|runtime| desync_parts_for(&runtime.simulation))
         });
     let pacing = platform.frame_pacer.online_pacing_status();
     let deferrals = platform.frame_pacer.total_render_deferrals();
     let focused = platform.focus.window_active();
-    let stats = &mut match_state.network_quality;
     let Some((backlog, slowed, delivery, reconnecting, game_speed)) = sample else {
         stats.last_pass = None;
         return;
@@ -536,17 +530,15 @@ pub(crate) fn observe_pass(
 
 /// Belt-and-suspenders capture on teardown if a desync arrived after the last
 /// `observe_pass` before the transport returned.
-pub(crate) fn capture_pending_desync(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+pub fn capture_pending_desync(
+    sim_runtime: &super::sim_host::SimHost,
+    live_network: Option<&crate::net::live_commands::LiveCommandSession>,
+    stats: &mut NetworkQualityStats,
 ) {
-    if !match_state.network_quality.active || match_state.network_quality.closed.is_some() {
+    if !stats.active || stats.closed.is_some() {
         return;
     }
-    let Some(live) = match_state
-        .live_network
-        .as_ref()
-        .filter(|live| live.uses_sequenced_lockstep())
-    else {
+    let Some(live) = live_network.filter(|live| live.uses_sequenced_lockstep()) else {
         return;
     };
     let Some(delivery) = live.delivery_counters() else {
@@ -556,22 +548,19 @@ pub(crate) fn capture_pending_desync(
         .match_speed()
         .map(|status| status.frames_per_second)
         .or_else(|| {
-            match_state
-                .sim_runtime
+            sim_runtime
                 .runtime()
                 .and_then(|runtime| runtime.simulation.session().network_command_timing())
                 .map(|timing| timing.frames_per_second())
         })
         .filter(|&speed| (1..=240).contains(&speed));
-    let parts = (delivery.desync_frame.is_some() && match_state.network_quality.needs_desync_parts())
+    let parts = (delivery.desync_frame.is_some() && stats.needs_desync_parts())
         .then(|| {
-            match_state
-                .sim_runtime
+            sim_runtime
                 .home_runtime()
                 .map(|runtime| desync_parts_for(&runtime.simulation))
         })
         .flatten();
-    let stats = &mut match_state.network_quality;
     stats.delivery = delivery;
     stats.platform.get_or_insert_with(current_platform);
     if let Some(speed) = speed {
@@ -584,7 +573,7 @@ pub(crate) fn capture_pending_desync(
 
 /// Close the record as the online match returns its transport: the report it
 /// closed, once, for the lobby's `finish`.
-pub(crate) fn close(stats: &mut NetworkQualityStats) -> Option<NetworkQualityReport> {
+pub fn close(stats: &mut NetworkQualityStats) -> Option<NetworkQualityReport> {
     if !stats.active || stats.closed.is_some() {
         return None;
     }

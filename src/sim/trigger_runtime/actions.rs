@@ -273,6 +273,56 @@ impl Simulation {
         true
     }
 
+    /// [`Self::apply_live_trigger_action`] for live trigger `live_index` (none
+    /// for an action no live instance runs) on behalf of `incoming_house`,
+    /// with no event input.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn apply_live_trigger_action_for_test(
+        &mut self,
+        action: &RuntimeAction,
+        live_index: Option<usize>,
+        incoming_house: Option<crate::sim::intern::InternedId>,
+        effects: &mut Vec<TriggerEffect>,
+        rules: &crate::rules::ruleset::RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        self.apply_live_trigger_action(
+            action,
+            TriggerActionContext::for_test(live_index, incoming_house),
+            effects,
+            rules,
+            overlay_registry,
+            frame_effects,
+        )
+    }
+
+    /// [`Self::apply_live_trigger_action`] with the context a dispatch gives
+    /// TriggerType `type_index`'s actions: its owner as the incoming House,
+    /// with no event input.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn apply_trigger_type_action_for_test(
+        &mut self,
+        action: &RuntimeAction,
+        type_index: usize,
+        live_index: Option<usize>,
+        effects: &mut Vec<TriggerEffect>,
+        rules: &crate::rules::ruleset::RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let context =
+            TriggerActionContext::of_trigger_type_for_test(self, type_index, live_index, rules);
+        self.apply_live_trigger_action(
+            action,
+            context,
+            effects,
+            rules,
+            overlay_registry,
+            frame_effects,
+        )
+    }
+
     pub(crate) fn apply_live_trigger_action(
         &mut self,
         action: &RuntimeAction,
