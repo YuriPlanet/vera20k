@@ -61,7 +61,9 @@ use crate::sim::movement::infantry_action::{
     in_death_sequence, is_prone, plan_pure_infantry_do_action, sequencer_takes_default_arm,
     uses_jumpjet_locomotor,
 };
-use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_GROUND, STATE_TRANSLATE};
+use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
+    STATE_GROUND, STATE_HOLD, STATE_TRANSLATE,
+};
 use crate::sim::movement::locomotor_owner::piggyback_end_admitted;
 use crate::sim::movement::motion_query::{is_moving, is_moving_now, is_really_moving_now};
 use crate::sim::movement::navcom::nav_target_coordinate;
@@ -1119,7 +1121,7 @@ fn compute_pure_unit(
                 code,
                 (target_rx, target_ry, target_sub_x, target_sub_y),
             );
-            let (mut jumpjet_facing, body_facing) = match omni_turn {
+            let (omni_jumpjet_facing, omni_body_facing) = match omni_turn {
                 Some((true, facing)) => (Some(facing), None),
                 Some((false, facing)) => (None, Some(facing)),
                 None => (None, None),
@@ -1130,8 +1132,8 @@ fn compute_pure_unit(
                         target,
                         weapon_index,
                         code,
-                        jumpjet_facing,
-                        body_facing,
+                        jumpjet_facing: omni_jumpjet_facing,
+                        body_facing: omni_body_facing,
                     });
                 }
                 FireError::Rearm if omni_turn.is_some() => {
@@ -1139,8 +1141,8 @@ fn compute_pure_unit(
                         target,
                         weapon_index,
                         code,
-                        jumpjet_facing,
-                        body_facing,
+                        jumpjet_facing: omni_jumpjet_facing,
+                        body_facing: omni_body_facing,
                     });
                 }
                 FireError::Cant => {
@@ -3005,6 +3007,87 @@ mod tests {
                 .destination(),
             0,
             "a grounded jumpjet on FireError::Facing must turn its body"
+        );
+    }
+
+    /// A jumpjet off the ground but not translating keeps its body and aims
+    /// the locomotor on `FireError::Facing`.
+    #[test]
+    fn cruising_jumpjet_on_facing_aims_its_locomotor() {
+        let rules = combat_rules();
+        let mut sim = rival_arena(&rules, 0x4E);
+        let shooter = sim
+            .spawn_object("JET", "Americans", 10, 10, 0, &rules)
+            .expect("spawn jumpjet");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn victim");
+        let dir = facing_toward_lepton(
+            10,
+            10,
+            SimFixed::ZERO,
+            SimFixed::ZERO,
+            12,
+            10,
+            SimFixed::ZERO,
+            SimFixed::ZERO,
+        );
+        if let Some(entity) = sim.substrate.entities.get_mut(shooter) {
+            entity
+                .attack_target
+                .set_for_test(Some(TargetKind::Entity(victim)));
+            entity.body_facing = FacingClass::new(0, 5);
+            if let Some(runtime) = entity
+                .locomotor
+                .as_mut()
+                .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+            {
+                *runtime = runtime.clone().with_phase_for_test(STATE_HOLD);
+            }
+        }
+        let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
+        let candidate = MoveCandidate {
+            id: shooter,
+            slot,
+            entered_quiet: false,
+            body_frame_before_process: Some(0),
+        };
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let custom_sounds = BTreeMap::new();
+        let planning = PlanningState::default();
+        let plans = {
+            let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
+            compute_post_turn_batch(&view, &[candidate], &[true])
+        };
+        let PostTurnPlan::PureUnit {
+            jumpjet_facing,
+            facing_write,
+            ..
+        } = plans[0]
+        else {
+            panic!("expected PureUnit, got {:?}", plans[0]);
+        };
+        assert_eq!(
+            jumpjet_facing,
+            Some(dir),
+            "a cruising jumpjet on FireError::Facing must aim its locomotor"
+        );
+        assert!(
+            facing_write.is_none(),
+            "a cruising jumpjet must not also turn its body"
+        );
+        assert_eq!(
+            sim.substrate
+                .entities
+                .get(shooter)
+                .unwrap()
+                .body_facing
+                .destination(),
+            0,
+            "the body destination stays unchanged before the plan is applied"
         );
     }
 
