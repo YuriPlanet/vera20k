@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "VERA 20 000 LAUNCHER",
-  "version": "0.1.0",
   "identifier": "org.yuriplanet.vera20k.desktop-launcher",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -49,6 +48,14 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "linux": {
+      "deb": {
+        "depends": ["libwebkit2gtk-4.1-0 (>= 2.40)"]
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
     "windows": {
       "webviewInstallMode": {
         "type": "embedBootstrapper"
