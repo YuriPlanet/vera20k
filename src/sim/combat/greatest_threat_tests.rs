@@ -267,16 +267,15 @@ fn scan_bound_matches_original_weapon_selection_slice() {
         configure(&mut scanner, input);
         scanner.set_passenger_role_for_test(PassengerRole::transport(cargo));
         let interner = test_interner();
-        let ranges: [i32; 2] = std::array::from_fn(|index| {
-            super::super::combat_weapon::weapon_range(
-                &scanner,
-                object,
-                index as i32,
-                &entities,
-                &rules,
-                &interner,
-            )
-        });
+        // The oracle row's walk bound must come from the owner that answers
+        // GetGuardRange's weapon fallback, not a copy of its wider-of-two.
+        let stock_range = crate::sim::combat::threat_range::stock_guard_weapon_range(
+            &scanner,
+            object,
+            &entities,
+            &rules,
+            &interner,
+        );
         let range = match input["threat_range"].as_i64().unwrap() {
             0 => ScanRange::CanFireAt,
             leptons => ScanRange::Hard(leptons as i32),
@@ -287,7 +286,7 @@ fn scan_bound_matches_original_weapon_selection_slice() {
                 object,
                 &rules,
                 range,
-                ranges[0].max(ranges[1]),
+                stock_range,
                 &entities,
                 &interner,
             )),

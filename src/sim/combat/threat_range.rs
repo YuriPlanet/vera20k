@@ -1305,8 +1305,9 @@ GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
                 weapon_range(&transport, obj, index as i32, &entities, &rules, &interner)
             });
             assert_eq!(serde_json::json!(ranges), row["weapon_range"], "{name}");
-            // No Phobos override here: the native wider-of-two selection.
-            let range = ranges[0].max(ranges[1]);
+            // No Phobos override here: the native wider-of-two selection,
+            // asked of the production owner rather than re-derived here.
+            let range = stock_guard_weapon_range(&transport, obj, &entities, &rules, &interner);
             let expected = |leptons: i64| match leptons {
                 -1 => ScanRange::NoCutoff,
                 0 => ScanRange::CanFireAt,

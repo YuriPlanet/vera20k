@@ -51,7 +51,7 @@ cells) in `src/Ext/TechnoType/Body.h`; both are read in
 - `rules/object_type.rs` — the per-type `area_guard_range` and
   `max_guard_range` lepton values and the 16-cell constructor default.
 - `rules/object_type/reader.rs` — the two Phobos reads, including
-  `AreaGuardRange`'s `<default>` clearing.
+  `AreaGuardRange`'s `<default>`, `none` and `<none>` clearing.
 - `rules/ini_value.rs` — `read_phobos_nullable_leptons`, the `Nullable<Leptons>`
   reader and its `ReadDouble`/F2I conversion.
 - `rules/ruleset/config_hash.rs` — the non-default type values in the Phobos
@@ -77,8 +77,3 @@ cells) in `src/Ext/TechnoType/Body.h`; both are read in
   `MultiWeapon.IsSecondary`, so that arm is dormant and such a type keeps the
   wider of slots 0 and 1. Trigger: a modded `MultiWeapon` type with no explicit
   `GuardRange=`; retail data sets no `MultiWeapon` key.
-- An `AreaGuardRange=` value that is only whitespace is unverified: Phobos'
-  `Nullable::Read` has an `INIClass::IsBlank` reset branch for it
-  (`src/Utilities/TemplateDef.h`), while VERA reads a blank value as absent and
-  keeps the layer below. Settling it needs a native `INIClass::ReadString`
-  check; retail data and Phobos' own documentation use no such value.
