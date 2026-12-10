@@ -75,17 +75,18 @@
     </div>
 
     <!-- PERSISTENT BOTTOM SOCIAL & CHAT BAR -->
-    <footer class="fixed bottom-0 inset-x-0 z-30 h-11 px-4 flex items-center justify-between gap-3 pointer-events-none">
-      <div class="pointer-events-auto flex items-center gap-2 min-w-0">
-        <div id="engine-running-pill" class="hidden items-center gap-2 h-8 px-3 rounded-[4px] floating-glass border-[#35e285]/60 text-xs text-[#d8ffea] shrink-0">
-          <span class="w-2 h-2 rounded-full bg-[#35e285] live-dot text-[#35e285]"></span>
-          <span id="engine-running-label" class="font-mono font-semibold"></span>
-          <button id="engine-stop-btn" class="px-2 py-0.5 rounded-[3px] bg-[#52181d]/80 hover:bg-[#7a2028] border border-[#f87171]/50 text-[#fecaca] text-xs font-semibold cursor-pointer"></button>
+    <footer class="fixed bottom-0 inset-x-0 z-30 h-11 pointer-events-none">
+      <div class="h-full max-w-[1680px] w-full mx-auto px-4 sm:px-6 lg:px-10 xl:px-12 flex items-center justify-between gap-3">
+        <div class="pointer-events-auto flex items-center gap-2 min-w-0">
+          <div id="engine-running-pill" class="hidden items-center gap-2 h-8 px-3 rounded-[4px] floating-glass border-[#35e285]/60 text-xs text-[#d8ffea] shrink-0">
+            <span class="w-2 h-2 rounded-full bg-[#35e285] live-dot text-[#35e285]"></span>
+            <span id="engine-running-label" class="font-mono font-semibold"></span>
+            <button id="engine-stop-btn" class="px-2 py-0.5 rounded-[3px] bg-[#52181d]/80 hover:bg-[#7a2028] border border-[#f87171]/50 text-[#fecaca] text-xs font-semibold cursor-pointer"></button>
+          </div>
+          <div id="live-activity-hud" class="hidden items-center h-8 rounded-[5px] overflow-hidden live-hud-pill min-w-0 max-w-[48vw] sm:max-w-[350px] lg:max-w-[470px]"></div>
         </div>
-        <div id="live-activity-hud" class="hidden items-center h-8 rounded-[5px] overflow-hidden live-hud-pill min-w-0 max-w-[48vw] sm:max-w-[350px] lg:max-w-[470px]"></div>
-      </div>
 
-      <div class="pointer-events-auto relative flex items-center gap-1.5 ml-auto shrink-0">
+        <div class="pointer-events-auto relative flex items-center gap-1.5 ml-auto shrink-0">
         <!-- FLOATING EXPANDABLE CHAT OVERLAY (flush-aligned to bottom chat bar) -->
         <div id="chat-drawer" class="hidden absolute bottom-[calc(100%+5px)] right-0 w-full min-w-[300px] max-w-[calc(100vw-2rem)] h-[312px] max-h-[calc(100vh-110px)] chat-drawer-panel rounded-[6px] flex flex-col overflow-hidden">
           <div id="chat-resize-handle" class="chat-resize-handle group/resize h-2 -mb-1 shrink-0 flex items-center justify-center cursor-ns-resize select-none" title="Drag to resize">
@@ -136,6 +137,7 @@
           <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
           <span id="chat-unread-dot" class="hidden absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#62c2ff] shadow-[0_0_6px_rgba(98,194,255,0.95)]"></span>
         </button>
+        </div>
       </div>
     </footer>
 
