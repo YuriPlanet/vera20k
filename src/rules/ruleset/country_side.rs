@@ -526,6 +526,9 @@ impl RuleSet {
 
     /// Phobos `WarheadTypeExt::DecloakDamagedTargets.Get([General] ...)`: the
     /// warhead's own nullable value, then the global, defaulting to true.
+    /// This is the effective key value; the native uncloak slot applies it
+    /// only while the Phobos switch is on and keeps the retail unconditional
+    /// call otherwise. The shield path applies it under the same switch.
     pub fn decloak_damaged_targets_for(&self, warhead: &WarheadType) -> bool {
         warhead
             .decloak_damaged_targets()

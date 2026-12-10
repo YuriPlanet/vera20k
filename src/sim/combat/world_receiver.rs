@@ -1578,6 +1578,7 @@ fn commit_entity(
         if shield_receipt
             .as_ref()
             .is_some_and(|receipt| receipt.shield_damage_positive)
+            && rules.phobos()
             && world
                 .interner
                 .warhead_type(event.warhead_ref, rules)
@@ -2029,13 +2030,15 @@ fn commit_entity(
 
         // Phobos `TechnoClass_ReceiveDamage_Decloak @ 0x00702819` replaces the
         // retail call with a per-warhead switch: only an admitting warhead
-        // reaches `Uncloak(false)`, and a missing extension skips it.
-        #[cfg(feature = "phobos")]
+        // reaches `Uncloak(false)`, and a missing extension skips it. The hook
+        // is installed only while the game's Phobos switch is on; with it off
+        // the retail rule applies, apart from Ares's unaffected skip above.
         let uncloak_after_damage = uncloak_after_damage
-            && world
-                .interner
-                .warhead_type(event.warhead_ref, rules)
-                .is_some_and(|warhead| rules.decloak_damaged_targets_for(warhead));
+            && (!rules.phobos()
+                || world
+                    .interner
+                    .warhead_type(event.warhead_ref, rules)
+                    .is_some_and(|warhead| rules.decloak_damaged_targets_for(warhead)));
 
         // `0x0070281D`, in its native slot: after the `ToProtect` response
         // (`0x007027E9`); Object's Kill/Destroy have already returned. The
