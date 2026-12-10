@@ -1091,7 +1091,7 @@ impl App {
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets.audio_catalog(),
             &mut audio.sfx_player,
@@ -1249,7 +1249,7 @@ impl App {
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets,
                     strings,
@@ -1342,9 +1342,11 @@ impl App {
             .expect("scenario exit remains present")
             .tick(wall_ms, master_moving, voices_active);
 
-        state
-            .audio
-            .apply_scenario_exit_tick(&tick, state.process_assets.manager(), wall_ms);
+        state.audio.apply_scenario_exit_tick(
+            &tick.audio_step(),
+            state.process_assets.manager(),
+            wall_ms,
+        );
         if !tick.finished {
             return;
         }

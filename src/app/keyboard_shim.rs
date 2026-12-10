@@ -9,7 +9,7 @@ use winit::{
     event::KeyEvent,
     keyboard::{Key, KeyCode, PhysicalKey},
 };
-pub(super) trait KeyEventExtModifierSupplement {
+pub trait KeyEventExtModifierSupplement {
     fn key_without_modifiers(&self) -> Key;
 }
 impl KeyEventExtModifierSupplement for KeyEvent {

@@ -606,7 +606,7 @@ pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveServi
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         notice(
             &mut state.frontend,
@@ -870,7 +870,7 @@ pub(super) fn request_setup(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 notice(
                     &mut state.frontend,
@@ -928,7 +928,7 @@ pub(super) fn request_setup(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             notice(
                 &mut state.frontend,

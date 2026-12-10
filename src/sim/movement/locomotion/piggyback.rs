@@ -149,7 +149,7 @@ impl WalkRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_head_for_test(&mut self, head: Option<crate::sim::components::DriveCoord>) {
+    pub fn set_head_for_test(&mut self, head: Option<crate::sim::components::DriveCoord>) {
         self.head = head;
     }
 
@@ -162,7 +162,7 @@ impl WalkRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_moving_for_test(&mut self, moving: bool) {
+    pub fn set_moving_for_test(&mut self, moving: bool) {
         self.moving = moving;
     }
 

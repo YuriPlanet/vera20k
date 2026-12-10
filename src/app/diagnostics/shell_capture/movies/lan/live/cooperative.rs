@@ -560,7 +560,7 @@ fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     crate::app::input::coop_score::cursor_moved(
         &state.renderer,
@@ -579,7 +579,7 @@ fn press_score_button(state: &mut AppState, control: u16) -> Result<()> {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,

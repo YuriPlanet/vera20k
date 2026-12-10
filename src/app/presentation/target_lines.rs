@@ -128,6 +128,22 @@ impl TargetLineState {
     }
 }
 
+/// Project the two boot/live boolean gates with existing presentation owners.
+///
+/// Retail provenance: the tail of `OptionsClass__ReadFromINI @ 0x005FA620`
+/// synchronizes the action-line option, and
+/// `OptionsClass__ApplyFromInGameDialog @ 0x004E1DE0` reapplies accepted
+/// controls at the dialog boundary. Tooltip enablement is the Rust-native
+/// consumer of the same retained `ToolTips` field.
+pub(crate) fn apply_presentation_option_gates(
+    target_lines: &mut TargetLineState,
+    tooltips: &mut crate::ui::tooltips::TooltipService,
+    options: &crate::ui::shell::in_game_options_state::InGameOptionsState,
+) {
+    target_lines.set_unit_action_lines_enabled(options.unit_action_lines);
+    tooltips.set_enabled(options.tooltips);
+}
+
 /// Build selected unit action-line strokes from live simulation state.
 /// The psychic detection line's dashed stroke carries its A gate for the GPU.
 pub(crate) fn build_target_line_strokes(
@@ -872,6 +888,38 @@ mod tests {
         assert!(state.is_selected_action_active(100));
         assert!(state.is_selected_action_active(124));
         assert!(!state.is_selected_action_active(125));
+    }
+
+    #[test]
+    fn boot_and_live_presentation_gates_follow_the_profile_projection() {
+        let mut target_lines = TargetLineState::default();
+        let mut tooltips = crate::ui::tooltips::TooltipService::new();
+        assert!(tooltips.register(crate::ui::tooltips::TipRegion {
+            id: 7,
+            rect: crate::ui::tooltips::TipRect::new(0, 0, 10, 10),
+            text: "profile tip".to_string(),
+        }));
+
+        let disabled = crate::ui::shell::in_game_options_state::InGameOptionsState {
+            unit_action_lines: false,
+            tooltips: false,
+            ..Default::default()
+        };
+        apply_presentation_option_gates(&mut target_lines, &mut tooltips, &disabled);
+        assert!(!target_lines.unit_action_lines_enabled());
+        tooltips.on_mouse_move(5, 5, 0);
+        tooltips.poll(crate::ui::tooltips::TOOLTIP_DELAY_MS);
+        assert!(
+            tooltips.active().is_none(),
+            "disabled profile gate must win at boot"
+        );
+
+        let enabled = crate::ui::shell::in_game_options_state::InGameOptionsState::default();
+        apply_presentation_option_gates(&mut target_lines, &mut tooltips, &enabled);
+        assert!(target_lines.unit_action_lines_enabled());
+        tooltips.on_mouse_move(5, 5, 2_000);
+        tooltips.poll(2_000 + crate::ui::tooltips::TOOLTIP_DELAY_MS);
+        assert_eq!(tooltips.active().map(|tip| tip.id), Some(7));
     }
 }
 

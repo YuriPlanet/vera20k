@@ -72,12 +72,12 @@
 //!     house's economy.
 //! - `Forces`:
 //!   - the team block of `HouseClass::Update` (`0x004F8A00..0x004F8B08`,
-//!     `ai_team_creation::update_team_creation`): AI trigger evaluation
-//!     (`0x006F0AB0`) and team creation;
+//!     `ai_team_creation::update_team_creation` in `vera20k-sim-teams`): AI
+//!     trigger evaluation (`0x006F0AB0`) and team creation;
 //!   - `TeamClass::AI @ 0x006E9140` for the house's teams
-//!     (`team_script_vm::team_ai::team_ai`): recruiting, regrouping, the
-//!     under-strength retreat and the team script. The teams stay as they
-//!     are until the claim goes;
+//!     (`team_script_vm::team_ai::team_ai` in `vera20k-sim-teams`):
+//!     recruiting, regrouping, the under-strength retreat and the team
+//!     script. The teams stay as they are until the claim goes;
 //!   - the strategy tick's `All_To_Hunt @ 0x00501400`
 //!     (`house_strategy::sell_off_and_hunt`, `phobos_last_legs_actions`);
 //!   - the regroup after an MCV deploys (`move_ground_forces_to_base`, the

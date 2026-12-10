@@ -100,7 +100,6 @@ fn production_scenario_mode_reads_stay_behind_admission() {
     const COMPLETED_CHAINS: &[&str] = &[
         "sim/ai_base_building.rs",
         "sim/ai_base_site.rs",
-        "sim/ai_team_creation.rs",
         "sim/ares_tiberium_storage.rs",
         "sim/base_plan.rs",
         "sim/combat/base_defense_response/admission.rs",
@@ -120,6 +119,7 @@ fn production_scenario_mode_reads_stay_behind_admission() {
         "sim/production/production_repair.rs",
         "sim/production/production_sell.rs",
         "sim/team_script_vm/actions.rs",
+        "sim/team_script_vm/ai_team_creation.rs",
         "sim/team_script_vm/membership.rs",
         "sim/team_script_vm/reinforcements.rs",
         "sim/world/aircraft_fire_location.rs",
@@ -3070,7 +3070,7 @@ fn owner_type_verdict(
 /// the trait through the world's own entries.
 #[test]
 fn team_script_vm_handle_stays_with_the_team_scripts() {
-    const TEAM_SCRIPTS: &[&str] = &["sim/team_script_vm/", "sim/ai_team_creation.rs"];
+    const TEAM_SCRIPTS: &[&str] = &["sim/team_script_vm/"];
     let (own, outside): (Vec<_>, Vec<_>) = production_files_in(&[""])
         .into_iter()
         .filter(|(_, code)| {

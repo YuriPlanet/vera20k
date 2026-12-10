@@ -20,7 +20,7 @@
 use crate::util::time::{Duration, Instant};
 
 /// The calling thread's CPU time so far, where the system reports it.
-pub(crate) fn calling_thread_cpu() -> Option<Duration> {
+pub fn calling_thread_cpu() -> Option<Duration> {
     platform::thread_cpu_ns().map(Duration::from_nanos)
 }
 
@@ -37,14 +37,14 @@ struct CpuTimes {
 /// worker pool, the frame hand-off, audio and the graphics driver's threads,
 /// so it passes 100 when several of them run at once.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ThreadLoads {
-    pub(crate) main: f32,
-    pub(crate) simulation: f32,
-    pub(crate) others: f32,
+pub struct ThreadLoads {
+    pub main: f32,
+    pub simulation: f32,
+    pub others: f32,
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct ThreadLoadSampler {
+pub struct ThreadLoadSampler {
     previous: Option<(Instant, CpuTimes)>,
 }
 
@@ -52,7 +52,7 @@ impl ThreadLoadSampler {
     /// The loads since the previous call. Call it on the main thread, with
     /// the simulation thread's CPU time as its host last heard it. `None` on
     /// the first call and where the platform has no thread clocks.
-    pub(crate) fn sample(&mut self, now: Instant, simulation: Duration) -> Option<ThreadLoads> {
+    pub fn sample(&mut self, now: Instant, simulation: Duration) -> Option<ThreadLoads> {
         let times = CpuTimes {
             main: platform::thread_cpu_ns()?,
             simulation: u64::try_from(simulation.as_nanos()).unwrap_or(u64::MAX),
@@ -180,7 +180,7 @@ mod platform {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::{CpuTimes, ThreadLoadSampler, thread_loads};
     use crate::util::time::{Duration, Instant};

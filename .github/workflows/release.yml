@@ -819,7 +819,7 @@ jobs:
           - target: macos-x64
             app: VERA20K.app
           - target: launcher-macos
-            app: VERA 20 000 LAUNCHER.app
+            app: VERA 20000 LAUNCHER.app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1410,7 +1410,7 @@ jobs:
           for image in "${images[@]}"; do
             app=VERA20K.app
             case "$(basename "$image")" in
-              vera20k-launcher-*) app='VERA 20 000 LAUNCHER.app' ;;
+              vera20k-launcher-*) app='VERA 20000 LAUNCHER.app' ;;
             esac
             python3 .github/release/macos/notarize.py verify "$image" --app "$app"
           done

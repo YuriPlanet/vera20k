@@ -542,8 +542,10 @@ impl TacticalCaptureSession {
             "map draw differs from committed exact-step receipts"
         );
         ensure!(
-            crate::app::diagnostics::state::diagnostic_presentation_ms(diag, match_state)
-                == Some(output.times.radar_ms),
+            crate::app::diagnostics::state::diagnostic_presentation_ms(
+                diag,
+                match_state.sim_runtime.committed_tick(),
+            ) == Some(output.times.radar_ms),
             "map diagnostic presentation policy is not active"
         );
         let electric = self
@@ -682,7 +684,7 @@ impl TacticalCaptureSession {
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
         )?;
@@ -727,9 +729,9 @@ impl TacticalCaptureSession {
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime
+                    match_state.sim_runtime.rules()
                 ),
-                crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+                crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
                 settings,
                 &crate::app::input::cursor::CursorTargets::read(
                     config,
@@ -737,7 +739,7 @@ impl TacticalCaptureSession {
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime
+                        match_state.sim_runtime.rules()
                     )
                 ),
             )

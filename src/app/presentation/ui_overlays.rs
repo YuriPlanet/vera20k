@@ -3743,8 +3743,8 @@ fn active_cursor_id(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-        crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
         settings,
         targets,
     );
@@ -3778,7 +3778,7 @@ pub(crate) fn shown_cursor_id(
     let targets = CursorTargets::read(
         config,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     active_cursor_id(
         platform,
@@ -3812,7 +3812,7 @@ pub(crate) fn static_default_cursor(
         shell_art,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     ) {
         return false;
@@ -3820,7 +3820,7 @@ pub(crate) fn static_default_cursor(
     let targets = CursorTargets::read(
         config,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     active_cursor_id(
         platform,
@@ -3867,7 +3867,7 @@ pub(crate) fn build_software_cursor_instances(
         shell_art,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     ) || !match_state.input.cursor_visibility.is_visible()
     {
@@ -3903,7 +3903,7 @@ pub(crate) fn build_software_cursor_instances(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             settings,
         )

@@ -4,10 +4,344 @@
 //! Match-lifetime diagnostic replay lives in `app::match_diagnostics`; this
 //! owner is process-scoped tooling state.
 
-use crate::app::diagnostics::debug_overlays::DebugOverlays;
-use crate::app::presentation::render::RenderPhases;
+use crate::rules::locomotor_type::SpeedType;
 use crate::util::time::{Duration, Instant};
 use std::collections::VecDeque;
+
+/// A renderer-native diagnostic overlay that the Ctrl+Shift dev chord or the
+/// dashboard's debug tools switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DebugOverlay {
+    /// PathGrid walkability as the terrain-cost wash, with the selected
+    /// movers' paths (P / F9).
+    TerrainCosts,
+    /// Terrain (blue) and overlay (yellow) cell outlines (L).
+    CellGrid,
+    /// Elevation, brighter = higher, bridge decks in blue (K).
+    Heightmap,
+    /// The selected units' remaining route as a numbered line, so the shape
+    /// and the step order both read at a glance (O). Independent of the
+    /// terrain-cost wash: the two answer different questions, and the route is
+    /// useful with the cost grid off.
+    FootPath,
+}
+
+/// Which debug overlays draw, and the SpeedType the terrain-cost wash reads.
+#[derive(Default)]
+pub struct DebugOverlays {
+    terrain_costs: bool,
+    cell_grid: bool,
+    heightmap: bool,
+    foot_path: bool,
+    /// The SpeedType cycled to with `[` / `]`; `None` derives it from the
+    /// selected unit.
+    terrain_cost_speed_type: Option<SpeedType>,
+}
+
+impl DebugOverlays {
+    /// Whether `overlay` draws.
+    pub fn shows(&self, overlay: DebugOverlay) -> bool {
+        match overlay {
+            DebugOverlay::TerrainCosts => self.terrain_costs,
+            DebugOverlay::CellGrid => self.cell_grid,
+            DebugOverlay::Heightmap => self.heightmap,
+            DebugOverlay::FootPath => self.foot_path,
+        }
+    }
+
+    /// Flip `overlay` and say whether it now draws; the others keep theirs.
+    /// Turning the terrain-cost wash off forgets its cycled SpeedType, so
+    /// reopening it defaults back to "auto from selected unit".
+    #[cfg(feature = "dev-overlays")]
+    pub fn toggle(&mut self, overlay: DebugOverlay) -> bool {
+        let switch = match overlay {
+            DebugOverlay::TerrainCosts => &mut self.terrain_costs,
+            DebugOverlay::CellGrid => &mut self.cell_grid,
+            DebugOverlay::Heightmap => &mut self.heightmap,
+            DebugOverlay::FootPath => &mut self.foot_path,
+        };
+        *switch = !*switch;
+        let shown = *switch;
+        if overlay == DebugOverlay::TerrainCosts && !shown {
+            self.terrain_cost_speed_type = None;
+        }
+        shown
+    }
+
+    /// The SpeedType the terrain-cost wash shows: the one cycled to, else the
+    /// selected unit's, which `selected` reads only when needed.
+    pub fn terrain_cost_speed_type(
+        &self,
+        selected: impl FnOnce() -> SpeedType,
+    ) -> SpeedType {
+        self.terrain_cost_speed_type.unwrap_or_else(selected)
+    }
+
+    /// Step the terrain-cost wash's SpeedType forward or back from the one it
+    /// shows and keep it until the wash turns off. Nothing while it is off.
+    #[cfg(feature = "dev-overlays")]
+    pub fn cycle_terrain_cost_speed_type(
+        &mut self,
+        forward: bool,
+        selected: impl FnOnce() -> SpeedType,
+    ) -> Option<SpeedType> {
+        if !self.terrain_costs {
+            return None;
+        }
+        let current = self.terrain_cost_speed_type(selected);
+        let next = if forward {
+            current.cycle_next()
+        } else {
+            current.cycle_prev()
+        };
+        self.terrain_cost_speed_type = Some(next);
+        Some(next)
+    }
+}
+
+/// Phase spans of one in-game render.
+///
+/// Sampled by the frame owner into the dashboard's meter and the performance panel's;
+/// readers only ever see a window's totals or means, never one frame's spans.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RenderPhases {
+    /// Capturing the presentation frame of the home world before the draw
+    /// (`SimHost::ensure_frame`); zero while a lent tick keeps its own.
+    pub snapshot: Duration,
+    /// Phase 1's visible terrain tiles.
+    pub terrain: Duration,
+    /// Phase 1's Display object walk: units, infantry, buildings, debris and
+    /// bullets, voxel image renders included.
+    pub objects: Duration,
+    /// The rest of phase 1: overlays, bridges, smudges, anims, particles,
+    /// selection brackets and health bars.
+    pub world: Duration,
+    /// Phase 2 — pathgrid / cell grid / heightmap overlays.
+    pub debug: Duration,
+    /// Phase 3 — shroud ABuffer rebuild (CPU blit + upload).
+    pub shroud: Duration,
+    /// Phase 4 — minimap update + UI instances.
+    pub ui: Duration,
+    /// Phase 5 — sidebar instances.
+    pub sidebar: Duration,
+    /// Phase 6 — instance upload to the GPU buffer pool.
+    pub upload: Duration,
+    /// Combat lights and spotlights: their draw records and instance upload.
+    pub lights: Duration,
+    /// Effect lines and rings (lasers, bolts, trails, beams, range circles,
+    /// target and airstrike lines) and ion blasts: the composites' Main
+    /// draws, line rasters and their uploads.
+    pub effects: Duration,
+    /// Phase 7 — recording the frame's render passes, without the
+    /// submissions made on the way (those are `handoff`).
+    pub draw_calls: Duration,
+    /// What handing frames to the driver cost this thread: the bounded
+    /// mid-frame submissions, the send of the frame to the hand-off thread,
+    /// and any wait for the frame before it.
+    pub handoff: Duration,
+    /// Prep before phase 1 and between the lights and the effects (sidebar
+    /// surfaces, terrain targets) — the part no named span owns.
+    pub other: Duration,
+}
+
+impl RenderPhases {
+    pub const COUNT: usize = 14;
+
+    /// The spans in declaration order, for the meter and the wire.
+    pub fn spans(&self) -> [Duration; Self::COUNT] {
+        [
+            self.snapshot,
+            self.terrain,
+            self.objects,
+            self.world,
+            self.debug,
+            self.shroud,
+            self.ui,
+            self.sidebar,
+            self.upload,
+            self.lights,
+            self.effects,
+            self.draw_calls,
+            self.handoff,
+            self.other,
+        ]
+    }
+}
+
+/// Names of the render phases, in the same order as [`RenderPhases::spans`].
+/// The perf recorder uses these as CSV column names.
+#[cfg(feature = "perf")]
+pub const RENDER_PHASE_KEYS: [&str; RenderPhases::COUNT] = [
+    "snapshot",
+    "terrain",
+    "objects",
+    "world",
+    "debug",
+    "shroud",
+    "ui",
+    "sidebar",
+    "upload",
+    "lights",
+    "effects",
+    "draw_calls",
+    "handoff",
+    "other",
+];
+
+#[cfg(feature = "telemetry-dashboard")]
+const TELEMETRY_PUBLISH_INTERVAL: Duration = Duration::from_millis(100);
+
+/// The one-shot backfill a dashboard publish owes its clients.
+#[cfg(feature = "telemetry-dashboard")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TelemetryBackfill {
+    /// A client attached since the last publish: the whole-match timeline and
+    /// the elevation grid.
+    HistoryAndTerrain,
+    /// The world was replaced under an attached client: the elevation grid.
+    Terrain,
+}
+
+/// What the dashboard feed keeps between publishes: the publish cadence, the
+/// open observation window's render phases and the last report with samples,
+/// and the one-shot backfill's attach generation and elevation grid.
+#[cfg(feature = "telemetry-dashboard")]
+pub struct TelemetryPublisher {
+    render_window: RenderTimingMeter,
+    last_render_report: Option<crate::sim::telemetry::RenderTimingReport>,
+    last_publish: Option<Instant>,
+    history_generation: u64,
+    terrain: Option<crate::sim::telemetry::TerrainGrid>,
+    terrain_dirty: bool,
+}
+
+#[cfg(feature = "telemetry-dashboard")]
+impl Default for TelemetryPublisher {
+    fn default() -> Self {
+        Self {
+            render_window: RenderTimingMeter::default(),
+            last_render_report: None,
+            last_publish: None,
+            history_generation: 0,
+            terrain: None,
+            terrain_dirty: true,
+        }
+    }
+}
+
+#[cfg(feature = "telemetry-dashboard")]
+impl TelemetryPublisher {
+    /// Fold one finished in-game render into the open window.
+    pub fn record_render(&mut self, phases: RenderPhases) {
+        self.render_window.record(phases);
+    }
+
+    /// A report point closes the window: its render breakdown, kept as the
+    /// last measured one when it has samples.
+    pub fn close_report_window(
+        &mut self,
+    ) -> Option<crate::sim::telemetry::RenderTimingReport> {
+        let report = self.render_window.report();
+        if let Some(report) = report {
+            self.last_render_report = Some(report);
+        }
+        self.render_window = RenderTimingMeter::default();
+        report
+    }
+
+    pub fn render_report(
+        &self,
+        closed: Option<crate::sim::telemetry::RenderTimingReport>,
+    ) -> Option<crate::sim::telemetry::RenderTimingReport> {
+        let mut render = self.render_window.report();
+        if render.as_ref().is_none_or(|report| report.frames == 0) {
+            render = closed;
+        }
+        if render.is_none() {
+            render = self.last_render_report;
+        }
+        render
+    }
+
+    pub fn restart_live_window(&mut self) {
+        self.render_window = RenderTimingMeter::default();
+        self.last_publish = None;
+    }
+
+    pub fn start_new_world(&mut self) {
+        self.last_render_report = None;
+        self.history_generation = 0;
+        self.terrain = None;
+        self.terrain_dirty = true;
+    }
+
+    pub fn publish_due(&mut self, now: Instant) -> bool {
+        if self
+            .last_publish
+            .is_some_and(|last| now.duration_since(last) < TELEMETRY_PUBLISH_INTERVAL)
+        {
+            return false;
+        }
+        self.last_publish = Some(now);
+        true
+    }
+
+    pub fn take_backfill(&mut self, attached: Option<u64>) -> Option<TelemetryBackfill> {
+        let attached = attached?;
+        let backfill = if attached != self.history_generation {
+            self.history_generation = attached;
+            TelemetryBackfill::HistoryAndTerrain
+        } else if self.terrain_dirty {
+            TelemetryBackfill::Terrain
+        } else {
+            return None;
+        };
+        self.terrain_dirty = false;
+        Some(backfill)
+    }
+
+    pub fn terrain_grid(
+        &mut self,
+        build: impl FnOnce() -> Option<crate::sim::telemetry::TerrainGrid>,
+    ) -> Option<crate::sim::telemetry::TerrainGrid> {
+        if self.terrain.is_none() {
+            self.terrain = build();
+        }
+        self.terrain.clone()
+    }
+}
+
+/// The debug session the dashboard's requests must name. Its epoch is 0 once
+/// the ids ran out, and then no session is offered.
+#[cfg(feature = "debug-tools")]
+pub struct DebugSession {
+    epoch: u64,
+}
+
+#[cfg(feature = "debug-tools")]
+impl Default for DebugSession {
+    fn default() -> Self {
+        Self { epoch: 1 }
+    }
+}
+
+#[cfg(feature = "debug-tools")]
+impl DebugSession {
+    /// The current session's epoch.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Start the next session, so requests queued for the last one never
+    /// apply. Epochs stay within the dashboard's safe integers.
+    pub fn renew(&mut self) {
+        self.epoch = self
+            .epoch
+            .checked_add(1)
+            .filter(|epoch| *epoch <= 9_007_199_254_740_991)
+            .unwrap_or(0);
+    }
+}
 
 const FRAME_TIMER_WINDOW: usize = 60;
 
@@ -17,14 +351,14 @@ const FRAME_TIMER_WINDOW: usize = 60;
 /// The spans are wall time from `presentation::render::render_game`; this meter
 /// only sums them, so a single slow frame cannot mislead the report.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct RenderTimingMeter {
+pub struct RenderTimingMeter {
     frames: u32,
     sums: [Duration; RenderPhases::COUNT],
 }
 
 impl RenderTimingMeter {
     /// Fold one finished render into the totals.
-    pub(crate) fn record(&mut self, phases: RenderPhases) {
+    pub fn record(&mut self, phases: RenderPhases) {
         self.frames = self.frames.saturating_add(1);
         for (sum, span) in self.sums.iter_mut().zip(phases.spans()) {
             *sum += span;
@@ -32,14 +366,14 @@ impl RenderTimingMeter {
     }
 
     /// Each phase's summed span, in `RenderPhases::spans` order.
-    pub(crate) fn totals(&self) -> [Duration; RenderPhases::COUNT] {
+    pub fn totals(&self) -> [Duration; RenderPhases::COUNT] {
         self.sums
     }
 
     /// Mean span of each phase in milliseconds, or `None` before the first
     /// render. Order matches `RenderPhases::spans`.
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) fn mean_ms(&self) -> Option<[f32; RenderPhases::COUNT]> {
+    pub fn mean_ms(&self) -> Option<[f32; RenderPhases::COUNT]> {
         if self.frames == 0 {
             return None;
         }
@@ -53,7 +387,7 @@ impl RenderTimingMeter {
 
     /// The wire form: per-render means, or `None` before the first render.
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) fn report(&self) -> Option<crate::sim::telemetry::RenderTimingReport> {
+    pub fn report(&self) -> Option<crate::sim::telemetry::RenderTimingReport> {
         let means = self.mean_ms()?;
         // The wire keeps schema v31's spans: phase 1's parts sum to
         // `world_ms`, and the frame snapshot stays in `other_ms`.
@@ -91,13 +425,13 @@ impl RenderTimingMeter {
 }
 
 /// Rolling frame-time tracker. Sampled once per `render_frame`.
-pub(crate) struct FrameTimer {
+pub struct FrameTimer {
     samples: VecDeque<Duration>,
     last_tick: Option<Instant>,
 }
 
 impl FrameTimer {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             samples: VecDeque::with_capacity(FRAME_TIMER_WINDOW),
             last_tick: None,
@@ -105,7 +439,7 @@ impl FrameTimer {
     }
 
     /// Record one frame boundary. Call from the top of `render_frame`.
-    pub(crate) fn sample(&mut self, now: Instant) {
+    pub fn sample(&mut self, now: Instant) {
         if let Some(prev) = self.last_tick {
             let dt = now - prev;
             if self.samples.len() == FRAME_TIMER_WINDOW {
@@ -117,14 +451,14 @@ impl FrameTimer {
     }
 
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) fn fps(&self) -> f32 {
+    pub fn fps(&self) -> f32 {
         let ms = self.frame_ms_mean();
         if ms > 0.0 { 1000.0 / ms } else { 0.0 }
     }
 
     /// Mean frame time in milliseconds over the current window, or 0
     /// if no samples have been recorded yet.
-    pub(crate) fn frame_ms_mean(&self) -> f32 {
+    pub fn frame_ms_mean(&self) -> f32 {
         if self.samples.is_empty() {
             return 0.0;
         }
@@ -144,62 +478,62 @@ impl Default for FrameTimer {
 /// dashboard's frame step) to advance a single sim tick while the game is
 /// paused.
 #[derive(Default)]
-pub(crate) struct DebugFrameStep {
+pub struct DebugFrameStep {
     requested: bool,
 }
 
 impl DebugFrameStep {
     /// Ask for one tick; the caller asks only while the game is paused.
     #[cfg(feature = "dev-overlays")]
-    pub(crate) fn request(&mut self) {
+    pub fn request(&mut self) {
         self.requested = true;
     }
 
     /// Whether a step waits for its wall-clock pass. Online pacing and the
     /// render continuation stand aside while one does.
-    pub(crate) fn requested(&self) -> bool {
+    pub fn requested(&self) -> bool {
         self.requested
     }
 
     /// The wall-clock pass that runs the step spends the request.
-    pub(crate) fn consume(&mut self) {
+    pub fn consume(&mut self) {
         self.requested = false;
     }
 }
 
-pub(crate) struct DiagnosticsState {
+pub struct DiagnosticsState {
     presentation_clock: PresentationClock,
     /// The debug overlay switches the dev chord and the dashboard flip.
-    pub(crate) overlays: DebugOverlays,
-    pub(crate) frame_step: DebugFrameStep,
+    pub overlays: DebugOverlays,
+    pub frame_step: DebugFrameStep,
     /// Optional per-tick parity digest capture (diagnostics; never perturbs
     /// the run being measured).
     parity_digest_sink: Option<crate::sim::parity_digest::ParityDigestSink>,
     /// Rolling frame-time statistics for map observation metadata.
-    pub(crate) frame_timer: FrameTimer,
+    pub frame_timer: FrameTimer,
     /// The perf build's per-frame CSV recorder. Compiled only with `perf`.
     #[cfg(feature = "perf")]
-    pub(crate) perf_recorder: crate::app::diagnostics::perf_recorder::PerfRecorder,
+    pub perf_recorder: crate::app::diagnostics::perf_recorder::PerfRecorder,
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) process_stats: crate::app::process_stats::ProcessStatsSampler,
+    pub process_stats: crate::app::process_stats::ProcessStatsSampler,
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) telemetry_server: Option<crate::app::telemetry_server::TelemetryServer>,
+    pub telemetry_server: Option<crate::app::telemetry_server::TelemetryServer>,
     /// Drains the shared audio mixer into subscribed dashboards. Lives as long
     /// as the app so a dashboard tab only has to ask once.
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) audio_pump: Option<crate::app::telemetry_audio::AudioPump>,
+    pub audio_pump: Option<crate::app::telemetry_audio::AudioPump>,
     /// Whole-map spectator stream. Presentation-only: it owns the tactical
     /// camera while a dashboard viewer is subscribed, and restores the
     /// player's view when that viewer leaves.
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) map_view: crate::app::telemetry_map_view::MapViewSession,
+    pub map_view: super::map_view::MapViewSession,
     /// The dashboard feed's cadence, render window and backfill caches.
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) telemetry_publisher: crate::app::telemetry_capture::TelemetryPublisher,
+    pub telemetry_publisher: TelemetryPublisher,
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) telemetry_observer: crate::app::match_runtime::telemetry::ObserverSession,
+    pub telemetry_observer: crate::app::match_runtime::telemetry::ObserverSession,
     #[cfg(feature = "debug-tools")]
-    pub(crate) debug_session: crate::app::debug_tools::DebugSession,
+    pub debug_session: DebugSession,
 }
 
 /// A diagnostic input policy, never a second simulation clock. The map route
@@ -210,11 +544,11 @@ enum PresentationClock {
     MapExactStep,
 }
 
-pub(crate) const MAP_PRESENTATION_CLOCK_POLICY: &str = "map-exact-step-presentation-v1";
-pub(crate) const MAP_PRESENTATION_INTERVAL_MS: u64 = 22;
+pub const MAP_PRESENTATION_CLOCK_POLICY: &str = "map-exact-step-presentation-v1";
+pub const MAP_PRESENTATION_INTERVAL_MS: u64 = 22;
 
 impl DiagnosticsState {
-    pub(crate) fn new(
+    pub fn new(
         parity_digest_sink: Option<crate::sim::parity_digest::ParityDigestSink>,
     ) -> Self {
         Self {
@@ -243,7 +577,7 @@ impl DiagnosticsState {
     }
 
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) fn telemetry_active(&self) -> bool {
+    pub fn telemetry_active(&self) -> bool {
         self.telemetry_server
             .as_ref()
             .is_some_and(|server| server.has_clients())
@@ -252,7 +586,7 @@ impl DiagnosticsState {
     /// Parity capture, if requested: write one committed frame's digest.
     /// `digest` runs only while a sink is open. A failing diagnostic must never
     /// take the game down with it, so a failed write closes the capture.
-    pub(crate) fn capture_parity_digest(
+    pub fn capture_parity_digest(
         &mut self,
         digest: impl FnOnce() -> crate::sim::parity_digest::ParityDigest,
     ) {
@@ -265,7 +599,7 @@ impl DiagnosticsState {
         }
     }
 
-    pub(crate) fn use_map_presentation_clock(&mut self) -> anyhow::Result<()> {
+    pub fn use_map_presentation_clock(&mut self) -> anyhow::Result<()> {
         anyhow::ensure!(
             matches!(self.presentation_clock, PresentationClock::Wall),
             "map presentation clock already installed"
@@ -293,26 +627,19 @@ impl DiagnosticsState {
 /// Read committed simulation state on demand. Trigger announcements are
 /// posted inside exact advancement, before its receipt returns to capture;
 /// caching the previous draw's time would timestamp them one tick early.
-pub(crate) fn diagnostic_presentation_ms(
+pub fn diagnostic_presentation_ms(
     diag: &DiagnosticsState,
-    match_state: &crate::app::match_runtime::state::MatchState,
+    committed_tick: u64,
 ) -> Option<u64> {
-    let tick = match_state
-        .sim_runtime
-        .runtime()
-        .map_or(0, |runtime| runtime.simulation.session().tick());
-    diag.presentation_ms(tick)
+    diag.presentation_ms(committed_tick)
 }
 
-pub(crate) fn radar_presentation_ms(
-    diag: &DiagnosticsState,
-    match_state: &crate::app::match_runtime::state::MatchState,
-) -> u64 {
-    diagnostic_presentation_ms(diag, match_state)
+pub fn radar_presentation_ms(diag: &DiagnosticsState, committed_tick: u64) -> u64 {
+    diagnostic_presentation_ms(diag, committed_tick)
         .unwrap_or_else(crate::app::match_runtime::frame_pacer::wall_clock_ms)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

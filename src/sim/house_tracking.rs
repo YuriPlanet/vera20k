@@ -24,8 +24,8 @@
 //!   `0x0070159D`/`0x0070178E`): per-type counters (`+0x5564` units,
 //!   `+0x5578` infantry, `+0x558C` aircraft, `+0x5550` buildings). The
 //!   normal game's defeat gate reads the first three's totals and one building
-//!   type; the AI trigger conditions read one type of any
-//!   (`sim::ai_team_creation`). `DontScore=` skips them, except that a
+//!   type; the AI trigger conditions read one type of any (`ai_team_creation`
+//!   in `vera20k-sim-teams`). `DontScore=` skips them, except that a
 //!   Unit is added without the test (`0x00502CF9`) but removed with it, and
 //!   an infantry survivor flagged `+0x6D9` is not added (`0x00502C3C`) but is
 //!   removed.

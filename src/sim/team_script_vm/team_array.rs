@@ -405,7 +405,7 @@ impl<'de> Deserialize<'de> for TeamArray {
     }
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod tests {
     use super::*;
     use crate::sim::intern::InternedId;

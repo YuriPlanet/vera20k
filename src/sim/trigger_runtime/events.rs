@@ -836,3 +836,39 @@ pub(super) fn register_live_trigger_event(
     }
     result
 }
+
+#[cfg(any(test, feature = "test-support"))]
+impl crate::sim::world::Simulation {
+    /// [`has_occurred`] for event `ordinal` of live trigger `live_index`,
+    /// raised as an event of `kind`, read from this world.
+    pub fn trigger_event_occurred_for_test(
+        &mut self,
+        ordinal: usize,
+        kind: i32,
+        incoming_house: Option<crate::sim::intern::InternedId>,
+        persistence: &mut bool,
+        rules: &crate::rules::ruleset::RuleSet,
+        live_index: usize,
+    ) -> bool {
+        let buildup_bypass = self.buildup_bypass_active();
+        let (entities, interner, session, teams, houses, terrain, power_states, triggers) =
+            self.trigger_event_owners_for_test();
+        has_occurred(
+            buildup_bypass,
+            entities,
+            interner,
+            session,
+            teams,
+            houses,
+            terrain,
+            power_states,
+            triggers,
+            ordinal,
+            TagEventInput::of_kind_for_test(kind),
+            incoming_house,
+            persistence,
+            rules,
+            live_index,
+        )
+    }
+}

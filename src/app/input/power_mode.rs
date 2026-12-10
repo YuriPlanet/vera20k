@@ -35,7 +35,7 @@ pub(crate) fn execute_command(
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
-    if !crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    if !crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
         .is_some_and(|rules| rules.ares() && rules.ares_toggle_power_allowed())
     {
         return;
@@ -142,7 +142,7 @@ pub(crate) fn click(
     let Some(entity_id) = building_under_cursor(
         config,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     ) else {
         return;
     };

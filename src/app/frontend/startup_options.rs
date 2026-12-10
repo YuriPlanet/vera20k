@@ -347,7 +347,7 @@ pub fn exit_text(exit: StartupExit) -> String {
     }
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

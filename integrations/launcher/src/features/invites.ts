@@ -176,7 +176,7 @@ export function computeDiscordPresence(snap: DiscordPresenceSnapshot): DiscordPr
     if (snap.running.mode === 'watch') {
       return {
         details: 'Watching Live Match',
-        state: snap.running.label || 'VERA 20 000 Online Relay',
+        state: snap.running.label || 'VERA 20000 Online Relay',
         startTimestamp: startSec,
         largeImage: 'vera20k',
         largeText,
@@ -226,7 +226,7 @@ export function computeDiscordPresence(snap: DiscordPresenceSnapshot): DiscordPr
   if (snap.onlineConnected) {
     return {
       details: 'Browsing Lobbies',
-      state: 'VERA 20 000 Online',
+      state: 'VERA 20000 Online',
       largeImage: 'vera20k',
       largeText,
     };

@@ -6,56 +6,56 @@ use std::path::{Path, PathBuf};
 use crate::sim::replay::ReplayLog;
 use crate::sim::scenario_session::ScenarioGameMode;
 
-pub(crate) const AVAILABLE: bool = !cfg!(all(target_arch = "wasm32", target_os = "unknown"));
+pub const AVAILABLE: bool = !cfg!(all(target_arch = "wasm32", target_os = "unknown"));
 const LIMIT: usize = 10;
 const HISTORY: &str = "recent";
 const RECORDING: &str = "match.json.gz";
 type SortKey = (u64, u64, u64);
 
 #[derive(Default)]
-pub(crate) struct ReplayPage {
+pub struct ReplayPage {
     recent: Vec<RecentReplay>,
     result: Option<PathBuf>,
     playing: bool,
 }
 impl ReplayPage {
-    pub(crate) fn entries(&self) -> &[RecentReplay] {
+    pub fn entries(&self) -> &[RecentReplay] {
         &self.recent
     }
-    pub(crate) fn open(&mut self) {
+    pub fn open(&mut self) {
         self.recent = list(Path::new(REPLAYS_DIR));
     }
-    pub(crate) fn close(&mut self) {
+    pub fn close(&mut self) {
         self.recent.clear();
     }
-    pub(crate) fn record_result(&mut self, replay: Option<PathBuf>) {
+    pub fn record_result(&mut self, replay: Option<PathBuf>) {
         self.result = replay;
     }
-    pub(crate) fn result(&self) -> Option<&Path> {
+    pub fn result(&self) -> Option<&Path> {
         self.result.as_deref()
     }
-    pub(crate) fn playing(&self) -> bool {
+    pub fn playing(&self) -> bool {
         self.playing
     }
-    pub(crate) fn begin_watch(&mut self) {
+    pub fn begin_watch(&mut self) {
         self.playing = true;
     }
-    pub(crate) fn end_watch(&mut self) {
+    pub fn end_watch(&mut self) {
         self.playing = false;
     }
 }
 
-pub(crate) const REPLAYS_DIR: &str = "replays";
+pub const REPLAYS_DIR: &str = "replays";
 
-pub(crate) struct RecentReplay {
-    pub(crate) path: PathBuf,
+pub struct RecentReplay {
+    pub path: PathBuf,
     map: String,
     mode: ScenarioGameMode,
     seconds: u64,
 }
 
 impl RecentReplay {
-    pub(crate) fn label(&self, strings: &crate::app::strings::Strings) -> String {
+    pub fn label(&self, strings: &crate::app::strings::Strings) -> String {
         let mode = match self.mode {
             ScenarioGameMode::Skirmish => strings.label("GUI:Skirmish", "Skirmish"),
             ScenarioGameMode::Lan => "LAN".to_owned(),
@@ -71,14 +71,14 @@ impl RecentReplay {
     }
 }
 
-pub(super) fn records_mode(mode: ScenarioGameMode) -> bool {
+pub fn records_mode(mode: ScenarioGameMode) -> bool {
     matches!(
         mode,
         ScenarioGameMode::Skirmish | ScenarioGameMode::Lan | ScenarioGameMode::Wol
     )
 }
 
-pub(super) fn list(root: &Path) -> Vec<RecentReplay> {
+pub fn list(root: &Path) -> Vec<RecentReplay> {
     if !AVAILABLE {
         return Vec::new();
     }
@@ -136,7 +136,7 @@ fn archives(history: &Path) -> BTreeMap<SortKey, PathBuf> {
 /// Publish the replay and its loose map together. Diagnostic pruning can
 /// gzip or remove the original independently once the history copy exists.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub(super) fn archive(
+pub fn archive(
     diagnostic: &Path,
     map_name: &str,
     map: Option<&crate::map::source::LoadedMapSource>,
@@ -200,7 +200,7 @@ fn prune(history: &Path) {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::sim::replay::{REPLAY_VERSION, ReplayHeader};
@@ -253,7 +253,7 @@ mod tests {
 
 /// The `(unix_secs, tick, n)` order key of a
 /// `replay_tick{tick}_{secs}[_{n}].json[.gz]` name; None for any other file.
-pub(super) fn segment_age(name: &str) -> Option<(u64, u64, u64)> {
+pub fn segment_age(name: &str) -> Option<(u64, u64, u64)> {
     let stem = name.strip_prefix("replay_tick")?;
     let stem = stem
         .strip_suffix(".json.gz")

@@ -64,12 +64,11 @@ pub(crate) mod minimap_transaction;
 mod object_stages;
 #[cfg(all(test, tests_app_presentation_render))]
 mod object_stages_gpu_tests;
-pub(crate) mod terrain_picture;
 
 use crate::app::renderer_state::RendererState;
 use crate::app::state::PlatformState;
 use crate::ui::game_screen::GameScreen;
-use crate::util::time::{Duration, Instant};
+use crate::util::time::Instant;
 use anyhow::Result;
 
 // Re-export shared types so any remaining `use crate::app::presentation::render::Foo` imports still compile.
@@ -110,75 +109,7 @@ impl GameRenderInstanceCounts {
     }
 }
 
-/// Wall-clock spans of one in-game render, in `render_game`'s phase order,
-/// and of handing that frame to the driver.
-///
-/// Sampled by the frame owner into the dashboard's meter and the performance panel's;
-/// readers only ever see a window's totals or means, never one frame's spans.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct RenderPhases {
-    /// Capturing the presentation frame of the home world before the draw
-    /// (`SimHost::ensure_frame`); zero while a lent tick keeps its own.
-    pub snapshot: Duration,
-    /// Phase 1's visible terrain tiles.
-    pub terrain: Duration,
-    /// Phase 1's Display object walk: units, infantry, buildings, debris and
-    /// bullets, voxel image renders included.
-    pub objects: Duration,
-    /// The rest of phase 1: overlays, bridges, smudges, anims, particles,
-    /// selection brackets and health bars.
-    pub world: Duration,
-    /// Phase 2 — pathgrid / cell grid / heightmap overlays.
-    pub debug: Duration,
-    /// Phase 3 — shroud ABuffer rebuild (CPU blit + upload).
-    pub shroud: Duration,
-    /// Phase 4 — minimap update + UI instances.
-    pub ui: Duration,
-    /// Phase 5 — sidebar instances.
-    pub sidebar: Duration,
-    /// Phase 6 — instance upload to the GPU buffer pool.
-    pub upload: Duration,
-    /// Combat lights and spotlights: their draw records and instance upload.
-    pub lights: Duration,
-    /// Effect lines and rings (lasers, bolts, trails, beams, range circles,
-    /// target and airstrike lines) and ion blasts: the composites' Main
-    /// draws, line rasters and their uploads.
-    pub effects: Duration,
-    /// Phase 7 — recording the frame's render passes, without the
-    /// submissions made on the way (those are `handoff`).
-    pub draw_calls: Duration,
-    /// What handing frames to the driver cost this thread: the bounded
-    /// mid-frame submissions, the send of the frame to the hand-off thread,
-    /// and any wait for the frame before it.
-    pub handoff: Duration,
-    /// Prep before phase 1 and between the lights and the effects (sidebar
-    /// surfaces, terrain targets) — the part no named span owns.
-    pub other: Duration,
-}
-
-impl RenderPhases {
-    pub(crate) const COUNT: usize = 14;
-
-    /// The spans in declaration order, for the meter and the wire.
-    pub(crate) fn spans(&self) -> [Duration; Self::COUNT] {
-        [
-            self.snapshot,
-            self.terrain,
-            self.objects,
-            self.world,
-            self.debug,
-            self.shroud,
-            self.ui,
-            self.sidebar,
-            self.upload,
-            self.lights,
-            self.effects,
-            self.draw_calls,
-            self.handoff,
-            self.other,
-        ]
-    }
-}
+use crate::app::diagnostics::state::RenderPhases;
 
 #[cfg(feature = "perf")]
 use crate::app::diagnostics::perf_recorder::RenderPerfStats;
@@ -226,96 +157,6 @@ pub(crate) struct GameRenderTimes {
     pub tooltip_ms: u64,
     pub message_ms: Option<u64>,
 }
-
-/// The frame's render pass and bounded submission counts, in the log while
-/// they are news: the first frames of the process, every frame that sets a
-/// new maximum, and one line a minute. A render pass is what an integrated
-/// GPU pays for most, loading and storing its attachments through shared
-/// memory each time; a frame of hundreds is slow there and invisible on a
-/// desktop card, and an Intel HD 620 whose frames took a second each lost
-/// its device to Windows' timeout seconds into every match.
-#[derive(Default)]
-pub(crate) struct FramePassLog {
-    frames: u64,
-    max_passes: usize,
-    /// The slowest GPU frame the startup probe has seen, in milliseconds.
-    slowest_gpu_ms: f32,
-    last_logged: Option<Instant>,
-}
-
-impl FramePassLog {
-    const FIRST_FRAMES: u64 = 3;
-    /// On a GPU that draws from the system's memory, the GPU timer runs for
-    /// this many frames of the process (half a minute at the native rate) and
-    /// the log carries each frame's GPU time, so a slow start says whether
-    /// the GPU or the processor is the slow one.
-    const PROBE_FRAMES: u64 = 450;
-    const SUMMARY_EVERY: Duration = Duration::from_secs(60);
-
-    pub(crate) fn note(
-        &mut self,
-        gpu: &crate::render::gpu::GpuContext,
-        overlay: &mut crate::app::diagnostics::performance_overlay::PerformanceOverlay,
-        passes: usize,
-        submissions: usize,
-        recording: Option<Duration>,
-    ) {
-        self.frames += 1;
-        let probing = gpu.shared_memory_graphics() && self.frames <= Self::PROBE_FRAMES;
-        overlay.set_startup_probe(probing);
-        // The panel takes its own sample while it shows.
-        let gpu_ms = (probing && !overlay.is_visible())
-            .then(|| gpu.timer().take_frame_ms())
-            .flatten();
-        let slower = gpu_ms.is_some_and(|ms| ms > self.slowest_gpu_ms);
-        let now = Instant::now();
-        let since = self.last_logged.map(|last| now.duration_since(last));
-        let rested = since.is_none_or(|since| since >= Duration::from_secs(1));
-        let first = self.frames <= Self::FIRST_FRAMES;
-        let grew = (passes > self.max_passes || slower) && rested;
-        let due = since.is_some_and(|since| since >= Self::SUMMARY_EVERY);
-        if let Some(ms) = gpu_ms {
-            self.slowest_gpu_ms = self.slowest_gpu_ms.max(ms);
-        }
-        if !(first || grew || due) {
-            return;
-        }
-        self.max_passes = self.max_passes.max(passes);
-        self.last_logged = Some(now);
-        let recorded = recording.map_or(String::new(), |recording| {
-            format!(", recorded in {:.1} ms", recording.as_secs_f64() * 1e3)
-        });
-        let timed = gpu_ms.map_or(String::new(), |ms| {
-            format!(", GPU {ms:.0} ms (slowest {:.0})", self.slowest_gpu_ms)
-        });
-        log::info!(
-            "Frame {}: {passes} render passes in {} submissions (most so far {}){recorded}{timed}",
-            self.frames,
-            submissions + 1,
-            self.max_passes
-        );
-    }
-}
-
-/// Names of the render phases, in the same order as [`RenderPhases::spans`].
-/// The perf recorder uses these as CSV column names.
-#[cfg(feature = "perf")]
-pub(crate) const RENDER_PHASE_KEYS: [&str; RenderPhases::COUNT] = [
-    "snapshot",
-    "terrain",
-    "objects",
-    "world",
-    "debug",
-    "shroud",
-    "ui",
-    "sidebar",
-    "upload",
-    "lights",
-    "effects",
-    "draw_calls",
-    "handoff",
-    "other",
-];
 
 /// Whether this render measures its phases: for an attached dashboard, while
 /// the performance panel shows its Most CPU row, or always in a perf build.
@@ -470,7 +311,7 @@ pub(crate) fn render_game(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let cursor_targets =
         crate::app::input::cursor::CursorTargets::read(&state.config, &state.match_state, rules);
@@ -1378,7 +1219,7 @@ fn upload_to_gpu(
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -1426,7 +1267,7 @@ fn upload_to_gpu(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let (mut tooltip_fill, mut tooltip_border, mut tooltip_text) =
         crate::app::input::tooltips::build_tooltip_instances(
@@ -1448,7 +1289,7 @@ fn upload_to_gpu(
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let (fills, borders, texts) = crate::app::input::layout_edit::instances(
             &state.platform,
@@ -1504,7 +1345,7 @@ fn upload_to_gpu(
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let (boxes, texts) = crate::app::presentation::ares_tactical_text::build_instances(
             &state.platform,
@@ -1532,7 +1373,7 @@ fn upload_to_gpu(
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let placed = crate::app::presentation::layout_parts::placed(
             &state.platform,
@@ -1565,7 +1406,7 @@ fn upload_to_gpu(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let (mut build_text_fill, mut build_text_text) = crate::app::presentation::build_text::build_instances(
         &state.platform,
@@ -1579,7 +1420,7 @@ fn upload_to_gpu(
     // A subscribed whole-map viewer draws the battlefield alone
     // (`telemetry_map_view`): its picture must carry no screen-anchored UI.
     #[cfg(feature = "telemetry-dashboard")]
-    let map_picture = state.diag.map_view.active;
+    let map_picture = state.diag.map_view.is_active();
     #[cfg(not(feature = "telemetry-dashboard"))]
     let map_picture = false;
     // These layers are anchored to the screen, not the world: the picture
@@ -1647,7 +1488,7 @@ fn upload_to_gpu(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let (beacon_label_fill, beacon_label_outline, beacon_label_text) =
         crate::app::presentation::beacon_labels::instances(
@@ -1668,7 +1509,7 @@ fn upload_to_gpu(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     )
     .is_some_and(|rules| rules.ares());
     let bounty_text = if ares {
@@ -1701,7 +1542,7 @@ fn upload_to_gpu(
     // unless a raster already placed that on the surface.
     let ui_camera = state.renderer.batch_renderer.ui_camera_uniform().camera_pos;
     let text_camera = if matches!(
-        crate::app::presentation::sidebar_surface::column_text(
+        crate::app::presentation::window_ui::sidebar_column_text(
             &state.platform,
             &state.renderer,
             &state.frontend.screen,

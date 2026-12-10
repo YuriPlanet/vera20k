@@ -660,7 +660,7 @@ pub(super) fn advance(state: &mut AppState) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     runner_request(
         &mut state.frontend,
@@ -1758,7 +1758,7 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         csf_name_line(
             &mut state.frontend,
@@ -1781,7 +1781,7 @@ pub(super) fn created(state: &mut AppState, ok: bool) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         csf_line(
             &mut state.frontend,
@@ -1882,7 +1882,7 @@ pub(super) fn games_listed(state: &mut AppState, games: &[WolChannel]) -> Option
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     csf_name_line(
         &mut state.frontend,
@@ -2239,7 +2239,7 @@ fn pump(state: &mut AppState) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             csf_line(
                 &mut state.frontend,

@@ -79,6 +79,17 @@ pub(crate) fn spawn(body: Body) {
     failed.forget();
 }
 
+/// The page's simulation-thread setting (`set_simulation_thread`).
+static BROWSER_SIM_THREAD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The page's setting for the browser's experimental simulation worker: `0`,
+/// the default, keeps it off; `1` lends a frame when that saves the main thread
+/// time; `always` lends every frame the worker can take. The first read fixes
+/// it.
+pub(crate) fn browser_sim_thread() -> &'static str {
+    BROWSER_SIM_THREAD.get_or_init(|| "0".to_owned()).as_str()
+}
+
 /// The page's simulation-thread setting (docs/en/sim-thread.md). The
 /// simulation worker is off (`"0"`) unless the page calls this with `"1"`,
 /// which lends a frame when that saves the main thread time, or `"always"`,
@@ -86,7 +97,7 @@ pub(crate) fn spawn(body: Body) {
 /// or `start_spawn`; a later call changes nothing.
 #[wasm_bindgen]
 pub fn set_simulation_thread(value: &str) {
-    crate::app::match_runtime::sim_host::set_browser_sim_thread(value);
+    let _ = BROWSER_SIM_THREAD.set(value.to_owned());
 }
 
 /// The worker's entry, from `sim_worker.js`.

@@ -124,17 +124,7 @@ pub(crate) fn log_rules_parts(session: &MatchSession, process_assets: &ProcessAs
     }
 }
 
-/// `{files}` in a box naming the changed game files: the body is a few
-/// lines, so it names the first three files and counts the rest, which the
-/// startup log lists, as `(+2)`, which needs no translation.
-pub(crate) fn changed_files_text(files: &[String]) -> String {
-    const NAMED: usize = 3;
-    let named = files[..files.len().min(NAMED)].join(", ");
-    match files.len().saturating_sub(NAMED) {
-        0 => named,
-        more => format!("{named} (+{more})"),
-    }
-}
+pub(crate) use crate::app::mod_files::changed_files_text;
 
 /// VERA: what a refused join or start says when the players' rules differ.
 /// Each game knows only its own files, so it names what it changes from the

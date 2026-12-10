@@ -12,17 +12,17 @@ fn read(root: &Path) -> Option<Vec<u8>> {
     IniFile::from_bytes(&bytes).ok()?.section("Hotkey")?;
     Some(bytes)
 }
-pub(crate) fn reload(root: &Path, archive: Option<&[u8]>) -> HotkeyBindings {
+pub fn reload(root: &Path, archive: Option<&[u8]>) -> HotkeyBindings {
     let bytes = read(root);
     HotkeyBindings::reload_from_ini_bytes(bytes.as_deref().or(archive))
 }
 /// Process startup shares the profile file owner, but retains the initial
 /// Escape/Delete/Space installation that a dialog reload intentionally omits.
-pub(crate) fn startup(root: &Path, archive: Option<&[u8]>) -> HotkeyBindings {
+pub fn startup(root: &Path, archive: Option<&[u8]>) -> HotkeyBindings {
     let bytes = read(root);
     HotkeyBindings::from_ini_bytes(bytes.as_deref().or(archive))
 }
-pub(crate) fn save(root: &Path, bindings: &HotkeyBindings) -> std::io::Result<()> {
+pub fn save(root: &Path, bindings: &HotkeyBindings) -> std::io::Result<()> {
     let ini = IniFile::from_str(&bindings.to_ini_string());
     let entries = ini.section_or_empty("Hotkey");
     let mut entries = entries.raw_entries().collect::<Vec<_>>();
@@ -33,7 +33,7 @@ pub(crate) fn save(root: &Path, bindings: &HotkeyBindings) -> std::io::Result<()
     }
     profile_file::update(root, |bytes| replace_ini_section(bytes, "Hotkey", &entries))
 }
-pub(crate) fn reset(root: &Path, archive: Option<&[u8]>) -> HotkeyBindings {
+pub fn reset(root: &Path, archive: Option<&[u8]>) -> HotkeyBindings {
     let defaults = HotkeyBindings::reload_from_ini_bytes(archive);
     // Native delete/reload resets bindings. Replace only our section so the
     // options sharing VERA.INI survive; a failed save retains current bindings.
@@ -44,7 +44,7 @@ pub(crate) fn reset(root: &Path, archive: Option<&[u8]>) -> HotkeyBindings {
     defaults
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::app::input::hotkeys::HotkeyCommand;

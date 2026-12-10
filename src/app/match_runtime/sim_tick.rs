@@ -436,7 +436,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -454,7 +454,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let entry = local_end_game_entry(&state.match_state, rules, outcome);
     let banner = entry.as_ref().and_then(|entry| entry.banner_art());
@@ -488,7 +488,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     start_verdict_theme(
         &state.match_state,
@@ -527,7 +527,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 build_score_screen_model(
                     &state.match_state,
@@ -1548,7 +1548,7 @@ fn advance_in_game_runtime_mode(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -2227,7 +2227,7 @@ fn after_simulation_pass<R>(
 ) -> bool {
     // MainThrottle55E33B publishes Logic visits per60 wall-clock buckets,
     // including the path where the pacer admitted no simulation frame.
-    let wall_ms = crate::app::diagnostics::state::radar_presentation_ms(diag, match_state);
+    let wall_ms = crate::app::diagnostics::state::radar_presentation_ms(diag, match_state.sim_runtime.committed_tick());
     match_state
         .match_presentation
         .detail
@@ -2870,7 +2870,7 @@ fn advance_one_simulation_frame(
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         crate::app::input::cursor::answer_kept_questions(
             &state.platform,
@@ -2881,7 +2881,7 @@ fn advance_one_simulation_frame(
             rules,
             crate::app::shell_rules::active_overlays(
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             &state.strings,
             &state.settings,
@@ -3418,7 +3418,7 @@ fn finish_simulation_frame(
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -3694,7 +3694,7 @@ fn finish_simulation_frame(
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         )
         .is_some_and(crate::rules::ruleset::RuleSet::ares);
         for output in drained_lifecycle_outputs {
@@ -3846,7 +3846,7 @@ fn finish_simulation_frame(
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
@@ -3986,7 +3986,7 @@ fn finish_simulation_frame(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -4041,7 +4041,7 @@ fn finish_simulation_frame(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -4349,7 +4349,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -4386,7 +4386,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -4422,7 +4422,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -4581,7 +4581,7 @@ pub(crate) fn update_building_placement_preview(
     let (Some(owner), Some(sim), Some(rules)) = (
         owner,
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     ) else {
         match_state.input.building_placement_preview = None;
         return;
@@ -4629,7 +4629,7 @@ pub(crate) fn update_building_placement_preview(
             || cursor_cell(match_state),
         )
         .map(|cell| foundation_str.placement_origin_at_cursor(cell));
-    let overlays = crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime);
+    let overlays = crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules());
     let preview = latch.place(origin, |(rx, ry)| {
         production::placement_preview_for_owner_with_overlays(
             sim, rules, &owner, type_id, rx, ry, overlays,

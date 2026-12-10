@@ -98,7 +98,7 @@ pub(crate) fn mission_ended(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 row.owner,
@@ -229,7 +229,7 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let Some(model) = build_model(
         &state.frontend,
@@ -269,7 +269,7 @@ pub(crate) fn open_result(state: &mut AppState, victory: bool) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             build_campaign_end(
                 &state.frontend,
@@ -776,7 +776,7 @@ fn run_step(state: &mut AppState, step: CooperativeRoundStep) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             crate::app::shell_lan::append_chat(
                 &state.renderer,
@@ -837,7 +837,7 @@ fn assign(
         .clone();
     let banned = crate::app::shell_network_setup::bans::banned_countries(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         launch.options.bans,
     );
     let resolved = frontend

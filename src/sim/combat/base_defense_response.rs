@@ -888,3 +888,44 @@ mod tests;
 #[cfg(all(test, tests_sim_combat_a_c))]
 #[path = "base_defense_response_oracle_tests.rs"]
 mod oracle_tests;
+
+#[cfg(any(test, feature = "test-support"))]
+impl crate::sim::world::Simulation {
+    /// Dispatch `responders` (object, score), already ranked, against
+    /// `budget`, as `TechnoClass__RespondToBaseAttack @ 0x0070863F` does after
+    /// its sort; follow-ups are left to the caller.
+    pub fn dispatch_base_defense_responders_for_test(
+        &mut self,
+        rules: &RuleSet,
+        budget: i32,
+        responders: Vec<(u64, i32)>,
+        victim_id: u64,
+        attacker_id: u64,
+    ) -> i32 {
+        let selection = ResponseSelection {
+            remaining_budget: budget,
+            minimum_score: 0,
+            responders: responders
+                .into_iter()
+                .map(|(entity_id, score)| RankedResponder { entity_id, score })
+                .collect(),
+        };
+        selection.dispatch(
+            &mut self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &mut self.scenario_rng,
+            &self.house_alliances,
+            &*self.team_script_vm,
+            &self.houses,
+            &self.map,
+            rules,
+            victim_id,
+            attacker_id,
+        )
+    }
+}
+

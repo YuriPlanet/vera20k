@@ -510,7 +510,7 @@ fn open_edit(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 local,
@@ -526,7 +526,7 @@ fn open_edit(
     );
     let rgb = crate::app::input::messages::player_line_rgb(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         local,
     );
     let presentation = &mut match_state.match_presentation;
@@ -565,7 +565,7 @@ fn open_beacon_edit(
     let prefix = strings.text("TXT_BEACON_MESSAGE");
     let rgb = crate::app::input::messages::player_line_rgb(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         local,
     );
     let list = &mut match_state.match_presentation.message_list;
@@ -601,7 +601,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 if let Some(local) = local_house(&state.match_state.sim_runtime)
                     && let Some(name) = crate::app::presentation::house_ui::house_ui_name(
@@ -617,7 +617,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     let rgb = crate::app::input::messages::player_line_rgb(
                         &state.match_state,
@@ -651,7 +651,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -779,7 +779,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -811,7 +811,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -850,7 +850,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1251,7 +1251,7 @@ fn send(
         .unwrap_or_default();
     let rgb = crate::app::input::messages::player_line_rgb(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         local,
     );
     crate::app::input::messages::post_chat_line(
@@ -1396,7 +1396,7 @@ pub(crate) fn receive_packet(
     text: &str,
 ) {
     let rgb = crate::app::input::messages::packet_player_line_rgb(
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         color,
     );
     crate::app::input::messages::post_chat_line(

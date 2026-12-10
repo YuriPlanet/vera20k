@@ -209,8 +209,18 @@ impl MissionCom {
         self.ai_counter = 0;
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn write_dispatch_epilogue_for_test(&mut self, start_frame: i32, delay: i32) {
+        self.write_dispatch_epilogue(start_frame, delay)
+    }
+
     pub(crate) fn write_dispatch_epilogue(&mut self, start_frame: i32, delay: i32) {
         self.dispatch_timer = MissionDispatchTimer::from_raw(start_frame, delay);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_handler_state_for_test(&mut self, value: u32) {
+        self.set_handler_state(value)
     }
 
     /// Handler-owned FSM cursor write at the dispatch commit. Native mission

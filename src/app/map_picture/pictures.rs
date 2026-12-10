@@ -26,7 +26,7 @@ const EXIT_WAIT: Duration = Duration::from_secs(1);
 
 /// What the menus know about map pictures during this run of the game.
 #[derive(Default)]
-pub(crate) struct MapPictures {
+pub struct MapPictures {
     /// Each shown map's SHA-256, by its name in lower case.
     identities: HashMap<String, Identity>,
     /// Maps whose picture could not be drawn, by SHA-256: not tried again
@@ -71,7 +71,7 @@ impl MapPictures {
     /// none. A local map without one gets a run that draws it when the screen
     /// showing it draws pictures (`draw`); a library map without a file shows
     /// a picture only when one is kept.
-    pub(crate) fn picture_for_map(
+    pub fn picture_for_map(
         &mut self,
         config: &crate::app::config::Config,
         mods: &crate::app::mods::Mods,
@@ -169,7 +169,7 @@ impl MapPictures {
     /// which replaces the black, or the map's own preview, on the screen
     /// showing it.
     #[cfg(not(target_os = "android"))]
-    pub(crate) fn poll(
+    pub fn poll(
         &mut self,
         platform: &crate::app::PlatformState,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -236,7 +236,7 @@ impl MapPictures {
     /// responsive. A helper that ends without the file fails its map at the
     /// next call, and one that hangs is timed out like a desktop run.
     #[cfg(target_os = "android")]
-    pub(crate) fn poll_helper(
+    pub fn poll_helper(
         &mut self,
         platform: &crate::app::PlatformState,
         settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
@@ -420,7 +420,7 @@ fn end(mut child: std::process::Child) {
 /// picture of its bytes as [`MapPictures::picture_for_map`] last read them,
 /// which a copy under another name shares. Meanwhile the menus' preview box
 /// shows the map's own preview, or black for a map without one.
-pub(crate) fn drawing_map(pictures: &MapPictures, file_name: &str) -> bool {
+pub fn drawing_map(pictures: &MapPictures, file_name: &str) -> bool {
     let Some(identity) = pictures.identities.get(&file_name.to_ascii_lowercase()) else {
         return false;
     };
@@ -434,7 +434,7 @@ pub(crate) fn drawing_map(pictures: &MapPictures, file_name: &str) -> bool {
 
 /// Stop the run as the game quits; dropping it would leave it running. An
 /// Android helper finishes its picture and ends its own process.
-pub(crate) fn stop_for_exit(pictures: &mut MapPictures) {
+pub fn stop_for_exit(pictures: &mut MapPictures) {
     pictures.wanted = None;
     #[cfg(target_os = "android")]
     {
@@ -453,7 +453,7 @@ pub(crate) fn stop_for_exit(pictures: &mut MapPictures) {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

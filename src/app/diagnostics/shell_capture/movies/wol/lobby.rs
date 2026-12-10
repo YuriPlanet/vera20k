@@ -14,7 +14,7 @@ impl WolCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         crate::app::shell_lan::append_chat(
             &state.renderer,
@@ -332,7 +332,7 @@ impl WolCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let view = setup_view(
                     &state.renderer,
@@ -362,7 +362,7 @@ impl WolCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 ensure!(
                     requests.contains(&NetworkSetupRequest::Ready(true))
@@ -392,7 +392,7 @@ impl WolCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 crate::app::shell_lan::append_chat(
                     &state.renderer,
@@ -657,7 +657,7 @@ impl WolCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let layout = crate::app::input::multiplayer_setup::layout(
             &state.renderer,
@@ -763,7 +763,7 @@ impl WolCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let layout = crate::app::input::multiplayer_setup::layout(
             &state.renderer,
