@@ -154,6 +154,7 @@ fn authored_team_sets_then_clears_global_to_finish_the_battle() {
         set_observed |= global_variables(&sim.trigger_runtime)[7];
         if let Some(team) = sim
             .team_script_vm
+            .vm()
             .teams_in_order()
             .find(|team| team.team_type_id() == Some(team_type))
         {
@@ -247,7 +248,12 @@ fn authored_team_fire_sale_waits_for_strategy_then_sells_and_hunts() {
         let team_type = sim.interner.get("F0520001").unwrap();
         let script = sim.interner.get("F0520002").unwrap();
         assert_eq!(
-            sim.team_script_vm.script_for_test(script).unwrap().actions[0].action_id,
+            sim.team_script_vm
+                .vm()
+                .script_for_test(script)
+                .unwrap()
+                .actions[0]
+                .action_id,
             action
         );
         let actor = |kind: &str, cell| {
@@ -299,6 +305,7 @@ fn authored_team_fire_sale_waits_for_strategy_then_sells_and_hunts() {
             let house = &sim.houses[&computer];
             let team = sim
                 .team_script_vm
+                .vm()
                 .teams_in_order()
                 .find(|team| team.team_type_id() == Some(team_type));
             if let Some(team) = team {
@@ -347,7 +354,7 @@ fn authored_team_fire_sale_waits_for_strategy_then_sells_and_hunts() {
                 next_line |= team.cursor() == 1;
             }
             if let Some((_, id)) = dispatch {
-                team_retired |= sim.team_script_vm.team(id).is_none();
+                team_retired |= sim.team_script_vm.vm().team(id).is_none();
             }
             if response.is_none() && house.strategy_emergency().all_to_hunt_bias() {
                 assert_eq!(action, 30);

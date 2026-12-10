@@ -178,22 +178,25 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
         None
     } else {
         let script = sim.interner.intern("FireOnce fixture");
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: crate::rules::team_ai_ini::TeamAiDefinitionSource::Scenario,
-            actions: vec![
-                TeamScriptAction {
-                    action_id: 63,
-                    argument: 0,
-                },
-                TeamScriptAction {
-                    action_id: 49,
-                    argument: 0,
-                },
-            ],
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: crate::rules::team_ai_ini::TeamAiDefinitionSource::Scenario,
+                actions: vec![
+                    TeamScriptAction {
+                        action_id: 63,
+                        argument: 0,
+                    },
+                    TeamScriptAction {
+                        action_id: 49,
+                        argument: 0,
+                    },
+                ],
+            });
         let id = sim
             .team_script_vm
+            .vm_mut()
             .create_team(owner, script, members.clone(), 0);
         // Supply the native prior state through the existing serialized owner
         // contract; production visibility and mutation authority stay private.
@@ -324,7 +327,7 @@ fn assert_boundary(
         );
     }
     if let Some(id) = team {
-        let state = serde_json::to_value(sim.team_script_vm.team(id).unwrap()).unwrap();
+        let state = serde_json::to_value(sim.team_script_vm.vm().team(id).unwrap()).unwrap();
         for field in ["mission_target", "focus"] {
             let value: Option<TeamTarget> = serde_json::from_value(state[field].clone()).unwrap();
             assert_eq!(
@@ -414,7 +417,7 @@ fn fire_once_tail_matches_12_original_retained_state_and_rng_boundaries() {
                 None,
                 &mut crate::sim::world::FrameEffects::default(),
             );
-            let state = restored.team_script_vm.team(team.unwrap()).unwrap();
+            let state = restored.team_script_vm.vm().team(team.unwrap()).unwrap();
             assert_eq!(state.cursor(), 1);
             assert!(
                 state.succeeded(),

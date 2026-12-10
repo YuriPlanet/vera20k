@@ -67,15 +67,18 @@ fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack()
         let script = sim.interner.intern("TESLA-RECALL-SCRIPT");
         let type_id = sim.interner.intern("TESLA-RECALL-TYPE");
         let force = sim.interner.intern("TESLA-RECALL-FORCE");
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::FixedAimd,
-            actions: vec![TeamScriptAction {
-                action_id: 3,
-                argument: 0,
-            }],
-        });
         sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::FixedAimd,
+                actions: vec![TeamScriptAction {
+                    action_id: 3,
+                    argument: 0,
+                }],
+            });
+        sim.team_script_vm
+            .vm_mut()
             .register_task_force(TeamTaskForceDefinition {
                 id: force,
                 group: -1,
@@ -85,22 +88,25 @@ fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack()
                     member_type: member_type_identity(sim.substrate.entities.get(source).unwrap()),
                 }],
             });
-        sim.team_script_vm.register_team_type(TeamTypeDefinition {
-            id: type_id,
-            script_id: script,
-            task_force_id: force,
-            priority: 0,
-            is_base_defense: false,
-            suicide: false,
-            aggressive: true,
-            combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-            base_zone_relation_enforced: true,
-            transport_crossing_required: false,
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_team_type(TeamTypeDefinition {
+                id: type_id,
+                script_id: script,
+                task_force_id: force,
+                priority: 0,
+                is_base_defense: false,
+                suicide: false,
+                aggressive: true,
+                combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+                base_zone_relation_enforced: true,
+                transport_crossing_required: false,
+            });
         let team = sim
             .team_script_vm
+            .vm_mut()
             .create_team(owner, script, vec![source], 0);
-        let state = sim.team_script_vm.team_mut_for_test(team).unwrap();
+        let state = sim.team_script_vm.vm_mut().team_mut_for_test(team).unwrap();
         state.set_team_type_id_for_test(Some(type_id));
         state.set_mission_target_for_test(Some(TeamTarget::Cell { x: 25, y: 25 }));
         state.set_focus_for_test(state.mission_target_for_test());
@@ -212,9 +218,11 @@ fn patrol_team_fixture(armed: bool, waypoint: i32) -> (Simulation, RuleSet, u64,
         .into(),
     );
     for &member in &members {
-        sim.team_script_vm.team_set_member_initiated(team, member);
+        sim.team_script_vm
+            .vm_mut()
+            .team_set_member_initiated(team, member);
     }
-    let state = sim.team_script_vm.team_mut_for_test(team).unwrap();
+    let state = sim.team_script_vm.vm_mut().team_mut_for_test(team).unwrap();
     state.set_cursor_for_test(-1);
     state.set_advance_pending_for_test(true);
     (sim, rules, team, members)
@@ -236,7 +244,11 @@ fn patrol_scene(teams: u16) -> (Simulation, RuleSet, Vec<u64>) {
                     .unwrap()
             })
             .collect();
-        ids.push(sim.team_script_vm.create_team(russians, script, members, 0));
+        ids.push(
+            sim.team_script_vm
+                .vm_mut()
+                .create_team(russians, script, members, 0),
+        );
     }
     for &row in &rows {
         crate::sim::vision::reveal_radius(&mut sim.fog, russians, 14, row, 8);
@@ -244,7 +256,11 @@ fn patrol_scene(teams: u16) -> (Simulation, RuleSet, Vec<u64>) {
             .unwrap();
     }
     for team in &ids {
-        let state = sim.team_script_vm.team_mut_for_test(*team).unwrap();
+        let state = sim
+            .team_script_vm
+            .vm_mut()
+            .team_mut_for_test(*team)
+            .unwrap();
         state.set_cursor_for_test(0);
         state.set_advance_pending_for_test(false);
     }
@@ -273,7 +289,7 @@ fn batched_patrol_answers_do_not_depend_on_the_thread_count() {
                         sim.object_placement_scope_depth(),
                         &sim.substrate.entities,
                         &sim.interner,
-                        &sim.team_script_vm,
+                        sim.team_script_vm.vm(),
                         &sim.scan_batch,
                         sim.session.binary_frame(),
                         rules.general.patrol_scan_frames(),
@@ -330,22 +346,25 @@ fn script17_replacement_and_next_visit_match_original_controls() {
         crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
         let ordinal = row["ordinal"].as_u64().unwrap() as usize;
         let (team, members, _) = building_team(&mut sim, &rules, &[(17, ordinal as i32)], &[]);
-        while sim.team_script_vm.script_order_for_test().len() <= ordinal {
-            let id = sim
-                .interner
-                .intern(&format!("SCRIPT_{}", sim.team_script_vm.script_order_for_test().len()));
-            sim.team_script_vm.register_script(TeamScriptDefinition {
-                id,
-                actions: vec![TeamScriptAction {
-                    action_id: 2,
-                    argument: 0,
-                }],
-                source: TeamAiDefinitionSource::Scenario,
-            });
+        while sim.team_script_vm.vm().script_order_for_test().len() <= ordinal {
+            let id = sim.interner.intern(&format!(
+                "SCRIPT_{}",
+                sim.team_script_vm.vm().script_order_for_test().len()
+            ));
+            sim.team_script_vm
+                .vm_mut()
+                .register_script(TeamScriptDefinition {
+                    id,
+                    actions: vec![TeamScriptAction {
+                        action_id: 2,
+                        argument: 0,
+                    }],
+                    source: TeamAiDefinitionSource::Scenario,
+                });
         }
         let target = TeamTarget::Cell { x: 20, y: 21 };
-        let expected_script = sim.team_script_vm.script_order_for_test()[ordinal];
-        let state = sim.team_script_vm.team_mut_for_test(team).unwrap();
+        let expected_script = sim.team_script_vm.vm().script_order_for_test()[ordinal];
+        let state = sim.team_script_vm.vm_mut().team_mut_for_test(team).unwrap();
         state.set_cursor_for_test(0);
         state.set_advance_pending_for_test(row["advance_before"].as_bool().unwrap());
         state.set_mission_target_for_test(Some(target));
@@ -353,7 +372,7 @@ fn script17_replacement_and_next_visit_match_original_controls() {
         let old_timer = state.guard_timer_for_test();
         let rng_before = sim.scenario_rng.native_state_hex();
         sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
-        let state = sim.team_script_vm.team(team).unwrap();
+        let state = sim.team_script_vm.vm().team(team).unwrap();
         assert_eq!(state.script_id(), expected_script, "{row}");
         assert_eq!(i64::from(state.cursor()), row["cursor"].as_i64().unwrap());
         assert_eq!(
@@ -366,7 +385,7 @@ fn script17_replacement_and_next_visit_match_original_controls() {
         assert_eq!(state.members().collect::<Vec<_>>(), members, "{row}");
         if !state.advance_pending() {
             sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
-            let state = sim.team_script_vm.team(team).unwrap();
+            let state = sim.team_script_vm.vm().team(team).unwrap();
             assert_eq!(
                 i64::from(state.cursor()),
                 row["next_cursor"].as_i64().unwrap()
@@ -380,7 +399,7 @@ fn script17_replacement_and_next_visit_match_original_controls() {
         assert_eq!(sim.scenario_rng.native_state_hex(), rng_before);
         let restored: TeamScriptVm =
             save_codec::deserialize(&save_codec::serialize(&sim.team_script_vm).unwrap()).unwrap();
-        assert_eq!(restored.team(team), sim.team_script_vm.team(team));
+        assert_eq!(restored.team(team), sim.team_script_vm.vm().team(team));
     }
     for ares_way in [false, true] {
         assert!(action_is_ported(17, ares_way));
@@ -398,26 +417,31 @@ fn sound_movie_and_music_actions_play_and_advance() {
     sim.houses
         .register(HouseState::new(owner, 1, None, false, 0, 10));
     let script = sim.interner.intern("SOUND SCRIPT");
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: script,
-        source: TeamAiDefinitionSource::FixedAimd,
-        actions: [(25, 7), (26, 4), (27, 3), (25, 7)]
-            .map(|(action_id, argument)| TeamScriptAction {
-                action_id,
-                argument,
-            })
-            .to_vec(),
-    });
-    let team = sim.team_script_vm.create_team(owner, script, Vec::new(), 0);
+    sim.team_script_vm
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: [(25, 7), (26, 4), (27, 3), (25, 7)]
+                .map(|(action_id, argument)| TeamScriptAction {
+                    action_id,
+                    argument,
+                })
+                .to_vec(),
+        });
+    let team = sim
+        .team_script_vm
+        .vm_mut()
+        .create_team(owner, script, Vec::new(), 0);
     {
-        let state = sim.team_script_vm.team_mut_for_test(team).unwrap();
+        let state = sim.team_script_vm.vm_mut().team_mut_for_test(team).unwrap();
         state.set_cursor_for_test(-1);
         state.set_advance_pending_for_test(true);
     }
     for _ in 0..3 {
         sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
     }
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.cursor(), 2);
     assert!(state.advance_pending());
     assert!(state.refusal().is_none());
@@ -495,7 +519,7 @@ fn script34_focuses_the_zone_at_ground_or_bridge_height_and_finishes_immediately
             .unwrap()
             .slope_type = input["slope"].as_u64().unwrap_or(0) as u8;
         terrain.write_native_cell_flags(identity, input["flags"].as_u64().unwrap() as u32);
-        let state = sim.team_script_vm.team_mut_for_test(team).unwrap();
+        let state = sim.team_script_vm.vm_mut().team_mut_for_test(team).unwrap();
         state.set_cursor_for_test(0);
         state.set_advance_pending_for_test(false); // The native handler has no first-only gate.
         state.set_zone_for_test(Some(if object_zone {
@@ -519,11 +543,11 @@ fn script34_focuses_the_zone_at_ground_or_bridge_height_and_finishes_immediately
             rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
             rng
         );
-        let state = sim.team_script_vm.team(team).unwrap();
+        let state = sim.team_script_vm.vm().team(team).unwrap();
         assert_eq!(state.cursor(), 0);
         assert!(state.advance_pending());
         sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
-        assert_eq!(sim.team_script_vm.team(team).unwrap().cursor(), 1);
+        assert_eq!(sim.team_script_vm.vm().team(team).unwrap().cursor(), 1);
         assert!(sim.drain_trigger_effects().is_empty());
     }
 }
@@ -573,19 +597,22 @@ fn building_team(
         })
         .collect();
     let script = sim.interner.intern("BUILDING SCRIPT");
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: script,
-        source: TeamAiDefinitionSource::FixedAimd,
-        actions: actions
-            .iter()
-            .map(|&(action_id, argument)| TeamScriptAction {
-                action_id,
-                argument,
-            })
-            .collect(),
-    });
+    sim.team_script_vm
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: actions
+                .iter()
+                .map(|&(action_id, argument)| TeamScriptAction {
+                    action_id,
+                    argument,
+                })
+                .collect(),
+        });
     let team = sim
         .team_script_vm
+        .vm_mut()
         .create_team(russians, script, members.clone(), 0);
     (team, members, plants)
 }
@@ -641,7 +668,9 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
             .into(),
         );
         for &member in &members {
-            sim.team_script_vm.team_set_member_initiated(team, member);
+            sim.team_script_vm
+                .vm_mut()
+                .team_set_member_initiated(team, member);
             // Supplied native raw+2FC prior for this control. Production
             // non-Aircraft ammunition writers remain the documented owner
             // residual; this fixture does not invent a working reload loop.
@@ -670,7 +699,7 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
                 &sim.terrain_objects,
                 &sim.session,
                 &sim.house_alliances,
-                &mut sim.team_script_vm,
+                sim.team_script_vm.vm_mut(),
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
@@ -692,11 +721,11 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
                 .into(),
             );
         }
-        let state = sim.team_script_vm.team_mut_for_test(team).unwrap();
+        let state = sim.team_script_vm.vm_mut().team_mut_for_test(team).unwrap();
         state.set_cursor_for_test(if first { -1 } else { 0 });
         state.set_advance_pending_for_test(first);
         sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
-        let state = sim.team_script_vm.team(team).unwrap();
+        let state = sim.team_script_vm.vm().team(team).unwrap();
         assert_eq!(
             state.mission_target_for_test().is_some(),
             row["target_present"].as_bool().unwrap(),
@@ -743,7 +772,7 @@ fn run_team(
     done: impl Fn(&crate::sim::team_script_vm::TeamScriptState) -> bool,
 ) {
     for _ in 0..frames {
-        if sim.team_script_vm.team(team).is_none_or(&done) {
+        if sim.team_script_vm.vm().team(team).is_none_or(&done) {
             return;
         }
         let commands = sim.take_due_commands();
@@ -771,27 +800,31 @@ fn scatter_sends_every_member_to_a_neighbouring_cell() {
         })
         .collect();
     let script = sim.interner.intern("SCATTER SCRIPT");
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: script,
-        source: TeamAiDefinitionSource::FixedAimd,
-        actions: vec![
-            TeamScriptAction {
-                action_id: 21,
-                argument: 0,
-            },
-            TeamScriptAction {
-                action_id: 49,
-                argument: 0,
-            },
-        ],
-    });
+    sim.team_script_vm
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![
+                TeamScriptAction {
+                    action_id: 21,
+                    argument: 0,
+                },
+                TeamScriptAction {
+                    action_id: 49,
+                    argument: 0,
+                },
+            ],
+        });
     let team = sim
         .team_script_vm
+        .vm_mut()
         .create_team(owner, script, members.clone(), 0);
 
     for _ in 0..30 {
         if sim
             .team_script_vm
+            .vm()
             .team(team)
             .is_some_and(|team| team.cursor() >= 1)
         {
@@ -801,7 +834,7 @@ fn scatter_sends_every_member_to_a_neighbouring_cell() {
         sim.advance_tick(&commands, Some(&rules), Some(&grid), None, 33);
     }
 
-    let state = sim.team_script_vm.team(team).expect("the team lives");
+    let state = sim.team_script_vm.vm().team(team).expect("the team lives");
     assert!(state.cursor() >= 1, "action 21 finished");
     assert!(state.refusal().is_none());
     for (member, start) in members.iter().zip(starts) {
@@ -842,7 +875,7 @@ fn the_team_attacks_the_building_its_first_member_finds() {
         run_team(&mut sim, &rules, &grid, team, 4, |team| {
             team.cursor() >= 2 || team.mission_target_for_test().is_some()
         });
-        let state = sim.team_script_vm.team(team).expect("the team lives");
+        let state = sim.team_script_vm.vm().team(team).expect("the team lives");
         assert!(state.refusal().is_none(), "mode {mode}");
         let Some(pick) = pick else {
             assert_eq!(state.cursor(), 2, "mode {mode}: the action finished");
@@ -891,7 +924,7 @@ fn the_team_moves_to_the_building_its_first_member_finds() {
             &PLANTS,
         );
         run_team(&mut sim, &rules, &grid, team, 4, |team| team.cursor() >= 2);
-        let state = sim.team_script_vm.team(team).expect("the team lives");
+        let state = sim.team_script_vm.vm().team(team).expect("the team lives");
         assert!(state.refusal().is_none(), "mode {mode}");
         if mode == 4 {
             assert_eq!(state.cursor(), 2, "the action finished");
@@ -930,7 +963,7 @@ fn attack_building_target(
     run_team(sim, rules, grid, team, 4, |team| {
         team.cursor() >= 2 || team.mission_target_for_test().is_some()
     });
-    let state = sim.team_script_vm.team(team).expect("the team lives");
+    let state = sim.team_script_vm.vm().team(team).expect("the team lives");
     assert!(state.refusal().is_none());
     (state.cursor(), state.mission_target_for_test())
 }
@@ -1026,13 +1059,13 @@ fn the_building_search_admits_by_alliance_passivity_and_enemy() {
             let task_force = sim.interner.intern("BUILDING TASKFORCE");
             let vm = &mut sim.team_script_vm;
             let script_id = vm.team(team).unwrap().script_id();
-            vm.register_task_force(TeamTaskForceDefinition {
+            vm.vm_mut().register_task_force(TeamTaskForceDefinition {
                 id: task_force,
                 source: TeamAiDefinitionSource::FixedAimd,
                 group: -1,
                 entries: Vec::new(),
             });
-            vm.register_team_type(TeamTypeDefinition {
+            vm.vm_mut().register_team_type(TeamTypeDefinition {
                 id: team_type,
                 script_id,
                 task_force_id: task_force,
@@ -1044,10 +1077,14 @@ fn the_building_search_admits_by_alliance_passivity_and_enemy() {
                 base_zone_relation_enforced: true,
                 transport_crossing_required: false,
             });
-            vm.team_type_ini_mut_for_test(team_type)
+            vm.vm_mut()
+                .team_type_ini_mut_for_test(team_type)
                 .unwrap()
                 .only_target_house_enemy = true;
-            vm.team_mut_for_test(team).unwrap().set_team_type_id_for_test(Some(team_type));
+            vm.vm_mut()
+                .team_mut_for_test(team)
+                .unwrap()
+                .set_team_type_id_for_test(Some(team_type));
         }
         let (cursor, target) = attack_building_target(&mut sim, &rules, &grid, team);
         match pick {
@@ -1082,13 +1119,14 @@ fn the_retail_tech_capture_scripts_run_ported_actions() {
     sim.resolve_type_handles(&rules);
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &mut sim.trigger_runtime,
         &registry,
         &rules,
     );
     let vm = &sim.team_script_vm;
     let capture: Vec<_> = vm
+        .vm()
         .scripts_values_for_test()
         .filter(|script| {
             script
@@ -1110,6 +1148,7 @@ fn the_retail_tech_capture_scripts_run_ported_actions() {
         }
     }
     let running = vm
+        .vm()
         .team_types_values_for_test()
         .filter(|team_type| {
             capture
@@ -1193,19 +1232,22 @@ impl DeployTeam {
             })
             .collect();
         let script = sim.interner.intern("DEPLOY SCRIPT");
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::FixedAimd,
-            actions: [(9, 0), (2, 0)]
-                .into_iter()
-                .map(|(action_id, argument)| TeamScriptAction {
-                    action_id,
-                    argument,
-                })
-                .collect(),
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::FixedAimd,
+                actions: [(9, 0), (2, 0)]
+                    .into_iter()
+                    .map(|(action_id, argument)| TeamScriptAction {
+                        action_id,
+                        argument,
+                    })
+                    .collect(),
+            });
         let team = sim
             .team_script_vm
+            .vm_mut()
             .create_team(owner, script, members.clone(), 0);
         Self {
             sim,
@@ -1253,6 +1295,7 @@ impl DeployTeam {
     fn past_deploy(&self) -> bool {
         self.sim
             .team_script_vm
+            .vm()
             .team(self.team)
             .is_none_or(|team| team.cursor() >= 1)
     }
@@ -1344,7 +1387,7 @@ fn script_action_51_plays_an_animation_and_finishes_the_step() {
     };
     super::packed_cell_tests::frame(&mut scene);
     let sim = scene.sim();
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert!(state.cursor() >= 1, "action 51 advances the cursor");
     assert!(
         state.refusal().is_none(),
@@ -1387,25 +1430,28 @@ fn phobos_wait_if_no_target_never_starts_a_never_started_timer() {
     let script = sim.interner.intern("PHOBOS-WAIT-SCRIPT");
     let type_id = sim.interner.intern("PHOBOS-WAIT-TYPE");
     let force = sim.interner.intern("PHOBOS-WAIT-FORCE");
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: script,
-        source: TeamAiDefinitionSource::FixedAimd,
-        actions: vec![
-            TeamScriptAction {
-                action_id: 12000,
-                argument: 2,
-            },
-            TeamScriptAction {
-                action_id: 10010,
-                argument: 0,
-            },
-            TeamScriptAction {
-                action_id: 0,
-                argument: 0,
-            },
-        ],
-    });
     sim.team_script_vm
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![
+                TeamScriptAction {
+                    action_id: 12000,
+                    argument: 2,
+                },
+                TeamScriptAction {
+                    action_id: 10010,
+                    argument: 0,
+                },
+                TeamScriptAction {
+                    action_id: 0,
+                    argument: 0,
+                },
+            ],
+        });
+    sim.team_script_vm
+        .vm_mut()
         .register_task_force(TeamTaskForceDefinition {
             id: force,
             group: -1,
@@ -1415,23 +1461,29 @@ fn phobos_wait_if_no_target_never_starts_a_never_started_timer() {
                 member_type: member_type_identity(sim.substrate.entities.get(hunter).unwrap()),
             }],
         });
-    sim.team_script_vm.register_team_type(TeamTypeDefinition {
-        id: type_id,
-        script_id: script,
-        task_force_id: force,
-        priority: 0,
-        is_base_defense: false,
-        suicide: false,
-        aggressive: true,
-        combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-        base_zone_relation_enforced: true,
-        transport_crossing_required: false,
-    });
+    sim.team_script_vm
+        .vm_mut()
+        .register_team_type(TeamTypeDefinition {
+            id: type_id,
+            script_id: script,
+            task_force_id: force,
+            priority: 0,
+            is_base_defense: false,
+            suicide: false,
+            aggressive: true,
+            combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+            base_zone_relation_enforced: true,
+            transport_crossing_required: false,
+        });
     let team = sim
         .team_script_vm
+        .vm_mut()
         .create_team(owner, script, vec![hunter], 0);
     sim.team_script_vm
-        .team_mut_for_test(team).unwrap().set_team_type_id_for_test(Some(type_id));
+        .vm_mut()
+        .team_mut_for_test(team)
+        .unwrap()
+        .set_team_type_id_for_test(Some(type_id));
     let mut effects = FrameEffects::default();
     sim.session.set_binary_frame_for_test(0);
     // Phobos 12000 writes only `WaitNoTargetAttempts`. Its `CDTimerClass`
@@ -1440,14 +1492,14 @@ fn phobos_wait_if_no_target_never_starts_a_never_started_timer() {
     // VERA reproduces that Phobos bug rather than inventing a wait.
     sim.team_step_script(team, &rules, None, &mut effects);
     sim.team_step_script(team, &rules, None, &mut effects);
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.phobos_wait_no_target_attempts_for_test(), 2);
     assert_eq!(state.phobos_wait_no_target_counter_for_test(), 0);
     assert!(state.advance_pending());
 
     sim.session.set_binary_frame_for_test(30);
     sim.team_step_script(team, &rules, None, &mut effects);
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.phobos_wait_no_target_attempts_for_test(), 2);
     assert_eq!(state.phobos_wait_no_target_counter_for_test(), 0);
 }
@@ -1476,6 +1528,7 @@ fn phobos_14004_writes_the_house_wide_only_target_house_enemy() {
     let script = sim.interner.intern("PHOBOS-FORCE-SCRIPT");
     let team = sim
         .team_script_vm
+        .vm_mut()
         .create_team(owner, script, vec![hunter], 0);
 
     sim.team_action_phobos_force_only_target_house_enemy(team, 1);
@@ -1484,7 +1537,7 @@ fn phobos_14004_writes_the_house_wide_only_target_house_enemy() {
     assert!(house.force_only_target_house_enemy());
     assert_eq!(
         team_phobos_attack_mission(
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             team,
             Some(crate::sim::combat::PhobosTargetType::Anything),
             None,
@@ -1508,7 +1561,7 @@ fn phobos_14004_writes_the_house_wide_only_target_house_enemy() {
     assert!(!house.force_only_target_house_enemy());
     assert_eq!(
         team_phobos_attack_mission(
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             team,
             Some(crate::sim::combat::PhobosTargetType::Anything),
             None,
@@ -1579,15 +1632,18 @@ fn phobos_random_attack_keeps_its_picked_list_item_across_a_target_loss() {
     let script = sim.interner.intern("PHOBOS-RANDOM-SCRIPT");
     let type_id = sim.interner.intern("PHOBOS-RANDOM-TYPE");
     let force = sim.interner.intern("PHOBOS-RANDOM-FORCE");
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: script,
-        source: TeamAiDefinitionSource::FixedAimd,
-        actions: vec![TeamScriptAction {
-            action_id: 10004,
-            argument: 0,
-        }],
-    });
     sim.team_script_vm
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![TeamScriptAction {
+                action_id: 10004,
+                argument: 0,
+            }],
+        });
+    sim.team_script_vm
+        .vm_mut()
         .register_task_force(TeamTaskForceDefinition {
             id: force,
             group: -1,
@@ -1597,42 +1653,58 @@ fn phobos_random_attack_keeps_its_picked_list_item_across_a_target_loss() {
                 member_type: member_type_identity(sim.substrate.entities.get(hunter).unwrap()),
             }],
         });
-    sim.team_script_vm.register_team_type(TeamTypeDefinition {
-        id: type_id,
-        script_id: script,
-        task_force_id: force,
-        priority: 0,
-        is_base_defense: false,
-        suicide: false,
-        aggressive: true,
-        combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-        base_zone_relation_enforced: true,
-        transport_crossing_required: false,
-    });
+    sim.team_script_vm
+        .vm_mut()
+        .register_team_type(TeamTypeDefinition {
+            id: type_id,
+            script_id: script,
+            task_force_id: force,
+            priority: 0,
+            is_base_defense: false,
+            suicide: false,
+            aggressive: true,
+            combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+            base_zone_relation_enforced: true,
+            transport_crossing_required: false,
+        });
     let team = sim
         .team_script_vm
+        .vm_mut()
         .create_team(owner, script, vec![hunter], 0);
     sim.team_script_vm
-        .team_mut_for_test(team).unwrap().set_team_type_id_for_test(Some(type_id));
+        .vm_mut()
+        .team_mut_for_test(team)
+        .unwrap()
+        .set_team_type_id_for_test(Some(type_id));
     let mut effects = FrameEffects::default();
     sim.team_step_script(team, &rules, None, &mut effects);
-    let first_target = match sim.team_script_vm.team(team).unwrap().mission_target_for_test() {
+    let first_target = match sim
+        .team_script_vm
+        .vm()
+        .team(team)
+        .unwrap()
+        .mission_target_for_test()
+    {
         Some(TeamTarget::Object(id)) => id,
         other => panic!("random attack target: {other:?}"),
     };
     assert!(first_target == near || first_target == far);
     assert_eq!(
-        sim.team_script_vm.team(team).unwrap().phobos_attack_item_for_test(),
+        sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .phobos_attack_item_for_test(),
         Some(0)
     );
 
     // A dead target is normally cleared by the damage path; clear the
     // team's pointer here and let the repeat action look again.
-    let state = sim.team_script_vm.team_mut_for_test(team).unwrap();
+    let state = sim.team_script_vm.vm_mut().team_mut_for_test(team).unwrap();
     state.set_mission_target_for_test(None);
     state.set_focus_for_test(None);
     sim.team_step_script(team, &rules, None, &mut effects);
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(
         state.phobos_attack_item_for_test(),
         Some(0),
@@ -1667,15 +1739,18 @@ fn phobos_list_actions_separate_a_missing_list_from_an_empty_random_draw() {
         let script = sim.interner.intern("PHOBOS-LIST-SCRIPT");
         let type_id = sim.interner.intern("PHOBOS-LIST-TYPE");
         let force = sim.interner.intern("PHOBOS-LIST-FORCE");
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::FixedAimd,
-            actions: vec![TeamScriptAction {
-                action_id,
-                argument: 0,
-            }],
-        });
         sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::FixedAimd,
+                actions: vec![TeamScriptAction {
+                    action_id,
+                    argument: 0,
+                }],
+            });
+        sim.team_script_vm
+            .vm_mut()
             .register_task_force(TeamTaskForceDefinition {
                 id: force,
                 group: -1,
@@ -1685,26 +1760,32 @@ fn phobos_list_actions_separate_a_missing_list_from_an_empty_random_draw() {
                     member_type: member_type_identity(sim.substrate.entities.get(hunter).unwrap()),
                 }],
             });
-        sim.team_script_vm.register_team_type(TeamTypeDefinition {
-            id: type_id,
-            script_id: script,
-            task_force_id: force,
-            priority: 0,
-            is_base_defense: false,
-            suicide: false,
-            aggressive: true,
-            combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-            base_zone_relation_enforced: true,
-            transport_crossing_required: false,
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_team_type(TeamTypeDefinition {
+                id: type_id,
+                script_id: script,
+                task_force_id: force,
+                priority: 0,
+                is_base_defense: false,
+                suicide: false,
+                aggressive: true,
+                combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+                base_zone_relation_enforced: true,
+                transport_crossing_required: false,
+            });
         let team = sim
             .team_script_vm
+            .vm_mut()
             .create_team(owner, script, vec![hunter], 0);
         sim.team_script_vm
-            .team_mut_for_test(team).unwrap().set_team_type_id_for_test(Some(type_id));
+            .vm_mut()
+            .team_mut_for_test(team)
+            .unwrap()
+            .set_team_type_id_for_test(Some(type_id));
         let mut effects = FrameEffects::default();
         sim.team_step_script(team, &rules, None, &mut effects);
-        let state = sim.team_script_vm.team(team).unwrap();
+        let state = sim.team_script_vm.vm().team(team).unwrap();
         (
             state.advance_pending(),
             state.phobos_attack_item_for_test().map_or(-1, |item| item as i32),
@@ -1768,7 +1849,7 @@ fn phobos_attack_action_10000_target_type_33_reads_the_linked_bridge() {
         .spawn_object("CABHUT", "Americans", 16, 16, 0, &rules)
         .expect("bridge repair hut");
     let owner = sim.substrate.entities.get(hunter).unwrap().owner();
-    let team = sim.team_script_vm.create_team(
+    let team = sim.team_script_vm.vm_mut().create_team(
         owner,
         sim.interner.intern("PHOBOS-33-SCRIPT"),
         vec![hunter],
@@ -1786,19 +1867,27 @@ fn phobos_attack_action_10000_target_type_33_reads_the_linked_bridge() {
     set_cap(&mut sim, 100);
     sim.team_action_phobos_attack(team, 10000, 33, &rules, None, &mut FrameEffects::default());
     assert_eq!(
-        sim.team_script_vm.team(team).unwrap().mission_target_for_test(),
+        sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .mission_target_for_test(),
         Some(TeamTarget::Object(hut)),
         "a destroyed linked bridge must admit CABHUT for target type 33"
     );
 
     set_cap(&mut sim, 74);
-    if let Some(team) = sim.team_script_vm.team_mut_for_test(team) {
+    if let Some(team) = sim.team_script_vm.vm_mut().team_mut_for_test(team) {
         team.set_focus_for_test(None);
         team.set_mission_target_for_test(None);
     }
     sim.team_action_phobos_attack(team, 10000, 33, &rules, None, &mut FrameEffects::default());
     assert_eq!(
-        sim.team_script_vm.team(team).unwrap().mission_target_for_test(),
+        sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .mission_target_for_test(),
         None,
         "a standing linked bridge must reject CABHUT for target type 33"
     );
@@ -1839,15 +1928,18 @@ fn phobos_attack_action_10010_follows_the_target_zone() {
         let script = sim.interner.intern("PHOBOS-ATTACK-SCRIPT");
         let type_id = sim.interner.intern("PHOBOS-ATTACK-TYPE");
         let force = sim.interner.intern("PHOBOS-ATTACK-FORCE");
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::FixedAimd,
-            actions: vec![TeamScriptAction {
-                action_id: 10010,
-                argument: 15,
-            }],
-        });
         sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::FixedAimd,
+                actions: vec![TeamScriptAction {
+                    action_id: 10010,
+                    argument: 15,
+                }],
+            });
+        sim.team_script_vm
+            .vm_mut()
             .register_task_force(TeamTaskForceDefinition {
                 id: force,
                 group: -1,
@@ -1857,25 +1949,36 @@ fn phobos_attack_action_10010_follows_the_target_zone() {
                     member_type: member_type_identity(sim.substrate.entities.get(hunter).unwrap()),
                 }],
             });
-        sim.team_script_vm.register_team_type(TeamTypeDefinition {
-            id: type_id,
-            script_id: script,
-            task_force_id: force,
-            priority: 0,
-            is_base_defense: false,
-            suicide: false,
-            aggressive: true,
-            combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-            base_zone_relation_enforced: true,
-            transport_crossing_required: false,
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_team_type(TeamTypeDefinition {
+                id: type_id,
+                script_id: script,
+                task_force_id: force,
+                priority: 0,
+                is_base_defense: false,
+                suicide: false,
+                aggressive: true,
+                combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+                base_zone_relation_enforced: true,
+                transport_crossing_required: false,
+            });
         let team = sim
             .team_script_vm
+            .vm_mut()
             .create_team(owner, script, vec![hunter], 0);
         sim.team_script_vm
-            .team_mut_for_test(team).unwrap().set_team_type_id_for_test(Some(type_id));
+            .vm_mut()
+            .team_mut_for_test(team)
+            .unwrap()
+            .set_team_type_id_for_test(Some(type_id));
         sim.team_step_script(team, &rules, None, &mut FrameEffects::default());
-        let target = sim.team_script_vm.team(team).unwrap().mission_target_for_test();
+        let target = sim
+            .team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .mission_target_for_test();
         assert_eq!(
             target == Some(TeamTarget::Object(ship)),
             expected_ship,
@@ -1911,7 +2014,7 @@ fn phobos_move_nearest_farthest_and_allies_follow_find_best_object() {
         .spawn_object("HTNK", "Russians", 24, 24, 64, &rules)
         .expect("allied tank");
     let owner = sim.substrate.entities.get(hunter).unwrap().owner();
-    let team = sim.team_script_vm.create_team(
+    let team = sim.team_script_vm.vm_mut().create_team(
         owner,
         sim.interner.intern("PHOBOS-MOVE-DISTANCE"),
         vec![hunter],
@@ -1928,7 +2031,7 @@ fn phobos_move_nearest_farthest_and_allies_follow_find_best_object() {
 
     sim.team_action_phobos_move(team, 10050, 1, &rules, None, &mut effects);
     assert_eq!(
-        sim.team_script_vm.team(team).unwrap().focus_for_test(),
+        sim.team_script_vm.vm().team(team).unwrap().focus_for_test(),
         Some(TeamTarget::Object(enemy_near)),
         "enemy-closer must keep the closest enemy object"
     );
@@ -1951,22 +2054,36 @@ fn phobos_move_nearest_farthest_and_allies_follow_find_best_object() {
         "SetDestination(cell, true) keeps the existing NavQueue"
     );
 
-    sim.team_script_vm.team_mut_for_test(team).unwrap().set_focus_for_test(None);
     sim.team_script_vm
-        .team_mut_for_test(team).unwrap().set_mission_target_for_test(None);
+        .vm_mut()
+        .team_mut_for_test(team)
+        .unwrap()
+        .set_focus_for_test(None);
+    sim.team_script_vm
+        .vm_mut()
+        .team_mut_for_test(team)
+        .unwrap()
+        .set_mission_target_for_test(None);
     sim.team_action_phobos_move(team, 10056, 1, &rules, None, &mut effects);
     assert_eq!(
-        sim.team_script_vm.team(team).unwrap().focus_for_test(),
+        sim.team_script_vm.vm().team(team).unwrap().focus_for_test(),
         Some(TeamTarget::Object(enemy_far)),
         "enemy-farther must keep the farthest enemy object"
     );
 
-    sim.team_script_vm.team_mut_for_test(team).unwrap().set_focus_for_test(None);
     sim.team_script_vm
-        .team_mut_for_test(team).unwrap().set_mission_target_for_test(None);
+        .vm_mut()
+        .team_mut_for_test(team)
+        .unwrap()
+        .set_focus_for_test(None);
+    sim.team_script_vm
+        .vm_mut()
+        .team_mut_for_test(team)
+        .unwrap()
+        .set_mission_target_for_test(None);
     sim.team_action_phobos_move(team, 10053, 1, &rules, None, &mut effects);
     assert_eq!(
-        sim.team_script_vm.team(team).unwrap().focus_for_test(),
+        sim.team_script_vm.vm().team(team).unwrap().focus_for_test(),
         Some(TeamTarget::Object(ally)),
         "allies-closer must consider the scanning house's allies"
     );
@@ -1989,7 +2106,7 @@ fn phobos_move_random_list_without_a_live_match_clears_the_one_shot_close() {
         .spawn_object("HTNK", "Russians", 20, 24, 64, &rules)
         .expect("tank on land");
     let owner = sim.substrate.entities.get(hunter).unwrap().owner();
-    let team = sim.team_script_vm.create_team(
+    let team = sim.team_script_vm.vm_mut().create_team(
         owner,
         sim.interner.intern("PHOBOS-MOVE-EMPTY-RANDOM"),
         vec![hunter],
@@ -2002,9 +2119,12 @@ fn phobos_move_random_list_without_a_live_match_clears_the_one_shot_close() {
     // still calls `Mission_Move`; its no-target arm drops the stored distance.
     sim.team_action_phobos_modify_target_distance(team, 5, &rules);
     sim.team_script_vm
-        .team_mut_for_test(team).unwrap().set_advance_pending_for_test(false);
+        .vm_mut()
+        .team_mut_for_test(team)
+        .unwrap()
+        .set_advance_pending_for_test(false);
     sim.team_action_phobos_move(team, 10052, 0, &rules, None, &mut effects);
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert!(state.advance_pending());
     assert_eq!(state.phobos_move_close_enough(), None);
     assert_eq!(state.focus_for_test(), None);
@@ -2033,7 +2153,7 @@ fn phobos_move_random_list_keeps_a_saved_pick_without_a_usable_list() {
         .spawn_object("HTNK", "Americans", 20, 32, 64, &rules)
         .expect("enemy tank b");
     let owner = sim.substrate.entities.get(hunter).unwrap().owner();
-    let team = sim.team_script_vm.create_team(
+    let team = sim.team_script_vm.vm_mut().create_team(
         owner,
         sim.interner.intern("PHOBOS-MOVE-RANDOM"),
         vec![hunter],
@@ -2042,7 +2162,7 @@ fn phobos_move_random_list_keeps_a_saved_pick_without_a_usable_list() {
     let mut effects = FrameEffects::default();
 
     sim.team_action_phobos_move(team, 10052, 0, &rules, None, &mut effects);
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.phobos_attack_item_for_test(), Some(0));
     assert!(
         matches!(
@@ -2055,12 +2175,12 @@ fn phobos_move_random_list_keeps_a_saved_pick_without_a_usable_list() {
 
     // A saved pick with a list index that no longer exists does not call
     // `Mission_Move` and must not complete the line.
-    let state = sim.team_script_vm.team_mut_for_test(team).unwrap();
+    let state = sim.team_script_vm.vm_mut().team_mut_for_test(team).unwrap();
     state.set_focus_for_test(None);
     state.set_mission_target_for_test(None);
     state.set_advance_pending_for_test(false);
     sim.team_action_phobos_move(team, 10052, 99, &rules, None, &mut effects);
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.phobos_attack_item_for_test(), Some(0));
     assert!(!state.advance_pending());
     assert_eq!(state.focus_for_test(), None);
@@ -2081,7 +2201,7 @@ fn phobos_move_tuners_store_cells_and_restore_the_rule_distance() {
         .spawn_object("HTNK", "Russians", 10, 16, 64, &rules)
         .expect("tank on land");
     let owner = sim.substrate.entities.get(hunter).unwrap().owner();
-    let team = sim.team_script_vm.create_team(
+    let team = sim.team_script_vm.vm_mut().create_team(
         owner,
         sim.interner.intern("PHOBOS-MOVE-TUNERS"),
         vec![hunter],
@@ -2089,7 +2209,7 @@ fn phobos_move_tuners_store_cells_and_restore_the_rule_distance() {
     );
 
     sim.team_action_phobos_modify_target_distance(team, 3, &rules);
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(
         f64::from_bits(
             state
@@ -2102,9 +2222,12 @@ fn phobos_move_tuners_store_cells_and_restore_the_rule_distance() {
     assert!(state.advance_pending());
 
     sim.team_script_vm
-        .team_mut_for_test(team).unwrap().set_advance_pending_for_test(false);
+        .vm_mut()
+        .team_mut_for_test(team)
+        .unwrap()
+        .set_advance_pending_for_test(false);
     sim.team_action_phobos_modify_target_distance(team, 0, &rules);
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(
         f64::from_bits(
             state
@@ -2118,6 +2241,7 @@ fn phobos_move_tuners_store_cells_and_restore_the_rule_distance() {
     sim.team_action_phobos_set_move_mission_end_mode(team, 2);
     assert_eq!(
         sim.team_script_vm
+            .vm()
             .team(team)
             .unwrap()
             .phobos_move_mission_end_mode_for_test(),
@@ -2126,6 +2250,7 @@ fn phobos_move_tuners_store_cells_and_restore_the_rule_distance() {
     sim.team_action_phobos_set_move_mission_end_mode(team, 5);
     assert_eq!(
         sim.team_script_vm
+            .vm()
             .team(team)
             .unwrap()
             .phobos_move_mission_end_mode_for_test(),
@@ -2167,20 +2292,20 @@ fn phobos_move_end_status_reads_all_three_arrival_modes() {
             .spawn_object("HTNK", "Americans", target_x, 16, 64, &rules)
             .expect("target tank");
         let owner = sim.substrate.entities.get(hunter).unwrap().owner();
-        let team = sim.team_script_vm.create_team(
+        let team = sim.team_script_vm.vm_mut().create_team(
             owner,
             sim.interner.intern("PHOBOS-MOVE-END"),
             vec![hunter],
             0,
         );
-        let state = sim.team_script_vm.team_mut_for_test(team).unwrap();
+        let state = sim.team_script_vm.vm_mut().team_mut_for_test(team).unwrap();
         state.set_focus_for_test(Some(TeamTarget::Object(target)));
         state.set_phobos_move_mission_end_mode_for_test(mode);
         state.set_phobos_move_close_enough_for_test(Some(NativeF64Bits::from_bits(close.to_bits())));
         state.set_member_initiated_for_test(0, initiated);
         state.set_advance_pending_for_test(false);
         sim.team_action_phobos_move(team, 10050, 1, &rules, None, &mut FrameEffects::default());
-        let state = sim.team_script_vm.team(team).unwrap();
+        let state = sim.team_script_vm.vm().team(team).unwrap();
         assert_eq!(
             state.advance_pending(), completed,
             "mode {mode}, close {close}, initiated {initiated} should complete {completed}"

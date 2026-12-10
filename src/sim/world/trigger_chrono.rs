@@ -78,7 +78,7 @@ impl Simulation {
                     &self.debug_tools,
                     &self.fog,
                     &self.house_alliances,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
                     self.map.overlay_grid.as_ref(),

@@ -11,7 +11,7 @@ fn scripted_result_win_survives_restore_then_admits_normal_match_exit() {
         return;
     };
     let sim = scene.sim();
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert!(state.refusal().is_none(), "{:?}", state.refusal());
     assert!(state.advance_pending());
     let player = sim.session.current_house().unwrap();
@@ -35,7 +35,7 @@ fn scripted_result_win_survives_restore_then_admits_normal_match_exit() {
         HouseOutcomeKind::Victory
     );
     assert!(
-        sim.team_script_vm.team(team).is_none(),
+        sim.team_script_vm.vm().team(team).is_none(),
         "EOF is not held on Script7"
     );
     assert!(sim.team_script_vm.team_for_member(member).is_none());
@@ -67,7 +67,7 @@ fn scripted_result_loss_reaches_campaign_result_after_the_retail_delay() {
             )
         });
         let sim = &runtime.simulation;
-        if let Some(team) = sim.team_script_vm.first_team_of_type(ty)
+        if let Some(team) = sim.team_script_vm.vm().first_team_of_type(ty)
             && team.cursor() == 0
         {
             assert!(team.refusal().is_none(), "{:?}", team.refusal());
@@ -100,7 +100,7 @@ fn scripted_result_loss_reaches_campaign_result_after_the_retail_delay() {
         sim.ready_outcome_for_owner(player).unwrap().kind,
         HouseOutcomeKind::Defeat
     );
-    assert!(sim.team_script_vm.team(team).is_none());
+    assert!(sim.team_script_vm.vm().team(team).is_none());
     assert!(sim.team_script_vm.team_for_member(member).is_none());
     assert!(sim.entities().get(member).unwrap().lifecycle.object_alive());
 }

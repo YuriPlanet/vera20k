@@ -47,7 +47,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::production::ProductionState;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::gated::DebugTools;
@@ -1783,7 +1783,7 @@ fn group_destination_candidate_facts(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -1875,7 +1875,7 @@ pub(super) fn adjust_staged_megamission_destinations(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
@@ -2094,7 +2094,7 @@ fn keep_jumpjets_off_promised_cells(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -2299,7 +2299,7 @@ impl Simulation {
                 &self.debug_tools,
                 &self.fog,
                 &self.house_alliances,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 self.map.resolved_terrain.as_ref(),
@@ -2582,7 +2582,7 @@ impl DoListHost<QueuedCommand> for WorldCommandHost<'_, '_, '_> {
             &self.sim.debug_tools,
             &self.sim.fog,
             &self.sim.house_alliances,
-            &self.sim.team_script_vm,
+            &*self.sim.team_script_vm,
             &self.sim.houses,
             self.sim.map.zone_grid.as_ref(),
             self.sim.map.resolved_terrain.as_ref(),

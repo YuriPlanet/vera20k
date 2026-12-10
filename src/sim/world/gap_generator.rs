@@ -532,7 +532,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &mut self.houses,
             &self.map,
             &self.ares_firestorm,

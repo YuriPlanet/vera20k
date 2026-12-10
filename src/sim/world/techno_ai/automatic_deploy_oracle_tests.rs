@@ -51,7 +51,7 @@ fn native_automatic_guard_admission_stop_order_and_signed_caller_returns() {
                     &sim.house_alliances,
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     &sim.houses,
                     &sim.map,
                     &sim.ares_firestorm,
@@ -143,7 +143,7 @@ fn pending_deploy_survives_snapshot_and_paid_head_completion() {
         &restored.house_alliances,
         &mut restored.lifecycle_test_events,
         &mut restored.sound_events,
-        &restored.team_script_vm,
+        &*restored.team_script_vm,
         &restored.houses,
         restored.map.zone_grid.as_ref(),
         &restored.map.path_grid,
@@ -436,22 +436,24 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
     for (waypoint, id) in [gi, guardian].into_iter().enumerate() {
         let sim = &mut runtime.simulation;
         let script = sim.interner.intern(&format!("DEPLOYED_MOVE_{waypoint}"));
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::Scenario,
-            actions: vec![TeamScriptAction {
-                action_id: 3,
-                argument: waypoint as i32,
-            }],
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::Scenario,
+                actions: vec![TeamScriptAction {
+                    action_id: 3,
+                    argument: waypoint as i32,
+                }],
+            });
         let owner = sim.substrate.entities.get(id).unwrap().owner();
-        let team = sim.team_script_vm.create_team(
+        let team = sim.team_script_vm.vm_mut().create_team(
             owner,
             script,
             vec![id],
             sim.session.binary_frame() as i32,
         );
-        sim.team_script_vm.seek_line_for_test(team, 0);
+        sim.team_script_vm.vm_mut().seek_line_for_test(team, 0);
     }
     let mut entered_undeploy = [false; 2];
     let mut completed_undeploy = [false; 2];
@@ -528,7 +530,7 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
             let team = sim
                 .team_script_vm
                 .team_for_member(id)
-                .and_then(|(team, _)| sim.team_script_vm.team(team))
+                .and_then(|(team, _)| sim.team_script_vm.vm().team(team))
                 .map(|team| (team.id(), team.cursor(), team.advance_pending(), team.formed(), team.refusal()));
             format!(
                 "id={id} frame={} position={:?} Doing={} current={:?} queued={:?} NavCom={:?} destination={:?} head={:?} moving={:?} immunity={} team={team:?}",

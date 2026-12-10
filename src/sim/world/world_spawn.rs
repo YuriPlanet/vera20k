@@ -70,7 +70,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::production;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::attach_object_trigger_tag;
@@ -1101,7 +1101,7 @@ fn constructed_upgrade_host(
     object_placement_scope: &ObjectPlacementScope,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -2197,7 +2197,7 @@ impl Simulation {
             &self.object_placement_scope,
             &self.fog,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_firestorm,
@@ -2272,7 +2272,7 @@ impl Simulation {
             &mut self.scenario_rng,
             &self.fog,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.path_grid.as_deref(),
             self.map.resolved_terrain.as_ref(),
@@ -2983,7 +2983,7 @@ impl Simulation {
             &self.object_placement_scope,
             &self.fog,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_firestorm,
@@ -3058,7 +3058,7 @@ impl Simulation {
             &mut self.scenario_rng,
             &self.fog,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.path_grid.as_deref(),
             self.map.resolved_terrain.as_ref(),
@@ -3144,7 +3144,7 @@ pub(crate) fn unlimbo_class_entry(
     rng: &mut crate::sim::rng::SimRng,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     path_grid: Option<&PathGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -3227,7 +3227,7 @@ fn constructor_unlimbo_placement(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -3564,7 +3564,7 @@ impl Simulation {
             &mut self.house_alliances,
             &mut self.sound_events,
             &self.projectiles,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &mut self.houses,
             &mut self.reveal_viewers,
             &self.map,
@@ -3605,7 +3605,7 @@ pub(crate) fn refresh_ai_base_after_deploy(
     alliances: &mut HouseAlliances,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     reveal_viewers: &mut RevealViewers,
     map: &WorldMap,
@@ -4361,7 +4361,7 @@ impl Simulation {
                 &mut self.house_alliances,
                 &mut self.sound_events,
                 &self.projectiles,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &mut self.houses,
                 &mut self.reveal_viewers,
                 &self.map,

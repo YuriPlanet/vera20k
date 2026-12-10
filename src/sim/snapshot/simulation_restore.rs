@@ -845,7 +845,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.projectiles,
             &self.waves,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             self.map.smudge_grid.as_ref(),

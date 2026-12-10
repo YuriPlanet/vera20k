@@ -279,10 +279,11 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
         if team.is_none() {
             team = sim
                 .team_script_vm
+                .vm()
                 .first_team_of_type(team_type)
                 .map(|state| state.id());
         }
-        if let Some(state) = team.and_then(|team| sim.team_script_vm.team(team)) {
+        if let Some(state) = team.and_then(|team| sim.team_script_vm.vm().team(team)) {
             for id in state.members() {
                 assert!(
                     produced.contains_key(&id),

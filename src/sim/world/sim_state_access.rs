@@ -28,7 +28,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioPauseChange;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 
@@ -445,8 +445,8 @@ impl Simulation {
         &self.waves
     }
 
-    pub fn team_script_vm(&self) -> &TeamScriptVm {
-        &self.team_script_vm
+    pub fn team_script_vm(&self) -> &dyn TeamRoster {
+        &*self.team_script_vm
     }
 
     pub fn houses(&self) -> &crate::sim::houses::Houses {
@@ -1495,8 +1495,8 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn team_script_vm_mut_for_test(&mut self) -> &mut TeamScriptVm {
-        &mut self.team_script_vm
+    pub fn team_script_vm_mut_for_test(&mut self) -> &mut dyn TeamRoster {
+        &mut *self.team_script_vm
     }
 
     #[cfg(any(test, feature = "test-support"))]

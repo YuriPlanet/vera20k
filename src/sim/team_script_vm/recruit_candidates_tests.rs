@@ -41,7 +41,7 @@ fn forming_team(entries: &[(&str, i32)]) -> (Simulation, RuleSet, u64, [u64; 2],
             count,
         })
         .collect();
-    let vm = &mut sim.team_script_vm;
+    let vm = sim.team_script_vm.vm_mut();
     vm.register_script(TeamScriptDefinition {
         id: script,
         source: TeamAiDefinitionSource::FixedAimd,
@@ -97,7 +97,7 @@ fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
             &sim.object_placement_scope,
             &sim.fog,
             &sim.house_alliances,
-            &mut sim.team_script_vm,
+            sim.team_script_vm.vm_mut(),
             &sim.houses,
             &sim.map,
             &sim.ares_firestorm,
@@ -116,13 +116,19 @@ fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
         lookups < 2 * owned,
         "{lookups} lookups for {owned} owned infantry"
     );
-    let members: Vec<u64> = sim.team_script_vm.team(team).unwrap().members().collect();
+    let members: Vec<u64> = sim
+        .team_script_vm
+        .vm()
+        .team(team)
+        .unwrap()
+        .members()
+        .collect();
     assert_eq!(
         members,
         [near],
         "the centreless team takes the E1 nearest the origin"
     );
-    assert_eq!(sim.team_script_vm.team_for_member(far), None);
+    assert_eq!(sim.team_script_vm.vm().team_for_member(far), None);
 }
 
 /// Two short entries of one class walk the house's infantry once: the second
@@ -142,7 +148,13 @@ fn short_entries_of_one_class_walk_the_house_once() {
         lookups < 2 * owned,
         "{lookups} lookups for {owned} owned infantry"
     );
-    let members: Vec<u64> = sim.team_script_vm.team(team).unwrap().members().collect();
+    let members: Vec<u64> = sim
+        .team_script_vm
+        .vm()
+        .team(team)
+        .unwrap()
+        .members()
+        .collect();
     assert_eq!(
         members,
         [near_e3, near_e1],

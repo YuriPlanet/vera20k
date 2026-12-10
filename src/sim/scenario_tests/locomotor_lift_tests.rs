@@ -953,7 +953,9 @@ fn retail_lifted_team_member_commences_guard_at_once() {
     let tank = spawn(&mut sim, &rules, "MTNK", "Americans", 16, 16);
     let owner = sim.interner.intern("Americans");
     let script = sim.interner.intern("LIFTED TEAM");
-    sim.team_script_vm.create_team(owner, script, vec![tank], 0);
+    sim.team_script_vm
+        .vm_mut()
+        .create_team(owner, script, vec![tank], 0);
     sim.locomotor_detonation(
         magnetron,
         LocomotorShotTarget::Object(tank),

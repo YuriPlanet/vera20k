@@ -107,7 +107,11 @@ pub(super) fn scene(
     let team_type = sim.interner.get("F0520001").unwrap();
     for _ in 0..120 {
         frame(&mut scene);
-        if let Some(team) = scene.sim().team_script_vm.first_team_of_type(team_type)
+        if let Some(team) = scene
+            .sim()
+            .team_script_vm
+            .vm()
+            .first_team_of_type(team_type)
             && team.formed()
             && team.cursor() == 0
         {
@@ -209,7 +213,7 @@ fn authored_packed_cell_team_moves_after_reload_and_finishes_at_eof() {
     else {
         return;
     };
-    let state = scene.sim().team_script_vm.team(team).unwrap();
+    let state = scene.sim().team_script_vm.vm().team(team).unwrap();
     assert!(state.refusal().is_none(), "{:?}", state.refusal());
     assert_eq!(state.mission_target_for_test(), Some(target));
     assert!(!state.advance_pending());
@@ -231,6 +235,7 @@ fn authored_packed_cell_team_moves_after_reload_and_finishes_at_eof() {
         scene
             .sim()
             .team_script_vm
+            .vm()
             .team(team)
             .unwrap()
             .mission_target_for_test(),
@@ -238,13 +243,13 @@ fn authored_packed_cell_team_moves_after_reload_and_finishes_at_eof() {
     );
     for _ in 0..600 {
         frame(&mut scene);
-        if scene.sim().team_script_vm.team(team).is_none() {
+        if scene.sim().team_script_vm.vm().team(team).is_none() {
             break;
         }
     }
     let sim = scene.sim();
     assert!(
-        sim.team_script_vm.team(team).is_none(),
+        sim.team_script_vm.vm().team(team).is_none(),
         "CoordinateMove must complete Script4"
     );
     assert!(sim.team_script_vm.team_for_member(member).is_none());
@@ -283,6 +288,7 @@ fn packed_cell_dummy_keeps_its_pointer_across_restamps_and_reload() {
         scene
             .sim()
             .team_script_vm
+            .vm()
             .team(team)
             .unwrap()
             .mission_target_for_test(),
@@ -310,7 +316,11 @@ fn packed_cell_dummy_keeps_its_pointer_across_restamps_and_reload() {
     .unwrap();
     assert_eq!([current.x, current.y], [expected[0], expected[1]]);
     assert_eq!(
-        sim.team_script_vm.team(team).unwrap().mission_target_for_test(),
+        sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .mission_target_for_test(),
         Some(target)
     );
     team_member_assign_target(
@@ -341,7 +351,7 @@ fn packed_cell_dummy_keeps_its_pointer_across_restamps_and_reload() {
         &sim.terrain_objects,
         &sim.session,
         &sim.house_alliances,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
@@ -374,7 +384,7 @@ fn a_team_only_dummy_target_makes_its_live_coordinate_part_of_the_hash() {
         TeamAiIniRegistry::from_sources(&IniFile::empty(), &map, RulePolicy::stock_campaign());
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &mut sim.trigger_runtime,
         &registry,
         &rules,
@@ -385,7 +395,7 @@ fn a_team_only_dummy_target_makes_its_live_coordinate_part_of_the_hash() {
         &sim.interner,
         &sim.session,
         &mut sim.scenario_rng,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
@@ -406,7 +416,7 @@ fn a_team_only_dummy_target_makes_its_live_coordinate_part_of_the_hash() {
         &sim.terrain_objects,
         &sim.session,
         &sim.house_alliances,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),

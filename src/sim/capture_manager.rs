@@ -118,9 +118,7 @@ use crate::sim::projectile::{ProjectileDetonation, ProjectileTarget};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::leave_team;
-use crate::sim::team_script_vm::team_add_member;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -1552,7 +1550,7 @@ impl Simulation {
             &self.fog,
             &self.house_alliances,
             &mut self.lifecycle_test_events,
-            &mut self.team_script_vm,
+            &mut *self.team_script_vm,
             &mut self.houses,
             &self.map,
             &mut self.power_states,
@@ -2360,12 +2358,11 @@ impl Simulation {
             target.seldom.mind_control.controller = Some(controller_id);
         }
         if foot {
-            leave_team(
+            self.team_script_vm.leave_team(
                 self.object_placement_scope.depth(),
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 &self.session,
-                &mut self.team_script_vm,
                 &self.houses,
                 &mut self.trigger_runtime,
                 target_id,
@@ -2387,7 +2384,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_firestorm,
@@ -2565,7 +2562,7 @@ impl Simulation {
                 &self.fog,
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
-                &mut self.team_script_vm,
+                &mut *self.team_script_vm,
                 &mut self.houses,
                 &self.map,
                 &mut self.power_states,
@@ -2644,7 +2641,7 @@ fn decide_unit_fate(
     fog: &FogState,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    teams: &mut TeamScriptVm,
+    teams: &mut dyn TeamRoster,
     houses: &mut Houses,
     map: &WorldMap,
     power_states: &mut PowerStates,
@@ -2661,12 +2658,11 @@ fn decide_unit_fate(
     };
     if unit.category() != EntityCategory::Structure {
         let left = substrate.call_follow_ups.len();
-        leave_team(
+        teams.leave_team(
             object_placement_scope.depth(),
             &mut substrate.entities,
             &mut substrate.call_follow_ups,
             session,
-            &mut *teams,
             &*houses,
             &mut *triggers,
             unit_id,
@@ -2734,7 +2730,7 @@ impl Simulation {
             &self.fog,
             &self.house_alliances,
             &mut self.lifecycle_test_events,
-            &mut self.team_script_vm,
+            &mut *self.team_script_vm,
             &mut self.houses,
             &self.map,
             &mut self.power_states,
@@ -2776,7 +2772,7 @@ pub(crate) fn decide_unit_fate_tail(
     fog: &FogState,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    teams: &mut TeamScriptVm,
+    teams: &mut dyn TeamRoster,
     houses: &mut Houses,
     map: &WorldMap,
     power_states: &mut PowerStates,
@@ -2895,7 +2891,7 @@ pub(crate) fn decide_unit_fate_tail(
         && !changed_house
         && unit_is_foot
         && let Some(team_id) = controller_team
-        && team_add_member(
+        && teams.team_add_member(
             playfield_bounds,
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
@@ -2911,7 +2907,6 @@ pub(crate) fn decide_unit_fate_tail(
             object_placement_scope,
             fog,
             alliances,
-            &mut *teams,
             &*houses,
             map,
             ares_firestorm,

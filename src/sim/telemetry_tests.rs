@@ -168,7 +168,9 @@ fn roster_keeps_identical_names_in_distinct_categories_and_reads_team_flags() {
             false,
         ));
     }
-    sim.team_script_vm.create_team(owner, script, members, 0);
+    sim.team_script_vm
+        .vm_mut()
+        .create_team(owner, script, members, 0);
     let snapshot = sim.telemetry_snapshot();
     let house = house_row(&snapshot, "Americans");
     assert_eq!(house.roster.len(), 2);

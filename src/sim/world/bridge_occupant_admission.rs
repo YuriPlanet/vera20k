@@ -18,7 +18,7 @@ pub(super) fn impassable(
         &live.sim.debug_tools,
         &live.sim.fog,
         &live.sim.house_alliances,
-        &live.sim.team_script_vm,
+        &*live.sim.team_script_vm,
         &live.sim.houses,
         live.sim.map.resolved_terrain.as_ref(),
         live.sim.map.overlay_grid.as_ref(),

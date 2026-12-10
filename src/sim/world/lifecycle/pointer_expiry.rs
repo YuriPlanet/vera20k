@@ -391,7 +391,7 @@ impl Simulation {
             }
         }
         self.team_script_vm
-            .detach_target(target.into(), self.map.resolved_terrain.as_ref());
+            .detach_target(target, self.map.resolved_terrain.as_ref());
         TargetingSweepReceipt {
             #[cfg(any(test, feature = "test-support"))]
             cell_detaches,

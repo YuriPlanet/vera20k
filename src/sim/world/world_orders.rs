@@ -33,7 +33,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::scenario_session::{NativePlayerIdentity, ScenarioSession};
 use crate::sim::spy_infiltration::infiltrate_building;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
@@ -1445,7 +1445,7 @@ pub fn entry_click_action(
     interner: &StringInterner,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     ares_tunnels: &AresTunnels,
     actor_id: u64,
@@ -1485,7 +1485,7 @@ impl Simulation {
             &self.interner,
             &self.session,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.ares_tunnels,
             control,
@@ -1503,7 +1503,7 @@ pub fn entry_click_action_with(
     interner: &StringInterner,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     ares_tunnels: &AresTunnels,
     control: &ControlProjection<'_>,
@@ -1689,7 +1689,7 @@ fn passenger_click_action(
     interner: &StringInterner,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     ares_tunnels: &AresTunnels,
     control: &ControlProjection<'_>,
@@ -3626,7 +3626,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,

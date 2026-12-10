@@ -120,7 +120,7 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
         sim.session.game_options_mut_for_test().short_game = false;
         install_team_ai_registry(
             &mut sim.interner,
-            &mut sim.team_script_vm,
+            &mut *sim.team_script_vm,
             &mut sim.trigger_runtime,
             &teams,
             rules,

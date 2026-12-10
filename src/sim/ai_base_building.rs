@@ -95,7 +95,7 @@ use crate::sim::production::find_factory;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::slave_manager::slave_manager_hand_off;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::FrameEffects;
@@ -441,7 +441,7 @@ pub(crate) fn update_production_choices(
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     rng: &mut SimRng,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&PathGrid>,
@@ -481,7 +481,7 @@ pub(crate) fn update_production_choices(
                         session: &ScenarioSession,
                         debug_tools: &DebugTools,
                         rng: &mut SimRng,
-                        teams: &TeamScriptVm,
+                        teams: &dyn TeamRoster,
                         houses: &mut Houses,
                         triggers: &TriggerRuntime,
                         ext_modules: &ExtModules,

@@ -225,22 +225,26 @@ fn run_until(
 /// `members`.
 fn seek_team(sim: &mut Simulation, action_id: i32, members: Vec<u64>) -> u64 {
     let script = sim.interner.intern(&format!("SEEK {action_id}"));
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: script,
-        source: TeamAiDefinitionSource::FixedAimd,
-        actions: vec![
-            TeamScriptAction {
-                action_id,
-                argument: 0,
-            },
-            TeamScriptAction {
-                action_id: 49,
-                argument: 0,
-            },
-        ],
-    });
+    sim.team_script_vm
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![
+                TeamScriptAction {
+                    action_id,
+                    argument: 0,
+                },
+                TeamScriptAction {
+                    action_id: 49,
+                    argument: 0,
+                },
+            ],
+        });
     let owner = sim.interner.intern("YuriCountry");
-    sim.team_script_vm.create_team(owner, script, members, 0)
+    sim.team_script_vm
+        .vm_mut()
+        .create_team(owner, script, members, 0)
 }
 
 fn garrison_seek(sim: &mut Simulation, rules: &RuleSet, id: u64) -> bool {
@@ -698,7 +702,7 @@ fn script_action_62_sends_the_members_a_reactor_takes() {
 
     sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
 
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.members().collect::<Vec<_>>(), [tank]);
     assert!(state.advance_pending());
     assert_eq!(sim.team_script_vm.team_for_member(infantry), None);
@@ -732,7 +736,7 @@ fn a_seeking_foot_is_not_recruited() {
             sim.object_placement_scope_depth(),
             &sim.substrate.entities,
             &sim.interner,
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             team,
             infantry,
             true,
@@ -748,7 +752,7 @@ fn a_seeking_foot_is_not_recruited() {
             sim.object_placement_scope_depth(),
             &sim.substrate.entities,
             &sim.interner,
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             team,
             infantry,
             true,
@@ -783,7 +787,7 @@ fn ra2_recruits_a_seeking_foot() {
             sim.object_placement_scope_depth(),
             &sim.substrate.entities,
             &sim.interner,
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             team,
             infantry,
             true,
@@ -1251,7 +1255,7 @@ fn a_seeker_whose_reactor_dies_gives_up_and_can_be_recruited() {
             sim.object_placement_scope_depth(),
             &sim.substrate.entities,
             &sim.interner,
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             team,
             infantry,
             true,
@@ -1408,7 +1412,7 @@ fn script_action_63_sends_the_members_a_bunker_admits() {
 
     sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
 
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.members().collect::<Vec<_>>(), [tank]);
     assert!(state.advance_pending());
     assert_eq!(sim.team_script_vm.team_for_member(infantry), None);
@@ -1839,7 +1843,7 @@ fn script_action_61_sends_the_members_a_tank_bunker_takes() {
 
     sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
 
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.members().collect::<Vec<_>>(), [drone, second]);
     assert!(state.advance_pending());
     assert_eq!(sim.team_script_vm.team_for_member(first), None);

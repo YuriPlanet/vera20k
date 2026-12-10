@@ -1182,7 +1182,7 @@ fn an_unarmed_mover_in_the_reach_block_drops_its_target_and_walks_toward_it() {
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             sim.map.zone_grid.as_ref(),
             sim.map.resolved_terrain.as_ref(),
             mcv,

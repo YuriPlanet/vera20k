@@ -220,7 +220,7 @@ pub(crate) fn close_alliance_walks(
     fog: &mut FogState,
     alliances: &HouseAlliances,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     reveal_viewers: &RevealViewers,
     path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,

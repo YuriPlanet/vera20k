@@ -26,7 +26,6 @@ use crate::sim::passenger::open_topped_passengers_take_target;
 use crate::sim::radar_jammer::remove_radar_jammer;
 use crate::sim::sensor_lifecycle::remove_building_sensor_before_limbo;
 use crate::sim::sensor_lifecycle::remove_unit_sensors_at_current;
-use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::house_base::recalculate_house_base_geometry;
 use crate::sim::world::lifecycle::logic_objects::unregister_logic_object;
 use crate::sim::world::lifecycle::object_placement_scope_active;
@@ -275,12 +274,12 @@ impl Simulation {
         // the object still takes its idle mode. It skips that inside an
         // object-placement scope (`[0x00A8E7AC]`, `0x004D9736..0x004D9744`).
         if !object_placement_scope_active(self.object_placement_scope.depth()) {
-            leave_team(
-                self.object_placement_scope_depth(),
+            let placement_scope_depth = self.object_placement_scope_depth();
+            self.team_script_vm.leave_team(
+                placement_scope_depth,
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 &self.session,
-                &mut self.team_script_vm,
                 &self.houses,
                 &mut self.trigger_runtime,
                 stable_id,
@@ -676,7 +675,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,

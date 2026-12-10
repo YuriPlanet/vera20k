@@ -135,7 +135,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::{TriggerRuntime, stock_definition, stock_team_type_name};
 use crate::sim::vision::FogState;
@@ -698,7 +698,7 @@ pub struct Reader<'a> {
     pub(crate) alliances: &'a HouseAlliances,
     pub(crate) projectiles: &'a ProjectileStore,
     pub(crate) active_wave_links: &'a ActiveWaveLinks,
-    pub(crate) teams: &'a TeamScriptVm,
+    pub(crate) teams: &'a dyn TeamRoster,
     pub(crate) houses: &'a Houses,
     pub(crate) resolved_terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     pub(crate) overlay_grid: Option<&'a crate::sim::overlay_grid::OverlayGrid>,

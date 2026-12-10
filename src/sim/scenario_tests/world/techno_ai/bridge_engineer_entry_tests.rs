@@ -75,7 +75,7 @@ fn capture_probe(
         "team_present":sim.team_script_vm.team_for_member(engineer).is_some(),
         "navigation_coord":navigation_coord, "destination_coord":destination,
         "current_coord":crate::sim::movement::ground_pose::position_world_coord(&actor.position),
-        "allow_destination_fringe":foot_allows_outside_playfield(sim.playfield_bounds(), &sim.substrate.entities, &sim.session, &sim.team_script_vm, sim.map.resolved_terrain.as_ref(), engineer, object.is_train).unwrap(),
+        "allow_destination_fringe":foot_allows_outside_playfield(sim.playfield_bounds(), &sim.substrate.entities, &sim.session, &*sim.team_script_vm, sim.map.resolved_terrain.as_ref(), engineer, object.is_train).unwrap(),
     });
     eprintln!("BRIDGE_ENGINEER_PROBE {name}: {query}");
     let before = sim
@@ -91,7 +91,7 @@ fn capture_probe(
         &sim.substrate.entities,
         &sim.interner,
         &sim.session,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         sim.map.zone_grid.as_ref(),
         sim.map.resolved_terrain.as_ref(),
         engineer,

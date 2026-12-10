@@ -277,7 +277,7 @@ impl PatrolHost for WorldPatrol<'_> {
             &self.sim.fog,
             &self.sim.house_alliances,
             &self.sim.active_wave_links,
-            &self.sim.team_script_vm,
+            &*self.sim.team_script_vm,
             &self.sim.houses,
             &mut self.sim.scan_batch,
             self.sim.map.zone_grid.as_ref(),

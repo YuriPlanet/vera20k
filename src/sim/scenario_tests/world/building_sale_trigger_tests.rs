@@ -203,7 +203,7 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
     sim.resolve_type_handles(&rules);
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &mut sim.trigger_runtime,
         &teams,
         &rules,

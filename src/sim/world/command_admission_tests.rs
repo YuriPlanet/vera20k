@@ -104,7 +104,7 @@ fn campaign_large_move_batch_reaches_every_actor_after_snapshot() {
             &sim.debug_tools,
             &sim.fog,
             &sim.house_alliances,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.zone_grid.as_ref(),
             sim.map.resolved_terrain.as_ref(),

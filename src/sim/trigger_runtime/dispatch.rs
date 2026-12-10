@@ -1017,7 +1017,7 @@ impl<'a, 'frame> TriggerDispatch<'a, 'frame> {
                 &self.world.interner,
                 &self.world.session,
                 &mut self.world.scenario_rng,
-                &self.world.team_script_vm,
+                &*self.world.team_script_vm,
                 &self.world.houses,
                 self.world.map.resolved_terrain.as_ref(),
                 &self.world.power_states,

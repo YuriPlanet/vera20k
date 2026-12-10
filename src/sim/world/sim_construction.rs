@@ -13,7 +13,6 @@ use crate::sim::pathfinding::terrain_speed;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 
@@ -315,7 +314,7 @@ impl Simulation {
             object_custom_sounds: BTreeMap::new(),
             bale_events: Default::default(),
             bunker_wall_events: Default::default(),
-            team_script_vm: TeamScriptVm::default(),
+            team_script_vm: Default::default(),
             auto_death_objects: Default::default(),
             houses: crate::sim::houses::Houses::default(),
             map: WorldMap::new(),

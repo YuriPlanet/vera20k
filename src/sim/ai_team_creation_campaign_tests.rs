@@ -34,7 +34,7 @@ fn campaign(difficulty: i32) -> (Simulation, RuleSet, InternedId, InternedId) {
     sim.resolve_type_handles(&rules);
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &mut sim.trigger_runtime,
         &registry,
         &rules,
@@ -62,7 +62,13 @@ fn campaign_trigger_difficulty_uses_the_scenario_row() {
     let (mut easy, rules, owner, _) = campaign(0);
     easy.spawn_object("E1", "Computer", 10, 10, 0, &rules)
         .unwrap();
-    let trigger = easy.team_script_vm.ai_triggers_in_order().next().unwrap().0;
+    let trigger = easy
+        .team_script_vm
+        .vm()
+        .ai_triggers_in_order()
+        .next()
+        .unwrap()
+        .0;
     let eligible = |sim: &Simulation, rules: &RuleSet, owner, trigger: &TeamAiTriggerDefinition| {
         let admission = AiTriggerAdmission::resolve(&sim.session, &sim.houses[&owner]);
         is_eligible(
@@ -72,7 +78,7 @@ fn campaign_trigger_difficulty_uses_the_scenario_row() {
             &sim.production,
             &sim.session,
             &sim.debug_tools,
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             &sim.houses,
             sim.map.zone_grid.as_ref(),
             sim.map.resolved_terrain.as_ref(),
@@ -104,7 +110,13 @@ fn campaign_trigger_difficulty_uses_the_scenario_row() {
     let (mut hard, rules, owner, _) = campaign(2);
     hard.spawn_object("E1", "Computer", 10, 10, 0, &rules)
         .unwrap();
-    let trigger = hard.team_script_vm.ai_triggers_in_order().next().unwrap().0;
+    let trigger = hard
+        .team_script_vm
+        .vm()
+        .ai_triggers_in_order()
+        .next()
+        .unwrap()
+        .0;
     assert!(!eligible(&hard, &rules, owner, trigger));
 }
 
@@ -115,12 +127,16 @@ fn campaign_without_a_factory_creates_recruits_and_finishes_after_reload() {
         .map(|(x, y)| sim.spawn_object("E1", "Computer", x, y, 0, &rules).unwrap());
     sim.advance_tick(&[], Some(&rules), None, None, 67);
     assert!(
-        sim.team_script_vm.first_team_of_type(team_type).is_none(),
+        sim.team_script_vm
+            .vm()
+            .first_team_of_type(team_type)
+            .is_none(),
         "constructor timer has one frame remaining"
     );
     sim.advance_tick(&[], Some(&rules), None, None, 67);
     let team = sim
         .team_script_vm
+        .vm()
         .first_team_of_type(team_type)
         .unwrap_or_else(|| {
             panic!(
@@ -133,7 +149,14 @@ fn campaign_without_a_factory_creates_recruits_and_finishes_after_reload() {
     assert_eq!(team.member_count(), 0, "House creates after the Team rung");
     assert_eq!(sim.houses[&owner].team_creation().timer().duration(), 120);
     sim.advance_tick(&[], Some(&rules), None, None, 67);
-    assert_eq!(sim.team_script_vm.team(team_id).unwrap().member_count(), 1);
+    assert_eq!(
+        sim.team_script_vm
+            .vm()
+            .team(team_id)
+            .unwrap()
+            .member_count(),
+        1
+    );
 
     let bytes = GameSnapshot::save_validated(&sim, 0, 0, "campaign_ai", 0);
     let mut loaded = GameSnapshot::load_validated(&bytes, 0, 0, sim.session.map_name())
@@ -148,7 +171,7 @@ fn campaign_without_a_factory_creates_recruits_and_finishes_after_reload() {
     assert_eq!(sim.state_hash(), loaded.state_hash());
     let mut formed = false;
     for _ in 0..40 {
-        if let Some(team) = loaded.team_script_vm.team(team_id) {
+        if let Some(team) = loaded.team_script_vm.vm().team(team_id) {
             formed |= team.formed() && team.member_count() == 2;
         }
         sim.advance_tick(&[], Some(&rules), None, None, 67);
@@ -156,9 +179,12 @@ fn campaign_without_a_factory_creates_recruits_and_finishes_after_reload() {
         assert_eq!(sim.state_hash(), loaded.state_hash());
     }
     assert!(formed, "the selected team recruits both preplaced E1");
-    assert!(loaded.team_script_vm.team(team_id).is_none(), "script ends");
+    assert!(
+        loaded.team_script_vm.vm().team(team_id).is_none(),
+        "script ends"
+    );
     for member in members {
-        assert_eq!(loaded.team_script_vm.team_for_member(member), None);
+        assert_eq!(loaded.team_script_vm.vm().team_for_member(member), None);
     }
 }
 
@@ -176,12 +202,15 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
             &sim.production,
             &sim.session,
             &sim.debug_tools,
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             &sim.houses,
             &sim.trigger_runtime,
             &sim.ext_modules,
             &rules,
-            sim.team_script_vm.team_type_definition(team_type).unwrap(),
+            sim.team_script_vm
+                .vm()
+                .team_type_definition(team_type)
+                .unwrap(),
             owner,
             !sim.session.rule_policy().uses_house_team_rules(),
         )
@@ -209,7 +238,7 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
         !admitted(&sim),
         "non-Autocreate requires the map recruit flag"
     );
-    sim.team_script_vm.mark_autocreate(team_type);
+    sim.team_script_vm.vm_mut().mark_autocreate(team_type);
     assert!(admitted(&sim));
     sim.substrate
         .entities
@@ -231,7 +260,7 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
         &sim.interner,
         &sim.session,
         &mut sim.scenario_rng,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
@@ -255,7 +284,7 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
         &sim.object_placement_scope,
         &sim.fog,
         &sim.house_alliances,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &sim.houses,
         &sim.map,
         &sim.ares_firestorm,
@@ -306,7 +335,7 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
     );
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &mut sim.trigger_runtime,
         &registry,
         &rules,
@@ -322,6 +351,7 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
     let team_type_id = sim.interner.get("090E667C").unwrap();
     let team_type = sim
         .team_script_vm
+        .vm()
         .team_type_definition(team_type_id)
         .unwrap();
     assert!(!factories_admit(
@@ -331,7 +361,7 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
         &sim.production,
         &sim.session,
         &sim.debug_tools,
-        &sim.team_script_vm,
+        sim.team_script_vm.vm(),
         &sim.houses,
         &sim.trigger_runtime,
         &sim.ext_modules,
@@ -348,6 +378,7 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
         .unwrap();
     let team_type = sim
         .team_script_vm
+        .vm()
         .team_type_definition(team_type_id)
         .unwrap();
     assert!(factories_admit(
@@ -357,7 +388,7 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
         &sim.production,
         &sim.session,
         &sim.debug_tools,
-        &sim.team_script_vm,
+        sim.team_script_vm.vm(),
         &sim.houses,
         &sim.trigger_runtime,
         &sim.ext_modules,
@@ -399,7 +430,7 @@ fn ares_team_factory_admission_honours_the_entry_count_build_limit() {
         sim.resolve_type_handles(&rules);
         install_team_ai_registry(
             &mut sim.interner,
-            &mut sim.team_script_vm,
+            sim.team_script_vm.vm_mut(),
             &mut sim.trigger_runtime,
             &registry,
             &rules,
@@ -411,7 +442,11 @@ fn ares_team_factory_admission_honours_the_entry_count_build_limit() {
         sim.spawn_object("BARR", "Computer", 10, 10, 0, &rules)
             .unwrap();
         let team_type = sim.interner.get("TT").unwrap();
-        let team_type = sim.team_script_vm.team_type_definition(team_type).unwrap();
+        let team_type = sim
+            .team_script_vm
+            .vm()
+            .team_type_definition(team_type)
+            .unwrap();
         factories_admit(
             &sim.substrate.entities,
             &sim.interner,
@@ -419,7 +454,7 @@ fn ares_team_factory_admission_honours_the_entry_count_build_limit() {
             &sim.production,
             &sim.session,
             &sim.debug_tools,
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             &sim.houses,
             &sim.trigger_runtime,
             &sim.ext_modules,

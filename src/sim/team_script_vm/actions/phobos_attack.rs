@@ -100,7 +100,7 @@ impl Simulation {
     /// unarmed, and any airport-bound landed aircraft is below its type's
     /// `Ammo=`. The last one is not `team_out_of_ammo`'s all-members test.
     fn phobos_team_flags(&self, team_id: u64, rules: &RuleSet) -> (bool, bool, bool) {
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
             return (false, true, false);
         };
         let members: Vec<u64> = team.members.iter().map(|member| member.id).collect();
@@ -151,7 +151,7 @@ impl Simulation {
     /// state, so the action never actually creates a 30-frame wait; VERA
     /// reproduces that Phobos behavior.
     pub(super) fn team_action_phobos_wait_if_no_target(&mut self, team_id: u64, argument: i32) {
-        let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
+        let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) else {
             return;
         };
         team.phobos_wait_no_target_attempts = if argument <= 0 { -1 } else { argument };
@@ -168,6 +168,7 @@ impl Simulation {
     ) {
         let Some(owner) = self
             .team_script_vm
+            .vm()
             .teams
             .get(&team_id)
             .map(|team| team.owner())
@@ -179,7 +180,7 @@ impl Simulation {
         if let Some(house) = self.houses.get_mut(&owner) {
             house.set_force_only_target_house_enemy(mode, random_value);
         }
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+        if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
             team.advance_pending = true;
         }
     }
@@ -203,9 +204,10 @@ impl Simulation {
         // line and selects again; a non-repeat action completes.
         if self
             .team_script_vm
+            .vm_mut()
             .take_phobos_last_kill_was_team_target(team_id)
         {
-            if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+            if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                 team.focus = None;
                 team.mission_target = None;
                 if !profile.repeat {
@@ -223,7 +225,7 @@ impl Simulation {
         // `Mission_Attack`, so a plain list action never inherits one.
         if profile.list
             && !profile.random
-            && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
+            && let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id)
         {
             team.phobos_attack_item = None;
         }
@@ -232,7 +234,7 @@ impl Simulation {
         // is false for the never-started timer, and nothing starts it, so this
         // arm and both no-target arms below are skipped; 12000 never pauses.
         let no_wait_loop = {
-            let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
+            let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) else {
                 return;
             };
             if team.phobos_wait_no_target_counter > 0 {
@@ -249,7 +251,7 @@ impl Simulation {
                 false
             }
         };
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
             return;
         };
         let mut had_target = team.focus.is_some();
@@ -258,7 +260,7 @@ impl Simulation {
             if !self.phobos_focus_available(target) {
                 // `Mission_Attack`'s head clears an unavailable focus and
                 // selects again in the same visit.
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                     team.focus = None;
                     team.mission_target = None;
                 }
@@ -267,7 +269,7 @@ impl Simulation {
                 // `Mission_Attack` 333–450: an immune, friendly or
                 // non-targetable focus is cleared and the visit ends; the next
                 // visit selects a new one.
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                     team.focus = None;
                     team.mission_target = None;
                 }
@@ -282,7 +284,7 @@ impl Simulation {
                 PhobosAttackAcquire::Finish { clear_wait } => {
                     // `Mission_Attack`'s no-leader arm clears the waits and
                     // the pick; a failed random draw steps without doing so.
-                    if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                    if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                         if clear_wait {
                             team.phobos_wait_no_target_attempts = 0;
                             team.phobos_wait_no_target_counter = 0;
@@ -311,7 +313,7 @@ impl Simulation {
                         &self.terrain_objects,
                         &self.session,
                         &self.house_alliances,
-                        &mut self.team_script_vm,
+                        self.team_script_vm.vm_mut(),
                         &self.houses,
                         self.map.resolved_terrain.as_ref(),
                         self.map.overlay_grid.as_ref(),
@@ -323,12 +325,12 @@ impl Simulation {
                 }
             }
         }
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
             return;
         };
         let has_target = team.focus.is_some() || team.mission_target.is_some();
         {
-            let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
+            let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) else {
                 return;
             };
             if acquired {
@@ -365,7 +367,7 @@ impl Simulation {
         self.team_coordinate_attack(team_id, rules, frame_effects);
         if rules.phobos() {
             if self.phobos_adjust_member_missions(team_id, rules, frame_effects, had_target) {
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                     // Phobos' underwater arm forces the action to finish on the
                     // next line; the shared attack target was already cleared
                     // for that member.
@@ -376,7 +378,7 @@ impl Simulation {
         }
         if profile.repeat
             && had_target
-            && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
+            && let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id)
             && team.focus.is_none()
             && team.mission_target.is_none()
         {
@@ -386,7 +388,7 @@ impl Simulation {
             team.advance_pending = false;
         }
         if !profile.repeat
-            && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
+            && let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id)
             && team.focus.is_none()
             && team.mission_target.is_none()
         {
@@ -444,7 +446,7 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.entities,
                 &self.interner,
-                &self.team_script_vm,
+                self.team_script_vm.vm(),
                 team_id,
                 rules,
             );
@@ -528,7 +530,7 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
             return;
         };
         let members: Vec<u64> = team.members().collect();
@@ -584,7 +586,7 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
         force_next_on_underwater: bool,
     ) -> bool {
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
             return false;
         };
         let Some(TeamTarget::Object(target_id)) = team.focus else {
@@ -756,7 +758,7 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.entities,
                 &self.interner,
-                &self.team_script_vm,
+                self.team_script_vm.vm(),
                 team_id,
                 rules,
             );
@@ -801,6 +803,7 @@ impl Simulation {
             let item = if profile.random {
                 let stored = self
                     .team_script_vm
+                    .vm()
                     .teams
                     .get(&team_id)
                     .and_then(|team| team.phobos_attack_item)
@@ -824,7 +827,7 @@ impl Simulation {
         };
         let (list_index, target_item) = target_item.unwrap_or((0, None));
         let mission = team_phobos_attack_mission(
-            &self.team_script_vm,
+            self.team_script_vm.vm(),
             team_id,
             target_type,
             profile.list.then_some(list_index),
@@ -846,7 +849,7 @@ impl Simulation {
             &self.fog,
             &self.house_alliances,
             &self.active_wave_links,
-            &self.team_script_vm,
+            self.team_script_vm.vm(),
             &self.houses,
             &mut self.scan_batch,
             self.map.zone_grid.as_ref(),
@@ -862,7 +865,7 @@ impl Simulation {
         );
         if target.is_some()
             && profile.random
-            && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
+            && let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id)
         {
             team.phobos_attack_item = target_item;
         }

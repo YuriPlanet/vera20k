@@ -34,7 +34,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let vm = &mut self.team_script_vm;
+        let vm = self.team_script_vm.vm_mut();
         let Some(team) = vm.teams.get_mut(&team_id) else {
             return;
         };
@@ -75,7 +75,7 @@ impl Simulation {
             // The walk reads the team and the member once, and again only
             // after a call that can change them.
             for (position, &member) in members.iter().enumerate() {
-                let vm = &self.team_script_vm;
+                let vm = self.team_script_vm.vm();
                 let Some(team) = vm.teams.get(&team_id) else {
                     break 'walk;
                 };
@@ -96,7 +96,7 @@ impl Simulation {
                         &self.session,
                         &self.object_placement_scope,
                         &self.house_alliances,
-                        &mut self.team_script_vm,
+                        self.team_script_vm.vm_mut(),
                         &self.houses,
                         &self.map,
                         team_id,
@@ -114,8 +114,8 @@ impl Simulation {
                     };
                     entity = joining;
                     initiated =
-                        team_member_initiated(&self.team_script_vm, team_id, position, member);
-                    base_stray = team_stray(&self.team_script_vm, team_id, rules);
+                        team_member_initiated(self.team_script_vm.vm(), team_id, position, member);
+                    base_stray = team_stray(self.team_script_vm.vm(), team_id, rules);
                     stray = base_stray;
                 }
                 let unload = MissionType::Unload as i32;
@@ -415,7 +415,7 @@ impl Simulation {
                     }
                 }
             }
-            if let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
+            if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id)
                 && found
                 && finished
                 && team.formed
@@ -423,7 +423,7 @@ impl Simulation {
                 team.advance_pending = true;
             }
         }
-        self.team_script_vm.restore_member_ids(members);
+        self.team_script_vm.vm_mut().restore_member_ids(members);
     }
 }
 

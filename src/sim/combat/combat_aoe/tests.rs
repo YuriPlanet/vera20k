@@ -1117,6 +1117,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
             let script = world.interner.intern("ScatterFixture");
             world
                 .team_script_vm
+                .vm_mut()
                 .create_team(victim_house, script, vec![2], 0);
         }
         let before_rng = world.scenario_rng.state();

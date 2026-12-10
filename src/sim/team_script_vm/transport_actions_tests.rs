@@ -89,7 +89,7 @@ impl Fixture {
         sim.resolve_type_handles(&rules);
         install_team_ai_registry(
             &mut sim.interner,
-            &mut sim.team_script_vm,
+            sim.team_script_vm.vm_mut(),
             &mut sim.trigger_runtime,
             &registry,
             &rules,
@@ -120,9 +120,12 @@ impl Fixture {
             })
             .collect();
         let team_type = self.sim.interner.intern("CARRY");
-        self.sim
-            .team_script_vm
-            .create_team_from_type(self.owner, team_type, &candidates, 0)
+        self.sim.team_script_vm.vm_mut().create_team_from_type(
+            self.owner,
+            team_type,
+            &candidates,
+            0,
+        )
     }
 
     /// Put `count` new E1 aboard `transport` as boarding leaves them:
@@ -171,6 +174,7 @@ impl Fixture {
     fn cursor(&self, team: u64) -> i32 {
         self.sim
             .team_script_vm
+            .vm()
             .team(team)
             .map_or(i32::MIN, |team| team.cursor())
     }
@@ -178,6 +182,7 @@ impl Fixture {
     fn members(&self, team: u64) -> Vec<u64> {
         self.sim
             .team_script_vm
+            .vm()
             .team(team)
             .map(|team| team.members().collect())
             .unwrap_or_default()
@@ -279,7 +284,15 @@ fn the_passengers_are_sent_aboard_one_per_update_and_leave_the_team() {
     let mut aboard = f.cargo(apc);
     aboard.sort_unstable();
     assert_eq!(aboard, [first, second]);
-    assert!(f.sim.team_script_vm.team(team).unwrap().refusal().is_none());
+    assert!(
+        f.sim
+            .team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .refusal()
+            .is_none()
+    );
     assert_eq!(f.entity(apc).archive_target(), None);
 }
 
@@ -318,7 +331,7 @@ fn retail_team_ai() -> Option<(RuleSet, Simulation)> {
     sim.resolve_type_handles(&rules);
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &mut sim.trigger_runtime,
         &registry,
         &rules,
@@ -334,7 +347,7 @@ fn the_retail_transport_scripts_run_ported_actions() {
     let Some((_, sim)) = retail_team_ai() else {
         return;
     };
-    let vm = &sim.team_script_vm;
+    let vm = sim.team_script_vm.vm();
     for ares_way in [false, true] {
         let mut transport_teams = 0;
         let mut first_unported = std::collections::BTreeMap::new();
@@ -371,7 +384,7 @@ fn the_retail_deploy_teams_bring_members_action_9_deploys() {
     let Some((rules, sim)) = retail_team_ai() else {
         return;
     };
-    let vm = &sim.team_script_vm;
+    let vm = sim.team_script_vm.vm();
     let mut teams: Vec<(&str, Vec<(&str, i32, bool, bool)>)> = vm
         .team_types
         .values()
@@ -618,7 +631,7 @@ impl OracleTeam {
         sim.resolve_type_handles(&rules);
         install_team_ai_registry(
             &mut sim.interner,
-            &mut sim.team_script_vm,
+            sim.team_script_vm.vm_mut(),
             &mut sim.trigger_runtime,
             &registry,
             &rules,
@@ -717,10 +730,11 @@ impl OracleTeam {
         let script = sim.interner.intern("ROW_S");
         let team = sim
             .team_script_vm
+            .vm_mut()
             .create_team(owner, script, members.clone(), 0);
         let team_type = sim.interner.intern("ROW");
         let task_force = sim.interner.intern("ROW_TF");
-        let state = sim.team_script_vm.teams.get_mut(&team).unwrap();
+        let state = sim.team_script_vm.vm_mut().teams.get_mut(&team).unwrap();
         state.team_type_id = Some(team_type);
         state.task_force_id = Some(task_force);
         state.zone = Some(TeamTarget::Object(zone));
@@ -741,7 +755,7 @@ impl OracleTeam {
     }
 
     fn finished(&self) -> bool {
-        self.sim.team_script_vm.teams[&self.team].advance_pending
+        self.sim.team_script_vm.vm().teams[&self.team].advance_pending
     }
 
     /// Each member as the row's events leave it: its NavCom, its target
@@ -754,7 +768,7 @@ impl OracleTeam {
     /// (an archive in another cell sends an infantryman there; an aircraft's
     /// Retreat refuses the Move after it), are not compared.
     fn check(&self, row: &serde_json::Value, case: usize, loading: bool) {
-        let state = &self.sim.team_script_vm.teams[&self.team];
+        let state = &self.sim.team_script_vm.vm().teams[&self.team];
         assert_eq!(
             self.finished(),
             int(&row["finished"]) != 0,
@@ -933,7 +947,7 @@ fn load_onto_transport_matches_the_original() {
             &team.sim.session,
             &team.sim.object_placement_scope,
             &team.sim.house_alliances,
-            &mut team.sim.team_script_vm,
+            team.sim.team_script_vm.vm_mut(),
             &team.sim.houses,
             &team.sim.map,
             team.team,
@@ -954,7 +968,7 @@ fn wait_until_loaded_matches_the_original() {
         crate::sim::world::Simulation::team_action_wait_until_loaded(
             &team.sim.interner,
             &team.sim.substrate,
-            &mut team.sim.team_script_vm,
+            team.sim.team_script_vm.vm_mut(),
             team.team,
             &team.rules,
         );

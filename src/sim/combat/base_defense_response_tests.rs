@@ -71,7 +71,7 @@ fn respond(sim: &mut Simulation, rules: &RuleSet) {
         &sim.fog,
         &sim.house_alliances,
         &sim.active_wave_links,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &sim.houses,
         &sim.map,
         &sim.power_states,
@@ -173,7 +173,7 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
         category: ObjectCategory::Infantry,
         id: member_type,
     };
-    teams.register_script(TeamScriptDefinition {
+    teams.vm_mut().register_script(TeamScriptDefinition {
         id: script_id,
         source: TeamAiDefinitionSource::FixedAimd,
         actions: vec![TeamScriptAction {
@@ -181,7 +181,7 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
             argument: 0,
         }],
     });
-    teams.register_task_force(TeamTaskForceDefinition {
+    teams.vm_mut().register_task_force(TeamTaskForceDefinition {
         id: task_force_id,
         source: TeamAiDefinitionSource::FixedAimd,
         group: -1,
@@ -190,7 +190,7 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
             count: 1,
         }],
     });
-    teams.register_team_type(TeamTypeDefinition {
+    teams.vm_mut().register_team_type(TeamTypeDefinition {
         id: team_type_id,
         script_id,
         task_force_id,
@@ -202,7 +202,7 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
         base_zone_relation_enforced: true,
         transport_crossing_required: false,
     });
-    let team_id = teams.create_team_from_type(
+    let team_id = teams.vm_mut().create_team_from_type(
         victim_owner,
         team_type_id,
         &[TeamScriptMember {
@@ -216,9 +216,17 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
 
     respond(&mut sim, &rules);
 
-    assert!(sim.team_script_vm.team(team_id).unwrap().member_count() == 0);
+    assert!(
+        sim.team_script_vm
+            .vm()
+            .team(team_id)
+            .unwrap()
+            .member_count()
+            == 0
+    );
     assert_eq!(
         sim.team_script_vm
+            .vm()
             .team(team_id)
             .unwrap()
             .response_suspension_state(),
@@ -404,7 +412,7 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
         test_intern("LOW_TEAM"),
     );
     let teams = &mut sim.team_script_vm;
-    teams.register_script(TeamScriptDefinition {
+    teams.vm_mut().register_script(TeamScriptDefinition {
         id: script_id,
         source: TeamAiDefinitionSource::FixedAimd,
         actions: vec![TeamScriptAction {
@@ -412,7 +420,7 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
             argument: 0,
         }],
     });
-    teams.register_task_force(TeamTaskForceDefinition {
+    teams.vm_mut().register_task_force(TeamTaskForceDefinition {
         id: task_force_id,
         source: TeamAiDefinitionSource::FixedAimd,
         group: -1,
@@ -421,7 +429,7 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
             count: 1,
         }],
     });
-    teams.register_team_type(TeamTypeDefinition {
+    teams.vm_mut().register_team_type(TeamTypeDefinition {
         id: team_type_id,
         script_id,
         task_force_id,
@@ -433,7 +441,7 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
         base_zone_relation_enforced: true,
         transport_crossing_required: false,
     });
-    let team_id = teams.create_team_from_type(
+    let team_id = teams.vm_mut().create_team_from_type(
         test_intern("Victim"),
         team_type_id,
         &[TeamScriptMember {
@@ -446,7 +454,14 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
 
     respond(&mut sim, &rules);
 
-    assert_eq!(sim.team_script_vm.team(team_id).unwrap().member_count(), 0);
+    assert_eq!(
+        sim.team_script_vm
+            .vm()
+            .team(team_id)
+            .unwrap()
+            .member_count(),
+        0
+    );
     let defender = sim.substrate.entities.get(3).unwrap();
     assert_eq!(defender.attack_target.target(), Some(TargetKind::Entity(2)));
     assert_eq!(
