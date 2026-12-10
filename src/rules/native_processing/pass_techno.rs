@@ -644,14 +644,12 @@ impl RulesPassProcessor {
                         read_member(&mut self.families, family, index)
                             .unit_shp
                             .read_pass(fixed_art.section_or_empty(&image), has_turret);
-                        #[cfg(feature = "phobos")]
-                        {
-                            let _phobos = crate::rules::ares_switch::not_ares_reads();
-                            // `UnitTypeExt::LoadFromINI` reads the three
-                            // `OreGathering.*` vectors in this order at the end
-                            // of the UnitType body. An absent key retains the
-                            // whole list; a present one replaces it, dropping
-                            // any `Anims=` token the AnimType array lacks.
+                        // `UnitTypeExt::LoadFromINI` reads the three
+                        // `OreGathering.*` vectors in this order at the end
+                        // of the UnitType body. An absent key retains the
+                        // whole list; a present one replaces it, dropping
+                        // any `Anims=` token the AnimType array lacks.
+                        let gathering = crate::rules::phobos_switch::phobos_read(|| {
                             let mut gathering =
                                 self.family_mut(family)[index].ore_gathering.clone();
                             if let Some(anims) = self.resolve_existing_list_from(
@@ -663,17 +661,18 @@ impl RulesPassProcessor {
                                 gathering.anims = anims;
                             }
                             if let Some(tiberiums) =
-                                raw.read_ares_int_list("OreGathering.Tiberiums")
+                                raw.read_phobos_int_list("OreGathering.Tiberiums")
                             {
                                 gathering.tiberiums = tiberiums;
                             }
                             if let Some(frames) =
-                                raw.read_ares_int_list("OreGathering.FramesPerDir")
+                                raw.read_phobos_int_list("OreGathering.FramesPerDir")
                             {
                                 gathering.frames_per_dir = frames;
                             }
-                            self.family_mut(family)[index].ore_gathering = gathering;
-                        }
+                            gathering
+                        });
+                        self.family_mut(family)[index].ore_gathering = gathering;
                     }
                     RulesTypeFamily::Infantry => {
                         if let Some(weapon) = self.resolve_scalar_from(

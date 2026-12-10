@@ -549,7 +549,6 @@ pub struct ProcessedType {
     pub(super) super_weapon_phobos_availability: PhobosSuperWeaponAvailability,
     pub(super) additional_super_weapons: Vec<String>,
     /// Phobos `UnitTypeExt`'s three `OreGathering.*` vectors.
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     pub(super) ore_gathering: crate::rules::object_type::PhobosOreGathering,
     /// Phobos `TechnoTypeExt::LoadFromINIFile`'s insignia block. Its
@@ -1182,7 +1181,6 @@ impl ProcessedType {
             #[cfg(feature = "phobos")]
             super_weapon_phobos_availability: PhobosSuperWeaponAvailability::default(),
             additional_super_weapons: Vec::new(),
-            #[cfg(feature = "phobos")]
             ore_gathering: crate::rules::object_type::PhobosOreGathering::default(),
             phobos_insignia: Default::default(),
             ares_insignia: Default::default(),

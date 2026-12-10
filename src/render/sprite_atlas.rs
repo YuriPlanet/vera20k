@@ -3980,7 +3980,6 @@ pub fn canonical_infantry_facing(facing: u8) -> u8 {
 /// palette rows and caller-context placement; no second image cache is needed.
 /// Source: Phobos b90ab4bc, src/Ext/TechnoType/Hooks.cpp
 /// (UnitClass_DrawIt_OreGath).
-#[cfg(feature = "phobos")]
 fn register_custom_harvest_frames(
     needed: &mut HashSet<ShpSpriteKey>,
     files: &mut ShpFiles,

@@ -64,6 +64,37 @@ fn the_enemy_insignia_switch_is_shared_but_draw_insignia_is_phobos() {
     assert!(draw.phobos(), "DrawInsignia.OnlyOnSelected turns Phobos on");
 }
 
+/// The three `OreGathering.*` lists are UnitTypeExt keys: a VehicleType key
+/// alone selects Phobos, the rules projection retains the lists, and the
+/// gather-overlay asset preload follows the runtime switch rather than a build
+/// feature.
+#[test]
+fn ore_gathering_keys_are_a_runtime_phobos_feature() {
+    let ini = "[Animations]\n0=GATHER\n\
+               [VehicleTypes]\n0=HARV\n\
+               [HARV]\nStrength=300\nHarvester=yes\n\
+               OreGathering.Anims=GATHER\n\
+               OreGathering.Tiberiums=0,1\n\
+               OreGathering.FramesPerDir=12\n";
+    let rules = rules_with(ini);
+    assert!(
+        rules.phobos(),
+        "OreGathering keys turn Phobos on without [General] Phobos="
+    );
+    let harv = rules.object("HARV").expect("HARV is a VehicleType");
+    assert_eq!(harv.ore_gathering().anims, ["GATHER"]);
+    assert_eq!(harv.ore_gathering().tiberiums, [0, 1]);
+    assert_eq!(harv.ore_gathering().frames_per_dir, [12]);
+    assert_eq!(rules.harvest_overlay_anim_types(), ["GATHER"]);
+
+    let off = rules_with(&format!("[General]\nPhobos=no\n{ini}"));
+    assert!(!off.phobos(), "[General] Phobos=no keeps the extension off");
+    assert!(
+        off.harvest_overlay_anim_types().is_empty(),
+        "the custom gather overlay is not preloaded when Phobos is off"
+    );
+}
+
 /// `[General] Ares=`, `Kratos=` and `Phobos=` play their extension with its
 /// default values even where the game holds no key of theirs, and `no` keeps it
 /// off. The key is a plain read: writing it does not make it a detection key.
