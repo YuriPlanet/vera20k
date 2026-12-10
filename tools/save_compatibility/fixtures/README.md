@@ -66,6 +66,7 @@ and executes the saved command before it accepts the fixture.
 | `bot-seats-05756bb86.sav` | `05756bb86` (Wasm bot seats, RFC 0001 6j) | `skirmish` |
 | `phobos-shields-c6e403ccd.sav` | `c6e403ccd` (Phobos shields, PR #5984) | `skirmish` |
 | `phobos-ore-spawners-0e5acfe8e.sav` | `0e5acfe8e` (Phobos ore spawners, PR #6010) | `skirmish` |
+| `phobos-jumpjet-climb.sav` | `79d3e9df51` (Phobos jumpjet climb and crash rotation) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm

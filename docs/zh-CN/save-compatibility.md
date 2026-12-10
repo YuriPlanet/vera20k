@@ -26,6 +26,8 @@ lang: zh-CN
 
 布局 `0xB868EF26` 将 Phobos AttachEffect 列表与 Extra Upgrade Crates 写入器合并。布局 `0xE0D664DC` 增加 Phobos 超级武器侧边栏的折叠标志（`SavedSidebarOrder::sw_sidebar_expanded`）。`0xB868EF26` 或任何保存了侧边栏顺序的更旧布局转换时，侧边栏均为展开；转换器会插入缺失的标志，而不是猜测折叠状态。没有保留侧边栏顺序的存档也仍以展开状态开始新场景。
 
+布局 `0x86453A26` 保存每个喷气机的 Phobos `CrashROT=`：保存的 `JumpjetFlightParams.crash_rot` 在非负时替代原版 `0x2D00` 的每帧坠毁旋转。矿车生成器写入器 `0xCD11912E` 及所有更旧存档缺少该值；转换读取 `-1`，因此这些喷气机保留原版旋转。新存档在加载后保留该值。
+
 用以下命令运行菜单和兼容性测试。
 
 ```sh
