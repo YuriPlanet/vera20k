@@ -24,7 +24,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 impl LiveService {
-    pub(crate) fn new(build_version: String) -> Result<Self> {
+    pub fn new(build_version: String) -> Result<Self> {
         Self::open(None, build_version)
     }
 
@@ -34,7 +34,7 @@ impl LiveService {
         target_arch = "wasm32",
         target_os = "unknown"
     ))]
-    pub(crate) fn open(_service_url: Option<&str>, _build_version: String) -> Result<Self> {
+    pub fn open(_service_url: Option<&str>, _build_version: String) -> Result<Self> {
         anyhow::bail!("Online play is unavailable in the single-player browser build")
     }
 
@@ -44,7 +44,7 @@ impl LiveService {
         not(all(target_arch = "wasm32", target_os = "unknown")),
         feature = "wasm-net"
     ))]
-    pub(crate) fn open(service_url: Option<&str>, build_version: String) -> Result<Self> {
+    pub fn open(service_url: Option<&str>, build_version: String) -> Result<Self> {
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
         let lobby = match service_url {
             Some(url) => url.to_owned(),
@@ -142,122 +142,122 @@ impl LiveService {
         }
     }
 
-    pub(crate) fn build_version(&self) -> &str {
+    pub fn build_version(&self) -> &str {
         &self.build_version
     }
 
-    pub(crate) fn lobby(&self) -> &str {
+    pub fn lobby(&self) -> &str {
         &self.lobby
     }
 
-    pub(crate) fn match_id(&self) -> Option<&str> {
+    pub fn match_id(&self) -> Option<&str> {
         self.match_id.as_deref()
     }
 
-    pub(crate) fn next_request_id(&self) -> u64 {
+    pub fn next_request_id(&self) -> u64 {
         self.next_request
     }
 
-    pub(crate) fn auth_attempt(&self) -> u64 {
+    pub fn auth_attempt(&self) -> u64 {
         self.auth_attempt
     }
 
-    pub(crate) fn bump_auth_attempt(&mut self) -> u64 {
+    pub fn bump_auth_attempt(&mut self) -> u64 {
         self.auth_attempt = self.auth_attempt.wrapping_add(1);
         self.auth_attempt
     }
 
-    pub(crate) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.revision
     }
 
-    pub(crate) fn set_revision(&mut self, revision: u64) {
+    pub fn set_revision(&mut self, revision: u64) {
         self.revision = revision;
     }
 
-    pub(crate) fn player_id(&self) -> &str {
+    pub fn player_id(&self) -> &str {
         &self.player_id
     }
 
-    pub(crate) fn set_player_id(&mut self, player_id: String) {
+    pub fn set_player_id(&mut self, player_id: String) {
         self.player_id = player_id;
     }
 
-    pub(crate) fn member_id(&self, lowercase_name: &str) -> Option<&String> {
+    pub fn member_id(&self, lowercase_name: &str) -> Option<&String> {
         self.member_ids.get(lowercase_name)
     }
 
-    pub(crate) fn set_member_ids(&mut self, ids: BTreeMap<String, String>) {
+    pub fn set_member_ids(&mut self, ids: BTreeMap<String, String>) {
         self.member_ids = ids;
     }
 
-    pub(crate) fn insert_member_id(&mut self, lowercase_name: String, player_id: String) {
+    pub fn insert_member_id(&mut self, lowercase_name: String, player_id: String) {
         self.member_ids.insert(lowercase_name, player_id);
     }
 
-    pub(crate) fn remove_member_id(&mut self, lowercase_name: &str) {
+    pub fn remove_member_id(&mut self, lowercase_name: &str) {
         self.member_ids.remove(lowercase_name);
     }
 
-    pub(crate) fn try_recv_response(&self) -> Option<http::Response> {
+    pub fn try_recv_response(&self) -> Option<http::Response> {
         self.responses.try_recv().ok()
     }
 
-    pub(crate) fn send_request(&self, request: http::Request) -> Result<()> {
+    pub fn send_request(&self, request: http::Request) -> Result<()> {
         self.requests
             .send(request)
             .map_err(|_| anyhow!("the match service worker stopped"))
     }
 
-    pub(crate) fn room(&self) -> &RoomAgreement {
+    pub fn room(&self) -> &RoomAgreement {
         &self.room
     }
 
-    pub(crate) fn room_mut(&mut self) -> &mut RoomAgreement {
+    pub fn room_mut(&mut self) -> &mut RoomAgreement {
         &mut self.room
     }
 
-    pub(crate) fn reset_room(&mut self) {
+    pub fn reset_room(&mut self) {
         self.room = RoomAgreement::default();
     }
 
-    pub(crate) fn start_preparation(&self) -> Option<&StartPreparation> {
+    pub fn start_preparation(&self) -> Option<&StartPreparation> {
         self.start_preparation.as_ref()
     }
 
-    pub(crate) fn start_preparation_mut(&mut self) -> Option<&mut StartPreparation> {
+    pub fn start_preparation_mut(&mut self) -> Option<&mut StartPreparation> {
         self.start_preparation.as_mut()
     }
 
-    pub(crate) fn take_start_preparation(&mut self) -> Option<StartPreparation> {
+    pub fn take_start_preparation(&mut self) -> Option<StartPreparation> {
         self.start_preparation.take()
     }
 
-    pub(crate) fn set_start_preparation(&mut self, preparation: Option<StartPreparation>) {
+    pub fn set_start_preparation(&mut self, preparation: Option<StartPreparation>) {
         self.start_preparation = preparation;
     }
 
-    pub(crate) fn locally_refused_start(&self) -> bool {
+    pub fn locally_refused_start(&self) -> bool {
         self.locally_refused_start
     }
 
-    pub(crate) fn take_locally_refused_start(&mut self) -> bool {
+    pub fn take_locally_refused_start(&mut self) -> bool {
         std::mem::take(&mut self.locally_refused_start)
     }
 
-    pub(crate) fn pending(&self) -> Option<&PendingStart> {
+    pub fn pending(&self) -> Option<&PendingStart> {
         self.pending.as_ref()
     }
 
-    pub(crate) fn pending_mut(&mut self) -> Option<&mut PendingStart> {
+    pub fn pending_mut(&mut self) -> Option<&mut PendingStart> {
         self.pending.as_mut()
     }
 
-    pub(crate) fn take_pending(&mut self) -> Option<PendingStart> {
+    pub fn take_pending(&mut self) -> Option<PendingStart> {
         self.pending.take()
     }
 
-    pub(crate) fn set_pending(&mut self, pending: Option<PendingStart>) {
+    pub fn set_pending(&mut self, pending: Option<PendingStart>) {
         self.pending = pending;
     }
 
@@ -265,7 +265,7 @@ impl LiveService {
     /// fails admission locally cancels the lobby's pending match via `finish`
     /// (`abortPending`) without leaving the room. Resumed matches are already
     /// playing on the lobby and must not be forfeited by a failed reconnect.
-    pub(crate) fn pending_abort_match_id(&self) -> Option<String> {
+    pub fn pending_abort_match_id(&self) -> Option<String> {
         self.pending
             .as_ref()
             .filter(|pending| {
@@ -274,39 +274,39 @@ impl LiveService {
             .map(|pending| pending.match_id.clone())
     }
 
-    pub(crate) fn switching_room_mut(&mut self) -> Option<&mut RetryingCommand> {
+    pub fn switching_room_mut(&mut self) -> Option<&mut RetryingCommand> {
         self.switching_room.as_mut()
     }
 
-    pub(crate) fn set_switching_room(&mut self, command: Option<RetryingCommand>) {
+    pub fn set_switching_room(&mut self, command: Option<RetryingCommand>) {
         self.switching_room = command;
     }
 
-    pub(crate) fn finishing(&self) -> Option<&RetryingCommand> {
+    pub fn finishing(&self) -> Option<&RetryingCommand> {
         self.finishing.as_ref()
     }
 
-    pub(crate) fn cleanup_settled(&self) -> bool {
+    pub fn cleanup_settled(&self) -> bool {
         self.finishing.is_none() && self.leaving.is_none()
     }
 
-    pub(crate) fn maps(&self) -> &maps::Transfers {
+    pub fn maps(&self) -> &maps::Transfers {
         &self.maps
     }
 
-    pub(crate) fn maps_mut(&mut self) -> &mut maps::Transfers {
+    pub fn maps_mut(&mut self) -> &mut maps::Transfers {
         &mut self.maps
     }
 
-    pub(crate) fn take_maps(&mut self) -> maps::Transfers {
+    pub fn take_maps(&mut self) -> maps::Transfers {
         std::mem::take(&mut self.maps)
     }
 
-    pub(crate) fn put_maps(&mut self, transfers: maps::Transfers) {
+    pub fn put_maps(&mut self, transfers: maps::Transfers) {
         self.maps = transfers;
     }
 
-    pub(crate) fn request_translation(
+    pub fn request_translation(
         &mut self,
         text: &[u16],
         target: ChatLanguage,
@@ -317,7 +317,7 @@ impl LiveService {
             .request(&self.requests, text, target, line, now);
     }
 
-    pub(crate) fn translation_reply(
+    pub fn translation_reply(
         &mut self,
         id: u64,
         outcome: Result<ChatReply, http::TranslateFailure>,
@@ -326,62 +326,62 @@ impl LiveService {
         self.translations.reply(id, outcome, now)
     }
 
-    pub(crate) fn spawned(&self) -> bool {
+    pub fn spawned(&self) -> bool {
         self.spawned
     }
 
-    pub(crate) fn set_back_to_room(&mut self, back_to_room: bool) {
+    pub fn set_back_to_room(&mut self, back_to_room: bool) {
         if !self.spawned {
             self.back_to_room = back_to_room;
         }
     }
 
-    pub(crate) fn relay_timeout(&self) -> Duration {
+    pub fn relay_timeout(&self) -> Duration {
         self.relay_timeout
     }
 
-    pub(crate) fn set_left_for_match(&mut self, value: bool) {
+    pub fn set_left_for_match(&mut self, value: bool) {
         self.left_for_match = value;
     }
 
-    pub(crate) fn signing_in_remembered(&self) -> bool {
+    pub fn signing_in_remembered(&self) -> bool {
         self.signing_in_remembered
     }
 
-    pub(crate) fn set_signing_in_remembered(&mut self, value: bool) {
+    pub fn set_signing_in_remembered(&mut self, value: bool) {
         self.signing_in_remembered = value;
     }
 
-    pub(crate) fn signing_in_launcher(&self) -> bool {
+    pub fn signing_in_launcher(&self) -> bool {
         self.signing_in_launcher
     }
 
-    pub(crate) fn set_signing_in_launcher(&mut self, value: bool) {
+    pub fn set_signing_in_launcher(&mut self, value: bool) {
         self.signing_in_launcher = value;
     }
 
-    pub(crate) fn take_signing_in_launcher(&mut self) -> bool {
+    pub fn take_signing_in_launcher(&mut self) -> bool {
         std::mem::take(&mut self.signing_in_launcher)
     }
 
-    pub(crate) fn watching(&self) -> Option<&Watching> {
+    pub fn watching(&self) -> Option<&Watching> {
         self.watching.as_ref()
     }
 
-    pub(crate) fn watching_mut(&mut self) -> Option<&mut Watching> {
+    pub fn watching_mut(&mut self) -> Option<&mut Watching> {
         self.watching.as_mut()
     }
 
-    pub(crate) fn spawned_watch(&self) -> Option<&str> {
+    pub fn spawned_watch(&self) -> Option<&str> {
         self.spawned_watch.as_deref()
     }
 
-    pub(crate) fn set_relay_renewal_due(&mut self, due: Option<u32>) {
+    pub fn set_relay_renewal_due(&mut self, due: Option<u32>) {
         self.relay_renewal_due = due;
     }
 
     /// Configure an external launch's worker state before adopting its bearer.
-    pub(crate) fn configure_spawned(
+    pub fn configure_spawned(
         &mut self,
         back_to_room: bool,
         admission_timeout: Duration,
@@ -409,19 +409,19 @@ impl LiveService {
 
     /// The first lobby-upgrade refusal of this sign-in, as one notice; the
     /// sign-in's later refused requests add none.
-    pub(crate) fn outdated_notice(&mut self, message: Option<&str>) -> Option<String> {
+    pub fn outdated_notice(&mut self, message: Option<&str>) -> Option<String> {
         (self.outdated_notice != Some(self.auth_attempt)).then(|| {
             self.outdated_notice = Some(self.auth_attempt);
             update_required_text(message)
         })
     }
 
-    pub(crate) fn publish_room_options(&mut self, options: wire::Options) {
+    pub fn publish_room_options(&mut self, options: wire::Options) {
         self.room.published_options =
             Some(self.retrying_command("options", json!({"options": options}), Instant::now()));
     }
 
-    pub(crate) fn is_room_publication(&self, id: u64) -> bool {
+    pub fn is_room_publication(&self, id: u64) -> bool {
         self.room
             .published_options
             .as_ref()
@@ -430,7 +430,7 @@ impl LiveService {
 
     /// A successful publication of the lobby's existing settings gets no new
     /// options event. Reapply the confirmed snapshot if the host retired its pin.
-    pub(crate) fn complete_room_publication(
+    pub fn complete_room_publication(
         &mut self,
         id: u64,
         session: &MatchSession,
@@ -458,7 +458,7 @@ impl LiveService {
 
     /// Only the latest room snapshot can retry. A delayed transient refusal
     /// of an older publication needs no notice or new request.
-    pub(crate) fn note_room_options_failure(
+    pub fn note_room_options_failure(
         &mut self,
         id: u64,
         failure: http::CommandFailure,
@@ -480,7 +480,7 @@ impl LiveService {
         retry
     }
 
-    pub(crate) fn poll_room_options(&mut self, now: Instant) {
+    pub fn poll_room_options(&mut self, now: Instant) {
         if self.leaving.is_some() || self.logging_out.is_some() {
             return;
         }
@@ -495,7 +495,7 @@ impl LiveService {
         }
     }
 
-    pub(crate) fn take_legacy_refusal(
+    pub fn take_legacy_refusal(
         &mut self,
         id: u64,
         watches: bool,
@@ -510,11 +510,11 @@ impl LiveService {
             .is_some_and(|sent| !watches && current().as_ref() == sent.payload.get("options"))
     }
 
-    pub(crate) fn command(&mut self, operation: &'static str, payload: Value) {
+    pub fn command(&mut self, operation: &'static str, payload: Value) {
         self.command_with_id(operation, payload);
     }
 
-    pub(crate) fn publish_options_agreement(
+    pub fn publish_options_agreement(
         &mut self,
         mut agreement: Value,
         status: u8,
@@ -530,14 +530,14 @@ impl LiveService {
         }
     }
 
-    pub(crate) fn command_with_id(&mut self, operation: &'static str, payload: Value) -> u64 {
+    pub fn command_with_id(&mut self, operation: &'static str, payload: Value) -> u64 {
         let id = self.next_request;
         self.next_request = self.next_request.wrapping_add(1);
         self.send_command(id, operation, payload);
         id
     }
 
-    pub(crate) fn send_command(&self, id: u64, operation: &'static str, payload: Value) {
+    pub fn send_command(&self, id: u64, operation: &'static str, payload: Value) {
         // A launcher's watcher's bearer acts as no player (docs/en/spawn.md
         // "Watching"); the worker refuses its commands too.
         if self.spawned_watch.is_some() {
@@ -551,7 +551,7 @@ impl LiveService {
     }
 
     /// Send a command its owner retries until it is acknowledged.
-    pub(crate) fn retrying_command(
+    pub fn retrying_command(
         &mut self,
         operation: &'static str,
         payload: Value,
@@ -570,7 +570,7 @@ impl LiveService {
     /// (`0x007A3B30`) table. Its one event answers both, so the shell's
     /// high-score request for the names it just asked the ladder about
     /// shares that command.
-    pub(crate) fn look_up_ladder(&mut self, names: Vec<String>, high_scores: bool) {
+    pub fn look_up_ladder(&mut self, names: Vec<String>, high_scores: bool) {
         if high_scores && self.ladder_lookup.take().as_ref() == Some(&names) {
             return;
         }
@@ -581,7 +581,7 @@ impl LiveService {
     /// The match returned to the shell: finish it, a lobby match with its
     /// result and winners. A spawned match reports when the process exits,
     /// and a watched one is only left.
-    pub(crate) fn match_returned(&mut self, (result, winners, decided): MatchReport, now: Instant) {
+    pub fn match_returned(&mut self, (result, winners, decided): MatchReport, now: Instant) {
         if self.stop_watching() {
             return;
         }
@@ -595,7 +595,7 @@ impl LiveService {
 
     /// Send the match's `finish`, its payload built once from what the match
     /// reported: every retry sends it as it was.
-    pub(crate) fn begin_finish(&mut self, now: Instant) {
+    pub fn begin_finish(&mut self, now: Instant) {
         let Some(match_id) = self.match_id.clone() else {
             return;
         };
@@ -619,14 +619,14 @@ impl LiveService {
     /// A lobby match this game plays, loads or shows the score of, whose
     /// `finish` has not begun. A launcher's match reports in its own result
     /// (`spawn_result.json`).
-    pub(crate) fn match_unfinished(&self) -> bool {
+    pub fn match_unfinished(&self) -> bool {
         !self.spawned && self.match_id.is_some() && self.finishing.is_none()
     }
 
     /// A lobby `game_started` is already committed for every member. If this
     /// game cannot adopt it, the existing authenticated `finish` cancels that
     /// exact pending match for everyone. Leave targets a room, not a match.
-    pub(crate) fn receive_lobby_start(
+    pub fn receive_lobby_start(
         &mut self,
         payload: Value,
         admit: impl FnOnce(&mut Self, wire::Start) -> Result<()>,
@@ -660,7 +660,7 @@ impl LiveService {
 
     /// Keep the network report of the lobby match whose transport just
     /// returned, for its `finish`; a finish already sent stays as it was.
-    pub(crate) fn keep_network_report(&mut self, report: Value) {
+    pub fn keep_network_report(&mut self, report: Value) {
         if self.match_unfinished() {
             self.network_quality = Some(report);
         }
@@ -696,7 +696,7 @@ impl LiveService {
         payload
     }
 
-    pub(crate) fn finish_completed(&mut self, id: u64) {
+    pub fn finish_completed(&mut self, id: u64) {
         if self
             .finishing
             .as_ref()
@@ -710,7 +710,7 @@ impl LiveService {
 
     /// True when the lobby refused `back_to_room` (a lobby from before rooms
     /// came back): the finish retries without it and the room is not kept.
-    pub(crate) fn finish_failed(
+    pub fn finish_failed(
         &mut self,
         id: u64,
         failure: http::CommandFailure,
@@ -760,24 +760,24 @@ impl LiveService {
 
     /// A room leave the shell asked for; one during a started match is noted
     /// for its `channel_left` ([`Self::room_closed`]).
-    pub(crate) fn leave_room(&mut self, now: Instant) {
+    pub fn leave_room(&mut self, now: Instant) {
         self.left_for_match |= self.match_id.is_some();
         self.begin_leave(now);
     }
 
     /// A `channel_left` closed the room under this client, rather than
     /// answering its own leave for its started match.
-    pub(crate) fn room_closed(&mut self) -> bool {
+    pub fn room_closed(&mut self) -> bool {
         !std::mem::take(&mut self.left_for_match)
     }
 
-    pub(crate) fn begin_leave(&mut self, now: Instant) {
+    pub fn begin_leave(&mut self, now: Instant) {
         if self.leaving.is_none() {
             self.leaving = Some(self.retrying_command("leave", json!({}), now));
         }
     }
 
-    pub(crate) fn leave_completed(&mut self, id: u64) {
+    pub fn leave_completed(&mut self, id: u64) {
         if self
             .leaving
             .as_ref()
@@ -787,19 +787,19 @@ impl LiveService {
         }
     }
 
-    pub(crate) fn leave_failed(&mut self, id: u64, now: Instant) {
+    pub fn leave_failed(&mut self, id: u64, now: Instant) {
         if let Some(leave) = self.leaving.as_mut().filter(|leave| leave.request_id == id) {
             leave.failed(now);
         }
     }
 
-    pub(crate) fn begin_logout(&mut self, now: Instant) {
+    pub fn begin_logout(&mut self, now: Instant) {
         if self.logging_out.is_none() {
             self.logging_out = Some(self.retrying_command("logout", json!({}), now));
         }
     }
 
-    pub(crate) fn logout_completed(&mut self, id: u64) {
+    pub fn logout_completed(&mut self, id: u64) {
         if self
             .logging_out
             .as_ref()
@@ -809,7 +809,7 @@ impl LiveService {
         }
     }
 
-    pub(crate) fn logout_failed(&mut self, id: u64, now: Instant) {
+    pub fn logout_failed(&mut self, id: u64, now: Instant) {
         if let Some(logout) = self
             .logging_out
             .as_mut()
@@ -819,7 +819,7 @@ impl LiveService {
         }
     }
 
-    pub(crate) fn clear_cleanup(&mut self) {
+    pub fn clear_cleanup(&mut self) {
         self.room.published_options = None;
         self.locally_refused_start = false;
         self.finishing = None;
@@ -836,7 +836,7 @@ impl LiveService {
     /// same match: it resumes it when the lobby has lost this session's
     /// event history, and finishes it before logging out a bearer it still
     /// holds. A room left for the match, as Quick Match leaves it, keeps it.
-    pub(crate) fn hold_match(&mut self, match_id: Option<String>) {
+    pub fn hold_match(&mut self, match_id: Option<String>) {
         if self.match_id != match_id {
             let _ = self
                 .requests
@@ -849,7 +849,7 @@ impl LiveService {
     /// it still holds, after one attempt to finish this service's match with
     /// it; then that match, and any cleanup still owed for the old session,
     /// is dropped, whether or not the lobby answered.
-    pub(crate) fn sign_in(
+    pub fn sign_in(
         &mut self,
         nickname: String,
         credential: http::Credential,
@@ -865,7 +865,7 @@ impl LiveService {
     }
 
     /// A gameplay grant reached its UDP owner at `now_ms`.
-    pub(crate) fn relay_granted(&mut self, now_ms: u32) {
+    pub fn relay_granted(&mut self, now_ms: u32) {
         let renew_after = (RELAY_GRANT_LIFETIME - RELAY_RENEWAL_MARGIN).as_millis() as u32;
         self.relay_renewal_due = Some(now_ms.wrapping_add(renew_after));
         self.relay_lapses_at = Some(now_ms.wrapping_add(RELAY_GRANT_LIFETIME.as_millis() as u32));
@@ -873,14 +873,14 @@ impl LiveService {
     }
 
     /// The newest gameplay grant lapsed by `now_ms`; false with none.
-    pub(crate) fn relay_pass_lapsed(&self, now_ms: u32) -> bool {
+    pub fn relay_pass_lapsed(&self, now_ms: u32) -> bool {
         self.relay_lapses_at
             .is_some_and(|lapses_at| deadline_reached(now_ms, lapses_at))
     }
 
     /// The lobby already reserved this match's place. Release it if its start
     /// cannot be decoded or installed, including before a relay route exists.
-    pub(crate) fn receive_watch_start(
+    pub fn receive_watch_start(
         &mut self,
         match_id: &str,
         awaited: bool,
@@ -912,7 +912,7 @@ impl LiveService {
     /// This game stops watching: `unwatch` frees its place at once, which
     /// the lobby frees anyway once its grant runs out. False when it
     /// watches nothing.
-    pub(crate) fn stop_watching(&mut self) -> bool {
+    pub fn stop_watching(&mut self) -> bool {
         let Some(watching) = self.watching.take() else {
             return false;
         };
@@ -923,7 +923,7 @@ impl LiveService {
         true
     }
 
-    pub(crate) fn poll_renewal(&mut self, now_ms: u32) {
+    pub fn poll_renewal(&mut self, now_ms: u32) {
         if self.finishing.is_some() {
             return;
         }
@@ -956,14 +956,14 @@ impl LiveService {
         }
     }
 
-    pub(crate) fn send_report(&mut self, operation: &'static str, payload: Value, now: Instant) {
+    pub fn send_report(&mut self, operation: &'static str, payload: Value, now: Instant) {
         let report = self.retrying_command(operation, payload, now);
         if let Some(pending) = self.pending.as_mut() {
             pending.report = Some(report);
         }
     }
 
-    pub(crate) fn report_completed(&mut self, id: u64) {
+    pub fn report_completed(&mut self, id: u64) {
         if let Some(pending) = self.pending.as_mut()
             && let Some(report) = pending.report.take_if(|report| report.request_id == id)
         {
@@ -973,7 +973,7 @@ impl LiveService {
 
     /// Whether the refused report will be resent: only a busy or unreachable
     /// lobby is asked again, any other refusal stands.
-    pub(crate) fn report_failed(
+    pub fn report_failed(
         &mut self,
         id: u64,
         failure: http::CommandFailure,
@@ -997,7 +997,7 @@ impl LiveService {
         false
     }
 
-    pub(crate) fn poll_report(&mut self, now: Instant) {
+    pub fn poll_report(&mut self, now: Instant) {
         if let Some((id, operation, payload)) = self
             .pending
             .as_mut()
@@ -1008,7 +1008,7 @@ impl LiveService {
         }
     }
 
-    pub(crate) fn admission_blocked(&self) -> bool {
+    pub fn admission_blocked(&self) -> bool {
         self.finishing.is_some() || self.leaving.is_some() || self.logging_out.is_some()
     }
 
@@ -1016,7 +1016,7 @@ impl LiveService {
     /// `start_confirmed` the barrier is relay admission; after it, the peer
     /// latency check. A game whose own relay answered while the lobby never
     /// took its `relay_ready` waited on the lobby.
-    pub(crate) fn expired_admission(&self, now: Instant) -> Option<&'static str> {
+    pub fn expired_admission(&self, now: Instant) -> Option<&'static str> {
         let pending = self
             .pending
             .as_ref()
@@ -1035,7 +1035,7 @@ impl LiveService {
     /// and the `reap` sweep, through `abortPending`); one this game does not
     /// know, or a relay failure with no start of this game's pending, keeps
     /// the general line.
-    pub(crate) fn start_rejected_line(&self, reason: &str) -> &'static str {
+    pub fn start_rejected_line(&self, reason: &str) -> &'static str {
         match reason {
             "A player left before the game started." => "VERA:StartPlayerLeft",
             "A player cancelled the game start." => "VERA:StartPlayerCancelled",
@@ -1048,7 +1048,7 @@ impl LiveService {
         }
     }
 
-    pub(crate) fn poll_cleanup(&mut self, now: Instant) {
+    pub fn poll_cleanup(&mut self, now: Instant) {
         let finish = self
             .finishing
             .as_mut()

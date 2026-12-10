@@ -20,13 +20,13 @@
 pub(crate) mod buddies;
 pub(crate) mod buddy;
 pub(crate) mod leaf;
-pub(crate) mod live_service;
+pub(crate) use vera20k_app_services::app::shell_wol::live_service;
 pub(crate) use live_service::LauncherSignIn;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use live_service::lobby_get;
 pub(crate) mod lobby;
-pub(crate) mod lobby_phrases;
+pub(crate) use vera20k_app_services::app::shell_wol::lobby_phrases;
 mod login;
 pub(crate) mod login_info;
 pub(crate) mod my_info;

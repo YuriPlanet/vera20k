@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 /// `create`'s payload. Only an unranked room says so, as a lobby from before
 /// the choice refuses the field.
-pub(crate) fn create_payload(
+pub fn create_payload(
     channel: crate::ui::wol_lobby::WolChannel,
     key: String,
     ranked: bool,
@@ -30,7 +30,7 @@ pub(crate) fn create_payload(
 
 /// API+0x30's request: ordinary private chat to the matchbot. This game
 /// has no transport fields to report, so RAT, ADR, NAT and PRT are 0.
-pub(crate) fn request_match(service: &mut LiveService, matchbot: String, request: &MatchRequest) {
+pub fn request_match(service: &mut LiveService, matchbot: String, request: &MatchRequest) {
     let text = request.text(MatchTransport::default());
     service.command(
         "chat",
@@ -42,7 +42,7 @@ pub(crate) fn request_match(service: &mut LiveService, matchbot: String, request
 /// status is 0, which proves nothing: the lobby checks only the shape, and a
 /// fixed impossible effective digest keeps it valid without claiming
 /// unverified expanded content.
-pub(crate) fn local_agreement(
+pub fn local_agreement(
     runtime: &MultiplayerShellRuntime,
     game_config: Option<&GameConfig>,
     session: &MatchSession,
@@ -91,7 +91,7 @@ pub(crate) fn local_agreement(
     Ok(report)
 }
 
-pub(crate) fn local_map_status(
+pub fn local_map_status(
     session: &MatchSession,
     current_room: Option<&str>,
     service: &LiveService,
@@ -129,7 +129,7 @@ pub(crate) fn local_map_status(
 impl LiveService {
     /// The live guest can accept once the room inputs are verified and the
     /// host's published options echo its local choices.
-    pub(crate) fn local_options_ready(
+    pub fn local_options_ready(
         &self,
         session: &MatchSession,
         current_room: Option<&str>,
@@ -145,9 +145,9 @@ impl LiveService {
 
 #[derive(Debug, thiserror::Error)]
 #[error("room exceeds the map's {0} starts")]
-pub(crate) struct MapTooSmall(pub(crate) i32);
+pub struct MapTooSmall(pub i32);
 
-pub(crate) fn check_map_capacity(options: &wire::Options) -> Result<(), MapTooSmall> {
+pub fn check_map_capacity(options: &wire::Options) -> Result<(), MapTooSmall> {
     if options.campaign.is_some() {
         return Ok(());
     }
@@ -165,7 +165,7 @@ pub(crate) fn check_map_capacity(options: &wire::Options) -> Result<(), MapTooSm
 
 /// The host's current `C0` text for its options, only in Cooperative: the
 /// record `+0x60` would send each guest at that moment.
-pub(crate) fn cooperative_campaign(
+pub fn cooperative_campaign(
     runtime: &MultiplayerShellRuntime,
     session: &MatchSession,
 ) -> Option<String> {
@@ -177,13 +177,13 @@ pub(crate) fn cooperative_campaign(
         .flatten()
 }
 
-pub(crate) fn canonical_options(options: &wire::Options) -> Result<Value> {
+pub fn canonical_options(options: &wire::Options) -> Result<Value> {
     let mut value = serde_json::to_value(options)?;
     value["launch"]["local_player_index"] = json!(0);
     Ok(value)
 }
 
-pub(crate) fn local_choices_match(session: &MatchSession, accepted: &Value) -> bool {
+pub fn local_choices_match(session: &MatchSession, accepted: &Value) -> bool {
     let Some(local) = session.network_setup().map(|launch| launch.local_player()) else {
         return false;
     };
@@ -193,7 +193,7 @@ pub(crate) fn local_choices_match(session: &MatchSession, accepted: &Value) -> b
     accepted_human_matches(accepted, &local)
 }
 
-pub(crate) fn accepted_human_matches(accepted: &Value, human: &Value) -> bool {
+pub fn accepted_human_matches(accepted: &Value, human: &Value) -> bool {
     accepted["launch"]["humans"]
         .as_array()
         .is_some_and(|humans| humans.iter().any(|candidate| candidate == human))
@@ -205,7 +205,7 @@ pub(crate) fn accepted_human_matches(accepted: &Value, human: &Value) -> bool {
 /// host's game puts every seated player on a team itself
 /// (`MatchSession::admit_network_team`), so it answers with whatever team
 /// it gave.
-pub(crate) fn accepted_choices_match(accepted: &Value, human: &Value) -> bool {
+pub fn accepted_choices_match(accepted: &Value, human: &Value) -> bool {
     let any_team = !accepted["launch"]["options"]["teams"].is_null();
     let seatless = |human: &Value| {
         let mut human = human.clone();

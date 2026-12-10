@@ -140,12 +140,12 @@ impl Transfer {
         Ok(())
     }
 }
-pub(crate) enum FailureNotice<'a> {
+pub enum FailureNotice<'a> {
     Retry(&'a str),
     Notice(&'static str),
 }
 
-pub(crate) enum MapPollPrepared {
+pub enum MapPollPrepared {
     Done {
         dismiss_offer: bool,
         clear_progress: bool,
@@ -166,12 +166,12 @@ pub(crate) enum MapPollPrepared {
     },
 }
 
-pub(crate) enum BeginMapOutcome {
+pub enum BeginMapOutcome {
     Finished(TransferResource),
     Started { total: u32 },
 }
 
-pub(crate) enum MapResponseOutcome {
+pub enum MapResponseOutcome {
     None,
     Progress(Option<(u32, u32)>),
     OfferMissingMap,
@@ -187,7 +187,7 @@ pub(crate) enum MapResponseOutcome {
 }
 
 #[derive(Default)]
-pub(crate) struct Transfers {
+pub struct Transfers {
     syncing_rules: bool,
     active: bool,
     generation: u64,
@@ -209,7 +209,7 @@ pub(crate) struct Transfers {
     watching: Option<String>,
 }
 
-pub(crate) fn received_options(
+pub fn received_options(
     runtime: &mut MultiplayerShellRuntime,
     session: &mut MatchSession,
     service: &mut LiveService,
@@ -228,14 +228,14 @@ pub(crate) fn received_options(
 
 /// A watcher's game fetches the map of the match `match_id`, as a guest
 /// fetches its room's: from its own maps, its cache, then the lobby.
-pub(crate) fn watch(service: &mut LiveService, match_id: String) {
+pub fn watch(service: &mut LiveService, match_id: String) {
     service.maps.watching = Some(match_id);
     service.maps.generated = None;
     service.maps.active = true;
 }
 
 impl Transfers {
-    pub(crate) fn cancel_state(&mut self) {
+    pub fn cancel_state(&mut self) {
         self.syncing_rules = false;
         self.active = false;
         self.watching = None;
@@ -250,15 +250,15 @@ impl Transfers {
         self.asking = false;
     }
 
-    pub(crate) fn deactivate(&mut self) {
+    pub fn deactivate(&mut self) {
         self.active = false;
     }
 
-    pub(crate) fn mark_complete(&mut self) {
+    pub fn mark_complete(&mut self) {
         self.complete = true;
     }
 
-    pub(crate) fn select_official_ruleset(
+    pub fn select_official_ruleset(
         &mut self,
         session: &mut MatchSession,
         pin: crate::rules::room_inis::OfficialRuleset,
@@ -273,7 +273,7 @@ impl Transfers {
         Ok(())
     }
 
-    pub(crate) fn current_verified(
+    pub fn current_verified(
         &self,
         session: &MatchSession,
         current_room: Option<&str>,
@@ -281,7 +281,7 @@ impl Transfers {
         self.complete && self.matches_selection(session, current_room)
     }
 
-    pub(crate) fn matches_selection(
+    pub fn matches_selection(
         &self,
         session: &MatchSession,
         current_room: Option<&str>,
@@ -301,7 +301,7 @@ impl Transfers {
     }
 
     /// The current attempt failed and cannot advance.
-    pub(crate) fn failed(&self) -> bool {
+    pub fn failed(&self) -> bool {
         self.failed
     }
 
@@ -313,7 +313,7 @@ impl Transfers {
             .or_else(|| current_room.map(str::to_owned))
     }
 
-    pub(crate) fn stop_failed<'a>(&mut self, retry_map: Option<&'a str>) -> Option<FailureNotice<'a>> {
+    pub fn stop_failed<'a>(&mut self, retry_map: Option<&'a str>) -> Option<FailureNotice<'a>> {
         if self.failed {
             return None;
         }
@@ -339,7 +339,7 @@ impl Transfers {
         Some(notice)
     }
 
-    pub(crate) fn prepare_poll(
+    pub fn prepare_poll(
         &mut self,
         session: &MatchSession,
         process_assets: &mut ProcessAssets,
@@ -437,7 +437,7 @@ impl Transfers {
         })
     }
 
-    pub(crate) fn begin_rules_resource(
+    pub fn begin_rules_resource(
         &mut self,
         service: &LiveService,
         session: &mut MatchSession,
@@ -471,7 +471,7 @@ impl Transfers {
         Ok(())
     }
 
-    pub(crate) fn begin_map_resource(
+    pub fn begin_map_resource(
         &mut self,
         service: &LiveService,
         session: &mut MatchSession,
@@ -552,7 +552,7 @@ impl Transfers {
         })
     }
 
-    pub(crate) fn poll_transfer(
+    pub fn poll_transfer(
         &mut self,
         service: &mut LiveService,
         session: &MatchSession,
@@ -710,7 +710,7 @@ impl Transfers {
 
     /// A `map_available` for the host's own upload ends it: the lobby has
     /// the map, so the rest need not be sent.
-    pub(crate) fn heard_available(
+    pub fn heard_available(
         &mut self,
         room: Option<String>,
         digest: &str,
@@ -728,7 +728,7 @@ impl Transfers {
         }
     }
 
-    pub(crate) fn note_available_retry(&mut self, host: bool, digest: &str, total: usize) {
+    pub fn note_available_retry(&mut self, host: bool, digest: &str, total: usize) {
         if self.key.as_ref().is_some_and(|key| {
             key.digest == digest && key.total == total
                 || key.random.as_ref().is_some_and(|r| {
@@ -747,7 +747,7 @@ impl Transfers {
     /// Advance the resource sequence after `resource` finishes. Returns `true`
     /// when all resources for the selected map are complete and ready for final
     /// `accept_network_map_source` + `mark_complete()`.
-    pub(crate) fn advance_after_resource(&mut self, resource: TransferResource) -> bool {
+    pub fn advance_after_resource(&mut self, resource: TransferResource) -> bool {
         self.transfer = None;
         if resource == TransferResource::Rules {
             let key = self.key.as_ref().expect("room files");
@@ -775,7 +775,7 @@ impl Transfers {
             .filter(|_| generation == self.generation)
     }
 
-    pub(crate) fn step_response(
+    pub fn step_response(
         &mut self,
         service: &LiveService,
         session: &mut MatchSession,
@@ -975,7 +975,7 @@ impl Transfer {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod tests {
     use super::*;
 

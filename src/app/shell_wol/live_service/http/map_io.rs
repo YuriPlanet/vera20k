@@ -66,7 +66,7 @@ impl Worker {
     }
 }
 
-pub(crate) struct Finished {
+pub struct Finished {
     visit: Weak<()>,
     active: Weak<()>,
     transfer: u64,
@@ -307,7 +307,7 @@ map_driver!();
 #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
 map_driver!(async);
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod tests {
     use super::*;
     use crate::rules::room_inis::OfficialRuleset;

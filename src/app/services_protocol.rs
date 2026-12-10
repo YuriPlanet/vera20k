@@ -14,76 +14,76 @@ use crate::util::time::Instant;
 
 /// Accepted LAN guest join fields carried from `lan_service` to `shell_lan`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LanJoinAcceptance {
-    pub(crate) game_id: u64,
-    pub(crate) local: SkirmishHumanSlot,
-    pub(crate) host: SkirmishHumanSlot,
-    pub(crate) observer_row: Option<u8>,
+pub struct LanJoinAcceptance {
+    pub game_id: u64,
+    pub local: SkirmishHumanSlot,
+    pub host: SkirmishHumanSlot,
+    pub observer_row: Option<u8>,
 }
 
 /// The lobby's `/v1/stats` counts the online welcome/sign-in page uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-pub(crate) struct LobbyStats {
-    pub(crate) online: u32,
-    pub(crate) games_24h: u32,
+pub struct LobbyStats {
+    pub online: u32,
+    pub games_24h: u32,
 }
 
-pub(crate) const STATS_PATH: &str = "/v1/stats";
+pub const STATS_PATH: &str = "/v1/stats";
 /// The `/v1/stats` answer is well under a kilobyte.
-pub(crate) const MAX_STATS_BYTES: u32 = 64 * 1024;
+pub const MAX_STATS_BYTES: u32 = 64 * 1024;
 
 /// VERA-only lobby refusal codes shared between the online transport and lobby pages.
-pub(crate) const KEPT_OUT_JOIN_ERROR: u32 = 0xA004_0072;
-pub(crate) const ROOM_NAME_TAKEN: u32 = 0xA004_0073;
-pub(crate) const WATCH_UNKNOWN_MATCH: u32 = 0xA004_0074;
-pub(crate) const WATCH_MATCH_ACTIVE: u32 = 0xA004_0075;
-pub(crate) const WATCHERS_FULL: u32 = 0xA004_0076;
+pub const KEPT_OUT_JOIN_ERROR: u32 = 0xA004_0072;
+pub const ROOM_NAME_TAKEN: u32 = 0xA004_0073;
+pub const WATCH_UNKNOWN_MATCH: u32 = 0xA004_0074;
+pub const WATCH_MATCH_ACTIVE: u32 = 0xA004_0075;
+pub const WATCHERS_FULL: u32 = 0xA004_0076;
 
 /// Channel and member roster received when joining or reopening a WOL room.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolJoined {
-    pub(crate) channel: WolChannel,
-    pub(crate) members: Vec<WolMember>,
+pub struct WolJoined {
+    pub channel: WolChannel,
+    pub members: Vec<WolMember>,
 }
 
 // Deliberately no Debug: the ticket and keys are relay credentials.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct DecodedRelayGrant {
-    pub(crate) ticket: Vec<u8>,
-    pub(crate) key: [u8; 32],
-    pub(crate) payload_key: [u8; 32],
-    pub(crate) ordering_certificate: Vec<u8>,
-    pub(crate) federation: Option<Vec<u8>>,
+pub struct DecodedRelayGrant {
+    pub ticket: Vec<u8>,
+    pub key: [u8; 32],
+    pub payload_key: [u8; 32],
+    pub ordering_certificate: Vec<u8>,
+    pub federation: Option<Vec<u8>>,
 }
 
 /// Quick Match request fields (`0x007A0872..0x007A0CA2`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MatchRequest {
-    pub(crate) country: i32,
-    pub(crate) color: i32,
-    pub(crate) match_by_resolution: bool,
+pub struct MatchRequest {
+    pub country: i32,
+    pub color: i32,
+    pub match_by_resolution: bool,
     /// `None` when the nickname is not in the locale table: no `LOC`.
-    pub(crate) locale: Option<i32>,
-    pub(crate) width: i32,
+    pub locale: Option<i32>,
+    pub width: i32,
 }
 
 /// Transport and hardware fields for a Quick Match request.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct MatchTransport {
+pub struct MatchTransport {
     /// `Get_Performance_Profile` `0x005355D0`.
-    pub(crate) rating: i32,
+    pub rating: i32,
     /// `IPXAddressClass::CopyAddressParts` on the local address.
-    pub(crate) address: i32,
+    pub address: i32,
     /// `[0xABFEC8] & 0xFFFF`.
-    pub(crate) nat: i32,
+    pub nat: i32,
     /// `[0xA8E228]`, the UDP port.
-    pub(crate) port: i32,
+    pub port: i32,
 }
 
 impl MatchRequest {
     /// The text API+0x30 sends, built from the literal pieces at
     /// `0x0084D1F0..0x0084D170` and `sprintf("%d")` numbers.
-    pub(crate) fn text(&self, transport: MatchTransport) -> String {
+    pub fn text(&self, transport: MatchTransport) -> String {
         let mut text = format!(
             "Match COU={}, COL={}, MBR={}",
             self.country,
@@ -103,7 +103,7 @@ impl MatchRequest {
 
 /// Destination metadata for an asynchronous online chat translation reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TranslatedLine {
+pub enum TranslatedLine {
     /// `visit`: a line of the public lobby a visitor looks round from their
     /// room, which goes to the lobby page while they still do.
     Wol {
@@ -118,7 +118,7 @@ pub(crate) enum TranslatedLine {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) enum WolServiceRequest {
+pub enum WolServiceRequest {
     /// `WOL__EnsureWolapiObject` `0x00786390`.
     EnsureApi,
     /// Read the credential store (API+0x90, slots 1..32).
@@ -235,7 +235,7 @@ impl std::fmt::Debug for WolServiceRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WolServiceEvent {
+pub enum WolServiceEvent {
     Api(WolApiStatus),
     Credentials(Vec<WolCredential>),
     NetStatus(u32),
@@ -323,7 +323,7 @@ pub(crate) enum WolServiceEvent {
 
 /// What the WOL login flow waits for.
 #[derive(Debug, Clone, Default)]
-pub(crate) enum Awaiting {
+pub enum Awaiting {
     #[default]
     Nothing,
     Api,

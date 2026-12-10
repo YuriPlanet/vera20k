@@ -17,12 +17,12 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-pub(crate) struct StartDataMismatch(pub(crate) &'static str);
+pub struct StartDataMismatch(pub &'static str);
 
 /// The user whose seat a watcher takes: the first in source order who plays
 /// rather than observes, or, where only AI play and everyone observes, the
 /// first one, whose seat shows the observer's sidebar and the whole map.
-pub(crate) fn followed_user<'a>(
+pub fn followed_user<'a>(
     users: &'a [wire::WatchedUser],
     humans: &[crate::skirmish_launch::SkirmishHumanSlot],
 ) -> Option<&'a str> {
@@ -43,7 +43,7 @@ pub(crate) fn followed_user<'a>(
 }
 
 /// Bind and configure the authenticated UDP relay socket for an admitted start.
-pub(crate) fn build_relay_transport(
+pub fn build_relay_transport(
     address: SocketAddrV4,
     gateway: Option<String>,
     grant: DecodedRelayGrant,
@@ -84,7 +84,7 @@ pub(crate) fn build_relay_transport(
 }
 
 /// Every canonical source's relay peer identity and the agreed seed.
-pub(crate) fn bind_relay_roster(
+pub fn bind_relay_roster(
     session: &mut MatchSession,
     names: &[String],
     seed: u32,
@@ -101,7 +101,7 @@ pub(crate) fn bind_relay_roster(
 /// docs/en/spawn.md "Online rooms": the official rules the room pinned, from
 /// this installation or the files the launcher's probe fetched, then this
 /// game's agreement under them, which the room's other players report too.
-pub(crate) fn play_room_rules(
+pub fn play_room_rules(
     build_version: &str,
     config: Option<&GameConfig>,
     session: &mut MatchSession,
@@ -131,7 +131,7 @@ pub(crate) fn play_room_rules(
     expected.rules_mismatch(|| Ok(agreement.rules_digest))
 }
 
-pub(crate) fn begin_spawned_exit_cleanup(
+pub fn begin_spawned_exit_cleanup(
     service: &mut LiveService,
     result: ExternalMatchResult,
     opponents_left: bool,

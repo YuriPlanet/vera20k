@@ -57,7 +57,7 @@ async fn reply(promise: js_sys::Promise) -> Result<(u16, String), RequestFailure
 }
 
 /// The sign-in page can ask for public stats before anyone has a session.
-pub(crate) async fn browser_stats()
+pub async fn browser_stats()
 -> anyhow::Result<crate::app::services_protocol::LobbyStats> {
     use crate::app::services_protocol::{MAX_STATS_BYTES, STATS_PATH};
     let owner = RequestOwner::new(None)?;

@@ -21,7 +21,7 @@ use crate::ui::chat_translation::{ChatLanguage, ChatReply};
 use serde_json::Value;
 use serde_json::json;
 
-pub(crate) enum MapIo {
+pub enum MapIo {
     OfficialRulesPack {
         pin: Box<crate::rules::room_inis::OfficialRuleset>,
         mode: String,
@@ -71,7 +71,7 @@ pub(crate) enum MapIo {
     },
 }
 
-pub(crate) enum Request {
+pub enum Request {
     Map {
         transfer: u64,
         active: std::sync::Weak<()>,
@@ -144,7 +144,7 @@ pub(crate) enum Request {
 
 /// How a sign-in proves its name (docs/en/lobby-protocol.md "Accounts"). It
 /// holds a password or a remembered sign-in, so it has no Debug.
-pub(crate) enum Credential {
+pub enum Credential {
     /// No password: a guest, or `name_claimed` for an account's name.
     Guest,
     /// A name assigned by Play as Guest, which may be replaced on a collision.
@@ -317,7 +317,7 @@ fn queue_arrivals(
     }
 }
 
-pub(crate) enum Response {
+pub enum Response {
     OfficialRulesPack {
         transfer: u64,
         pin: Box<crate::rules::room_inis::OfficialRuleset>,
@@ -439,7 +439,7 @@ pub(crate) enum Response {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TranslateFailure {
+pub enum TranslateFailure {
     /// No translator, model failure, budget or limit: try again later.
     Unavailable,
     /// The lobby refused this line or language (400).
@@ -594,7 +594,7 @@ fn plain_message(value: Option<&Value>) -> Option<String> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CommandFailure {
+pub enum CommandFailure {
     Retryable,
     Rejected(u32),
     AlreadyFinished,
@@ -608,7 +608,7 @@ pub(crate) enum CommandFailure {
 }
 
 impl CommandFailure {
-    pub(crate) fn wol_code(self) -> u32 {
+    pub fn wol_code(self) -> u32 {
         match self {
             Self::Rejected(code) => code,
             _ => 0x8000_4005,
@@ -1134,7 +1134,7 @@ macro_rules! platform_await {
     };
 }
 
-pub(crate) mod map_io;
+pub mod map_io;
 
 macro_rules! serial_driver {
     ($($asynchronous:tt)?) => {
@@ -1686,9 +1686,9 @@ mod stream;
 pub(super) use browser::{RequestOwner, start as start_browser};
 
 #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) use browser::browser_stats;
+pub use browser::browser_stats;
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod tests {
     use super::*;
 
@@ -1913,7 +1913,7 @@ mod tests {
         let stopping = Arc::new(AtomicBool::new(false));
         let worker = {
             let stopping = Arc::clone(&stopping);
-            std::thread::spawn(move || run(base, input, output, stopping))
+            std::thread::spawn(move || run(base, "test-build".into(), input, output, stopping))
         };
         let next = || responses.recv_timeout(Duration::from_secs(10)).unwrap();
         let sign_in = |attempt| Request::OpenSession {
@@ -2109,7 +2109,7 @@ mod tests {
         let worker = {
             let stopping = Arc::clone(&stopping);
             let base = format!("http://{address}");
-            std::thread::spawn(move || run(base, input, output, stopping))
+            std::thread::spawn(move || run(base, "test-build".into(), input, output, stopping))
         };
         requests
             .send(Request::AdoptSession {
@@ -2251,7 +2251,7 @@ mod tests {
         let worker = {
             let stopping = Arc::clone(&stopping);
             let base = format!("http://{address}");
-            std::thread::spawn(move || run(base, input, output, stopping))
+            std::thread::spawn(move || run(base, "test-build".into(), input, output, stopping))
         };
         let signed_in = |attempt| loop {
             match responses.recv_timeout(Duration::from_secs(10)).unwrap() {

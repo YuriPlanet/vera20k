@@ -16,7 +16,7 @@ use super::{
 /// The online control plane admits identity and the immutable roster. Once
 /// its UDP probe has completed, transfer that same socket/session owner to
 /// the shared loading/gameplay service. No synthetic connection succeeds here.
-pub(crate) fn install_online_transport(
+pub fn install_online_transport(
     lan_service: &mut Option<LanService>,
     live_network: Option<&LiveCommandSession>,
     session: &mut MatchSession,
@@ -81,7 +81,7 @@ pub(crate) fn install_online_transport(
 /// setup scope, one join/admission nonce pair per source, and the bound
 /// remote sources. Only the local index differs between participants.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DirectAdmission {
+pub struct DirectAdmission {
     pub(super) scope: SessionScope,
     /// The local source's pair, as carried by its control proofs.
     pub(super) local: PeerAdmission,
@@ -94,7 +94,7 @@ pub(crate) struct DirectAdmission {
 impl DirectAdmission {
     /// `map` is the launcher's map file: participants keep it in their own
     /// directories, so its bytes, not its resolved path, are shared.
-    pub(crate) fn derive(
+    pub fn derive(
         launch: &crate::skirmish_launch::SkirmishLaunchSession,
         seed: u32,
         peers: &[Option<SocketAddrV4>],
@@ -174,7 +174,7 @@ impl LanService {
     /// (retail 1236) carries no VERA traffic, so it takes an ephemeral port
     /// and never collides with another local participant.
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-    pub(crate) fn open_direct(
+    pub fn open_direct(
         local_port: u16,
         admission: &DirectAdmission,
         build_version: String,
@@ -192,7 +192,7 @@ impl LanService {
     }
 
     /// The setup state a completed discovery/join/confirm would have left.
-    pub(crate) fn adopt_direct_admission(&mut self, admission: &DirectAdmission) {
+    pub fn adopt_direct_admission(&mut self, admission: &DirectAdmission) {
         self.preadmitted = true;
         self.force_presence = true;
         self.setup_scope = Some(admission.scope);
@@ -213,7 +213,7 @@ impl LanService {
 
     /// The host may send GO once every guest's keepalive has arrived: each
     /// one is running and has admitted this host.
-    pub(crate) fn direct_peers_heard(&self) -> bool {
+    pub fn direct_peers_heard(&self) -> bool {
         self.preadmitted
             && self
                 .peer_admissions
@@ -222,7 +222,7 @@ impl LanService {
     }
 }
 
-pub(crate) fn begin_online_latency_probe(
+pub fn begin_online_latency_probe(
     lan_service: Option<&mut LanService>,
     session: &MatchSession,
 ) -> anyhow::Result<()> {
@@ -240,14 +240,14 @@ pub(crate) fn begin_online_latency_probe(
     Ok(())
 }
 
-pub(crate) fn online_peer_round_trips(lan_service: Option<&LanService>) -> Option<Vec<(u8, u32)>> {
+pub fn online_peer_round_trips(lan_service: Option<&LanService>) -> Option<Vec<(u8, u32)>> {
     lan_service?
         .transport
         .as_ref()?
         .relay_peer_round_trips()
 }
 
-pub(crate) fn has_online_relay_route(
+pub fn has_online_relay_route(
     lan_service: Option<&LanService>,
     live_network: Option<&LiveCommandSession>,
 ) -> bool {
@@ -259,7 +259,7 @@ pub(crate) fn has_online_relay_route(
         .is_some_and(|transport| transport.relay_expires().is_some())
 }
 
-pub(crate) fn renew_online_relay(
+pub fn renew_online_relay(
     lan_service: Option<&mut LanService>,
     live_network: Option<&mut LiveCommandSession>,
     address: SocketAddrV4,
@@ -277,7 +277,7 @@ pub(crate) fn renew_online_relay(
 }
 
 /// The installed online transport returns to a match under way.
-pub(crate) fn mark_online_restore(lan_service: Option<&mut LanService>) -> anyhow::Result<()> {
+pub fn mark_online_restore(lan_service: Option<&mut LanService>) -> anyhow::Result<()> {
     lan_service
         .ok_or_else(|| anyhow::anyhow!("online restore has no transport"))?
         .online_restore = true;
@@ -285,14 +285,14 @@ pub(crate) fn mark_online_restore(lan_service: Option<&mut LanService>) -> anyho
 }
 
 /// Whether this process is returning to a match the others are already playing.
-pub(crate) fn online_restore(lan_service: Option<&LanService>) -> bool {
+pub fn online_restore(lan_service: Option<&LanService>) -> bool {
     lan_service.is_some_and(|service| service.online_restore)
 }
 
 /// Apply the same agreed timing vector on every client before freezing the
 /// start. Native794F6F's outputs stay with their existing session/transport
 /// owners; construction of private channels later inherits this retry policy.
-pub(crate) fn apply_online_timing(
+pub fn apply_online_timing(
     lan_service: Option<&mut LanService>,
     session: &mut MatchSession,
     pings: &[i32],

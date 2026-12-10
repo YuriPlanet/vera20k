@@ -22,7 +22,7 @@ use crate::app::process_assets::ProcessAssets;
 use crate::map::source::{LoadedMapSource, LoadedTransferAsset, TransferMapSource, TransferResource};
 use crate::net::lan_messages::SessionScope;
 
-pub(crate) const MAGIC: &[u8; 4] = b"VLMP";
+pub const MAGIC: &[u8; 4] = b"VLMP";
 // 4 magic + kind + epoch16 + options revision8 + identity32 + resource + offset4.
 const HEADER: usize = 66;
 const CHUNK: usize = crate::net::lan_messages::LAN_MESSAGE_LEN - HEADER;
@@ -376,7 +376,7 @@ impl Worker {
 
 /// Higher-layer side effects that `Transfers::step_state` asks the driver to
 /// execute synchronously before resuming.
-pub(crate) enum MapPumpAction {
+pub enum MapPumpAction {
     /// Show a room notice in the setup dialog (e.g. `"VERA:SyncingHostInis"`).
     RoomNotice(&'static str),
     /// Update the guest's map transfer progress bar.
@@ -418,7 +418,7 @@ enum Flow {
 }
 
 #[derive(Default)]
-pub(crate) struct Transfers {
+pub struct Transfers {
     generation: u64,
     key: Option<Key>,
     resource: usize,
@@ -432,7 +432,7 @@ pub(crate) struct Transfers {
 }
 
 impl Transfers {
-    pub(crate) fn cancel(&mut self) {
+    pub fn cancel(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.key = None;
         self.resource = 0;
@@ -447,7 +447,7 @@ impl Transfers {
     /// Select a new transfer scope/manifest. Returns `Ok(Some(total_bytes))`
     /// when a guest starts a new transfer and the UI should initialize its
     /// progress bar to `(0, total_bytes)`.
-    pub(crate) fn select(
+    pub fn select(
         &mut self,
         runtime: &mut MultiplayerShellRuntime,
         session: &mut MatchSession,
@@ -479,20 +479,20 @@ impl Transfers {
         Ok(initial_total)
     }
 
-    pub(crate) fn current_verified(&self, scope: SessionScope) -> bool {
+    pub fn current_verified(&self, scope: SessionScope) -> bool {
         self.key.as_ref().is_some_and(|key| key.scope == scope)
             && matches!(self.flow, Flow::Serving | Flow::Complete)
     }
 
-    pub(crate) fn has_active_work(&self) -> bool {
+    pub fn has_active_work(&self) -> bool {
         self.key.is_some() || self.worker.is_some()
     }
 
-    pub(crate) fn scope(&self) -> Option<SessionScope> {
+    pub fn scope(&self) -> Option<SessionScope> {
         self.key.as_ref().map(|key| key.scope)
     }
 
-    pub(crate) fn current_resource_is_rules(&self) -> bool {
+    pub fn current_resource_is_rules(&self) -> bool {
         self.key
             .as_ref()
             .and_then(|key| key.assets.get(self.resource))
@@ -500,7 +500,7 @@ impl Transfers {
     }
 
     /// Stop the transfer; caller clears map progress and fails GO handoff.
-    pub(crate) fn fail(&mut self) {
+    pub fn fail(&mut self) {
         self.flow = Flow::Failed;
         self.pending_job = None;
         self.deadline = None;
@@ -525,7 +525,7 @@ impl Transfers {
     /// completions, in-memory rules install, resource inspection). Call in a
     /// loop while it returns `Ok(Some(action))`, then call [`Self::flush_worker_job`]
     /// and [`Self::poll_network`].
-    pub(crate) fn step_state(
+    pub fn step_state(
         &mut self,
         session: &mut MatchSession,
         process_assets: &mut ProcessAssets,
@@ -649,7 +649,7 @@ impl Transfers {
     }
 
     /// Answer [`MapPumpAction::NeedLocalSource`].
-    pub(crate) fn provide_local_source(
+    pub fn provide_local_source(
         &mut self,
         settings_dir: Option<&Path>,
         session: &mut MatchSession,
@@ -693,7 +693,7 @@ impl Transfers {
     }
 
     /// Answer [`MapPumpAction::NeedHostPreview`].
-    pub(crate) fn provide_host_preview(
+    pub fn provide_host_preview(
         &mut self,
         session: &mut MatchSession,
         source: Option<LoadedMapSource>,
@@ -720,7 +720,7 @@ impl Transfers {
 
     /// Advance past the completed current resource, returning either a guest
     /// progress update for the next resource or [`MapPumpAction::Finalize`].
-    pub(crate) fn advance_after_resource(&mut self) -> Option<MapPumpAction> {
+    pub fn advance_after_resource(&mut self) -> Option<MapPumpAction> {
         self.resource += 1;
         let key = self.key.as_ref().expect("selected LAN asset");
         if self.resource < key.assets.len() {
@@ -742,13 +742,13 @@ impl Transfers {
 
     /// Complete [`MapPumpAction::Finalize`] after the driver verified agreement
     /// and installed the map source into the setup dialog.
-    pub(crate) fn mark_finalized(&mut self) {
+    pub fn mark_finalized(&mut self) {
         self.deadline = None;
         let host = self.key.as_ref().is_some_and(|key| key.host);
         self.flow = if host { Flow::Serving } else { Flow::Complete };
     }
 
-    pub(crate) fn flush_worker_job(&mut self) -> Result<()> {
+    pub fn flush_worker_job(&mut self) -> Result<()> {
         if let Some(job) = self.pending_job.take() {
             match self
                 .worker
@@ -767,7 +767,7 @@ impl Transfers {
 
     /// Queue one guest download-window request or up to `MAX_PUMP_PACKETS` host
     /// chunks onto `service`'s setup FIFO.
-    pub(crate) fn poll_network(
+    pub fn poll_network(
         &mut self,
         service: &mut super::LanService,
         session: &MatchSession,
@@ -844,7 +844,7 @@ impl Transfers {
 
     /// Decode and apply one `VLMP` packet. Returns `Ok(Some((done, total)))`
     /// when a guest received a chunk and the UI progress bar should update.
-    pub(crate) fn receive_packet(
+    pub fn receive_packet(
         &mut self,
         settings_dir: Option<&Path>,
         current_scope: Option<SessionScope>,
@@ -959,7 +959,7 @@ impl Transfers {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod tests {
     use super::*;
     use crate::net::global::{GlobalDestination, GlobalMessage};

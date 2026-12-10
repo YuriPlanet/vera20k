@@ -3,17 +3,17 @@
 //! `crate::app::shell_wol_driver::live_service::responses` (`Layer::Entry`).
 
 use super::wire;
-pub(crate) use crate::app::services_protocol::DecodedRelayGrant;
+pub use crate::app::services_protocol::DecodedRelayGrant;
 use anyhow::{Result, anyhow, ensure};
 use base64::Engine;
 use serde_json::Value;
 use std::net::SocketAddrV4;
 
-pub(crate) fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
+pub fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
     serde_json::from_value(value).map_err(|_| anyhow!("invalid lobby message"))
 }
 
-pub(crate) fn relay_uuid(value: &str) -> Result<[u8; 16]> {
+pub fn relay_uuid(value: &str) -> Result<[u8; 16]> {
     ensure!(
         value.len() == 36
             && [8, 13, 18, 23]
@@ -34,7 +34,7 @@ pub(crate) fn relay_uuid(value: &str) -> Result<[u8; 16]> {
     Ok(bytes)
 }
 
-pub(crate) fn validate_online_identity(player_id: &str, nickname: &str) -> Result<()> {
+pub fn validate_online_identity(player_id: &str, nickname: &str) -> Result<()> {
     crate::app::frontend::skirmish_session::validate_online_handle(nickname)?;
     relay_uuid(player_id)?;
     Ok(())
@@ -82,7 +82,7 @@ fn decode_grant_fields(
     Ok((grant, certificate))
 }
 
-pub(crate) fn decode_relay_grant(
+pub fn decode_relay_grant(
     grant: &wire::RelayGrant,
     match_id: &str,
     player_id: &str,
@@ -119,7 +119,7 @@ pub(crate) fn decode_relay_grant(
 /// A watcher's grant (`watch_started`, `watch_renewed`): a watch ticket
 /// for `match_id` with that match's keys and gameplay clock, no source of
 /// its own and one relay even in a federated match.
-pub(crate) fn decode_watch_grant(
+pub fn decode_watch_grant(
     grant: &wire::WatchGrant,
     match_id: &str,
 ) -> Result<DecodedRelayGrant> {
@@ -140,7 +140,7 @@ pub(crate) fn decode_watch_grant(
 
 /// A spawn.ini `[Relay]` section carries the same `game_started` grant fields
 /// (docs/en/spawn.md); admit it through the lobby's own decoder.
-pub(crate) fn decode_external_relay_grant(
+pub fn decode_external_relay_grant(
     address: SocketAddrV4,
     ticket: String,
     packet_key: String,

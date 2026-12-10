@@ -32,21 +32,21 @@ use super::{LanService, PeerAdmission, active_game_name, direct, remote_sources}
 /// invalid (`admit_host_room`).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ExtendedOptions {
+pub struct ExtendedOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) host_inis: Option<crate::rules::room_inis::RoomIniManifest>,
-    pub(crate) agreement: MultiplayerAgreement,
+    pub host_inis: Option<crate::rules::room_inis::RoomIniManifest>,
+    pub agreement: MultiplayerAgreement,
     /// Live OptionsClass speed, written by the options parser at 0x005E4DE1.
-    pub(crate) current_speed: u32,
+    pub current_speed: u32,
     /// The setup trackbar value at 0x005E4E01, copied at launch (0x005E74AA).
-    pub(crate) game_speed: i32,
-    pub(crate) admissions: Vec<ExtendedAdmission>,
-    pub(crate) body: TaggedOptionsBody,
+    pub game_speed: i32,
+    pub admissions: Vec<ExtendedAdmission>,
+    pub body: TaggedOptionsBody,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum TaggedOptionsBody {
+pub enum TaggedOptionsBody {
     Stock {
         random_map: Option<GeneratedMapManifest>,
         room: HostRoom,
@@ -58,7 +58,7 @@ pub(crate) enum TaggedOptionsBody {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum OptionsRefusal {
+pub enum OptionsRefusal {
     #[error("invalid LAN options JSON: {0}")]
     Malformed(#[from] serde_json::Error),
     #[error("invalid LAN room speeds: applied {current_speed}, selected {game_speed}")]
@@ -66,7 +66,7 @@ pub(crate) enum OptionsRefusal {
 }
 
 impl ExtendedOptions {
-    pub(crate) fn decode(bytes: &[u8]) -> std::result::Result<Self, OptionsRefusal> {
+    pub fn decode(bytes: &[u8]) -> std::result::Result<Self, OptionsRefusal> {
         let options: Self = serde_json::from_slice(bytes)?;
         let selectable = crate::sim::game_options::is_selectable_game_speed;
         if !u8::try_from(options.current_speed).is_ok_and(selectable)
@@ -80,7 +80,7 @@ impl ExtendedOptions {
         Ok(options)
     }
 
-    pub(crate) fn apply_current_speed(
+    pub fn apply_current_speed(
         &self,
         options: &mut crate::ui::shell::in_game_options_state::InGameOptionsState,
     ) {
@@ -93,26 +93,26 @@ impl ExtendedOptions {
 /// as shell values (gamemd's options string `0x005DBB60` wrote these words).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct HostRoom {
-    pub(crate) seed: u32,
+pub struct HostRoom {
+    pub seed: u32,
     #[serde(with = "StockRoomSettings")]
-    pub(crate) options: SkirmishLaunchOptions,
-    pub(crate) mode: i32,
+    pub options: SkirmishLaunchOptions,
+    pub mode: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) mode_alliances: Option<ModeAlliances>,
-    pub(crate) cooperative_difficulty: i32,
-    pub(crate) selected_map_file: String,
-    pub(crate) map_metadata: NetworkMapMetadata,
-    pub(crate) humans: Vec<HumanChoices>,
+    pub mode_alliances: Option<ModeAlliances>,
+    pub cooperative_difficulty: i32,
+    pub selected_map_file: String,
+    pub map_metadata: NetworkMapMetadata,
+    pub humans: Vec<HumanChoices>,
     /// Every row's AI words, active and inactive ([`NetworkAiOptions`]).
-    pub(crate) ai: [NetworkAiOptions; NETWORK_PLAYER_SLOT_COUNT],
+    pub ai: [NetworkAiOptions; NETWORK_PLAYER_SLOT_COUNT],
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ModeAlliances {
-    pub(crate) allies_allowed: bool,
-    pub(crate) must_ally: bool,
+pub struct ModeAlliances {
+    pub allies_allowed: bool,
+    pub must_ally: bool,
 }
 
 // Project the shared stock options schema onto the LAN body. The envelope
@@ -167,38 +167,38 @@ struct StockRoomSettings {
 /// One player's row by name: side (-3 watching, -2 Random), colour (-2
 /// Random), start and team.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct HumanChoices {
-    pub(crate) name: String,
-    pub(crate) country: i32,
-    pub(crate) color: i32,
-    pub(crate) start: i32,
-    pub(crate) team: i32,
+pub struct HumanChoices {
+    pub name: String,
+    pub country: i32,
+    pub color: i32,
+    pub start: i32,
+    pub team: i32,
 }
 
 /// Host-authored admission projection for native Type3 assembly, derived from
 /// Session and replaced with each complete snapshot. Only Session admits a
 /// participant/address; a stale Type3 cannot replace the host's current proof.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ExtendedAdmission {
-    pub(crate) name: String,
-    pub(crate) endpoint: SocketAddrV4,
-    pub(crate) identity: PeerAdmission,
+pub struct ExtendedAdmission {
+    pub name: String,
+    pub endpoint: SocketAddrV4,
+    pub identity: PeerAdmission,
 }
 
 /// The host's last admitted room, kept for a player whose Type3 comes after
 /// it; replaced on every revision and cleared with the visit.
-pub(crate) struct ReceivedOptions {
-    pub(crate) scope: SessionScope,
-    pub(crate) envelope: ExtendedOptions,
+pub struct ReceivedOptions {
+    pub scope: SessionScope,
+    pub envelope: ExtendedOptions,
 }
 
 impl ReceivedOptions {
-    pub(crate) fn for_scope(&self, scope: SessionScope) -> Option<&ExtendedOptions> {
+    pub fn for_scope(&self, scope: SessionScope) -> Option<&ExtendedOptions> {
         (self.scope == scope).then_some(&self.envelope)
     }
 }
 
-pub(crate) fn build_extended_admissions(
+pub fn build_extended_admissions(
     service: &LanService,
     session: &MatchSession,
 ) -> Vec<ExtendedAdmission> {
@@ -219,7 +219,7 @@ pub(crate) fn build_extended_admissions(
         .collect()
 }
 
-pub(crate) fn queue_payload(
+pub fn queue_payload(
     lan_service: Option<&mut LanService>,
     session: &MatchSession,
     kind: crate::net::lan_messages::extended_setup::SetupKind,
@@ -265,7 +265,7 @@ pub(crate) fn queue_payload(
     Ok(admitted)
 }
 
-pub(crate) fn publish_roster(
+pub fn publish_roster(
     lan_service: Option<&mut LanService>,
     session: &MatchSession,
 ) -> Result<bool> {
@@ -290,14 +290,14 @@ pub(crate) fn publish_roster(
     )
 }
 
-pub(crate) fn accepts_guest_setup(session: &MatchSession, setup_dialog: bool) -> bool {
+pub fn accepts_guest_setup(session: &MatchSession, setup_dialog: bool) -> bool {
     // VS31 is dispatched before loading and live packet handling. Those
     // phases retain the admission scope and immutable launch, but only an
     // editable setup has capacity and a dialog that can accept a revision.
     setup_dialog && !session.host() && session.network_setup_capacity().is_some()
 }
 
-pub(crate) fn admit_host_room(
+pub fn admit_host_room(
     service: &mut LanService,
     session: &MatchSession,
     modes: &[crate::skirmish_modes::SkirmishGameMode],
@@ -426,7 +426,7 @@ pub(crate) fn admit_host_room(
     Ok((host_setup, departed))
 }
 
-pub(crate) fn validate_host_endpoint(
+pub fn validate_host_endpoint(
     session: &MatchSession,
     host: &(String, SocketAddrV4),
     source: SocketAddrV4,
@@ -451,7 +451,7 @@ pub(crate) fn validate_host_endpoint(
     Ok(())
 }
 
-pub(crate) fn projected_room(
+pub fn projected_room(
     session: &MatchSession,
     cooperative_difficulty: i32,
 ) -> Result<HostRoom> {
@@ -501,7 +501,7 @@ pub(crate) fn projected_room(
 /// the options, mode and map; each player's row by name, while this guest
 /// has admitted them (one whose Type3 comes later takes it on reapply); and an
 /// AI on each row whose country word is not -1.
-pub(crate) fn host_options(
+pub fn host_options(
     session: &MatchSession,
     modes: &[crate::skirmish_modes::SkirmishGameMode],
     room: &HostRoom,
@@ -585,7 +585,7 @@ pub(crate) fn host_options(
     })
 }
 
-pub(crate) fn decoded_difficulty(value: i32) -> Result<AiDifficulty> {
+pub fn decoded_difficulty(value: i32) -> Result<AiDifficulty> {
     match value {
         0 => Ok(AiDifficulty::Hard),
         1 => Ok(AiDifficulty::Normal),
@@ -594,7 +594,7 @@ pub(crate) fn decoded_difficulty(value: i32) -> Result<AiDifficulty> {
     }
 }
 
-pub(crate) fn projected_roster(session: &MatchSession) -> Result<[String; NETWORK_PLAYER_SLOT_COUNT]> {
+pub fn projected_roster(session: &MatchSession) -> Result<[String; NETWORK_PLAYER_SLOT_COUNT]> {
     let launch = session
         .network_setup()
         .ok_or_else(|| anyhow!("no admitted setup"))?;
@@ -627,7 +627,7 @@ pub(crate) fn projected_roster(session: &MatchSession) -> Result<[String; NETWOR
     }))
 }
 
-pub(crate) fn parsed_roster(
+pub fn parsed_roster(
     session: &MatchSession,
     names: &[String],
 ) -> Result<[NetworkRosterEntry; NETWORK_PLAYER_SLOT_COUNT]> {
@@ -660,7 +660,7 @@ pub(crate) fn parsed_roster(
     Ok(rows)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod tests {
     use super::*;
     use crate::app::match_runtime::session::{NetworkReturnContext, NetworkRowKind};

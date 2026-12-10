@@ -17,7 +17,7 @@ use super::{LanService, direct, gameplay_connections};
 /// The same physical transport used for discovery/loading enters the command
 /// owner; no private peer is inferred from a colour or UI row.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn install_gameplay(
+pub fn install_gameplay(
     capture_running: bool,
     game_config: Option<&GameConfig>,
     lan_service: &mut Option<LanService>,
@@ -316,7 +316,7 @@ pub(crate) fn install_gameplay(
 /// Returns the closed network quality report (if any) so the caller can hand
 /// it to the online visit (`shell_wol::keep_network_report`).
 #[must_use]
-pub(crate) fn return_transport(
+pub fn return_transport(
     sim_runtime: &SimHost,
     live_network: &mut Option<LiveCommandSession>,
     network_quality: &mut NetworkQualityStats,
@@ -353,7 +353,7 @@ pub(crate) fn return_transport(
     report
 }
 
-pub(crate) fn send_bytes(
+pub fn send_bytes(
     lan_service: Option<&mut LanService>,
     live_network: Option<&mut LiveCommandSession>,
     bytes: &[u8],
@@ -367,7 +367,7 @@ pub(crate) fn send_bytes(
     }
 }
 
-pub(crate) fn send_sources(
+pub fn send_sources(
     mut lan_service: Option<&mut LanService>,
     mut live_network: Option<&mut LiveCommandSession>,
     session: &MatchSession,

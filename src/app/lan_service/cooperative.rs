@@ -29,7 +29,7 @@ use crate::skirmish_launch::{
 /// RESIDUAL: the `0x24` gets one transmission here; native's global manager
 /// keeps retrying it from the shell. A lost one leaves the partner on BC6
 /// until it quits too.
-pub(crate) fn release_transport(
+pub fn release_transport(
     window_hidden: bool,
     mut lan_service: Option<&mut LanService>,
     mut live_network: Option<&mut LiveCommandSession>,
@@ -70,7 +70,7 @@ pub(crate) fn release_transport(
 
 /// The loop's dispatch (`0x0047009F`) for a packet from a round participant.
 /// Returns `Ok(None)` when a chat packet belongs to another game.
-pub(crate) fn decode_packet(
+pub fn decode_packet(
     lan_service: Option<&LanService>,
     session: &MatchSession,
     incoming: &GlobalMessage,
@@ -153,7 +153,7 @@ fn chat_event(
 }
 
 /// A queued round record to every other node.
-pub(crate) fn send(
+pub fn send(
     lan_service: Option<&mut LanService>,
     live_network: Option<&mut LiveCommandSession>,
     session: &MatchSession,
@@ -306,7 +306,7 @@ fn round_options(
     })
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod tests {
     use super::*;
     use crate::skirmish_launch::AiDifficulty;

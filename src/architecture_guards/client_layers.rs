@@ -229,6 +229,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/radar_movie.rs", Layer::Presentation),
     ("app/random_map_file.rs", Layer::Entry),
     ("app/redraw_policy.rs", Layer::Entry),
+    ("app/services_layer/", Layer::Services),
     ("app/services_protocol.rs", Layer::Services),
     ("app/shell_campaign.rs", Layer::Pages),
     ("app/shell_lan.rs", Layer::Pages),

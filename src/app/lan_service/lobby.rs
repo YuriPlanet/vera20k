@@ -15,7 +15,7 @@ use super::{LanService, PeerAdmission, compatibility, direct, local_name_or};
 /// (`0x005DDEB9`) and both setup rooms (host `0x005DE800`, guest `0x005E1FD5`)
 /// pass it `[0x7EEF2C]`, the fixed `0x0000F0F0`, never the player's colour.
 /// The caller shows the sender's own echo.
-pub(crate) fn chat_packet(
+pub fn chat_packet(
     name: &str,
     game_name: &str,
     text: &[u16],
@@ -35,7 +35,7 @@ pub(crate) fn chat_packet(
 /// nothing. Residual: gamemd tells lobby entries apart by address, so two
 /// lobby players with the same name there still see each other's lines; here
 /// they do not. A setup room refuses a second player with the same name.
-pub(crate) fn chat_line(
+pub fn chat_line(
     local_name: &str,
     message: &LanMessage,
     chat: &crate::net::lan_messages::ingame::InGameChat<'_>,
@@ -51,7 +51,7 @@ pub(crate) fn chat_line(
     })
 }
 
-pub(crate) fn active_game_name(
+pub fn active_game_name(
     lan_service: Option<&LanService>,
     session: &MatchSession,
 ) -> Option<String> {
@@ -68,7 +68,7 @@ pub(crate) fn active_game_name(
 /// The room admits a participant whose name no seated player already
 /// carries: a name that differs only in case names the same player, as
 /// the guest's admission projection compares it.
-pub(crate) fn admits_participant(session: &MatchSession, name: &str) -> bool {
+pub fn admits_participant(session: &MatchSession, name: &str) -> bool {
     !session.network_setup().is_some_and(|launch| {
         launch
             .humans
@@ -78,7 +78,7 @@ pub(crate) fn admits_participant(session: &MatchSession, name: &str) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn join_denial(
+pub fn join_denial(
     editable: bool,
     lan_service: Option<&LanService>,
     session: &MatchSession,
@@ -140,7 +140,7 @@ pub(crate) fn join_denial(
     }
 }
 
-pub(crate) fn send_join_denial(
+pub fn send_join_denial(
     lan_service: Option<&mut LanService>,
     endpoint: SocketAddrV4,
     reason: u32,
@@ -173,7 +173,7 @@ pub(crate) fn send_join_denial(
 /// ParticipantJoined owner. Delayed old requests can only create bounded
 /// proposals; no replay history or second roster is retained.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn offer_join(
+pub fn offer_join(
     editable: bool,
     fallback_local_name: &str,
     mut lan_service: Option<&mut LanService>,
@@ -252,7 +252,7 @@ pub(crate) fn offer_join(
     Ok(())
 }
 
-pub(crate) fn confirmed_join_message(
+pub fn confirmed_join_message(
     lan_service: Option<&LanService>,
     session: &MatchSession,
     endpoint: SocketAddrV4,

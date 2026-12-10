@@ -38,7 +38,7 @@ const SETUP_PEER_LEASE: u32 = 1800;
 
 /// What one setup keepalive did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SetupKeepalive {
+pub enum SetupKeepalive {
     /// Not a renewal: another scope or sender, or a replayed sequence.
     Ignored,
     /// Renewed its sender's setup lease.
@@ -56,7 +56,7 @@ const LOBBY_RETRY_TIMING: RetryTiming = RetryTiming {
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DepartureReason {
+pub enum DepartureReason {
     Kicked,
     Back,
     CancelJoin { game_id: u64 },
@@ -70,9 +70,9 @@ struct DepartureWait {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PeerAdmission {
-    pub(crate) join_nonce: [u8; 16],
-    pub(crate) admission_nonce: [u8; 16],
+pub struct PeerAdmission {
+    pub join_nonce: [u8; 16],
+    pub admission_nonce: [u8; 16],
 }
 
 /// Derived from the host's admitted Session snapshot. This names which
@@ -159,7 +159,7 @@ struct KeptOut {
 
 /// Why [`open_service`] could not open the LAN sockets.
 #[derive(Debug)]
-pub(crate) enum LanOpenError {
+pub enum LanOpenError {
     /// A previous online match's relay departure is still draining.
     WaitingForOnlineDeparture,
     /// Binding or starting the UDP transport failed.
@@ -168,13 +168,13 @@ pub(crate) enum LanOpenError {
 
 /// One derived observation for the existing GO admission owner. No retained state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SetupTransportObservation {
-    pub(crate) queued: usize,
-    pub(crate) response_time: u32,
-    pub(crate) service_ok: bool,
+pub struct SetupTransportObservation {
+    pub queued: usize,
+    pub response_time: u32,
+    pub service_ok: bool,
 }
 
-pub(crate) struct LanService {
+pub struct LanService {
     build_version: String,
     setup_generation: u64,
     setup_scope: Option<SessionScope>,
@@ -222,7 +222,7 @@ pub(crate) struct LanService {
 }
 
 impl LanService {
-    pub(crate) fn open(build_version: String) -> std::io::Result<Self> {
+    pub fn open(build_version: String) -> std::io::Result<Self> {
         // IPv4 adaptation: limited broadcast on the OS-selected interface.
         // Explicit interface/target selection remains a separate transport
         // option; never reinterpret retail IPX DestNet/NetCard as IPv4 values.
@@ -236,7 +236,7 @@ impl LanService {
     /// The same physical service with explicit interfaces for two independent
     /// diagnostic clients. This changes socket routing only, never admission,
     /// protocol timing, queues or gameplay state.
-    pub(crate) fn open_on(
+    pub fn open_on(
         bind: UdpBindConfig,
         discovery_targets: &[SocketAddrV4],
         build_version: String,
@@ -250,7 +250,7 @@ impl LanService {
     }
 
     /// Normal App activation; explicit/manual-clock fixture constructors stay synchronous.
-    pub(crate) fn start_io_pump(&mut self) -> std::io::Result<()> {
+    pub fn start_io_pump(&mut self) -> std::io::Result<()> {
         self.transport
             .as_mut()
             .ok_or_else(|| {
@@ -298,15 +298,15 @@ impl LanService {
         }
     }
 
-    pub(crate) fn build_version(&self) -> &str {
+    pub fn build_version(&self) -> &str {
         &self.build_version
     }
 
-    pub(crate) fn has_transport(&self) -> bool {
+    pub fn has_transport(&self) -> bool {
         self.transport.is_some()
     }
 
-    pub(crate) fn pop_global_received(&mut self) -> Option<GlobalMessage> {
+    pub fn pop_global_received(&mut self) -> Option<GlobalMessage> {
         self.transport.as_mut()?.pop_global_received()
     }
 
@@ -327,7 +327,7 @@ impl LanService {
 
     /// All setup control packets share the fragment FIFO. A full native
     /// global channel is backpressure, never successful application admission.
-    pub(crate) fn queue_setup(
+    pub fn queue_setup(
         &mut self,
         packets: impl ExactSizeIterator<Item = (Vec<u8>, GlobalDestination)>,
     ) -> anyhow::Result<bool> {
@@ -340,31 +340,31 @@ impl LanService {
         Ok(true)
     }
 
-    pub(crate) fn setup_scope(&self) -> Option<SessionScope> {
+    pub fn setup_scope(&self) -> Option<SessionScope> {
         self.setup_scope
     }
 
-    pub(crate) fn setup_agreement(&self) -> Option<&MultiplayerAgreement> {
+    pub fn setup_agreement(&self) -> Option<&MultiplayerAgreement> {
         self.setup_agreement.as_ref()
     }
 
-    pub(crate) fn set_setup_agreement(&mut self, agreement: Option<MultiplayerAgreement>) {
+    pub fn set_setup_agreement(&mut self, agreement: Option<MultiplayerAgreement>) {
         self.setup_agreement = agreement;
     }
 
-    pub(crate) fn received_options_for_current_scope(&self) -> Option<&options::ExtendedOptions> {
+    pub fn received_options_for_current_scope(&self) -> Option<&options::ExtendedOptions> {
         self.received_options
             .as_ref()?
             .for_scope(self.setup_scope?)
     }
 
-    pub(crate) fn set_received_options(&mut self, received: options::ReceivedOptions) {
+    pub fn set_received_options(&mut self, received: options::ReceivedOptions) {
         self.received_options = Some(received);
     }
 
     /// Physical source, effective map and generated preview/staging are one
     /// admission through the retained transfer owner, for this exact options.
-    pub(crate) fn setup_maps_verified(&self, campaign_verified: Option<bool>) -> bool {
+    pub fn setup_maps_verified(&self, campaign_verified: Option<bool>) -> bool {
         // A direct spawn's map is the launcher's file beside spawn.ini; the
         // selected-mode agreement still compares the rules digest at GO.
         self.setup_scope.is_some_and(|scope| {
@@ -373,7 +373,7 @@ impl LanService {
         })
     }
 
-    pub(crate) fn setup_roster_complete(&self, session: &MatchSession) -> bool {
+    pub fn setup_roster_complete(&self, session: &MatchSession) -> bool {
         let Some(launch) = session.network_setup() else {
             return false;
         };
@@ -405,7 +405,7 @@ impl LanService {
         })
     }
 
-    pub(crate) fn ensure_host_scope(&mut self) -> anyhow::Result<SessionScope> {
+    pub fn ensure_host_scope(&mut self) -> anyhow::Result<SessionScope> {
         if let Some(scope) = self.setup_scope {
             return Ok(scope);
         }
@@ -417,7 +417,7 @@ impl LanService {
         Ok(scope)
     }
 
-    pub(crate) fn control_proof(&self) -> anyhow::Result<LanSessionProof> {
+    pub fn control_proof(&self) -> anyhow::Result<LanSessionProof> {
         Ok(LanSessionProof {
             scope: self
                 .setup_scope
@@ -431,7 +431,7 @@ impl LanService {
 
     /// A control proof with this game's rules digest, for the messages whose
     /// receiver compares it: GO, its acknowledgements and setup keepalives.
-    pub(crate) fn agreed_proof(&self) -> anyhow::Result<LanSessionProof> {
+    pub fn agreed_proof(&self) -> anyhow::Result<LanSessionProof> {
         let mut proof = self.control_proof()?;
         if let Some(agreement) = self.setup_agreement.as_ref() {
             proof.rules_digest.clone_from(&agreement.rules_digest);
@@ -439,11 +439,11 @@ impl LanService {
         Ok(proof)
     }
 
-    pub(crate) fn validate_scope(&self, proof: &LanSessionProof) -> bool {
+    pub fn validate_scope(&self, proof: &LanSessionProof) -> bool {
         self.setup_scope == Some(proof.scope) && self.in_room(proof)
     }
 
-    pub(crate) fn accepts_join_reply(
+    pub fn accepts_join_reply(
         &self,
         source: SocketAddrV4,
         proof: &LanSessionProof,
@@ -457,7 +457,7 @@ impl LanService {
             && proof.scope.epoch != [0; 16]
     }
 
-    pub(crate) fn validate_peer_agreement(&self, proof: &LanSessionProof) -> bool {
+    pub fn validate_peer_agreement(&self, proof: &LanSessionProof) -> bool {
         self.validate_scope(proof)
             && self
                 .setup_agreement
@@ -466,13 +466,13 @@ impl LanService {
     }
 
     /// The proof names this room at any options revision and uses its build.
-    pub(crate) fn in_room(&self, proof: &LanSessionProof) -> bool {
+    pub fn in_room(&self, proof: &LanSessionProof) -> bool {
         self.setup_scope
             .is_some_and(|scope| scope.epoch == proof.scope.epoch)
             && proof.version == self.build_version
     }
 
-    pub(crate) fn queued_setup_count(&self) -> usize {
+    pub fn queued_setup_count(&self) -> usize {
         self.pending_setup.len()
             + self
                 .transport
@@ -480,11 +480,11 @@ impl LanService {
                 .map_or(0, |transport| transport.global().queued_send_count())
     }
 
-    pub(crate) fn pending_setup_len(&self) -> usize {
+    pub fn pending_setup_len(&self) -> usize {
         self.pending_setup.len()
     }
 
-    pub(crate) fn go_transport_observation(
+    pub fn go_transport_observation(
         &self,
         service_ok: bool,
     ) -> Option<SetupTransportObservation> {
@@ -499,7 +499,7 @@ impl LanService {
         })
     }
 
-    pub(crate) fn can_queue_go(&self, recipients: usize) -> bool {
+    pub fn can_queue_go(&self, recipients: usize) -> bool {
         self.queued_setup_count() == 0
             && self
                 .transport
@@ -512,7 +512,7 @@ impl LanService {
     /// receive entry then precedes GO even when datagrams reorder in transit.
     /// Keep an unadmitted request in deferred_setup, using this same FIFO only
     /// after capacity for its whole recipient set is available.
-    pub(crate) fn queue_go(
+    pub fn queue_go(
         &mut self,
         message: &LanMessage,
         destinations: &[GlobalDestination],
@@ -545,7 +545,7 @@ impl LanService {
         Ok(true)
     }
 
-    pub(crate) fn flush_setup(&mut self) {
+    pub fn flush_setup(&mut self) {
         if let Some(transport) = self.transport.as_mut() {
             Self::flush_setup_queue(&mut self.pending_setup, &mut *transport.global_mut());
         }
@@ -572,11 +572,11 @@ impl LanService {
             .find(|record| endpoint_id(record.endpoint) == id)
     }
 
-    pub(crate) fn game_endpoint(&self, id: u64) -> Option<SocketAddrV4> {
+    pub fn game_endpoint(&self, id: u64) -> Option<SocketAddrV4> {
         self.game(id).map(|record| record.endpoint)
     }
 
-    pub(crate) fn game_rows(&self) -> Vec<LanGameRow> {
+    pub fn game_rows(&self) -> Vec<LanGameRow> {
         self.games
             .iter()
             .map(|record| LanGameRow {
@@ -589,7 +589,7 @@ impl LanService {
 
     /// Project the observed lobby participants for the selected game (or all
     /// lobby presence rows when no game is selected).
-    pub(crate) fn project_player_rows(
+    pub fn project_player_rows(
         &self,
         local_player_row: LanPlayerRow,
     ) -> (Option<u64>, Vec<LanPlayerRow>) {
@@ -626,7 +626,7 @@ impl LanService {
     /// Native 5DB720 expires discovery advertisements after 300 wall buckets
     /// and participant observations after 360. Returns `(games_changed,
     /// players_changed)`.
-    pub(crate) fn expire_discovery(&mut self, now: u32) -> (bool, bool) {
+    pub fn expire_discovery(&mut self, now: u32) -> (bool, bool) {
         let old_len = self.games.len();
         self.games
             .retain(|record| (now.wrapping_sub(record.last_seen) as i32) <= 300);
@@ -638,7 +638,7 @@ impl LanService {
         (games_changed, players_changed)
     }
 
-    pub(crate) fn reset_discovery_timer(&mut self) {
+    pub fn reset_discovery_timer(&mut self) {
         self.discovery_timer = Default::default();
     }
 
@@ -649,7 +649,7 @@ impl LanService {
     /// host. The usual `0x005DB720` expiry retires stale entries, and a new
     /// sender is ignored while [`MAX_LAN_GAMES`] are listed, or
     /// [`MAX_LAN_GAMES_PER_ADDRESS`] from its address.
-    pub(crate) fn record_advertised_game(
+    pub fn record_advertised_game(
         &mut self,
         endpoint: SocketAddrV4,
         name: String,
@@ -684,7 +684,7 @@ impl LanService {
     /// Keeps the latest message of its kind from each sender for BB's player
     /// list; a new row is ignored while [`MAX_LAN_PARTICIPANTS`] are held, or
     /// [`MAX_LAN_PARTICIPANTS_PER_ADDRESS`] from its address.
-    pub(crate) fn record_observed_participant(
+    pub fn record_observed_participant(
         &mut self,
         endpoint: SocketAddrV4,
         message: LanMessage,
@@ -713,7 +713,7 @@ impl LanService {
         }
     }
 
-    pub(crate) fn pop_lobby_received(&mut self, session: &MatchSession) -> Option<GlobalMessage> {
+    pub fn pop_lobby_received(&mut self, session: &MatchSession) -> Option<GlobalMessage> {
         // Native5E00B0 changes BB to BD synchronously on Type7. Our slide is
         // asynchronous: retain every subsequent packet in the existing global
         // queue until MatchSession has accepted BD, including options/GO.
@@ -729,7 +729,7 @@ impl LanService {
         self.transport.as_mut()?.pop_global_received()
     }
 
-    pub(crate) fn kick_peer(
+    pub fn kick_peer(
         &mut self,
         session: &MatchSession,
         name: &str,
@@ -796,7 +796,7 @@ impl LanService {
         self.queue_setup(packets.into_iter())
     }
 
-    pub(crate) fn begin_departure(
+    pub fn begin_departure(
         &mut self,
         session: &MatchSession,
         reason: DepartureReason,
@@ -849,7 +849,7 @@ impl LanService {
         Ok(())
     }
 
-    pub(crate) fn begin_kicked_exit(
+    pub fn begin_kicked_exit(
         &mut self,
         session: &MatchSession,
         source: SocketAddrV4,
@@ -866,15 +866,15 @@ impl LanService {
         self.begin_departure(session, DepartureReason::Kicked, now)
     }
 
-    pub(crate) fn departure_reason(&self) -> Option<DepartureReason> {
+    pub fn departure_reason(&self) -> Option<DepartureReason> {
         self.departure.as_ref().map(|wait| wait.reason)
     }
 
-    pub(crate) fn is_departing(&self) -> bool {
+    pub fn is_departing(&self) -> bool {
         self.departure.is_some()
     }
 
-    pub(crate) fn departure_ready(&mut self, now: u32, service_ok: bool) -> Option<DepartureReason> {
+    pub fn departure_ready(&mut self, now: u32, service_ok: bool) -> Option<DepartureReason> {
         let wait = self.departure.as_ref()?;
         if wait.completed {
             return None;
@@ -940,7 +940,7 @@ impl LanService {
     /// The offer this Confirm answers: its sender's name and join fields. Its
     /// caller, `confirm_join`, has already checked the proof is
     /// [`Self::in_room`].
-    pub(crate) fn confirmed_request(
+    pub fn confirmed_request(
         &mut self,
         endpoint: SocketAddrV4,
         proof: &LanSessionProof,
@@ -958,7 +958,7 @@ impl LanService {
             .map(|entry| (entry.request.name(), entry.fields))
     }
 
-    pub(crate) fn peer_admission_matches(
+    pub fn peer_admission_matches(
         &self,
         endpoint: SocketAddrV4,
         proof: &LanSessionProof,
@@ -970,7 +970,7 @@ impl LanService {
         })
     }
 
-    pub(crate) fn commit_peer_admission(
+    pub fn commit_peer_admission(
         &mut self,
         endpoint: SocketAddrV4,
         name: &str,
@@ -989,7 +989,7 @@ impl LanService {
             .retain(|entry| entry.endpoint != endpoint);
     }
 
-    pub(crate) fn remove_peer_admission(&mut self, endpoint: SocketAddrV4) {
+    pub fn remove_peer_admission(&mut self, endpoint: SocketAddrV4) {
         self.peer_admissions.remove(&endpoint);
     }
 
@@ -1048,7 +1048,7 @@ impl LanService {
 
     /// Direct launcher participants use this lease without a room join.
     /// Keep their epoch and build checks distinct at the lease boundary.
-    pub(crate) fn accept_setup_keepalive(
+    pub fn accept_setup_keepalive(
         &mut self,
         session: &MatchSession,
         incoming: &GlobalMessage,
@@ -1125,7 +1125,7 @@ impl LanService {
         Ok(SetupKeepalive::Renewed)
     }
 
-    pub(crate) fn expired_setup_peer(
+    pub fn expired_setup_peer(
         &mut self,
         session: &MatchSession,
         now: u32,
@@ -1159,7 +1159,7 @@ impl LanService {
         None
     }
 
-    pub(crate) fn retire_setup_peer(&mut self, endpoint: SocketAddrV4) -> bool {
+    pub fn retire_setup_peer(&mut self, endpoint: SocketAddrV4) -> bool {
         let host_left = self
             .admitted_host
             .as_ref()
@@ -1185,7 +1185,7 @@ impl LanService {
         host_left
     }
 
-    pub(crate) fn accepts_participant(
+    pub fn accepts_participant(
         &self,
         host: bool,
         endpoint: SocketAddrV4,
@@ -1205,7 +1205,7 @@ impl LanService {
 
     /// Cancel only this request/challenge. In particular an old zero-challenge
     /// request can retire its proposal, but can never revoke an admitted peer.
-    pub(crate) fn cancel_peer_admission(
+    pub fn cancel_peer_admission(
         &mut self,
         endpoint: SocketAddrV4,
         proof: &LanSessionProof,
@@ -1223,7 +1223,7 @@ impl LanService {
         admitted
     }
 
-    pub(crate) fn accept_cancel_receipt(
+    pub fn accept_cancel_receipt(
         &mut self,
         endpoint: SocketAddrV4,
         proof: &LanSessionProof,
@@ -1243,7 +1243,7 @@ impl LanService {
         false
     }
 
-    pub(crate) fn apply_start_timing(&mut self, host: bool, completed: bool) {
+    pub fn apply_start_timing(&mut self, host: bool, completed: bool) {
         if let Some(transport) = self.transport.as_mut() {
             let timing =
                 RetryTiming::lan_start(host, completed, || transport.global().mean_response_time());
@@ -1259,7 +1259,7 @@ impl LanService {
 
     /// BC/BD Back stays inside5DC350's lobby visit (5DC93E..5DC985).
     /// Admission and pending app work end; global transport history survives.
-    pub(crate) fn clear_setup(&mut self) {
+    pub fn clear_setup(&mut self) {
         self.loading_drain = None;
         self.maps.cancel();
         self.online_timing = None;
@@ -1302,7 +1302,7 @@ impl LanService {
     /// `0x005DDD12`); its change test at `0x005DDCFF` skips the call for the
     /// selected row. `0x005DB9B0` clamping a selection past the shortened list
     /// forces only the query (`0x005DB9FF`).
-    pub(crate) fn select_game(&mut self, game_id: Option<u64>, change: LanSelectionChange) {
+    pub fn select_game(&mut self, game_id: Option<u64>, change: LanSelectionChange) {
         self.selected_game = game_id;
         match change {
             LanSelectionChange::Unchanged => {}
@@ -1339,40 +1339,40 @@ impl LanService {
         due
     }
 
-    pub(crate) fn admitted_host(&self) -> Option<(&str, SocketAddrV4)> {
+    pub fn admitted_host(&self) -> Option<(&str, SocketAddrV4)> {
         self.admitted_host
             .as_ref()
             .map(|(name, endpoint)| (name.as_str(), *endpoint))
     }
 
-    pub(crate) fn pending_host(&self) -> Option<SocketAddrV4> {
+    pub fn pending_host(&self) -> Option<SocketAddrV4> {
         self.pending_host
     }
 
-    pub(crate) fn clear_pending_host(&mut self) {
+    pub fn clear_pending_host(&mut self) {
         self.pending_host = None;
     }
 
-    pub(crate) fn join_nonce(&self) -> Option<[u8; 16]> {
+    pub fn join_nonce(&self) -> Option<[u8; 16]> {
         self.join_nonce
     }
 
-    pub(crate) fn admission_nonce(&self) -> Option<[u8; 16]> {
+    pub fn admission_nonce(&self) -> Option<[u8; 16]> {
         self.admission_nonce
     }
 
-    pub(crate) fn begin_join_attempt(&mut self, peer: SocketAddrV4, nonce: [u8; 16]) {
+    pub fn begin_join_attempt(&mut self, peer: SocketAddrV4, nonce: [u8; 16]) {
         self.pending_host = Some(peer);
         self.join_nonce = Some(nonce);
         self.admission_nonce = None;
     }
 
-    pub(crate) fn record_join_challenge(&mut self, scope: SessionScope, admission_nonce: [u8; 16]) {
+    pub fn record_join_challenge(&mut self, scope: SessionScope, admission_nonce: [u8; 16]) {
         self.setup_scope = Some(scope);
         self.admission_nonce = Some(admission_nonce);
     }
 
-    pub(crate) fn accept_join_confirmed(
+    pub fn accept_join_confirmed(
         &mut self,
         scope: SessionScope,
         host_endpoint: SocketAddrV4,
@@ -1394,15 +1394,15 @@ impl LanService {
         self.force_presence = true;
     }
 
-    pub(crate) fn set_force_presence(&mut self) {
+    pub fn set_force_presence(&mut self) {
         self.force_presence = true;
     }
 
-    pub(crate) fn is_preadmitted(&self) -> bool {
+    pub fn is_preadmitted(&self) -> bool {
         self.preadmitted
     }
 
-    pub(crate) fn receive_extended_fragment(
+    pub fn receive_extended_fragment(
         &mut self,
         bytes: &[u8],
         now: u32,
@@ -1410,30 +1410,30 @@ impl LanService {
         Ok(self.setup_reassembly.receive(bytes, now)?)
     }
 
-    pub(crate) fn extend_deferred_setup(
+    pub fn extend_deferred_setup(
         &mut self,
         incoming: impl IntoIterator<Item = NetworkSetupRequest>,
     ) {
         self.deferred_setup.extend(incoming);
     }
 
-    pub(crate) fn take_deferred_setup(&mut self) -> VecDeque<NetworkSetupRequest> {
+    pub fn take_deferred_setup(&mut self) -> VecDeque<NetworkSetupRequest> {
         std::mem::take(&mut self.deferred_setup)
     }
 
-    pub(crate) fn retain_deferred_setup(&mut self, f: impl FnMut(&NetworkSetupRequest) -> bool) {
+    pub fn retain_deferred_setup(&mut self, f: impl FnMut(&NetworkSetupRequest) -> bool) {
         self.deferred_setup.retain(f);
     }
 
-    pub(crate) fn take_maps(&mut self) -> maps::Transfers {
+    pub fn take_maps(&mut self) -> maps::Transfers {
         std::mem::take(&mut self.maps)
     }
 
-    pub(crate) fn put_maps(&mut self, maps: maps::Transfers) {
+    pub fn put_maps(&mut self, maps: maps::Transfers) {
         self.maps = maps;
     }
 
-    pub(crate) fn cancel_maps(&mut self) {
+    pub fn cancel_maps(&mut self) {
         self.maps.cancel();
     }
 }
@@ -1447,7 +1447,7 @@ struct DueBroadcasts {
 
 /// Open the LAN service sockets unless a capture owns its own service or an
 /// online relay retirement is still draining.
-pub(crate) fn open_service(
+pub fn open_service(
     lan_service: &mut Option<LanService>,
     build_version: String,
     capture_running: bool,
@@ -1475,11 +1475,11 @@ pub(crate) fn open_service(
 
 /// The LAN visit could not open its sockets, so nothing it shows works.
 /// Scripted captures run without sockets on purpose.
-pub(crate) fn unavailable(capture_running: bool, lan_service: Option<&LanService>) -> bool {
+pub fn unavailable(capture_running: bool, lan_service: Option<&LanService>) -> bool {
     lan_service.is_none() && !capture_running
 }
 
-pub(crate) fn leave_setup(lan_service: Option<&mut LanService>) {
+pub fn leave_setup(lan_service: Option<&mut LanService>) {
     if let Some(service) = lan_service {
         service.clear_setup();
     }
@@ -1488,7 +1488,7 @@ pub(crate) fn leave_setup(lan_service: Option<&mut LanService>) {
 /// A new PrepareSession visit reaches 5DB680 -> 540A80 before 5DC350.
 /// Reuse the portable socket pair, with freshly initialized channel state.
 #[must_use]
-pub(crate) fn restart_lobby_visit(
+pub fn restart_lobby_visit(
     sim_runtime: &SimHost,
     live_network: &mut Option<LiveCommandSession>,
     network_quality: &mut NetworkQualityStats,
@@ -1510,7 +1510,7 @@ pub(crate) fn restart_lobby_visit(
 
 /// Begin the asynchronous Type10 Back departure on the LAN service. The caller
 /// preserves the setup profile and locks the setup dialog for departure.
-pub(crate) fn begin_setup_back(
+pub fn begin_setup_back(
     lan_service: Option<&mut LanService>,
     session: &MatchSession,
 ) -> anyhow::Result<()> {
@@ -1526,11 +1526,11 @@ pub(crate) fn begin_setup_back(
 /// poll step runs while the visit holds one, but a step can close the visit
 /// part way (a failed launch, a departure or a kick reaches `close`), so a
 /// later step of the same pass ends with this error instead of a panic.
-pub(crate) fn closed_visit() -> anyhow::Error {
+pub fn closed_visit() -> anyhow::Error {
     anyhow::anyhow!("the LAN visit has closed")
 }
 
-pub(crate) fn fresh_nonce() -> anyhow::Result<[u8; 16]> {
+pub fn fresh_nonce() -> anyhow::Result<[u8; 16]> {
     let mut nonce = [0; 16];
     getrandom::fill(&mut nonce)
         .map_err(|_| anyhow::anyhow!("OS multiplayer nonce generation failed"))?;
@@ -1538,11 +1538,11 @@ pub(crate) fn fresh_nonce() -> anyhow::Result<[u8; 16]> {
     Ok(nonce)
 }
 
-pub(crate) fn endpoint_id(endpoint: SocketAddrV4) -> u64 {
+pub fn endpoint_id(endpoint: SocketAddrV4) -> u64 {
     (u64::from(u32::from(*endpoint.ip())) << 16) | u64::from(endpoint.port())
 }
 
-pub(crate) fn compatibility(process_assets: &ProcessAssets) -> Option<LanCompatibility> {
+pub fn compatibility(process_assets: &ProcessAssets) -> Option<LanCompatibility> {
     let hashes = process_assets.native_ini_hashes()?;
     Some(LanCompatibility {
         field_0x43: hashes.rules,
@@ -1552,14 +1552,14 @@ pub(crate) fn compatibility(process_assets: &ProcessAssets) -> Option<LanCompati
     })
 }
 
-pub(crate) fn local_name_or(session: &MatchSession, fallback: &str) -> String {
+pub fn local_name_or(session: &MatchSession, fallback: &str) -> String {
     session
         .network_setup()
         .map(|launch| launch.local_player().name.clone())
         .unwrap_or_else(|| fallback.to_owned())
 }
 
-pub(crate) fn send(
+pub fn send(
     lan_service: Option<&mut LanService>,
     live_network: Option<&mut LiveCommandSession>,
     message: &LanMessage,
@@ -1575,14 +1575,14 @@ pub(crate) fn send(
     )
 }
 
-pub(crate) fn direct(endpoint: SocketAddrV4) -> GlobalDestination {
+pub fn direct(endpoint: SocketAddrV4) -> GlobalDestination {
     GlobalDestination::Direct {
         endpoint,
         port_override: 0,
     }
 }
 
-pub(crate) fn service_transport(
+pub fn service_transport(
     window_hidden: bool,
     lan_service: Option<&mut LanService>,
     live_network: Option<&mut LiveCommandSession>,
@@ -1608,7 +1608,7 @@ pub(crate) fn service_transport(
     }
 }
 
-pub(crate) fn accepts_online_application_packet(payload: &[u8], live: bool, loading: bool) -> bool {
+pub fn accepts_online_application_packet(payload: &[u8], live: bool, loading: bool) -> bool {
     live || loading::is_progress(payload)
         || (loading
             && payload
@@ -1618,7 +1618,7 @@ pub(crate) fn accepts_online_application_packet(payload: &[u8], live: bool, load
 
 /// A LAN stage continues on the same socket and admitted global scope.
 /// Clear private command traffic before loading its successor.
-pub(crate) fn hold_transport_for_continuation(
+pub fn hold_transport_for_continuation(
     lan_service: Option<&mut LanService>,
     live_network: &mut Option<LiveCommandSession>,
     session_mode: SessionMode,
@@ -1633,7 +1633,7 @@ pub(crate) fn hold_transport_for_continuation(
     }
 }
 
-pub(crate) fn advance_campaign_transport(
+pub fn advance_campaign_transport(
     lan_service: Option<&mut LanService>,
     live_network: &mut Option<LiveCommandSession>,
     receipts: Vec<GlobalMessage>,
@@ -1650,28 +1650,28 @@ pub(crate) fn advance_campaign_transport(
     Ok(())
 }
 
-pub(crate) mod cooperative;
+pub mod cooperative;
 mod gameplay;
-pub(crate) mod loading;
-pub(crate) mod lobby;
-pub(crate) mod maps;
+pub mod loading;
+pub mod lobby;
+pub mod maps;
 mod online;
-pub(crate) mod options;
-pub(crate) mod picks;
-pub(crate) mod setup_room;
+pub mod options;
+pub mod picks;
+pub mod setup_room;
 
-pub(crate) use gameplay::{install_gameplay, return_transport, send_bytes, send_sources};
-pub(crate) use loading::LoadingNetworkService;
-pub(crate) use lobby::{
+pub use gameplay::{install_gameplay, return_transport, send_bytes, send_sources};
+pub use loading::LoadingNetworkService;
+pub use lobby::{
     active_game_name, admits_participant, chat_line, chat_packet, confirmed_join_message,
     join_denial, offer_join, send_join_denial,
 };
-pub(crate) use online::{
+pub use online::{
     DirectAdmission, apply_online_timing, begin_online_latency_probe, has_online_relay_route,
     install_online_transport, mark_online_restore, online_peer_round_trips, online_restore,
     renew_online_relay,
 };
-pub(crate) use setup_room::{
+pub use setup_room::{
     admitted_host_room, announce, ensure_host_source, force_presence, prepare_host_timing,
     remote_sources, setup_liveness_active, short_options,
 };
@@ -1691,7 +1691,7 @@ fn campaign_control_scope(
 }
 
 /// The admitted transport peer, not the role source sorted by the manifest.
-pub(crate) fn campaign_host_source(
+pub fn campaign_host_source(
     lan_service: Option<&LanService>,
     session: &MatchSession,
 ) -> Option<usize> {
@@ -1702,12 +1702,12 @@ pub(crate) fn campaign_host_source(
     session.network_endpoint_source(*endpoint)
 }
 
-pub(crate) enum CampaignControlSend {
+pub enum CampaignControlSend {
     Immediate,
     Queued(crate::net::global::GlobalBatch),
 }
 
-pub(crate) fn send_campaign_control(
+pub fn send_campaign_control(
     lan_service: Option<&mut LanService>,
     live_network: Option<&mut LiveCommandSession>,
     session: &MatchSession,
@@ -1757,7 +1757,7 @@ pub(crate) fn send_campaign_control(
 
 /// Decode and scope-check one incoming campaign control record. Returns
 /// `Ok(None)` when the packet belongs to another scope or a disconnected peer.
-pub(crate) fn decode_campaign_control(
+pub fn decode_campaign_control(
     lan_service: Option<&LanService>,
     live_network: Option<&LiveCommandSession>,
     session: &MatchSession,
@@ -1784,7 +1784,7 @@ pub(crate) fn decode_campaign_control(
 /// Drain pending loading reports and queued in-match / cooperative-round send
 /// requests. Returns `Err(error)` only when a loading report failed so the
 /// caller can cancel network loading.
-pub(crate) fn drain_match_requests(
+pub fn drain_match_requests(
     mut lan_service: Option<&mut LanService>,
     mut live_network: Option<&mut LiveCommandSession>,
     session: &mut MatchSession,
@@ -1938,7 +1938,7 @@ pub(crate) fn drain_match_requests(
     Ok(())
 }
 
-pub(crate) fn close(
+pub fn close(
     lan_service: &mut Option<LanService>,
     live_network: Option<&mut LiveCommandSession>,
     session: &MatchSession,
@@ -2025,7 +2025,7 @@ fn departure_packets(
     Ok(packets)
 }
 
-pub(crate) fn online_retirement_pending(lan_service: Option<&LanService>) -> bool {
+pub fn online_retirement_pending(lan_service: Option<&LanService>) -> bool {
     lan_service.is_some_and(|service| {
         service.online_closing
             || service
@@ -2037,7 +2037,7 @@ pub(crate) fn online_retirement_pending(lan_service: Option<&LanService>) -> boo
 
 /// Resume only a previously requested online close. This remains reachable
 /// from Main Menu after the HTTP visit and MatchSession context are retired.
-pub(crate) fn poll_online_retirement(lan_service: &mut Option<LanService>) {
+pub fn poll_online_retirement(lan_service: &mut Option<LanService>) {
     let Some(service) = lan_service.as_mut().filter(|service| service.online_closing) else {
         return;
     };
@@ -2097,7 +2097,7 @@ fn gameplay_connections(
     Ok((i8::try_from(local_house)?, seed, connections))
 }
 
-#[cfg(test)]
+#[cfg(all(test, tests_app_services))]
 pub(crate) fn loading_test_pair() -> (
     LanService,
     MatchSession,
@@ -2140,5 +2140,5 @@ pub(crate) fn loading_test_pair() -> (
     )
 }
 
-#[cfg(test)] // shared by test groups
+#[cfg(all(test, tests_app_services))]
 mod tests;

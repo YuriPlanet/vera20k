@@ -3,7 +3,7 @@
 //! options/splash, and shell slide transitions.
 
 pub(crate) mod campaign_shell_render;
-pub(crate) mod cncnet_spawn;
+pub(crate) use vera20k_app_services::app::frontend::cncnet_spawn;
 pub(crate) mod campaign_score_shell_render;
 pub mod launch;
 pub(crate) mod load_saved_game_render;

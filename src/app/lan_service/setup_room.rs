@@ -11,7 +11,7 @@ use crate::skirmish_launch::SkirmishHumanSlot;
 
 use super::{DueBroadcasts, LanService, active_game_name, endpoint_id, local_name_or, send};
 
-pub(crate) fn setup_liveness_active(
+pub fn setup_liveness_active(
     lan_service: Option<&LanService>,
     live_network: Option<&LiveCommandSession>,
     session_mode: SessionMode,
@@ -26,7 +26,7 @@ pub(crate) fn setup_liveness_active(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn announce(
+pub fn announce(
     mut lan_service: Option<&mut LanService>,
     mut live_network: Option<&mut LiveCommandSession>,
     session: &MatchSession,
@@ -99,7 +99,7 @@ pub(crate) fn announce(
     }
 }
 
-pub(crate) fn remote_sources(session: &MatchSession) -> Vec<usize> {
+pub fn remote_sources(session: &MatchSession) -> Vec<usize> {
     session.network_setup().map_or_else(Vec::new, |launch| {
         (0..launch.humans.len())
             .filter(|source| *source != launch.local_player_index)
@@ -108,19 +108,19 @@ pub(crate) fn remote_sources(session: &MatchSession) -> Vec<usize> {
 }
 
 /// The name and discovery ID of the LAN host that admitted this guest.
-pub(crate) fn admitted_host_room(lan_service: Option<&LanService>) -> Option<(String, u64)> {
+pub fn admitted_host_room(lan_service: Option<&LanService>) -> Option<(String, u64)> {
     let service = lan_service?;
     let (name, endpoint) = service.admitted_host.as_ref()?;
     Some((name.clone(), endpoint_id(*endpoint)))
 }
 
-pub(crate) fn force_presence(lan_service: Option<&mut LanService>) {
+pub fn force_presence(lan_service: Option<&mut LanService>) {
     if let Some(service) = lan_service {
         service.force_presence = true;
     }
 }
 
-pub(crate) fn ensure_host_source(
+pub fn ensure_host_source(
     lan_service: Option<&LanService>,
     session: &MatchSession,
     endpoint: SocketAddrV4,
@@ -138,7 +138,7 @@ pub(crate) fn ensure_host_source(
     Ok(())
 }
 
-pub(crate) fn short_options(
+pub fn short_options(
     lan_service: Option<&LanService>,
     session: &MatchSession,
     fallback_local_name: &str,
@@ -158,7 +158,7 @@ pub(crate) fn short_options(
     )?)
 }
 
-pub(crate) fn prepare_host_timing(
+pub fn prepare_host_timing(
     mut lan_service: Option<&mut LanService>,
     session: &mut MatchSession,
 ) -> anyhow::Result<()> {

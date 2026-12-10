@@ -7,13 +7,13 @@ use crate::app::match_runtime::session::MatchSession;
 use crate::net::global::GlobalMessageRef;
 use crate::net::lan_messages::ingame::{LoadingProgressMessage, SCOPED_LOADING_MAGIC};
 
-pub(crate) struct LoadingNetworkService<'a> {
+pub struct LoadingNetworkService<'a> {
     session: &'a mut MatchSession,
     service: Option<&'a mut LanService>,
 }
 
 impl<'a> LoadingNetworkService<'a> {
-    pub(crate) fn borrow(
+    pub fn borrow(
         session: &'a mut MatchSession,
         service: Option<&'a mut LanService>,
         controlled_capture: bool,
@@ -49,7 +49,7 @@ impl<'a> LoadingNetworkService<'a> {
         }))
     }
 
-    pub(crate) fn milestone(
+    pub fn milestone(
         &mut self,
         percent: i32,
         mut on_progress: impl FnMut(&mut MatchSession, usize, i32),
@@ -84,7 +84,7 @@ impl<'a> LoadingNetworkService<'a> {
 
     /// Resume the same bounded ACK wait after the browser has delivered events.
     #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) fn resume(
+    pub fn resume(
         &mut self,
         mut on_progress: impl FnMut(&mut MatchSession, usize, i32),
     ) -> anyhow::Result<bool> {
@@ -163,14 +163,14 @@ fn loading_bucket() -> u32 {
     )
 }
 
-pub(crate) fn is_progress(payload: &[u8]) -> bool {
+pub fn is_progress(payload: &[u8]) -> bool {
     payload.first() == Some(&0x0f) || payload.starts_with(SCOPED_LOADING_MAGIC)
 }
 
 /// The single scope/name/source decoder for both ordinary polling and a held
 /// synchronous load.48DA6E/53EF30 admit by node name and source host; LAN's
 /// accepted VERA epoch/revision remains mandatory before the native payload.
-pub(crate) fn decode_progress(
+pub fn decode_progress(
     session: &MatchSession,
     scope: Option<SessionScope>,
     incoming: GlobalMessageRef<'_>,
@@ -279,7 +279,7 @@ impl LanService {
     /// A pre-install Departure has no private connection table yet in VERA.
     /// Preserve the admitted exact endpoint and current LAN proof instead of
     /// the native48D81A private-table lookup. No display name selects a source.
-    pub(crate) fn loading_departure_source(
+    pub fn loading_departure_source(
         &self,
         session: &MatchSession,
         endpoint: SocketAddrV4,
@@ -347,10 +347,9 @@ impl LanService {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod tests {
     use super::*;
-    use crate::app::loading::progress_row::LoadingProgressRowSnapshot;
 
     #[test]
     fn deferred_loading_drain_keeps_its_deadline_and_reliable_queue() {
@@ -604,10 +603,7 @@ mod tests {
         let (mut host, host_session, _, mut guest, mut guest_session, _) =
             super::super::loading_test_pair();
         let guest_address = guest.transport.as_ref().unwrap().primary_addr().unwrap();
-        let mut guest_rows = LoadingProgressRowSnapshot::from_launch_session(
-            guest_session.network_setup().unwrap(),
-            crate::rules::skirmish_colors::SkirmishColorMode::VANILLA,
-        );
+        let mut received_progress = Vec::new();
         let host_address = host.transport.as_ref().unwrap().primary_addr().unwrap();
         let proof = host.control_proof().unwrap();
         guest.commit_peer_admission(host_address, "Host", &proof);
@@ -687,12 +683,8 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .pump(now, &mut |session, source, percent| {
-                    crate::app::loading::pump::accept_network_loading_progress_row(
-                        session,
-                        &mut guest_rows,
-                        source,
-                        percent,
-                    );
+                    assert!(session.network_connected_source_indices().contains(&source));
+                    received_progress.push((source, percent));
                 })
                 .unwrap();
             //The ordinary global FIFO consumer still sees every other control.
@@ -727,12 +719,7 @@ mod tests {
             }
             if host.pending_setup.is_empty()
                 && live.global().queued_send_count() == 0
-                && guest_rows.participants[0]
-                    .remote_progress
-                    .as_ref()
-                    .unwrap()
-                    .current_percent()
-                    == 100.0
+                && received_progress.contains(&(0, 100))
             {
                 break;
             }
@@ -776,22 +763,11 @@ mod tests {
             .unwrap()
             .unwrap()
             .pump(now, &mut |session, source, percent| {
-                crate::app::loading::pump::accept_network_loading_progress_row(
-                    session,
-                    &mut guest_rows,
-                    source,
-                    percent,
-                );
+                assert!(session.network_connected_source_indices().contains(&source));
+                received_progress.push((source, percent));
             })
             .unwrap();
-        assert_eq!(
-            guest_rows.participants[0]
-                .remote_progress
-                .as_ref()
-                .unwrap()
-                .current_percent(),
-            100.0
-        );
+        assert_eq!(received_progress.last().copied(), Some((0, 98)));
         assert_eq!(
             guest
                 .transport
@@ -800,14 +776,6 @@ mod tests {
                 .global()
                 .queued_receive_count(),
             0
-        );
-        let mut fresh = LoadingProgressRowSnapshot::from_launch_session(
-            guest_session.network_setup().unwrap(),
-            crate::rules::skirmish_colors::SkirmishColorMode::VANILLA,
-        );
-        assert!(
-            fresh.update_remote_progress(0, 98),
-            "new attempt resets terminal state"
         );
 
         guest_session.return_to_network_lobby();

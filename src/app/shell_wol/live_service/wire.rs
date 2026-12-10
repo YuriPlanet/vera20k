@@ -11,7 +11,7 @@ use crate::app::match_runtime::session::{NetworkMapMetadata, NetworkVacancy};
 use crate::ui::wol_lobby::{WolChannel, WolMember, WolRoomSummary};
 
 #[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct Channel {
+pub struct Channel {
     pub kind: u32,
     pub max_users: i32,
     pub users: i32,
@@ -109,7 +109,7 @@ impl From<Channel> for WolChannel {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct Member {
+pub struct Member {
     pub player_id: String,
     pub name: String,
     #[serde(default)]
@@ -141,7 +141,7 @@ impl Member {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct Options {
+pub struct Options {
     /// Authored campaign room record, sent only to a lobby that offers
     /// `campaign_rooms` (docs/en/lobby-protocol.md, HostOptions). The older
     /// fields carry only the lobby's participant/control and map proofs.
@@ -169,7 +169,7 @@ pub(crate) struct Options {
 }
 
 impl Options {
-    pub(crate) fn matches_host_selection(
+    pub fn matches_host_selection(
         &self,
         session: &crate::app::match_runtime::session::MatchSession,
     ) -> bool {
@@ -226,20 +226,20 @@ impl Options {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct Envelope {
+pub struct Envelope {
     pub sequence: u64,
     pub kind: String,
     pub payload: serde_json::Value,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct EventBatch {
+pub struct EventBatch {
     pub events: Vec<Envelope>,
     pub cursor: u64,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct Session {
+pub struct Session {
     pub player_id: String,
     pub nickname: String,
     pub token: String,
@@ -257,7 +257,7 @@ pub(crate) struct Session {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct ChannelList {
+pub struct ChannelList {
     pub kind: u32,
     pub channels: Vec<Channel>,
 }
@@ -265,7 +265,7 @@ pub(crate) struct ChannelList {
 /// `GET /v1/matches` (docs/en/lobby-protocol.md "Watching"). The game keeps
 /// only these fields of each match.
 #[derive(Deserialize)]
-pub(crate) struct MatchList {
+pub struct MatchList {
     pub matches: Vec<Match>,
     /// VERA: the matches in play this game may not watch; a lobby from
     /// before them lists none.
@@ -276,7 +276,7 @@ pub(crate) struct MatchList {
 /// A match of `running`: as a match to watch, without who plays it or its
 /// watchers, and whether its room has a password.
 #[derive(Deserialize)]
-pub(crate) struct RunningMatch {
+pub struct RunningMatch {
     pub match_id: String,
     #[serde(default)]
     pub name: Option<String>,
@@ -293,7 +293,7 @@ pub(crate) struct RunningMatch {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct Match {
+pub struct Match {
     pub match_id: String,
     #[serde(default)]
     pub name: Option<String>,
@@ -364,20 +364,20 @@ impl From<RunningMatch> for WolMatch {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct Joined {
+pub struct Joined {
     pub channel: Channel,
     pub members: Vec<Member>,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct OptionsEvent {
+pub struct OptionsEvent {
     pub official_ruleset: crate::rules::room_inis::OfficialRuleset,
     pub revision: u64,
     pub options: Options,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct StartUser {
+pub struct StartUser {
     pub player_id: String,
     pub name: String,
     pub flags: u32,
@@ -386,7 +386,7 @@ pub(crate) struct StartUser {
 
 // Deliberately no Debug: relay admission is a credential.
 #[derive(Deserialize)]
-pub(crate) struct RelayGrant {
+pub struct RelayGrant {
     pub address: std::net::SocketAddrV4,
     pub ticket: String,
     pub packet_key: String,
@@ -399,7 +399,7 @@ pub(crate) struct RelayGrant {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct Start {
+pub struct Start {
     #[serde(default)]
     pub official_ruleset: Option<crate::rules::room_inis::OfficialRuleset>,
     pub match_id: String,
@@ -414,7 +414,7 @@ pub(crate) struct Start {
 /// `watch_started` (docs/en/lobby-protocol.md "Watching"): the start every
 /// player's game got, with the timing it agreed, and this watcher's grant.
 #[derive(Deserialize)]
-pub(crate) struct WatchStarted {
+pub struct WatchStarted {
     pub official_ruleset: crate::rules::room_inis::OfficialRuleset,
     pub match_id: String,
     pub version: String,
@@ -431,7 +431,7 @@ pub(crate) struct WatchStarted {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct WatchedUser {
+pub struct WatchedUser {
     pub name: String,
     pub flags: u32,
     pub source_index: u8,
@@ -439,7 +439,7 @@ pub(crate) struct WatchedUser {
 
 // Deliberately no Debug: a watch grant is a credential.
 #[derive(Deserialize)]
-pub(crate) struct WatchGrant {
+pub struct WatchGrant {
     pub address: std::net::SocketAddrV4,
     pub ticket: String,
     pub packet_key: String,
@@ -453,7 +453,7 @@ pub(crate) struct WatchGrant {
 /// without a rated game there lacks, and the badge points of those that have
 /// played one.
 #[derive(Deserialize)]
-pub(crate) struct Ladder {
+pub struct Ladder {
     /// The running season's number; `None` when none runs.
     pub season: Option<u32>,
     pub records: Vec<LadderRecord>,
@@ -465,7 +465,7 @@ pub(crate) struct Ladder {
 impl Ladder {
     /// The ladder table from the season's records, and the high-score table,
     /// whose points pick the badges (`0x00783B80`), from the badge points.
-    pub(crate) fn tables(&self) -> (Vec<WolLadderRecord>, Vec<WolHighScoreRecord>) {
+    pub fn tables(&self) -> (Vec<WolLadderRecord>, Vec<WolHighScoreRecord>) {
         (
             self.records.iter().map(WolLadderRecord::from).collect(),
             self.high_scores
@@ -479,7 +479,7 @@ impl Ladder {
 /// A player's badge points, the points that pick the badge of their OS, and
 /// their rank in the running season, 0 when unranked.
 #[derive(Deserialize)]
-pub(crate) struct HighScoreRecord {
+pub struct HighScoreRecord {
     pub name: String,
     pub points: u32,
     pub rank: u32,
@@ -488,7 +488,7 @@ pub(crate) struct HighScoreRecord {
 /// A player's season record: `points` their OS rounded and `os` their OS to
 /// the hundredth, which a lobby from before it leaves out.
 #[derive(Deserialize)]
-pub(crate) struct LadderRecord {
+pub struct LadderRecord {
     pub name: String,
     pub points: u32,
     #[serde(default)]
@@ -533,7 +533,7 @@ impl From<&HighScoreRecord> for WolHighScoreRecord {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod tests {
     use serde_json::json;
 

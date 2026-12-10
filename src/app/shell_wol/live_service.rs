@@ -4,16 +4,16 @@
 //! participants and options. The custom protocol is documented in
 //! `docs/en/lobby-protocol.md`.
 
-pub(crate) mod events;
-pub(crate) mod http;
-pub(crate) mod launcher_sign_in;
-pub(crate) mod maps;
-pub(crate) mod match_start;
+pub mod events;
+pub mod http;
+pub mod launcher_sign_in;
+pub mod maps;
+pub mod match_start;
 mod operations;
-pub(crate) mod requests;
-pub(crate) mod responses;
-pub(crate) mod sign_in;
-pub(crate) mod wire;
+pub mod requests;
+pub mod responses;
+pub mod sign_in;
+pub mod wire;
 
 use crate::app::external_launch::ExternalLaunch;
 use crate::app::match_runtime::session::{MatchSession, WolStartTerms};
@@ -33,29 +33,29 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-pub(crate) use crate::app::lobby_http::lobby_get;
+pub use crate::app::lobby_http::lobby_get;
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
 use crate::app::lobby_http::DEFAULT_LOBBY_URL;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 use crate::app::lobby_http::lobby_base_url;
-pub(crate) use events::{decode_external_watch_grant, relay_ticket_is_watch};
+pub use events::{decode_external_watch_grant, relay_ticket_is_watch};
 #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) use http::browser_stats;
-pub(crate) use launcher_sign_in::{
+pub use http::browser_stats;
+pub use launcher_sign_in::{
     LauncherSignIn, Offer as LauncherOffer, VISIT_WAIT as LAUNCHER_VISIT_WAIT,
     failed_note as launcher_failed_note,
 };
-pub(crate) use requests::{accepted_choices_match, canonical_options};
-pub(crate) use responses::{
+pub use requests::{accepted_choices_match, canonical_options};
+pub use responses::{
     DecodedRelayGrant, decode, decode_external_relay_grant, relay_uuid, validate_online_identity,
 };
-pub(crate) use sign_in::{
+pub use sign_in::{
     expire_launcher_exchange, launcher_offer, launcher_pending, remembered_name,
 };
 
-pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(50);
-pub(crate) const RELAY_TIMEOUT: Duration = Duration::from_secs(30);
-pub(crate) const EXIT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(90);
+pub const POLL_INTERVAL: Duration = Duration::from_millis(50);
+pub const RELAY_TIMEOUT: Duration = Duration::from_secs(30);
+pub const EXIT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(90);
 /// The most `ended_ago` VERA20K Online's lobby accepts in a `finish`, a day.
 const ENDED_AGO_LIMIT: u64 = 24 * 60 * 60;
 /// Gameplay grants (timing confirmation, `relay_renewed`, match resume) are
@@ -73,23 +73,23 @@ const RELAY_RENEWAL_MARGIN: Duration = Duration::from_secs(150);
 const RELAY_RENEWAL_RETRY_MS: u32 = 10_000;
 /// How long a launcher's watcher waits for its relay to let it in: the
 /// relay's loading limit (`LOADING_LIMIT_MS`) and some more.
-pub(crate) const WATCH_ADMISSION_TIMEOUT: Duration = Duration::from_secs(240);
+pub const WATCH_ADMISSION_TIMEOUT: Duration = Duration::from_secs(240);
 /// The lobby's chat limit in UTF-8 bytes (docs/en/lobby-protocol.md): the
 /// longest text `/v1/translate` takes, and the longest a lobby phrase fills
 /// to before its line's own text stands ([`crate::app::shell_wol::lobby_phrases`]).
-pub(crate) const CHAT_LIMIT_BYTES: usize = 2048;
+pub const CHAT_LIMIT_BYTES: usize = 2048;
 
 /// The label of the login box's text for a lobby that did not answer,
 /// instead of retail TXT_CANT_CONNECT's "Westwood Online".
-pub(crate) const CANT_CONNECT_TEXT: &str = "VERA:OnlineCantConnect";
+pub const CANT_CONNECT_TEXT: &str = "VERA:OnlineCantConnect";
 
 /// The label of the box's text when the lobby stops answering while the
 /// player is in it.
-pub(crate) const LOBBY_LOST_TEXT: &str = "VERA:OnlineConnectionLost";
+pub const LOBBY_LOST_TEXT: &str = "VERA:OnlineConnectionLost";
 
 /// The lobby's own 426 reason when it gave a plain one, then where to get a
 /// newer build; without one, VERA's own sentence with the link.
-pub(crate) fn update_required_text(message: Option<&str>) -> String {
+pub fn update_required_text(message: Option<&str>) -> String {
     use crate::app::web_link::DOWNLOAD_PAGE;
     match message {
         Some(reason) => format!("{reason} {DOWNLOAD_PAGE}"),
@@ -100,7 +100,7 @@ pub(crate) fn update_required_text(message: Option<&str>) -> String {
 /// The chat a returning player lands in: the kept room once the lobby gives
 /// it back, the chat lobby or the Quick Match page. Anywhere else, such as a
 /// sign-in after a lost connection, the line keeps waiting.
-pub(crate) fn problem_chat_open(
+pub fn problem_chat_open(
     route: ShellRoute,
     setup_open: bool,
     quick_match_open: bool,
@@ -117,7 +117,7 @@ pub(crate) fn problem_chat_open(
 
 /// The lobby's `start_rejected` `phrases` in the language in use: who held
 /// the start up. Phrases this game cannot read are left out.
-pub(crate) fn lobby_names(payload: &Value) -> Option<String> {
+pub fn lobby_names(payload: &Value) -> Option<String> {
     let phrases: Vec<super::lobby_phrases::Phrase> =
         serde_json::from_value(payload.get("phrases")?.clone()).ok()?;
     super::lobby_phrases::localized(&phrases).filter(|names| !names.is_empty())
@@ -125,7 +125,7 @@ pub(crate) fn lobby_names(payload: &Value) -> Option<String> {
 
 /// Whose game failed relay admission: once the lobby took this game's
 /// `relay_ready`, another player's game is the one the start waited on.
-pub(crate) fn relay_failure_line(pending: &PendingStart) -> &'static str {
+pub fn relay_failure_line(pending: &PendingStart) -> &'static str {
     if pending.relay_reported {
         "VERA:StartRelayNotReachedByOther"
     } else {
@@ -135,9 +135,9 @@ pub(crate) fn relay_failure_line(pending: &PendingStart) -> &'static str {
 
 /// A lobby match's `finish` result and `winners`, as
 /// `App::record_match_result` decided them, and when it did.
-pub(crate) type MatchReport = (Option<&'static str>, Option<Vec<String>>, Option<Instant>);
+pub type MatchReport = (Option<&'static str>, Option<Vec<String>>, Option<Instant>);
 
-pub(crate) fn match_report(external_launch: &ExternalLaunch) -> MatchReport {
+pub fn match_report(external_launch: &ExternalLaunch) -> MatchReport {
     (
         external_launch
             .result()
@@ -152,7 +152,7 @@ pub(crate) fn match_report(external_launch: &ExternalLaunch) -> MatchReport {
 /// HTTPS retries are asynchronous: no retired callback may enter a new visit,
 /// and a new worker waits for this single bounded owner to finish or expire.
 #[derive(Default)]
-pub(crate) struct OnlineCleanup {
+pub struct OnlineCleanup {
     retired: Option<RetiredService>,
     /// Deletions completed while a visit was closing. The main thread still
     /// clears local sign-ins, without forwarding an old reply to a new form.
@@ -168,19 +168,19 @@ struct RetiredService {
 }
 
 impl OnlineCleanup {
-    pub(crate) fn pending(&self) -> bool {
+    pub fn pending(&self) -> bool {
         self.retired.is_some()
     }
 
-    pub(crate) fn logout_acknowledged(&self) -> bool {
+    pub fn logout_acknowledged(&self) -> bool {
         self.logout_acknowledged
     }
 
-    pub(crate) fn take_deleted_accounts(&mut self) -> Vec<(String, String)> {
+    pub fn take_deleted_accounts(&mut self) -> Vec<(String, String)> {
         std::mem::take(&mut self.deleted_accounts)
     }
 
-    pub(crate) fn retire(&mut self, mut service: LiveService, now: Instant) {
+    pub fn retire(&mut self, mut service: LiveService, now: Instant) {
         // New online workers are deferred while one retiring visit exists.
         assert!(self.retired.is_none(), "one online exit owner at a time");
         self.logout_acknowledged = false;
@@ -201,7 +201,7 @@ impl OnlineCleanup {
         let _ = self.poll(now);
     }
 
-    pub(crate) fn poll(&mut self, now: Instant) -> Option<Instant> {
+    pub fn poll(&mut self, now: Instant) -> Option<Instant> {
         let retired = self.retired.as_mut()?;
         // The worker already decoded/bounded its FIFO. Drain old responses only
         // into that owner's critical command state; never call a UI reducer.
@@ -302,40 +302,40 @@ impl OnlineCleanup {
 /// The external launch's online visit: once its match ends or admission
 /// fails, the result/leave cleanup runs and then the process quits.
 #[derive(Debug, Default)]
-pub(crate) struct SpawnedVisit {
+pub struct SpawnedVisit {
     exit_deadline: Option<Instant>,
     cleanup_begun: bool,
     quit: bool,
 }
 
 impl SpawnedVisit {
-    pub(crate) fn exiting(&self) -> bool {
+    pub fn exiting(&self) -> bool {
         self.exit_deadline.is_some() && !self.quit
     }
 
-    pub(crate) fn has_exit_deadline(&self) -> bool {
+    pub fn has_exit_deadline(&self) -> bool {
         self.exit_deadline.is_some()
     }
 
-    pub(crate) fn active_exit_deadline(&self) -> Option<Instant> {
+    pub fn active_exit_deadline(&self) -> Option<Instant> {
         self.exit_deadline.filter(|_| !self.quit)
     }
 
-    pub(crate) fn begin_exit(&mut self, now: Instant) {
+    pub fn begin_exit(&mut self, now: Instant) {
         self.exit_deadline
             .get_or_insert_with(|| now + EXIT_CLEANUP_TIMEOUT);
     }
 
-    pub(crate) fn mark_cleanup_begun(&mut self) -> bool {
+    pub fn mark_cleanup_begun(&mut self) -> bool {
         std::mem::replace(&mut self.cleanup_begun, true)
     }
 
-    pub(crate) fn mark_quit(&mut self) {
+    pub fn mark_quit(&mut self) {
         self.quit = true;
     }
 }
 
-pub(crate) struct LiveService {
+pub struct LiveService {
     #[cfg(all(feature = "wasm-net", target_arch = "wasm32", target_os = "unknown"))]
     _browser_requests: http::RequestOwner,
     stopping: Arc<AtomicBool>,
@@ -423,24 +423,24 @@ pub(crate) struct LiveService {
 /// VERA: a match this game watches (docs/en/lobby-protocol.md "Watching"). It
 /// plays no part in it: it renews its grant with `renew_watch`, sends no
 /// `finish`, and leaves with `unwatch`.
-pub(crate) struct Watching {
-    pub(crate) match_id: String,
+pub struct Watching {
+    pub match_id: String,
     /// The start `watch_started` described, until the match's map is here
     /// and the relay is asked to let this game in.
-    pub(crate) start: Option<WatchStart>,
+    pub start: Option<WatchStart>,
 }
 
-pub(crate) struct WatchStart {
-    pub(crate) version: String,
-    pub(crate) rules_digest: String,
-    pub(crate) host_name: String,
-    pub(crate) users: Vec<(String, u32)>,
-    pub(crate) seed: u32,
-    pub(crate) address: SocketAddrV4,
-    pub(crate) grant: DecodedRelayGrant,
+pub struct WatchStart {
+    pub version: String,
+    pub rules_digest: String,
+    pub host_name: String,
+    pub users: Vec<(String, u32)>,
+    pub seed: u32,
+    pub address: SocketAddrV4,
+    pub grant: DecodedRelayGrant,
     /// The timing every player's game agreed (`timing_confirmed`).
-    pub(crate) pings: Vec<i32>,
-    pub(crate) terms: WolStartTerms,
+    pub pings: Vec<i32>,
+    pub terms: WolStartTerms,
 }
 
 impl Drop for LiveService {
@@ -462,22 +462,22 @@ impl std::fmt::Debug for LiveService {
 /// acknowledged. Every retry carries the payload first sent: the lobby
 /// replays a committed request ID and refuses one reused with another payload
 /// (docs/en/lobby-protocol.md `POST /v1/commands`).
-pub(crate) struct RetryingCommand {
-    pub(crate) request_id: u64,
-    pub(crate) operation: &'static str,
-    pub(crate) payload: Value,
-    pub(crate) next_attempt: Instant,
-    pub(crate) failures: u8,
+pub struct RetryingCommand {
+    pub request_id: u64,
+    pub operation: &'static str,
+    pub payload: Value,
+    pub next_attempt: Instant,
+    pub failures: u8,
 }
 
 impl RetryingCommand {
-    pub(crate) fn failed(&mut self, now: Instant) {
+    pub fn failed(&mut self, now: Instant) {
         self.failures = self.failures.saturating_add(1);
         self.next_attempt = now + Duration::from_secs((1u64 << self.failures.min(5)).min(30));
     }
 
     /// The command to send again, once its retry is due.
-    pub(crate) fn take_due(&mut self, now: Instant) -> Option<(u64, &'static str, Value)> {
+    pub fn take_due(&mut self, now: Instant) -> Option<(u64, &'static str, Value)> {
         if now < self.next_attempt {
             return None;
         }
@@ -490,33 +490,33 @@ impl RetryingCommand {
 /// yet to answer. A new room, the room's `channel_left` and a host handover
 /// each start it afresh.
 #[derive(Default)]
-pub(crate) struct RoomAgreement {
+pub struct RoomAgreement {
     /// Latest lobby options event, including its revision and official rules pin.
-    pub(crate) accepted_event: Option<Value>,
+    pub accepted_event: Option<Value>,
     /// The latest ordinary host publication. A legacy refusal may only change
     /// the editable room while this exact snapshot is still current.
-    pub(crate) published_options: Option<RetryingCommand>,
+    pub published_options: Option<RetryingCommand>,
     /// The latest `ready` request and the options revision it answered.
-    pub(crate) last_ready_request: Option<(u64, u64)>,
-    pub(crate) pending_choices: Option<PendingChoices>,
+    pub last_ready_request: Option<(u64, u64)>,
+    pub pending_choices: Option<PendingChoices>,
 }
 
 impl RoomAgreement {
-    pub(crate) fn accepted_options(&self) -> Option<&Value> {
+    pub fn accepted_options(&self) -> Option<&Value> {
         self.accepted_event.as_ref()?.get("options")
     }
 
     /// This game is done with the room before its `channel_left`: its
     /// publication and choices wait for no answer. The accepted options
     /// stay, so a late options echo still compares with them.
-    pub(crate) fn stop_waiting(&mut self) {
+    pub fn stop_waiting(&mut self) {
         self.published_options = None;
         self.pending_choices = None;
     }
 
     /// The choices request the host did not answer in time, which then waits
     /// no longer.
-    pub(crate) fn choices_unanswered(&mut self, now: Instant) -> bool {
+    pub fn choices_unanswered(&mut self, now: Instant) -> bool {
         self.pending_choices
             .take_if(|choices| now >= choices.deadline)
             .is_some()
@@ -526,17 +526,17 @@ impl RoomAgreement {
 /// The expected echo of one outgoing local choice, retained across earlier
 /// full-options updates until the host accepts it, its request fails or this
 /// game is done with the room.
-pub(crate) struct PendingChoices {
-    pub(crate) request_id: u64,
-    pub(crate) expected_human: Value,
+pub struct PendingChoices {
+    pub request_id: u64,
+    pub expected_human: Value,
     /// The same row with a Random country: the host's answer when one of
     /// VERA's room bans takes the asked country.
-    pub(crate) expected_random: Value,
-    pub(crate) deadline: Instant,
+    pub expected_random: Value,
+    pub deadline: Instant,
 }
 
 impl PendingChoices {
-    pub(crate) fn answered_by(&self, accepted: &Value) -> bool {
+    pub fn answered_by(&self, accepted: &Value) -> bool {
         accepted_choices_match(accepted, &self.expected_human)
             || accepted_choices_match(accepted, &self.expected_random)
     }
@@ -545,13 +545,13 @@ impl PendingChoices {
 /// One outgoing Start transaction. Its frozen request is not editable setup
 /// state: a changed publication cancels it, and every acknowledgement is tied
 /// to its committed server revision before the request can leave this owner.
-pub(crate) struct StartPreparation {
-    pub(crate) users: Vec<String>,
-    pub(crate) options: Value,
-    pub(crate) revision: Option<u64>,
-    pub(crate) publication_request: Option<u64>,
-    pub(crate) submitted_request: Option<u64>,
-    pub(crate) deadline: Instant,
+pub struct StartPreparation {
+    pub users: Vec<String>,
+    pub options: Value,
+    pub revision: Option<u64>,
+    pub publication_request: Option<u64>,
+    pub submitted_request: Option<u64>,
+    pub deadline: Instant,
 }
 
 impl StartPreparation {
@@ -560,7 +560,7 @@ impl StartPreparation {
     /// is reverse channel order (`0x0077EA53..0x0077EB72`). The same names
     /// in another order go in the humans' order; any other list stays as it
     /// is and never becomes ready.
-    pub(crate) fn users_in_human_order(session: &MatchSession, users: Vec<String>) -> Vec<String> {
+    pub fn users_in_human_order(session: &MatchSession, users: Vec<String>) -> Vec<String> {
         let Some(launch) = session.network_setup() else {
             return users;
         };
@@ -576,7 +576,7 @@ impl StartPreparation {
         if requested == expected { humans } else { users }
     }
 
-    pub(crate) fn accept_options(&mut self, revision: u64, options: &Value) -> bool {
+    pub fn accept_options(&mut self, revision: u64, options: &Value) -> bool {
         if &self.options != options {
             return false;
         }
@@ -589,7 +589,7 @@ impl StartPreparation {
     /// (`publish_options_agreement`), not its local flag: a Quick Match
     /// host's flag falls with the matchbot's options (the material change
     /// `0x005E3AB0` consumes), and its start (`0x0077EA53`) never reads it.
-    pub(crate) fn ready(&self, session: &MatchSession, revision: u64) -> bool {
+    pub fn ready(&self, session: &MatchSession, revision: u64) -> bool {
         self.revision == Some(revision)
             && session.network_setup().is_some_and(|launch| {
                 launch
@@ -613,14 +613,14 @@ const TRANSLATION_PAUSE: Duration = Duration::from_secs(60);
 /// Received chat lines waiting for `POST /v1/translate`, by request id: where
 /// each one shows, its text and the language it was asked for.
 #[derive(Default)]
-pub(crate) struct Translations {
+pub struct Translations {
     next: u64,
     pending: BTreeMap<u64, (TranslatedLine, String, ChatLanguage)>,
     paused_until: Option<Instant>,
 }
 
 impl Translations {
-    pub(crate) fn request(
+    pub fn request(
         &mut self,
         requests: &Sender<http::Request>,
         text: &[u16],
@@ -647,7 +647,7 @@ impl Translations {
         }
     }
 
-    pub(crate) fn reply(
+    pub fn reply(
         &mut self,
         id: u64,
         outcome: Result<ChatReply, http::TranslateFailure>,
@@ -667,24 +667,24 @@ impl Translations {
     }
 }
 
-pub(crate) struct PendingStart {
-    pub(crate) match_id: String,
-    pub(crate) host_name: String,
-    pub(crate) transport: Option<LanUdpTransport>,
-    pub(crate) deadline: Instant,
-    pub(crate) relay_acknowledged: bool,
+pub struct PendingStart {
+    pub match_id: String,
+    pub host_name: String,
+    pub transport: Option<LanUdpTransport>,
+    pub deadline: Instant,
+    pub relay_acknowledged: bool,
     /// The lobby took this game's `relay_ready`: from then on the start
     /// waits on the other players' games.
-    pub(crate) relay_reported: bool,
-    pub(crate) probes_started: bool,
-    pub(crate) latencies_reported: bool,
+    pub relay_reported: bool,
+    pub probes_started: bool,
+    pub latencies_reported: bool,
     /// A returning player: the match started without this process, so its
     /// barriers are over and these are the timing it agreed.
-    pub(crate) resume_pings: Option<Vec<i32>>,
+    pub resume_pings: Option<Vec<i32>>,
     /// The unanswered `relay_ready` or `latency_ready`, resent within the
     /// start window when the lobby answers 429, 5xx or nothing.
-    pub(crate) report: Option<RetryingCommand>,
+    pub report: Option<RetryingCommand>,
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_services))]
 mod completion_tests;

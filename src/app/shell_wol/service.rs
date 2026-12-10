@@ -1807,7 +1807,7 @@ mod tests {
     #[test]
     fn credentials_are_kept_whatever_the_flow_waits_for() {
         let mut visit = visit_waiting_servers();
-        let stored = vec![WolCredential {
+        let stored = vec![crate::ui::wol_login::WolCredential {
             slot: 1,
             nickname: "Alpha".into(),
             password: "12345678".into(),

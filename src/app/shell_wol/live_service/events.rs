@@ -12,7 +12,7 @@ use std::net::SocketAddrV4;
 /// Whether a spawn.ini `[Relay] Ticket` is a watch ticket (docs/en/spawn.md
 /// "Watching"): the relay protocol's own parser decides, not a version byte
 /// copied here.
-pub(crate) fn relay_ticket_is_watch(ticket: &str) -> bool {
+pub fn relay_ticket_is_watch(ticket: &str) -> bool {
     base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(ticket)
         .is_ok_and(|bytes| crate::net::udp::RelayWatchTicket::parse(&bytes).is_ok())
@@ -21,7 +21,7 @@ pub(crate) fn relay_ticket_is_watch(ticket: &str) -> bool {
 /// A watcher spawn.ini's `[Relay]` grant, admitted through the lobby path's
 /// own watch decoder: the ticket and certificate are `match_id`'s. A watch
 /// ticket names no source and no player of the match.
-pub(crate) fn decode_external_watch_grant(
+pub fn decode_external_watch_grant(
     address: SocketAddrV4,
     ticket: String,
     packet_key: String,
