@@ -1792,6 +1792,16 @@ pub struct GeneralRules {
     /// leaves it unset. The key is read in every build and only applied while
     /// the Phobos switch is on.
     pub decloak_damaged_targets: bool,
+    /// Phobos `[General] BuildingStartFacing` (`RulesExt`, default 0): the
+    /// direction a BuildingClass starts in, in 256ths of a circle (0 is north;
+    /// the Phobos key is not Tiberian Sun's 8-point one). gamemd takes the
+    /// building's start direction from the dormant `BuildingType+0xED8` byte,
+    /// which retail data leaves at 0. Read in every build and only applied
+    /// while the Phobos switch is on.
+    pub building_start_facing: i32,
+    /// Phobos `[General] BuildingStartFacing.Random` (`RulesExt`, default
+    /// false): start a building at a random 256-point direction instead.
+    pub building_start_facing_random: bool,
     /// Phobos `[CombatDamage] ROF.RandomDelay` (`RulesExt`,
     /// `PartialVector2D<int>`, default `{0, 2}`): the full rearm's jitter
     /// range for a weapon that leaves its own key unset.
@@ -2517,6 +2527,8 @@ impl Default for GeneralRules {
             infantry_auto_deploy: false,
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
+            building_start_facing: 0,
+            building_start_facing_random: false,
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ini_value::PartialIntPair {
                 low: 0,
@@ -3836,6 +3848,12 @@ impl GeneralRules {
             }),
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("DecloakDamagedTargets", true)
+            }),
+            building_start_facing: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_int("BuildingStartFacing", 0)
+            }),
+            building_start_facing_random: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("BuildingStartFacing.Random", false)
             }),
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ares_switch::not_ares_read(|| {

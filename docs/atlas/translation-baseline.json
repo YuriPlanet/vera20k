@@ -1846,6 +1846,16 @@
       "source": "en/phobos-pip-scale.md",
       "sourceHash": "0e3258c8dc85b403bd5621fc6bd7ff566ead617b7b4b4e8d1b1a5f8ccd428f01",
       "translationHash": "d398e63307981897a244fc0832bbf0c1fd9722739975a76b656acdfd5b6d66a9"
+    },
+    "de/phobos-building-start-facing.md": {
+      "source": "en/phobos-building-start-facing.md",
+      "sourceHash": "7a76daecc3f3a84ba0de5d17c5fc87e70d592ad67bbfbf79d0706b76b7974717",
+      "translationHash": "2a1e9f269a47a2559124e0e84488c72453c64267b241cc7638a564736b84b1e8"
+    },
+    "zh-CN/phobos-building-start-facing.md": {
+      "source": "en/phobos-building-start-facing.md",
+      "sourceHash": "7a76daecc3f3a84ba0de5d17c5fc87e70d592ad67bbfbf79d0706b76b7974717",
+      "translationHash": "be3463de3dd0b1c4c5843a4bad388f06eb9767b9a69bb0b3e9417368201168ec"
     }
   }
 }

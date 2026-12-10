@@ -701,3 +701,58 @@ fn retail_lasher_range_inputs_match_original_readers() {
         native["inputs"]["layers"][0]["state"],
     );
 }
+
+#[test]
+fn phobos_building_start_facing_defaults_and_reads() {
+    let defaults = GeneralRules::default();
+    assert_eq!(defaults.building_start_facing, 0);
+    assert!(!defaults.building_start_facing_random);
+
+    let rules = GeneralRules::from_ini(&IniFile::from_str(
+        "[General]\nBuildingStartFacing=64\nBuildingStartFacing.Random=yes\n",
+    ));
+    assert_eq!(rules.building_start_facing, 64);
+    assert!(rules.building_start_facing_random);
+}
+
+#[test]
+fn phobos_building_start_facing_enters_the_config_hash() {
+    let mut rules =
+        RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).expect("Phobos rules");
+    let original = rules.simulation_config_hash();
+    rules.general.building_start_facing = 64;
+    assert_ne!(original, rules.simulation_config_hash());
+    rules.general.building_start_facing = 0;
+    assert_eq!(original, rules.simulation_config_hash());
+
+    rules.general.building_start_facing_random = true;
+    assert_ne!(original, rules.simulation_config_hash());
+    rules.general.building_start_facing_random = false;
+    assert_eq!(original, rules.simulation_config_hash());
+}
+
+#[test]
+fn a_building_types_start_facing_overrides_and_a_vehicle_ignores_it() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nBuildingStartFacing=64\n\
+         [BuildingTypes]\n0=GAPOWR\n1=GAPOWR2\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [GAPOWR]\nStrength=750\n\
+         [GAPOWR2]\nStrength=750\nStartFacing=192\nStartFacing.Random=no\n\
+         [MTNK]\nStrength=300\nStartFacing=40\n",
+    ))
+    .expect("facing rules");
+
+    assert!(rules.phobos(), "the facing keys turn Phobos on");
+    let inherited = rules.object("GAPOWR").expect("GAPOWR");
+    assert_eq!(inherited.start_facing(), None);
+    assert_eq!(inherited.start_facing_random(), None);
+    let overridden = rules.object("GAPOWR2").expect("GAPOWR2");
+    assert_eq!(overridden.start_facing(), Some(192));
+    assert_eq!(overridden.start_facing_random(), Some(false));
+    assert_eq!(
+        rules.object("MTNK").expect("MTNK").start_facing(),
+        None,
+        "a vehicle never reads a BuildingType key"
+    );
+}
