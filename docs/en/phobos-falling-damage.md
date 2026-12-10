@@ -29,8 +29,10 @@ FallingDownDamage.AllowEMP=        ; defaults to [CombatDamage]
 
 `FallingDownDamage` is a ratio of the type's `Strength=` when it is between
 0 and 1 inclusive. A negative value is a ratio of the unit's current Health;
-a value above 1 is already an absolute damage amount. The landing then uses
-the C4 hit with `ignore_defenses=true`, exactly as the stock landing does.
+a value above 1 is already an absolute damage amount. The landing uses the C4
+hit with `ignore_defenses=true`; a custom landing also passes the sixth
+receiver argument as `false`, matching Phobos, so vehicle crew without
+passenger capacity may escape a lethal landing.
 
 The water value is used only when the landing cell is not a bridge deck and
 its `LandType` is `Water` or `Beach`. Its fallback is the type's
@@ -73,6 +75,12 @@ Phobos `ObjectClass_Update_FallingDown_ToDead` at `0x5F4021`
 - Phobos' `onParachuted` temporary flag is not modelled. VERA applies the
   landing branch to its retained `was_dropped_as_bomb` objects only; an
   ordinary parachute descent does not take the stock landing C4 either.
+- Phobos' surviving-landing presentation is not ported: an Infantry survivor
+  keeps its current sequence and deployment state instead of playing
+  `Swim`/`Ready`, clearing `ShouldDeploy` and scattering its landing cell; a
+  Unit survivor does not run `UpdatePosition(PCPType::During)`. The landing
+  state itself (health, water/EMP choice and `IsABomb` clearing) is
+  implemented.
 - The custom ratio is computed in binary64 and truncated toward zero with Rust's
   saturating float-to-integer conversion. Phobos uses a binary32 read and a
   native `static_cast<int>`; ordinary retail-shaped values agree, while values

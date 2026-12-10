@@ -31,8 +31,10 @@ FallingDownDamage.AllowEMP=        ; erbt [CombatDamage]
 `FallingDownDamage` ist zwischen 0 und einschließlich 1 ein Anteil von
 `Strength=` des Typs. Ein negativer Wert ist ein Anteil des aktuellen Health;
 ein Wert über 1 ist bereits ein absoluter Schadensbetrag. Der Aufprall wird
-weiterhin über die C4-Warhead mit `ignore_defenses=true` abgerechnet, genau wie
-beim ursprünglichen Aufprall.
+über die C4-Warhead mit `ignore_defenses=true` abgerechnet; bei einem
+benutzerdefinierten Aufprall wird außerdem das sechste Empfängerargument als
+`false` übergeben, wie bei Phobos, sodass Besatzung ohne Passagierkapazität
+einen tödlichen Aufprall überleben kann.
 
 Der Wasserwert gilt nur, wenn die Aufprallzelle kein Brückendeck ist und ihr
 `LandType` `Water` oder `Beach` ist. Die Reihenfolge ist:
@@ -78,6 +80,12 @@ Fall-Update-Routine von `ObjectClass::AI`. Die Typwerte werden in
   Aufprallzweig nur auf seine erhaltenen `was_dropped_as_bomb`-Objekte an;
   eine gewöhnliche Fallschirmlandung nimmt auch den ursprünglichen
   Aufprall-C4 nicht.
+- Die Darstellung nach einem überlebten Aufprall ist nicht portiert: Ein
+  überlebender Infanterist behält seine aktuelle Sequenz und seinen
+  Bereitschaftszustand, statt `Swim`/`Ready` zu spielen, `ShouldDeploy` zu
+  löschen und seine Aufprallzelle zu zerstreuen; ein überlebender Unit-Aufprall
+  ruft kein `UpdatePosition(PCPType::During)` auf. Der Aufprallzustand selbst
+  (Health, Wasser-/EMP-Auswahl und `IsABomb`-Löschung) ist implementiert.
 - Der benutzerdefinierte Anteil wird in binary64 berechnet und mit Rusts
   sättigender Float-zu-Integer-Konvertierung gegen null abgeschnitten. Phobos
   liest binary32 und verwendet einen nativen `static_cast<int>`; übliche

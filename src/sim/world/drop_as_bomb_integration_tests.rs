@@ -450,14 +450,16 @@ fn run_drop_case(
         "bomb cargo dies without escape"
     );
     assert_eq!(sim.houses[&owner].stats().units_lost(), losses + 2);
-    assert!(
-        sim.substrate
-            .entities
-            .keys_sorted()
-            .iter()
-            .all(|id| existing.contains(id)),
-        "arg6 suppresses vehicle crew"
-    );
+    if !rules.phobos() {
+        assert!(
+            sim.substrate
+                .entities
+                .keys_sorted()
+                .iter()
+                .all(|id| existing.contains(id)),
+            "arg6 suppresses vehicle crew"
+        );
+    }
     assert!(
         !sim.substrate
             .occupancy

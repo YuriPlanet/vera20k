@@ -287,7 +287,10 @@ impl crate::sim::world::Simulation {
                     c4,
                     crate::sim::combat::ReceiverCallFlags {
                         ignore_defenses: true,
-                        arg6: true,
+                        // Phobos `Hooks.cpp` passes `false` for the sixth
+                        // argument on every custom landing hit; the stock
+                        // landing hit keeps gamemd's `true`.
+                        arg6: !rules.phobos(),
                     },
                 );
                 self.commit_direct_damage_receiver(rules, registry, hit, effects);
@@ -295,7 +298,8 @@ impl crate::sim::world::Simulation {
             // Phobos clears `IsABomb` when the landing leaves the object alive;
             // stock always takes its current Health, so this only shows once a
             // custom ratio or a zero-damage landing lets it survive.
-            if let Some(entity) = self.substrate.entities.get_mut(id)
+            if rules.phobos()
+                && let Some(entity) = self.substrate.entities.get_mut(id)
                 && entity.health.current() > 0
             {
                 entity.clear_dropped_as_bomb();

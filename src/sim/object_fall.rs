@@ -1,8 +1,9 @@
 //! Retained ObjectClass fall state, shared by Techno and flaming Anim hosts.
 
 /// Object constructor5F3900 clears +2C/+84/+8D/+8E/+8F. ObjectAI5F3FBC
-/// updates the rate after movement and landing callbacks; landing clears only
-/// +8D.
+/// updates the rate after movement and landing callbacks; stock landing clears
+/// only +8D. Phobos `0x5F40B4` additionally clears +8F when the custom landing
+/// damage leaves the object alive.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ObjectFallState {
     rate: i32,

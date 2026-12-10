@@ -24,7 +24,7 @@ FallingDownDamage.Water=           ; 默认继承 [CombatDamage]，再回退到�
 FallingDownDamage.AllowEMP=        ; 默认继承 [CombatDamage]
 ```
 
-`FallingDownDamage` 在 0 到 1（含 1）之间时是类型 `Strength=` 的比例；负值按单位当前生命值的比例计算；大于 1 时直接作为绝对伤害值。触底伤害仍通过 C4 弹头结算，并带 `ignore_defenses=true`，与原版落地一致。
+`FallingDownDamage` 在 0 到 1（含 1）之间时是类型 `Strength=` 的比例；负值按单位当前生命值的比例计算；大于 1 时直接作为绝对伤害值。触底伤害通过 C4 弹头结算，并带 `ignore_defenses=true`；自定义落地还会把第六个接收参数传为 `false`，与 Phobos 一致，因此无乘客容量的载具乘员可能在致命落地时逃生。
 
 仅当落地格不是桥面，且其 `LandType` 为 `Water` 或 `Beach` 时使用水面数值。回退顺序为：类型 `FallingDownDamage.Water` → `[CombatDamage] FallingDownDamage.Water` → 类型 `FallingDownDamage` → 全局 `FallingDownDamage`。`FallingDownDamage.AllowEMP=no` 时，处于 EMP 锁定中的坠落单位改为扣除当前生命值，即原版死亡；类型值覆盖全局值。
 
@@ -46,4 +46,5 @@ Phobos 的 `ObjectClass_Update_FallingDown_ToDead`（`0x5F4021`，`src/Ext/Techn
 ## 残留
 
 - 未建模 Phobos 的 `onParachuted` 临时标志。VERA 只对自己的 `was_dropped_as_bomb` 对象应用该落地分支；普通伞降也不走原版落地 C4。
+- 未移植 Phobos 存活落地后的表现：步兵存活者不会播放 `Swim`/`Ready`、清除 `ShouldDeploy` 或驱散落地格内容；单位存活者不会调用 `UpdatePosition(PCPType::During)`。生命值、水面/EMP 选择和 `IsABomb` 清除等落地状态已实现。
 - 自定义比例用 binary64 计算，并按 Rust 的饱和浮点转整数规则向零截断。Phobos 使用 binary32 读取和原生 `static_cast<int>`；常见零售数值结果一致，超出整数范围时 VERA 饱和，而不是触发未定义的原生转换。
