@@ -1,5 +1,6 @@
 """Test groups: a filter's groups, and the cfg each test module carries."""
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -39,6 +40,7 @@ SOURCES = {
         '#[cfg(test)] // shared by test groups\n'
         'mod fixture;\n'),
     'src/sim/ammo.rs': '#[cfg(test)]\nmod tests {\n    #[test]\n    fn reloads() {}\n}\n',
+    'src/sim/fixture.rs': 'pub fn spawn() {}\n',
     'src/sim/combat/mod.rs': (
         '    #[cfg(all(test, feature = "phobos"))]\n'
         '    #[path = "phobos_tests.rs"]\n'
@@ -64,6 +66,11 @@ class TestGroupTests(unittest.TestCase):
 
     def read(self, name):
         return (self.root / name).read_text(encoding='utf-8')
+
+    def reported(self):
+        """What `check` reports about single tests and module files, sorted."""
+        return sorted(problem for problem in group_tests.problems(self.root)
+                      if re.search(r'\.rs:\d+: (?:test (?!module )|module .* has no file)', problem))
 
     def write(self, files):
         for name, text in files.items():
@@ -192,7 +199,11 @@ class TestGroupTests(unittest.TestCase):
         self.write({
             'src/sim/mod.rs': 'pub mod ammo;\npub mod world;\n#[cfg(test)] // shared by test groups\nmod fixture;\n',
             'src/sim/world/mod.rs': ('#[cfg(all(test, tests_sim_world))]\nmod tests;\n'
-                                     '#[cfg(test)] // shared by test groups\n#[path = "world_support.rs"]\nmod support;\n'),
+                                     '#[cfg(test)] // shared by test groups\n#[path = "world_support.rs"]\n'
+                                     '#[path = "not_read.rs"]\nmod support;\n'),
+            'src/sim/world/tests.rs': '',
+            # rustc reads the first #[path].
+            'src/sim/world/not_read.rs': '#[test]\nfn wrongly_found() {}\n',
             'src/sim/world/world_support.rs': ('pub fn spawn() {}\n\nmod cases {\n    #[test]\n    fn spawns() {}\n\n'
                                                '    #[cfg(feature = "phobos")] #[test]\n    fn spawns_with_phobos() {}\n}\n'),
             # Comments and literals hold no module, test or brace.
@@ -212,6 +223,8 @@ class TestGroupTests(unittest.TestCase):
                 "    pub fn borrow<'a>(text: &'a str) -> &'a str {\n"
                 '        text\n'
                 '    }\n'
+                "    struct Holder<'a> { text: &'a str }\n"
+                '    const C_RAW: &core::ffi::CStr = cr"} \\";\n'
                 '\n'
                 '    #[test]\n'
                 '    fn inside() {}\n'
@@ -226,22 +239,25 @@ class TestGroupTests(unittest.TestCase):
             **{f'src/sim/fixture/{name}.rs': '#[test]\nfn wrongly_found() {}\n'
                for name in ('doc', 'block', 'string', 'raw')},
         })
-        ungrouped = sorted(problem for problem in group_tests.problems(self.root) if 'every test build' in problem)
-        self.assertEqual(ungrouped, [
-            f'{file}:{line}: test {test} compiles in every test build of vera20k-core; give it {group}: '
-            'run python -m tools.group_tests tag'
-            for file, line, test, group in (
-                ('src/sim/fixture.rs', 17, 'sim::fixture::cases::inside', 'tests_sim'),
-                ('src/sim/fixture.rs', 21, 'sim::fixture::outside', 'tests_sim'),
-                ('src/sim/world/world_support.rs', 4, 'sim::world::support::cases::spawns', 'tests_sim_world'),
-                ('src/sim/world/world_support.rs', 7, 'sim::world::support::cases::spawns_with_phobos',
-                 'tests_sim_world'),
-            )])
+        self.assertEqual(self.reported(), sorted([
+            *(f'{file}:{line}: test {test} compiles in every test build of vera20k-core; give it {group}: '
+              'run python -m tools.group_tests tag'
+              for file, line, test, group in (
+                  ('src/sim/fixture.rs', 19, 'sim::fixture::cases::inside', 'tests_sim'),
+                  ('src/sim/fixture.rs', 23, 'sim::fixture::outside', 'tests_sim'),
+                  ('src/sim/world/world_support.rs', 4, 'sim::world::support::cases::spawns', 'tests_sim_world'),
+                  ('src/sim/world/world_support.rs', 7, 'sim::world::support::cases::spawns_with_phobos',
+                   'tests_sim_world'),
+              )),
+            # Moved from sim::combat with the group it had there.
+            'src/sim/fixture.rs:27: test sim::fixture::already_grouped belongs to tests_sim but its cfg names '
+            'tests_sim_combat; run python -m tools.group_tests tag']))
         before = self.read('src/sim/fixture.rs')
         group_tests.tag(self.root)
         self.assertEqual(self.read('src/sim/fixture.rs'), before.replace(
             '    #[test]\n    fn inside', '    #[cfg(tests_sim)]\n    #[test]\n    fn inside').replace(
-            '\n#[test]\nfn outside', '\n#[cfg(tests_sim)]\n#[test]\nfn outside'))
+            '\n#[test]\nfn outside', '\n#[cfg(tests_sim)]\n#[test]\nfn outside').replace(
+            'tests_sim_combat', 'tests_sim'))
         self.assertEqual(self.read('src/sim/world/world_support.rs'), (
             'pub fn spawn() {}\n\nmod cases {\n    #[cfg(tests_sim_world)]\n    #[test]\n    fn spawns() {}\n\n'
             '    #[cfg(feature = "phobos")] #[cfg(tests_sim_world)] #[test]\n    fn spawns_with_phobos() {}\n}\n'))
@@ -273,9 +289,9 @@ class TestGroupTests(unittest.TestCase):
             'src/groups_build.rs': 'fn main() {}\n',
         })
         # Every focused build of a one-group crate compiles that group.
-        self.assertEqual(group_tests.ungrouped_tests(self.root, group_tests.load(self.root)), ([], []))
+        self.assertEqual(group_tests.misgrouped_tests(self.root, group_tests.load(self.root)), ([], [], []))
         with mock.patch.object(group_tests, 'UNGROUPED_TESTS_ALLOWED_UNDER', ()):
-            tests, _ = group_tests.ungrouped_tests(self.root, group_tests.load(self.root))
+            tests, _, _ = group_tests.misgrouped_tests(self.root, group_tests.load(self.root))
         self.assertEqual([(test.test, test.group) for test in tests], [('app::support::waits', 'tests_app')])
 
     def test_a_test_two_crates_compile_in_different_groups_is_left_to_move(self):
@@ -297,6 +313,85 @@ class TestGroupTests(unittest.TestCase):
         before = self.read('src/sim/clock.rs')
         group_tests.tag(self.root)
         self.assertEqual(self.read('src/sim/clock.rs'), before)
+
+    def test_a_test_a_crate_of_one_group_also_compiles_is_left_to_move(self):
+        self.write({
+            'Cargo.toml': '[package]\nname = "vera20k"\n\n[workspace]\nmembers = ["src", "src/sim/base"]\n',
+            'src/sim/base/Cargo.toml': (
+                '[package]\nname = "vera20k-sim-base"\nbuild = "../../groups_build.rs"\n\n'
+                '[lib]\npath = "lib.rs"\n\n[package.metadata.test-groups]\nsim-base = ["sim"]\n\n'
+                '[features]\ntest-focus = []\ntests-sim-base = []\n'),
+            'src/sim/base/lib.rs': '#[path = ".."]\npub mod sim {\n    pub mod clock;\n}\n',
+            'src/sim/mod.rs': 'pub mod ammo;\npub mod clock;\n',
+            'src/sim/clock.rs': '#[cfg(test)] // shared by test groups\nmod tests {\n    #[test]\n    fn ticks() {}\n}\n',
+            'src/groups_build.rs': 'fn main() {}\n',
+        })
+        # vera20k-sim-base declares no tests_sim: tagged, the test would never compile there.
+        self.assertIn('src/sim/clock.rs:3: test sim::clock::tests::ticks belongs to tests_sim in vera20k-core and to '
+                      'tests_sim_base in vera20k-sim-base; move it to a file one crate compiles',
+                      group_tests.problems(self.root))
+        before = self.read('src/sim/clock.rs')
+        group_tests.tag(self.root)
+        self.assertEqual(self.read('src/sim/clock.rs'), before)
+
+    def test_a_test_naming_another_group_is_given_its_own(self):
+        self.write({
+            'src/sim/ammo.rs': 'pub fn reload() {}\n',
+            'src/sim/mod.rs': 'pub mod ammo;\npub mod combat;\n',
+            'src/sim/combat/mod.rs': ('#[cfg(all(test, tests_sim_combat))]\nmod tests;\n'
+                                      '#[cfg(test)] // shared by test groups\nmod support;\n'),
+            'src/sim/combat/tests.rs': ('#[cfg(tests_sim_world)]\n#[test]\nfn left_from_world() {}\n\n'
+                                        '#[cfg(all(tests_sim_world, feature = "phobos"))]\n#[test]\nfn phobos() {}\n'),
+            # Moved here from sim::world with the group it had there.
+            'src/sim/combat/support.rs': ('pub fn spawn() {}\n#[cfg(tests_sim_world)]\n#[test]\nfn spawns() {}\n\n'
+                                          '#[cfg(any(tests_sim_world, tests_rules))]\n#[test]\nfn both() {}\n'),
+        })
+        by_hand = ('src/sim/combat/support.rs:7: test sim::combat::support::both belongs to tests_sim_combat but '
+                   'its cfg names tests_sim_world, tests_rules; fix that cfg by hand')
+        self.assertEqual(self.reported(), sorted([
+            *(f'src/sim/combat/{file}:{line}: test sim::combat::{test} belongs to tests_sim_combat but its cfg names '
+              'tests_sim_world; run python -m tools.group_tests tag'
+              for file, line, test in (('support.rs', 3, 'support::spawns'),
+                                       ('tests.rs', 2, 'tests::left_from_world'),
+                                       ('tests.rs', 6, 'tests::phobos'))),
+            by_hand]))
+        self.assertEqual(group_tests.tag(self.root), 3)
+        # In a module of its own group the test needs no cfg of its own.
+        self.assertEqual(self.read('src/sim/combat/tests.rs'), (
+            '#[test]\nfn left_from_world() {}\n\n'
+            '#[cfg(all(tests_sim_combat, feature = "phobos"))]\n#[test]\nfn phobos() {}\n'))
+        self.assertEqual(self.read('src/sim/combat/support.rs'), (
+            'pub fn spawn() {}\n#[cfg(tests_sim_combat)]\n#[test]\nfn spawns() {}\n\n'
+            '#[cfg(any(tests_sim_world, tests_rules))]\n#[test]\nfn both() {}\n'))
+        self.assertEqual(self.reported(), [by_hand])
+
+    def test_the_walk_follows_paths_and_includes_as_rustc_does_and_names_missing_files(self):
+        self.write({
+            'src/sim/ammo.rs': 'pub fn reload() {}\n',
+            'src/sim/mod.rs': ('pub mod ammo;\npub mod clock;\npub mod gone;\n'
+                               '#[cfg(test)] // shared by test groups\nmod fixture;\n'),
+            # In a file that is no mod.rs, an inline module's #[path] starts from the file's directory.
+            'src/sim/clock.rs': ('#[cfg(test)] // shared by test groups\n#[path = "clock_support"]\nmod support {\n'
+                                 '    mod cases;\n    mod inner {\n        #[path = "deep.rs"]\n        mod deep;\n'
+                                 '    }\n}\n'),
+            'src/sim/clock_support/cases.rs': '#[test]\nfn ticks() {}\n',
+            'src/sim/clock_support/inner/deep.rs': '#[test]\nfn deep() {}\n',
+            'src/sim/clock/clock_support/cases.rs': '#[test]\nfn wrongly_found() {}\n',
+            'src/sim/fixture.rs': 'mod cases {\n    include!("fixture_cases.rs");\n}\n',
+            'src/sim/fixture_cases.rs': '#[test]\nfn spliced() {}\n',
+        })
+        missing = ('src/sim/mod.rs:3: module sim::gone of vera20k-core has no file src/sim/gone.rs; '
+                   'group_tests cannot see its tests')
+        self.assertEqual(self.reported(), sorted([
+            *(f'src/sim/{file}:1: test sim::{test} compiles in every test build of vera20k-core; give it '
+              'tests_sim: run python -m tools.group_tests tag'
+              for file, test in (('clock_support/cases.rs', 'clock::support::cases::ticks'),
+                                 ('clock_support/inner/deep.rs', 'clock::support::inner::deep::deep'),
+                                 ('fixture_cases.rs', 'fixture::cases::spliced'))),
+            missing]))
+        group_tests.tag(self.root)
+        self.assertEqual(self.read('src/sim/fixture_cases.rs'), '#[cfg(tests_sim)]\n#[test]\nfn spliced() {}\n')
+        self.assertEqual(self.reported(), [missing])
 
 
 if __name__ == '__main__':

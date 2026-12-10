@@ -770,7 +770,6 @@ fn losing_a_prerequisite_refunds_only_the_commanders_own_active_order() {
     }
 }
 
-#[cfg(tests_sim_c_g)]
 #[test]
 fn a_script_veto_advances_the_commander_to_a_permitted_order() {
     let extra = [
