@@ -174,6 +174,9 @@ pub(crate) struct BarParts<'a> {
     pub(crate) six_tabs: bool,
     /// Each tab's button art (`tab_art`), by `SidebarTab::tab_index`.
     pub(crate) tab_arts: [Option<SidebarChromeEntry>; 6],
+    /// An extra side's own colour (`SidebarChromeAtlas::accent`), which the
+    /// three sidebar themes cannot name; `None` for the stock sides.
+    pub(crate) extra_side_accent: Option<[f32; 3]>,
 }
 
 #[derive(Default)]
@@ -998,7 +1001,9 @@ pub(crate) fn build_instances(
             camera,
             thin: 1.0_f32.max((layout.area.h / 32.0).round()),
             line: font.cell_height(),
-            side: side_color(parts.presentation.sidebar_layout_spec.theme),
+            side: parts
+                .extra_side_accent
+                .unwrap_or_else(|| side_color(parts.presentation.sidebar_layout_spec.theme)),
             atlas: parts.presentation.sidebar_cameo_atlas.as_ref(),
             tab_art: parts.tab_arts[tab.tab_index()],
             interner: presentation.map(|rt| rt.simulation.interner()),

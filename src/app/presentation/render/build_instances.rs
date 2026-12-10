@@ -1845,6 +1845,13 @@ pub(super) fn build_sidebar_instances(
             crate::app::presentation::sidebar_render::current_sidebar_chrome(match_state, rules);
         let tab_arts = crate::ui::sidebar::SidebarTab::all_six()
             .map(|tab| crate::app::presentation::per_factory_bar::tab_art(chrome, tab, six_tabs));
+        // An Ares extra side draws a stock side's geometry and theme.
+        let extra_side_accent = chrome
+            .filter(|_| {
+                crate::app::presentation::sidebar_render::current_sidebar_side(match_state, rules)
+                    > 2
+            })
+            .and_then(|chrome| chrome.accent());
         let frame = crate::app::state::sidebar_frame(
             platform,
             settings,
@@ -1872,6 +1879,7 @@ pub(super) fn build_sidebar_instances(
                 screen: (screen.0 as f32, screen.1 as f32),
                 six_tabs,
                 tab_arts,
+                extra_side_accent,
             },
             strings.table(),
         )
