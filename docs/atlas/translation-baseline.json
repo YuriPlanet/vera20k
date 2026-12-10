@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-09",
+  "generated": "2026-12-10",
   "schema": 1,
   "translations": {
     "ar/aarch64-linux.md": {
@@ -194,8 +194,8 @@
     },
     "de/ares-remaining.md": {
       "source": "en/ares-remaining.md",
-      "sourceHash": "510fafcda5a6ebf05957faebbc551c07e96303aa445ba7e326d5a201ff422e8d",
-      "translationHash": "4d3d26d4379314554225fc0da752794dff18d4ca8985028e127e83c168bbeb3e"
+      "sourceHash": "83340197bde2ef12c5b9e4d073891425ea571dfd9f09682687e037fa0f1af38e",
+      "translationHash": "f2e74f29d2bb9f0a39b8f3fd32c6872da60c644921a8dc6cf83f5d7007738c6b"
     },
     "de/ares-reverse-engineering.md": {
       "source": "en/ares-reverse-engineering.md",
@@ -259,8 +259,8 @@
     },
     "de/ares-tiberium.md": {
       "source": "en/ares-tiberium.md",
-      "sourceHash": "39f75ba44889caa63477ee66cd05f0cce168431a3b476e86107b8a39c2bfccc9",
-      "translationHash": "7ff364413ba02b863d972c2cb5177a956833fd8c6036bf7c6fe91c1cbce3246d"
+      "sourceHash": "77e2014889183fe5bdd83aec20e2cc20c0763a09881fb7619ad1a5eb1033655e",
+      "translationHash": "3625e41869180af7fa20b979eaa2622d3ebbff16b89f4cf99a61251939e6b139"
     },
     "de/ares-transports.md": {
       "source": "en/ares-transports.md",
@@ -659,8 +659,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "b823049af5fe588464221e8e96226527c39d831307c047378bb16816899d1d35",
-      "translationHash": "6cd0395b76b40123a7748c1ee0819dab03543b9b8c24e1692218cba4f65fd226"
+      "sourceHash": "c8b1247401d93269d80e78180982a015bed45d8c756eb355fd43b3faf189cac3",
+      "translationHash": "d20b6d53915342a3827b0d90c55877507feaccceee1f410e76fd7b8331101015"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1054,8 +1054,8 @@
     },
     "zh-CN/ares-remaining.md": {
       "source": "en/ares-remaining.md",
-      "sourceHash": "510fafcda5a6ebf05957faebbc551c07e96303aa445ba7e326d5a201ff422e8d",
-      "translationHash": "33419c224d1bc83eb30cb16037fe348df254264f50c9038af9baaff838802c92"
+      "sourceHash": "83340197bde2ef12c5b9e4d073891425ea571dfd9f09682687e037fa0f1af38e",
+      "translationHash": "0aeb4be25c5f5478c100123deded68e6f378ff91da118dcf3d7431caaceef917"
     },
     "zh-CN/ares-reverse-engineering.md": {
       "source": "en/ares-reverse-engineering.md",
@@ -1119,8 +1119,8 @@
     },
     "zh-CN/ares-tiberium.md": {
       "source": "en/ares-tiberium.md",
-      "sourceHash": "39f75ba44889caa63477ee66cd05f0cce168431a3b476e86107b8a39c2bfccc9",
-      "translationHash": "04b403ac2b7ebbb79b36114628ee3f1d711fbc0ebfc6015da18585d6e71f725b"
+      "sourceHash": "77e2014889183fe5bdd83aec20e2cc20c0763a09881fb7619ad1a5eb1033655e",
+      "translationHash": "1454db8743e6c50201a66ae74da9f924494d317c3a51b621bdbb0771a3968787"
     },
     "zh-CN/ares-transports.md": {
       "source": "en/ares-transports.md",
@@ -1529,8 +1529,8 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "b823049af5fe588464221e8e96226527c39d831307c047378bb16816899d1d35",
-      "translationHash": "b68668b3d4e95b9c44bce35f6eb7002c30eaf0deaf8df4af98eec635d8b0b941"
+      "sourceHash": "c8b1247401d93269d80e78180982a015bed45d8c756eb355fd43b3faf189cac3",
+      "translationHash": "73c692f02f5efb209ec612ee120cdc96166f0a306d2a40a290515f024df5930d"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",
@@ -1816,6 +1816,16 @@
       "source": "en/telemetry-dashboard.md",
       "sourceHash": "bc539bdfbadd6371f885f40bf6d6c350491d2c0b13b5cd57626dce538dd93246",
       "translationHash": "7d3c8ada100f631ae3841539329ea459739e9c9a385f82e1e290dc55abf9b184"
+    },
+    "de/phobos-pip-scale.md": {
+      "source": "en/phobos-pip-scale.md",
+      "sourceHash": "0e3258c8dc85b403bd5621fc6bd7ff566ead617b7b4b4e8d1b1a5f8ccd428f01",
+      "translationHash": "50cbb4b8a247134634d122727c5c3e00be89e2457b99924578c51aeabb980708"
+    },
+    "zh-CN/phobos-pip-scale.md": {
+      "source": "en/phobos-pip-scale.md",
+      "sourceHash": "0e3258c8dc85b403bd5621fc6bd7ff566ead617b7b4b4e8d1b1a5f8ccd428f01",
+      "translationHash": "d398e63307981897a244fc0832bbf0c1fd9722739975a76b656acdfd5b6d66a9"
     }
   }
 }

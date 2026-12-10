@@ -83,6 +83,10 @@ Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
   (`1004D640`, `1004D680`, `1004D6D0`, `1004D710`) and the skipped Dock=
   loop (`1004D6C0`, hook `73E66D`); `sim/slave_manager.rs` the slave-miner
   scans and kick delays (`1004D3F0..1004D5F0`).
+- `sim/economy.rs`: the House `+0x314` weed store (`GiveWeed @ 0x004F9700`,
+  total and percentage at `0x004F9750`); `sim/miner/refinery_dock.rs` fills
+  it from a `Weeder=` unloader (`0x0073E474`), and the building pip row reads
+  it through `GetWeedStoragePercentage` (Phobos `Pips.Tiberiums.*`).
 - `sim/crates/effects.rs`: RandomCrateMoney (`1002C8A0`, hook `48248D`);
   `sim/production/production_repair.rs`: RepairStopOnInsufficientFunds
   (`10014630`, hook `4509B4`).
@@ -196,14 +200,15 @@ Message.SilosNeeded=MSG:Silos  ; read; its print is a client residual
   (hook `709B4E`) draws the tiberium pip scale on a Refinery or
   ResourceDestination with `Storage=` only with `Refinery.UseStorage`
   (other buildings always). VERA's pip drawing (`app/presentation/
-  ui_overlays.rs`, stock `0x00709B61`) skips building tiberium pips and
-  the base fill reads cargo bales. Visible only with UseStorage.
+  ui_overlays.rs`, stock `0x00709B61`) reproduces that building skip except
+  for the Phobos Weeder row ([phobos-pip-scale.md](phobos-pip-scale.md)); the
+  ordinary Ares storage fill is not ported, and the stock cargo fill serves
+  only non-building rows.
 - `Message.SilosNeeded` is read but not printed: the nag needs a sim
   event carrying a message line in the House's colour (MessageDelay) to
   the client's message list; only the EVA line plays.
 - Removed_From_Game's `keepTiberium` arm (cashes a store out without
-  touching the House store) has no VERA caller; the `Weeder=` store
-  (`+0x314`, `0x004F9700`) is not ported.
+  touching the House store) has no VERA caller.
 - A slot index past 4 (a fifth `[Tiberiums]` type) indexes past the
   four-slot store natively; VERA stores none of it (cash Houses are paid).
 - A heal delay below one frame divides by zero natively (a crash); VERA

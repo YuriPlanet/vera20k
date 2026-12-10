@@ -2582,6 +2582,7 @@ pub(crate) fn slave_deposit(
             master,
             slot,
             bales,
+            None,
         );
         paid = true;
     }
