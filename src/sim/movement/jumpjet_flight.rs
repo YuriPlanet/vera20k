@@ -74,7 +74,7 @@ use crate::util::retail_trig::TrigTable;
 const ARRIVAL_RADIUS: i32 = 20;
 /// Extra reference height for a non-building techno in a cell (`ADD EBP,0x55`
 /// at `0x004850EF`).
-const CELL_OBJECT_LIFT: i32 = 0x55;
+pub(crate) const CELL_OBJECT_LIFT: i32 = 0x55;
 /// `0x007E3CC0`: 2pi.
 const TWO_PI: u64 = 0x4019_21FB_5444_2D18;
 /// `0x007ECE60`: 15.0.
@@ -109,6 +109,16 @@ const ONE_F32: u32 = 0x3F80_0000;
 const LAND_WATER: u8 = 2;
 const LAND_BEACH: u8 = 6;
 
+/// Old saves predate these Phobos flags; their constructor defaults are true.
+fn serde_true() -> bool {
+    true
+}
+
+/// Old saves predate `CrashROT`; `-1` is its constructor default.
+fn serde_neg_one() -> i32 {
+    -1
+}
+
 /// The type block `Link_To_Object @ 0x0054AD30` copies into the locomotor
 /// (receiver `+0x1C..+0x3C`). Floats keep their binary32 bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -131,6 +141,21 @@ pub struct JumpjetFlightParams {
     deviation: i32,
     /// `+0x3C` `JumpjetNoWobbles=`.
     no_wobbles: bool,
+    /// Phobos `JumpjetClimbIgnoreBuilding=`: measure the reference height
+    /// from the terrain floor rather than a building top.
+    #[serde(default)]
+    climb_ignore_building: bool,
+    /// Phobos `JumpjetRotateOnCrash=`: spin the facing during State 5.
+    #[serde(default = "serde_true")]
+    rotate_on_crash: bool,
+    /// Phobos `JumpjetAllowLayerDeviation=`: keep switching between Air and
+    /// Top by height. False locks an airborne jumpjet to Air.
+    #[serde(default = "serde_true")]
+    allow_layer_deviation: bool,
+    /// Phobos `CrashROT=`: the `FacingClass::SetROT` turn rate used during the
+    /// crash fall. `-1` keeps the stock `0x2D00` spin.
+    #[serde(default = "serde_neg_one")]
+    crash_rot: i32,
 }
 
 impl JumpjetFlightParams {
@@ -225,6 +250,17 @@ impl JumpjetFlightParams {
     /// `JumpjetSpeed=` is an int natively; VERA's rules keep a fraction, which
     /// truncates here (the reader residual is recorded in `jumpjet_params.rs`).
     pub fn link(params: &JumpjetParams) -> Self {
+        Self::link_with_flags(params, false, true, true, -1)
+    }
+
+    /// [`Self::link`] with the type's Phobos jumpjet flags.
+    pub fn link_with_flags(
+        params: &JumpjetParams,
+        climb_ignore_building: bool,
+        rotate_on_crash: bool,
+        allow_layer_deviation: bool,
+        crash_rot: i32,
+    ) -> Self {
         Self {
             turn_rate: params.turn_rate,
             speed: params.speed.to_num::<i32>(),
@@ -235,7 +271,33 @@ impl JumpjetFlightParams {
             wobbles_bits: params.wobbles.to_bits(),
             deviation: params.deviation,
             no_wobbles: params.no_wobbles,
+            climb_ignore_building,
+            rotate_on_crash,
+            allow_layer_deviation,
+            crash_rot,
         }
+    }
+
+    /// Set the Phobos type flags after [`Self::link`].
+    pub(crate) fn set_type_flags(
+        &mut self,
+        climb_ignore_building: bool,
+        rotate_on_crash: bool,
+        allow_layer_deviation: bool,
+        crash_rot: i32,
+    ) {
+        self.climb_ignore_building = climb_ignore_building;
+        self.rotate_on_crash = rotate_on_crash;
+        self.allow_layer_deviation = allow_layer_deviation;
+        self.crash_rot = crash_rot;
+    }
+
+    pub(crate) const fn climb_ignore_building(&self) -> bool {
+        self.climb_ignore_building
+    }
+
+    pub(crate) const fn allow_layer_deviation(&self) -> bool {
+        self.allow_layer_deviation
     }
 
     /// The locomotor facing `Link_To_Object` builds (`FUN_004C91E0` then
@@ -273,6 +335,11 @@ impl JumpjetFlight {
     #[cfg(any(test, feature = "test-support"))]
     pub fn facing_mut(&mut self) -> &mut FacingClass {
         &mut self.facing
+    }
+
+    /// Phobos firing hook: aim the locomotor facing at a target.
+    pub(crate) fn set_facing_destination(&mut self, facing: u16, frame: u32) {
+        self.facing.set(facing, frame);
     }
 
     /// See the field.
@@ -437,10 +504,35 @@ pub(crate) trait JumpjetFlightHost {
     /// The cell holding `xy` carries a high bridge (`+0x140 & 0x100`).
     fn cell_high_bridge(&self, xy: [i32; 2]) -> bool;
     fn high_bridge_deck(&self, xy: [i32; 2]) -> Option<JumpjetBridgeDeck> {
-        self.cell_high_bridge(xy).then_some(JumpjetBridgeDeck::Legacy)
+        self.cell_high_bridge(xy)
+            .then_some(JumpjetBridgeDeck::Legacy)
     }
     /// `CellClass @ 0x00485080` for the cell holding `xy`.
     fn cell_top_height(&self, xy: [i32; 2]) -> i32;
+    /// Phobos `GetJumpjetHeightWithOccupyTechno`: the building or techno
+    /// height above the floor, including a bridge's deck height. No ground.
+    fn cell_occupy_height(&self, xy: [i32; 2]) -> i32 {
+        self.cell_top_height(xy).wrapping_sub(self.floor_height(xy))
+    }
+    /// Phobos `JumpjetClimbPredictHeight=`, already gated by the game's
+    /// extension switch.
+    fn climb_predict_height(&self) -> bool {
+        false
+    }
+    /// Phobos `JumpjetClimbWithoutCutOut=`, already gated by the game's
+    /// extension switch.
+    fn climb_without_cutout(&self) -> bool {
+        false
+    }
+    /// The game's Phobos switch, for the per-type jumpjet flags.
+    fn phobos(&self) -> bool {
+        false
+    }
+    /// Phobos `getSideHeight`: the cell's level height plus any techno on it,
+    /// without the centre slope. `ignore_building` drops the techno height.
+    fn cell_side_height(&self, xy: [i32; 2], _ignore_building: bool) -> i32 {
+        self.cell_top_height(xy)
+    }
     /// `CellClass+0xEC` LandType of the cell holding `xy`.
     fn cell_land_type(&self, xy: [i32; 2]) -> u8;
     /// `TechnoTypeClass+0xD6A` `BalloonHover=`.
@@ -449,6 +541,12 @@ pub(crate) trait JumpjetFlightHost {
     fn has_target(&self) -> bool;
     /// Foot `+0x6AD`: a Magnetron lifted the owner (`sim::locomotor_lift`).
     fn piggyback_active(&self) -> bool;
+    /// `Foot+0x2B0`, LocomotorSource. This is the holder pointer, not the
+    /// `+0x6AD` swap latch: Phobos' 54D820 predicate clears
+    /// `JumpjetClimbIgnoreBuilding` whenever it is non-null.
+    fn locomotor_source(&self) -> bool {
+        false
+    }
     /// A lifted owner's arrival (`0x0054C1BD..0x0054C1CB`): the Magnetron
     /// still holding it (`+0x2B0`) lets it go (`0x0070FEE0(1)`), which drops
     /// it. The callback runs on the published instance.
@@ -620,13 +718,24 @@ fn native_cell(value: i32) -> i16 {
 /// Both stock bridge tests add the rise to the *current* cell's value
 /// (`ADD EDI` at `0x0054D875` and `0x0054D906`). A fixed deck is a world-space
 /// obstacle in its own cell, alongside any taller terrain or building.
+#[cfg(any(test, feature = "test-support"))]
 fn reference_height(
     flight: &JumpjetFlight,
     host: &impl JumpjetFlightHost,
     location: [i32; 3],
 ) -> i32 {
+    reference_height_with_ignore(flight, host, location, false)
+}
+
+/// [`reference_height`] with Phobos `JumpjetClimbIgnoreBuilding=`.
+fn reference_height_with_ignore(
+    flight: &JumpjetFlight,
+    host: &impl JumpjetFlightHost,
+    location: [i32; 3],
+    ignore_building: bool,
+) -> i32 {
     let here_xy = [location[0], location[1]];
-    let mut here = host.cell_top_height(here_xy);
+    let mut here = reference_cell_height(host, here_xy, ignore_building);
     let here_bridge = host.high_bridge_deck(here_xy);
     match here_bridge {
         Some(JumpjetBridgeDeck::Fixed(deck)) => here = here.max(deck),
@@ -640,10 +749,12 @@ fn reference_height(
     let direction = dir_from_facing16(flight.facing.current(host.binary_frame()));
     let (dx, dy) = LEPTON_DELTAS[usize::from(direction)];
     let ahead_xy = [location[0].wrapping_add(dx), location[1].wrapping_add(dy)];
-    let mut ahead = host.cell_top_height(ahead_xy);
+    let mut ahead = reference_cell_height(host, ahead_xy, ignore_building);
     match host.high_bridge_deck(ahead_xy) {
         Some(JumpjetBridgeDeck::Fixed(deck)) => ahead = ahead.max(deck),
-        Some(JumpjetBridgeDeck::Legacy) if matches!(here_bridge, Some(JumpjetBridgeDeck::Fixed(_))) => {
+        Some(JumpjetBridgeDeck::Legacy)
+            if matches!(here_bridge, Some(JumpjetBridgeDeck::Fixed(_))) =>
+        {
             ahead = ahead.wrapping_add(BRIDGE_DECK_HEIGHT_LEPTONS);
         }
         Some(JumpjetBridgeDeck::Legacy) => here = here.wrapping_add(BRIDGE_DECK_HEIGHT_LEPTONS),
@@ -656,10 +767,194 @@ fn reference_height(
     }
 }
 
-/// `Update_Coordinates_And_Altitude @ 0x0054D0F0`.
+/// One cell's height for the stock reference.
+fn reference_cell_height(
+    host: &impl JumpjetFlightHost,
+    xy: [i32; 2],
+    ignore_building: bool,
+) -> i32 {
+    if ignore_building {
+        host.floor_height(xy)
+    } else {
+        host.cell_top_height(xy)
+    }
+}
+
+/// Phobos `GetJumpjetHeight(point)`: the floor at the sampled point, plus
+/// the cell's occupy height (building, techno lift and bridge deck).
+fn phobos_cell_height(host: &impl JumpjetFlightHost, xy: [i32; 2], ignore_building: bool) -> i32 {
+    if ignore_building {
+        host.floor_height(xy)
+    } else {
+        host.floor_height(xy)
+            .wrapping_add(host.cell_occupy_height(xy))
+    }
+}
+
+/// Phobos `JumpjetClimbIgnoreBuilding=`. `GetFloorZ_SetContext @ 0x0054D820`
+/// clears the ignore flag whenever `Foot+0x2B0 LocomotorSource` is non-null;
+/// a held jumpjet therefore samples the building top even when its type sets
+/// the key.
+fn climb_ignore_building(params: &JumpjetFlightParams, host: &impl JumpjetFlightHost) -> bool {
+    params.climb_ignore_building() && host.phobos() && !host.locomotor_source()
+}
+
+/// Phobos predictor's `ignoreOccupy`: the type/Global key alone.
+/// `getSideHeight` reads this flag and never calls `GetFloorHeight`, so the
+/// `LocomotorSource` reset at `0x0054D820` does not reach a side sample.
+fn climb_ignore_occupancy(params: &JumpjetFlightParams, host: &impl JumpjetFlightHost) -> bool {
+    params.climb_ignore_building() && host.phobos()
+}
+
+/// Phobos `JumpjetLocomotionClass_54D820_PredictHeight`: the maximum height
+/// over up to five cells of the current heading. Returns the height and the
+/// `Skip` byte that suppresses the too-low horizontal-speed cutout.
+fn predicted_reference_height(
+    params: &JumpjetFlightParams,
+    flight: &JumpjetFlight,
+    destination: [i32; 3],
+    destination_present: bool,
+    host: &impl JumpjetFlightHost,
+    location: [i32; 3],
+) -> (i32, bool) {
+    let frame = host.binary_frame();
+    let check_length = if flight.facing.is_rotating(frame) || !destination_present {
+        256
+    } else {
+        crate::sim::cell_kernel::native_xy_distance(
+            destination[0].wrapping_sub(location[0]),
+            destination[1].wrapping_sub(location[1]),
+        )
+        .clamp(0, 1280)
+    };
+    let angle = X87Chop53::load_f64(radians_from_facing16(flight.facing.current(frame)))
+        .expect("a facing word's radians are finite");
+    let check_x = X87Chop53::ftol_i32_low_masked(X87Chop53::add(
+        X87Chop53::mul(host.trig().cos_from_table(angle), int(check_length)),
+        double(0.5_f64.to_bits()),
+    ));
+    let check_y = X87Chop53::ftol_i32_low_masked(X87Chop53::add(
+        X87Chop53::sub(
+            zero(),
+            X87Chop53::mul(host.trig().sin_from_table(angle), int(check_length)),
+        ),
+        double(0.5_f64.to_bits()),
+    ));
+    let large_step = check_x.wrapping_abs().max(check_y.wrapping_abs());
+    let check_steps = if large_step > 256 {
+        large_step / 256 + 1
+    } else {
+        1
+    };
+    let step_x = check_x / check_steps;
+    let step_y = check_y / check_steps;
+
+    let ignore = climb_ignore_building(params, host);
+    let ignore_occupy = climb_ignore_occupancy(params, host);
+    let mut coord = [location[0], location[1]];
+    let mut cell = host.cell_of(coord);
+    let mut max_height = phobos_cell_height(host, coord, ignore);
+    let mut skip = false;
+
+    let advance = |coord: &mut [i32; 2], cell: &mut (i16, i16)| {
+        let from = *cell;
+        *coord = [coord[0].wrapping_add(step_x), coord[1].wrapping_add(step_y)];
+        let next = host.cell_of(*coord);
+        if !host.in_bounds(next) {
+            return None;
+        }
+        let mut height = phobos_cell_height(host, *coord, ignore);
+        if let Some(side) = predictor_side_height(
+            host,
+            *coord,
+            from,
+            next,
+            step_x,
+            step_y,
+            check_x,
+            check_y,
+            ignore_occupy,
+        ) {
+            height = height.max(side);
+        }
+        *cell = next;
+        Some(height)
+    };
+
+    let Some(first) = advance(&mut coord, &mut cell) else {
+        return (max_height, false);
+    };
+    max_height = max_height.max(first);
+    if location[2].wrapping_sub(max_height) >= params.height() {
+        skip = true;
+    }
+    for _ in 1..check_steps {
+        let Some(height) = advance(&mut coord, &mut cell) else {
+            break;
+        };
+        max_height = max_height.max(height);
+    }
+    (max_height, skip)
+}
+
+/// Phobos `getSideHeight`'s cell pick: a diagonal step that leaves the
+/// straight line samples the cell beside it.
+fn predictor_side_height(
+    host: &impl JumpjetFlightHost,
+    coord: [i32; 2],
+    from: (i16, i16),
+    to: (i16, i16),
+    step_x: i32,
+    step_y: i32,
+    check_x: i32,
+    check_y: i32,
+    ignore_building: bool,
+) -> Option<i32> {
+    if from.0 == to.0 || from.1 == to.1 {
+        return None;
+    }
+    let side = if step_x.abs() > step_y.abs() {
+        let offset_x = coord[0] & 0xFF;
+        let delta_x = if step_x > 0 { offset_x } else { offset_x - 256 };
+        // Phobos `getAntiAliasingCell` projects with the full `checkCoord`
+        // vector, while the sign and branch use the stepped `stepCoord`.
+        let projected_y =
+            coord[1].wrapping_sub(delta_x.wrapping_mul(check_y).wrapping_div(check_x));
+        let last_x = ((projected_y ^ coord[1]) >> 8) == 0;
+        if last_x {
+            (from.0, to.1)
+        } else {
+            (to.0, from.1)
+        }
+    } else {
+        let offset_y = coord[1] & 0xFF;
+        let delta_y = if step_y > 0 { offset_y } else { offset_y - 256 };
+        let projected_x =
+            coord[0].wrapping_sub(delta_y.wrapping_mul(check_x).wrapping_div(check_y));
+        let last_x = ((projected_x ^ coord[0]) >> 8) != 0;
+        if last_x {
+            (from.0, to.1)
+        } else {
+            (to.0, from.1)
+        }
+    };
+    if !host.in_bounds(side) {
+        return None;
+    }
+    let xy = [
+        (i32::from(side.0) << 8).wrapping_add(128),
+        (i32::from(side.1) << 8).wrapping_add(128),
+    ];
+    Some(host.cell_side_height(xy, ignore_building))
+}
+
+/// `Update_Coordinates_And_Altitude @ 0x0054D0F0`. `destination_present` is
+/// native `pFoot->Destination != null`; it is not inferred from the zero
+/// coordinate, so a real move to cell `(0,0)` still uses its distance.
 pub(crate) fn update_coordinates_and_altitude(
     phase: i32,
     destination: [i32; 3],
+    destination_present: bool,
     params: &JumpjetFlightParams,
     flight: &mut JumpjetFlight,
     host: &mut impl JumpjetFlightHost,
@@ -739,11 +1034,30 @@ pub(crate) fn update_coordinates_and_altitude(
             ground = deck;
         }
     }
-    let reference =
+    let (reference, skip_stop_check) =
         if matches!(phase, STATE_DESCEND | STATE_GROUND) || (same_cell && !host.balloon_hover()) {
-            ground
+            (ground, false)
+        } else if host.climb_predict_height()
+            && ordering(double(flight.current_speed_bits), zero()) == X87Ordering::Greater
+        {
+            predicted_reference_height(
+                params,
+                flight,
+                destination,
+                destination_present,
+                host,
+                location,
+            )
         } else {
-            reference_height(flight, host, location)
+            (
+                reference_height_with_ignore(
+                    flight,
+                    host,
+                    location,
+                    climb_ignore_building(params, host),
+                ),
+                false,
+            )
         };
 
     // Height integration 0x0054D354..D4BB.
@@ -787,7 +1101,11 @@ pub(crate) fn update_coordinates_and_altitude(
     }
 
     // Too low outside the destination cell: no horizontal speed (0x0054D4FD..D52D).
-    if !same_cell && (altitude < bob_target / 2 || altitude < bob_target / 4) {
+    if !same_cell
+        && !skip_stop_check
+        && !host.climb_without_cutout()
+        && (altitude < bob_target / 2 || altitude < bob_target / 4)
+    {
         flight.current_speed_bits = 0;
     }
     if let Some(next) = new_z {
@@ -1017,7 +1335,15 @@ pub(crate) fn process(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFligh
         runtime.destination.z,
     ];
     let params = runtime.params.with_speed_factor(host.speed_factor());
-    update_coordinates_and_altitude(state, destination, &params, &mut runtime.flight, host);
+    let destination_present = runtime.moving || runtime.destination != JumpjetRuntime::NULL;
+    update_coordinates_and_altitude(
+        state,
+        destination,
+        destination_present,
+        &params,
+        &mut runtime.flight,
+        host,
+    );
     if !host.has_installed_jumpjet() || !host.is_object_alive() {
         return runtime.phase;
     }
@@ -1515,7 +1841,9 @@ pub(crate) fn state4_descend(
 fn height_over_landing_surface(host: &impl JumpjetFlightHost, location: [i32; 3]) -> i32 {
     let mut height = host.height_above_ground();
     let xy = [location[0], location[1]];
-    if !host.on_bridge() && let Some(bridge) = host.high_bridge_deck(xy) {
+    if !host.on_bridge()
+        && let Some(bridge) = host.high_bridge_deck(xy)
+    {
         let rise = match bridge {
             JumpjetBridgeDeck::Fixed(deck) => deck.wrapping_sub(host.floor_height(xy)),
             JumpjetBridgeDeck::Legacy => BRIDGE_DECK_HEIGHT_LEPTONS,
@@ -1574,13 +1902,21 @@ pub(crate) fn state5_crash(runtime: &mut JumpjetRuntime, host: &mut impl Jumpjet
             single(ONE_F32),
         ))
         .bits();
-    } else {
-        let spin = runtime
+    } else if runtime.params.rotate_on_crash || !host.phobos() {
+        // Phobos `CrashROT=` (`0x0054CB0E`): `LocomotionFacing.SetROT`
+        // changes the facing controller's turn rate; it does not replace the
+        // stock `0x2D00` target offset. `SetROT` is native and clamped even
+        // when the type key is absent. A negative `CrashROT` keeps the stock
+        // rate; a Phobos-off game must not apply a type key at all.
+        if host.phobos() && runtime.params.crash_rot >= 0 {
+            runtime.flight.facing.set_rot(runtime.params.crash_rot);
+        }
+        let facing = runtime
             .flight
             .facing
             .current(frame)
             .wrapping_add(CRASH_SPIN);
-        runtime.flight.facing.set(spin, frame);
+        runtime.flight.facing.set(facing, frame);
     }
 
     // `CMP EBP,ESI` / `CMP EAX,ESI`, both signed: from on or above the deck to
@@ -1674,6 +2010,24 @@ mod tests {
     use super::*;
     use crate::sim::components::DriveCoord;
     use crate::sim::movement::jumpjet_movement::{JumpjetOrderHost, JumpjetRuntime};
+
+    #[test]
+    fn saved_params_without_phobos_flags_keep_stock_defaults() {
+        let mut value = serde_json::to_value(JumpjetFlightParams::default()).expect("serialize");
+        for key in [
+            "climb_ignore_building",
+            "rotate_on_crash",
+            "allow_layer_deviation",
+            "crash_rot",
+        ] {
+            value.as_object_mut().expect("object").remove(key);
+        }
+        let parsed: JumpjetFlightParams = serde_json::from_value(value).expect("old save");
+        assert!(!parsed.climb_ignore_building);
+        assert!(parsed.rotate_on_crash);
+        assert!(parsed.allow_layer_deviation);
+        assert_eq!(parsed.crash_rot, -1);
+    }
     use crate::util::fixed_math::SimFixed;
     use serde_json::{Value, json};
 
@@ -1695,6 +2049,8 @@ mod tests {
         /// Cells carrying a high bridge.
         bridges: Vec<(i16, i16)>,
         piggyback: bool,
+        /// `Foot+0x2B0` LocomotorSource, separate from the `+0x6AD` swap latch.
+        locomotor_source: bool,
         simple_deployer: bool,
         deploy_to_land: bool,
         /// LandType of fixture cell (10,10).
@@ -1711,6 +2067,12 @@ mod tests {
         can_enter: i32,
         /// Locomotor `+0x90`, the landing-admitted latch.
         landing_latched: bool,
+        /// The game's Phobos switch for the type flags.
+        phobos: bool,
+        /// `[General] JumpjetClimbPredictHeight=`.
+        predict_height: bool,
+        /// `[General] JumpjetClimbWithoutCutOut=`.
+        without_cutout: bool,
     }
 
     impl FixtureHost<'_> {
@@ -1791,6 +2153,38 @@ mod tests {
                 .expect("fixture slope is supported");
             cell_top_height(centre, None, false)
         }
+        fn cell_occupy_height(&self, xy: [i32; 2]) -> i32 {
+            let cell = (native_cell(xy[0]), native_cell(xy[1]));
+            let (level, slope) = Self::cell_terrain(xy);
+            let centre = crate::util::lepton::ground_height_leptons(level, slope, 128, 128)
+                .expect("fixture slope is supported");
+            let mut height = self
+                .tops
+                .iter()
+                .find(|(key, _)| *key == cell)
+                .map_or(0, |(_, top)| top.wrapping_sub(centre));
+            if height == 0 && self.bridges.contains(&cell) {
+                height = height.wrapping_add(BRIDGE_DECK_HEIGHT_LEPTONS);
+            }
+            height
+        }
+        fn climb_predict_height(&self) -> bool {
+            self.predict_height
+        }
+        fn climb_without_cutout(&self) -> bool {
+            self.without_cutout
+        }
+        fn phobos(&self) -> bool {
+            self.phobos
+        }
+        fn cell_side_height(&self, xy: [i32; 2], ignore_building: bool) -> i32 {
+            let level = i32::from(Self::cell_terrain(xy).0);
+            let level_height = level.wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS);
+            if ignore_building {
+                return level_height;
+            }
+            level_height.wrapping_add(self.cell_occupy_height(xy))
+        }
         fn cell_land_type(&self, xy: [i32; 2]) -> u8 {
             if (native_cell(xy[0]), native_cell(xy[1])) == (10, 10) {
                 self.destination_land_type
@@ -1806,6 +2200,9 @@ mod tests {
         }
         fn piggyback_active(&self) -> bool {
             self.piggyback
+        }
+        fn locomotor_source(&self) -> bool {
+            self.locomotor_source
         }
         fn piggyback_arrival(&mut self, _runtime: &mut JumpjetRuntime) {}
         fn simple_deployer(&self) -> bool {
@@ -1992,6 +2389,7 @@ mod tests {
                 tops: Vec::new(),
                 bridges: Vec::new(),
                 piggyback: input["piggyback"].as_bool().expect("flag"),
+                locomotor_source: false,
                 simple_deployer: input["simple_deployer"].as_bool().expect("flag"),
                 deploy_to_land: input["deploy_to_land"].as_bool().expect("flag"),
                 destination_land_type: int(&input["destination_land_type"]) as u8,
@@ -2001,6 +2399,9 @@ mod tests {
                 scatter_direction: 0,
                 can_enter: 0,
                 landing_latched: false,
+                phobos: false,
+                predict_height: false,
+                without_cutout: false,
             };
             let expected = row["output"]["frames"].as_array().expect("frames");
             let mut phase = STATE_TRANSLATE;
@@ -2012,6 +2413,7 @@ mod tests {
                 update_coordinates_and_altitude(
                     phase,
                     destination,
+                    true,
                     &params,
                     &mut flight,
                     &mut host,
@@ -2066,6 +2468,8 @@ mod tests {
         balloon_hover: bool,
         has_target: bool,
         piggyback: bool,
+        /// `Foot+0x2B0` LocomotorSource, separate from the `+0x6AD` swap latch.
+        locomotor_source: bool,
         simple_deployer: bool,
         deploy_to_land: bool,
         body_facing: u16,
@@ -2279,6 +2683,9 @@ mod tests {
         }
         fn piggyback_active(&self) -> bool {
             self.piggyback
+        }
+        fn locomotor_source(&self) -> bool {
+            self.locomotor_source
         }
         fn piggyback_arrival(&mut self, _runtime: &mut JumpjetRuntime) {}
         fn simple_deployer(&self) -> bool {
@@ -2503,6 +2910,7 @@ mod tests {
                 balloon_hover: input["balloon_hover"].as_bool().expect("flag"),
                 has_target: input["tarcom"].as_bool().expect("flag"),
                 piggyback: input["piggyback"].as_bool().expect("flag"),
+                locomotor_source: false,
                 simple_deployer: input["simple_deployer"].as_bool().expect("flag"),
                 deploy_to_land: input["deploy_to_land"].as_bool().expect("flag"),
                 body_facing: 0,
@@ -2742,6 +3150,7 @@ mod tests {
                 balloon_hover: input["balloon_hover"].as_bool().expect("flag"),
                 has_target: input["tarcom"].as_bool().expect("flag"),
                 piggyback: false,
+                locomotor_source: false,
                 simple_deployer: false,
                 deploy_to_land: false,
                 body_facing: int(&killed["body_facing"]) as u16,
@@ -2910,6 +3319,7 @@ mod tests {
             tops,
             bridges,
             piggyback: false,
+            locomotor_source: false,
             simple_deployer: false,
             deploy_to_land: false,
             destination_land_type: 0,
@@ -2919,6 +3329,9 @@ mod tests {
             scatter_direction: 0,
             can_enter: 0,
             landing_latched: false,
+            phobos: false,
+            predict_height: false,
+            without_cutout: false,
         }
     }
 
@@ -2927,6 +3340,443 @@ mod tests {
         flight.facing.snap(0x4000, 0);
         flight.current_speed_bits = speed.to_bits();
         flight
+    }
+
+    /// A higher cell five cells along the heading raises the reference before
+    /// the owner reaches it (`JumpjetClimbPredictHeight=`).
+    #[test]
+    fn climb_prediction_raises_for_a_cell_five_cells_ahead() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(trig, vec![((8, 3), 832)], Vec::new());
+        host.location[2] = 500;
+        host.phobos = true;
+        host.predict_height = true;
+        host.without_cutout = true;
+        let params = JumpjetFlightParams::default();
+        let mut flight = eastbound_flight(4.0);
+        flight.facing.snap(0x4000, 0);
+        flight.target_height = 500;
+        flight.target_speed_bits = 4.0_f64.to_bits();
+        let destination = [896 + 1280, 896, 0];
+        let predicted =
+            predicted_reference_height(&params, &flight, destination, true, &host, host.location);
+        assert_eq!(predicted.0, 832);
+        assert!(host.climb_predict_height());
+        for _ in 0..100 {
+            update_coordinates_and_altitude(
+                STATE_TRANSLATE,
+                destination,
+                true,
+                &params,
+                &mut flight,
+                &mut host,
+            );
+        }
+        assert!(
+            f64::from_bits(flight.current_speed_bits) > 0.0,
+            "speed {:?}",
+            f64::from_bits(flight.current_speed_bits)
+        );
+        assert!(
+            host.location[2] >= 832,
+            "the predicted 832-lepton cell should be climbed before arrival, got {}",
+            host.location[2]
+        );
+    }
+
+    /// Without the switch the same map keeps the one-cell reference and the
+    /// owner stays at its cruise height.
+    #[test]
+    fn climb_prediction_off_keeps_the_cruise_height() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(trig, vec![((8, 3), 832)], Vec::new());
+        host.location[2] = 500;
+        host.phobos = true;
+        let params = JumpjetFlightParams::default();
+        let mut flight = eastbound_flight(4.0);
+        flight.facing.snap(0x4000, 0);
+        flight.target_height = 500;
+        update_coordinates_and_altitude(
+            STATE_TRANSLATE,
+            [896 + 1280, 896, 0],
+            true,
+            &params,
+            &mut flight,
+            &mut host,
+        );
+        assert!((host.location[2] - 500).abs() <= 5);
+    }
+
+    /// `JumpjetClimbIgnoreBuilding=` drops the cell top of a building from the
+    /// predicted height instead of climbing over it.
+    #[test]
+    fn climb_prediction_ignores_a_building_with_the_type_flag() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(trig, vec![((8, 3), 832)], Vec::new());
+        host.location[2] = 500;
+        host.phobos = true;
+        host.predict_height = true;
+        let params =
+            JumpjetFlightParams::link_with_flags(&JumpjetParams::default(), true, true, true, -1);
+        let mut flight = eastbound_flight(4.0);
+        flight.facing.snap(0x4000, 0);
+        flight.target_height = 500;
+        update_coordinates_and_altitude(
+            STATE_TRANSLATE,
+            [896 + 1280, 896, 0],
+            true,
+            &params,
+            &mut flight,
+            &mut host,
+        );
+        assert!((host.location[2] - 500).abs() <= 5);
+    }
+
+    /// `JumpjetClimbWithoutCutOut=` keeps the horizontal speed while the
+    /// clearance reference is below the destination cell.
+    #[test]
+    fn climb_without_cutout_keeps_the_horizontal_speed() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(trig, vec![((3, 3), 832)], Vec::new());
+        host.location[2] = 500;
+        host.phobos = true;
+        host.without_cutout = true;
+        let params = JumpjetFlightParams::default();
+        let mut flight = eastbound_flight(4.0);
+        flight.facing.snap(0x4000, 0);
+        flight.target_height = 500;
+        update_coordinates_and_altitude(
+            STATE_TRANSLATE,
+            [896 + 1280, 896, 0],
+            true,
+            &params,
+            &mut flight,
+            &mut host,
+        );
+        assert!(
+            f64::from_bits(flight.current_speed_bits) > 0.0,
+            "the switch should keep the remaining horizontal speed"
+        );
+
+        let mut cut_host = edge_host(trig, vec![((3, 3), 832)], Vec::new());
+        cut_host.location[2] = 500;
+        cut_host.phobos = true;
+        let mut cut_flight = eastbound_flight(4.0);
+        cut_flight.facing.snap(0x4000, 0);
+        cut_flight.target_height = 500;
+        update_coordinates_and_altitude(
+            STATE_TRANSLATE,
+            [896 + 1280, 896, 0],
+            true,
+            &params,
+            &mut cut_flight,
+            &mut cut_host,
+        );
+        assert_eq!(cut_flight.current_speed_bits, 0.0_f64.to_bits());
+    }
+
+    /// `JumpjetRotateOnCrash=no` suppresses State 5's `0x2D00` spin.
+    #[test]
+    fn crash_rotation_can_be_disabled_for_phobos() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(trig, Vec::new(), Vec::new());
+        host.location[2] = 500;
+        host.phobos = true;
+        let mut params = JumpjetFlightParams::default();
+        params.rotate_on_crash = false;
+        let mut flight = eastbound_flight(0.0);
+        flight.facing.snap(0x4000, 0);
+        let mut runtime = JumpjetRuntime {
+            destination: DriveCoord { x: 0, y: 0, z: 0 },
+            moving: true,
+            phase: STATE_CRASH,
+            params,
+            flight,
+            landing_latched: false,
+        };
+        state5_crash(&mut runtime, &mut host);
+        assert_eq!(runtime.flight.facing.current(host.frame), 0x4000);
+
+        let mut rotating = JumpjetRuntime {
+            params: JumpjetFlightParams::default(),
+            ..runtime
+        };
+        rotating.params.rotate_on_crash = true;
+        rotating.flight.facing.snap(0x4000, 0);
+        state5_crash(&mut rotating, &mut host);
+        assert_ne!(rotating.flight.facing.current(host.frame), 0x4000);
+    }
+
+    /// Phobos `GetFloorHeight(point)` samples the point, not the cell centre.
+    #[test]
+    fn phobos_predictor_samples_the_exact_point_floor() {
+        let trig = TrigTable::embedded();
+        let host = edge_host(trig, Vec::new(), Vec::new());
+        let point = [9 * 256 + 32, 10 * 256 + 32];
+        let exact = JumpjetFlightHost::floor_height(&host, point);
+        let centre = host.cell_top_height(point);
+        assert_ne!(exact, centre, "the fixture's sloped cell is off-centre");
+        assert_eq!(phobos_cell_height(&host, point, false), exact);
+    }
+
+    /// Phobos `GetJumpjetHeight(point)` samples the floor at the point and
+    /// adds the cell's occupy height, including `ContainsBridge`'s deck.
+    #[test]
+    fn phobos_predictor_counts_a_bridge_deck_at_the_point() {
+        let trig = TrigTable::embedded();
+        let host = edge_host(trig, Vec::new(), vec![(8, 3)]);
+        let point = [8 * 256 + 128, 3 * 256 + 128];
+        assert_eq!(JumpjetFlightHost::floor_height(&host, point), 0);
+        assert_eq!(
+            phobos_cell_height(&host, point, false),
+            BRIDGE_DECK_HEIGHT_LEPTONS
+        );
+
+        let params = JumpjetFlightParams::default();
+        let mut flight = eastbound_flight(4.0);
+        flight.facing.snap(0x4000, 0);
+        flight.target_speed_bits = 4.0_f64.to_bits();
+        let destination = [896 + 1280, 896, 0];
+        let predicted =
+            predicted_reference_height(&params, &flight, destination, true, &host, host.location);
+        assert_eq!(predicted.0, BRIDGE_DECK_HEIGHT_LEPTONS);
+    }
+
+    /// Phobos `getAntiAliasingCell` must pick the side named by the native
+    /// floor corpus, not the other diagonal neighbour. The corpus executes
+    /// `MapClass::GetCellFloorHeight` at the sampled cells and supplies their
+    /// level/bridge values to the production predictor.
+    #[test]
+    fn phobos_predictor_matches_native_diagonal_side_cells() {
+        let trig = TrigTable::embedded();
+        let rows: Value = serde_json::from_str(crate::test_fixture::text(
+            "tools/spatial_oracle/jumpjet_climb.json",
+        ))
+        .expect("corpus parses");
+        let rows = rows.as_array().expect("row list");
+        assert_eq!(rows.len(), 6);
+        for row in rows {
+            let name = row["name"].as_str().expect("row name");
+            let input = &row["input"];
+            let start = &input["start"];
+            let mut host = edge_host(trig, Vec::new(), Vec::new());
+            host.location = [
+                int(&start[0]) as i32,
+                int(&start[1]) as i32,
+                int(&start[2]) as i32,
+            ];
+            host.frame = 0;
+            host.phobos = true;
+            for cell in input["cells"].as_array().expect("cells") {
+                let at = (int(&cell["cell"][0]) as i16, int(&cell["cell"][1]) as i16);
+                let level = int(&cell["level"]) as i32;
+                if cell["bridge"].as_bool().expect("bridge") {
+                    host.bridges.push(at);
+                } else {
+                    let height =
+                        level.wrapping_mul(crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS);
+                    host.tops.push((at, height));
+                }
+            }
+            let mut params = JumpjetFlightParams::default();
+            params.climb_ignore_building = input["ignore_building"].as_bool().expect("ignore");
+            let mut flight = eastbound_flight(input["speed"].as_f64().expect("speed"));
+            flight.facing.snap(int(&input["facing"]) as u16, host.frame);
+            let predicted = predicted_reference_height(
+                &params,
+                &flight,
+                [0, 0, 0],
+                false,
+                &host,
+                host.location,
+            );
+            assert_eq!(
+                predicted.0,
+                int(&row["native"]["expected_max"]) as i32,
+                "{name}"
+            );
+        }
+    }
+
+    /// Phobos `CrashROT=` calls `LocomotionFacing.SetROT`, which changes the
+    /// turn rate. It does not replace the stock `0x2D00` target offset.
+    #[test]
+    fn crash_rot_sets_the_facing_rate_not_an_offset() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(trig, Vec::new(), Vec::new());
+        host.location[2] = 500;
+        host.phobos = true;
+        let mut params = JumpjetFlightParams::default();
+        params.crash_rot = 0x100;
+        let mut flight = eastbound_flight(0.0);
+        flight.facing.snap(0x4000, 0);
+        let mut runtime = JumpjetRuntime {
+            destination: DriveCoord { x: 0, y: 0, z: 0 },
+            moving: true,
+            phase: STATE_CRASH,
+            params,
+            flight,
+            landing_latched: false,
+        };
+        state5_crash(&mut runtime, &mut host);
+        assert_eq!(
+            runtime.flight.facing.destination(),
+            0x4000u16.wrapping_add(CRASH_SPIN)
+        );
+        // `SetROT` clamps 0x100 to 127, then shifts its low byte by eight.
+        assert_eq!(runtime.flight.facing.rot_per_frame(), 0x7F00);
+    }
+
+    /// A `CrashROT=` key must not affect a game where the Phobos switch is
+    /// off: stock State 5 still uses its `0x2D00` target and rate.
+    #[test]
+    fn phobos_off_ignores_the_type_crash_rot() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(trig, Vec::new(), Vec::new());
+        host.location[2] = 500;
+        host.phobos = false;
+        let mut params = JumpjetFlightParams::default();
+        params.crash_rot = 0;
+        let mut flight = eastbound_flight(0.0);
+        flight.facing.snap(0x4000, 0);
+        let mut runtime = JumpjetRuntime {
+            destination: DriveCoord { x: 0, y: 0, z: 0 },
+            moving: true,
+            phase: STATE_CRASH,
+            params,
+            flight,
+            landing_latched: false,
+        };
+        state5_crash(&mut runtime, &mut host);
+        assert_eq!(
+            runtime.flight.facing.destination(),
+            0x4000u16.wrapping_add(CRASH_SPIN)
+        );
+    }
+
+    /// Phobos `getAntiAliasingCell` projects with the full `checkCoord`, not the
+    /// per-step `stepCoord`; after more than one step the two quotients can pick
+    /// different side cells.
+    #[test]
+    fn phobos_predictor_side_uses_the_full_check_vector() {
+        let trig = TrigTable::embedded();
+        let host = edge_host(trig, vec![((32, 16), 700), ((31, 17), 300)], Vec::new());
+        let side = predictor_side_height(
+            &host,
+            [8309, 4380],
+            (31, 16),
+            (32, 17),
+            231,
+            57,
+            1159,
+            289,
+            false,
+        );
+        assert_eq!(
+            side,
+            Some(700),
+            "the full check vector selects (32,16), not the stepped vector's (31,17)"
+        );
+    }
+
+    /// Native `Destination` is a pointer; a move whose target is cell `(0,0)`
+    /// is not the null sentinel. Passing the flag explicitly keeps the 1267
+    /// lepton distance and reaches the building, while the old coordinate
+    /// comparison stops at 256 and misses it.
+    #[test]
+    fn zero_cell_destination_uses_the_full_distance() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(trig, vec![((1, 1), 700)], Vec::new());
+        host.phobos = true;
+        let mut params = JumpjetFlightParams::default();
+        params.climb_ignore_building = false;
+        let mut flight = eastbound_flight(4.0);
+        flight.facing.snap(
+            crate::util::direction_tables::facing16_between(
+                [host.location[0], host.location[1]],
+                [0, 0],
+            ),
+            host.frame,
+        );
+        let near =
+            predicted_reference_height(&params, &flight, [0, 0, 0], false, &host, host.location);
+        assert_eq!(near.0, 0);
+        let far =
+            predicted_reference_height(&params, &flight, [0, 0, 0], true, &host, host.location);
+        assert_eq!(far.0, 700);
+    }
+
+    /// The held jumpjet through the production predictor: the side samples
+    /// sit on building tops, but `ignoreOccupy` keeps them at zero while the
+    /// forward samples remain unignored by `GetFloorZ`'s reset.
+    #[test]
+    fn lifting_keeps_the_production_predictors_side_samples_empty() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(
+            trig,
+            vec![
+                ((32, 17), 700),
+                ((33, 16), 700),
+                ((34, 18), 700),
+                ((35, 17), 700),
+            ],
+            Vec::new(),
+        );
+        host.location = [8064, 4224, 0];
+        host.phobos = true;
+        host.locomotor_source = true;
+        let mut params = JumpjetFlightParams::default();
+        params.climb_ignore_building = true;
+        let mut flight = eastbound_flight(4.0);
+        flight.facing.snap(0x5000, host.frame);
+        let predicted = predicted_reference_height(
+            &params,
+            &flight,
+            [8064 + 946, 4224 + 392, 0],
+            true,
+            &host,
+            host.location,
+        );
+        assert_eq!(predicted.0, 0);
+    }
+
+    /// `0x0054D820`: a held jumpjet has a `LocomotorSource`, so even with
+    /// `JumpjetClimbIgnoreBuilding=yes` both the predictor and the stock
+    /// reference path must use the building top, not the bare floor.
+    #[test]
+    fn lifting_disables_the_building_ignore_on_both_reference_paths() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(trig, vec![((4, 3), 300)], Vec::new());
+        host.location[2] = 500;
+        host.phobos = true;
+        host.locomotor_source = true;
+        let mut params = JumpjetFlightParams::default();
+        params.climb_ignore_building = true;
+        assert!(!climb_ignore_building(&params, &host));
+        let predicted = predicted_reference_height(
+            &params,
+            &eastbound_flight(4.0),
+            [0, 0, 0],
+            false,
+            &host,
+            host.location,
+        );
+        assert_eq!(predicted.0, 300);
+        let flight = eastbound_flight(4.0);
+        assert_eq!(
+            reference_height_with_ignore(
+                &flight,
+                &host,
+                host.location,
+                climb_ignore_building(&params, &host),
+            ),
+            300
+        );
+        assert_eq!(
+            reference_height_with_ignore(&flight, &host, host.location, true),
+            0,
+            "the floor-only path proves the building is what the ignore flag skips"
+        );
     }
 
     /// `0x0054D820`: both bridge tests add the deck to the *current* cell's

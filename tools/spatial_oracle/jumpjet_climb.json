@@ -1,0 +1,32 @@
+[
+ {
+  "input": {"cells":[{"bridge":false,"cell":[11,10],"level":3}],"facing":24576,"ignore_building":false,"speed":4.0,"start":[2688,2688,500]},
+  "name": "diagonal_side_level",
+  "native": {"expected_max":312,"floor":{"10,10":0,"10,11":0,"11,10":312,"11,11":0},"selected_side":[11,10],"side_height":312}
+ },
+ {
+  "input": {"cells":[{"bridge":false,"cell":[10,11],"level":3}],"facing":24576,"ignore_building":false,"speed":4.0,"start":[2688,2688,500]},
+  "name": "diagonal_other_side_level",
+  "native": {"expected_max":0,"floor":{"10,10":0,"10,11":312,"11,10":0,"11,11":0},"selected_side":[11,10],"side_height":0}
+ },
+ {
+  "input": {"cells":[{"bridge":true,"cell":[11,10],"level":0}],"facing":24576,"ignore_building":false,"speed":4.0,"start":[2688,2688,500]},
+  "name": "diagonal_side_bridge",
+  "native": {"expected_max":416,"floor":{"10,10":0,"10,11":0,"11,10":0,"11,11":0},"selected_side":[11,10],"side_height":416}
+ },
+ {
+  "input": {"cells":[{"bridge":true,"cell":[11,10],"level":0}],"facing":24576,"ignore_building":true,"speed":4.0,"start":[2688,2688,500]},
+  "name": "diagonal_side_bridge_ignored",
+  "native": {"expected_max":0,"floor":{"10,10":0,"10,11":0,"11,10":0,"11,11":0},"selected_side":[11,10],"side_height":0}
+ },
+ {
+  "input": {"cells":[{"bridge":false,"cell":[11,11],"level":2}],"facing":24576,"ignore_building":false,"speed":4.0,"start":[2688,2688,500]},
+  "name": "diagonal_forward_level",
+  "native": {"expected_max":208,"floor":{"10,10":0,"10,11":0,"11,10":0,"11,11":208},"selected_side":[11,10],"side_height":0}
+ },
+ {
+  "input": {"cells":[{"bridge":false,"cell":[11,11],"level":2},{"bridge":false,"cell":[11,10],"level":3}],"facing":24576,"ignore_building":false,"speed":4.0,"start":[2688,2688,500]},
+  "name": "diagonal_forward_and_side",
+  "native": {"expected_max":312,"floor":{"10,10":0,"10,11":0,"11,10":312,"11,11":208},"selected_side":[11,10],"side_height":312}
+ }
+]

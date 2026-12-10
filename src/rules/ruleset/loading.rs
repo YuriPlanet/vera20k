@@ -91,6 +91,16 @@ impl RuleSet {
         rules.clear_npatch_superweapon_actions();
         if !rules.phobos {
             rules.clear_phobos_locomotor_aliases();
+            // Phobos re-enables `[JumpjetControls]` as the TechnoType
+            // constructor seed. With the switch off, gamemd keeps its own
+            // constructor seeds; restore them after the switch is known.
+            for object in &mut rules.object_list {
+                object.jumpjet_params = object.jumpjet_params_stock.clone();
+                // The type `CrashROT=` is a Phobos-only field. With the
+                // switch off, keep the constructor/absence value so no
+                // saved or partially read type can retain a Phobos rate.
+                object.jumpjet_crash_rot = -1;
+            }
         }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
         rules.apply_ra2(crate::util::ra2_launch::enabled());
@@ -1719,7 +1729,12 @@ impl RuleSet {
                 let array_index =
                     type_array_indices.get_or_insert(category, id, registry_index as i32);
                 if let Some(section) = ini.section(id) {
-                    let mut obj: ObjectType = ObjectType::from_ini_section(id, section, category);
+                    let mut obj: ObjectType = ObjectType::from_ini_section_with_defaults(
+                        id,
+                        section,
+                        category,
+                        &general.jumpjet_defaults,
+                    );
                     if category == ObjectCategory::Building {
                         obj.base_plan_type_index = array_index;
                     }
@@ -2487,6 +2502,42 @@ mod tests {
                 "{id}"
             );
         }
+    }
+
+    /// Phobos re-enables `[JumpjetControls]` as the TechnoType seed. With the
+    /// extension off, an authored `[JumpjetControls] Speed=` must not change
+    /// a type's constructor defaults.
+    #[test]
+    fn jumpjet_controls_seed_types_only_with_phobos() {
+        let ini = |phobos: &str| {
+            IniFile::from_str(&format!(
+                "[General]\nPhobos={phobos}\n\
+                 [JumpjetControls]\nSpeed=20\n\
+                 [VehicleTypes]\n0=ZEP\n\
+                 [ZEP]\nJumpJet=yes\nCrashROT=256\n"
+            ))
+        };
+        let on = RuleSet::from_rules_layers(&RulesLayerStack::new(ini("yes")))
+            .expect("the Phobos rules read");
+        let zep = on.object("ZEP").expect("ZEP reads");
+        assert_eq!(
+            zep.jumpjet_params.speed,
+            crate::util::fixed_math::SimFixed::from_num(20)
+        );
+        assert_eq!(zep.jumpjet_crash_rot, 256);
+
+        let off = RuleSet::from_rules_layers(&RulesLayerStack::new(ini("no")))
+            .expect("the stock rules read");
+        let zep = off.object("ZEP").expect("ZEP reads");
+        assert_eq!(
+            zep.jumpjet_params.speed,
+            crate::util::fixed_math::SimFixed::from_num(14),
+            "gamemd keeps its constructor seed when Phobos is off"
+        );
+        assert_eq!(
+            zep.jumpjet_crash_rot, -1,
+            "a Phobos-off type keeps the absence value for CrashROT"
+        );
     }
 
     /// game.exe's `0x0045EAA0` executed under its own x87 mode (53-bit chop,

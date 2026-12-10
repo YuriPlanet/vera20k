@@ -709,8 +709,8 @@
     },
     "de/save-compatibility.md": {
       "source": "en/save-compatibility.md",
-      "sourceHash": "efae578303d6d3f47331a38daae4fc80599585ab56d10ec1b13053c3093b152d",
-      "translationHash": "88cdbbea9552355ba44593394f342cbb2b7e1699dabe8e6d0e8dc47105a35903"
+      "sourceHash": "fa2a77f648aaac971c87de6ed48a2bb2c0e80c598c7ab3304104e897f8cf499b",
+      "translationHash": "1d0b7ed4fd6b8cdd2b65959995ee9cc352cbfa6b505c0980cfacb6f5af3ac3a5"
     },
     "de/scale-benchmark.md": {
       "source": "en/scale-benchmark.md",
@@ -1594,8 +1594,8 @@
     },
     "zh-CN/save-compatibility.md": {
       "source": "en/save-compatibility.md",
-      "sourceHash": "efae578303d6d3f47331a38daae4fc80599585ab56d10ec1b13053c3093b152d",
-      "translationHash": "3e0ea463154d6181e9912e66237e312fd5d64ba0b8dc8decd55416d2779847f1"
+      "sourceHash": "fa2a77f648aaac971c87de6ed48a2bb2c0e80c598c7ab3304104e897f8cf499b",
+      "translationHash": "68b341031b658b5846078b3179045ab51102ea4bbb38e425d54941eb217300b1"
     },
     "zh-CN/save-compression.md": {
       "source": "en/save-compression.md",

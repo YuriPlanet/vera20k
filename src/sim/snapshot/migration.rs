@@ -255,6 +255,11 @@ const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns
 // as the value an older world needs.
 const PHOBOS_INSIGNIA: u32 = 0xF14A_5A5B;
 const PROCESSED_TYPE_INSIGNIA: (&str, &[&str]) = ("ProcessedType", &["phobos_insignia"]);
+/// This writer also stores `JumpjetFlightParams.crash_rot`; a crash rotation
+/// of `-1` keeps the stock `0x2D00` spin.
+const PHOBOS_JUMPJET_CLIMB: u32 = 0xF7DB_4561;
+const CRASH_ROT: (&str, &[&str]) = ("JumpjetFlightParams", &["crash_rot"]);
+const NEG_ONE_I32: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF];
 /// `PhobosSpawnsTiberium::ctor()` as the codec writes it: type 0, range 1,
 /// growth stage `{3}`, one cell per animation and no particle. An old stock
 /// save restored with the launch setting On must get these Phobos defaults,
@@ -314,7 +319,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_INSIGNIA
+        && snapshot_layout() == PHOBOS_JUMPJET_CLIMB
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2312,17 +2317,24 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
-        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE => &[],
+        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE | PHOBOS_INSIGNIA => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
     // only the custom-insignia extension is newer.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_PIP_SCALE {
-        &[PROCESSED_TYPE_INSIGNIA]
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_INSIGNIA {
+        &[CRASH_ROT]
+    } else if source == PHOBOS_PIP_SCALE {
+        &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
     } else if source == PHOBOS_ORE_SPAWNERS {
-        &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
+        &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
     } else {
-        &[TERRAIN_READ_SPAWNER, WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
+        &[
+            TERRAIN_READ_SPAWNER,
+            WEED_STORAGE,
+            PROCESSED_TYPE_INSIGNIA,
+            CRASH_ROT,
+        ]
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
@@ -2338,6 +2350,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PHOBOS_SPAWNER_CTOR,
             ),
             ("Economy", "weed_storage", EMPTY_WEED_STORAGE),
+            ("JumpjetFlightParams", "crash_rot", NEG_ONE_I32),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -2354,7 +2367,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | EXTRA_UPGRADE_CRATES
             | PHOBOS_ATTACH_EFFECT
             | BOT_SEATS
-            | PHOBOS_ORE_SPAWNERS => &[],
+            | PHOBOS_ORE_SPAWNERS
+            | PHOBOS_PIP_SCALE
+            | PHOBOS_INSIGNIA => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2392,7 +2407,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | EXTRA_UPGRADE_CRATES
             | PHOBOS_ATTACH_EFFECT
             | BOT_SEATS
-            | PHOBOS_ORE_SPAWNERS => &[],
+            | PHOBOS_ORE_SPAWNERS
+            | PHOBOS_PIP_SCALE
+            | PHOBOS_INSIGNIA => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2423,7 +2440,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_INSIGNIA {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_JUMPJET_CLIMB {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2581,7 +2598,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_INSIGNIA
+            || snapshot_layout() != PHOBOS_JUMPJET_CLIMB
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2686,7 +2703,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_INSIGNIA);
+        assert_eq!(snapshot_layout(), PHOBOS_JUMPJET_CLIMB);
     }
 
     #[test]
@@ -2743,7 +2760,12 @@ mod tests {
         assert!(previous.absent_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[TERRAIN_READ_SPAWNER, WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
+            &[
+                TERRAIN_READ_SPAWNER,
+                WEED_STORAGE,
+                PROCESSED_TYPE_INSIGNIA,
+                CRASH_ROT,
+            ]
         );
 
         let state = crate::rules::terrain_object_type::TerrainTypeReadState::new();
@@ -2765,14 +2787,14 @@ mod tests {
     }
 
     #[test]
-    fn the_ore_spawner_writer_lacks_the_later_house_and_insignia() {
+    fn the_ore_spawner_writer_lacks_the_later_house_insignia_and_crash_rotation() {
         let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
         assert!(previous.absent_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
+            &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
         );
 
         let state = crate::sim::economy::Economy::default();
@@ -2787,10 +2809,22 @@ mod tests {
     }
 
     #[test]
-    fn the_pip_scale_writer_lacks_the_custom_insignia() {
+    fn the_pip_scale_writer_lacks_the_later_insignia_and_crash_rotation() {
         let previous = previous_layout(PHOBOS_PIP_SCALE).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[PROCESSED_TYPE_INSIGNIA]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
+        );
+    }
+
+    #[test]
+    fn the_insignia_writer_lacks_only_the_jumpjet_crash_rotation() {
+        let previous = previous_layout(PHOBOS_INSIGNIA).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[CRASH_ROT]);
     }
 
     #[test]
@@ -3352,7 +3386,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_INSIGNIA);
+            assert_eq!(migrated.layout, PHOBOS_JUMPJET_CLIMB);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -3444,7 +3478,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_INSIGNIA
+            || snapshot_layout() != PHOBOS_JUMPJET_CLIMB
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
