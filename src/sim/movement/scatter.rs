@@ -60,7 +60,7 @@ use crate::sim::world::owner_is_human;
 /// The two flags every Scatter call passes after its coordinate, under
 /// Westwood's names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ScatterFlags {
+pub struct ScatterFlags {
     /// Second argument: overrides the current mission's MissionControl
     /// `Scatter=` (Unit `0x00743AD8..0x00743AEA`). Infantry drops it while
     /// its locomotor is moving (`0x0051D172`).
@@ -73,7 +73,7 @@ pub(crate) struct ScatterFlags {
 }
 
 impl ScatterFlags {
-    pub(crate) const fn new(forced: bool, no_kidding: bool) -> Self {
+    pub const fn new(forced: bool, no_kidding: bool) -> Self {
         Self { forced, no_kidding }
     }
 }
@@ -390,7 +390,7 @@ impl Simulation {
     /// Answers whether an Infantry receiver's immediate Process changed bridge
     /// state. Missing map state leaves the receiver where it stands; malformed
     /// live class state is an error.
-    pub(crate) fn scatter(
+    pub fn scatter(
         &mut self,
         id: u64,
         source: Option<DriveCoord>,

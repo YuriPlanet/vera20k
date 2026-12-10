@@ -18,6 +18,7 @@ mod factory;
 mod factory_ai;
 mod factory_lifecycle;
 mod live_rules;
+mod per_factory;
 mod production_placement;
 mod production_queue;
 mod production_refinery;
@@ -51,6 +52,14 @@ pub(crate) use self::factory_lifecycle::{
 };
 pub use self::factory_lifecycle::{suspend_production, validate_restored_factory_state};
 pub use self::live_rules::{LiveProductionRules, LiveWrite};
+pub use self::per_factory::{
+    Demand, PlayerFactorySlotView, cancel_demand, factories_able_to_take, next_taker,
+    player_factory_slots_for_owner, queue_demand,
+};
+pub(crate) use self::per_factory::{
+    deliver_completed_per_factory_mobiles, publish_completed_per_factory_buildings,
+    pull_waiting_demands, suspend_at_factory,
+};
 pub(crate) use self::production_placement::cycle_active_producer_for_owner_category;
 pub use self::production_placement::place_production_with_overlays;
 pub use self::production_placement::{
@@ -102,9 +111,9 @@ pub use self::production_types::*;
 
 // Re-exports for external consumers (files outside production/ that previously
 // imported private submodules directly).
-pub(crate) use self::can_build::ares_build_limit_remaining;
+pub use self::can_build::ares_build_limit_remaining;
 pub use self::can_build::can_build;
-pub(crate) use self::can_build::find_factory;
+pub use self::can_build::find_factory;
 pub(crate) use self::can_build::object_find_factory;
 pub(crate) use self::can_build::player_factory_for_new_order;
 pub use self::can_build::{AresObjectFactory, ares_object_factory, can_select_factory_primary};
@@ -130,7 +139,8 @@ pub(in crate::sim) use self::factory_lifecycle::{
     recalculate_strips, recheck_commander_orders, refresh_factory_rates_for_house,
     update_single_factory_queue,
 };
-pub(in crate::sim) use self::production_queue::exit_produced_object;
+pub use self::production_queue::exit_produced_object;
+pub use crate::sim::ai_base_building::BuildingExit;
 pub(crate) use self::production_tech::factory_category_for_building;
 pub(crate) use self::wall_placement::{
     autofill_walls, linked_overlay_id as linked_wall_overlay_id,

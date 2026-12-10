@@ -26,6 +26,8 @@ Das Layout `0xE22F31C7` speichert die Phobos-Vorgabe für Häuser und die Zugpar
 
 Das Layout `0xB868EF26` kombiniert die Phobos-AttachEffect-Liste mit dem Writer für Extra Upgrade Crates. Das Layout `0xE0D664DC` fügt das Eingeklappt-Flag der Phobos-Superwaffen-Seitenleiste hinzu (`SavedSidebarOrder::sw_sidebar_expanded`). Eine Speicherung mit `0xB868EF26` oder einem älteren Layout, das eine Seitenleisten-Reihenfolge speicherte, wird mit ausgeklappter Spalte konvertiert; der Konverter fügt das fehlende Flag ein, statt einen eingeklappten Zustand zu raten. Eine Speicherung ohne gespeicherte Seitenleisten-Reihenfolge beginnt ebenfalls mit einer ausgeklappten Spalte.
 
+Layout `0xF7DB4561` kombiniert den Phobos-PipScale-Unkrautspeicher der Häuser und die benutzerdefinierten Insignien mit dem `CrashROT=` jedes Düsenjets: Das gespeicherte `JumpjetFlightParams.crash_rot` ersetzt bei nichtnegativem Wert die ursprüngliche Absturzrotation von `0x2D00` pro Frame. Der Insignien-Writer `0xF14A5A5B`, der PipScale-Writer `0xB79B9874`, der Ore-Spawner-Writer `0xCD11912E` und alle älteren Saves enthalten es nicht; die Konvertierung liest `-1`, sodass diese Düsenjets die ursprüngliche Rotation behalten. Neue Saves bewahren den Unkrautspeicher, die Insignien und die Absturzrotation über das Laden.
+
 Führen Sie mit diesem Befehl die Menü- und Kompatibilitätstests aus.
 
 ```sh

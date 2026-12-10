@@ -594,8 +594,8 @@ pub struct SkirmishLaunchOptions {
 }
 
 /// VERA: the rules a network room plays besides its options, which only its
-/// host sets: the host's Terrain Deformation box, Superweapon Limit and
-/// Building Production Queue.
+/// host sets: the host's Terrain Deformation box, Superweapon Limit, Building
+/// Production Queue and Fix Original Gameplay Bugs box.
 /// Every player's match plays these instead of their own, except in a co-op
 /// campaign (`MatchSession::network_personal_rules`); offline games play the
 /// player's own (`ProcessAssets::use_personal_rules`).
@@ -616,6 +616,12 @@ pub struct HostRules {
     /// from before it cannot read options that carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub building_production_queue: bool,
+    /// The Fix Original Gameplay Bugs box (docs/en/original-bug-fixes.md).
+    /// Left out while off, so a room without it sends the rules it sent
+    /// before the setting; a lobby or LAN guest from before it cannot read
+    /// options that carry it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fix_original_bugs: bool,
     /// The host's `[VERA] WasmBudget=`, 0 while unset. Left out while unset.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub wasm_budget: u32,
@@ -636,17 +642,22 @@ impl HostRules {
         !self.terrain_deformation
             && self.superweapon_limit == 0
             && !self.building_production_queue
+            && !self.fix_original_bugs
             && self.wasm_budget == 0
             && !self.automation_allowed
     }
 
     /// The host's own rules as its room shares them: its Terrain Deformation
-    /// box, Superweapon Limit and Building Production Queue.
+    /// box, Superweapon Limit, Building Production Queue and Fix Original
+    /// Gameplay Bugs box. The Game Options' Superweapons page stays the
+    /// player's own: the lobby takes only the room rules it knows, so a room
+    /// plays the Superweapon Limit alone.
     pub fn from_own(own: &PersonalRules) -> Self {
         Self {
             terrain_deformation: own.terrain_deformation(),
             superweapon_limit: own.superweapon_limit(),
             building_production_queue: own.building_production_queue(),
+            fix_original_bugs: own.fix_original_bugs(),
             wasm_budget: own.wasm_budget(),
             automation_allowed: own.automation_allowed(),
             retired_personal_rules: None,
@@ -663,6 +674,7 @@ impl HostRules {
         rules.set_terrain_deformation(self.terrain_deformation);
         rules.set_superweapon_limit(i32::from(self.superweapon_limit));
         rules.set_building_production_queue(self.building_production_queue);
+        rules.set_fix_original_bugs(self.fix_original_bugs);
         rules.set_wasm_budget(self.wasm_budget);
         rules.set_automation_allowed(self.automation_allowed);
         Ok(rules)
@@ -1927,6 +1939,41 @@ pub fn battle_session(
 mod tests {
     use super::*;
 
+    /// A room does not carry the Superweapons page: the lobby takes only
+    /// the room rules it knows, so a host's rows stay out of what the room
+    /// sends and plays, and its Superweapon Limit goes as before.
+    #[test]
+    fn a_room_does_not_carry_the_superweapons_page() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_superweapon_limit_for("NukeSpecial", 0);
+        own.set_superweapon_limit_for("IronCurtainSpecial", 4);
+        let shared = HostRules::from_own(&own);
+        assert!(shared.is_empty());
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::json!({})
+        );
+        assert!(
+            shared
+                .personal_rules()
+                .unwrap()
+                .superweapon_limits()
+                .is_empty()
+        );
+        own.set_superweapon_limit(6);
+        let shared = HostRules::from_own(&own);
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::json!({"superweapon_limit": 6})
+        );
+        assert!(
+            shared
+                .personal_rules()
+                .unwrap()
+                .superweapon_limits()
+                .is_empty()
+        );
+    }
     /// A room sends its host's Superweapon Limit as the number, and a guest
     /// plays one past the slider's end at the most it allows.
     #[test]
@@ -1948,6 +1995,42 @@ mod tests {
             played.superweapon_limit(),
             crate::rules::personal_rules::SUPERWEAPON_LIMIT_MAX
         );
+    }
+
+    /// A room carries its host's Fix Original Gameplay Bugs and every player
+    /// plays it, digesting as the host does; a room from before the setting
+    /// reads as off.
+    #[test]
+    fn a_room_carries_its_hosts_fix_original_bugs() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_fix_original_bugs(true);
+        let shared = HostRules::from_own(&own);
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::json!({"fix_original_bugs": true})
+        );
+        let played = shared.personal_rules().unwrap();
+        assert!(played.fix_original_bugs());
+        assert_eq!(played.compatibility_crc(), own.compatibility_crc());
+        assert_ne!(
+            played.compatibility_crc(),
+            crate::rules::personal_rules::PersonalRules::default().compatibility_crc()
+        );
+        let older: HostRules =
+            serde_json::from_value(serde_json::json!({"terrain_deformation": true})).unwrap();
+        assert!(!older.personal_rules().unwrap().fix_original_bugs());
+    }
+
+    /// The per-factory queues are offline only: a room built from its host's
+    /// own rules leaves them out, so every player's match plays stock
+    /// factories.
+    #[test]
+    fn a_room_leaves_out_its_hosts_per_factory_queues() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_per_factory_queues(true);
+        let shared = HostRules::from_own(&own);
+        assert!(shared.is_empty());
+        assert!(!shared.personal_rules().unwrap().per_factory_queues());
     }
 
     #[test]

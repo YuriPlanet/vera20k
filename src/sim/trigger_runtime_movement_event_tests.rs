@@ -1,6 +1,8 @@
 //! Original Steam gamemd:12 HasOccurred23 and14 HasOccurred34 controls.
 //! Native34 executes the real distance kernel and actor GetCoords, with an
 //! explicit waypoint-coordinate sink. Separate68BD00 controls cover its map.
+use crate::sim::team_script_vm::passes::SimTeamMembership;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::tests::{event_ingress_fixture, install_event_ingress_map, spawn_event_ingress_unit};
 use super::*;
 use crate::map::waypoints::Waypoint;

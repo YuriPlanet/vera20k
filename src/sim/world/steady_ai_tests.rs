@@ -417,14 +417,7 @@ fn fighters(rules: &RuleSet, steady: bool) -> Simulation {
         Some(rules),
     );
     sleep_idle_objects(&mut sim.substrate.entities, &mut sim.idle_sleep, steady);
-    crate::sim::team_script_vm::join_team_for_test(
-        &sim.substrate.entities,
-        &mut sim.interner,
-        sim.team_script_vm.vm_mut(),
-        &[TANK],
-        false,
-        false,
-    );
+    crate::sim::team_script_vm::join_team_for_test(&mut sim, &[TANK], false, false);
     let americans = sim.interner.get("Americans").unwrap();
     sim.houses
         .get_mut(&americans)

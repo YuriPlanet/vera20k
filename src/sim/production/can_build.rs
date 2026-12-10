@@ -811,7 +811,7 @@ fn ares_owned_build_limit_count(
 /// `10021BEB..10021C46` and in HouseClass_CanInstantiateTeam `100240D0`):
 /// signed wrapping capacity left under `BuildLimit=`. A negative limit
 /// counts what the house produced, zero or more what it owns now.
-pub(crate) fn ares_build_limit_remaining(
+pub fn ares_build_limit_remaining(
     entities: &EntityStore,
     interner: &StringInterner,
     houses: &Houses,
@@ -1005,9 +1005,7 @@ fn stock_check_build_limit(
     }
     let limit = obj.build_limit;
     let type_id = interner.get(&obj.id);
-    let queued = type_id.map_or(0, |type_id| {
-        production.factories().count_total(owner, strip, type_id)
-    });
+    let queued = type_id.map_or(0, |type_id| production.count_total(owner, strip, type_id));
     if limit < 1 {
         // 50B405/48B/537/60B use the same retained produced item as
         // CanBuild, add Factory CountTotal with ADD32, then compare signed.
@@ -1067,7 +1065,7 @@ fn ares_check_build_limit(
     }
     let factories = production.factories();
     let queued = interner.get(&obj.id).map_or(0, |type_id| {
-        let total = factories.count_total(owner, strip, type_id);
+        let total = production.count_total(owner, strip, type_id);
         let held = obj.build_limit > 0
             && factories
                 .view(owner, strip)
@@ -1135,9 +1133,8 @@ fn airport_docks_full(
             let on_map = type_id.zip(tracking).map_or(0, |(type_id, tracking)| {
                 tracking.active_count(EntityCategory::Aircraft, type_id)
             });
-            let in_factory = type_id.map_or(0, |type_id| {
-                production.factories().count_total(owner, strip, type_id)
-            });
+            let in_factory =
+                type_id.map_or(0, |type_id| production.count_total(owner, strip, type_id));
             on_map.wrapping_add(in_factory)
         })
         .fold(0, i32::wrapping_add);
@@ -1426,7 +1423,7 @@ fn ready_product_factory(
 /// eligible primary wins; without one, return the last eligible building.
 /// Human PLACE4FB1DA retains this transient identity through its radio/release
 /// path. Existing null-test callers consume this same result.
-pub(crate) fn find_factory(
+pub fn find_factory(
     entities: &EntityStore,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,
@@ -1583,6 +1580,7 @@ pub(crate) fn find_factory_among(
         require_online,
         require_can_build,
         false,
+        None,
     )
     .available_factory()
 }
@@ -1629,6 +1627,7 @@ fn query_factory(
         require_online,
         require_can_build,
         stop_first,
+        None,
     )
 }
 
@@ -1651,6 +1650,7 @@ fn scan_factories<'a>(
     require_online: bool,
     require_can_build: bool,
     stop_first: bool,
+    mut every: Option<&mut Vec<u64>>,
 ) -> FactorySearch {
     //10020D43..10020D7A asks the limit-only CanBuild once, before scanning.
     // The first flag bypasses qualification and this factory query, so this
@@ -1743,6 +1743,11 @@ fn scan_factories<'a>(
                     continue;
                 }
             }
+            // VERA (`available_factories`): every factory the scan admits.
+            if let Some(every) = every.as_deref_mut() {
+                every.push(id);
+                continue;
+            }
             let primary = production.is_primary_factory(id);
             candidate = if primary {
                 FactorySearch::Primary(id)
@@ -1755,6 +1760,55 @@ fn scan_factories<'a>(
         }
     }
     candidate
+}
+
+/// VERA-only (`PerFactoryQueues=yes`): every factory of `owner` that the
+/// 5F7900 scan (Ares 10020D40 when Ares plays) admits for `obj` under these
+/// terms, in house building order, where the scan answers only one. Same
+/// admission as [`find_factory`]: Factory type, ownable bits, Naval, a free
+/// dock unless `skip_busy_airfield`, Ares `BuiltAt=`, and with
+/// `require_online` no offline (EMP, TogglePower, PoweredBy) factory.
+pub(crate) fn available_factories(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    production: &ProductionState,
+    session: &ScenarioSession,
+    debug_tools: &DebugTools,
+    houses: &Houses,
+    triggers: &TriggerRuntime,
+    ext_modules: &ExtModules,
+    rules: &RuleSet,
+    owner: InternedId,
+    obj: &ObjectType,
+    skip_busy_airfield: bool,
+    require_online: bool,
+    require_can_build: bool,
+) -> Vec<u64> {
+    let mut every = Vec::new();
+    if let Some(house) = houses.get(&owner) {
+        scan_factories(
+            entities,
+            interner,
+            type_tech_levels,
+            production,
+            session,
+            debug_tools,
+            houses,
+            triggers,
+            ext_modules,
+            rules,
+            owner,
+            factory_candidates(entities, interner, rules, house),
+            obj,
+            skip_busy_airfield,
+            require_online,
+            require_can_build,
+            false,
+            Some(&mut every),
+        );
+    }
+    every
 }
 
 /// Building448070/448160's primary peer group: the same raw nonzero

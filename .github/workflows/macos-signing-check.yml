@@ -10,7 +10,7 @@ on:
       target:
         description: Which Mac image to sign
         type: choice
-        options: [macos-arm64, macos-x64]
+        options: [macos-arm64, macos-x64, launcher-macos]
         default: macos-arm64
 
 permissions:
@@ -63,12 +63,13 @@ jobs:
           MACOS_SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_SIGNING_KEYCHAIN_PASSWORD }}
           MACOS_SIGNING_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APP: ${{ inputs.target == 'launcher-macos' && 'VERA 20 000 LAUNCHER.app' || 'VERA20K.app' }}
         run: |
           set -euo pipefail
           images=(unsigned/*.dmg)
           test "${#images[@]}" -eq 1
           name="$(basename "${images[0]}")"
-          python3 .github/release/macos/notarize.py sign "${images[0]}" "ready/$name" \
+          python3 .github/release/macos/notarize.py sign "${images[0]}" "ready/$name" --app "$APP" \
             --records notarization --identity "$MACOS_SIGNING_IDENTITY" --team "$APPLE_TEAM_ID"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

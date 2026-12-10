@@ -392,6 +392,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
         harvester_unit_ids: Vec::new(),
         frame: 0,
         scanner_web_duration: None,
+        area_threat_range: 0,
     };
     let walk = WalkArgs {
         flags: 0x8042,
@@ -507,7 +508,7 @@ fn phobos_bridge_repair_hut_types_read_the_linked_bridge_state() {
             .overlay_id = Some(overlay);
     };
     let pick = |sim: &mut crate::sim::world::Simulation, target| {
-        sim.direct_greatest_threat_for_test(
+        sim.direct_greatest_threat(
             rules,
             None,
             scanner,

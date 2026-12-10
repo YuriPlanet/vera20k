@@ -18,7 +18,9 @@ Diese Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und sp
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
 - [AI spare power](phobos-power-surplus.md)
+- [Einheitenstromversorgung](phobos-unit-power.md)
 - [Target zone scan](phobos-target-zone.md)
+- [Zielsuch- und Wachreichweiten](phobos-guard-range.md)
 - [Kraftwerksverstärker](phobos-power-plant-enhancer.md)
 - Der Bildtausch (`[General] ArtImageSwap`)
 - [Airstrike flare](phobos-airstrike-flare.md)
@@ -70,7 +72,9 @@ Unterstützte Erweiterungen:
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md) (Sale/Hunt-Wechsel der letzten Legislative und MCV-Deployment-Neugruppierung)
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md) (KI-Klon pro Kategorie und pro Typ verbietet)
 - [AI spare power](phobos-power-surplus.md) (`[AI] EnablePowerSurplus` hält `PowerSurplus` Stromreserve in der KI-Basisplanung)
+- [Einheitenstromversorgung](phobos-unit-power.md) (`UnitPowerDrain` lässt anwesende Infanterie, Fahrzeuge und Flugzeuge ihr `Power=` zum Hausstrom beitragen)
 - [Target zone scan](phobos-target-zone.md) (`TargetZoneScanType` lässt Jagdeinheiten und Phobos-Angriffsskriptaktionen Ziele außerhalb ihrer Bewegungszone auswählen)
+- [Zielsuch- und Wachreichweiten](phobos-guard-range.md) (`AreaGuardRange` ersetzt `GuardRange` auf Area Guard, und `MaxGuardRange` begrenzt die verdoppelte Suchreichweite)
 - [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (Spawner-Farbindizes adressieren jeden `[Colors]`-Eintrag)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (Superwaffen-Cameos am linken Rand, Umschalt- und Positions-Hotkeys)
 - [Prone movement speed](phobos-prone-speed.md) (`ProneSpeed` für kriechende und nicht kriechende Infanterie)
@@ -89,6 +93,9 @@ Unterstützte Erweiterungen:
 - [Airstrike target eligibility](phobos-airstrike-targets.md) (`AllowAirstrike` pro TechnoType, `AirstrikeTargets` pro Sprengkopf und Objektziele für Nicht-Gebäude)
 - [AlternateFLH-Raumwahl](phobos-alternate-flh.md) (`AlternateFLH5` als sechster Port, `AlternateFLH.OnTurret`/`ApplyVehicle` für Turm-/Rumpfraum, Unit `ExtraTurretCount`/`ExtraTurretOffsetN`/`BurstPerTurret` und verschachtelte Transporte mit offenem Dach)
 - [Selbstheilende Gebäude](phobos-self-heal.md) (Limits, Teilen mit Spielerkontrolle/Verbündeten, `SelfHealGainType` und eigene `Pips.SelfHeal.*`-Frames/Offsets)
+- [Radarunsichtbarkeit nach Haus](phobos-radar-invisible-to-house.md) (`RadarInvisibleToHouse` beschränkt die verborgenen Pixel des originalen `RadarInvisible` auf gewählte Hausgruppen)
+- [Startausrichtung von Gebäuden](phobos-building-start-facing.md) (global `BuildingStartFacing`/`BuildingStartFacing.Random` und je Gebäudetyp `StartFacing`/`StartFacing.Random`)
+- [Schalter gegen die Überoptimierung der Zielwahl](phobos-disable-targeting-overoptimization.md) (`DisableOveroptimizationInTargeting` lässt einen Ringscan jeden Ring besuchen, statt bei `radius/4` oder `radius/2` anzuhalten)
 
 ## Originalprojekt und Autoren
 
@@ -126,6 +133,8 @@ Die hier portierten Funktionen stammen aus:
 - Scharmützel-KI-Dehardcodierung (Verkauf/Jagd der letzten Beine, Neugruppierung des MCV-Einsatzes) – **TaranDahl**.
 - Parallele KI-Warteschlange verbietet – **Trsdy**, **NetsuNegi** (nach Kategorie), **Starkku** (nach TechnoType).
 - Zielbewertungskartenzonenprüfung (`TargetZoneScanType`) – **Starkku**.
+- Anpassung von Zielsuch- und Wachreichweite (`AreaGuardRange`, `MaxGuardRange`) –
+  **Starkku**.
 - Unbegrenzte Gefechtsfarben – **Morton**.
 - Superwaffen-Seitenleiste – **NetsuNegi**, **CrimRecya**.
 - Anpassung der Liegegeschwindigkeit – **TaranDahl**.
@@ -139,12 +148,13 @@ Die hier portierten Funktionen stammen aus:
 - Kritische Treffer – **Starkku** (Logik), **AutoGavy** (Kritischer Sprengkopf) und **Trsdy** (Schild `ImmuneToCrit`).
 - AlternateFLH-Raumwahl (`AlternateFLH.OnTurret`) – **Starkku**; `AlternateFLH.ApplyVehicle` – **Trsdy**, **NetsuNegi**.
 - Anpassung der von Gebäuden bereitgestellten Selbstheilung – **Starkku**; Teilen mit verbündeten oder `PlayerControl`-Häusern – **Ollerus**.
+- Schalter gegen die Überoptimierung der Zielwahl (`DisableOveroptimizationInTargeting`) – **TaranDahl**.
 
 ## VERA20K-Portierungsguthaben
 
 Bei den Rust-Ports handelt es sich um einzelne VERA20K-Beiträge; GitHub-Benutzernamen benennen die zusammengeführten Pull-Anfragen, die jede Kette trugen:
 
-- **1372704087** – die hier genannten Phobos-Ketten: Schilde, benutzerdefinierte Strahlungstypen, die drei Erzketten, Superwaffen-Techno-Tore, digitale Anzeige, Platzierungsvorschau, GDI/NOD-Positionen in der Seitenleiste, automatische Infanteriebereitstellung, `FlyNoWobbles` und der Hintergrund des zentrierten Pausenmenüs. Dazu Gebäudeproduktionswarteschlange, Dehardcodierung der Gefechts-KI, Verbote der parallelen KI-Warteschlange, unbegrenzte Gefechtsfarben, Superwaffen-Seitenleiste, Liegendgeschwindigkeit, Typauswahl für Gebäude, Timer-Blinkfarbe, fehlender Cameo, Kraftwerksverstärker, semantische Aliase für den Locomotor und Auswahlblitz. Schließlich `AllowDamageOnSelf`, `DecloakDamagedTargets`, Projektilschwerkraft, die Luftangriffs-Fackelfarben, AttachEffect mit der Kette für kritische Treffer, die Kette für selbstheilende Gebäude und die nativen `$Include`/`$Inherits`-Hooks.
+- **1372704087** – die hier genannten Phobos-Ketten: Schilde, benutzerdefinierte Strahlungstypen, die drei Erzketten, Superwaffen-Techno-Tore, digitale Anzeige, Platzierungsvorschau, GDI/NOD-Positionen in der Seitenleiste, automatische Infanteriebereitstellung, `FlyNoWobbles` und der Hintergrund des zentrierten Pausenmenüs. Dazu Gebäudeproduktionswarteschlange, Dehardcodierung der Gefechts-KI, Verbote der parallelen KI-Warteschlange, unbegrenzte Gefechtsfarben, Superwaffen-Seitenleiste, Liegendgeschwindigkeit, Typauswahl für Gebäude, Timer-Blinkfarbe, fehlender Cameo, Kraftwerksverstärker, semantische Aliase für den Locomotor und Auswahlblitz. Schließlich `AllowDamageOnSelf`, `DecloakDamagedTargets`, Projektilschwerkraft, die Luftangriffs-Fackelfarben, AttachEffect mit der Kette für kritische Treffer, die Kette für selbstheilende Gebäude, die Kette für Zielsuch- und Wachreichweiten, den `DisableOveroptimizationInTargeting`-Schalter und die nativen `$Include`/`$Inherits`-Hooks.
 - **Krisztiaan** – der Fix für die Hakenreihenfolge bei Schildschaden/Wiederherstellung.
 - **CCDawn** – die Beschreibung des Phobos-Builds oben rechts in der taktischen Ansicht.
 

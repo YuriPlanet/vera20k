@@ -166,6 +166,82 @@ fn a_computer_mcv_deploy_turns_the_computers_paranoid() {
     }
 }
 
+/// Phobos `[General] GatherWhenMCVDeploy=no` skips only the native call at
+/// `0x00739926`: the yard still deploys and every earlier write stays.
+#[test]
+fn gather_when_mcv_deploy_no_leaves_the_ground_force_alone() {
+    use crate::sim::mission::{MissionId, MissionType};
+
+    for (general, gathers) in [("", true), ("GatherWhenMCVDeploy=no\n", false)] {
+        let text = recalc_mcv_text("0,0,0")
+            .replacen("[General]\n", &format!("[General]\n{general}"), 1)
+            .replace("[InfantryTypes]\n", "[InfantryTypes]\n0=E1\n")
+            + "[E1]\nStrength=125\nSpeed=4\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n";
+        let rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(&text),
+            &IniFile::from_str(MCV_ART),
+        )
+        .expect("deploy regroup fixture");
+        assert_eq!(rules.phobos(), !gathers, "{general}");
+        let mut sim = deploy_sim(&rules);
+        sim.session.set_game_mode(
+            crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
+        );
+        add_house(&mut sim, "Americans", false);
+        let mcv = sim
+            .spawn_object("AMCV", "Americans", 20, 22, 128, &rules)
+            .expect("spawn MCV");
+        let forces = [
+            sim.spawn_object("HARV", "Americans", 8, 26, 0, &rules)
+                .expect("spawn tank"),
+            sim.spawn_object("E1", "Americans", 9, 27, 0, &rules)
+                .expect("spawn infantry"),
+        ];
+        for id in forces {
+            sim.substrate
+                .entities
+                .get_mut(id)
+                .expect("ground force")
+                .set_archive_target(Some(TargetKind::Cell(8, 26)));
+        }
+        assert!(sim.deploy_mcv(
+            mcv,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default()
+        ));
+        let ordered = |id| {
+            let mission = &sim
+                .substrate
+                .entities
+                .get(id)
+                .expect("ground force")
+                .mission;
+            mission.current() == MissionId::from_known(MissionType::Move)
+                || mission.queued() == MissionId::from_known(MissionType::Move)
+        };
+        for id in forces {
+            let entity = sim.substrate.entities.get(id).expect("ground force");
+            if gathers {
+                assert!(
+                    entity.navigation.nav_com().is_some(),
+                    "{general}: destination"
+                );
+                assert_eq!(entity.archive_target(), None, "{general}: archive");
+                assert!(ordered(id), "{general}: Move");
+            } else {
+                assert_eq!(
+                    entity.archive_target(),
+                    Some(TargetKind::Cell(8, 26)),
+                    "{general}: archive kept"
+                );
+                assert!(entity.navigation.nav_com().is_none(), "{general}: nav_com");
+                assert!(!ordered(id), "{general}: no Move");
+            }
+        }
+    }
+}
+
 #[test]
 fn an_mcv_deploy_moves_the_shield_onto_the_building() {
     let rules = make_shield_mcv_rules();
@@ -179,11 +255,7 @@ fn an_mcv_deploy_moves_the_shield_onto_the_building() {
         .get_mut(mcv)
         .expect("MCV")
         .seldom
-        .shield = Some(Box::new(ShieldState::new(
-        "TestShield".to_owned(),
-        40,
-        100,
-    )));
+        .shield = Some(Box::new(ShieldState::new("TestShield".to_owned(), 40, 100)));
     assert!(sim.deploy_mcv(
         mcv,
         &rules,
@@ -819,8 +891,14 @@ fn infantry_unload_full_original_handler_matches52_supplied_controls() {
         "tools/spatial_oracle/infantry_mission_unload.json",
     ))
     .unwrap();
-    for row in corpus.as_array().unwrap() {
-        let (mut sim, rules, id) = native_deploy_fixture(row);
+    // The second pass plays Fix Original Gameplay Bugs, which returns 1 on
+    // the deployed arm without Ares.
+    for (fix, row) in [false, true]
+        .into_iter()
+        .flat_map(|fix| corpus.as_array().unwrap().iter().map(move |row| (fix, row)))
+    {
+        let (mut sim, mut rules, id) = native_deploy_fixture(row);
+        rules.general.fix_original_bugs = fix;
         assert_eq!(
             sim.main_rng.native_state_hex(),
             row["rng_streams_before"]["main"].as_str().unwrap()
@@ -838,7 +916,7 @@ fn infantry_unload_full_original_handler_matches52_supplied_controls() {
         let deployed_arm = input["kind"] == "unload"
             && input["deployer"].as_i64().unwrap_or(1) != 0
             && (27..=30).contains(&input["doing"].as_i64().unwrap_or(-1));
-        let expected = if rules.ares() && deployed_arm {
+        let expected = if rules.undeploy_resumes_promptly() && deployed_arm {
             1
         } else {
             row["return_eax"].as_u64().unwrap() as u32
@@ -902,7 +980,7 @@ fn synchronized_deploy_queues_unload_before_handler_action_and_sound() {
     mission_host_promote(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
-            &sim.substrate.miners,
+        &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),

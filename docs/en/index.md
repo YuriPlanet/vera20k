@@ -96,6 +96,7 @@ simulation, session and network command owners.
 - [Menu reference](menu-reference.md): every page and menu a player can open, in or out of a match, with where each setting is saved.
 - [Map format](map-format.md): bigger maps and maps for up to 30 players, for people who write map editors and tools.
 - [Primary rotation](primary-rotation.md): select several factories and press I to have them take turns being the primary.
+- [Per-factory production queues](multi-factory-production.md): the experimental Options box that gives every factory its own production queue and a bottom bar to pick the factories an order goes to; offline games only.
 - [Random map Extras](random-map-extras.md): share codes, presets and choices that add to a generated map, and `RMGMD.INI [Extras]` for a mod's own.
 - [External launches](spawn.md): `vera20k --probe` and `--generate-map`, which a launcher runs before a `-SPAWN` match, and the browser's `probe()` and `generate_map()`.
 - [Relation colours](relation-colours.md): press Alt+A to draw your side blue, your allies green and your enemies red, or Alt+T to give each enemy team a colour of its own.
@@ -104,6 +105,7 @@ simulation, session and network command owners.
 - [Skirmish cheat codes](skirmish-cheats.md) let you grant credits, reveal the map and spawn vehicles in an offline match.
 - [Terrain deformation](terrain-deformation.md): the skirmish Game Options box that lets explosions dent the ground and nukes leave craters.
 - [Superweapon Limit](superweapon-limit.md): the skirmish Game Options slider that allows up to 20 of each superweapon, each charging its own shot, and the `SuperWeaponPerBuilding=` key.
+- [Fix Original Gameplay Bugs](original-bug-fixes.md): the skirmish Game Options box that fixes the original game's gameplay bugs and rules slips VERA otherwise plays as the original does, such as 150-times Prism Towers and elite Flak weapons weaker than their rookie forms.
 - [No Harvester Auto-Attack](no-harvester-auto-attack.md): the Game Options box that stops units choosing harvesters as targets by themselves, while harvesters still take damage.
 - [Upgrade Crate Limit](upgrade-crate-limit.md): the skirmish Game Options slider that lets one unit take the same Armor, Firepower or Speed crate up to 1024 times.
 - [Extra Upgrade Crates](extra-upgrade-crates.md): the skirmish Game Options checkbox that adds Range, Rate of Fire, HP and Healing crates.

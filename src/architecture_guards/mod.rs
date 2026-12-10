@@ -632,6 +632,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/house_diplomacy.rs", 1),
                 ("sim/miner/ore_scan.rs", 1),
                 ("sim/production/factory_lifecycle.rs", 4),
+                // The per-factory QUEUE's local begin notice, as the stock
+                // PRODUCE's (`enqueue_selected`): sidebar feedback only.
+                ("sim/production/per_factory.rs", 1),
                 ("sim/production/production_placement.rs", 4),
                 ("sim/production/production_tech.rs", 1),
                 ("sim/scenario_bootstrap.rs", 3),
@@ -3055,18 +3058,19 @@ fn owner_type_verdict(
 }
 
 /// The world keeps its teams as a boxed `sim::teams::TeamRoster`. Only the
-/// team scripts' own code takes the team scripts back out of that box (`vm`,
-/// `vm_mut`); every other module asks the trait.
+/// team scripts' own code takes the box to change (`team_script_vm_mut`) or
+/// the team scripts back out of it (`vm`, `vm_mut`); every other module asks
+/// the trait through the world's own entries.
 #[test]
 fn team_script_vm_handle_stays_with_the_team_scripts() {
-    const TEAM_SCRIPTS: &[&str] = &[
-        "sim/team_script_vm/",
-        "sim/team_script_vm.rs",
-        "sim/ai_team_creation.rs",
-    ];
+    const TEAM_SCRIPTS: &[&str] = &["sim/team_script_vm/", "sim/ai_team_creation.rs"];
     let (own, outside): (Vec<_>, Vec<_>) = production_files_in(&[""])
         .into_iter()
-        .filter(|(_, code)| code.contains(".vm()") || code.contains(".vm_mut()"))
+        .filter(|(_, code)| {
+            code.contains(".vm()")
+                || code.contains(".vm_mut()")
+                || code.contains(".team_script_vm_mut()")
+        })
         .map(|(rel, _)| rel)
         .partition(|rel| TEAM_SCRIPTS.iter().any(|own| rel.starts_with(own)));
     assert!(
@@ -3516,6 +3520,18 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         (
             "rules/personal_rules.rs",
+            "set_fix_original_bugs",
+            "VERA's own switch with no native member: the skirmish Game Options' Fix Original \
+             Gameplay Bugs box, which the app passes in for the rules the next scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
+            "set_per_factory_queues",
+            "VERA's own switch with no native member: the Experimental page's per-factory \
+             queues box, which the app passes in for the rules the next scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
             "set_wasm_budget",
             "VERA's own switch with no native member: VERA.INI's [VERA] WasmBudget=, which the \
              app passes in for the Wasm module budget the next scenario reads",
@@ -3563,11 +3579,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/ai_base_building.rs",
             "set_mode",
             "AI_Manage_Build_Queue's mode: 2 for a harvester (0x004FE109), 1 for a building (0x004FE3AB)",
-        ),
-        (
-            "sim/ai_team_creation.rs",
-            "set_trigger_ratio",
-            "TAction 76 stores the signed +0x90 dword unchanged (0x006DF364)",
         ),
         (
             "sim/aircraft/carryall.rs",
@@ -3792,6 +3803,11 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/movement/facing_class.rs",
             "set_rate_word",
             "the module ROTMultiplier writes the scaled body rate and restores the native rate word when it expires",
+        ),
+        (
+            "sim/teams/house_creation.rs",
+            "set_trigger_ratio",
+            "TAction 76 stores the signed +0x90 dword unchanged (0x006DF364)",
         ),
         (
             "sim/vehicle_theft.rs",

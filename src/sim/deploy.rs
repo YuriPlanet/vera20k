@@ -457,7 +457,9 @@ pub fn can_deploy_slash_unload(
             // Ares 3.0 TechnoClass_CanDeploySlashUnload_Immobile
             // (1005D1C0, hook 0x700E47) also refuses a falling or
             // warping-in unit.
-            if ares && (entity.is_falling_down() || entity.is_warping_in()) {
+            if rules.refuses_deploy_while_falling()
+                && (entity.is_falling_down() || entity.is_warping_in())
+            {
                 return false;
             }
             if entity.active_tube().is_some() {
@@ -959,7 +961,7 @@ impl Simulation {
             // Ares 3.0 InfantryClass_Mi_Unload_Undeploy (1005CD20, hook
             // 0x51F716): this arm returns 1 after Guard instead of reaching
             // FootUnload's 450.
-            if rules.ares() {
+            if rules.undeploy_resumes_promptly() {
                 delay = 1;
             }
         } else if !crate::sim::ext_modules::deploy_allowed_ask(&self.trigger_runtime, id)

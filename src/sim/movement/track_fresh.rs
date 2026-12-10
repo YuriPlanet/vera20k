@@ -2009,7 +2009,7 @@ fn track_override(
 /// CoordinateAttack6EB56F use ground; Script1 at6EC9F7 selects the
 /// bridge list from Cell140 bit100, as Script59 at6ECAC7 also does.
 /// This is their shared native owner.
-pub(crate) fn find_blocking_object(
+pub fn find_blocking_object(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     terrain_objects: &TerrainObjectStore,
@@ -2163,7 +2163,7 @@ impl crate::sim::world::ObjectSubstrate {
 }
 
 /// What `Find_Blocking_Object` returned.
-pub(crate) enum BlockingObject {
+pub enum BlockingObject {
     Entity(u64),
     Terrain(u64),
 }

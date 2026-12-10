@@ -4,6 +4,7 @@
 //! `tank_bunker`, under Unicorn); the production callers below are Rust
 //! regression tests.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use serde_json::{Value, json};
 
 use super::*;

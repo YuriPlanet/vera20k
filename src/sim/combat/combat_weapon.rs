@@ -520,7 +520,7 @@ pub(crate) fn uses_elite_weapon(obj: &ObjectType, veterancy: u16, index: usize) 
 }
 
 /// `GetWeapon(0)` weapon id at the given veterancy.
-pub(crate) fn primary_for_tier(obj: &ObjectType, veterancy: u16) -> Option<&str> {
+pub fn primary_for_tier(obj: &ObjectType, veterancy: u16) -> Option<&str> {
     weapon_for_index(obj, veterancy, 0).and_then(|record| record.weapon_id)
 }
 

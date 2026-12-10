@@ -14,7 +14,7 @@ use crate::sim::command::{
     ExitRecord, GameSpeedRecord, MegaMissionOrder, MegaMissionRecord, MegaMissionTarget,
     ObjectAction, ObjectActionRecord, PaidSuperAction, PaidSuperRecord, PlaceRecord,
     ProductionEvent, ProductionRecord, RepairRecord, ScatterRecord, SellWallAtCellRecord,
-    SpecialPlaceRecord, StopRecord,
+    SpecialPlaceRecord, StopRecord, SuperBuildingPlaceRecord,
 };
 use crate::sim::control_authority::CommandCapability;
 use crate::sim::entity_store::EntityStore;
@@ -530,6 +530,45 @@ impl Simulation {
             rules,
         )
     }
+
+    /// Encode a synchronized per-building superweapon launch (`0x35`) targeting
+    /// one ready provider building on a `SuperWeaponPerBuilding=yes` superweapon
+    /// without altering the serialized `Command` enum layout.
+    pub fn encode_super_building_place_record(
+        &self,
+        owner: InternedId,
+        sw_type_id: InternedId,
+        building_id: u64,
+        cell: (u16, u16),
+        rules: &RuleSet,
+    ) -> Option<CommandRecord> {
+        let side = cell_grid(
+            self.playfield_bounds(),
+            self.playfield_size_height(),
+            self.map.resolved_terrain.as_ref(),
+        )
+        .side();
+        if cell.0 >= side || cell.1 >= side {
+            return None;
+        }
+        let header = encode_header_event(
+            &self.session,
+            &self.houses,
+            owner,
+            crate::sim::command::VERA_SILO_SUPER_OPCODE,
+        )?;
+        let type_index =
+            i32::try_from(rules.super_weapon_index(self.interner.resolve(sw_type_id))?).ok()?;
+        SuperBuildingPlaceRecord {
+            house_id: header.house_id(),
+            frame: header.frame_stamp(),
+            type_index,
+            building_id: i32::try_from(building_id).ok()?,
+            cell: (i16::try_from(cell.0).ok()?, i16::try_from(cell.1).ok()?),
+        }
+        .encode()
+        .ok()
+    }
 }
 
 /// SPECIAL_PLACE4C6B60 carries the rules-owned registry index, not an
@@ -619,7 +658,7 @@ pub(crate) fn house_record_command(
     record: &CommandRecord,
     rules: &RuleSet,
 ) -> Option<Command> {
-    if let Some((_, command)) = superweapon_command_from_record(
+    if let Some((_, command, _)) = superweapon_command_from_record(
         playfield_bounds,
         playfield_size_height,
         interner,
@@ -687,7 +726,7 @@ pub(in crate::sim::world) fn superweapon_command_from_record(
     terrain: Option<&ResolvedTerrainGrid>,
     record: &CommandRecord,
     rules: &RuleSet,
-) -> Option<(InternedId, Command)> {
+) -> Option<(InternedId, Command, Option<u64>)> {
     let (owner, record) = house_command_record(session, houses, record)?;
     let record = record.as_ref();
     let type_id = |index| interner.get(rules.super_weapon_order.get(usize::try_from(index).ok()?)?);
@@ -706,6 +745,25 @@ pub(in crate::sim::world) fn superweapon_command_from_record(
                 target_rx: u16::try_from(event.cell.0).ok()?,
                 target_ry: u16::try_from(event.cell.1).ok()?,
             },
+            None,
+        ));
+    }
+    if let Some(event) = SuperBuildingPlaceRecord::decode(record) {
+        if !(0..cell_grid(playfield_bounds, playfield_size_height, terrain).side() as i16)
+            .contains(&event.cell.0)
+            || !(0..cell_grid(playfield_bounds, playfield_size_height, terrain).side() as i16)
+                .contains(&event.cell.1)
+        {
+            return None;
+        }
+        return Some((
+            owner,
+            Command::LaunchSuperWeapon {
+                sw_type_id: type_id(event.type_index)?,
+                target_rx: u16::try_from(event.cell.0).ok()?,
+                target_ry: u16::try_from(event.cell.1).ok()?,
+            },
+            Some(u64::try_from(event.building_id).ok()?),
         ));
     }
     let event = PaidSuperRecord::decode(record)?;
@@ -735,6 +793,7 @@ pub(in crate::sim::world) fn superweapon_command_from_record(
             },
             PaidSuperAction::Cancel => Command::CancelPaidSuperWeapon { selection },
         },
+        None,
     ))
 }
 
@@ -1034,7 +1093,7 @@ pub fn area_guard_key_command(
     // friendship, so a foreign harvester caught in the selection is
     // retasked onto area guard and stalls. Under NPatch the fallback also
     // demands the issuing house's control, like the ordinary arm.
-    if rules.npatch_fixes() && miner && !player_can_order_actor {
+    if rules.guard_key_asks_miner_owner() && miner && !player_can_order_actor {
         miner = false;
     }
     if !ordinary && !miner {
@@ -1773,6 +1832,7 @@ pub fn decode_native_command_record(
     if ProductionRecord::decode(record).is_some()
         || PlaceRecord::decode(record).is_some()
         || SpecialPlaceRecord::decode(record).is_some()
+        || SuperBuildingPlaceRecord::decode(record).is_some()
         || PaidSuperRecord::decode(record).is_some()
         || record.opcode() == crate::sim::command::TARGET_HOUSE_OPCODE
     {

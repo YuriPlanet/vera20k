@@ -1,5 +1,6 @@
 //! A computer house's Harrier team running its retail AIMD script.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::rules::rule_policy::RulePolicy;
 use crate::sim::combat::TargetKind;
 use crate::sim::light_sources::rebuild_lighting_sources_after_load;

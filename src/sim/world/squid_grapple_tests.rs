@@ -981,6 +981,29 @@ fn stock_squid_owner_receiver_death_destroys_owned_anim_without_unparalyzing_hos
     );
 }
 
+/// NPATCH's fix (issue #2959) under Fix Original Gameplay Bugs without
+/// NPatch: the dead-owner expiry that drops the host's eater link
+/// (`0x004D998C..0x004D99A4`) also ends its paralysis, which the stock test
+/// above keeps for good.
+#[test]
+fn fix_original_bugs_unparalyzes_the_host_of_a_dead_squid() {
+    let Some(mut scene) = Encounter::retail(false) else {
+        return;
+    };
+    scene.rules.general.fix_original_bugs = true;
+    assert!(!scene.rules.npatch_fixes());
+    scene.attach_after_actual_shot();
+    scene.wait_for_roll();
+    let frame = scene.sim.session.binary_frame();
+    let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
+    assert!(host.parasite.is_paralyzed(frame));
+    scene.receive(scene.squid, "Super", 100_000);
+    let frame = scene.sim.session.binary_frame();
+    let host = scene.sim.substrate.entities.get(scene.ship).unwrap();
+    assert_eq!(host.parasite.eater(), None);
+    assert!(!host.parasite.is_paralyzed(frame), "the host moves again");
+}
+
 fn native_anim_runtime(anim: &crate::sim::anim_class::AnimObject) -> serde_json::Value {
     serde_json::json!({
         "current_frame": anim.runtime().current_frame,

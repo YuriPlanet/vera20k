@@ -494,7 +494,7 @@ fn query_foot_zone(
         .ok_or_else(|| "Foot precheck requires native zone topology".into())
 }
 
-pub(crate) fn coord_cell(coord: DriveCoord) -> (i16, i16) {
+pub fn coord_cell(coord: DriveCoord) -> (i16, i16) {
     (
         crate::util::lepton::lepton_to_cell_packed(coord.x),
         crate::util::lepton::lepton_to_cell_packed(coord.y),
@@ -1676,11 +1676,12 @@ pub(crate) fn finish_find_path_failure(
         //(0x6A4210/0x6A4220) writes its own +65, which VERA's Ship END
         //does not read; Walk's (0x4B6650/0x4B6660) are empty.
         store_drive_end_permission(entities, id, false);
-        teams.leave_team(
+        crate::sim::teams::leave_team(
             object_placement_scope_depth,
             entities,
             call_follow_ups,
             session,
+            &mut *teams,
             houses,
             triggers,
             id,
@@ -3244,14 +3245,7 @@ mod tests {
                 ai_counter: 0,
                 dispatch_timer: MissionDispatchTimer::at_frame(0),
             });
-        crate::sim::team_script_vm::join_team_for_test(
-            &sim.substrate.entities,
-            &mut sim.interner,
-            sim.team_script_vm.vm_mut(),
-            &[id],
-            false,
-            false,
-        );
+        crate::sim::team_script_vm::join_team_for_test(&mut sim, &[id], false, false);
         sim.finish_find_path_failure(
             id,
             DriveCoord::cell(28, 28, 0),

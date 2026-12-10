@@ -890,8 +890,8 @@ impl Simulation {
             let crashing_sound = object.and_then(|object| object.crashing_sound.as_deref());
             // NPatch (NPExt item 19, #2956): a Magnetron drop is not a
             // self-powered crash; NPExt suppresses the crash voice and sound.
-            let magnetron_drop =
-                rules.npatch_fixes() && entity.seldom.drop_credit.being_manipulated();
+            let magnetron_drop = rules.lifts_magnetron_victim_unpowered()
+                && entity.seldom.drop_credit.being_manipulated();
             if let Some(voice) = voice
                 && Simulation::is_human_player(session, houses, owner)
                 && !magnetron_drop
@@ -1113,11 +1113,12 @@ impl Simulation {
             // `0x00707CE0`: `TeamClass::Remove_Member` (in limbo, so no idle
             // order).
             let placement_scope_depth = self.object_placement_scope_depth();
-            self.team_script_vm.leave_team(
+            crate::sim::teams::leave_team(
                 placement_scope_depth,
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 &self.session,
+                &mut *self.team_script_vm,
                 &self.houses,
                 &mut self.trigger_runtime,
                 passenger,

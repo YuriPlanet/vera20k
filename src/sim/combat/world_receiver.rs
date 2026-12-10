@@ -147,7 +147,6 @@ impl Simulation {
             self.playfield_size_height(),
             &self.substrate.occupancy,
             &mut self.substrate.entities,
-            &self.substrate.slave_managers,
             &self.bombs,
             &mut self.substrate.call_follow_ups,
             &self.substrate.voxel_anims,
@@ -178,7 +177,6 @@ fn respond_to_base_attack(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -227,7 +225,6 @@ fn respond_to_base_attack(
         playfield_size_height,
         occupancy,
         entities,
-        slave_managers,
         bombs,
         call_follow_ups,
         voxel_anims,
@@ -1777,11 +1774,12 @@ fn commit_entity(
                 .is_some_and(|target| !target.berserk.is_active());
         if starts_berserk {
             let placement_scope_depth = world.object_placement_scope_depth();
-            world.team_script_vm.leave_team(
+            crate::sim::teams::leave_team(
                 placement_scope_depth,
                 &mut world.substrate.entities,
                 &mut world.substrate.call_follow_ups,
                 &world.session,
+                &mut *world.team_script_vm,
                 &world.houses,
                 &mut world.trigger_runtime,
                 target_id,
@@ -2444,16 +2442,7 @@ fn commit_entity(
             .get(target_id)
             .is_some_and(|target| target.category() != EntityCategory::Structure)
         {
-            world.team_script_vm.team_took_damage(
-                &world.substrate.occupancy,
-                &world.substrate.entities,
-                &world.substrate.voxel_anims,
-                &world.interner,
-                &world.terrain_objects,
-                &world.house_alliances,
-                world.map.resolved_terrain.as_ref(),
-                world.map.overlay_grid.as_ref(),
-                world.session.binary_frame(),
+            world.team_took_damage(
                 target_id,
                 (attacker_id != RAD_NO_ATTACKER).then_some(attacker_id),
                 rules,

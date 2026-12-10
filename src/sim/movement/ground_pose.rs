@@ -598,7 +598,7 @@ pub(crate) fn foot_set_location(
         // Ares 3.0 FootClass_SetLocation_Parasite (1005CA50, hook 0x4DB87E),
         // ahead of the riders: the parasite eating this Foot takes the new
         // Location through its own SetLocation.
-        if rules.ares_form()
+        if rules.parasite_follows_set_location()
             && let Some(eater) = entities.get(id).and_then(|victim| victim.parasite.eater())
         {
             foot_set_location(entities, eater, coord, rules, interner);
@@ -930,7 +930,7 @@ pub(crate) fn resolve_target_distance_endpoint(
 /// [`object_distance_to`] for a caller that already holds `&GameEntity`,
 /// avoiding a second id-index lookup on the source object.
 #[inline]
-pub(crate) fn entity_distance_to(
+pub fn entity_distance_to(
     entities: &crate::sim::entity_store::EntityStore,
     voxel_anims: &VoxelAnimStore,
     terrain_objects: &TerrainObjectStore,

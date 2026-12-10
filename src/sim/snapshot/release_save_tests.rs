@@ -94,6 +94,8 @@ released_saves! {
     phobos_ore_spawners_0e5acfe8e: "phobos-ore-spawners-0e5acfe8e", 0xCD11_912E, Skirmish;
     phobos_pip_scale_b6e9c163d: "phobos-pip-scale-b6e9c163d", 0xB79B_9874, Skirmish;
     main_2eb13ccd5f: "main-2eb13ccd5f", 0xF14A_5A5B, Skirmish;
+    phobos_jumpjet_climb: "phobos-jumpjet-climb", 0xF7DB_4561, Skirmish;
+    per_factory_5b310138a: "per-factory-5b310138a", 0xD0D3_C2A0, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

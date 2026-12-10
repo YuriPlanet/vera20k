@@ -14,8 +14,8 @@ use crate::app::state::CapturePresentation;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::ui::chat_translation::ChatTranslation;
 use crate::ui::main_menu_dialogs::options::{
-    ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId, SidebarColumns, SidebarSize,
-    Zoom,
+    ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId, LeftSupportPowerLayout,
+    LeftSupportPowerScale, SidebarColumns, SidebarSize, Zoom,
 };
 use crate::ui::main_menu_shell::MainMenuTypedCode;
 use crate::ui::movies_credits_shell::{MovieCatalog, MovieEntry, MovieProgress};
@@ -292,6 +292,19 @@ pub(crate) struct RetailOptionsProfile {
     /// 0, off, by default; read as
     /// [`crate::rules::personal_rules::admitted_superweapon_limit`] admits it.
     superweapon_limit: u8,
+    /// `[VERA] SuperweaponLimits=`: the Game Options' Superweapons page, the
+    /// most of each superweapon one house may hold and 0 to keep that
+    /// superweapon out of the game. `Name=Value` pairs, read by
+    /// [`crate::rules::personal_rules::parse_superweapon_limits`].
+    superweapon_limits: std::collections::BTreeMap<String, u8>,
+    /// `[VERA] FixOriginalBugs=`: the skirmish Game Options' Fix Original
+    /// Gameplay Bugs box. The original engine's gameplay bugs and rules data
+    /// slips that VERA has fixes for play fixed
+    /// (`docs/en/original-bug-fixes.md`). Like Terrain Deformation it changes
+    /// the rules each new game reads
+    /// ([`crate::rules::personal_rules::PersonalRules::set_fix_original_bugs`]).
+    /// Off by default.
+    fix_original_bugs: bool,
     /// `[VERA] WasmBudget=`: the Wasm mod module's operations per frame in
     /// place of the mod's own (RFC 0001 15.4); 0, the mod's, by default.
     wasm_budget: u32,
@@ -473,11 +486,33 @@ pub(crate) struct RetailOptionsProfile {
     /// while `experimental_master` holds. Off by default. Client presentation
     /// only: each player picks their own, outside the game's sync.
     sidebar_six_tabs: bool,
+    /// `[VERA] PerFactoryQueues=`: every factory building has its own
+    /// production queue (`sim::production::per_factory`), while
+    /// `experimental_master` holds. Off by default. A rule switch
+    /// (`rules::personal_rules`): offline scenarios read it as `[General]
+    /// PerFactoryQueues=yes`; network rooms and a launcher's network matches
+    /// play without it.
+    per_factory_queues: bool,
     /// `[VERA] TouchHudCompactDrawers=`: in 6-tab mode on Android, keep the
     /// non-production Touch HUD drawers (Orders, Teams, Units, Powers) on the
     /// 4-tab width rules instead of stretching them to 6-tab width. On by
     /// default while `effective_six_tabs()` holds.
     touch_hud_compact_drawers: bool,
+    /// `[VERA] LeftSupportPowerBar=`: moves support powers and superweapons
+    /// to an unlimited multi-column C&C 3-style left sidebar (1 slot per
+    /// provider building), while `experimental_master` holds. Off by default.
+    /// Client presentation only: outside the game's simulation and sync.
+    left_support_power_bar: bool,
+    /// `[VERA] LeftSupportPowerLayout=`: `split` (default) or `flow` column
+    /// arrangement for the experimental left support powers sidebar.
+    left_support_power_layout: LeftSupportPowerLayout,
+    /// `[VERA] LeftSupportPowerScale=`: `75` (default) or `100` percent cameo
+    /// scale for the experimental left support powers sidebar.
+    left_support_power_scale: LeftSupportPowerScale,
+    /// `[VERA] LeftSupportPowerNumbers=`: show `#1..#N` silo index badges on
+    /// multi-silo slots in the experimental left support powers sidebar.
+    /// Default off.
+    left_support_power_numbers: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -559,8 +594,10 @@ impl Default for RetailOptionsProfile {
             minimap_beacons: false,
             shift_queue_count: DEFAULT_SHIFT_QUEUE_COUNT,
             terrain_deformation: false,
+            fix_original_bugs: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
+        superweapon_limits: std::collections::BTreeMap::new(),
             wasm_budget: 0,
             autosave_minutes: 0,
             save_compression: false,
@@ -594,7 +631,12 @@ impl Default for RetailOptionsProfile {
             superweapon_building_timers: false,
             experimental_master: false,
             sidebar_six_tabs: false,
+            per_factory_queues: false,
             touch_hud_compact_drawers: true,
+            left_support_power_bar: false,
+            left_support_power_layout: LeftSupportPowerLayout::default(),
+            left_support_power_scale: LeftSupportPowerScale::default(),
+            left_support_power_numbers: false,
         }
     }
 }
@@ -611,7 +653,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 64],
+    pub(crate) vera: [(&'static str, String); 71],
 }
 
 impl RetailOptionsLoad {
@@ -899,6 +941,10 @@ impl RetailOptionsProfile {
             self.superweapon_limit = crate::rules::personal_rules::admitted_superweapon_limit(
                 vera.read_int("SuperweaponLimit", i32::from(self.superweapon_limit)),
             );
+            self.superweapon_limits = crate::rules::personal_rules::parse_superweapon_limits(
+                &vera.read_string("SuperweaponLimits", "", 512),
+            );
+            self.fix_original_bugs = vera.read_bool("FixOriginalBugs", self.fix_original_bugs);
             self.wasm_budget =
                 u32::try_from(vera.read_int("WasmBudget", self.wasm_budget as i32)).unwrap_or(0);
             self.auto_repair = vera.read_bool("AutoRepair", self.auto_repair);
@@ -934,8 +980,20 @@ impl RetailOptionsProfile {
             self.experimental_master =
                 vera.read_bool("ExperimentalMaster", self.experimental_master);
             self.sidebar_six_tabs = vera.read_bool("SidebarSixTabs", self.sidebar_six_tabs);
+            self.per_factory_queues = vera.read_bool("PerFactoryQueues", self.per_factory_queues);
             self.touch_hud_compact_drawers =
                 vera.read_bool("TouchHudCompactDrawers", self.touch_hud_compact_drawers);
+            self.left_support_power_bar =
+                vera.read_bool("LeftSupportPowerBar", self.left_support_power_bar);
+            if let Some(layout) = vera.read_name("LeftSupportPowerLayout", 24) {
+                self.left_support_power_layout = LeftSupportPowerLayout::from_ini_value(layout);
+            }
+            self.left_support_power_scale = LeftSupportPowerScale::from_ini_value(vera.read_int(
+                "LeftSupportPowerScale",
+                self.left_support_power_scale.ini_value(),
+            ));
+            self.left_support_power_numbers =
+                vera.read_bool("LeftSupportPowerNumbers", self.left_support_power_numbers);
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1211,14 +1269,44 @@ impl RetailOptionsProfile {
                     format_bool(self.sidebar_six_tabs).to_string(),
                 ),
                 (
+                    "PerFactoryQueues",
+                    format_bool(self.per_factory_queues).to_string(),
+                ),
+                (
                     "TouchHudCompactDrawers",
                     format_bool(self.touch_hud_compact_drawers).to_string(),
+                ),
+                (
+                    "LeftSupportPowerBar",
+                    format_bool(self.left_support_power_bar).to_string(),
+                ),
+                (
+                    "LeftSupportPowerLayout",
+                    self.left_support_power_layout.ini_value().to_owned(),
+                ),
+                (
+                    "LeftSupportPowerScale",
+                    self.left_support_power_scale.ini_value().to_string(),
+                ),
+                (
+                    "LeftSupportPowerNumbers",
+                    format_bool(self.left_support_power_numbers).to_string(),
                 ),
                 (
                     "TerrainDeformation",
                     format_bool(self.terrain_deformation).to_string(),
                 ),
                 ("SuperweaponLimit", self.superweapon_limit.to_string()),
+                (
+                    "SuperweaponLimits",
+                    crate::rules::personal_rules::format_superweapon_limits(
+                        &self.superweapon_limits,
+                    ),
+                ),
+                (
+                    "FixOriginalBugs",
+                    format_bool(self.fix_original_bugs).to_string(),
+                ),
                 ("WasmBudget", self.wasm_budget.to_string()),
                 (
                     "SkirmishCheats",
@@ -1556,6 +1644,21 @@ impl RetailOptionsProfile {
     pub(crate) fn superweapon_limit(&self) -> u8 {
         self.superweapon_limit
     }
+    /// The Game Options' Superweapons page, keyed by the name `SuperWeapon=`
+    /// writes.
+    pub(crate) fn superweapon_limits(&self) -> &std::collections::BTreeMap<String, u8> {
+        &self.superweapon_limits
+    }
+
+    pub(crate) fn set_superweapon_limits(
+        &mut self,
+        limits: std::collections::BTreeMap<String, u8>,
+    ) {
+        self.superweapon_limits = limits;
+    }
+    pub(crate) fn fix_original_bugs(&self) -> bool {
+        self.fix_original_bugs
+    }
     pub(crate) fn wasm_budget(&self) -> u32 {
         self.wasm_budget
     }
@@ -1662,6 +1765,11 @@ impl RetailOptionsProfile {
     pub(crate) fn effective_six_tabs(&self) -> bool {
         self.experimental_master && self.sidebar_six_tabs
     }
+    /// Whether the next offline scenario plays per-factory queues: their box
+    /// under the experimental master switch.
+    pub(crate) fn effective_per_factory_queues(&self) -> bool {
+        self.experimental_master && self.per_factory_queues
+    }
     /// Whether non-production Touch HUD drawers keep 4-tab width while 6-tab
     /// mode is active.
     #[cfg_attr(
@@ -1674,6 +1782,24 @@ impl RetailOptionsProfile {
     )]
     pub(crate) fn effective_compact_non_build_drawers(&self) -> bool {
         self.effective_six_tabs() && self.touch_hud_compact_drawers
+    }
+
+    /// Whether the experimental Left Support Powers sidebar draws: its box
+    /// under the experimental master switch.
+    pub(crate) fn effective_left_sw_bar(&self) -> bool {
+        self.experimental_master && self.left_support_power_bar
+    }
+
+    pub(crate) fn left_support_power_layout(&self) -> LeftSupportPowerLayout {
+        self.left_support_power_layout
+    }
+
+    pub(crate) fn left_support_power_scale(&self) -> LeftSupportPowerScale {
+        self.left_support_power_scale
+    }
+
+    pub(crate) fn left_support_power_numbers(&self) -> bool {
+        self.left_support_power_numbers
     }
 
     /// Whether an Options page box shows ticked from the profile: false for
@@ -1783,6 +1909,9 @@ macro_rules! stored_box {
             C::TouchHudCompactDrawers => $($borrow)+ $profile.touch_hud_compact_drawers,
             C::ExperimentalMaster => $($borrow)+ $profile.experimental_master,
             C::SidebarSixTabs => $($borrow)+ $profile.sidebar_six_tabs,
+            C::PerFactoryQueues => $($borrow)+ $profile.per_factory_queues,
+            C::LeftSupportPowerBar => $($borrow)+ $profile.left_support_power_bar,
+            C::LeftSupportPowerNumbers => $($borrow)+ $profile.left_support_power_numbers,
         })
     }};
 }
@@ -1874,6 +2003,16 @@ impl RetailOptionsProfile {
     /// The Options page's House Color Strength slider.
     pub(crate) fn choose_house_color_strength(&mut self, strength: u8) {
         self.house_color_strength = strength;
+    }
+
+    /// The Experimental page's Left Support Powers layout mode.
+    pub(crate) fn choose_left_support_power_layout(&mut self, layout: LeftSupportPowerLayout) {
+        self.left_support_power_layout = layout;
+    }
+
+    /// The Experimental page's Left Support Powers cameo scale.
+    pub(crate) fn choose_left_support_power_scale(&mut self, scale: LeftSupportPowerScale) {
+        self.left_support_power_scale = scale;
     }
 
     /// The Options page's Language list, once the language is in use.
@@ -2013,10 +2152,12 @@ impl RetailOptionsProfile {
         &mut self,
         superweapon_limit: u8,
         terrain_deformation: bool,
+        fix_original_bugs: bool,
         skirmish_cheats: bool,
     ) {
         self.superweapon_limit = superweapon_limit;
         self.terrain_deformation = terrain_deformation;
+        self.fix_original_bugs = fix_original_bugs;
         self.skirmish_cheats = skirmish_cheats;
     }
 
@@ -3319,17 +3460,21 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
         let defaults = read(b"");
         assert!(!defaults.terrain_deformation && !defaults.skirmish_cheats);
-        let mut profile = read(b"[VERA]\nTerrainDeformation=yes\n");
-        assert!(profile.terrain_deformation);
+        assert!(!defaults.fix_original_bugs);
+        let mut profile = read(b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\n");
+        assert!(profile.terrain_deformation && profile.fix_original_bugs);
         assert!(!profile.skirmish_cheats);
         profile.skirmish_cheats = true;
         let written = profile.transform_settings(b"");
         let enabled = read(&written);
         assert!(enabled.terrain_deformation && enabled.skirmish_cheats);
+        assert!(enabled.fix_original_bugs);
         profile.terrain_deformation = false;
+        profile.fix_original_bugs = false;
         profile.skirmish_cheats = false;
         let disabled = read(&profile.transform_settings(&written));
         assert!(!disabled.terrain_deformation && !disabled.skirmish_cheats);
+        assert!(!disabled.fix_original_bugs);
     }
 
     #[test]
@@ -3351,5 +3496,73 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let reloaded_off = read(&compact_off.transform_settings(b""));
         assert!(!reloaded_off.touch_hud_compact_drawers);
         assert!(!reloaded_off.effective_compact_non_build_drawers());
+    }
+
+    #[test]
+    fn per_factory_queues_need_the_master_switch_and_round_trip() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert!(
+            !read(b"").effective_per_factory_queues(),
+            "both default off"
+        );
+        let mut profile = read(b"[VERA]\nExperimentalMaster=no\nPerFactoryQueues=yes\n");
+        assert!(profile.per_factory_queues, "the box keeps its tick");
+        assert!(
+            !profile.effective_per_factory_queues(),
+            "the master switch is off"
+        );
+        profile.experimental_master = true;
+        let reloaded = read(&profile.transform_settings(b""));
+        assert!(reloaded.experimental_master && reloaded.effective_per_factory_queues());
+        assert!(
+            !reloaded.effective_six_tabs(),
+            "each box keeps its own tick"
+        );
+    }
+
+    #[test]
+    fn left_support_power_bar_needs_master_switch_and_round_trips_all_three_keys() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        let defaults = read(b"");
+        assert!(!defaults.effective_left_sw_bar());
+        assert_eq!(
+            defaults.left_support_power_layout(),
+            LeftSupportPowerLayout::Split
+        );
+        assert_eq!(
+            defaults.left_support_power_scale(),
+            LeftSupportPowerScale::Compact75
+        );
+        assert!(!defaults.left_support_power_numbers());
+        let mut profile = read(
+            b"[VERA]\nExperimentalMaster=no\nLeftSupportPowerBar=yes\n\
+              LeftSupportPowerLayout=flow\nLeftSupportPowerScale=100\n\
+              LeftSupportPowerNumbers=yes\n",
+        );
+        assert!(profile.left_support_power_bar, "the box keeps its tick");
+        assert!(profile.left_support_power_numbers());
+        assert!(!profile.effective_left_sw_bar(), "the master switch is off");
+        assert_eq!(
+            profile.left_support_power_layout(),
+            LeftSupportPowerLayout::Flow
+        );
+        assert_eq!(
+            profile.left_support_power_scale(),
+            LeftSupportPowerScale::Full100
+        );
+        profile.experimental_master = true;
+        let reloaded = read(&profile.transform_settings(b""));
+        assert!(reloaded.effective_left_sw_bar());
+        assert!(reloaded.left_support_power_numbers());
+        assert_eq!(
+            reloaded.left_support_power_layout(),
+            LeftSupportPowerLayout::Flow
+        );
+        assert_eq!(
+            reloaded.left_support_power_scale(),
+            LeftSupportPowerScale::Full100
+        );
     }
 }

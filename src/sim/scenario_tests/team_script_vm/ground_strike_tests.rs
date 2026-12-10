@@ -2,6 +2,7 @@
 //! House4F8A00/4FEA60 ->FactoryAI4500F0 ->Recruit6EAA90 ->Script0/6ED090.
 //! Instructions establish the expected loop; this is a Rust production witness.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::headless_scenario::{battle_session, load_session};
 use crate::rules::rule_policy::RulePolicy;

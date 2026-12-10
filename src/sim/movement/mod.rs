@@ -65,6 +65,8 @@ pub mod foot_path;
 pub(crate) use foot_path::foot_can_reach_navigation_cell;
 #[cfg(all(test, tests_sim_movement))]
 mod foot_path_window_tests;
+#[cfg(all(test, tests_sim_movement))]
+mod navcom_threat_tests;
 pub(crate) use drive_locomotion::drive_do_turn;
 #[cfg(test)] // shared by test groups
 pub(crate) mod approach_oracle_seam;
@@ -73,8 +75,9 @@ pub(crate) use foot_path::Code2Chain;
 pub use foot_path::FindPathResult;
 #[cfg(test)]
 pub(crate) use foot_path::FootPathOutcome;
-pub(crate) use foot_path::coord_cell;
-pub(crate) use track_fresh::{BlockingObject, ProcessMovementArgs};
+pub use foot_path::coord_cell;
+pub(crate) use track_fresh::{ProcessMovementArgs};
+pub use track_fresh::BlockingObject;
 mod foot_range_stop;
 mod foot_speed;
 pub mod ground_pose;
@@ -86,6 +89,8 @@ pub(crate) mod locomotor_owner;
 pub(crate) mod locomotor_ready;
 mod locomotor_turn;
 pub(crate) use locomotor_turn::locomotor_do_turn;
+#[cfg(any(test, feature = "test-support"))]
+pub use locomotor_turn::locomotor_do_turn_for_test;
 mod mech;
 pub(crate) use mech::MechHead;
 pub mod motion_query;
@@ -113,7 +118,8 @@ pub(crate) mod ready_producer;
 mod scatter;
 #[cfg(test)]
 pub(crate) use infantry_scatter::answered_process;
-pub(crate) use scatter::{DamageRetaliation, ScatterFlags};
+pub(crate) use scatter::{DamageRetaliation};
+pub use scatter::ScatterFlags;
 mod burrowing;
 #[cfg(all(test, tests_sim_movement))]
 mod burrowing_tests;
@@ -215,7 +221,7 @@ pub(crate) use teleport_chrono::chrono_place;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use teleport_chrono::chrono_update_position;
 pub(crate) use track_continuation::begin_track_end_continuation;
-pub(crate) use track_fresh::find_blocking_object;
+pub use track_fresh::find_blocking_object;
 pub(crate) use track_fresh::scatter_cell_contacts;
 pub(crate) use track_host::force_track;
 pub(crate) use track_host::track_process_prefix;

@@ -440,6 +440,10 @@ pub(crate) const DEFAULT_TECH_LEVEL: i32 = 255;
 /// stores it (`0x00710D28`).
 pub(crate) const DEFAULT_LEPTON_MIND_CONTROL_OFFSET: i32 = 70;
 
+/// Phobos `TechnoTypeExt::MaxGuardRange` constructor value, `Leptons(4096)`
+/// (`src/Ext/TechnoType/Body.h`): 16 cells.
+pub(crate) const DEFAULT_MAX_GUARD_RANGE_LEPTONS: i32 = 4096;
+
 /// Immutable building-type inputs for the separate hidden-object cell counter.
 ///
 /// Missing numbered offsets remain `None` in their native slot instead of being
@@ -769,6 +773,13 @@ pub struct ObjectType {
     placement_preview_palette: Option<String>,
     /// `PlacementPreview.Translucency=`, unset inherits the rules global.
     placement_preview_translucency: Option<crate::rules::phobos_placement_preview::Translucency>,
+    /// Phobos `StartFacing=` (BuildingType): the direction the building
+    /// starts in, in 256ths of a circle. `None` inherits
+    /// `[General] BuildingStartFacing=`.
+    start_facing: Option<i32>,
+    /// Phobos `StartFacing.Random=` (BuildingType). `None` inherits
+    /// `[General] BuildingStartFacing.Random=`.
+    start_facing_random: Option<bool>,
     /// Canonical Speed percent,0..100 (0 is immobile). TechnoType
     /// ReadINI71464A retains the prior value for -1 across rules passes.
     /// Whole-lepton Type+678 conversion belongs to util::fixed_math.
@@ -955,11 +966,12 @@ pub struct ObjectType {
     /// that precedes an Arctic SHP mutation.
     voxel_image_load: Option<String>,
     pub(crate) voxel_model_slots: super::voxel_model_plan::ModelSlots,
-    /// Signed Power read result for Buildings. Constructor45DEF6/45DEFC
+    /// Signed `Power=` read result. For Buildings, constructor45DEF6/45DEFC
     /// starts output/drain at0;461060..4610A0 passes their reconstructed
     /// signed value to ReadInt5276D0. The existing reached-history reader
-    /// retains that value; power consumers split generation from wrapping
-    /// negated consumption.
+    /// retains that value; building consumers split generation from wrapping
+    /// negated consumption. Phobos' `UnitPowerDrain` also reads it for present
+    /// infantry, vehicles and aircraft.
     /// Source: building_power_status.json reader_controls.
     pub power: i32,
     /// BuildingType `ExtraPower=` output `+0xEE8` and drain `+0xEEC`, the
@@ -1066,6 +1078,12 @@ pub struct ObjectType {
     /// The same retained reader stores at713109. Capture708DC0 falls to
     /// Enter709020 for -1; registered scalars queue without a Main draw.
     voice_capture: Option<String>,
+    /// Phobos `AircraftTypeExt` `VoicePickup` (NullableIdx<VocClass>): a
+    /// `Carryall=` aircraft's response to a pick-up order replaces the
+    /// VoiceMove response (`TechnoClass_ResponseMove @ 0x708FC0`, hook
+    /// 0x708FC0 skips to 0x709015). Resolved by
+    /// `bind_order_voice_references`; `None` keeps the VoiceMove list.
+    voice_pickup: Option<String>,
     /// Ares TechnoTypeExt `VoiceRepair` (ValueableIdx<VocClass>, unset -1):
     /// the attack voice of a repairing weapon (TechnoClass_SelectFiringVoice
     /// 1004B1D0, hook 0x7090A8).
@@ -1300,6 +1318,17 @@ pub struct ObjectType {
     /// Scan radius in cells for auto-targeting idle enemies. If None, defaults
     /// to the primary weapon's range at runtime.
     pub guard_range: Option<SimFixed>,
+    /// Phobos `AreaGuardRange=` (`TechnoTypeExt::AreaGuardRange`, a
+    /// `Nullable<Leptons>`): overrides [`Self::guard_range`] while the object's
+    /// current mission is Area Guard. `None` keeps the native value, while
+    /// `Some(0)` is an explicit zero and therefore falls back to the widest
+    /// weapon range. Read in cells; stored in leptons.
+    pub area_guard_range: Option<i32>,
+    /// Phobos `MaxGuardRange=` (`TechnoTypeExt::MaxGuardRange`, a
+    /// `Valueable<Leptons>` whose constructor value is
+    /// [`DEFAULT_MAX_GUARD_RANGE_LEPTONS`]): the cap applied after the native
+    /// Area Guard/Patrol range is doubled. Read in cells; stored in leptons.
+    pub max_guard_range: i32,
     /// Range bonus (in cells) added to the weapon's max range when firing at
     /// high-flying targets. Read from `AirRangeBonus=` in the unit section.
     /// None means no bonus.
@@ -1489,6 +1518,13 @@ pub struct ObjectType {
     /// When true, this unit does NOT appear on enemy radar even when in line of sight.
     /// RadarInvisible= in rules.ini. Used by subs, Night Hawk, dolphins, giant squid.
     pub radar_invisible: bool,
+    /// Phobos `RadarInvisibleToHouse=` (`TechnoTypeExt::RadarInvisibleToHouse`,
+    /// `src/Ext/TechnoType/Body.cpp`): the houses a `RadarInvisible=` type's
+    /// live-radar pixels are hidden from, replacing the stock non-owner and
+    /// non-allied test in `RenderCellPixel` (`src/Ext/Techno/Hooks.cpp`, hook
+    /// `0x655DDD`).
+    /// `RadarInvisible=` gates it; an absent value means enemies.
+    pub radar_invisible_to_house: crate::rules::phobos_shields::AffectedHouse,
     /// `RadarVisible=`. In active `RenderCellPixel` this restores an otherwise
     /// skipped Insignificant/passive-owner entry. It does not override shroud
     /// or an earlier hostile `RadarInvisible` rejection.
@@ -1815,8 +1851,29 @@ pub struct ObjectType {
     /// nine parameters below rather than a gate on them.
     pub jumpjet: bool,
     /// The `TechnoTypeClass+0xD70..+0xD90` jumpjet block. Present on every
-    /// type, as in gamemd; only the Jumpjet locomotor ever reads it.
+    /// type, as in gamemd; only the Jumpjet locomotor ever reads it. Seeded
+    /// from `[JumpjetControls]` only when Phobos is on.
     pub jumpjet_params: JumpjetParams,
+    /// The per-type jumpjet keys read over the constructor seeds, for a game
+    /// that keeps Phobos off.
+    pub jumpjet_params_stock: JumpjetParams,
+    /// Phobos `JumpjetClimbIgnoreBuilding=`: when flying over a building,
+    /// measure the reference height from the terrain floor instead of the
+    /// building top. Resolved from `[General]` when the type omits it.
+    pub jumpjet_climb_ignore_building: bool,
+    /// Phobos `JumpjetRotateOnCrash=`, defaulting to
+    /// `[JumpjetControls] RotateOnCrash=`.
+    pub jumpjet_rotate_on_crash: bool,
+    /// Phobos `JumpjetAllowLayerDeviation=`, defaulting to
+    /// `[JumpjetControls] AllowLayerDeviation=`.
+    pub jumpjet_allow_layer_deviation: bool,
+    /// Phobos `CrashROT=`: the crash fall's `FacingClass::SetROT` turn rate.
+    /// `-1` keeps the stock `0x2D00` spin.
+    pub jumpjet_crash_rot: i32,
+    /// Phobos `NoTurret.TrackTarget=`: an `OmniFire=yes` weapon's `REARM`
+    /// answer may turn the hull too, instead of only `OK`. `None` inherits
+    /// `[General] NoTurret.TrackTarget=`.
+    pub no_turret_track_target: Option<bool>,
 
     // -- Deploy / undeploy fields --
     /// `DeploysInto=` (+404), the BuildingType this unit deploys into (AMCV
@@ -2638,6 +2695,13 @@ pub struct ObjectType {
     /// `RuleSet` projects it whenever it installs one; no ART answers false.
     silo_damage: bool,
 
+    /// Phobos ART `Refinery.UseNormalActiveAnim=`: a refinery opens with the
+    /// ordinary active-anim slots and keeps them as storage changes, instead
+    /// of the storage-tier slot the original picks (`0x445FE4`, `0x450DAA`).
+    /// Derived from the installed ART like [`Self::silo_damage`]; the caller
+    /// gates it on `RuleSet::phobos()`.
+    refinery_use_normal_active_anim: bool,
+
     /// Last nonempty Palette request from the reached TechnoType ReadINI
     /// passes. This is binding metadata, not proof that its asset loaded:
     /// native717820 stores null if6263D0 cannot load the named group.
@@ -2652,6 +2716,12 @@ pub struct ObjectType {
     /// (`Simulation::grand_opening`), and releases that sight when it dies or
     /// leaves the map.
     pub reveal_to_all: bool,
+
+    /// Phobos `RevealToAll.Radius=`: the radius in cells its `RevealToAll=`
+    /// reveal passes to `UpdateSight` (`0x446816`, `0x4ADE55`); `None` uses
+    /// `Sight=` (`BuildingTypeExt::RevealToAll_Radius.Get(pType->Sight)`).
+    /// Read through `phobos_read`, so the key itself selects Phobos.
+    reveal_to_all_radius: Option<i32>,
 
     // -- Naval flags --
     /// Building requires water placement (WaterBound=yes in INI).

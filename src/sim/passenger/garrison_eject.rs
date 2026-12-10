@@ -318,11 +318,12 @@ fn place_garrison_passenger_at_cell(
         // 45811B..45813E: Scatter completes first, then Remove(-1,0)
         // and QueueMission(Hunt,0). Do not replace Scatter with Hunt.
         let placement_scope_depth = sim.object_placement_scope_depth();
-        sim.team_script_vm.leave_team(
+        crate::sim::teams::leave_team(
             placement_scope_depth,
             &mut sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.session,
+            &mut *sim.team_script_vm,
             &sim.houses,
             &mut sim.trigger_runtime,
             passenger_id,
@@ -419,7 +420,7 @@ fn eject_garrison_passengers_at_edges(
         // NPatch (NPExt item 52, #2967): a manual Release order with no
         // ring exit leaves the garrison inside instead of silently
         // UnIniting every occupant without a kill record.
-        if rules.npatch_fixes() && matches!(mode, GarrisonEjectMode::Release) {
+        if rules.keeps_garrison_without_exit() && matches!(mode, GarrisonEjectMode::Release) {
             return Some(0);
         }
         // 458180..458190: no exit and not interior -> KillOccupants(NULL),
@@ -495,7 +496,8 @@ fn eject_garrison_passengers_at_edges(
 /// Record_The_Kill (vt+0xE0) with the occupant as the killer
 /// (`0x004586CA..0x004586D9`). gamemd swaps the two there: the assaulter is
 /// booked as lost to each occupant he kills, and the occupant earns the
-/// experience. Ares fixes the swap (`1005C510`, hook `0x004586D6`).
+/// experience. Ares fixes the swap (`1005C510`, hook `0x004586D6`), and so
+/// does Fix Original Gameplay Bugs.
 pub(crate) fn kill_building_occupants(
     sim: &mut Simulation,
     building_id: u64,
@@ -503,6 +505,7 @@ pub(crate) fn kill_building_occupants(
     mut context: UninitContext<'_>,
 ) {
     let ares = context.rules().ares_form();
+    let books_assaulter = context.rules().books_assault_kills_to_assaulter();
     let Some(building) = sim.substrate.entities.get_mut(building_id) else {
         return;
     };
@@ -549,6 +552,8 @@ pub(crate) fn kill_building_occupants(
                     building_id,
                 );
                 sim.apply_call_follow_ups(context.rules(), context.effects());
+            }
+            if books_assaulter {
                 // Ares 3.0 1005C510 (hook 0x4586D6) books the occupant as
                 // killed by the assaulter, as it is UnInit next.
                 sim.record_the_kill(
@@ -652,7 +657,10 @@ pub(crate) fn sell_building_occupants(
     };
     // NPatch (NPExt item 52, #2967): the Release arm's no-exit path is a
     // no-op, so the wrapper must not clear the occupant vector.
-    if rules.npatch_fixes() && matches!(mode, GarrisonEjectMode::Release) && ejected == 0 {
+    if rules.keeps_garrison_without_exit()
+        && matches!(mode, GarrisonEjectMode::Release)
+        && ejected == 0
+    {
         return 0;
     }
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {

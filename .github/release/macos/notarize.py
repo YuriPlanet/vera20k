@@ -14,6 +14,7 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import plistlib
 import shlex
 import shutil
 import subprocess
@@ -55,6 +56,23 @@ def stapler(action: str, image: Path, *, attempts: int = 5, wait: float = 30) ->
         print(f"stapler {action} could not reach Apple (attempt {attempt} of {attempts}); "
               f"trying again in {wait:.0f} s.", flush=True)
         time.sleep(wait)
+
+
+# The game's app. The launcher's disk image passes its own (release.yml).
+GAME_APP = "VERA20K.app"
+
+
+def bundle_program(app: Path) -> Path:
+    """The executable a regular app bundle names in its Info.plist."""
+    plist = app / "Contents/Info.plist"
+    if app.is_symlink() or not app.is_dir() or plist.is_symlink() or not plist.is_file():
+        raise RuntimeError(f"The disk image does not contain the expected {app.name}.")
+    with plist.open("rb") as stream:
+        name = plistlib.load(stream).get("CFBundleExecutable")
+    program = app / "Contents/MacOS" / name if isinstance(name, str) and name else None
+    if program is None or "/" in name or program.is_symlink() or not program.is_file():
+        raise RuntimeError(f"{app.name} lacks the program its Info.plist names.")
+    return program
 
 
 @contextmanager
@@ -139,7 +157,8 @@ def submit_and_wait(image: Path, keychain: Path, records: Path, timeout: str) ->
     return submission
 
 
-def notarize(image: Path, output: Path, records: Path, identity: str, team: str, timeout: str):
+def notarize(image: Path, output: Path, records: Path, identity: str, team: str, timeout: str,
+             app_name: str = GAME_APP):
     if not image.is_file() or output.exists():
         raise RuntimeError("Expected an input image and a new output path.")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -162,13 +181,12 @@ def notarize(image: Path, output: Path, records: Path, identity: str, team: str,
             command(["hdiutil", "convert", str(image), "-format", "UDRW", "-o", str(writable)])
             command(["hdiutil", "attach", "-nobrowse", "-readwrite", "-mountpoint", str(mount), str(writable)])
             try:
-                image_app = mount / "VERA20K.app"
-                if image_app.is_symlink() or not (image_app / "Contents/MacOS/VERA20K").is_file():
-                    raise RuntimeError("The disk image does not contain the expected VERA20K app.")
+                image_app = mount / app_name
+                bundle_program(image_app)
                 # Sign on the runner's native filesystem, then package the sealed
                 # bundle. Updating a Mach-O signature on the mounted image can
                 # fail in the Code Signing subsystem even when the key works.
-                app = work / "VERA20K.app"
+                app = work / app_name
                 command(["ditto", str(image_app), str(app)])
                 command(["codesign", "--force", "--options", "runtime", "--timestamp", "--sign", identity,
                          "--keychain", str(keychain), str(app)])
@@ -189,11 +207,11 @@ def notarize(image: Path, output: Path, records: Path, identity: str, team: str,
             submit_and_wait(output, keychain, records, timeout)
         # No signing credentials remain when the distribution checks run.
         stapler("staple", output)
-        verify_distribution(output)
+        verify_distribution(output, app_name=app_name)
     print("Developer ID signing, notarization and ticket validation succeeded.", flush=True)
 
 
-def verify_distribution(image: Path, *, smoke_test: bool = False):
+def verify_distribution(image: Path, *, smoke_test: bool = False, app_name: str = GAME_APP):
     """Require valid signatures and Apple's ticket without changing the image.
 
     Promotion and signing never execute the payload. Only the separate updater
@@ -210,10 +228,8 @@ def verify_distribution(image: Path, *, smoke_test: bool = False):
         mount = Path(temporary)
         command(["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", str(mount), str(image)])
         try:
-            app = mount / "VERA20K.app"
-            program = app / "Contents/MacOS/VERA20K"
-            if app.is_symlink() or not program.is_file():
-                raise RuntimeError("The disk image does not contain the expected VERA20K app.")
+            app = mount / app_name
+            program = bundle_program(app)
             command(["codesign", "--verify", "--strict", "--verbose=2", str(app)])
             command(["spctl", "--assess", "--type", "execute", "--verbose=4", str(app)])
             if smoke_test:
@@ -238,12 +254,18 @@ def main():
     verify = operations.add_parser("verify", help="Verify an existing image without signing credentials")
     verify.add_argument("image", type=Path)
     verify.add_argument("--smoke-test", action="store_true", help="Run the verified app's help command")
+    for operation in (signing, verify):
+        operation.add_argument("--app", default=GAME_APP, help="The app on the image (default: %(default)s)")
     args = parser.parse_args()
+    if not args.app.endswith(".app") or "/" in args.app or args.app.startswith("."):
+        parser.error("--app takes the name of an app at the top of the image")
     if args.operation == "verify":
-        verify_distribution(args.image.absolute(), smoke_test=args.smoke_test)
+        if args.smoke_test and args.app != GAME_APP:
+            parser.error("--smoke-test runs only the game's help command")
+        verify_distribution(args.image.absolute(), smoke_test=args.smoke_test, app_name=args.app)
     else:
         notarize(args.image.resolve(), args.output.resolve(), args.records.resolve(),
-                 args.identity, args.team, args.timeout)
+                 args.identity, args.team, args.timeout, app_name=args.app)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@
 
 use crate::headless_scenario::{HeadlessScenario, SIM_TICK_MS, battle_session, load_session};
 use crate::sim::world::Simulation;
+use crate::sim::team_script_vm::TeamRosterVmForTest;
 
 /// XMP03T4 with the local house idle and three computer houses: Russia
 /// (Hard), Yuri (Normal) and France (Easy). Returns the computer houses.
@@ -218,7 +219,7 @@ fn retail_yuri_teams_attack() {
             "YENGINEER",
         ],
     );
-    let factory_scan = sim.direct_greatest_threat_for_test(
+    let factory_scan = sim.direct_greatest_threat(
         &resources.rules,
         None,
         spawned[5],
@@ -819,7 +820,7 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
     scenario
         .runtime
         .simulation
-        .team_script_vm_mut_for_test()
+        .team_script_vm_mut()
         .vm_mut_for_test()
         .seek_line_for_test(team, 1);
     let (mut ordered, mut deployed, mut done) = (None, None, None);

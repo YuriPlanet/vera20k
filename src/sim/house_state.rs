@@ -957,7 +957,7 @@ pub struct HouseState {
     /// `+0x565C`), owned by `sim::ai_team_creation`. Persisted and hashed
     /// (schema v238).
     #[serde(default)]
-    team_creation: crate::sim::ai_team_creation::HouseTeamCreation,
+    team_creation: crate::sim::teams::HouseTeamCreation,
     /// Native House bytes `+0x1EE`, `+0x1EF`, `+0x1F2`, and `+0x1F3`. All four
     /// persist, while Production, AutocreateAllowed, and AITriggersActive
     /// directly enter House CRC.
@@ -1403,9 +1403,7 @@ impl HouseState {
         &mut self.economy
     }
 
-    pub(crate) fn team_creation_mut(
-        &mut self,
-    ) -> &mut crate::sim::ai_team_creation::HouseTeamCreation {
+    pub(crate) fn team_creation_mut(&mut self) -> &mut crate::sim::teams::HouseTeamCreation {
         &mut self.team_creation
     }
 
@@ -2031,7 +2029,7 @@ impl HouseState {
         &self.enemy_search_timer
     }
 
-    pub const fn team_creation(&self) -> &crate::sim::ai_team_creation::HouseTeamCreation {
+    pub const fn team_creation(&self) -> &crate::sim::teams::HouseTeamCreation {
         &self.team_creation
     }
 
@@ -4486,5 +4484,28 @@ mod produced_total_tests {
             house.produced_total(&rules, ObjectCategory::Vehicle, true),
             2
         );
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl HouseState {
+    /// [`Self::initialize_scenario_parameters`] for a fixture's house.
+    pub fn initialize_scenario_parameters_for_test(
+        &mut self,
+        read: crate::map::houses::ScenarioHouseParameters,
+        campaign_player_difficulty: Option<HouseDifficulty>,
+        general: Option<&crate::rules::ruleset::GeneralRules>,
+    ) {
+        self.initialize_scenario_parameters(read, campaign_player_difficulty, general)
+    }
+
+    /// The house's team-creation state for a fixture to stage.
+    pub fn team_creation_mut_for_test(&mut self) -> &mut crate::sim::teams::HouseTeamCreation {
+        self.team_creation_mut()
+    }
+
+    /// [`Self::set_ai_triggers_active`] for a fixture's house.
+    pub fn set_ai_triggers_active_for_test(&mut self, active: bool) {
+        self.set_ai_triggers_active(active)
     }
 }

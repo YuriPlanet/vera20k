@@ -109,10 +109,11 @@ Part of the [NPExt bug-fix chains](npatch-features.md).
   native's remainder wrapped the index to 0 and every shot left the same side.
   Only units take it — the DESO and SHK are infantry and keep the native slot
   — the stored index stays 0/1, and a multi-slot burst is unchanged. VERA also
-  enables alternating launch sides by default for any `Burst=1` Unit weapon
-  with a non-zero lateral FLH via `[General] AlternateSingleBurstUnitSides=`
-  (default `yes`, set `no` for stock `gamemd.exe` behavior when `NPatch=yes`
-  is off).
+  alternates launch sides for any `Burst=1` Unit weapon with a non-zero
+  lateral FLH under [Fix Original Gameplay Bugs](original-bug-fixes.md), or
+  where `[General] AlternateSingleBurstUnitSides=yes`; an explicit `=no`
+  keeps stock `gamemd.exe` behavior even under that box (not under
+  `NPatch=yes`).
 
 ## Weapon, wave and projectile source, path and range
 

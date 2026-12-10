@@ -115,6 +115,12 @@ snapshot. Other included resources must match locally. Required game and mod
 assets still have to be installed. The game restores local INIs when leaving.
 Direct launcher sessions and authored LAN campaigns retain their own selection.
 
+Phobos `[$Include]` dependencies travel the same way in every build, and a
+`$Inherits=` expansion enters the snapshot's effective digest. A released build
+that expanded neither computes a different digest from the same mod, so a mixed
+room refuses Start as a rules difference, and a rollback plays that build's own
+expansion. Retail data carries neither key, so a retail room is unchanged.
+
 A recording of a room match keeps its verified INI snapshot, compressed, in
 the replay startup. Playback verifies and binds it before loading the map,
 including on an offline installation whose personal files have been restored.
@@ -210,8 +216,8 @@ and any other names its archive, such as `expandmd01.mix`, as holding other rule
 (`VERA:QuickMatchEditedFiles`). Neither is looked for with a mod, RA2 Mode, other INI
 roots or the Ares reader, whose hashes are not the original game's anyway. Terrain files
 in the game folder do not count: Quick Match's matches read the original terrain (above). Personal
-rules, Terrain Deformation, the Superweapon Limit, the Building Production Queue and
-Original AI need nothing: Quick Match's room has no
+rules, Terrain Deformation, the Superweapon Limit, the Building Production Queue,
+Fix Original Gameplay Bugs and Original AI need nothing: Quick Match's room has no
 [room rules](#room-rules), so its match plays without them. A difference none of
 these catches still meets the guest's admission: after `WOL:MatchErrorJoiningGame` its
 status page says the games differ (`VERA:MatchStartMismatch`), the log records both
@@ -1122,8 +1128,9 @@ the guest's live OptionsClass (`0x005E4DE1`). `game_speed` supplies the setup tr
 stock body omits the speed, so neither value acquires a second wire owner.
 
 A network room plays its host's rules (`skirmish_launch::HostRules`): the host's
-Terrain Deformation box, [Superweapon Limit](superweapon-limit.md) and
-[Building Production Queue](phobos-building-queue.md). They open as the
+Terrain Deformation box, [Superweapon Limit](superweapon-limit.md),
+[Building Production Queue](phobos-building-queue.md) and
+[Fix Original Gameplay Bugs](original-bug-fixes.md). They open as the
 host's skirmish Game Options and Options page have them, and the host can change them in
 the room's Game Options. They travel with the host's options, online as
 `launch.options.host_rules` ([lobby protocol](lobby-protocol.md)) and on LAN as
@@ -1195,6 +1202,12 @@ that carry it, says so and sends its options again with its other rules
 (`shell_network_setup::lobby_refused_newest_option`). A rollback of the game plays
 every room without it; a rollback of the lobby refuses it again, which the host's
 game handles the same way.
+[Fix Original Gameplay Bugs](original-bug-fixes.md) came next, as
+`host_rules.fix_original_bugs` (`true`, left out while off). Its rules data fixes and its
+`[General] FixOriginalBugs=yes` land in the scenario root, so the network rules digest
+covers it. An older guest cannot read options that carry it, and an older LAN guest is
+refused at the build check. The host's game turns it off first whenever the lobby refuses
+options that carry it, says so and sends its options again with its other rules.
 
 [No Harvester Auto-Attack](no-harvester-auto-attack.md) is a match option beside
 Harvester Truce, not one of these rules: the host ticks it on the first page of the

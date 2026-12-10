@@ -168,7 +168,7 @@ recorded beside its code as a sim-scale deviation (AGENTS.md) and listed here.
   object then has none until a hit makes it red, or yellow again after a
   repair.
 - **Teams update on their own turns**
-  ([team_ai.rs](../../src/sim/team_script_vm/team_ai.rs), `run_team_ai_pass`).
+  ([team_ai.rs](../../src/sim/team_script_vm/team_ai.rs), `team_ai_pass`).
   The original updates every team every frame. Here a team updates one frame
   in four, its own turn (the frame plus its id is a multiple of four), and on
   the other frames only for what cannot wait, on the frame it happens as in

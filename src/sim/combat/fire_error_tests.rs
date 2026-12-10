@@ -214,7 +214,9 @@ fn facts(input: &Value, ares: bool) -> FireFacts {
     });
     FireFacts {
         ares,
-        npatch: false,
+        refuses_shore_trees: false,
+        refuses_naval_targeting_cells: false,
+        refuses_crashing: false,
         kratos: flag(&input["kratos"]),
         phobos: false,
         class,

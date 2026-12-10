@@ -191,11 +191,12 @@ impl Simulation {
                 // `0x004D9736..0x004D9744`).
                 if all && !object_placement_scope_active(self.object_placement_scope.depth()) {
                     let placement_scope_depth = self.object_placement_scope_depth();
-                    self.team_script_vm.leave_team(
+                    crate::sim::teams::leave_team(
                         placement_scope_depth,
                         &mut self.substrate.entities,
                         &mut self.substrate.call_follow_ups,
                         &self.session,
+                        &mut *self.team_script_vm,
                         &self.houses,
                         &mut self.trigger_runtime,
                         stable_id,
@@ -575,7 +576,7 @@ impl Simulation {
                     passive_scan,
                     None,
                     context.rules.ares_form(),
-                    context.rules.npatch_fixes(),
+                    context.rules.keeps_interrupted_burst(),
                 );
             }
             if target_changed {

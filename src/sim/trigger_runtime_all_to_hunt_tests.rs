@@ -1,6 +1,7 @@
 //! Action6's original selector/ordinary Foot controls. Native Team/queue
 //! callbacks are bounded leaves; the connected retail test exercises their
 //! existing Rust owners, not a complete native ALL06 mission.
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::rule_policy::RulePolicy;

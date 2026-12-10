@@ -11,6 +11,8 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 pub(crate) mod ai_fire;
+#[cfg(any(test, feature = "test-support"))]
+pub use ai_fire::ai_fires_during_for_test;
 pub mod cell_grid;
 pub mod chrono_screen;
 pub mod chronosphere;
@@ -88,7 +90,7 @@ pub use two_stage::PaidSuperWeaponSelection;
 /// CanFireAt/preference path. In particular preferred/no-target results are
 /// not passed through a second, different target-policy decision.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SuperWeaponTargetSource {
+pub enum SuperWeaponTargetSource {
     Manual,
     Automatic,
     SelectedAutomatic,
@@ -491,7 +493,7 @@ impl SuperWeapons {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn map_mut_for_test(
+    pub fn map_mut_for_test(
         &mut self,
     ) -> &mut std::collections::BTreeMap<InternedId, HouseSuperWeapons> {
         &mut self.by_house
@@ -865,6 +867,64 @@ impl SuperWeaponInstance {
     /// the House's one charge.
     pub fn charge_owner(&self) -> Option<u64> {
         self.charge_owner
+    }
+
+    /// Whether `building` currently holds a ready shot on this Super.
+    /// When the Super does not track per-building charges, falls back to
+    /// `self.is_ready`.
+    pub(super) fn is_building_ready(&self, building: u64) -> bool {
+        if self.charge_owner.is_none() && self.building_charges.is_empty() {
+            return self.is_ready;
+        }
+        if self.charge_owner == Some(building) {
+            return self.is_ready;
+        }
+        self.building_charges
+            .iter()
+            .find(|charge| charge.building == building)
+            .is_some_and(|charge| charge.left <= 0)
+    }
+
+    /// Promote a specific ready provider `building` into `charge_owner` right
+    /// before launching so `launch_from_silo`, `release_super_anim`, and
+    /// `next_recharge` fire and reset THAT building rather than whichever silo
+    /// happened to hold the primary timer. Returns `false` if `building` is
+    /// missing or still recharging.
+    pub(super) fn focus_ready_building_for_fire(
+        &mut self,
+        building: u64,
+        current_frame: i32,
+    ) -> bool {
+        if self.charge_owner.is_none() && self.building_charges.is_empty() {
+            return true;
+        }
+        if self.charge_owner == Some(building) {
+            return self.is_ready;
+        }
+        let Some(index) = self
+            .building_charges
+            .iter()
+            .position(|charge| charge.building == building && charge.left <= 0)
+        else {
+            return false;
+        };
+        let old_owner = self.charge_owner;
+        let old_left = if self.is_ready {
+            0
+        } else {
+            self.charge_remaining(current_frame).max(0)
+        };
+        let chosen = self.building_charges.remove(index);
+        if let Some(prev) = old_owner {
+            self.building_charges.push(BuildingCharge {
+                building: prev,
+                left: old_left,
+            });
+        }
+        self.charge_owner = Some(chosen.building);
+        self.is_ready = true;
+        self.store_charge_frames(0, current_frame);
+        true
     }
 
     /// Store `left` frames in the native timer, keeping a stopped timer
@@ -1552,10 +1612,7 @@ fn is_charged(
 /// `type_value`, in the order of a house's Supers (`HouseClass+0x258`),
 /// which hold one Super per entry from the house's constructor
 /// (`0x004F620E..0x004F6290`).
-pub(crate) fn super_types_with_type(
-    rules: &RuleSet,
-    type_value: i32,
-) -> impl Iterator<Item = &str> {
+pub fn super_types_with_type(rules: &RuleSet, type_value: i32) -> impl Iterator<Item = &str> {
     rules
         .super_weapon_order
         .iter()
@@ -1592,7 +1649,7 @@ pub fn first_super_type_with_action<'a>(rules: &'a RuleSet, action: &str) -> Opt
 /// [`SuperWeaponInstance::recharge_time`]; game.exe's conditions
 /// (`0x0041D330`, `0x0041D3E0`) and script actions read the type's
 /// `RechargeTime=` itself (no `GetRechargeTime`).
-pub(crate) fn super_nearly_ready(
+pub fn super_nearly_ready(
     interner: &StringInterner,
     super_weapons: &crate::sim::superweapon::SuperWeapons,
     binary_frame: u32,
@@ -1836,6 +1893,19 @@ pub enum AresCameoRefusal {
     Unstoppable,
 }
 
+/// One building's individual charge state for a superweapon tracking
+/// per-building charges (`SuperWeaponPerBuilding=yes`), exposed so the
+/// experimental Left Support Powers sidebar can render 1-building-1-slot
+/// (`#1..#N`) without merging silos.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SuperWeaponBuildingShot {
+    pub building_id: u64,
+    pub progress: f32,
+    pub display: SuperWeaponDisplay,
+    pub is_ready: bool,
+    pub frames_left: i32,
+}
+
 /// View struct for sidebar display — no sim internals exposed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SuperWeaponView {
@@ -1864,6 +1934,10 @@ pub struct SuperWeaponView {
     /// The shots charged and waiting ([`SuperWeaponInstance::ready_shots`]):
     /// more than one only with Superweapon Limit, when the cameo counts them.
     pub ready_shots: usize,
+    /// Independent per-building charge shots sorted stably by `building_id`.
+    /// Empty unless the superweapon tracks per-building charges (`charge_owner`
+    /// or `building_charges` present).
+    pub building_shots: Vec<SuperWeaponBuildingShot>,
     /// Whether the right-sidebar strip shows this super's cameo. Ares
     /// replaces `HouseClass::UpdateSuperWeaponsUnavailable` (hook
     /// `0x0050B1D0`, `10039580`): when it grants the player's House a super
@@ -1969,6 +2043,57 @@ pub fn superweapon_views_for_owner(
                 None
             },
             ready_shots: inst.ready_shots(),
+            building_shots: {
+                let mut shots = Vec::new();
+                if inst.charge_owner.is_some() || !inst.building_charges.is_empty() {
+                    let recharge = inst.recharge_time(sw_type).max(1);
+                    if let Some(primary_bid) = inst.charge_owner {
+                        let frames_left = if inst.is_ready {
+                            0
+                        } else {
+                            inst.charge_remaining(current_frame).max(0)
+                        };
+                        shots.push(SuperWeaponBuildingShot {
+                            building_id: primary_bid,
+                            progress: display.stage as f32 / 54.0,
+                            display,
+                            is_ready: inst.is_ready,
+                            frames_left,
+                        });
+                    }
+                    for bc in &inst.building_charges {
+                        let frames_left = bc.left.max(0);
+                        let is_ready = frames_left == 0;
+                        let stage = if is_ready {
+                            54
+                        } else {
+                            ((i64::from(recharge - frames_left).clamp(0, i64::from(recharge)) * 54)
+                                / i64::from(recharge))
+                            .min(53) as i32
+                        };
+                        let shot_display = SuperWeaponDisplay {
+                            stage,
+                            draw_progress: !is_ready,
+                            status: if inst.is_suspended {
+                                Some(SuperWeaponStatus::Hold)
+                            } else if is_ready {
+                                Some(SuperWeaponStatus::Ready)
+                            } else {
+                                None
+                            },
+                        };
+                        shots.push(SuperWeaponBuildingShot {
+                            building_id: bc.building,
+                            progress: stage as f32 / 54.0,
+                            display: shot_display,
+                            is_ready,
+                            frames_left,
+                        });
+                    }
+                    shots.sort_by_key(|shot| shot.building_id);
+                }
+                shots
+            },
             ares_show_cameo: !ares
                 || sw_type.sw_show_cameo
                 || !rules
@@ -3556,4 +3681,18 @@ pub fn trigger_grant_super(
             .can_lose = false;
     }
     true
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl SuperWeaponInstance {
+    /// [`Self::set_recharge_time`] for a fixture's instance.
+    pub fn set_recharge_time_for_test(&mut self, frames: i32) {
+        self.set_recharge_time(frames)
+    }
+}
+
+/// [`charge_nearly_full`] for the AI's charge rows.
+#[cfg(any(test, feature = "test-support"))]
+pub fn charge_nearly_full_for_test(remaining: i32, recharge: i32, percent: NativeF32Bits) -> bool {
+    charge_nearly_full(remaining, recharge, percent)
 }

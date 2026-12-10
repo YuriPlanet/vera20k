@@ -8,13 +8,14 @@
 //! and reach the same result. The eligibility gates these rows leave open
 //! rest on instruction reading.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use std::hash::{DefaultHasher, Hasher};
 
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::house_state::{HouseDifficulty, HouseState};
 use crate::sim::rng::SimRng;
-use crate::sim::superweapon::charge_nearly_full;
+use crate::sim::superweapon::charge_nearly_full_for_test as charge_nearly_full;
 use crate::sim::team_script_vm::{TeamScriptDefinition, TeamTaskForceDefinition};
 use crate::sim::timer::CdTimer;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
@@ -133,30 +134,32 @@ fn selector_fixture(row: &Value) -> SelectorFixture {
     rules.general.total_ai_team_cap = dwords(&row["cap"]);
     rules.general.maximum_ai_defensive_teams = dwords(&row["max_defense"]);
     let mut sim = Simulation::new();
-    sim.session
+    sim.session_mut_for_test()
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
-    let owner = sim.interner.intern("H0");
-    let enemy = sim.interner.intern("H1");
+    let owner = sim.interner_mut_for_test().intern("H0");
+    let enemy = sim.interner_mut_for_test().intern("H1");
     for name in [owner, enemy] {
-        sim.houses
+        sim.houses_mut_for_test()
             .register(HouseState::new(name, 0, None, false, 0, 10));
     }
-    sim.houses.reorder_for_test(&[owner, enemy]);
-    let house = sim.houses.get_mut(&owner).unwrap();
+    sim.houses_mut_for_test().reorder_for_test(&[owner, enemy]);
+    let house = sim.houses_mut_for_test().get_mut(&owner).unwrap();
     house.set_difficulty_for_test(HouseDifficulty::from_native(dword(&row["difficulty"])).unwrap());
-    house.team_creation_mut().ratio = dword(&row["ratio"]);
-    house.set_ai_triggers_active(flag(&row["active"]));
+    house
+        .team_creation_mut_for_test()
+        .set_trigger_ratio_for_test(dword(&row["ratio"]));
+    house.set_ai_triggers_active_for_test(flag(&row["active"]));
     house.set_enemy_house_for_test(flag(&row["enemy"]).then_some(enemy));
-    let script = sim.interner.intern("SCRIPT");
-    let task_force = sim.interner.intern("TASKFORCE");
-    sim.team_script_vm
+    let script = sim.interner_mut_for_test().intern("SCRIPT");
+    let task_force = sim.interner_mut_for_test().intern("TASKFORCE");
+    sim.team_script_vm_mut()
         .vm_mut()
         .register_script(TeamScriptDefinition {
             id: script,
             actions: Vec::new(),
             source: TeamAiDefinitionSource::FixedAimd,
         });
-    sim.team_script_vm
+    sim.team_script_vm_mut()
         .vm_mut()
         .register_task_force(TeamTaskForceDefinition {
             id: task_force,
@@ -166,8 +169,10 @@ fn selector_fixture(row: &Value) -> SelectorFixture {
         });
     let mut team_types = Vec::new();
     for (slot, base_defense) in row["team_types"].as_array().unwrap().iter().enumerate() {
-        let id = sim.interner.intern(&format!("TEAMTYPE{slot}"));
-        sim.team_script_vm
+        let id = sim
+            .interner_mut_for_test()
+            .intern(&format!("TEAMTYPE{slot}"));
+        sim.team_script_vm_mut()
             .vm_mut()
             .register_team_type(TeamTypeDefinition {
                 id,
@@ -192,7 +197,7 @@ fn selector_fixture(row: &Value) -> SelectorFixture {
         };
         let team_type = team_types[index(&team["type"])];
         let created = dword(&team["created"]);
-        let vm = sim.team_script_vm.vm_mut();
+        let vm = sim.team_script_vm_mut().vm_mut();
         teams.push(if team.get("formed").is_some_and(flag) {
             vm.create_team_from_type(team_owner, team_type, &[], created)
         } else {
@@ -209,16 +214,20 @@ fn selector_fixture(row: &Value) -> SelectorFixture {
     }
     let mut triggers = Vec::new();
     for (slot, trigger) in row["triggers"].as_array().unwrap().iter().enumerate() {
-        let id = sim.interner.intern(&format!("TRIGGER{slot}"));
+        let id = sim
+            .interner_mut_for_test()
+            .intern(&format!("TRIGGER{slot}"));
         let weight = u64::from_str_radix(trigger[2].as_str().unwrap(), 16).unwrap();
-        sim.team_script_vm.vm_mut().register_ai_trigger(ai_trigger(
-            id,
-            team_types[index(&trigger[0])],
-            trigger[1]
-                .as_u64()
-                .map(|second| team_types[second as usize]),
-            NativeF64Bits::from_bits(weight),
-        ));
+        sim.team_script_vm_mut()
+            .vm_mut()
+            .register_ai_trigger(ai_trigger(
+                id,
+                team_types[index(&trigger[0])],
+                trigger[1]
+                    .as_u64()
+                    .map(|second| team_types[second as usize]),
+                NativeF64Bits::from_bits(weight),
+            ));
         triggers.push(id);
     }
     SelectorFixture {
@@ -278,7 +287,7 @@ fn the_selector_matches_the_original() {
             .iter()
             .map(|&id| {
                 i32::from(
-                    sim.team_script_vm
+                    sim.team_script_vm()
                         .vm()
                         .definitions()
                         .team_type_ini(id)
@@ -299,7 +308,7 @@ fn the_selector_matches_the_original() {
             .collect();
         assert_eq!(asked, native_asked, "{context}: eligibility asked");
         let live: Vec<u64> = sim
-            .team_script_vm
+            .team_script_vm()
             .vm()
             .teams_in_order()
             .map(|team| team.id())
@@ -389,7 +398,7 @@ fn ra2_base_defense_needs_every_team_type() {
             ..
         } = selector_fixture(&row);
         rules.set_ra2_for_test(ra2);
-        let admission = AiTriggerAdmission::resolve(&sim.session, &sim.houses[&owner]);
+        let admission = AiTriggerAdmission::resolve(sim.session(), &sim.houses()[&owner]);
         let picked = select_team_types(
             &mut sim,
             &rules,
@@ -500,31 +509,35 @@ fn the_team_block_matches_the_original() {
         let mut rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
         rules.general.team_delays = dwords(&row["delays"]);
         let mut sim = Simulation::new();
-        sim.session.set_game_mode(
+        sim.session_mut_for_test().set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(
                 dword(&row["game_mode"]) != 0,
             ),
         );
-        sim.session
+        sim.session_mut_for_test()
             .set_binary_frame_for_test(dword(&row["frame"]) as u32);
-        let owner = sim.interner.intern("H0");
+        let owner = sim.interner_mut_for_test().intern("H0");
         let mut house = HouseState::new(owner, 0, None, flag(&row["human"]), 0, 10);
         house.set_player_control_for_test(flag(&row["control"]));
         house.set_multiplay_passive_for_test(flag(&row["passive"]));
         house.set_difficulty_for_test(
             HouseDifficulty::from_native(dword(&row["difficulty"])).unwrap(),
         );
-        house.team_creation_mut().timer =
-            CdTimer::from_raw(dword(&row["start"]), dword(&row["duration"]));
-        sim.houses.register(house);
-        let before = rng_digest(&sim.scenario_rng);
+        house
+            .team_creation_mut_for_test()
+            .set_timer_for_test(CdTimer::from_raw(
+                dword(&row["start"]),
+                dword(&row["duration"]),
+            ));
+        sim.houses_mut_for_test().register(house);
+        let before = rng_digest(sim.scenario_rng());
         update_team_creation(
             &mut sim,
             &rules,
             owner,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        let timer = sim.houses[&owner].team_creation().timer;
+        let timer = sim.houses()[&owner].team_creation().timer();
         assert_eq!(
             vec![timer.start_frame(), timer.duration()],
             dwords(&row["timer"]),
@@ -532,7 +545,7 @@ fn the_team_block_matches_the_original() {
         );
         // The selector's first draw, `RandomRanged(1, 100)`, marks its call.
         assert_eq!(
-            rng_digest(&sim.scenario_rng) != before,
+            rng_digest(sim.scenario_rng()) != before,
             dword(&row["selected"]) == 1,
             "team block row {number}: selector"
         );
@@ -577,19 +590,21 @@ fn npatch_uses_the_ares_side_mapping_without_ares() {
 fn a_non_finite_saved_weight_draws_as_zero() {
     let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
     let mut sim = Simulation::new();
-    let owner = sim.interner.intern("H0");
-    let [broken, kept, broken_team, kept_team] =
-        ["BROKEN", "KEPT", "BROKENTEAM", "KEPTTEAM"].map(|name| sim.interner.intern(name));
+    let owner = sim.interner_mut_for_test().intern("H0");
+    let [broken, kept, broken_team, kept_team] = ["BROKEN", "KEPT", "BROKENTEAM", "KEPTTEAM"]
+        .map(|name| sim.interner_mut_for_test().intern(name));
     let nan = NativeF64Bits::from_bits(f64::NAN.to_bits());
-    sim.team_script_vm
+    sim.team_script_vm_mut()
         .vm_mut()
         .register_ai_trigger(ai_trigger(broken, broken_team, None, nan));
-    sim.team_script_vm.vm_mut().register_ai_trigger(ai_trigger(
-        kept,
-        kept_team,
-        None,
-        NativeF64Bits::from_bits(3.0f64.to_bits()),
-    ));
+    sim.team_script_vm_mut()
+        .vm_mut()
+        .register_ai_trigger(ai_trigger(
+            kept,
+            kept_team,
+            None,
+            NativeF64Bits::from_bits(3.0f64.to_bits()),
+        ));
     let mut asked = Vec::new();
     let picked = draw_ai_trigger(
         &mut sim,
@@ -617,23 +632,25 @@ fn a_vera_ai_house_restarts_on_its_own_team_delays() {
     assert_ne!(vera, 2000, "VERA AI sets its own TeamDelays");
     for (profile, delay) in [(AiProfile::Original, 2000), (AiProfile::Vera, vera)] {
         let mut sim = Simulation::new();
-        sim.session.set_game_mode(
+        sim.session_mut_for_test().set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );
-        sim.session.set_binary_frame_for_test(100);
-        let owner = sim.interner.intern("H0");
+        sim.session_mut_for_test().set_binary_frame_for_test(100);
+        let owner = sim.interner_mut_for_test().intern("H0");
         let mut house = HouseState::new(owner, 0, None, false, 0, 10);
         house.set_difficulty_for_test(HouseDifficulty::Hard);
         house.play_ai_profile(profile, &rules, 0, 0);
-        house.team_creation_mut().timer = CdTimer::from_raw(0, 1);
-        sim.houses.register(house);
+        house
+            .team_creation_mut_for_test()
+            .set_timer_for_test(CdTimer::from_raw(0, 1));
+        sim.houses_mut_for_test().register(house);
         update_team_creation(
             &mut sim,
             &rules,
             owner,
             &mut crate::sim::world::FrameEffects::default(),
         );
-        let timer = sim.houses[&owner].team_creation().timer;
+        let timer = sim.houses()[&owner].team_creation().timer();
         assert_eq!(timer.duration(), delay, "{profile:?}");
     }
 }
@@ -655,7 +672,7 @@ fn ra2_super_readiness_reads_the_type_recharge_time() {
     let mut instance = crate::sim::superweapon::SuperWeaponInstance::new(sw, owner, 0);
     instance.set_is_active_for_test(true);
     instance.set_charge_duration_for_test(900);
-    instance.set_recharge_time(100);
+    instance.set_recharge_time_for_test(100);
     let mut supers = crate::sim::superweapon::SuperWeapons::default();
     supers
         .map_mut_for_test()

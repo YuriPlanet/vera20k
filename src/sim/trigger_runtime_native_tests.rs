@@ -1,6 +1,8 @@
 //! Executed original histories, not a second trigger interpreter. Inputs set
 //! up the supplied native storage; every operation calls the production owner.
 
+use crate::sim::team_script_vm::passes::SimTeamMembership;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 
 use crate::rules::rule_policy::RulePolicy;
@@ -2058,6 +2060,7 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
         &sim.interner,
         sim.session.binary_frame(),
         false,
+        (0, 0),
     );
     assert_eq!(
         json!(sim.power_states[&owner].total_output()),
@@ -2169,6 +2172,7 @@ fn native_all01_reactor_damage_uses_retail_rules_and_shared_power_owner() {
         &sim.interner,
         sim.session.binary_frame(),
         false,
+        (0, 0),
     );
     assert_eq!(
         json!(sim.power_states[&owner].total_output()),

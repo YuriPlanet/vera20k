@@ -61,4 +61,5 @@ pub use state::{
 };
 
 pub mod game_options;
+pub mod superweapons;
 pub use state::saved_seed_browser;

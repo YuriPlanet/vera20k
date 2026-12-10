@@ -624,7 +624,7 @@ mod tests {
         assert!(lifecycle.snapshot(alive_a, &queue).is_some());
         assert!(lifecycle.snapshot(alive_c, &queue).is_some());
         assert_eq!(
-            queue.tickets(),
+            queue.tickets_for_test(),
             vec![
                 DeferredDeleteTicket::Overlay(alive_a.0),
                 DeferredDeleteTicket::Overlay(alive_c.0)

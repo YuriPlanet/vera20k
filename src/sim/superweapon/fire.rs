@@ -58,15 +58,29 @@ impl Simulation {
         rules: &RuleSet,
         owner: InternedId,
         sw_type_id: InternedId,
+        preferred_building: Option<u64>,
         cell: (u16, u16),
         overlays: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
+        if let Some(bid) = preferred_building
+            && !super_instance(&mut self.super_weapons, owner, sw_type_id)
+                .is_some_and(|instance| instance.is_building_ready(bid))
+        {
+            return false;
+        }
         if rules.ares_form()
             && rules.super_weapon_uses_ai_targeting(self.interner.resolve(sw_type_id))
         {
             let launched = super::ai_fire::fire_extension_automatic(
-                self, rules, owner, sw_type_id, overlays, effects, true,
+                self,
+                rules,
+                owner,
+                sw_type_id,
+                preferred_building,
+                overlays,
+                effects,
+                true,
             );
             if !launched {
                 // Ares SPECIAL_PLACE10038ECA..10038EE0 prints CannotFire
@@ -79,7 +93,17 @@ impl Simulation {
             }
             return launched;
         }
-        self.fire_super_weapon(rules, owner, sw_type_id, cell, overlays, effects, false)
+        self.fire_super_weapon_selected(
+            rules,
+            owner,
+            sw_type_id,
+            preferred_building,
+            cell,
+            overlays,
+            effects,
+            super::SuperWeaponTargetSource::Manual,
+            None,
+        )
     }
 
     /// `HouseClass::Fire_SW @ 0x004FAE50` for `owner`'s Super of type
@@ -101,6 +125,7 @@ impl Simulation {
             rules,
             owner,
             sw_type_id,
+            None,
             cell,
             overlay_registry,
             frame_effects,
@@ -113,11 +138,12 @@ impl Simulation {
         )
     }
 
-    pub(crate) fn fire_super_weapon_selected(
+    pub fn fire_super_weapon_selected(
         &mut self,
         rules: &RuleSet,
         owner: InternedId,
         sw_type_id: InternedId,
+        preferred_building: Option<u64>,
         cell: (u16, u16),
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -133,7 +159,12 @@ impl Simulation {
         let Some(sw) = rules.super_weapon(self.interner.resolve(sw_type_id)) else {
             return false;
         };
-        if super_instance(&mut self.super_weapons, owner, sw_type_id).is_none() {
+        let Some(inst) = super_instance(&mut self.super_weapons, owner, sw_type_id) else {
+            return false;
+        };
+        if let Some(bid) = preferred_building
+            && !inst.is_building_ready(bid)
+        {
             return false;
         }
         // Without Ares, refuse extension identities before any paired-state,
@@ -245,7 +276,7 @@ impl Simulation {
         // Update_Owned_Supers 0x0050AF10 sets on an IsPowered Super for low
         // power or no online provider. Under NPatch a held Sphere refuses the
         // warp click before any write: no launch, pairing, timer or alert.
-        if rules.npatch_fixes()
+        if rules.refuses_warp_of_held_chronosphere()
             && let Some((pre_type, _)) = paired
             && super_instance(&mut self.super_weapons, owner, pre_type)
                 .is_some_and(|pre| pre.is_suspended())
@@ -403,6 +434,7 @@ impl Simulation {
             rules,
             owner,
             sw_type_id,
+            preferred_building,
             sw,
             cell,
             overlay_registry,
@@ -498,6 +530,7 @@ fn click_fire(
     rules: &RuleSet,
     owner: InternedId,
     sw_type_id: InternedId,
+    preferred_building: Option<u64>,
     sw: &SuperWeaponType,
     cell: (u16, u16),
     overlay_registry: Option<&OverlayTypeRegistry>,
@@ -652,6 +685,16 @@ fn click_fire(
         )
     {
         return false;
+    }
+    if let Some(bid) = preferred_building {
+        let frame = sim.session.binary_frame() as i32;
+        if !sim
+            .super_weapons
+            .instance_mut(&owner, &sw_type_id)
+            .is_some_and(|instance| instance.focus_ready_building_for_fire(bid, frame))
+        {
+            return false;
+        }
     }
     let launched_by = launch(
         sim,

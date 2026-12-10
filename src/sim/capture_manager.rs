@@ -2358,11 +2358,12 @@ impl Simulation {
             target.seldom.mind_control.controller = Some(controller_id);
         }
         if foot {
-            self.team_script_vm.leave_team(
+            crate::sim::teams::leave_team(
                 self.object_placement_scope.depth(),
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 &self.session,
+                &mut *self.team_script_vm,
                 &self.houses,
                 &mut self.trigger_runtime,
                 target_id,
@@ -2658,11 +2659,12 @@ fn decide_unit_fate(
     };
     if unit.category() != EntityCategory::Structure {
         let left = substrate.call_follow_ups.len();
-        teams.leave_team(
+        crate::sim::teams::leave_team(
             object_placement_scope.depth(),
             &mut substrate.entities,
             &mut substrate.call_follow_ups,
             session,
+            &mut *teams,
             &*houses,
             &mut *triggers,
             unit_id,

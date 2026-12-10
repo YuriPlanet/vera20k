@@ -466,7 +466,6 @@ pub(crate) fn respond_to_base_attack(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entity_store: &mut EntityStore,
-    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -549,12 +548,12 @@ pub(crate) fn respond_to_base_attack(
     }
 
     let left = call_follow_ups.len();
-    teams.suspend_teams_for_base_defense(
+    crate::sim::teams::suspend_teams_for_base_defense(
         &mut *entity_store,
-        slave_managers,
         &mut *call_follow_ups,
         session,
         object_placement_scope,
+        &mut *teams,
         houses,
         &mut *triggers,
         victim_owner,
@@ -596,6 +595,18 @@ pub(crate) fn respond_to_base_attack(
         attacker_id,
         budget,
     );
+}
+
+impl crate::sim::game_entity::GameEntity {
+    /// `Techno+0x421`, RecruitableA.
+    pub fn recruitable_a(&self) -> bool {
+        self.seldom.base_defense_response.recruitable_a()
+    }
+
+    /// `Techno+0x422`, RecruitableB.
+    pub fn recruitable_b(&self) -> bool {
+        self.seldom.base_defense_response.recruitable_b()
+    }
 }
 
 impl crate::sim::world::Simulation {

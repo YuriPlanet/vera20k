@@ -30,6 +30,21 @@ fn intern_in_sim(sim_runtime: &mut SimHost, s: &str) -> InternedId {
         .unwrap_or_default()
 }
 
+/// VERA `PerFactoryQueues=yes`: the queue category of `type_id` while the
+/// match plays per-factory queues, whose orders name the selected factories
+/// of that category (`presentation::per_factory_bar::command_scope`).
+fn per_factory_category(
+    match_state: &MatchState,
+    type_id: &str,
+) -> Option<crate::sim::production::ProductionCategory> {
+    if !super::per_factory::scoped_orders(&match_state.sim_runtime) {
+        return None;
+    }
+    super::per_factory::rules(&match_state.sim_runtime)
+        .and_then(|rules| rules.object(type_id))
+        .map(crate::sim::production::category_for_object)
+}
+
 /// Queue `repeat` builds of `type_id` as `repeat` ordinary PRODUCE events.
 ///
 /// `repeat` comes from [`crate::app::input::sidebar_eva::shift_queue_repeat`],
@@ -57,7 +72,20 @@ pub(crate) fn queue_build_by_type(
         return;
     };
     let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
+    let scope = per_factory_category(match_state, type_id).map(|category| {
+        super::per_factory::command_scope(&match_state.sim_runtime, &match_state.input, category)
+    });
     for _ in 0..repeat.max(1) {
+        let command = match &scope {
+            Some(scope) => Command::QueueProductionAtFactory {
+                type_id: type_interned,
+                scope_buildings: scope.clone(),
+                repeat: false,
+            },
+            None => Command::QueueProduction {
+                type_id: type_interned,
+            },
+        };
         schedule_command(
             platform,
             renderer,
@@ -70,9 +98,7 @@ pub(crate) fn queue_build_by_type(
             sounds,
             settings,
             &owner,
-            Command::QueueProduction {
-                type_id: type_interned,
-            },
+            command,
         );
     }
     log::info!(
@@ -80,6 +106,48 @@ pub(crate) fn queue_build_by_type(
         owner,
         type_id,
         repeat.max(1)
+    );
+}
+
+/// VERA `PerFactoryQueues=yes`: one PRODUCE of `type_id` for the factories in
+/// `scope` (empty for ALL). `repeat` marks a build repeat's top-up, which the
+/// simulation refuses without a sound.
+pub(crate) fn queue_build_in_scope(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    type_id: &str,
+    scope: Vec<u64>,
+    repeat: bool,
+) {
+    let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
+        return;
+    };
+    let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
+    schedule_command(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
+        &owner,
+        Command::QueueProductionAtFactory {
+            type_id: type_interned,
+            scope_buildings: scope,
+            repeat,
+        },
     );
 }
 
@@ -99,6 +167,34 @@ pub(crate) fn suspend_build(
     let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
         return;
     };
+    if let Some(category) = per_factory_category(match_state, type_id) {
+        let scope = super::per_factory::command_scope(
+            &match_state.sim_runtime,
+            &match_state.input,
+            category,
+        );
+        let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
+        schedule_command(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
+            &owner,
+            Command::SuspendProductionAtFactory {
+                category,
+                scope_buildings: scope,
+                type_id: Some(type_interned),
+            },
+        );
+        log::info!("Per-factory build hold command queued: owner={owner} type={type_id}");
+        return;
+    }
     let record = match_state.sim_runtime.runtime().and_then(|runtime| {
         let sim = &runtime.simulation;
         sim.encode_production_record(
@@ -149,6 +245,21 @@ pub(crate) fn cancel_build_by_type(
         return;
     };
     let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
+    let command = match per_factory_category(match_state, type_id) {
+        Some(category) => Command::CancelProductionAtFactory {
+            type_id: type_interned,
+            scope_buildings: super::per_factory::command_scope(
+                &match_state.sim_runtime,
+                &match_state.input,
+                category,
+            ),
+            all,
+        },
+        None => Command::CancelProductionByType {
+            type_id: type_interned,
+            all,
+        },
+    };
     schedule_command(
         platform,
         renderer,
@@ -161,10 +272,7 @@ pub(crate) fn cancel_build_by_type(
         sounds,
         settings,
         &owner,
-        Command::CancelProductionByType {
-            type_id: type_interned,
-            all,
-        },
+        command,
     );
     log::info!(
         "Build cancel-by-type queued: owner={} type={} all={} issue_frame=current",
@@ -889,23 +997,38 @@ pub(crate) fn launch_super_weapon_at_cell(
     let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
         return;
     };
+    let source_building_id = match_state
+        .input
+        .armed_super_weapon_building
+        .take_for(section);
     let sw_type_id = intern_in_sim(&mut match_state.sim_runtime, section);
-    queue_super_weapon_click(match_state, &owner, sw_type_id, (rx, ry));
+    queue_super_weapon_click_from_building(
+        match_state,
+        &owner,
+        sw_type_id,
+        source_building_id,
+        (rx, ry),
+    );
     log::info!(
-        "SuperWeapon launch queued: owner={} section={} cell=({}, {}) issue_frame=current",
+        "SuperWeapon launch queued: owner={} section={} building={:?} cell=({}, {}) issue_frame=current",
         owner,
         section,
+        source_building_id,
         rx,
         ry
     );
 }
 
-/// Paid source/final clicks use explicit extension commands. Stock commands
-/// and native capture payloads are unchanged.
-pub(crate) fn queue_super_weapon_click(
+/// Queue a superweapon click optionally scoped to a specific provider building
+/// (`SuperWeaponPerBuilding=yes`), falling back to native `LaunchSuperWeapon`
+/// whenever no building was selected or the superweapon uses a single shared
+/// house timer. Paid source/final clicks use explicit extension commands; stock
+/// commands and native capture payloads are unchanged.
+pub(crate) fn queue_super_weapon_click_from_building(
     match_state: &mut MatchState,
     owner: &str,
     sw_type_id: InternedId,
+    source_building_id: Option<u64>,
     cell: (u16, u16),
 ) {
     let Some(runtime) = match_state.sim_runtime.runtime() else {
@@ -915,9 +1038,14 @@ pub(crate) fn queue_super_weapon_click(
     let Some(owner_id) = sim.interner().get(owner) else {
         return;
     };
-    let Some(command) =
-        super_weapon_click_command(sim, &runtime.resources.rules, owner_id, sw_type_id, cell)
-    else {
+    let Some(command) = super_weapon_click_command(
+        sim,
+        &runtime.resources.rules,
+        owner_id,
+        sw_type_id,
+        source_building_id,
+        cell,
+    ) else {
         return;
     };
     try_schedule_command(match_state, owner, command);
@@ -928,6 +1056,7 @@ fn super_weapon_click_command(
     rules: &crate::rules::ruleset::RuleSet,
     owner_id: InternedId,
     sw_type_id: InternedId,
+    source_building_id: Option<u64>,
     cell: (u16, u16),
 ) -> Option<Command> {
     let ticket = sim
@@ -950,6 +1079,34 @@ fn super_weapon_click_command(
             selection,
             target_rx: cell.0,
             target_ry: cell.1,
+        }
+    } else if let Some(building_id) = source_building_id.filter(|_| {
+        sim.super_weapons()
+            .get(&owner_id)
+            .and_then(|supers| supers.get(&sw_type_id))
+            .is_some_and(|inst| inst.charge_owner().is_some())
+    }) {
+        let effective_owner = if sim.session().has_custom_control_grants() {
+            sim.control_projection()
+                .local_command_house()
+                .unwrap_or(owner_id)
+        } else {
+            owner_id
+        };
+        if let Some(record) = sim.encode_super_building_place_record(
+            effective_owner,
+            sw_type_id,
+            building_id,
+            cell,
+            rules,
+        ) {
+            Command::SynchronizedRecord { record }
+        } else {
+            Command::LaunchSuperWeapon {
+                sw_type_id,
+                target_rx: cell.0,
+                target_ry: cell.1,
+            }
         }
     } else {
         Command::LaunchSuperWeapon {

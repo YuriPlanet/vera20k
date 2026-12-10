@@ -16,6 +16,7 @@ use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::GameEntity;
+use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
 use crate::util::native_x87::MaskedX87Value;
 
@@ -401,7 +402,7 @@ impl PowerState {
     /// House4FCE30 and508D99..DC9: produced>=drained or drained==0 gives1;
     /// otherwise signed produced/drained is compared with1. With finite i32
     /// operands, a negative denominator reverses the strict less-than result.
-    pub(crate) fn has_full_power(&self) -> bool {
+    pub fn has_full_power(&self) -> bool {
         #[cfg(feature = "debug-tools")]
         if self.debug_full_power {
             return true;
@@ -726,7 +727,72 @@ fn scaled_power_plant_output(
     }
 }
 
-/// Recalculate power totals for a single owner from their buildings.
+/// Whether Phobos' unit power accounting is active. `UnitPowerDrain=` is
+/// read in the Phobos scope, so its presence also selects the extension; the
+/// explicit `rules.phobos()` test keeps a direct `Phobos=no` projection off.
+pub(crate) fn unit_power_enabled(rules: &RuleSet) -> bool {
+    rules.phobos() && rules.general.unit_power_drain
+}
+
+/// The categories Phobos' `UpdateUnitPower` counts. Buildings keep their own
+/// native `Power=` path and are not part of it.
+const UNIT_POWER_CATEGORIES: [EntityCategory; 3] = [
+    EntityCategory::Infantry,
+    EntityCategory::Unit,
+    EntityCategory::Aircraft,
+];
+
+/// Whether `category` contributes unit power. The dirty hooks use the same
+/// set the total loops over.
+pub(crate) fn unit_power_counts(category: EntityCategory) -> bool {
+    UNIT_POWER_CATEGORIES.contains(&category)
+}
+
+/// Phobos `HouseExt::UpdateUnitPower`: sum each present InfantryType,
+/// UnitType and AircraftType's `Power=` by the native on-map counter
+/// (`HouseClass::CountOwnedAndPresent`, `0x0049FAE0`). Positive values add
+/// output, negative values add drain; the count can be negative after repeated
+/// removal, as the native counter can. Buildings and their health scaling stay
+/// in [`recalculate_power_for_owner`].
+pub(crate) fn unit_power_totals_for_house(
+    house: &HouseState,
+    rules: &RuleSet,
+    interner: &crate::sim::intern::StringInterner,
+) -> (i32, i32) {
+    if !unit_power_enabled(rules) {
+        return (0, 0);
+    }
+    let mut produced = 0i64;
+    let mut drained = 0i64;
+    for category in UNIT_POWER_CATEGORIES {
+        for (type_id, count) in house.tracking().active_type_counts(category) {
+            if count == 0 {
+                continue;
+            }
+            let Some(object) = interner.object_type(type_id, rules) else {
+                continue;
+            };
+            let power = i64::from(object.power);
+            let amount = power.saturating_mul(i64::from(count));
+            if power > 0 {
+                produced = produced.saturating_add(amount);
+            } else {
+                // Phobos' `addPower` subtracts a non-positive value, so a
+                // negative count reduces the drain instead of adding output.
+                drained = drained.saturating_sub(amount);
+            }
+        }
+    }
+    // Phobos clamps the combined building+unit totals; this helper clamps its
+    // unit subtotal before the building totals are added (docs residual).
+    let clamp = |value: i64| value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    (clamp(produced), clamp(drained))
+}
+
+/// Recalculate power totals for a single owner from their buildings, plus the
+/// Phobos unit contribution after native building zeroing. The unit
+/// contribution is passed separately because the building path is also used by
+/// fixtures without a House.
 ///
 /// Building44E85F..44E86A multiplies native signed-health/live-Strength x87
 /// ratio by the signed output contribution and consumes _ftol's low EAX.
@@ -748,6 +814,7 @@ fn recalculate_power_for_owner(
     interner: &crate::sim::intern::StringInterner,
     binary_frame: u32,
     require_discovery: bool,
+    unit_power: (i32, i32),
 ) {
     // Ares HouseClass_UpdatePower_Auxiliary10024650 (hook 508C7F) starts
     // the counters from HouseExt AuxPower: positive as output, negative as
@@ -955,14 +1022,19 @@ fn recalculate_power_for_owner(
     if state.blackout_remaining(binary_frame) > 0 || has_drained_power_source {
         produced = 0;
     }
+    // Phobos `HouseClass_UpdatePower_AfterBuildings` (hook 0x00508D8D) adds
+    // unit power after native building zeroing, so a blackout or drained
+    // building does not erase a unit's own contribution.
+    let (unit_output, unit_drain) = unit_power;
+    produced = produced.saturating_add(unit_output);
+    drained = drained.saturating_add(unit_drain);
 
     state.total_output = produced;
     state.total_drain = drained;
     state.is_low_power = !state.retained_full_power();
     // Phobos `HouseClass_UpdatePower_AfterBuildings` (hook 0x00508D8D, past
     // the zeroing at 0x00508D79) works the spare power out again from this
-    // drain. Without Phobos' `AI.Power` and unit power keys, which VERA does
-    // not port, its `UpdateAIPower` drain is this one.
+    // drain. Without Phobos' `AI.Power`, its `UpdateAIPower` drain is this one.
     if surplus_drain_scale(rules).is_some() {
         state.surplus_drain = drained;
     }
@@ -1011,7 +1083,8 @@ pub(crate) fn tick_power_states(
             })
             .map(|entity| entity.stable_id())
             .collect();
-        // This raw-store fixture has no House/session discovery policy.
+        // This raw-store fixture has no House/session discovery policy, and
+        // like the native building-only scan it counts no unit power.
         assess_house_power(
             state,
             entities,
@@ -1020,6 +1093,7 @@ pub(crate) fn tick_power_states(
             interner,
             binary_frame,
             false,
+            (0, 0),
         );
         assess_house_radar_projection(
             state,
@@ -1049,6 +1123,7 @@ pub(crate) fn assess_house_power(
     interner: &crate::sim::intern::StringInterner,
     binary_frame: u32,
     require_discovery: bool,
+    unit_power: (i32, i32),
 ) -> bool {
     if state.blackout_remaining(binary_frame) == 1 {
         state.blackout_timer.start(binary_frame as i32, 0);
@@ -1071,6 +1146,7 @@ pub(crate) fn assess_house_power(
         interner,
         binary_frame,
         require_discovery,
+        unit_power,
     );
     state.radar_dirty = true;
     true
@@ -1318,7 +1394,16 @@ mod tests {
             };
             state.set_radar_outage_for_test(CdTimer::from_raw(int(&row[0]), int(&row[1])));
             let frame = int(&row[2]) as u32;
-            let _ = assess_house_power(&mut state, &entities, &[], &rules, &interner, frame, false);
+            let _ = assess_house_power(
+                &mut state,
+                &entities,
+                &[],
+                &rules,
+                &interner,
+                frame,
+                false,
+                (0, 0),
+            );
             assert_eq!(
                 (state.radar_outage_timer, state.radar_dirty),
                 (CdTimer::from_raw(int(&row[3]), int(&row[4])), row[5] == 1),
@@ -1419,6 +1504,172 @@ LowPowerPenaltyModifier=1.25
 BuildSpeed=0.02
 ",
         )
+    }
+
+    fn unit_power_rules(unit_power_drain: bool) -> RuleSet {
+        let general = if unit_power_drain {
+            "UnitPowerDrain=yes"
+        } else {
+            ""
+        };
+        rules_from_ini(&format!(
+            "\
+[General]
+{general}
+[InfantryTypes]
+0=GI
+[VehicleTypes]
+0=TANK
+[AircraftTypes]
+0=PLANE
+[BuildingTypes]
+0=GAPOWR
+[GI]
+Power=-5
+Strength=100
+[TANK]
+Power=-20
+Strength=100
+[PLANE]
+Power=30
+Strength=100
+[GAPOWR]
+Power=100
+Strength=100
+Powered=no
+"
+        ))
+    }
+
+    fn house_with_unit_counts() -> HouseState {
+        let mut house = HouseState::new(intern::test_intern("A"), 0, None, false, 0, 10);
+        let tracking = house.tracking_mut_for_test();
+        tracking.set_active_for_test(EntityCategory::Infantry, intern::test_intern("GI"), 3);
+        tracking.set_active_for_test(EntityCategory::Unit, intern::test_intern("TANK"), 1);
+        tracking.set_active_for_test(EntityCategory::Aircraft, intern::test_intern("PLANE"), 2);
+        // Structures must not be counted twice: their native Power= stays in
+        // the building path.
+        tracking.set_active_for_test(EntityCategory::Structure, intern::test_intern("GAPOWR"), 1);
+        house
+    }
+
+    #[test]
+    fn unit_power_sums_present_infantry_vehicles_and_aircraft_by_type() {
+        let rules = unit_power_rules(true);
+        assert!(rules.phobos(), "UnitPowerDrain is a Phobos key");
+        let house = house_with_unit_counts();
+        let interner = test_interner();
+        assert_eq!(
+            unit_power_totals_for_house(&house, &rules, &interner),
+            (60, 35),
+            "PLANE 30x2 produces, GI -5x3 and TANK -20 drain"
+        );
+    }
+
+    #[test]
+    fn unit_power_stays_off_without_unit_power_drain() {
+        let rules = unit_power_rules(false);
+        assert!(!rules.phobos());
+        let house = house_with_unit_counts();
+        let interner = test_interner();
+        assert_eq!(
+            unit_power_totals_for_house(&house, &rules, &interner),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn unit_power_is_added_after_building_blackout_zeroing() {
+        let rules = unit_power_rules(true);
+        let plant_id = intern::test_intern("GAPOWR");
+        let interner = test_interner();
+        let plant_type = interner.object_type(plant_id, &rules).unwrap();
+        assert_eq!((plant_type.power, plant_type.strength), (100, 100));
+        let mut entities = EntityStore::new();
+        entities.insert(building_at(1, "GAPOWR", "A", 0, 0, 100));
+        let mut state = PowerState::default();
+
+        assess_house_power(
+            &mut state,
+            &entities,
+            &[1],
+            &rules,
+            &interner,
+            0,
+            false,
+            (60, 35),
+        );
+        assert_eq!((state.total_output(), state.total_drain()), (160, 35));
+
+        // A blackout clears native building output, then Phobos appends the
+        // present units' contribution.
+        state.start_blackout(0, 10);
+        assess_house_power(
+            &mut state,
+            &entities,
+            &[1],
+            &rules,
+            &interner,
+            0,
+            false,
+            (60, 35),
+        );
+        assert_eq!((state.total_output(), state.total_drain()), (60, 35));
+    }
+
+    #[test]
+    fn counted_unit_add_and_remove_dirty_house_power_only_when_enabled() {
+        use crate::sim::world::{
+            CallFollowUps, begin_house_removed_from_game, house_added_to_game,
+        };
+
+        for enabled in [true, false] {
+            let rules = unit_power_rules(enabled);
+            let owner = intern::test_intern("A");
+            let mut houses: crate::sim::houses::Houses =
+                [HouseState::new(owner, 0, None, false, 0, 10)]
+                    .into_iter()
+                    .collect();
+            let mut power_states = PowerStates::default();
+            *power_states.house_mut(owner) = PowerState::settled_for_test();
+            let mut entities = EntityStore::new();
+            entities.insert(GameEntity::test_default(1, "TANK", "A", 0, 0));
+            let interner = test_interner();
+
+            house_added_to_game(
+                &mut entities,
+                &interner,
+                &mut houses,
+                &mut power_states,
+                1,
+                &rules,
+            );
+            assert_eq!(
+                power_states[&owner].power_recheck_for_test(),
+                enabled,
+                "Add_Tracking dirty state with UnitPowerDrain={enabled}"
+            );
+
+            *power_states.house_mut(owner) = PowerState::settled_for_test();
+            let mut follow_ups = CallFollowUps::default();
+            assert!(
+                begin_house_removed_from_game(
+                    &mut entities,
+                    &mut follow_ups,
+                    &interner,
+                    &mut houses,
+                    &mut power_states,
+                    1,
+                    &rules,
+                )
+                .is_some()
+            );
+            assert_eq!(
+                power_states[&owner].power_recheck_for_test(),
+                enabled,
+                "Remove_Tracking dirty state with UnitPowerDrain={enabled}"
+            );
+        }
     }
 
     #[test]
@@ -1547,6 +1798,7 @@ BuildSpeed=0.02
                 &test_interner(),
                 0,
                 false,
+                (0, 0),
             );
             assert_eq!(
                 (state.total_output(), state.total_drain()),
@@ -1590,6 +1842,7 @@ BuildSpeed=0.02
                 &test_interner(),
                 0,
                 false,
+                (0, 0),
             );
             assert_eq!(
                 state.total_output,

@@ -2,6 +2,13 @@
 //! the building actions 46 and 47, and for a member leaving its team inside
 //! an object-placement scope.
 
+use crate::sim::team_script_vm::passes::SimTeamTransport;
+use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::SimTeamCoordinateMove;
+use crate::sim::team_script_vm::passes::SimTeamMembership;
+use crate::sim::team_script_vm::passes::SimTeamPhobosAttack;
+use crate::sim::team_script_vm::passes::SimTeamPhobosMove;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;
@@ -290,7 +297,7 @@ fn batched_patrol_answers_do_not_depend_on_the_thread_count() {
                         &sim.substrate.entities,
                         &sim.interner,
                         sim.team_script_vm.vm(),
-                        &sim.scan_batch,
+                        sim.target_scans_batched(),
                         sim.session.binary_frame(),
                         rules.general.patrol_scan_frames(),
                         &rules,

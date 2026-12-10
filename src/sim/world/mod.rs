@@ -176,6 +176,8 @@ mod fog_objects;
 mod projectile_collision;
 pub mod shroud_refresh;
 mod substrate;
+mod operations;
+mod team_entries;
 pub mod techno_ai;
 mod track_cell_recalc;
 mod trigger_camera;
@@ -194,7 +196,7 @@ pub(crate) use techno_ai::PrismSupport;
 pub(crate) use techno_ai::direct_greatest_threat;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use techno_ai::dispatch_foot_mission;
-pub(crate) use techno_ai::enter_idle_mode;
+pub use techno_ai::enter_idle_mode;
 pub(crate) use techno_ai::foot_enter_idle_mode_selection;
 pub(crate) use techno_ai::passive_target_acquire;
 pub(crate) use techno_ai::queue_and_commence;
@@ -635,9 +637,9 @@ pub(crate) use fly_orders::fly_power_off;
 pub(crate) use fly_orders::fly_stop_moving;
 pub(crate) use follow_ups::has_world_follow_ups;
 pub(crate) use follow_ups::{
-    CallFollowUp, CallFollowUps, DamageNote, DiscoveryFollowUp, DiscoveryFollowUps,
-    SelfDestructTail, Teardown,
+    CallFollowUp, DamageNote, DiscoveryFollowUp, DiscoveryFollowUps, SelfDestructTail, Teardown,
 };
+pub use follow_ups::CallFollowUps;
 pub(crate) use gap_generator::building_operational_state;
 pub(crate) use gap_generator::building_operational_state_ignoring_construction;
 pub(crate) use gap_generator::building_power_outage;
@@ -647,7 +649,7 @@ pub(crate) use house_base::append_house_base_building_for_test;
 pub use house_base::cost_of;
 pub(crate) use house_base::determine_house_edge;
 pub(crate) use house_base::house_absorbers;
-pub(crate) use house_base::house_base_coordinate;
+pub use house_base::house_base_coordinate;
 pub(crate) use house_base::house_bunkers;
 pub(crate) use house_base::house_grinders;
 pub(crate) use house_base::house_occupiables;
@@ -655,12 +657,12 @@ pub(crate) use house_base::house_random_cell_in_zone;
 pub(crate) use house_base::house_return_cell;
 #[cfg(test)]
 pub(crate) use house_base::trigger_auto_base_building;
-pub(crate) use house_defeat::civilian_side_house;
+pub use house_defeat::civilian_side_house;
 #[cfg(test)]
 pub(crate) use house_defeat::flag_house_to_die;
 pub(crate) use house_defeat::house_kind;
 pub(crate) use house_defeat::house_type_is_civilian;
-pub(crate) use house_defeat::last_civilian_side_house;
+pub use house_defeat::last_civilian_side_house;
 pub(crate) use house_defeat::local_player_defeated;
 pub(crate) use house_defeat::only_ai_play;
 pub(crate) use house_defeat::request_player_outcome;
@@ -669,7 +671,7 @@ pub(crate) use house_defeat::techno_original_owner;
 pub(crate) use ice::explosion_ice;
 pub(crate) use ice::unit_arrival_ice_start;
 pub(crate) use infantry_death::leave_dead_body;
-pub(crate) use lifecycle::ObjectPlacementScope;
+pub use lifecycle::ObjectPlacementScope;
 pub(crate) use lifecycle::base_reservation_house_index;
 pub(crate) use lifecycle::classify_object;
 pub(crate) use lifecycle::conceal_anim;
@@ -693,7 +695,7 @@ pub(crate) use object_entry::foot_can_enter_with_facts;
 pub use object_entry::foot_entry_receiver;
 pub(crate) use object_entry::infantry_can_enter;
 pub(crate) use object_entry::infantry_mission_tests_targets;
-pub(crate) use object_entry::mover_can_enter;
+pub use object_entry::mover_can_enter;
 pub(crate) use object_sound::emit_trigger_sound;
 pub(crate) use object_sound::trigger_play_sound_at_random_waypoint;
 #[cfg(test)]
@@ -753,8 +755,6 @@ pub(in crate::sim) use sim_construction::entities_mut_and_interner;
 pub use sim_construction::intern_rule_type_ids;
 pub(crate) use sim_construction::particle_rng;
 pub(crate) use sim_construction::particle_stream;
-#[cfg(test)]
-pub(crate) use sim_construction::take_looks;
 pub use sim_events::AllianceEva;
 pub use sim_events::AresTechCaptureLines;
 pub use sim_events::AresUnitLostLine;
@@ -770,9 +770,12 @@ pub(crate) use sim_house_ownership::begin_house_removed_from_game;
 pub(crate) use sim_house_ownership::finish_house_removed_from_game;
 pub(crate) use sim_house_ownership::grant_house_self_heal;
 pub(crate) use sim_house_ownership::house_added_to_game;
+pub use crate::sim::ares_firestorm::FirestormHouses;
+pub use crate::sim::house_threat::house_threat_at_cell;
+pub use crate::sim::mcv_deploy::deploys_into;
 pub use sim_house_ownership::house_by_country_index;
-pub(crate) use sim_house_ownership::house_by_trigger_selector;
-pub(crate) use sim_house_ownership::owner_is_human;
+pub use sim_house_ownership::house_by_trigger_selector;
+pub use sim_house_ownership::owner_is_human;
 pub(crate) use sim_map_services::cell_grid;
 pub(crate) use sim_map_services::commit_smudge_request_inline;
 pub use sim_map_services::map_cell_in_bounds;
@@ -850,8 +853,6 @@ pub(crate) use sim_state_access::substrate_mut_for_test;
 pub(crate) use sinking::begin_living_ship_sinking;
 pub(crate) use sinking::begin_ship_sinking;
 pub(crate) use spotlight::SpotlightStore;
-#[cfg(test)]
-pub(crate) use spotlight::building_spotlight;
 pub(crate) use spotlight::construct_spotlight;
 pub(crate) use spotlight::set_spotlight_behavior;
 pub(crate) use spotlight::spotlight_object_coord;

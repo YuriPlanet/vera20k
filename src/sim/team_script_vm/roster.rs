@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::world::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
@@ -41,7 +41,7 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
-use crate::sim::world::gated::DebugTools;
+use crate::sim::world::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 
 impl TeamView for TeamScriptState {
@@ -230,15 +230,6 @@ impl TeamRoster for TeamScriptVm {
             .collect()
     }
 
-    fn flash_teams_of_type(
-        &self,
-        substrate: &mut ObjectSubstrate,
-        team_type: InternedId,
-        frames: i32,
-    ) {
-        crate::sim::world::Simulation::flash_teams_of_type(substrate, self, team_type, frames)
-    }
-
     fn member_team_is_moving_outside_playfield(
         &self,
         playfield_bounds: Option<PlayfieldBounds>,
@@ -327,86 +318,44 @@ impl TeamRoster for TeamScriptVm {
         )
     }
 
-    fn team_remove_member(
+    fn drop_member(
         &mut self,
-        object_placement_scope_depth: u32,
-        entities: &mut EntityStore,
-        call_follow_ups: &mut CallFollowUps,
-        session: &ScenarioSession,
-        houses: &Houses,
-        triggers: &mut TriggerRuntime,
         team_id: u64,
         entity_id: u64,
-        no_idle: bool,
-    ) {
-        crate::sim::team_script_vm::membership::team_remove_member(
-            object_placement_scope_depth,
-            entities,
-            call_follow_ups,
-            session,
-            self,
-            houses,
-            triggers,
-            team_id,
-            entity_id,
-            no_idle,
-        )
+        member_type: Option<TeamMemberTypeIdentity>,
+    ) -> bool {
+        let Some(team) = self.teams.get(&team_id) else {
+            return false;
+        };
+        let slot = self
+            .task_force_entries(team)
+            .iter()
+            .position(|entry| Some(entry.member_type) == member_type);
+        let other_initiated = team
+            .members
+            .iter()
+            .any(|member| member.id != entity_id && member.initiated);
+        if let Some(team) = self.teams.get_mut(&team_id)
+            && let Some(slot) = slot
+        {
+            team.slot_counts[slot] = team.slot_counts[slot].wrapping_sub(1);
+        }
+        self.unlink_member(team_id, entity_id);
+        self.finish_member_removal(team_id, other_initiated);
+        true
+    }
+
+    fn suspend_team(&mut self, team_id: u64, now: i32, duration: i32) {
+        if let Some(team) = self.teams.get_mut(&team_id) {
+            team.just_altered = true;
+            team.altered = true;
+            team.suspend_timer = crate::sim::timer::CdTimer::started(now, duration);
+            team.suspended = true;
+        }
     }
 
     fn team_has_entered_map(&self, entities: &EntityStore, team_id: u64) -> bool {
         crate::sim::team_script_vm::membership::team_has_entered_map(entities, self, team_id)
-    }
-
-    fn leave_team(
-        &mut self,
-        object_placement_scope_depth: u32,
-        entities: &mut EntityStore,
-        call_follow_ups: &mut CallFollowUps,
-        session: &ScenarioSession,
-        houses: &Houses,
-        triggers: &mut TriggerRuntime,
-        entity_id: u64,
-        no_idle: bool,
-    ) {
-        crate::sim::team_script_vm::membership::leave_team(
-            object_placement_scope_depth,
-            entities,
-            call_follow_ups,
-            session,
-            self,
-            houses,
-            triggers,
-            entity_id,
-            no_idle,
-        )
-    }
-
-    fn suspend_teams_for_base_defense(
-        &mut self,
-        entities: &mut EntityStore,
-        slave_managers: &SlaveManagerStore,
-        call_follow_ups: &mut CallFollowUps,
-        session: &ScenarioSession,
-        object_placement_scope: &ObjectPlacementScope,
-        houses: &Houses,
-        triggers: &mut TriggerRuntime,
-        owner: InternedId,
-        priority: i32,
-        duration: i32,
-    ) {
-        crate::sim::team_script_vm::membership::suspend_teams_for_base_defense(
-            entities,
-            slave_managers,
-            call_follow_ups,
-            session,
-            object_placement_scope,
-            self,
-            houses,
-            triggers,
-            owner,
-            priority,
-            duration,
-        )
     }
 
     fn team_assign_mission_target(
@@ -588,33 +537,235 @@ impl TeamRoster for TeamScriptVm {
     fn team_stray(&self, team_id: u64, rules: &RuleSet) -> i32 {
         crate::sim::team_script_vm::team_ai::team_stray(self, team_id, rules)
     }
+
+    fn team_join_member(
+        &mut self,
+        playfield_bounds: Option<PlayfieldBounds>,
+        occupancy: &OccupancyGrid,
+        raw_occupation: &RawCellOccupationGrid,
+        entities: &mut EntityStore,
+        slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        type_tech_levels: &TypeTechLevels,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        debug_tools: &DebugTools,
+        object_placement_scope: &ObjectPlacementScope,
+        fog: &FogState,
+        alliances: &HouseAlliances,
+        houses: &Houses,
+        map: &WorldMap,
+        ares_firestorm: &FirestormHouses,
+        triggers: &mut TriggerRuntime,
+        team_id: u64,
+        entity_id: u64,
+        constrained: bool,
+        slot: usize,
+        rules: &RuleSet,
+    ) -> bool {
+        crate::sim::team_script_vm::membership::team_join_member(
+            playfield_bounds,
+            occupancy,
+            raw_occupation,
+            entities,
+            slave_managers,
+            voxel_anims,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            debug_tools,
+            object_placement_scope,
+            fog,
+            alliances,
+            self,
+            houses,
+            map,
+            ares_firestorm,
+            triggers,
+            team_id,
+            entity_id,
+            constrained,
+            slot,
+            rules,
+        )
+    }
+
+    fn destroy_team(
+        &mut self,
+        substrate: &mut ObjectSubstrate,
+        session: &ScenarioSession,
+        object_placement_scope: &ObjectPlacementScope,
+        houses: &Houses,
+        triggers: &mut TriggerRuntime,
+        team_id: u64,
+        rules: &RuleSet,
+    ) {
+        crate::sim::team_script_vm::membership::destroy_team(
+            substrate,
+            session,
+            object_placement_scope,
+            self,
+            houses,
+            triggers,
+            team_id,
+            rules,
+        )
+    }
+
+    fn destroy_teams_of_type(
+        &mut self,
+        substrate: &mut ObjectSubstrate,
+        session: &ScenarioSession,
+        object_placement_scope: &ObjectPlacementScope,
+        houses: &Houses,
+        triggers: &mut TriggerRuntime,
+        team_type: crate::sim::intern::InternedId,
+        rules: &RuleSet,
+    ) {
+        crate::sim::team_script_vm::membership::destroy_teams_of_type(
+            substrate,
+            session,
+            object_placement_scope,
+            self,
+            houses,
+            triggers,
+            team_type,
+            rules,
+        )
+    }
+
+    fn create_team(
+        &mut self,
+        object_placement_scope_depth: u32,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        houses: &Houses,
+        terrain: Option<&ResolvedTerrainGrid>,
+        triggers: &mut TriggerRuntime,
+        team_type: InternedId,
+        explicit_owner: Option<InternedId>,
+        rules: &RuleSet,
+    ) -> Option<u64> {
+        crate::sim::team_script_vm::reinforcements::create_team(
+            object_placement_scope_depth,
+            interner,
+            session,
+            rng,
+            self,
+            houses,
+            terrain,
+            triggers,
+            team_type,
+            explicit_owner,
+            rules,
+        )
+    }
+
+    fn construct_team_unlimited(
+        &mut self,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        terrain: Option<&ResolvedTerrainGrid>,
+        triggers: &mut TriggerRuntime,
+        team_type: InternedId,
+        owner: InternedId,
+    ) -> Option<u64> {
+        crate::sim::team_script_vm::reinforcements::construct_team_unlimited(
+            interner, session, rng, self, terrain, triggers, team_type, owner,
+        )
+    }
+
+    fn team_calc_center(
+        &mut self,
+        playfield_bounds: Option<PlayfieldBounds>,
+        object_placement_scope_depth: u32,
+        occupancy: &OccupancyGrid,
+        raw_occupation: &RawCellOccupationGrid,
+        entities: &EntityStore,
+        slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        type_tech_levels: &TypeTechLevels,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        debug_tools: &DebugTools,
+        fog: &crate::sim::vision::FogState,
+        alliances: &HouseAlliances,
+        houses: &Houses,
+        resolved_terrain: Option<&ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
+        ares_firestorm: &FirestormHouses,
+        team_id: u64,
+        rules: &RuleSet,
+    ) {
+        crate::sim::team_script_vm::team_ai::team_calc_center(
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            slave_managers,
+            voxel_anims,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            self,
+            houses,
+            resolved_terrain,
+            overlays,
+            ares_firestorm,
+            team_id,
+            rules,
+        )
+    }
 }
 
-impl dyn TeamRoster {
-    /// The team scripts in the world's box, for the team scripts' own code
-    /// (the `team_script_vm_handle_stays_with_the_team_scripts` guard).
-    pub(crate) fn vm(&self) -> &TeamScriptVm {
+/// The team scripts in the world's box, for the team scripts' own code
+/// (the `team_script_vm_handle_stays_with_the_team_scripts` guard).
+pub(crate) trait TeamRosterVm {
+    fn vm(&self) -> &TeamScriptVm;
+
+    /// See [`Self::vm`].
+    fn vm_mut(&mut self) -> &mut TeamScriptVm;
+}
+
+impl TeamRosterVm for dyn TeamRoster {
+    fn vm(&self) -> &TeamScriptVm {
         self.as_any()
             .downcast_ref()
             .expect("the team scripts are this world's teams")
     }
 
-    /// See [`Self::vm`].
-    pub(crate) fn vm_mut(&mut self) -> &mut TeamScriptVm {
+    fn vm_mut(&mut self) -> &mut TeamScriptVm {
         self.as_any_mut()
             .downcast_mut()
             .expect("the team scripts are this world's teams")
     }
+}
 
-    /// [`Self::vm`] for another crate's tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn vm_for_test(&self) -> &TeamScriptVm {
+/// [`TeamRosterVm`] for another crate's tests.
+#[cfg(any(test, feature = "test-support"))]
+pub trait TeamRosterVmForTest {
+    fn vm_for_test(&self) -> &TeamScriptVm;
+
+    fn vm_mut_for_test(&mut self) -> &mut TeamScriptVm;
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl TeamRosterVmForTest for dyn TeamRoster {
+    fn vm_for_test(&self) -> &TeamScriptVm {
         self.vm()
     }
 
-    /// [`Self::vm_mut`] for another crate's tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn vm_mut_for_test(&mut self) -> &mut TeamScriptVm {
+    fn vm_mut_for_test(&mut self) -> &mut TeamScriptVm {
         self.vm_mut()
     }
 }

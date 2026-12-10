@@ -275,11 +275,12 @@ impl Simulation {
         // object-placement scope (`[0x00A8E7AC]`, `0x004D9736..0x004D9744`).
         if !object_placement_scope_active(self.object_placement_scope.depth()) {
             let placement_scope_depth = self.object_placement_scope_depth();
-            self.team_script_vm.leave_team(
+            crate::sim::teams::leave_team(
                 placement_scope_depth,
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 &self.session,
+                &mut *self.team_script_vm,
                 &self.houses,
                 &mut self.trigger_runtime,
                 stable_id,
@@ -593,7 +594,7 @@ impl Simulation {
         // Ares 3.0 InfantryClass_Remove_Teleport (1005CD50, hook 0x51DF27),
         // first: a `Teleporter=` man's Teleport locomotor forgets its Marked
         // coordinate (`+0x28`).
-        if context.rules.ares() {
+        if context.rules.limbo_forgets_teleport_mark() {
             let teleporter = self
                 .substrate
                 .entities
@@ -931,6 +932,7 @@ impl Simulation {
                 &mut self.substrate.call_follow_ups,
                 &self.interner,
                 &mut self.houses,
+                &mut self.power_states,
                 stable_id,
                 context.rules(),
             ) {
@@ -1102,7 +1104,7 @@ impl Simulation {
         // Ares 3.0 UnitClass_Remove (1005D610, hook 0x7440BD), after a Foot
         // Limbo that removed the Unit: its Tank Bunker lets it go
         // (`BuildingClass::ClearBunker @ 0x00459470`).
-        if context.rules.ares()
+        if context.rules.removed_unit_leaves_bunker()
             && outcome == ConcealOutcome::Concealed
             && let Some(bunker) = self
                 .substrate

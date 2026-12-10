@@ -41,6 +41,8 @@
 //! [`Simulation::team_assign_mission_target`]'s, and the recharge restarts
 //! and launch effects are Fire_SW's (`superweapon/fire.rs`).
 
+use crate::sim::team_script_vm::passes::SimTeamCoordinateMove;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
@@ -56,10 +58,8 @@ use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::actions::team_assign_mission_target;
 use crate::sim::team_script_vm::actions::team_find_target_building;
 use crate::sim::team_script_vm::actions::team_leader;
-use crate::sim::team_script_vm::actions::team_quarry_threat;
 use crate::sim::team_script_vm::team_ai::team_target_cell_of_coord;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -77,18 +77,58 @@ enum SuperStep {
 
 /// Only destination selection differs between the two native Chronosphere
 /// actions. The common path owns readiness, paired firing and completion.
-pub(super) enum ChronoshiftTarget {
+pub(crate) enum ChronoshiftTarget {
     Building(i32),
     Quarry(i32),
 }
 
-impl Simulation {
+/// The superweapon actions over the world.
+pub(crate) trait SimTeamSuperActions {
+    fn team_action_iron_curtain(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_chronoshift(
+        &mut self,
+        team_id: u64,
+        destination: ChronoshiftTarget,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_ares_iron_curtain(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_fire_super(
+        &mut self,
+        owner: InternedId,
+        kind: SuperWeaponKind,
+        cell: (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+}
+
+impl SimTeamSuperActions for Simulation {
     /// Script action 55 (`0x006EFC70`): the leader's house fires its first
     /// Iron Curtain (`Type=` 1) at the cell of the team's centre once
     /// [`Self::team_super_step`] allows, then the action finishes. It also
     /// finishes without members or such a Super, and waits while the Super
     /// nearly has its charge.
-    pub(super) fn team_action_iron_curtain(
+    fn team_action_iron_curtain(
         &mut self,
         team_id: u64,
         argument: i32,
@@ -101,25 +141,25 @@ impl Simulation {
         } else {
             let checked = team_leader(
                 self.object_placement_scope_depth(),
-                &self.substrate.entities,
-                &self.interner,
-                self.team_script_vm.vm(),
+                self.entities(),
+                self.interner(),
+                self.team_script_vm().vm(),
                 team_id,
                 rules,
             )
             .and_then(|leader| {
                 // The leader's house (`+0x21C`).
-                let owner = self.substrate.entities.get(leader)?.owner();
+                let owner = self.entities().get(leader)?.owner();
                 let curtain =
                     super_types_with_type(rules, SuperWeaponKind::IronCurtain.native_index())
                         .next()?;
                 Some((
                     owner,
                     team_super_step(
-                        &self.interner,
-                        &self.power_states,
-                        &self.super_weapons,
-                        self.session.binary_frame(),
+                        self.interner(),
+                        self.power_states(),
+                        self.super_weapon_store(),
+                        self.session().binary_frame(),
                         owner,
                         curtain,
                         rules,
@@ -130,11 +170,11 @@ impl Simulation {
                 Some((_, SuperStep::Wait)) => return,
                 Some((owner, SuperStep::Fire)) => {
                     if let Some(centre) = team_centre_cell(
-                        &self.substrate.entities,
-                        &self.substrate.voxel_anims,
-                        &self.terrain_objects,
-                        self.team_script_vm.vm(),
-                        self.map.resolved_terrain.as_ref(),
+                        self.entities(),
+                        self.voxel_anims(),
+                        self.terrain_objects(),
+                        self.team_script_vm().vm(),
+                        self.resolved_terrain(),
                         team_id,
                     ) {
                         self.team_fire_super(
@@ -149,7 +189,7 @@ impl Simulation {
                 }
                 Some((_, SuperStep::Finish)) | None => {}
             }
-            if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
+            if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
                 team.advance_pending = true;
             }
         }
@@ -166,7 +206,7 @@ impl Simulation {
     /// 0x006E9050`). The action then finishes, target or not. It also
     /// finishes without members, a Chronosphere or a Chrono Warp, and waits
     /// while the Chronosphere nearly has its charge.
-    pub(super) fn team_action_chronoshift(
+    fn team_action_chronoshift(
         &mut self,
         team_id: u64,
         destination: ChronoshiftTarget,
@@ -176,14 +216,14 @@ impl Simulation {
     ) {
         let checked = team_leader(
             self.object_placement_scope_depth(),
-            &self.substrate.entities,
-            &self.interner,
-            self.team_script_vm.vm(),
+            self.entities(),
+            self.interner(),
+            self.team_script_vm().vm(),
             team_id,
             rules,
         )
         .and_then(|leader| {
-            let owner = self.substrate.entities.get(leader)?.owner();
+            let owner = self.entities().get(leader)?.owner();
             let sphere = super_types_with_type(rules, SuperWeaponKind::ChronoSphere.native_index())
                 .last()?;
             super_types_with_type(rules, SuperWeaponKind::ChronoWarp.native_index()).last()?;
@@ -191,10 +231,10 @@ impl Simulation {
                 leader,
                 owner,
                 team_super_step(
-                    &self.interner,
-                    &self.power_states,
-                    &self.super_weapons,
-                    self.session.binary_frame(),
+                    self.interner(),
+                    self.power_states(),
+                    self.super_weapon_store(),
+                    self.session().binary_frame(),
                     owner,
                     sphere,
                     rules,
@@ -211,60 +251,35 @@ impl Simulation {
                 // fallback); 6F0271 reads its coordinates like an object's.
                 let target = match destination {
                     ChronoshiftTarget::Building(argument) => team_find_target_building(
-                        &self.substrate.entities,
-                        &self.interner,
-                        &self.house_alliances,
-                        self.team_script_vm.vm(),
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
+                        self.entities(),
+                        self.interner(),
+                        self.house_alliances(),
+                        self.team_script_vm().vm(),
+                        self.houses(),
+                        self.resolved_terrain(),
                         team_id,
                         leader,
                         argument,
                     )
                     .map(TeamTarget::Object),
-                    ChronoshiftTarget::Quarry(quarry) => team_quarry_threat(
-                        self.playfield_bounds(),
-                        self.playfield_size_height(),
-                        &mut self.substrate,
-                        &self.bombs,
-                        &self.interner,
-                        &self.type_tech_levels,
-                        &self.terrain_objects,
-                        &self.session,
-                        &mut self.scenario_rng,
-                        &self.fog,
-                        &self.house_alliances,
-                        &self.active_wave_links,
-                        self.team_script_vm.vm(),
-                        &self.houses,
-                        &mut self.scan_batch,
-                        self.map.zone_grid.as_ref(),
-                        self.map.path_grid.as_deref(),
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        &self.power_states,
-                        team_id,
-                        leader,
-                        quarry,
-                        rules,
-                        registry,
-                    )
-                    .map(TeamTarget::from),
+                    ChronoshiftTarget::Quarry(quarry) => self
+                        .team_quarry_threat(team_id, leader, quarry, rules, registry)
+                        .map(TeamTarget::from),
                 };
                 if let Some(target) = target
                     && let Some(centre) = team_centre_cell(
-                        &self.substrate.entities,
-                        &self.substrate.voxel_anims,
-                        &self.terrain_objects,
-                        self.team_script_vm.vm(),
-                        self.map.resolved_terrain.as_ref(),
+                        self.entities(),
+                        self.voxel_anims(),
+                        self.terrain_objects(),
+                        self.team_script_vm().vm(),
+                        self.resolved_terrain(),
                         team_id,
                     )
                     && let Some(TeamTarget::Cell { x, y }) = team_target_cell_of_coord(
-                        &self.substrate.entities,
-                        &self.substrate.voxel_anims,
-                        &self.terrain_objects,
-                        self.map.resolved_terrain.as_ref(),
+                        self.entities(),
+                        self.voxel_anims(),
+                        self.terrain_objects(),
+                        self.resolved_terrain(),
                         target,
                     )
                 {
@@ -284,33 +299,163 @@ impl Simulation {
                         registry,
                         frame_effects,
                     );
-                    team_assign_mission_target(
-                        self.playfield_bounds(),
-                        &self.substrate.occupancy,
-                        &mut self.substrate.entities,
-                        &self.substrate.miners,
-                        &mut self.substrate.call_follow_ups,
-                        &self.substrate.voxel_anims,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.house_alliances,
-                        self.team_script_vm.vm_mut(),
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        team_id,
-                        Some(target),
-                        rules,
-                    );
+                    self.team_assign_mission_target(team_id, Some(target.target_kind()), rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                 }
             }
             Some((_, _, SuperStep::Finish)) | None => {}
         }
-        if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
+        if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
             team.advance_pending = true;
         }
+    }
+
+    /// Ares's action 55 (hook 6EFC70, Ares.dll 1003A2F0 -> 10039EF0): the
+    /// leader's House walks every SuperWeaponType whose `SW.AITargeting` is
+    /// IronCurtain and whose `SW.Group` equals the argument. The first one
+    /// charged, with House power (drain 0 or not above output) unless the type
+    /// is not `IsPowered`, fires (Fire_SW by its own index) at the team's
+    /// centre cell and the step completes. Before that, the first granted one
+    /// whose elapsed charge reaches `AIMinorSuperReadyPercent` (x87: both
+    /// counts stored as binary32, `jb` skips an unordered compare) makes the
+    /// step wait; with neither, it completes, as it does without a leader.
+    fn team_action_ares_iron_curtain(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        use crate::rules::superweapon_targeting::AiTargetingMode;
+        use crate::util::native_x87::{MaskedX87Chop53 as F, MaskedX87Ordering as O};
+        let mut found = None;
+        let mut fire = false;
+        let owner = team_leader(
+            self.object_placement_scope_depth(),
+            self.entities(),
+            self.interner(),
+            self.team_script_vm().vm(),
+            team_id,
+            rules,
+        )
+        .and_then(|leader| self.entities().get(leader))
+        .map(|leader| leader.owner());
+        if let Some(owner) = owner {
+            let power = self.power_states().get(&owner);
+            let (output, drain) =
+                power.map_or((0, 0), |power| (power.total_output(), power.total_drain()));
+            let has_power = drain == 0 || drain <= output;
+            let frame = self.session().binary_frame() as i32;
+            for name in &rules.super_weapon_order {
+                if fire {
+                    break;
+                }
+                let (Some(sw), Some(metadata)) =
+                    (rules.super_weapon(name), rules.super_weapon_metadata(name))
+                else {
+                    continue;
+                };
+                if metadata.targeting().mode() != AiTargetingMode::IronCurtain
+                    || metadata.launch().group() != argument
+                {
+                    continue;
+                }
+                let Some(instance) = self
+                    .interner()
+                    .get(name)
+                    .and_then(|id| self.super_weapons().get(&owner)?.get(&id))
+                else {
+                    continue;
+                };
+                if instance.is_ready() && (has_power || !sw.is_powered) {
+                    found = Some(name.as_str());
+                    fire = true;
+                } else if found.is_none() && instance.is_active() {
+                    let recharge = instance.recharge_time(sw);
+                    let elapsed = recharge.wrapping_sub(instance.charge_remaining(frame));
+                    let as_float =
+                        |value: i32| F::load_f32(F::store_f32_masked_chop(F::load_i32(value)));
+                    let threshold = F::mul(
+                        F::load_f32(rules.general.ai_minor_super_ready_percent),
+                        as_float(recharge),
+                    );
+                    if matches!(
+                        F::compare(as_float(elapsed), threshold),
+                        O::Greater | O::Equal
+                    ) {
+                        found = Some(name.as_str());
+                    }
+                }
+            }
+            if fire
+                && let Some((name, centre)) = found.zip(team_centre_cell(
+                    self.entities(),
+                    self.voxel_anims(),
+                    self.terrain_objects(),
+                    self.team_script_vm().vm(),
+                    self.resolved_terrain(),
+                    team_id,
+                ))
+            {
+                let sw_type_id = self.intern(name);
+                self.fire_super_weapon_selected(
+                    rules,
+                    owner,
+                    sw_type_id,
+                    None,
+                    (centre.0 as u16, centre.1 as u16),
+                    registry,
+                    frame_effects,
+                    crate::sim::superweapon::SuperWeaponTargetSource::Manual,
+                    None,
+                );
+            }
+        }
+        if (fire || found.is_none())
+            && let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id)
+        {
+            team.advance_pending = true;
+        }
+    }
+
+    /// `Fire_SW(Type=, &cell)` (`0x006EFDB4`, `0x006F02B6`, `0x006F030D`):
+    /// the actions pass the Super's `Type=` value where Fire_SW takes an
+    /// index into the house's Supers, the `[SuperWeaponTypes]` entry at that
+    /// position. That is the Super itself when the list puts each type at
+    /// the index of its `Type=`, as retail does.
+    fn team_fire_super(
+        &mut self,
+        owner: InternedId,
+        kind: SuperWeaponKind,
+        (x, y): (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        let Some(name) = usize::try_from(kind.native_index())
+            .ok()
+            .and_then(|index| rules.super_weapon_order.get(index))
+        else {
+            return;
+        };
+        let sw_type_id = self.intern(name);
+        // Script actions are synchronous authoritative producers. Capture the
+        // current ticket now; the shared finalizer still consumes it once.
+        let selection = self
+            .paid_super_weapon_selection(owner)
+            .filter(|selection| selection.destination == sw_type_id);
+        self.fire_super_weapon_selected(
+            rules,
+            owner,
+            sw_type_id,
+            None,
+            (x as u16, y as u16),
+            registry,
+            frame_effects,
+            crate::sim::superweapon::SuperWeaponTargetSource::Manual,
+            selection,
+        );
     }
 }
 
@@ -355,116 +500,6 @@ fn team_super_step(
     }
 }
 
-impl Simulation {
-    /// Ares's action 55 (hook 6EFC70, Ares.dll 1003A2F0 -> 10039EF0): the
-    /// leader's House walks every SuperWeaponType whose `SW.AITargeting` is
-    /// IronCurtain and whose `SW.Group` equals the argument. The first one
-    /// charged, with House power (drain 0 or not above output) unless the type
-    /// is not `IsPowered`, fires (Fire_SW by its own index) at the team's
-    /// centre cell and the step completes. Before that, the first granted one
-    /// whose elapsed charge reaches `AIMinorSuperReadyPercent` (x87: both
-    /// counts stored as binary32, `jb` skips an unordered compare) makes the
-    /// step wait; with neither, it completes, as it does without a leader.
-    fn team_action_ares_iron_curtain(
-        &mut self,
-        team_id: u64,
-        argument: i32,
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        use crate::rules::superweapon_targeting::AiTargetingMode;
-        use crate::util::native_x87::{MaskedX87Chop53 as F, MaskedX87Ordering as O};
-        let mut found = None;
-        let mut fire = false;
-        let owner = team_leader(
-            self.object_placement_scope_depth(),
-            &self.substrate.entities,
-            &self.interner,
-            self.team_script_vm.vm(),
-            team_id,
-            rules,
-        )
-        .and_then(|leader| self.substrate.entities.get(leader))
-        .map(|leader| leader.owner());
-        if let Some(owner) = owner {
-            let power = self.power_states.get(&owner);
-            let (output, drain) =
-                power.map_or((0, 0), |power| (power.total_output(), power.total_drain()));
-            let has_power = drain == 0 || drain <= output;
-            let frame = self.session.binary_frame() as i32;
-            for name in &rules.super_weapon_order {
-                if fire {
-                    break;
-                }
-                let (Some(sw), Some(metadata)) =
-                    (rules.super_weapon(name), rules.super_weapon_metadata(name))
-                else {
-                    continue;
-                };
-                if metadata.targeting().mode() != AiTargetingMode::IronCurtain
-                    || metadata.launch().group() != argument
-                {
-                    continue;
-                }
-                let Some(instance) = self
-                    .interner
-                    .get(name)
-                    .and_then(|id| self.super_weapons.get(&owner)?.get(&id))
-                else {
-                    continue;
-                };
-                if instance.is_ready() && (has_power || !sw.is_powered) {
-                    found = Some(name.as_str());
-                    fire = true;
-                } else if found.is_none() && instance.is_active() {
-                    let recharge = instance.recharge_time(sw);
-                    let elapsed = recharge.wrapping_sub(instance.charge_remaining(frame));
-                    let as_float =
-                        |value: i32| F::load_f32(F::store_f32_masked_chop(F::load_i32(value)));
-                    let threshold = F::mul(
-                        F::load_f32(rules.general.ai_minor_super_ready_percent),
-                        as_float(recharge),
-                    );
-                    if matches!(
-                        F::compare(as_float(elapsed), threshold),
-                        O::Greater | O::Equal
-                    ) {
-                        found = Some(name.as_str());
-                    }
-                }
-            }
-            if fire
-                && let Some((name, centre)) = found.zip(team_centre_cell(
-                    &self.substrate.entities,
-                    &self.substrate.voxel_anims,
-                    &self.terrain_objects,
-                    self.team_script_vm.vm(),
-                    self.map.resolved_terrain.as_ref(),
-                    team_id,
-                ))
-            {
-                let sw_type_id = self.interner.intern(name);
-                self.fire_super_weapon_selected(
-                    rules,
-                    owner,
-                    sw_type_id,
-                    (centre.0 as u16, centre.1 as u16),
-                    registry,
-                    frame_effects,
-                    crate::sim::superweapon::SuperWeaponTargetSource::Manual,
-                    None,
-                );
-            }
-        }
-        if (fire || found.is_none())
-            && let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id)
-        {
-            team.advance_pending = true;
-        }
-    }
-}
-
 /// The cell of the team's centre (`+0x34`, its GetCoords over 256 toward
 /// zero), `None` without one (module residual).
 fn team_centre_cell(
@@ -479,46 +514,6 @@ fn team_centre_cell(
     match team_target_cell_of_coord(entities, voxel_anims, terrain_objects, terrain, zone)? {
         TeamTarget::Cell { x, y } => Some((x, y)),
         TeamTarget::Object(_) => None,
-    }
-}
-
-impl Simulation {
-    /// `Fire_SW(Type=, &cell)` (`0x006EFDB4`, `0x006F02B6`, `0x006F030D`):
-    /// the actions pass the Super's `Type=` value where Fire_SW takes an
-    /// index into the house's Supers, the `[SuperWeaponTypes]` entry at that
-    /// position. That is the Super itself when the list puts each type at
-    /// the index of its `Type=`, as retail does.
-    fn team_fire_super(
-        &mut self,
-        owner: InternedId,
-        kind: SuperWeaponKind,
-        (x, y): (i16, i16),
-        rules: &RuleSet,
-        registry: Option<&OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let Some(name) = usize::try_from(kind.native_index())
-            .ok()
-            .and_then(|index| rules.super_weapon_order.get(index))
-        else {
-            return;
-        };
-        let sw_type_id = self.interner.intern(name);
-        // Script actions are synchronous authoritative producers. Capture the
-        // current ticket now; the shared finalizer still consumes it once.
-        let selection = self
-            .paid_super_weapon_selection(owner)
-            .filter(|selection| selection.destination == sw_type_id);
-        self.fire_super_weapon_selected(
-            rules,
-            owner,
-            sw_type_id,
-            (x as u16, y as u16),
-            registry,
-            frame_effects,
-            crate::sim::superweapon::SuperWeaponTargetSource::Manual,
-            selection,
-        );
     }
 }
 

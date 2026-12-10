@@ -485,7 +485,7 @@ pub(crate) enum CallFollowUp {
     /// trainee turns elite first (`promote`).
     HospitalExit { building: u64, promote: bool },
     /// `TeamClass::Remove_Member` (`0x006EA870`, idle entry allowed,
-    /// [`crate::sim::teams::TeamRoster::team_remove_member`]) of `id` from `team` that its
+    /// [`Simulation::team_remove_member`]) of `id` from `team` that its
     /// callee made as its last act: Drop_Payload's landed passenger
     /// (`0x00415DF6..0x00415EAA`).
     TeamRemove { team: u64, id: u64 },
@@ -1229,6 +1229,29 @@ impl CallFollowUp {
 }
 
 impl CallFollowUps {
+    /// Leave a [`CallFollowUp::TeamAdd`] note: `id` joins `team` when the
+    /// notes apply.
+    pub fn team_add(&mut self, team: u64, id: u64) {
+        self.push(CallFollowUp::TeamAdd { team, id });
+    }
+
+    /// Leave a [`CallFollowUp::TeamJoin`] note: `id` joins `team` for the
+    /// TaskForce entry `slot` when the notes apply.
+    pub fn team_join(&mut self, team: u64, id: u64, constrained: bool, slot: usize) {
+        self.push(CallFollowUp::TeamJoin {
+            team,
+            id,
+            constrained,
+            slot,
+        });
+    }
+
+    /// Leave a [`CallFollowUp::DestroyTeam`] note: `team` is deleted when the
+    /// notes apply.
+    pub fn destroy_team(&mut self, team: u64) {
+        self.push(CallFollowUp::DestroyTeam { team });
+    }
+
     /// Leave `follow_up` for the world.
     pub(crate) fn push(&mut self, follow_up: CallFollowUp) {
         self.notes.push(follow_up);
@@ -1310,7 +1333,7 @@ impl CallFollowUps {
 
     /// How many wait: compared around a call, whether it left any.
     #[inline]
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.notes.len()
     }
 
@@ -1720,11 +1743,12 @@ impl Simulation {
                 }
                 CallFollowUp::TeamRemove { team, id } => {
                     let placement_scope_depth = self.object_placement_scope_depth();
-                    self.team_script_vm.team_remove_member(
+                    crate::sim::teams::team_remove_member(
                         placement_scope_depth,
                         &mut self.substrate.entities,
                         &mut self.substrate.call_follow_ups,
                         &self.session,
+                        &mut *self.team_script_vm,
                         &self.houses,
                         &mut self.trigger_runtime,
                         team,

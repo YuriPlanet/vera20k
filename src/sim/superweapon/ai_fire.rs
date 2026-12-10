@@ -194,6 +194,23 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// Each Fire_SW on this thread while `run` ran, in order: the Super's type
+/// and its target cell.
+#[cfg(any(test, feature = "test-support"))]
+pub fn ai_fires_during_for_test<R>(run: impl FnOnce() -> R) -> Vec<(InternedId, (u16, u16))> {
+    AI_FIRE_LOG.set(Some(Vec::new()));
+    let _ = run();
+    AI_FIRE_LOG
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|event| match event {
+            AiFireEvent::Fire(id, cell) => Some((id, cell)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn observe(event: AiFireEvent) {
     AI_FIRE_LOG.with(|log| {
@@ -286,6 +303,7 @@ pub(crate) fn try_fire(
                     rules,
                     owner,
                     sw_type_id,
+                    None,
                     registry,
                     frame_effects,
                     false,
@@ -521,6 +539,7 @@ pub(super) fn fire_extension_automatic(
     rules: &RuleSet,
     owner: InternedId,
     sw_id: InternedId,
+    preferred_building: Option<u64>,
     registry: Option<&OverlayTypeRegistry>,
     effects: &mut FrameEffects<'_>,
     manual: bool,
@@ -594,6 +613,7 @@ pub(super) fn fire_extension_automatic(
         rules,
         owner,
         sw_id,
+        preferred_building,
         cell,
         registry,
         effects,

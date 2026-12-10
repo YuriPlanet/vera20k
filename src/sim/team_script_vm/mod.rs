@@ -10,8 +10,8 @@
 //! running weights. It owns each team's member list (`+0x54`) and, derived
 //! from those, each member's team (`FootClass+0x5D4`).
 //!
-//! - `membership`: `Can_Add`, `Add_Member`, `Remove_Member` and `Recruit`,
-//!   with the destructor's member release and the base-defense suspension.
+//! - `membership`: `Can_Add`, `Add_Member` and `Recruit`, with the
+//!   destructor; the roster's side of `Remove_Member` is in `roster`.
 //! - `team_ai`: each team's update (`TeamClass::AI @ 0x006E9140`) up to its
 //!   script step, with `Recalc`, `Calc_Center`, `Regroup`, the
 //!   under-strength retreat and a member's damage report.
@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(any(test, feature = "test-support"))]
 use crate::rules::locomotor_type::MovementZone;
+#[cfg(test)]
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::rule_policy::TeamLimitScope;
 use crate::rules::ruleset::GeneralRules;
@@ -48,7 +49,6 @@ mod follow_friendlies;
 #[cfg(all(test, tests_sim_t_z))]
 mod follow_friendlies_tests;
 mod membership;
-pub mod orders;
 mod parallel_team;
 mod reinforcements;
 mod roster;
@@ -56,6 +56,25 @@ mod super_actions;
 pub mod team_ai;
 mod team_array;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use roster::TeamRosterVmForTest;
+
+/// The methods the team scripts add to the world: each team's update, the
+/// script actions, recruiting and reinforcements.
+pub(crate) mod passes {
+    pub(crate) use super::actions::{SimTeamActions, SimTeamAttack, SimTeamCoordinateMove};
+    #[cfg(test)]
+    pub(crate) use super::actions::{SimTeamPhobosAttack, SimTeamPhobosMove, SimTeamTransport};
+    pub(crate) use super::follow_friendlies::SimTeamFollowFriendlies;
+    pub(crate) use super::membership::SimTeamMembership;
+    pub(crate) use super::reinforcements::SimTeamReinforcements;
+    pub(crate) use super::super_actions::SimTeamSuperActions;
+    pub(crate) use super::roster::TeamRosterVm;
+    pub(crate) use super::team_ai::SimTeamAi;
+}
+
+pub use crate::sim::teams::TeamTarget;
+pub use crate::sim::teams::member_type_identity;
 pub(crate) use crate::sim::teams::{
     SavedTeams, TASK_FORCE_SLOTS, TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamDefinitions,
     TeamMemberTypeIdentity, TeamScriptAction, TeamScriptDefinition, TeamTaskForceDefinition,
@@ -68,12 +87,11 @@ pub(crate) use actions::team_fire_once_complete;
 pub(crate) use actions::team_scan_limit;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use actions::{member_team_is_moving_outside_playfield, team_leader};
-pub(crate) use membership::destroy_team;
 #[cfg(test)]
 pub(crate) use membership::team_can_add;
 pub(crate) use membership::team_type_can_recruit;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use membership::{suspend_teams_for_base_defense, team_add_member};
+pub(crate) use membership::team_add_member;
 pub use reinforcements::create_team;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use reinforcements::trigger_create_team;
@@ -233,41 +251,6 @@ pub struct TeamMember {
     /// `Stray=` of the team's centre. Only team code reads it, and the Foot
     /// CRC; the byte outlives a removal natively, which nothing reads.
     initiated: bool,
-}
-
-/// An `AbstractClass*` a team keeps: its centre (`+0x34`), mission target
-/// (`+0x3C`) or move target (`+0x40`). A cell is the `CellClass` at those
-/// coordinates. Invalid lookup tokens name the shared Dummy allocation;
-/// its live coordinate can change after another map miss. Native pointer
-/// comparisons use NavTargetRef::same_pointer; GetCoords uses the retained
-/// target-coordinate owner rather than coordinate equality or another lookup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum TeamTarget {
-    Cell { x: i16, y: i16 },
-    Object(u64),
-}
-
-impl TeamTarget {
-    /// The target as a member's TarCom (`+0x2B4`) holds it.
-    pub const fn target_kind(self) -> crate::sim::combat::TargetKind {
-        match self {
-            Self::Cell { x, y } => crate::sim::combat::TargetKind::Cell(x as u16, y as u16),
-            Self::Object(id) => crate::sim::combat::TargetKind::Entity(id),
-        }
-    }
-}
-
-impl From<crate::sim::combat::TargetKind> for TeamTarget {
-    /// A TarCom or ArchiveTarget (`+0x218`) as a team target.
-    fn from(target: crate::sim::combat::TargetKind) -> Self {
-        match target {
-            crate::sim::combat::TargetKind::Cell(x, y) => Self::Cell {
-                x: x as i16,
-                y: y as i16,
-            },
-            crate::sim::combat::TargetKind::Entity(id) => Self::Object(id),
-        }
-    }
 }
 
 /// Persistent `TeamClass` state (constructor `0x006E8A90`).
@@ -645,7 +628,7 @@ impl MemberTeams {
                 .is_none_or(|word| word & (1 << (*id % 64)) == 0)
         {
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled() || !self.teams.contains_key(id),
+                !crate::sim::live_read_check_enabled() || !self.teams.contains_key(id),
                 "member {id} is in a team its bit does not list"
             );
             return None;
@@ -1588,7 +1571,7 @@ impl TeamScriptState {
     fn member_initiated(&self, position: usize, id: u64) -> bool {
         let met = self.members.get(position).filter(|record| record.id == id);
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || met.is_none()
                 || self.members.iter().position(|record| record.id == id) == Some(position),
             "member {id} is listed before position {position} too"
@@ -1871,24 +1854,6 @@ impl TeamScriptVm {
     }
 }
 
-/// An object's TechnoType identity (`vt+0x88`), as TaskForce entries name
-/// types.
-pub fn member_type_identity(
-    entity: &crate::sim::game_entity::GameEntity,
-) -> TeamMemberTypeIdentity {
-    use crate::map::entities::EntityCategory;
-    let category = match entity.category() {
-        EntityCategory::Infantry => ObjectCategory::Infantry,
-        EntityCategory::Unit => ObjectCategory::Vehicle,
-        EntityCategory::Aircraft => ObjectCategory::Aircraft,
-        EntityCategory::Structure => ObjectCategory::Building,
-    };
-    TeamMemberTypeIdentity {
-        category,
-        id: entity.type_ref(),
-    }
-}
-
 fn script_action_at(
     script: Option<&TeamScriptDefinition>,
     cursor: i32,
@@ -1901,20 +1866,19 @@ fn script_action_at(
 /// TeamType has `Suicide=suicide` and `Aggressive=aggressive`, and returns it.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn join_team_for_test(
-    entities: &crate::sim::entity_store::EntityStore,
-    interner: &mut crate::sim::intern::StringInterner,
-    team_script_vm: &mut crate::sim::team_script_vm::TeamScriptVm,
+    sim: &mut crate::sim::world::Simulation,
     members: &[u64],
     suicide: bool,
     aggressive: bool,
 ) -> u64 {
-    let first = entities.get(members[0]).unwrap();
+    let first = sim.entities().get(members[0]).unwrap();
     let owner = first.owner();
     let member_type = member_type_identity(first);
+    let interner = sim.interner_mut_for_test();
     let script_id = interner.intern("TEST_SCRIPT");
     let task_force_id = interner.intern("TEST_TASK_FORCE");
     let team_type_id = interner.intern("TEST_TEAM");
-    let teams = &mut *team_script_vm;
+    let teams = roster::TeamRosterVm::vm_mut(sim.team_script_vm_mut());
     teams.register_script(TeamScriptDefinition {
         id: script_id,
         source: TeamAiDefinitionSource::FixedAimd,

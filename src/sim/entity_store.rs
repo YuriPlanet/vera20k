@@ -1352,7 +1352,7 @@ impl EntityStore {
     /// How many lookups by id the store has answered, and how many of them
     /// through the id index rather than the focused slot (test builds only).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn lookups(&self) -> (u64, u64) {
+    pub fn lookups_for_test(&self) -> (u64, u64) {
         let count = |counter: &std::sync::atomic::AtomicU64| {
             counter.load(std::sync::atomic::Ordering::Relaxed)
         };
@@ -1378,7 +1378,7 @@ impl EntityStore {
     /// Monotonic counter bumped whenever [`Self::change_owner`] transfers an
     /// entity to a different owner.
     #[inline]
-    pub(crate) const fn owner_changes(&self) -> u64 {
+    pub const fn owner_changes(&self) -> u64 {
         self.owner_changes
     }
 
@@ -3633,18 +3633,18 @@ impl EntityStore {
             .filter(|&id| self.category_of(id) == Some(EntityCategory::Unit))
     }
 
-    pub(crate) fn building_registry_at(&self, index: usize) -> Option<u64> {
+    pub fn building_registry_at(&self, index: usize) -> Option<u64> {
         self.cols.building_registry.get(index).copied()
     }
-    pub(crate) fn building_registry_len(&self) -> usize {
+    pub fn building_registry_len(&self) -> usize {
         self.cols.building_registry.len()
     }
 
-    pub(crate) fn foot_registry_at(&self, index: usize) -> Option<u64> {
+    pub fn foot_registry_at(&self, index: usize) -> Option<u64> {
         self.cols.foot_registry.get(index).copied()
     }
 
-    pub(crate) fn foot_registry_len(&self) -> usize {
+    pub fn foot_registry_len(&self) -> usize {
         self.cols.foot_registry.len()
     }
 

@@ -30,7 +30,7 @@ use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::types::OrderMode;
-use crate::app::ui_sound::{UiSounds, play_ui_sounds};
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 #[cfg(test)]
 use crate::sim::command::Command;
 use crate::sim::selection::SelectAction;
@@ -77,7 +77,9 @@ pub(crate) use dev_tools::{
     cycle_terrain_cost_speed_type, request_debug_frame_step, toggle_debug_overlay,
     toggle_debug_pause,
 };
-use hotkey_dispatch::{centre_placement_on_factory, open_pause_menu, press_super_weapon};
+use hotkey_dispatch::{
+    centre_placement_on_factory, open_pause_menu, press_super_weapon, press_super_weapon_slot,
+};
 pub(crate) use hotkey_dispatch::{
     dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge,
     place_ready_building_for_tab, run_window_command,
@@ -377,71 +379,45 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     if super::chat::skirmish_spawn_mouse(state, button, pressed) {
         return;
     }
-    match crate::app::input::chrome_input::mouse_button(state, button, pressed) {
-        ChromeRoute::Tactical => {
-            let mut sounds = UiSounds::default();
+    // VERA `PerFactoryQueues=yes`: the bottom production bar lies over the
+    // command bar and takes its own clicks.
+    let cursor = (
+        state.match_state.input.cursor_x,
+        state.match_state.input.cursor_y,
+    );
+    let shift = is_shift_held(&state.match_state.input);
+    let tab = state.match_state.match_presentation.active_sidebar_tab;
+    if let Some(action) = state.match_state.match_presentation.per_factory_bar.press(
+        cursor,
+        button == MouseButton::Left,
+        pressed,
+        shift,
+        tab,
+        state.settings.effective_six_tabs(),
+        crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+    ) {
+        if let Some(action) = action {
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            tactical_mouse(
-                &state.platform,
-                &state.config,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                &state.dialogs,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.strings,
-                &mut sounds,
-                &state.settings,
-                button,
-                btn_state,
-            );
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
-                    &state.shell_rules,
-                    &state.match_state.sim_runtime,
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                sounds,
-            );
-        }
-        ChromeRoute::Minimap => {
             let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            minimap_mouse(
+            per_factory_bar_action(
                 &state.platform,
-                &state.config,
                 &mut state.renderer,
                 &state.diag,
                 &state.frontend,
-                &state.dialogs,
                 &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
                 &state.strings,
                 &mut sounds,
                 &state.settings,
-                button,
-                btn_state,
+                action,
             );
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
+                    rules_source,
                     &state.shell_rules,
                     &state.match_state.sim_runtime,
                 ),
@@ -450,10 +426,133 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 sounds,
             );
         }
-        // Consumed (chrome/cameo/control button) → handled by the chrome.
-        // NotConsumed → the click hit no live control; nothing to do (every
-        // in-game surface is on the chrome).
-        ChromeRoute::Consumed | ChromeRoute::NotConsumed => {}
+        return;
+    }
+    let left_sw_rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    let handled_left_sw = pressed
+        && handle_left_sw_bar_pointer(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            left_sw_rules_source,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio.sfx_player,
+            &state.settings,
+            button,
+            pressed,
+        );
+    if !handled_left_sw {
+        match crate::app::input::chrome_input::mouse_button(state, button, pressed) {
+            ChromeRoute::Tactical => {
+                // On pointer release, chrome/minimap captures already ran above;
+                // swallow non-drag releases over the left bar while letting
+                // active tactical/minimap drags release cleanly.
+                let swallow_left_sw_release = !pressed
+                    && !state.platform.capture.map_picture()
+                    && !state.platform.capture.running()
+                    && state.settings.effective_left_sw_bar()
+                    && state
+                        .match_state
+                        .match_presentation
+                        .sidebar_projection
+                        .view()
+                        .is_some()
+                    && state.match_state.input.captured_cursor().is_none()
+                    && !state.match_state.input.minimap_press_active()
+                    && state
+                        .match_state
+                        .match_presentation
+                        .left_sw_bar
+                        .contains_point(
+                            state.match_state.input.cursor_x,
+                            state.match_state.input.cursor_y,
+                        );
+                if swallow_left_sw_release {
+                    return;
+                }
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                tactical_mouse(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &state.dialogs,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.strings,
+                    &mut sounds,
+                    &state.settings,
+                    button,
+                    btn_state,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+            }
+            ChromeRoute::Minimap => {
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                minimap_mouse(
+                    &state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &state.dialogs,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.strings,
+                    &mut sounds,
+                    &state.settings,
+                    button,
+                    btn_state,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+            }
+            // Consumed (chrome/cameo/control button) → handled by the chrome.
+            // NotConsumed → the click hit no live control; nothing to do (every
+            // in-game surface is on the chrome).
+            ChromeRoute::Consumed | ChromeRoute::NotConsumed => {}
+        }
     }
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -472,6 +571,88 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         &mut state.audio,
         &state.settings,
     );
+}
+
+/// Handle pointer button press/release over the experimental Left Support
+/// Powers & Superweapons sidebar. Returns `true` when the event was consumed
+/// so it never falls through to the battlefield.
+fn handle_left_sw_bar_pointer(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &Strings,
+    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    settings: &RetailOptionsProfile,
+    button: MouseButton,
+    pressed: bool,
+) -> bool {
+    if !pressed
+        || platform.capture.map_picture()
+        || platform.capture.running()
+        || !settings.effective_left_sw_bar()
+        || match_state
+            .match_presentation
+            .sidebar_projection
+            .view()
+            .is_none()
+    {
+        return false;
+    }
+    let x = match_state.input.cursor_x;
+    let y = match_state.input.cursor_y;
+    let Some(hit) = match_state.match_presentation.left_sw_bar.hit_test(x, y) else {
+        return false;
+    };
+    let mut sounds = UiSounds::default();
+    match hit {
+        crate::ui::left_sw_bar::LeftSwBarHit::ToggleCollapse => {
+            if button == MouseButton::Left {
+                match_state.match_presentation.left_sw_bar.toggle_expanded();
+                sounds.push(UiSound::GuiMainButton);
+            }
+        }
+        crate::ui::left_sw_bar::LeftSwBarHit::ClickSlot { slot_index } => {
+            let slot_target = match_state
+                .match_presentation
+                .left_sw_bar
+                .entry(slot_index)
+                .map(|entry| (entry.type_id.clone(), entry.building_id));
+            if let Some((section, building_id)) = slot_target
+                && matches!(button, MouseButton::Left | MouseButton::Right)
+            {
+                let right = button == MouseButton::Right;
+                press_super_weapon_slot(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    strings,
+                    &mut sounds,
+                    settings,
+                    &section,
+                    if right { None } else { building_id },
+                    right,
+                    true,
+                );
+            }
+        }
+        crate::ui::left_sw_bar::LeftSwBarHit::PanelBackground => {}
+    }
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets.audio_catalog(),
+        sfx_player,
+        sounds,
+    );
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -499,6 +680,197 @@ enum SelectionActionLinePolicy {
 }
 
 const ORDINARY_SELECTION_VOICE_POLICY: SelectionVoicePolicy = SelectionVoicePolicy::FirstAdded;
+
+/// VERA `PerFactoryQueues=yes`: a click on the bottom production bar changes
+/// the map selection, the only owner of what the bar shows, centres the
+/// camera on a factory, or places a ready structure from its yard.
+fn per_factory_bar_action(
+    platform: &PlatformState,
+    renderer: &mut RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    action: crate::ui::per_factory::BarAction,
+) {
+    use crate::ui::per_factory::BarAction;
+    let select = |clear: bool, deselect: Vec<u64>, select: Vec<u64>| SelectionMutation {
+        clear,
+        deselect,
+        select,
+    };
+    let (mutation, jump) = match action {
+        BarAction::BackToAll(factories) => (select(false, factories, Vec::new()), false),
+        BarAction::SelectOnly(building) => (select(true, Vec::new(), vec![building]), false),
+        BarAction::Add(building) => (select(false, Vec::new(), vec![building]), false),
+        BarAction::Deselect(building) => (select(false, vec![building], Vec::new()), false),
+        BarAction::Jump(building) => (select(true, Vec::new(), vec![building]), true),
+        BarAction::Place(yard, category) => {
+            place_ready_at_factory(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                sounds,
+                settings,
+                yard,
+                category,
+            );
+            return;
+        }
+    };
+    apply_selection_mutation(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
+        mutation,
+        ORDINARY_SELECTION_VOICE_POLICY,
+    );
+    // A double click: the CenterView move onto the one factory now selected.
+    if jump {
+        crate::app::input::camera::center_view_on_selection(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+    }
+}
+
+/// Enter placement of `held`, a finished `held_type` building `owner_id`
+/// holds, from `builder`: the ready cameo's arm after its builder search
+/// (`sidebar::sidebar_cameo_press`), which the per-factory bar's ready tile
+/// takes too ([`place_ready_at_factory`]).
+pub(super) fn begin_ready_placement(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    held_type: &str,
+    held: u64,
+    owner_id: crate::sim::intern::InternedId,
+    builder: u64,
+) {
+    // ManualPlace4FB852 refuses while any building placement is pending.
+    if match_state
+        .input
+        .begin_building_placement(held_type, held, owner_id)
+    {
+        centre_placement_on_factory(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            settings,
+            builder,
+        );
+        // ManualPlace4FB881 calls UnselectAll48DC90 only on entry.
+        // This existing owner clears immediate selection/follow and
+        // schedules the authoritative membership commit. A clear has
+        // no additions, so its effects do not depend on cursor mode.
+        queue_selection_snapshot_command(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
+            Vec::new(),
+            false,
+        );
+        let gadgets = &mut match_state.match_presentation.sidebar_gadget_state;
+        gadgets.disable_cursor_modes();
+    }
+}
+
+/// VERA `PerFactoryQueues=yes`: a click on the bottom bar's ready tile places
+/// the building `yard` holds in its `category` slot, as a click on its ready
+/// cameo does. Nothing happens where that cameo's builder search finds no
+/// builder.
+fn place_ready_at_factory(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    yard: u64,
+    category: crate::sim::production::ProductionCategory,
+) {
+    let target =
+        super::commands::preferred_command_owner(&match_state.sim_runtime).and_then(|owner| {
+            let runtime = match_state.sim_runtime.runtime()?;
+            let sim = &runtime.simulation;
+            let rules = &runtime.resources.rules;
+            let owner_id = sim.interner().get(&owner)?;
+            let view = sim
+                .production()
+                .factories()
+                .player_building_view(yard, category)?;
+            let object = view.complete_object()?;
+            let held = object.entity_id?;
+            let builder =
+                crate::sim::production::ready_cameo_factory(sim, rules, held).flatten()?;
+            Some((
+                owner_id,
+                held,
+                sim.interner().resolve(object.type_id).to_string(),
+                builder,
+            ))
+        });
+    if let Some((owner_id, held, held_type, builder)) = target {
+        begin_ready_placement(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
+            &held_type,
+            held,
+            owner_id,
+            builder,
+        );
+    }
+}
 const TYPE_SELECT_TAP_VOICE_POLICY: SelectionVoicePolicy = SelectionVoicePolicy::EveryAdded;
 const TEAM_SELECTION_VOICE_POLICY: SelectionVoicePolicy = SelectionVoicePolicy::FirstAttempted;
 const HELD_TYPE_SELECT_VOICE_POLICY: SelectionVoicePolicy = SelectionVoicePolicy::Suppressed;
@@ -2666,6 +3038,72 @@ mod context_click_route_tests {
             ),
             ClickActionRoute::Selection
         );
+    }
+
+    #[test]
+    fn mask_view_for_silo_refuses_charging_silo_while_another_is_ready() {
+        use crate::sim::superweapon::{
+            AresCameoRefusal, SuperWeaponBuildingShot, SuperWeaponDisplay, SuperWeaponStatus,
+            SuperWeaponView,
+        };
+        let base = SuperWeaponView {
+            type_id: crate::sim::intern::InternedId::default(),
+            use_ai_targeting: false,
+            display_name: "Nuclear Strike".to_owned(),
+            progress: 1.0,
+            display: SuperWeaponDisplay {
+                stage: 54,
+                draw_progress: false,
+                status: Some(SuperWeaponStatus::Ready),
+            },
+            is_ready: true,
+            is_online: true,
+            should_flash_tab: true,
+            can_fire: true,
+            can_afford: true,
+            constraints_blocked: false,
+            ares_refusal: None,
+            ready_shots: 1,
+            building_shots: vec![
+                SuperWeaponBuildingShot {
+                    building_id: 101,
+                    progress: 1.0,
+                    display: SuperWeaponDisplay {
+                        stage: 54,
+                        draw_progress: false,
+                        status: Some(SuperWeaponStatus::Ready),
+                    },
+                    is_ready: true,
+                    frames_left: 0,
+                },
+                SuperWeaponBuildingShot {
+                    building_id: 102,
+                    progress: 0.4,
+                    display: SuperWeaponDisplay {
+                        stage: 22,
+                        draw_progress: true,
+                        status: None,
+                    },
+                    is_ready: false,
+                    frames_left: 5400,
+                },
+            ],
+            ares_show_cameo: true,
+        };
+
+        // Clicking ready silo #1 (101) keeps `can_fire == true`.
+        let mut ready_silo = base.clone();
+        hotkey_dispatch::mask_view_for_silo(&mut ready_silo, Some(101), true);
+        assert!(ready_silo.can_fire);
+        assert!(ready_silo.is_ready);
+        assert_eq!(ready_silo.ares_refusal, None);
+
+        // Clicking charging silo #2 (102) refuses instead of firing silo #1.
+        let mut charging_silo = base;
+        hotkey_dispatch::mask_view_for_silo(&mut charging_silo, Some(102), true);
+        assert!(!charging_silo.can_fire);
+        assert!(!charging_silo.is_ready);
+        assert_eq!(charging_silo.ares_refusal, Some(AresCameoRefusal::NotReady));
     }
 }
 

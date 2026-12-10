@@ -4,6 +4,7 @@
 //! Script12/38 at6E982B/6E9530 call Scenario SetGlobal689670.
 //! This is a supported map route, not an unchanged-stock AI frequency claim.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::headless_scenario::{SIM_TICK_MS, battle_session, load_session};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;

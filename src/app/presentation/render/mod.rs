@@ -1811,6 +1811,30 @@ fn upload_to_gpu(
     pool.upload_following("sidebar_label_text", &sidebar.label_text, text_camera);
     pool.upload_following("sidebar_cameo_overlay", &sidebar.cameo_overlay, ui_camera);
     pool.upload_following("sidebar_text", &sidebar.text, text_camera);
+    pool.upload_following(
+        "left_sw_chrome_fill",
+        &sidebar.left_sw_bar.chrome_fill,
+        ui_camera,
+    );
+    pool.upload_following(
+        "left_sw_chrome_text",
+        &sidebar.left_sw_bar.chrome_text,
+        ui_camera,
+    );
+    pool.upload_following("left_sw_cameo", &sidebar.left_sw_bar.cameo, ui_camera);
+    pool.upload_following("left_sw_gclock", &sidebar.left_sw_bar.gclock, ui_camera);
+    pool.upload_following("left_sw_overlay", &sidebar.left_sw_bar.overlay, ui_camera);
+    pool.upload_following("left_sw_text", &sidebar.left_sw_bar.text, ui_camera);
+    pool.upload_following(
+        "left_sw_badge_fill",
+        &sidebar.left_sw_bar.badge_fill,
+        ui_camera,
+    );
+    pool.upload_following(
+        "left_sw_badge_text",
+        &sidebar.left_sw_bar.badge_text,
+        ui_camera,
+    );
     {
         pool.upload("sw_sidebar_chrome", &sidebar.sw_sidebar_chrome);
         pool.upload("sw_sidebar_cameo", &sidebar.sw_sidebar_cameo);
@@ -1820,6 +1844,16 @@ fn upload_to_gpu(
         pool.upload("sw_sidebar_overlay", &sidebar.sw_sidebar_overlay);
         pool.upload("sw_sidebar_text", &sidebar.sw_sidebar_text);
     }
+    // VERA `PerFactoryQueues=yes`: the bottom production bar, screen-fixed.
+    let bar = &sidebar.per_factory;
+    pool.upload_following("per_factory_fill", &bar.fill, ui_camera);
+    pool.upload_following("per_factory_art", &bar.art, ui_camera);
+    pool.upload_following("per_factory_cameo", &bar.cameo, ui_camera);
+    pool.upload_following("per_factory_over", &bar.over, ui_camera);
+    pool.upload_following("per_factory_text", &bar.text, ui_camera);
+    pool.upload_following("per_factory_card_fill", &bar.card_fill, ui_camera);
+    pool.upload_following("per_factory_card_cameo", &bar.card_cameo, ui_camera);
+    pool.upload_following("per_factory_card_text", &bar.card_text, ui_camera);
     pool.upload("message_text", &message_text);
     pool.upload("message_fill", &message_fill);
     pool.upload("outcome_shape", &outcome_shape);

@@ -385,46 +385,22 @@ impl crate::sim::world::Simulation {
         Self::place_infantry_in_ground_key(interner, scenario_rng, substrate, rules, key, point)
     }
 
-    /// PlaceInfantryInCell with useCellCoords (`0x00481212`) on `cell`, the
-    /// two Approach calls (`0x004D5EC6`, `0x004D60E4`): `request` picks the
-    /// spot as [`Self::place_infantry_in_ground_cell`] does, the spot's XY is
-    /// the cell's own origin (its `vt+0x48` centre, low byte cleared) plus the
-    /// spot's offset, and its Z the ground at `request` (`0x00578080` at
-    /// `0x0048146E`). `None` is the empty coordinate.
-    pub(crate) fn place_infantry_spot_in_cell(
-        interner: &StringInterner,
-        scenario_rng: &mut SimRng,
-        substrate: &ObjectSubstrate,
-        resolved_terrain: &Option<ResolvedTerrainGrid>,
+    /// [`place_infantry_spot_in_cell`] over this world.
+    pub fn place_infantry_spot_in_cell(
+        &mut self,
         rules: &crate::rules::ruleset::RuleSet,
         cell: crate::map::cell_index::NativeCellIdentity,
         request: DriveCoord,
     ) -> Result<Option<DriveCoord>, String> {
-        let terrain = resolved_terrain
-            .as_ref()
-            .ok_or("PlaceInfantryInCell requires map cells")?;
-        let key = crate::sim::occupancy::RawCellKey::from_native(terrain, cell);
-        let Some(slot) = Self::place_infantry_in_ground_key(
-            interner,
-            scenario_rng,
-            substrate,
+        place_infantry_spot_in_cell(
+            &self.interner,
+            &mut self.scenario_rng,
+            &self.substrate,
+            &self.map.resolved_terrain,
             rules,
-            key,
+            cell,
             request,
-        ) else {
-            return Ok(None);
-        };
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(
-            resolved_terrain.as_ref().unwrap(),
-        );
-        let [x, y] = cell_kernel::native_cell_own_xy(cell, &cells);
-        let z = super::ground_pose::query_ground_height(&cells, request)?;
-        Ok(Some(super::walk_head::selected_head(
-            DriveCoord { x, y, z },
-            slot,
-            z,
-            false,
-        )))
+        )
     }
 
     /// [`place_infantry_in_native_cell`] on `key`'s ground plane without
@@ -452,6 +428,48 @@ impl crate::sim::world::Simulation {
             scenario_rng,
         )
     }
+}
+
+/// PlaceInfantryInCell with useCellCoords (`0x00481212`) on `cell`, the
+/// two Approach calls (`0x004D5EC6`, `0x004D60E4`): `request` picks the
+/// spot as [`crate::sim::world::Simulation::place_infantry_in_ground_cell`] does, the spot's XY is
+/// the cell's own origin (its `vt+0x48` centre, low byte cleared) plus the
+/// spot's offset, and its Z the ground at `request` (`0x00578080` at
+/// `0x0048146E`). `None` is the empty coordinate.
+pub(crate) fn place_infantry_spot_in_cell(
+    interner: &StringInterner,
+    scenario_rng: &mut SimRng,
+    substrate: &ObjectSubstrate,
+    resolved_terrain: &Option<ResolvedTerrainGrid>,
+    rules: &crate::rules::ruleset::RuleSet,
+    cell: crate::map::cell_index::NativeCellIdentity,
+    request: DriveCoord,
+) -> Result<Option<DriveCoord>, String> {
+    let terrain = resolved_terrain
+        .as_ref()
+        .ok_or("PlaceInfantryInCell requires map cells")?;
+    let key = crate::sim::occupancy::RawCellKey::from_native(terrain, cell);
+    let Some(slot) = crate::sim::world::Simulation::place_infantry_in_ground_key(
+        interner,
+        scenario_rng,
+        substrate,
+        rules,
+        key,
+        request,
+    ) else {
+        return Ok(None);
+    };
+    let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(
+        resolved_terrain.as_ref().unwrap(),
+    );
+    let [x, y] = cell_kernel::native_cell_own_xy(cell, &cells);
+    let z = super::ground_pose::query_ground_height(&cells, request)?;
+    Ok(Some(super::walk_head::selected_head(
+        DriveCoord { x, y, z },
+        slot,
+        z,
+        false,
+    )))
 }
 
 // ---------------------------------------------------------------------------

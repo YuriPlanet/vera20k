@@ -2,6 +2,7 @@
 //! response, infantry scatter and fear, berserk targeting and the hostile
 //! Building hit latch for AI repair.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::world::greatest_threat_represented;
 

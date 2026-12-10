@@ -1,5 +1,6 @@
 //! Focused native-contract tests for the House base-defence responder.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;
@@ -59,7 +60,7 @@ fn respond(sim: &mut Simulation, rules: &RuleSet) {
         sim.playfield_bounds(),
         sim.playfield_size_height(),
         &sim.substrate.occupancy,
-        &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
+        &mut sim.substrate.entities,
         &sim.bombs,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,

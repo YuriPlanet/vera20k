@@ -270,7 +270,7 @@ impl HouseBaseState {
     }
 
     /// House+68 in vector order.
-    pub(crate) fn buildings(&self) -> &[u64] {
+    pub fn buildings(&self) -> &[u64] {
         &self.buildings
     }
 
@@ -726,7 +726,7 @@ pub(super) fn move_ground_forces_to_base(
 /// Original RA2 (`ra2`) reads its centre coordinate itself, at height 0
 /// ([`HouseState::ra2_center_coord`]; Which_Zone `0x004EAD40`,
 /// PickRandomCellInZone `0x004ECA50`).
-pub(crate) fn house_base_coordinate(
+pub fn house_base_coordinate(
     houses: &Houses,
     owner: InternedId,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
