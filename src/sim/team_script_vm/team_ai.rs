@@ -65,15 +65,15 @@ const RELAXED_STRAY_ACTIONS: [i32; 2] = [0x35, 0x36];
 /// ([`Simulation::team_update_period`]).
 const TEAM_UPDATE_PERIOD: u32 = 4;
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 #[path = "guard_slower_tests.rs"]
 mod guard_slower_tests;
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 #[path = "retreat_tests.rs"]
 mod retreat_tests;
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 #[path = "cadence_tests.rs"]
 mod cadence_tests;
 
@@ -1775,7 +1775,7 @@ impl crate::sim::team_script_vm::TeamScriptVm {
     }
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 mod tests {
     use crate::sim::team_script_vm::passes::TeamRosterVm;
     use super::TeamTarget;

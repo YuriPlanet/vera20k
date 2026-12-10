@@ -42,6 +42,10 @@ pub(crate) struct CommanderDriverSlot {
     tick: Option<CommanderTickFn>,
     /// A commander without a driver was reported for this world.
     reported: bool,
+    /// A test runs this world's commanders idle on purpose
+    /// ([`Simulation::run_commanders_idle_for_test`]).
+    #[cfg(any(test, feature = "test-support"))]
+    idle_on_purpose: bool,
 }
 
 impl CommanderDriverSlot {
@@ -60,6 +64,19 @@ impl CommanderDriverSlot {
     /// true once.
     pub(crate) fn report_missing(&mut self) -> bool {
         !std::mem::replace(&mut self.reported, true)
+    }
+
+    /// Whether a test runs this world's commanders idle on purpose.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn idle_on_purpose(&self) -> bool {
+        self.idle_on_purpose
+    }
+
+    /// Runs this world's commanders idle on purpose
+    /// ([`Simulation::run_commanders_idle_for_test`]).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn run_idle_for_test(&mut self) {
+        self.idle_on_purpose = true;
     }
 }
 

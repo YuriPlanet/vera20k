@@ -340,7 +340,7 @@ impl Simulation {
 
     /// The house rung's per-house steps in HouseClass::Array order: each
     /// house's team creation (`0x004F8A00..0x004F8B08`,
-    /// `sim::ai_team_creation`), its defeat gate (see the module doc), its
+    /// `vera20k-sim-teams`), its defeat gate (see the module doc), its
     /// Tags' event-8 raise (`sim::trigger_runtime`), then its strategy tick (`0x004F8FBE..0x004F9032`, `sim::house_strategy`),
     /// VERA AI's no-ore rescan (`sim::miner::no_ore_rescan`, no native) and
     /// production choices (`0x004F9038..0x004F9265`, `sim::ai_base_building`)

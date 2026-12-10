@@ -2242,7 +2242,8 @@ impl Simulation {
     /// (`vera20k_core::attach_sim_drivers`, the headless scenario loader),
     /// so this is a bug: a debug build stops, a release build logs it once
     /// per world. Only this crate's own tests, which cannot link the
-    /// commander crate above it, run commanders idle.
+    /// commander crate above it, and a test above it that says so
+    /// ([`Self::run_commanders_idle_for_test`]) run commanders idle.
     #[cold]
     fn commanders_without_driver(&mut self) {
         let commanded = self.houses.order().iter().any(|owner| {
@@ -2256,7 +2257,11 @@ impl Simulation {
         const MISSING: &str = "a house plays a VERA AI commander, but no vera20k-sim-commander \
                                driver is attached (vera20k_core::attach_sim_drivers): it never \
                                thinks";
-        if cfg!(all(debug_assertions, not(test))) {
+        #[cfg(any(test, feature = "test-support"))]
+        let stop = !self.commander_driver.idle_on_purpose();
+        #[cfg(not(any(test, feature = "test-support")))]
+        let stop = true;
+        if cfg!(all(debug_assertions, not(test))) && stop {
             panic!("{MISSING}");
         }
         log::error!("{MISSING}");

@@ -517,6 +517,6 @@ fn team_centre_cell(
     }
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 #[path = "super_actions_tests.rs"]
 mod tests;
