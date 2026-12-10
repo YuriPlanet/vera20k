@@ -857,7 +857,7 @@ fn disguise_viewer_sees_through_per_disguise_blinking_visibility() {
 /// A `NoSpawnAlt=yes` type that reuses another type's art through `Image=`
 /// must ask for that art's `%sWO` — the pair the loaders format from
 /// ImageFile — and the atlas must seed the same name. Otherwise the empty rack
-/// asks for a section-named model that was never admitted and the unit draws
+/// asks for a section-named model that no loader resolves and the unit draws
 /// nothing until a spawn docks again.
 #[test]
 fn no_spawn_alt_wo_model_is_named_after_the_image() {
@@ -882,12 +882,12 @@ Turret=no
     .expect("rules for an Image= NoSpawnAlt clone");
     let clone = rules.object("CLONE").expect("clone type");
     assert_eq!(
-        super::no_spawn_alt_type_id("CLONE", Some(&rules), Some(clone), Some(0)).as_deref(),
+        super::no_spawn_alt_type_id(Some(clone), Some(&rules), Some(0)).as_deref(),
         Some("DONORWO"),
         "the empty rack asks for the donor's WO art"
     );
     assert_eq!(
-        super::no_spawn_alt_type_id("CLONE", Some(&rules), Some(clone), Some(1)),
+        super::no_spawn_alt_type_id(Some(clone), Some(&rules), Some(1)),
         None,
         "a docked spawn keeps the base body"
     );
@@ -896,7 +896,7 @@ Turret=no
     assert!(!variants.contains(&"CLONEWO".to_string()), "{variants:?}");
     let plain = rules.object("PLAIN").expect("plain type");
     assert_eq!(
-        super::no_spawn_alt_type_id("PLAIN", Some(&rules), Some(plain), Some(0)),
+        super::no_spawn_alt_type_id(Some(plain), Some(&rules), Some(0)),
         None,
         "a section without the key never swaps"
     );
