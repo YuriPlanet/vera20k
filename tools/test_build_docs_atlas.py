@@ -85,6 +85,21 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertEqual(records["zh-CN/feature.md"]["support"], expected)
             self.assertEqual(records["en/feature.md"]["updated"], "2026-12-07")
             html = (atlas / "index.html").read_text(encoding="utf-8")
+            # A translation keeps the feature tag, but the support facet counts
+            # and filters canonical pages only; otherwise one feature appears
+            # once per language in the list.
+            self.assertIn("const supPool = ctx.filter(d => d.pillar !== 'i18n'", html)
+            self.assertIn(
+                "(S.supExt !== 'all' || S.supState !== 'all') && d.pillar === 'i18n'",
+                html,
+            )
+            # The default Atlas list is one row per article; translations are
+            # reachable from the i18n pillar or an explicit i18n directory.
+            self.assertIn("if (S.pillar === 'all' && !S.dir && d.pillar === 'i18n') return false;", html)
+            self.assertIn(
+                "forPillars.filter(d => d.pillar !== 'i18n' || Boolean(S.dir)).length",
+                html,
+            )
             self.assertIn("function supportTagHtml", html)
             self.assertIn("data-sup-ext", html)
             self.assertIn("s-implemented", html)
@@ -115,6 +130,192 @@ class BuildDocsAtlasTest(unittest.TestCase):
             self.assertIn('id="rv-export-delta"', html)
             self.assertIn('id="rv-pending"', html)
             self.assertIn("if (pending && !pending.has(f.path)) return false;", html)
+            self.assertIn("function renderHealth", html)
+            self.assertIn("function renderGaps", html)
+            self.assertIn('data-view="health"', html)
+            self.assertIn("function applyHash", html)
+            self.assertIn("function hashFor", html)
+            self.assertIn("'sort.updated'", html)
+            self.assertIn('id="d-link"', html)
+            # A malformed link must not leave the page unable to follow the address bar.
+            self.assertIn("HASH_APPLYING = false;", html)
+            self.assertIn("if (window.console) console.warn('atlas: link could not be applied'", html)
+            self.assertIn("const oneOf = (value, allowed, fallback)", html)
+            self.assertIn("openDrawer(d.id, lang)", html)
+            # Review filters must show counts from the loaded data, not the template.
+            self.assertIn("healthSel.innerHTML = healthOpts.map", html)
+            self.assertIn("langSel.innerHTML = langOpts.map", html)
+            self.assertIn('id="rv-clear"', html)
+            # "All" clears every filter and never lights beside one.
+            self.assertIn("['reset', 'all'", html)
+            self.assertIn("class=\"chip-group\"", html)
+            self.assertEqual(data["drift"]["items"], [])
+
+    def test_residual_sections_are_shared_with_translations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = Path(tmp) / "docs"
+            (docs / "en").mkdir(parents=True)
+            (docs / "zh-CN").mkdir()
+            (docs / "en" / "feature.md").write_text(
+                "---\ntitle: Feature\nlang: en\n---\n\n"
+                "# Feature\n\nText.\n\n"
+                "## Residuals\n\nUnported behavior.\n",
+                encoding="utf-8",
+            )
+            (docs / "zh-CN" / "feature.md").write_text(
+                "---\ntitle: 功能\nlang: zh-CN\n---\n\n"
+                "# 功能\n\n译文。\n\n"
+                "## 残留\n\n未移植行为。\n",
+                encoding="utf-8",
+            )
+            (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
+            atlas = docs / "atlas"
+            env = os.environ.copy()
+            env["VERA_DOCS_ROOT"] = str(docs)
+            subprocess.run(
+                [sys.executable, "-m", "tools.build_docs_atlas"],
+                cwd=ROOT, env=env, check=True, capture_output=True, text=True,
+            )
+            data = json.loads((atlas / "atlas-data.json").read_text(encoding="utf-8"))
+            canonical = next(d for d in data["docs"] if d["path"] == "en/feature.md")
+            translation = next(d for d in data["docs"] if d["path"] == "zh-CN/feature.md")
+            self.assertEqual(canonical["residuals"], ["Residuals"])
+            self.assertEqual(translation["residuals"], ["Residuals"])
+            records = {r["path"]: r for r in data["files"]}
+            for path in ("en/feature.md", "zh-CN/feature.md"):
+                self.assertEqual(records[path]["health"]["residual"], 1)
+                self.assertEqual(
+                    records[path]["health"]["residualHeadings"], ["Residuals"]
+                )
+            self.assertEqual(data["reviewMeta"]["residual"], 2)
+            html = (atlas / "index.html").read_text(encoding="utf-8")
+            self.assertIn("function residualTag", html)
+            self.assertIn("data-rv-health=\"residual\"", html)
+            self.assertIn("残留 ${healthCount('residual')}", html)
+            self.assertIn("'stale', 'residual'", html)
+
+    def test_residual_headings_ignore_code_fences(self):
+        from tools.build_docs_atlas import residual_headings
+
+        body = (
+            "# RFC draft 尚未提交\n\n"
+            "## Residuals\n\n"
+            "```text\n# Residuals inside code\n```\n\n"
+            "## Not included\n\n"
+            "## 未包含\n\n"
+            "### Not covered in part 2\n"
+        )
+        self.assertEqual(
+            residual_headings(body),
+            ["Residuals", "Not included", "未包含", "Not covered in part 2"],
+        )
+
+    def test_detail_view_uses_selected_translation_health(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            docs = Path(tmp) / "docs"
+            (docs / "en").mkdir(parents=True)
+            (docs / "zh-CN").mkdir()
+            (docs / "atlas").mkdir()
+            (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
+            (docs / "en" / "page.md").write_text(
+                "# Page\n\nText.\n", encoding="utf-8"
+            )
+            (docs / "zh-CN" / "page.md").write_text(
+                "# 页面\n\n译文。\n", encoding="utf-8"
+            )
+            (docs / "atlas" / "translation-baseline.json").write_text(
+                json.dumps({"translations": {"zh-CN/page.md": {
+                    "source": "en/page.md", "sourceHash": "0" * 64,
+                }}}),
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["VERA_DOCS_ROOT"] = str(docs)
+            subprocess.run(
+                [sys.executable, "-m", "tools.build_docs_atlas"],
+                cwd=ROOT, env=env, check=True, capture_output=True, text=True,
+            )
+            data = json.loads(
+                (docs / "atlas" / "atlas-data.json").read_text(encoding="utf-8")
+            )
+            record = next(f for f in data["files"] if f["path"] == "zh-CN/page.md")
+            self.assertTrue(record["health"]["stale"])
+            html = (docs / "atlas" / "index.html").read_text(encoding="utf-8")
+            self.assertIn("function staleTranslationTag", html)
+            self.assertIn("const selected = FILE_BY_PATH.get(view.path)", html)
+            self.assertIn("${selected ? selected.lines : d.lines}", html)
+            self.assertIn('data-doc-health="stale"', html)
+
+    def test_drift_reports_only_unresolved_references(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            docs = tmp / "docs"
+            (docs / "en").mkdir(parents=True)
+            (tmp / "src" / "sim").mkdir(parents=True)
+            (tmp / "src" / "sim" / "combat.rs").write_text(
+                "fn apply_damage() {}\n", encoding="utf-8"
+            )
+            (docs / "en" / "drift.md").write_text(
+                "# Drift\n\n"
+                "See `src/sim/combat.rs`, `src/sim/gone.rs`, "
+                "`sim::combat::apply_damage`, `sim::combat::missing_step`, "
+                "`std::fmt::Debug`, and `src/Ext/Techno/Hooks.cpp`.\n",
+                encoding="utf-8",
+            )
+            (docs / "en" / "quiet.md").write_text("# Quiet\n", encoding="utf-8")
+            (docs / "de").mkdir()
+            (docs / "de" / "quiet.md").write_text("# Ruhig\n", encoding="utf-8")
+            (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
+            atlas = docs / "atlas"
+            env = os.environ.copy()
+            env["VERA_DOCS_ROOT"] = str(docs)
+            subprocess.run(
+                [sys.executable, "-m", "tools.build_docs_atlas"],
+                cwd=ROOT, env=env, check=True, capture_output=True, text=True,
+            )
+            data = json.loads((atlas / "atlas-data.json").read_text(encoding="utf-8"))
+            refs = {(i["kind"], i["ref"]) for i in data["drift"]["items"]}
+            self.assertIn(("path", "src/sim/gone.rs"), refs)
+            self.assertIn(("symbol", "sim::combat::missing_step"), refs)
+            self.assertNotIn(("path", "src/sim/combat.rs"), refs)
+            self.assertNotIn(("symbol", "sim::combat::apply_damage"), refs)
+            self.assertNotIn(("symbol", "std::fmt::Debug"), refs)
+            # A C++ path from another project tree is not this repo's file.
+            self.assertNotIn(("path", "src/Ext/Techno/Hooks.cpp"), refs)
+            stats = data["drift"]["stats"]
+            self.assertEqual(stats["paths"], 1)
+            self.assertEqual(stats["symbols"], 1)
+            self.assertEqual(stats["docs"], 1)
+            # A review row for a translation opens that translation.
+            de = next(f for f in data["files"] if f["path"] == "de/quiet.md")
+            self.assertEqual(de["docLang"], "de")
+            en = next(f for f in data["files"] if f["path"] == "en/quiet.md")
+            self.assertIsNone(en["docLang"])
+
+    def test_drift_is_quiet_without_a_src_tree(self):
+        """A docs-only checkout cannot resolve code, so it must report nothing."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            docs = tmp / "docs"
+            (docs / "en").mkdir(parents=True)
+            (docs / "en" / "drift.md").write_text(
+                "# Drift\n\nSee `src/sim/gone.rs` and `sim::combat::missing_step`.\n",
+                encoding="utf-8",
+            )
+            (docs / "index.md").write_text("# Docs\n", encoding="utf-8")
+            atlas = docs / "atlas"
+            env = os.environ.copy()
+            env["VERA_DOCS_ROOT"] = str(docs)
+            subprocess.run(
+                [sys.executable, "-m", "tools.build_docs_atlas"],
+                cwd=ROOT, env=env, check=True, capture_output=True, text=True,
+            )
+            data = json.loads((atlas / "atlas-data.json").read_text(encoding="utf-8"))
+            self.assertEqual(data["drift"]["items"], [])
+            self.assertEqual(
+                {k: v for k, v in data["drift"]["stats"].items() if k != "srcIdentifiers"},
+                {"paths": 0, "symbols": 0, "docs": 0},
+            )
 
     def test_legacy_untested_states_split_into_state_and_tested(self):
         from tools.build_docs_atlas import parse_support

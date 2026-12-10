@@ -32,12 +32,23 @@ pub(crate) struct SpawnRoom {
     pub(crate) official_ruleset: OfficialRuleset,
     /// The room's launch, which every in-game player's game plays.
     pub(crate) launch: SkirmishLaunchSession,
+    /// The room's WOL start terms (`tournament` and `quick_coop`), matching
+    /// `watch_started` and in-game WOL's `start_terms` so spawned players and
+    /// watchers hash the same world state as in-game WOL players.
+    pub(crate) wol_start: crate::app::match_runtime::session::WolStartTerms,
 }
 
 #[derive(Deserialize)]
 struct RoomFile {
     official_ruleset: OfficialRuleset,
     options: RoomOptions,
+    /// Optional room tournament value (`channel.tournament` /
+    /// `watch_started.tournament`; 1 for Quick Match / tournament rooms).
+    #[serde(default)]
+    tournament: i32,
+    /// Optional Quick Co-op flag (`watch_started.quick_coop`).
+    #[serde(default)]
+    quick_coop: bool,
 }
 
 #[derive(Deserialize)]
@@ -86,6 +97,11 @@ impl SpawnRoom {
         Ok(Self {
             official_ruleset: room.official_ruleset,
             launch,
+            wol_start: crate::app::match_runtime::session::WolStartTerms {
+                tournament: room.tournament,
+                squad_lists: Default::default(),
+                quick_coop: room.quick_coop,
+            },
         })
     }
 
@@ -167,10 +183,42 @@ impl SpawnRoom {
                 );
             }
         }
-        self.official_ruleset.validate(&launch.mode.override_file)?;
-        let mut mode = launch.mode.clone();
+        let mut mode = if self.official_ruleset.is_ra2() {
+            crate::skirmish_launch::SkirmishLaunchMode::stock_ra2(launch.mode.id).with_context(
+                || {
+                    format!(
+                        "[Relay] Room plays classic Red Alert 2 GameMode={}, which has no stock row",
+                        launch.mode.id
+                    )
+                },
+            )?
+        } else {
+            launch.mode.clone()
+        };
+        self.official_ruleset.validate(&mode.override_file)?;
         // An in-game player takes them as `MatchSession::apply_published_mode`.
         mode.apply_official_settings(&self.launch.mode);
+        // VERA: bot seats (RFC 0001 6j) are the room's, as its seats are. A
+        // spawn.ini may leave `[HouseBots]` out; one that names bots names
+        // the room's, computer player by computer player.
+        let bots = |launch: &SkirmishLaunchSession| {
+            let bots: Vec<_> = launch
+                .bot_houses()
+                .into_iter()
+                .map(|(seat, house)| format!("{house} {} ({})", seat.file, seat.sha256))
+                .collect();
+            if bots.is_empty() {
+                "none".to_owned()
+            } else {
+                bots.join(", ")
+            }
+        };
+        ensure!(
+            launch.bot_seats().is_empty() || bots(launch) == bots(&self.launch),
+            "[Relay] Room seats the bots {}, not spawn.ini's [HouseBots] {}",
+            bots(&self.launch),
+            bots(launch)
+        );
         let local_player_index = launch.local_player_index;
         let selected_map_file = launch.selected_map_file.take();
         *launch = self.launch.clone();
@@ -368,6 +416,7 @@ mod tests {
         let room = SpawnRoom::parse(room_json().to_string().as_bytes()).unwrap();
         assert_eq!(room.official_ruleset.version, "test-yr-1");
         assert_eq!(room.map_name(), Some("XMP03T4.MAP"));
+        assert!(!room.official_ruleset.is_ra2());
         let mut launch = room.launch.clone();
         launch.options.host_rules = Default::default();
         launch.options.no_harvester_auto_attack = false;
@@ -745,5 +794,47 @@ mod tests {
         pin.verify_and_cache_download(&download, &mode, Some(cache.path()))
             .unwrap();
         assert!(take(Some(cache.path())));
+    }
+
+    #[test]
+    fn a_classic_ra2_room_applies_ra2_stock_mode_over_yr_spawn_mode() {
+        let mut json = room_json();
+        json["official_ruleset"]["version"] = "ra2-1.006-v1".into();
+        json["official_ruleset"]["files"][0]["name"] = "rules.ini".into();
+        json["official_ruleset"]["files"][1]["name"] = "art.ini".into();
+        json["official_ruleset"]["files"][2]["name"] = "ai.ini".into();
+        json["official_ruleset"]["files"][3]["name"] = "mpbattle.ini".into();
+        json["options"]["launch"]["mode"]["override_file"] = "MPBattle.ini".into();
+
+        let room = SpawnRoom::parse(json.to_string().as_bytes()).unwrap();
+        assert!(room.official_ruleset.is_ra2());
+
+        let mut launch = room.launch.clone();
+        launch.mode = crate::skirmish_launch::SkirmishLaunchMode::stock(1).unwrap();
+        assert_eq!(launch.mode.override_file, "MPBattleMD.ini");
+        room.apply(&mut launch).unwrap();
+        assert_eq!(launch.mode.override_file, "MPBattle.ini");
+    }
+
+    #[test]
+    fn room_file_defaults_and_reads_wol_start_terms() {
+        let base = SpawnRoom::parse(room_json().to_string().as_bytes()).unwrap();
+        assert_eq!(
+            base.wol_start,
+            crate::app::match_runtime::session::WolStartTerms::default()
+        );
+
+        let mut qm = room_json();
+        qm["tournament"] = 1.into();
+        let qm_room = SpawnRoom::parse(qm.to_string().as_bytes()).unwrap();
+        assert_eq!(qm_room.wol_start.tournament, 1);
+        assert!(!qm_room.wol_start.quick_coop);
+        assert_eq!(qm_room.wol_start.squad_lists, [Vec::<String>::new(), Vec::new()]);
+
+        let mut coop = room_json();
+        coop["quick_coop"] = true.into();
+        let coop_room = SpawnRoom::parse(coop.to_string().as_bytes()).unwrap();
+        assert_eq!(coop_room.wol_start.tournament, 0);
+        assert!(coop_room.wol_start.quick_coop);
     }
 }

@@ -81,6 +81,9 @@ pub struct SelectionOverlay {
     /// Ares `IvanBomb.Image` SHPs keyed by their file name, MOUSEPAL like
     /// the BOMBCURS.SHP they replace; a name that did not load is absent.
     ares_bomb_images: NamedStrips,
+    /// Phobos `Pips.Shield.Background`/`Pips.Background`: custom shield-board
+    /// SHPs keyed by file name, loaded once per match.
+    shield_backgrounds: NamedStrips,
 }
 
 /// Strips loaded from the files rules keys name, by name, each also at an
@@ -679,6 +682,7 @@ impl SelectionOverlay {
             digital_shapes: Vec::new(),
             insignia_shapes: NamedStrips::default(),
             ares_bomb_images: NamedStrips::default(),
+            shield_backgrounds: NamedStrips::default(),
         }
     }
 
@@ -818,25 +822,24 @@ impl SelectionOverlay {
         rules: &crate::rules::ruleset::RuleSet,
     ) {
         let mut names = std::collections::BTreeSet::new();
-        #[cfg(feature = "phobos")]
-        for object in rules.all_objects() {
-            let insignia = &object.phobos_insignia;
-            for variant in std::iter::once(&insignia.base)
-                .chain(insignia.weapons.iter())
-                .chain(insignia.passengers.iter())
-            {
-                names.extend(variant.images.iter().flatten().cloned());
+        if rules.phobos() {
+            for object in rules.all_objects() {
+                let insignia = &object.phobos_insignia;
+                for variant in std::iter::once(&insignia.base)
+                    .chain(insignia.weapons.iter())
+                    .chain(insignia.passengers.iter())
+                {
+                    names.extend(variant.images.iter().flatten().cloned());
+                }
             }
-        }
-        #[cfg(feature = "phobos")]
-        for entry in rules.insignia_types().entries() {
-            names.extend(entry.images.iter().flatten().cloned());
-        }
-        // Ares's own draw runs only without Phobos's DrawInsignia, and its
-        // keys are read only the Ares way.
-        #[cfg(not(feature = "phobos"))]
-        for object in rules.all_objects().filter(|_| rules.ares_form()) {
-            names.extend(object.ares_insignia.images.iter().flatten().cloned());
+            for entry in rules.insignia_types().entries() {
+                names.extend(entry.images.iter().flatten().cloned());
+            }
+        } else if rules.ares_form() {
+            // Ares's own draw runs only without Phobos's DrawInsignia.
+            for object in rules.all_objects() {
+                names.extend(object.ares_insignia.images.iter().flatten().cloned());
+            }
         }
         for name in names {
             let strip = CenteredShapeStrip::from_assets_on_device(
@@ -889,6 +892,53 @@ impl SelectionOverlay {
     /// Physical PIPBRD.SHP selected-background frames 0/1.
     pub fn pipbrd(&self) -> Option<&CenteredShapeStrip> {
         self.pipbrd.as_ref()
+    }
+
+    /// Load the custom shield-board SHPs named by `[ShieldTypes]` entries and
+    /// `[AudioVisual] Pips.Shield.Background`, once per match. A type without
+    /// `Pips.Background` falls back to the global name. The names are Phobos
+    /// inputs, so a game with Phobos off loads none of them.
+    pub fn load_shield_backgrounds(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        batch: &BatchRenderer,
+        assets: &AssetManager,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) {
+        let mut names = std::collections::BTreeSet::new();
+        if let Some(name) = rules.shield_globals().pips_background() {
+            names.insert(name.to_owned());
+        }
+        for name in rules.shield_type_names() {
+            if let Some(ty) = rules.shield_type(name)
+                && let Some(background) = ty.pips_background()
+            {
+                names.insert(background.to_owned());
+            }
+        }
+        for name in names {
+            let strip = CenteredShapeStrip::from_assets_on_device(
+                device,
+                queue,
+                batch,
+                assets,
+                PictureSizes::Art(rules.art()),
+                &name,
+                "palette.pal",
+            );
+            if strip.is_none() {
+                log::warn!("shield background: cannot load {name}");
+            }
+            if let Some(strip) = strip {
+                self.shield_backgrounds.insert(name, strip);
+            }
+        }
+    }
+
+    /// One custom shield-board SHP by file name, when loaded.
+    pub fn shield_background(&self, name: &str) -> Option<&CenteredShapeStrip> {
+        self.shield_backgrounds.get(name)
     }
 
     /// VERA formation line: one round dot per unit at the given world-pixel

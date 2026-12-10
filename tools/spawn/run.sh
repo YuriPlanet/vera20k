@@ -26,6 +26,7 @@
 #                    its reported cost), linear between points from the
 #                    match's start; tick delays of both add up
 #   AI=N             N computer houses after the humans (relay: PLAYERS=1 allowed)
+#   BOTS=A,B         bot module files that play the first computers ([HouseBots])
 #   STARTS=A,B,...   each source's start (-2 none); humans on one start share its House
 #   ALONE=on         relay, PLAYERS=1: a certificate the relay orders alone
 #   WATCHERS=N       relay: N watchers (OUT/w0..), started WATCH_AFTER seconds
@@ -68,6 +69,7 @@ trap cleanup EXIT INT TERM
 extra="--players $players"
 [ -n "${SPECTATORS:-}" ] && extra="$extra --spectators $SPECTATORS"
 [ -n "${AI:-}" ] && extra="$extra --ai $AI"
+[ -n "${BOTS:-}" ] && extra="$extra --bots $BOTS"
 [ "${ALONE:-}" = on ] && extra="$extra --alone on"
 [ -n "${SPEED:-}" ] && extra="$extra --speed $SPEED"
 [ -n "${STARTS:-}" ] && extra="$extra --starts $STARTS"

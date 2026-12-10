@@ -36,6 +36,19 @@ python -m tools.spatial_oracle.<name> --check       # replay; the sidecar names 
 A harness stays only while a Rust test reads its output (AGENTS.md). Delete a
 producer and its corpus together once its last consumer is gone.
 
+## Jumpjet climb side cells
+
+`python -m tools.spatial_oracle.jumpjet_climb --check` replays the original
+`MapClass::GetCellFloorHeight` `0x00578080` at exact points on a declared
+8x5 flat CellClass block. The six rows cover the first diagonal step from
+`(10,10)` at facing `0x6000`, whose selected corner is `(11,10)`, with
+level and bridge variants. The Rust consumer is
+`sim::movement::jumpjet_movement::jumpjet_flight::tests::phobos_predictor_matches_native_diagonal_side_cells`.
+The producer supplies the Phobos side-cell choice and height formula from
+`Hooks.Jumpjet.cpp`; it does not execute a Phobos DLL or the whole predictor.
+The corpus pins the native floor values the candidate corner reads, not the
+extension body itself.
+
 ## Fatal garrison evacuation
 
 `python -m tools.spatial_oracle.building_death_anims --garrison-fatal --check`

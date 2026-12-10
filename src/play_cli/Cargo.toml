@@ -1,0 +1,66 @@
+[package]
+name = "vera20k-play-cli"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "JSON Lines control of one GPU-free VERA20k skirmish (`vera20k-play`)"
+publish = false
+# The manifest sits in `src/play_cli/` and declares `play_cli` from `mod.rs`,
+# keeping `src/play_cli/...` file paths and `play_cli::...` test paths.
+build = "../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+play-cli = ["play_cli"]
+
+[features]
+wasm = [
+    "vera20k-util/wasm",
+    "vera20k-rules/wasm",
+    "vera20k-map/wasm",
+    "vera20k-skirmish-launch/wasm",
+    "vera20k-sim/wasm",
+    "vera20k-headless/wasm",
+]
+test-support = [
+    "vera20k-util/test-support",
+    "vera20k-rules/test-support",
+    "vera20k-map/test-support",
+    "vera20k-skirmish-launch/test-support",
+    "vera20k-sim/test-support",
+    "vera20k-headless/test-support",
+]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-play-cli = []
+
+[dependencies]
+vera20k-util = { path = "../util" }
+vera20k-rules = { path = "../rules" }
+vera20k-map = { path = "../map" }
+vera20k-skirmish-launch = { path = "../skirmish_launch" }
+vera20k-sim = { path = "../sim" }
+vera20k-headless = { path = "../headless_scenario" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+
+[dev-dependencies]
+vera20k-util = { path = "../util", features = ["test-support"] }
+vera20k-rules = { path = "../rules", features = ["test-support"] }
+vera20k-map = { path = "../map", features = ["test-support"] }
+vera20k-skirmish-launch = { path = "../skirmish_launch", features = ["test-support"] }
+vera20k-sim = { path = "../sim", features = ["dev-overlays", "test-support"] }
+vera20k-headless = { path = "../headless_scenario", features = ["dev-overlays", "test-support"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

@@ -401,6 +401,7 @@ fn render_original_body_pixels(
             &gpu.queue,
             &batch,
             sim.entities(),
+            false,
             &assets,
             &palette,
             "tem",

@@ -38,35 +38,42 @@ impl<T> NativeHeap<T> {
         Self { slots, size }
     }
 
+    #[inline]
     pub fn size(&self) -> usize {
         self.size
     }
 
     /// The count (`+0x00`).
+    #[inline]
     pub fn len(&self) -> usize {
         self.slots.len()
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
 
     /// The slots in native order, slot 1 first.
+    #[inline]
     pub fn as_slice(&self) -> &[T] {
         &self.slots
     }
 
     /// The root, which the next pop returns.
+    #[inline]
     pub fn first(&self) -> Option<&T> {
         self.slots.first()
     }
 
+    #[inline]
     pub fn clear(&mut self) {
         self.slots.clear();
     }
 
     /// Empty the heap and give it the size word `size`, keeping the
     /// allocation.
+    #[inline]
     pub fn reset(&mut self, size: usize) {
         self.slots.clear();
         self.size = size;
@@ -76,26 +83,30 @@ impl<T> NativeHeap<T> {
 impl<T: Copy> NativeHeap<T> {
     /// Insert `item`, climbing past each parent that `less` puts after it.
     /// Returns false, inserting nothing, when the heap is full.
+    #[inline]
     pub fn push(&mut self, item: T, less: impl Fn(&T, &T) -> bool) -> bool {
-        if self.slots.len() + 1 >= self.size {
+        let mut position = self.slots.len();
+        if position + 1 >= self.size {
             return false;
         }
-        let mut position = self.slots.len();
         self.slots.push(item);
+        let slots = self.slots.as_mut_slice();
         while position != 0 {
-            let parent = (position - 1) / 2;
-            if !less(&item, &self.slots[parent]) {
+            let parent = (position - 1) >> 1;
+            let parent_item = slots[parent];
+            if !less(&item, &parent_item) {
                 break;
             }
-            self.slots[position] = self.slots[parent];
+            slots[position] = parent_item;
             position = parent;
         }
-        self.slots[position] = item;
+        slots[position] = item;
         true
     }
 
     /// Remove the root, moving the last item to the root and sifting it down
     /// (`FloatMinHeap::PopMinimum @ 0x005AC960`).
+    #[inline]
     pub fn pop(&mut self, less: impl Fn(&T, &T) -> bool) -> Option<T> {
         let first = *self.slots.first()?;
         let last = self.slots.pop().expect("nonempty heap");
@@ -109,6 +120,7 @@ impl<T: Copy> NativeHeap<T> {
     /// Put `item` at the root and sift it down, returning the old root. The
     /// A* takes its next node this way when the held child costs no less
     /// than the root (`0x0042A1E8`).
+    #[inline]
     pub fn replace_first(&mut self, item: T, less: impl Fn(&T, &T) -> bool) -> T {
         let first = std::mem::replace(&mut self.slots[0], item);
         self.sift_down(&less);
@@ -128,30 +140,34 @@ impl<T: Copy> NativeHeap<T> {
     /// The choice is made without a branch, which the costs of a search's
     /// open list would mispredict. For a parent with only a left child both
     /// choices are that child.
+    #[inline]
     fn sift_down(&mut self, less: &impl Fn(&T, &T) -> bool) {
-        let Some(&item) = self.slots.first() else {
+        let slots = self.slots.as_mut_slice();
+        let len = slots.len();
+        if len <= 1 {
             return;
-        };
-        let len = self.slots.len();
+        }
+        let item = slots[0];
+        let last = len - 1;
         let mut position = 0;
         loop {
-            let left = position * 2 + 1;
+            let left = (position << 1) + 1;
             if left >= len {
                 break;
             }
-            let right = (left + 1).min(len - 1);
-            let child = std::hint::select_unpredictable(
-                less(&self.slots[right], &self.slots[left]),
-                right,
-                left,
-            );
-            if !less(&self.slots[child], &item) {
+            let right = (left + 1).min(last);
+            let left_item = slots[left];
+            let right_item = slots[right];
+            let take_right = less(&right_item, &left_item);
+            let child = std::hint::select_unpredictable(take_right, right, left);
+            let child_item = slots[child];
+            if !less(&child_item, &item) {
                 break;
             }
-            self.slots[position] = self.slots[child];
+            slots[position] = child_item;
             position = child;
         }
-        self.slots[position] = item;
+        slots[position] = item;
     }
 }
 

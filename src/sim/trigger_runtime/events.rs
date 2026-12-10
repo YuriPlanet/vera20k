@@ -10,7 +10,7 @@ use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::ares::ares_has_occurred;
 #[cfg(any(test, feature = "dev-overlays"))]
@@ -72,7 +72,7 @@ pub(super) fn has_occurred(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     power_states: &PowerStates,
@@ -704,7 +704,7 @@ pub(super) fn register_live_trigger_event(
     interner: &StringInterner,
     session: &ScenarioSession,
     rng: &mut SimRng,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     power_states: &PowerStates,

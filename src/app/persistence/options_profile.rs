@@ -473,6 +473,11 @@ pub(crate) struct RetailOptionsProfile {
     /// while `experimental_master` holds. Off by default. Client presentation
     /// only: each player picks their own, outside the game's sync.
     sidebar_six_tabs: bool,
+    /// `[VERA] TouchHudCompactDrawers=`: in 6-tab mode on Android, keep the
+    /// non-production Touch HUD drawers (Orders, Teams, Units, Powers) on the
+    /// 4-tab width rules instead of stretching them to 6-tab width. On by
+    /// default while `effective_six_tabs()` holds.
+    touch_hud_compact_drawers: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -589,6 +594,7 @@ impl Default for RetailOptionsProfile {
             superweapon_building_timers: false,
             experimental_master: false,
             sidebar_six_tabs: false,
+            touch_hud_compact_drawers: true,
         }
     }
 }
@@ -605,7 +611,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 63],
+    pub(crate) vera: [(&'static str, String); 64],
 }
 
 impl RetailOptionsLoad {
@@ -928,6 +934,8 @@ impl RetailOptionsProfile {
             self.experimental_master =
                 vera.read_bool("ExperimentalMaster", self.experimental_master);
             self.sidebar_six_tabs = vera.read_bool("SidebarSixTabs", self.sidebar_six_tabs);
+            self.touch_hud_compact_drawers =
+                vera.read_bool("TouchHudCompactDrawers", self.touch_hud_compact_drawers);
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1201,6 +1209,10 @@ impl RetailOptionsProfile {
                 (
                     "SidebarSixTabs",
                     format_bool(self.sidebar_six_tabs).to_string(),
+                ),
+                (
+                    "TouchHudCompactDrawers",
+                    format_bool(self.touch_hud_compact_drawers).to_string(),
                 ),
                 (
                     "TerrainDeformation",
@@ -1650,6 +1662,19 @@ impl RetailOptionsProfile {
     pub(crate) fn effective_six_tabs(&self) -> bool {
         self.experimental_master && self.sidebar_six_tabs
     }
+    /// Whether non-production Touch HUD drawers keep 4-tab width while 6-tab
+    /// mode is active.
+    #[cfg_attr(
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+            test
+        )),
+        expect(dead_code, reason = "only the touch HUD reads it")
+    )]
+    pub(crate) fn effective_compact_non_build_drawers(&self) -> bool {
+        self.effective_six_tabs() && self.touch_hud_compact_drawers
+    }
 
     /// Whether an Options page box shows ticked from the profile: false for
     /// Full Screen and the FPS readout, which it does not store.
@@ -1754,6 +1779,8 @@ macro_rules! stored_box {
             C::OriginalAi => $($borrow)+ $profile.original_ai,
             C::CompactSuperTimers => $($borrow)+ $profile.compact_super_timers,
             C::GroupedSuperTimers => $($borrow)+ $profile.grouped_super_timers,
+            #[cfg(target_os = "android")]
+            C::TouchHudCompactDrawers => $($borrow)+ $profile.touch_hud_compact_drawers,
             C::ExperimentalMaster => $($borrow)+ $profile.experimental_master,
             C::SidebarSixTabs => $($borrow)+ $profile.sidebar_six_tabs,
         })
@@ -3316,5 +3343,13 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         profile.experimental_master = true;
         let reloaded = read(&profile.transform_settings(b""));
         assert!(reloaded.experimental_master && reloaded.effective_six_tabs());
+        assert!(reloaded.touch_hud_compact_drawers);
+        assert!(reloaded.effective_compact_non_build_drawers());
+        let mut compact_off = reloaded;
+        compact_off.touch_hud_compact_drawers = false;
+        assert!(!compact_off.effective_compact_non_build_drawers());
+        let reloaded_off = read(&compact_off.transform_settings(b""));
+        assert!(!reloaded_off.touch_hud_compact_drawers);
+        assert!(!reloaded_off.effective_compact_non_build_drawers());
     }
 }

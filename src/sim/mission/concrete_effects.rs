@@ -444,7 +444,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 &sim.map,
                 &sim.ares_firestorm,
@@ -654,7 +654,7 @@ impl ConcreteMissionEffects for RepresentedConcreteMissionEffects<'_> {
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 &sim.map.path_grid,
@@ -826,7 +826,7 @@ impl Simulation {
 /// surface-ship producer is Unit ReceiveDamage737E51, owned by world::sinking.
 /// Both borrowed stores are authoritative; the split permits synchronous wall
 /// expiry to use this same admission while other World fields are borrowed.
-pub(crate) fn assign_target_commits(
+pub fn assign_target_commits(
     entities: &EntityStore,
     terrain_objects: &BTreeMap<u64, TerrainObjectState>,
     requested: Option<TargetKind>,

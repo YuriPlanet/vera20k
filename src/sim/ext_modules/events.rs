@@ -131,6 +131,8 @@
 //!   the modifier events and `ProductionCancelled` (House Abandon 0x004FAA10
 //!   also settles every delivery).
 
+use super::SimExtModulesExt;
+use super::triggers::SimExtTriggers;
 use std::collections::BTreeSet;
 
 use vera20k_wasm_ext::triggers::{
@@ -149,28 +151,26 @@ use vera20k_wasm_ext::triggers::{
 use vera20k_wasm_ext::{Invalid, Status, VarScope, property_id, property_name};
 
 use super::triggers::variable_scope;
-use super::{Host, ModuleEvent, Ref, cell_ref, decode_ref, house_ref, techno_type};
+use super::{Host, ModuleEvent, Ref, decode_ref, house_ref, techno_type};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::triggers::module_trigger_house;
 use crate::sim::houses::Houses;
-use crate::sim::intern::InternedId;
 use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::module_stock_event_holds;
 use crate::sim::trigger_runtime::stock_team_type_name;
 use crate::sim::trigger_runtime::{
-    StockClass, StockInput, StockReading, TriggerScope, stock_class, stock_poll_due,
-    value_filters_actor_house, value_names_house,
+    StockClass, StockReading, TriggerScope, stock_class, stock_poll_due, value_filters_actor_house,
+    value_names_house,
 };
-use crate::sim::world::CallFollowUps;
 use crate::sim::world::entity_object_type;
 use crate::sim::world::trigger_waypoint_location;
-use crate::sim::world::{CallFollowUp, FrameEffects, Simulation};
+use crate::sim::world::{FrameEffects, Simulation};
 
 /// New delivered events this engine raises (appendix 4.3, and the INI
 /// module event of RFC 0001 section 6h).
@@ -336,7 +336,7 @@ impl Host<'_, '_> {
 
     /// The scope variable `var` was declared with.
     fn var_scope(&self, var: i32) -> Result<VarScope, Invalid> {
-        variable_scope(&self.sim.ext_modules.vars, var)
+        variable_scope(self.sim.ext_modules().vars(), var)
     }
 
     /// What `trigger_create` accepts of one event, and what it binds to:
@@ -357,7 +357,7 @@ impl Host<'_, '_> {
             | EVENT_HOUSE_POWER_POLL
             | EVENT_ORDER_REFUSED => TriggerScope::Global,
             // A registered module event: object or global as registered.
-            EVENT_MODULE => match self.sim.ext_modules.ini.event_is_global(def.id) {
+            EVENT_MODULE => match self.sim.ext_modules().ini().event_is_global(def.id) {
                 Some(true) => TriggerScope::Global,
                 Some(false) => object,
                 None => return invalid(format!("no module event {}", def.id)),
@@ -435,7 +435,7 @@ impl Host<'_, '_> {
                 Some(Ref::Waypoint(_)) => return Ok(Err(Status::NotFound)),
                 _ => return invalid(format!("{:#x} is not a cell", def.value)),
             },
-            EVENT_VARIABLE_POLL => match variable_scope(&self.sim.ext_modules.vars, def.id)? {
+            EVENT_VARIABLE_POLL => match variable_scope(self.sim.ext_modules().vars(), def.id)? {
                 VarScope::Object => object,
                 VarScope::Global | VarScope::House => TriggerScope::Global,
             },
@@ -463,7 +463,7 @@ impl Host<'_, '_> {
     /// in range, variables in their tables, a known TechnoType, TeamType or
     /// SuperWeaponType, an existing waypoint (`NotFound` otherwise).
     fn check_stock_arguments(&self, def: &EventDef) -> Result<Option<Status>, Invalid> {
-        let houses = self.sim.houses.order().len() as i64;
+        let houses = self.sim.houses().order().len() as i64;
         let in_range = |range: std::ops::Range<i64>| match range.contains(&def.value) {
             true => Ok(None),
             false => Err(Invalid(format!(
@@ -480,8 +480,8 @@ impl Host<'_, '_> {
                 .ok()
                 .and_then(|waypoint| {
                     trigger_waypoint_location(
-                        &self.sim.session,
-                        self.sim.map.resolved_terrain.as_ref(),
+                        self.sim.session(),
+                        self.sim.resolved_terrain(),
                         waypoint,
                     )
                 })
@@ -501,7 +501,7 @@ impl Host<'_, '_> {
             23 => named(
                 usize::try_from(def.id)
                     .ok()
-                    .and_then(|id| stock_team_type_name(&self.sim.trigger_runtime, id))
+                    .and_then(|id| stock_team_type_name(self.sim.trigger_runtime(), id))
                     .is_some(),
                 "TeamType",
             ),
@@ -512,7 +512,7 @@ impl Host<'_, '_> {
             77 => match stock_type_name(self.rules, def) {
                 Some(_) => Ok(i32::try_from(def.value)
                     .ok()
-                    .and_then(|waypoint| self.sim.session.waypoint_cell(waypoint))
+                    .and_then(|waypoint| self.sim.session().waypoint_cell(waypoint))
                     .is_none()
                     .then_some(Status::NotFound)),
                 None => named(false, "SuperWeaponType"),
@@ -529,7 +529,7 @@ pub(super) fn module_event_admits(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     power_states: &PowerStates,
@@ -573,140 +573,35 @@ pub(super) fn module_event_admits(
     }
 }
 
-impl ModuleEvent {
-    /// Stock or Ares object event `kind` raised on `subject` (appendix 4.1,
-    /// 4.2, the object Tag funnel), with what the raise passed the funnel;
-    /// `None` for a `kind` that is no object event. The funnel
-    /// (`dispatch_object_tag_input`) raises it after the object's Tag
-    /// (`Simulation::raise_module_event`); [`Self::infiltration`] passes it
-    /// on.
-    #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub(crate) fn stock_object(
-        kind: i32,
-        subject: u64,
-        other: Option<u64>,
-        stock: StockInput,
-    ) -> Option<Self> {
-        if stock_class(kind) != Some(StockClass::Object) {
-            return None;
-        }
-        Some(Self {
-            other: other.unwrap_or(0),
-            stock,
-            ..Self::new(kind, subject)
-        })
-    }
+pub use crate::sim::ext_state::event_types::*;
 
-    /// Stock 2 (`SpiedBy`) on an infiltrated building or 3 (`ThievedBy`) on
-    /// a stolen vehicle, `actor` the spy or thief: a VERA raise for module
-    /// triggers only, as the native sites raise neither on the object's Tag
-    /// (`dispatch_object_tag_input` would reach map Tags as well). The
-    /// infiltration and theft sites of the module docs raise it
-    /// (`Simulation::raise_module_event`).
-    #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub(crate) fn infiltration(kind: i32, subject: u64, actor: u64) -> Option<Self> {
-        let stock = StockInput {
-            actor: Some(actor),
-            source: None,
-            ares_source: None,
-        };
-        Self::stock_object(kind, subject, Some(actor), stock)
-    }
-}
-
-impl Simulation {
-    /// A global raised stock event (23, 50, Ares 75..77) for every global
-    /// trigger with it. `owner` is the house whose House Tags the native
-    /// raise reaches, if any: the record carries it, and a trigger whose
-    /// house is fixed takes only that house's raise. The offers are its
-    /// last act: they wait for the caller ([`ModuleOffer`]).
-    pub(crate) fn raise_module_global_stock_event(
+pub(crate) trait SimExtEvents {
+    fn apply_module_offer_impl(
         &mut self,
-        kind: i32,
-        owner: Option<InternedId>,
-        stock: StockInput,
-    ) {
-        raise_module_global_stock_event(
-            &mut self.substrate.call_follow_ups,
-            &self.houses,
-            &self.trigger_runtime,
-            kind,
-            owner,
-            stock,
-        )
-    }
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+        handle: u64,
+        holder: u64,
+        offer: ModuleOffer,
+    );
+    fn poll_module_events(&mut self, rules: &RuleSet, frame_effects: &mut FrameEffects<'_>);
 }
 
-/// A global raised stock event (23, 50, Ares 75..77) for every global
-/// trigger with it. `owner` is the house whose House Tags the native
-/// raise reaches, if any: the record carries it, and a trigger whose
-/// house is fixed takes only that house's raise. The offers are its
-/// last act: they wait for the caller ([`ModuleOffer`]).
-pub(crate) fn raise_module_global_stock_event(
-    call_follow_ups: &mut CallFollowUps,
-    houses: &Houses,
-    triggers: &TriggerRuntime,
-    kind: i32,
-    owner: Option<InternedId>,
-    stock: StockInput,
-) {
-    if stock_class(kind) != Some(StockClass::Global) || !triggers.module_listens(kind) {
-        return;
-    }
-    let house = owner
-        .and_then(|owner| houses.index_of(owner))
-        .map(|index| index as u32);
-    for handle in triggers.module_triggers().global(kind) {
-        let fixed = triggers
-            .module_triggers()
-            .get(handle)
-            .and_then(|trigger| trigger.house);
-        if owner.is_some() && fixed.is_some_and(|fixed| Some(fixed) != house) {
-            continue;
-        }
-        call_follow_ups.push(CallFollowUp::ModuleOffer {
-            handle,
-            holder: 0,
-            offer: ModuleOffer::Global { kind, house, stock },
-        });
-    }
+trait SimExtEventsPriv {
+    fn module_poll_reading(
+        &mut self,
+        rules: &RuleSet,
+        source: super::ModuleSource,
+        def: &EventDef,
+        holder: u64,
+        house: Option<u32>,
+    ) -> Option<i64>;
 }
 
-/// Events 25 and 26 for `actor` arriving at `cell`: every trigger bound
-/// to a cell on that row (25) or column (26). The bound cell holds the
-/// instance. The offers are its last act: they wait for the caller
-/// ([`ModuleOffer`]); only a trigger's creation, removal or binding,
-/// which no offer runs, changes which listen.
-pub(crate) fn raise_module_line_events(
-    call_follow_ups: &mut CallFollowUps,
-    triggers: &TriggerRuntime,
-    actor: u64,
-    cell: (i16, i16),
-) {
-    let (Ok(x), Ok(y)) = (u16::try_from(cell.0), u16::try_from(cell.1)) else {
-        return;
-    };
-    for kind in [25, 26] {
-        if !triggers.module_listens(kind) {
-            continue;
-        }
-        let bound = triggers
-            .module_triggers()
-            .cell_bound(kind, |(bx, by)| if kind == 25 { by == y } else { bx == x });
-        for (handle, (bx, by)) in bound {
-            call_follow_ups.push(CallFollowUp::ModuleOffer {
-                handle,
-                holder: cell_ref(bx, by) as u64,
-                offer: ModuleOffer::Line { kind, actor },
-            });
-        }
-    }
-}
-
-impl Simulation {
+impl SimExtEvents for Simulation {
     /// Offer a raised event its raiser left ([`ModuleOffer`]) to the trigger
     /// `handle`, with `holder` the instance.
-    pub(crate) fn apply_module_offer(
+    fn apply_module_offer_impl(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
@@ -720,31 +615,27 @@ impl Simulation {
     /// The polling events whose check falls on this frame, from the start
     /// of the module phase: stock and Ares House and logic events on their
     /// stock cadence, the 4.4 polls on their interval.
-    pub(super) fn poll_module_events(
-        &mut self,
-        rules: &RuleSet,
-        frame_effects: &mut FrameEffects<'_>,
-    ) {
-        let triggers = self.trigger_runtime.module_triggers();
+    fn poll_module_events(&mut self, rules: &RuleSet, frame_effects: &mut FrameEffects<'_>) {
+        let triggers = self.trigger_runtime().module_triggers();
         if !triggers.kinds().iter().any(|&kind| is_polled(kind)) {
             return;
         }
-        let frame = self.session.binary_frame();
+        let frame = self.session().binary_frame();
         let mut scans = PhaseScans::default();
-        for handle in self.trigger_runtime.module_triggers().handles() {
-            let Some(trigger) = self.trigger_runtime.module_triggers().get(handle) else {
+        for handle in self.trigger_runtime().module_triggers().handles() {
+            let Some(trigger) = self.trigger_runtime().module_triggers().get(handle) else {
                 continue;
             };
-            if !trigger.enabled {
+            if !trigger.enabled() {
                 continue;
             }
             let (global, poll_start, source) =
-                (trigger.is_global(), trigger.poll_start, trigger.source);
-            let fixed_house = trigger.house;
+                (trigger.is_global(), trigger.poll_start(), trigger.source());
+            let fixed_house = trigger.house();
             // Only a trigger's own actions change the objects during the polls.
-            let acts = trigger.actions.iter().any(|a| a.kind != ACTION_MODULE);
+            let acts = trigger.actions().iter().any(|a| a.kind != ACTION_MODULE);
             let polls: Vec<(usize, EventDef)> = trigger
-                .events
+                .events()
                 .iter()
                 .enumerate()
                 .filter(|(_, def)| is_polled(def.kind))
@@ -769,9 +660,9 @@ impl Simulation {
                 };
                 let holders = if !global {
                     due_poll_holders(
-                        &self.substrate.entities,
-                        &self.interner,
-                        &self.trigger_runtime,
+                        self.entities(),
+                        self.interner(),
+                        self.trigger_runtime(),
                         rules,
                         handle,
                         due,
@@ -783,19 +674,12 @@ impl Simulation {
                     continue;
                 };
                 let house = fixed_house.or_else(|| {
-                    module_trigger_house(
-                        &self.substrate.entities,
-                        &self.interner,
-                        &self.houses,
-                        rules,
-                        0,
-                    )
+                    module_trigger_house(self.entities(), self.interner(), self.houses(), rules, 0)
                 });
                 for holder in holders {
                     let reading = self.module_poll_reading(rules, source, &def, holder, house);
                     let holds = reading.is_some_and(|reading| def.compares(reading));
                     if !self
-                        .trigger_runtime
                         .module_triggers_mut()
                         .poll_edge(handle, holder, bit, holds)
                     {
@@ -881,7 +765,7 @@ pub(super) fn module_poll_holders(
         .collect()
 }
 
-impl Simulation {
+impl SimExtEventsPriv for Simulation {
     /// A polling event's reading, as the trigger's module would read it
     /// with `get` or `var_get`; `None` when a read is not `Ok`.
     fn module_poll_reading(
@@ -946,279 +830,5 @@ impl Simulation {
                 _ => None,
             }
         })
-    }
-}
-
-impl ModuleEvent {
-    /// `Birth` for `product`, after its RecordLastBuilt; `producer` is the
-    /// factory or yard where the site knows it. Each `Birth` site of the
-    /// module docs raises it (`Simulation::raise_module_event`).
-    #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub(crate) fn birth(product: u64, producer: Option<u64>) -> Self {
-        Self {
-            other: producer.unwrap_or(0),
-            ..Self::new(EVENT_BIRTH, product)
-        }
-    }
-
-    /// `TransportEntered` on each passenger and `PassengerAdded` on
-    /// `carrier`, after AddPassenger took them; `value` is the size each
-    /// occupies, `value2` 0 (a transport, not a garrison). The end of
-    /// AddPassenger (`0x00710670`) raises them in this order
-    /// (`Simulation::raise_module_event`), each passenger's pair in turn.
-    #[must_use = "raise each (Simulation::raise_module_event)"]
-    pub(crate) fn passengers_added<'a>(
-        carrier: u64,
-        passengers: &'a [(u64, f64)],
-    ) -> impl Iterator<Item = Self> + use<'a> {
-        passengers.iter().flat_map(move |&(passenger, size)| {
-            let space = size as i64;
-            [
-                (EVENT_TRANSPORT_ENTERED, passenger, carrier),
-                (EVENT_PASSENGER_ADDED, carrier, passenger),
-            ]
-            .map(|(kind, subject, other)| Self {
-                other,
-                value: space,
-                value2: 0,
-                ..Self::new(kind, subject)
-            })
-        })
-    }
-
-    /// `TransportEntered` on `occupant` and `PassengerAdded` on `building`
-    /// once an occupier garrisoned it (appendix 4.3: `value` the occupants
-    /// now inside, `value2` 1 for a garrison). AddGarrisonOccupant
-    /// (`0x00522A18`) raises them in this order
-    /// (`Simulation::raise_module_event`).
-    #[must_use = "raise each (Simulation::raise_module_event)"]
-    pub(crate) fn garrison_entered(building: u64, occupant: u64, occupants: i32) -> [Self; 2] {
-        [
-            (EVENT_TRANSPORT_ENTERED, occupant, building),
-            (EVENT_PASSENGER_ADDED, building, occupant),
-        ]
-        .map(|(kind, subject, other)| Self {
-            other,
-            value: i64::from(occupants),
-            value2: 1,
-            ..Self::new(kind, subject)
-        })
-    }
-
-    /// `TransportExited` on `occupant` and `PassengerRemoved` on `building`
-    /// once an occupant left the garrison: ejected onto the map (raised
-    /// after the ejection loop), or removed inside it (KillOccupants, an
-    /// assault, Ares' fatal occupant hit; raised before the UnInit, so the
-    /// occupant is still there to read). `value` the occupants left
-    /// inside, `value2` 1 for a garrison, as on entry. Each of those sites
-    /// raises them in this order (`Simulation::raise_module_event`).
-    #[must_use = "raise each (Simulation::raise_module_event)"]
-    pub(crate) fn garrison_left(building: u64, occupant: u64, occupants: i32) -> [Self; 2] {
-        [
-            (EVENT_TRANSPORT_EXITED, occupant, building),
-            (EVENT_PASSENGER_REMOVED, building, occupant),
-        ]
-        .map(|(kind, subject, other)| Self {
-            other,
-            value: i64::from(occupants),
-            value2: 1,
-            ..Self::new(kind, subject)
-        })
-    }
-
-    /// `TransportExited` on `passenger` and `PassengerRemoved` on `carrier`
-    /// after a cargo departure placed the passenger; `value` is the size it
-    /// occupied, `value2` 0 (a transport, not a garrison). The departure
-    /// (CargoClass::RemoveFirstPassenger `0x00473430`, then the route's
-    /// Unlimbo) raises them in this order (`Simulation::raise_module_event`).
-    #[must_use = "raise each (Simulation::raise_module_event)"]
-    pub(crate) fn passenger_removed(carrier: u64, passenger: u64, size: f64) -> [Self; 2] {
-        [
-            (EVENT_TRANSPORT_EXITED, passenger, carrier),
-            (EVENT_PASSENGER_REMOVED, carrier, passenger),
-        ]
-        .map(|(kind, subject, other)| Self {
-            other,
-            value: size as i64,
-            value2: 0,
-            ..Self::new(kind, subject)
-        })
-    }
-
-    /// `Detonated` once a projectile's detonation, its cluster loop
-    /// included, is done (`BulletClass::Detonate` 0x00469020's commit,
-    /// `combat::world_receiver::commit_projectile_detonations_inline`): on
-    /// the source object (0 without one, which only weapon, warhead and
-    /// projectile bindings reach), `other` the source, `id` the warhead,
-    /// `cell` and `x`, `y`, `z` the impact. Only a fired projectile raises
-    /// it (it reached its target, fused, collided, lost its target or ended
-    /// its NUKE wait); a death weapon's or an animation's bare
-    /// `DetonateAtCoord`, a Phobos AttachEffect shot and a crit warhead
-    /// detonation reuse the detonation path without a projectile and raise
-    /// nothing. `None` without a listener or for another detonation reason;
-    /// that commit raises it (`Simulation::raise_module_event`).
-    #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub(crate) fn detonated(
-        trigger_runtime: &TriggerRuntime,
-        interner: &StringInterner,
-        rules: &RuleSet,
-        detonation: &crate::sim::projectile::ProjectileDetonation,
-    ) -> Option<Self> {
-        use crate::sim::projectile::ProjectileDetonationReason as Reason;
-        if !trigger_runtime.module_listens(EVENT_DETONATED)
-            || !matches!(
-                detonation.reason,
-                Reason::ReachedTarget
-                    | Reason::Fuse
-                    | Reason::Collision
-                    | Reason::TargetExpired
-                    | Reason::AnimEnded
-            )
-        {
-            return None;
-        }
-        let payload = &detonation.payload;
-        let index = |found: Option<u32>| found.map_or(-1, |index| index as i32);
-        let warhead = index(rules.warhead_index(interner.resolve(payload.warhead)));
-        let projectile_type = index(
-            payload
-                .projectile_type()
-                .and_then(|id| rules.projectile_index(interner.resolve(id))),
-        );
-        let weapon = index(
-            payload
-                .installed_weapon()
-                .and_then(|id| rules.weapon_index(interner.resolve(id))),
-        );
-        let impact = detonation.impact;
-        let cell = u16::try_from(impact.x.div_euclid(256))
-            .ok()
-            .zip(u16::try_from(impact.y.div_euclid(256)).ok());
-        Some(Self {
-            other: detonation.source_id,
-            projectile: detonation.projectile_id,
-            cell,
-            id: warhead,
-            at: Some([impact.x, impact.y, impact.z]),
-            weapon,
-            warhead,
-            projectile_type,
-            ..Self::new(EVENT_DETONATED, detonation.source_id)
-        })
-    }
-
-    /// `Crushed` on `victim`, `other` its crusher and `x`, `y`, `z` its
-    /// position, once the crush is decided and before the victim's kill is
-    /// recorded (so it is still there to read; `FatalDamage` and `Killed`
-    /// follow): the Unit's Crush_Or_Prescatter_Cell (`0x007416A0`), a
-    /// Magnetron drop's landing crush and a Jumpjet's landing crush raise it
-    /// (`Simulation::raise_module_event`).
-    #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub(crate) fn crushed(victim: u64, crusher: u64) -> Self {
-        Self {
-            other: crusher,
-            at_subject: true,
-            ..Self::new(EVENT_CRUSHED, victim)
-        }
-    }
-
-    /// `HouseTransferred` on `object` after ChangeOwner moved it from
-    /// `old_owner`; `value` 1 for a mind control. `None` without a listener.
-    /// The end of ChangeOwner (`0x007014A0`) raises it
-    /// (`Simulation::raise_module_event`).
-    #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub(crate) fn house_transferred(
-        trigger_runtime: &TriggerRuntime,
-        houses: &Houses,
-        object: u64,
-        old_owner: InternedId,
-        mind_control: bool,
-    ) -> Option<Self> {
-        if !trigger_runtime.module_listens(EVENT_HOUSE_TRANSFERRED) {
-            return None;
-        }
-        Some(Self {
-            house: houses.index_of(old_owner).map(|index| index as u32),
-            value: i64::from(mind_control),
-            ..Self::new(EVENT_HOUSE_TRANSFERRED, object)
-        })
-    }
-}
-
-/// `SuperWeaponLaunched` (global) after `owner`'s Super of type
-/// `sw_type` launched at `cell`. The offers are its last act: they wait
-/// for the caller ([`ModuleOffer`]).
-pub(crate) fn raise_module_super_weapon_launched(
-    call_follow_ups: &mut CallFollowUps,
-    interner: &StringInterner,
-    houses: &Houses,
-    triggers: &TriggerRuntime,
-    rules: &RuleSet,
-    owner: InternedId,
-    sw_type: InternedId,
-    cell: (u16, u16),
-) {
-    if !triggers.module_listens(EVENT_SUPER_WEAPON_LAUNCHED) {
-        return;
-    }
-    let id = rules
-        .super_weapon_index(interner.resolve(sw_type))
-        .and_then(|index| i32::try_from(index).ok())
-        .unwrap_or(-1);
-    let house = houses.index_of(owner).map(|index| index as u32);
-    for handle in triggers
-        .module_triggers()
-        .global(EVENT_SUPER_WEAPON_LAUNCHED)
-    {
-        call_follow_ups.push(CallFollowUp::ModuleOffer {
-            handle,
-            holder: 0,
-            offer: ModuleOffer::SuperWeaponLaunched { id, cell, house },
-        });
-    }
-}
-
-/// A raised event a module trigger is offered, which its raiser leaves for
-/// the world caller as its last act ([`CallFollowUp::ModuleOffer`]): what
-/// its record holds beyond the kind's defaults, rebuilt when it applies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ModuleOffer {
-    /// A global raised stock event
-    /// ([`Simulation::raise_module_global_stock_event`]).
-    Global {
-        kind: i32,
-        house: Option<u32>,
-        stock: StockInput,
-    },
-    /// Event 25 or 26 for `actor` ([`raise_module_line_events`]).
-    Line { kind: i32, actor: u64 },
-    /// `SuperWeaponLaunched`
-    /// ([`raise_module_super_weapon_launched`]).
-    SuperWeaponLaunched {
-        id: i32,
-        cell: (u16, u16),
-        house: Option<u32>,
-    },
-}
-
-impl ModuleOffer {
-    fn event(self) -> ModuleEvent {
-        match self {
-            Self::Global { kind, house, stock } => ModuleEvent {
-                house,
-                stock,
-                ..ModuleEvent::new(kind, 0)
-            },
-            Self::Line { kind, actor } => ModuleEvent {
-                other: actor,
-                ..ModuleEvent::new(kind, 0)
-            },
-            Self::SuperWeaponLaunched { id, cell, house } => ModuleEvent {
-                id,
-                cell: Some(cell),
-                house,
-                ..ModuleEvent::new(EVENT_SUPER_WEAPON_LAUNCHED, 0)
-            },
-        }
     }
 }

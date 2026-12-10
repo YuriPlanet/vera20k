@@ -8,6 +8,7 @@
 //! removed on 2026-11-11: its pins were VERA's own values on this synthetic
 //! map, and they had drifted unnoticed since 2026-10-24.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::map::entities::{EntityCategory, MapEntity};
 use crate::rules::ini_parser::IniFile;
@@ -72,7 +73,7 @@ pub(super) fn record_replay_diagnostic(
             "cached_contribution":sim.substrate.entities.cached_spatial_threat(actor.stable_id()),
             "team_override":sim.team_script_vm.member_avoids_threats(actor.stable_id()),
         })).collect::<Vec<_>>(),
-        "team_count":sim.team_script_vm.teams_in_order().count(),
+        "team_count":sim.team_script_vm.vm().teams_in_order().count(),
         // House/Factory receipts observe shared consumers through their existing
         // owners, including private power state; they never mutate the replay.
         "engineer_house_attribution":{

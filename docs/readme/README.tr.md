@@ -30,6 +30,8 @@ oyuncular söylüyor.
 
 Takıldınız mı? [Yardım sayfasına](https://vera20k.org/tr/help) göz atın.
 
+64 bit ARM işlemcili bir Android telefon veya tablet mi kullanıyorsunuz? v0.4.8'den itibaren APK'yı [Android sürümleri](https://github.com/YuriPlanet/vera20k-shell/releases) sayfasından indirebilirsiniz.
+
 Nintendo Switch kullanıyorsanız chumenzuoguai'nin resmî olmayan [homebrew sürümünü](https://gitee.com/chumenzuoguai/vera20k-switch/releases) deneyin.
 
 HarmonyOS PC kullanıyorsanız IChuJianI'nin resmî olmayan [HRA20K sürümünü](https://github.com/IChuJianI/HRA20K/releases) deneyin.
@@ -48,7 +50,9 @@ ileriye taşıyan değişiklikleri geniş bir özgürlükle yapabilir.
 Bakımcılar inceleme, entegrasyon ve birleştirme konusunda yardımcı olur. Katkınız tamamen
 size atfedilir. Katkı koşulları için [CONTRIBUTING.md](../../CONTRIBUTING.md) dosyasına bakın.
 
-Yöneticiler: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
+Yöneticiler: [Halvor Nikolai Rusten](https://github.com/hrusten), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [Norrapat Nimmanee](https://github.com/icharge)
+
+Bakımcılar: [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [zzzzzzzh321](https://github.com/zzzzzzzh321), [八音盒](https://github.com/1372704087), [hathlife](https://github.com/hathlife), [IronShock](https://github.com/IronShock)
 
 Tartışmalar [Discord](https://discord.gg/kmjRUn5m5F) üzerinden ve QQ grubunda (1097193563) yürür.
 
@@ -65,6 +69,15 @@ Bu ayrım deterministik oynanışı destekler.
 Oklar veri akışını gösterir:
 
 ![Uygulama simülasyona komut gönderir ve dünya durumunu alır; görüntülemeye çizim verilerini gönderir.](../images/architecture.tr.png)
+
+### Motor ve platform kabukları
+
+Bu depo motordur. Her platform için yalnızca Rust giriş noktasını ve platform köprüsünün yerel yarısını içerir; platform uygulaması içermez. Platform kabuğu, uygulamayı motorun etrafında oluşturur: platform projesi, motorun çağırdığı platform dilindeki kod (Kotlin, Swift, ArkTS vb.), simgeler ve diğer uygulama varlıkları, paketleme, imzalama ve uygulamanın sürümleri.
+
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) resmî kabukları barındırır: şimdilik Android; iOS, HarmonyOS, Nintendo Switch ve ARM üzerinde Linux planlanıyor.
+- Motoru gömen diğer uygulamalar, örneğin VERA20K başlatıcısının Android uygulaması, kendi başına birer kabuktur ve doğrudan bu depoya göre derlenir.
+
+Windows, macOS ve Linux masaüstü yükleyicileri hâlâ burada derlenir.
 
 ## Derleme ve çalıştırma
 

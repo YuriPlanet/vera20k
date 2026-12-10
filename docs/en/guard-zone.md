@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Guard zone"
+lang: en
+---
+
 # Guard zone
 
 A VERA feature inspired by *Command & Conquer: Generals* and *Zero Hour*; the
@@ -75,8 +81,11 @@ ground.
   - **Offensive strikes** (`MultiMissile`, `LightningStorm`, `PsychicDominator`,
     `GeneticConverter`, `IonCannon`, `EMPulse`, `GenericWarhead`,
     `HunterSeeker`) fire at the densest visible enemy cluster inside the guard
-    zone, holding fire when the zone is empty or when friendly/allied forces are
-    inside the blast safety radius (4 cells).
+    zone, holding fire when the zone is empty. The powers that can cause
+    significant friendly fire (`MultiMissile`, `LightningStorm`,
+    `PsychicDominator`, `GeneticConverter`, `IonCannon`, `GenericWarhead`)
+    also skip aim cells with friendly or allied forces within the blast safety
+    radius (4 cells); `EMPulse` and `HunterSeeker` aim without that check.
   - **Recon powers** (`SpyPlane`, `PsychicReveal`, `SonarPulse`) launch at the
     guard center when ready.
 - Setting a manual rally point (`SetRally`) clears only a production building's

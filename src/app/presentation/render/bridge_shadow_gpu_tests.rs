@@ -1118,7 +1118,7 @@ fn retail_bridge_body_matches_native_color_and_depth_attachments() {
 #[test]
 #[ignore = "requires physical high bridges, ordinary Engineer repair and GPU readbacks"]
 fn retail_high_bridge_damage_and_repair_reach_shadow_pixels() {
-    use crate::sim::world::bridge_test_evidence::{
+    use crate::headless_scenario::bridge_test_evidence::{
         RetailHighBridgeScene, visit_retail_high_bridge_stages,
     };
     use crate::util::sha256::sha256_hex;

@@ -166,9 +166,9 @@ the stock radius, class bits and ring walk:
   missions.
 - `sim/world/techno_ai/target_scan.rs` — carries the live bridge records into
   the direct Phobos attack scan used by 33/37.
-- `sim/team_script_vm.rs` — the team-level `CloseEnough` and
+- `sim/team_script_vm/mod.rs` — the team-level `CloseEnough` and
   `MoveMissionEndMode` state and its world hash.
-- `sim/team_script_vm/orders.rs` — `team_member_set_destination_keeping_queue`
+- `sim/teams/orders.rs` — `team_member_set_destination_keeping_queue`
   for `SetDestination(cell, true)`, which keeps the `Move` queued just before
   it.
 - `sim/house_state.rs` — the `ForceOnlyTargetHouseEnemy` mode and result.

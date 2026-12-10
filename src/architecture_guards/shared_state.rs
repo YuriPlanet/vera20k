@@ -9,7 +9,6 @@
 //! compiles those seams. Items gated otherwise stay scanned.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use super::{
     ENGINE, blank_comments_and_literals, closing, count_identifier, engine_production_files,
@@ -74,6 +73,7 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
         "never looks a cell up: Phase 4b pure Anim evaluation reads only AnimStore, \
          PendingDeleteQueue, and AnimTypeRuntimeConfig, deferring cell/world anims",
     ),
+    ("sim/base/lib.rs", 1, "declares the `parallel` module"),
     (
         "sim/combat/greatest_threat.rs",
         1,
@@ -113,6 +113,12 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     ("sim/mod.rs", 1, "declares the `parallel` module"),
     (
+        "sim/movement/foot_approach.rs",
+        1,
+        "detached: parallel `ApproachBatch` ring-search precompute wraps every task \
+         in `detached_stamps` and drops any task that stamped",
+    ),
+    (
         "sim/movement/parallel_pass.rs",
         1,
         "detached: movement compute wraps every task in `detached_stamps` and defers \
@@ -127,9 +133,10 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/parallel.rs",
-        13,
+        16,
         "the pool builder configures worker stacks and names; tasks run at their pinned callers",
     ),
+    ("sim/pathfinding/lib.rs", 1, "re-exports `parallel` from vera20k-sim-base"),
     (
         "sim/pathfinding/zone_build.rs",
         2,
@@ -164,11 +171,18 @@ const POOL_ENTRY_PINS: &[(&str, usize, &str)] = &[
          and drops any team that stamped; recruit candidate indexing never looks a cell up",
     ),
     (
-        "sim/vera_commander/mod.rs",
+        "sim/commander_bridge.rs",
         2,
         "never looks a cell up: a VERA commander's witness walk and the sight \
          index a pass's deaths share read each object's owner, life, limbo, \
          its type's Sight and its position",
+    ),
+    (
+        "sim/vera_commander/view.rs",
+        1,
+        "never looks a cell up: the parallel non-owner visibility scan reads \
+         each entity's owner, position, profile, fog, and alliances without \
+         calling `NativeCellQuery`",
     ),
     (
         "sim/vision/planes.rs",
@@ -407,6 +421,16 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
         "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded bombs before play",
     ),
     (
+        "sim/game_entity/legacy_miner_wire.rs",
+        6,
+        "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded miners before play",
+    ),
+    (
+        "sim/game_entity/legacy_slave_wire.rs",
+        6,
+        "old save migration scratch shared by serde field callbacks on the decoding thread; the snapshot takes the decoded managers before play",
+    ),
+    (
         "sim/intern.rs",
         2,
         "a process-unique serial per interner, never hashed or saved",
@@ -451,10 +475,11 @@ const SHARED_STATE_PINS: &[(&str, usize, &str)] = &[
     ),
     (
         "sim/world/entry_facts.rs",
-        10,
-        "a path batch's facts table, each entry kept once and read by every worker, \
-         with its kept-entry marks and their words' marks; emptied each batch, never \
-         saved or hashed",
+        12,
+        "a generation-stamped lock-free cell/blocker entry facts table with an atomic \
+         frame-sensitive blocker bitset (`frame_sensitive_slots` / `frame_sensitive_any`) \
+         for incremental cross-pass invalidation; each entry is derived from immutable \
+         world state, reconciled through `&mut`, and never saved or hashed",
     ),
     (
         "sim/world/hash_profile.rs",
@@ -578,7 +603,7 @@ const DEREF_TYPES: &[(&str, &str, &str)] = &[
 
 #[test]
 fn deref_impls_are_smart_pointers_or_guards() {
-    let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src_root = super::src_root();
     let files = source_files(&src_root);
     let gated = test_gated_files(files);
     let found: BTreeSet<(String, &str)> = files

@@ -10,7 +10,7 @@
 use super::PendingBridgeCell;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::cell_rect::PlayfieldBounds;
@@ -24,7 +24,7 @@ use crate::sim::occupancy::{CellObjectMember, OccupancyGrid, RawCellKey, RawCell
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::cell_content::cell_objects;
 use crate::sim::world::cell_content::next_cell_object;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Cell487720's walk around one pending collapse: the selected deck cell's
@@ -230,8 +230,8 @@ impl CollapseVictim {
 /// Cell487720 for one pending collapse in one call: the walk and each
 /// victim's direct damage receiver, as its production caller
 /// (`BridgeDamageDrivers::apply_damage_to_cell`) runs them.
-#[cfg(test)]
-pub(super) fn apply(
+#[cfg(any(test, feature = "test-support"))]
+pub fn apply(
     sim: &mut Simulation,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,

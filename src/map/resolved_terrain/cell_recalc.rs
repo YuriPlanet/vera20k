@@ -14,7 +14,7 @@ use super::*;
 /// when one of six neighbours, probed in this order and stopping at the first
 /// hit, stands at least four levels above it. `level_at` reads a neighbour's
 /// signed level, a missing cell's through the shared Dummy.
-pub(crate) fn is_behind_cliff(
+pub fn is_behind_cliff(
     x: i16,
     y: i16,
     level: i8,
@@ -39,7 +39,7 @@ pub(crate) fn is_behind_cliff(
 /// `behind_cliff` runs only when the selected branch and gate need the probe,
 /// so an early overlay does not read the tile block and a disabled reclass
 /// does not probe neighbours.
-pub(crate) fn recalc_land_decision(
+pub fn recalc_land_decision(
     terrain: u8,
     early_land: Option<u8>,
     cliff_back_impassability: u8,
@@ -68,7 +68,7 @@ pub(crate) fn recalc_land_decision(
 /// both whole-cell sweeps observe the mutations made by earlier calls. The
 /// animation latch is the load-local analogue of `CellClass+0x140 & 0x20000`;
 /// it is deliberately not stored in the cloneable final terrain projection.
-pub(crate) struct LoadCellRecalcState<'a> {
+pub struct LoadCellRecalcState<'a> {
     theater_data: Option<&'a TheaterData>,
     asset_manager: Option<&'a crate::assets::asset_manager::AssetManager>,
     resident_bridge: Option<&'a BridgeRecalcCatalog>,
@@ -86,7 +86,7 @@ pub(crate) struct LoadCellRecalcState<'a> {
 }
 
 impl<'a> LoadCellRecalcState<'a> {
-    pub(crate) fn for_authored_load(
+    pub fn for_authored_load(
         map: &MapFile,
         theater_data: &'a TheaterData,
         asset_manager: &'a crate::assets::asset_manager::AssetManager,
@@ -121,7 +121,7 @@ impl<'a> LoadCellRecalcState<'a> {
     /// authored loading must use `for_authored_load` so missing theater/TMP
     /// authority cannot silently become heuristic metadata.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn synthetic(overlay_types: &'a OverlayTypeRegistry, cell_count: usize) -> Self {
+    pub fn synthetic(overlay_types: &'a OverlayTypeRegistry, cell_count: usize) -> Self {
         Self {
             theater_data: None,
             asset_manager: None,
@@ -142,7 +142,7 @@ impl<'a> LoadCellRecalcState<'a> {
     /// load Recalc. Native `InitCellAttributes(0)` interleaves this write with
     /// the anti-diagonal sweep; clearing the whole vector ahead of the sweep
     /// would expose future cells too early.
-    pub(crate) fn clear_terrain_anim_latch(&mut self, index: usize) -> bool {
+    pub fn clear_terrain_anim_latch(&mut self, index: usize) -> bool {
         let latched = self
             .terrain_anim_latched
             .get_mut(index)
@@ -272,13 +272,13 @@ impl<'a> LoadCellRecalcState<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct AutomaticTubeRequest {
-    pub(crate) cell: (u16, u16),
-    pub(crate) direction: u8,
+pub struct AutomaticTubeRequest {
+    pub cell: (u16, u16),
+    pub direction: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AutomaticTubeAllocation {
+pub enum AutomaticTubeAllocation {
     /// Native's failed allocation; only test hosts answer it.
     #[cfg(any(test, feature = "test-support"))]
     AllocationNull,
@@ -291,7 +291,7 @@ pub(crate) enum AutomaticTubeAllocation {
     },
 }
 
-pub(crate) trait LoadCellRecalcEffects {
+pub trait LoadCellRecalcEffects {
     type Error;
 
     /// Model the outer allocation and shared native-ID assignment. Registry
@@ -312,7 +312,7 @@ pub(crate) trait LoadCellRecalcEffects {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum LoadCellRecalcError<E> {
+pub enum LoadCellRecalcError<E> {
     #[error("runtime Recalc has no resident bridge inputs")]
     MissingResidentInputs,
     #[error(transparent)]
@@ -328,8 +328,8 @@ pub(crate) enum LoadCellRecalcError<E> {
 }
 
 #[derive(Debug)]
-pub(crate) struct LoadCellRecalcOutcome {
-    pub(crate) finalized: FinalizedOverlayCell,
+pub struct LoadCellRecalcOutcome {
+    pub finalized: FinalizedOverlayCell,
     pub(crate) zone_before: u8,
     pub(crate) zone_after: u8,
 }
@@ -342,7 +342,7 @@ impl ResolvedTerrainGrid {
     /// consumes the current identity, mutates the one live terrain cell, sees
     /// earlier neighbor mutations, and may synchronously construct exactly one
     /// terrain-attached Anim before latching the cell.
-    pub(crate) fn recalc_authored_load_cell<E: LoadCellRecalcEffects>(
+    pub fn recalc_authored_load_cell<E: LoadCellRecalcEffects>(
         &mut self,
         state: &mut LoadCellRecalcState<'_>,
         index: usize,
@@ -701,7 +701,7 @@ impl ResolvedTerrainGrid {
     /// a real allocated cell, guaranteeing `RecalcAttributes` never reads or
     /// stamps `shared_cell_dummy`.
     #[inline]
-    pub(crate) fn recalc_neighbors_are_real(&self, index: usize) -> bool {
+    pub fn recalc_neighbors_are_real(&self, index: usize) -> bool {
         let Some(cell) = self.cells.get(index) else {
             return false;
         };
@@ -1077,11 +1077,7 @@ impl ResolvedTerrainGrid {
     /// projection runs no tile pass. In the early overlay branch that pass
     /// follows this test, so where it reads a missing neighbour gamemd leaves
     /// the Dummy there instead.
-    pub(crate) fn read_cliff_back_neighbours(
-        &self,
-        (rx, ry): (u16, u16),
-        cliff_back_impassability: u8,
-    ) {
+    pub fn read_cliff_back_neighbours(&self, (rx, ry): (u16, u16), cliff_back_impassability: u8) {
         if cliff_back_impassability != 0
             && let Some(index) = self.index(rx, ry)
         {
@@ -1162,10 +1158,7 @@ impl ResolvedTerrainGrid {
     /// `outside_playfield` and the reduced `zone_type` that consumes it.
     /// Other RecalcAttributes inputs did not change, so rewriting them would
     /// manufacture unrelated runtime behavior.
-    pub(crate) fn recalc_playfield_attributes(
-        &mut self,
-        bounds: PlayfieldBounds,
-    ) -> Vec<(u16, u16)> {
+    pub fn recalc_playfield_attributes(&mut self, bounds: PlayfieldBounds) -> Vec<(u16, u16)> {
         let (cells, native_allocated) = (&mut self.cells, &self.native_allocated);
         let mut refreshed = Vec::with_capacity(cells.len());
         for (index, cell) in cells.iter_mut().enumerate() {

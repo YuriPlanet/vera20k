@@ -190,12 +190,30 @@ pub fn radar_pixel_candidate_eligible(
         // hostile RadarInvisible object.
         // `PlayerPtr->Is_Ally_ByObject(object)` (`0x00655E09`), asked only of
         // a RadarInvisible object: nothing else in this test reads it.
-        if object.is_some_and(|object| object.radar_invisible)
-            && entity.owner() != local_owner
-            && !interner
-                .is_some_and(|interner| alliances.is_allied(interner, local_owner, entity.owner()))
-        {
-            return false;
+        // Phobos replaces that two-way ally test with its
+        // `RadarInvisibleToHouse`/`CanTargetHouse` buckets.
+        if let Some(object_type) = object.filter(|object| object.radar_invisible) {
+            let hides = if rules.is_some_and(|rules| rules.phobos()) {
+                let viewer_is_neutral = houses
+                    .get(&local_owner)
+                    .is_some_and(|house| house.multiplay_passive());
+                radar_invisible_to_house_hides(
+                    object_type.radar_invisible_to_house,
+                    entity.owner(),
+                    local_owner,
+                    viewer_is_neutral,
+                    interner,
+                    alliances,
+                )
+            } else {
+                entity.owner() != local_owner
+                    && !interner.is_some_and(|interner| {
+                        alliances.is_allied(interner, local_owner, entity.owner())
+                    })
+            };
+            if hides {
+                return false;
+            }
         }
     }
 
@@ -210,6 +228,35 @@ pub fn radar_pixel_candidate_eligible(
     // Negative native evidence: this live pixel gate does not read gap cover,
     // current cloak state, Invisible=, or sensor state.
     true
+}
+
+/// Phobos `EnumFunctions::CanTargetHouse(RadarInvisibleToHouse.Get(Enemies),
+/// pTechno->Owner, HouseClass::CurrentPlayer)` (`src/Utilities/EnumFunctions.cpp`)
+/// at hook `0x655DDD`: the object owner's bucket against the viewing player.
+/// `owner` first asks `Owner`; a neutral viewer asks `Neutral` before the
+/// alliance test (`HouseClass::IsNeutral` is the house's `MultiplayPassive`);
+/// an ally asks `Allies`; anyone else `Enemies`.
+fn radar_invisible_to_house_hides(
+    flags: crate::rules::phobos_shields::AffectedHouse,
+    owner: InternedId,
+    viewer: InternedId,
+    viewer_is_neutral: bool,
+    interner: Option<&crate::sim::intern::StringInterner>,
+    alliances: &crate::sim::house_diplomacy::HouseAlliances,
+) -> bool {
+    use crate::rules::phobos_shields::AffectedHouse;
+    if owner == viewer {
+        return flags.contains(AffectedHouse::OWNER);
+    }
+    if viewer_is_neutral {
+        return flags.contains(AffectedHouse::NEUTRAL);
+    }
+    let allied = interner.is_some_and(|interner| alliances.is_allied(interner, owner, viewer));
+    if allied {
+        flags.contains(AffectedHouse::ALLIES)
+    } else {
+        flags.contains(AffectedHouse::ENEMIES)
+    }
 }
 
 #[derive(Debug, Clone)]

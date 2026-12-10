@@ -1,5 +1,6 @@
 //! Replay executed417300 controls with the same substituted virtuals and
 //! production search/landing/coordinate/Rate/RNG owners as the native fixture.
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::team_script_vm::team_assign_mission_target;
@@ -436,19 +437,21 @@ fn patrol_initialization_updates_the_team_through_its_target_owner() {
     let script = sim.interner.intern("PATROL-TEAM");
     let team = sim
         .team_script_vm
+        .vm_mut()
         .create_team(owner, script, vec![plane, wing], 0);
     let old = TeamTarget::Cell { x: 18, y: 10 };
     team_assign_mission_target(
         sim.playfield_bounds(),
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+            &sim.substrate.miners,
         &mut sim.substrate.call_follow_ups,
         &sim.substrate.voxel_anims,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
         &sim.house_alliances,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
@@ -503,15 +506,18 @@ fn team_do_mission_25_reaches_patrol_dispatch_and_enters_idle() {
         .unwrap();
     let owner = sim.substrate.entities.get(plane).unwrap().owner();
     let script = sim.interner.intern("DO-PATROL");
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: script,
-        actions: vec![TeamScriptAction {
-            action_id: 11,
-            argument: 25,
-        }],
-        source: TeamAiDefinitionSource::FixedAimd,
-    });
     sim.team_script_vm
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: script,
+            actions: vec![TeamScriptAction {
+                action_id: 11,
+                argument: 25,
+            }],
+            source: TeamAiDefinitionSource::FixedAimd,
+        });
+    sim.team_script_vm
+        .vm_mut()
         .create_team(owner, script, vec![plane], 0);
     sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
     // Queue may already commence through its synchronous readiness call.

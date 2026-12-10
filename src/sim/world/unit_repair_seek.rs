@@ -146,6 +146,7 @@ pub(crate) fn unit_mission_repair(
             let _ = mission_queue_exact(
                 &substrate.occupancy,
                 &mut substrate.entities,
+                &mut substrate.miners,
                 interner,
                 houses,
                 terrain,
@@ -223,7 +224,7 @@ pub(crate) fn unit_ai_seek_repair(
             .get(&unit.owner())
             .is_none_or(|house| house.is_controlled_by_human(session.rule_policy()))
         // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
-        || module_claims(houses, ext_modules, unit.owner(), vera20k_wasm_ext::DOMAIN_FORCES)
+        || module_claims(houses, ext_modules, unit.owner(), vera20k_wasm_ext_abi::DOMAIN_FORCES)
         || unit.mission.queued() != MissionId::NONE
     {
         return;
@@ -264,6 +265,7 @@ pub(crate) fn unit_ai_seek_repair(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         houses,
         map.resolved_terrain.as_ref(),

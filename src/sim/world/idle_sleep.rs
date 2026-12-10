@@ -73,7 +73,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::radiation::RadiationState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -342,21 +342,32 @@ impl Simulation {
         };
         let frame = self.session.binary_frame();
         let sleeps_on = frame < wake_at
+            && !self.bombs.has_bomb(id)
             && !self.unit_voice_visit_interest.contains(&id)
             && match self.substrate.entities.category_of(id) {
                 Some(EntityCategory::Structure) => {
                     self.substrate.entities.owner_of(id).is_some_and(|owner| {
                         power_note(&self.power_states, self.session.binary_frame(), owner) == note
-                    })
+                    }) && !crate::sim::combat::world_receiver::radiation_reaches_building(
+                        &self.substrate.entities,
+                        &self.interner,
+                        &self.receiver_fixture,
+                        &self.radiation,
+                        frame,
+                        rules,
+                        id,
+                    )
                 }
                 Some(EntityCategory::Infantry) => !infantry_disturbed(
                     &self.substrate.occupancy,
                     &self.substrate.entities,
                     &self.substrate.voxel_anims,
+                    &self.interner,
                     &self.terrain_objects,
                     &self.receiver_fixture,
                     self.map.resolved_terrain.as_ref(),
                     &self.radiation,
+                    &self.ares_firestorm,
                     self.session.binary_frame(),
                     id,
                     rules,
@@ -530,6 +541,7 @@ pub(super) fn sleep_after_turn(
     occupancy: &OccupancyGrid,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &mut EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -539,7 +551,7 @@ pub(super) fn sleep_after_turn(
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
     object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     idle_sleep: &crate::sim::world::idle_sleep::IdleSleep,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -557,6 +569,7 @@ pub(super) fn sleep_after_turn(
     let sleep = match entities.category_of(id) {
         Some(EntityCategory::Structure) => building_sleep(
             &*entities,
+            slave_managers,
             bombs,
             interner,
             session,
@@ -569,6 +582,7 @@ pub(super) fn sleep_after_turn(
             occupancy,
             hidden_occupation,
             &*entities,
+            slave_managers,
             bombs,
             voxel_anims,
             interner,
@@ -617,16 +631,68 @@ pub(super) fn power_note(power_states: &PowerStates, binary_frame: u32, owner: I
     })
 }
 
-/// Whether an extension's per-visit steps, which this module has not
-/// sorted, can run in this game: Ares plays, or the build carries Phobos.
-pub(super) fn extension_steps_unsorted(rules: &RuleSet) -> bool {
-    rules.ares() || crate::rules::PHOBOS_ENABLED
+/// Whether an Ares, Phobos, or Kratos per-visit AI step can act on `entity`
+/// (`object`) in this game, so this single object must not skip its full AI
+/// visit (never gating a whole phase on a rules flag).
+pub(super) fn extension_ai_acts(
+    entity: &GameEntity,
+    object: &ObjectType,
+    rules: &RuleSet,
+) -> bool {
+    // Phobos `TechnoExt::OnEarlyUpdate` per-visit hooks (`techno_ai.rs`):
+    // shield tick, passenger deletion, auto-death, and (when enabled)
+    // Phobos attach effects and mind-control range limit.
+    if entity.shield().is_some()
+        || object.phobos_passenger_deletion().is_some()
+        || object.phobos_auto_death().behavior.is_some()
+    {
+        return true;
+    }
+    #[cfg(feature = "phobos")]
+    if !entity.phobos_attach_effects().is_empty()
+        || entity.seldom.mind_control.controller.is_some()
+    {
+        return true;
+    }
+    if entity.seldom.ares.bounty_display.has_pending() {
+        return true;
+    }
+    if rules.kratos() && object.kratos_freeze().frozen() {
+        return true;
+    }
+    if !rules.ares() {
+        return false;
+    }
+    !object.alpha_image.is_empty()
+        || object.surface_conversion(true).is_some()
+        || object.surface_conversion(false).is_some()
+        || object.techno_combat().movement().passenger_turret()
+        || !object.cloak_power().powered_by().is_empty()
+        || !entity.seldom.ares.attach_effects_idle(object)
+        || entity.ares_drop_pod().is_some()
+        || (entity.category() == EntityCategory::Structure
+            && (object.building_type_ext().firestorm_wall || object.sensor_array))
+        || (entity.category().is_foot()
+            && !matches!(
+                object.driver_rules().operator(),
+                crate::rules::ares_driver::OperatorRequirement::None
+            ))
+        || entity.emp_remaining() > 0
+        || object.cloak_power().radar_jam_radius() != 0
+        || entity.seldom.ares.radar_jam.has_active_jammer()
+        || entity.driver_killed()
+        || entity.veterancy.rank_cache() != entity.veterancy.level()
+        || (entity.category().is_foot()
+            && rules.ares_tiberium_globals().heal_enabled()
+            && entity.health.current() < object.strength
+            && Simulation::tiberium_heals(entity, object))
 }
 
 /// The frame plain idle building `id` may sleep until and its owner
 /// note, or `None` to stay awake.
 fn building_sleep(
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -636,10 +702,7 @@ fn building_sleep(
     rules: &RuleSet,
 ) -> Option<(u32, u8)> {
     // Techno70D997 may update campaign discovery on an otherwise idle turn.
-    if extension_steps_unsorted(rules)
-        || session.uses_local_player_shroud()
-        || !session.rule_policy().allows_idle_object_sleep()
-    {
+    if session.uses_local_player_shroud() || !session.rule_policy().allows_idle_object_sleep() {
         return None;
     }
     let (slot, entity) = entities.get_in_hot_slot(id)?;
@@ -715,7 +778,7 @@ fn building_sleep(
         && entity.building.pending_building_fire.pending().is_none()
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()
-        && entity.slave_manager().is_none()
+        && slave_managers.get(id).is_none()
         && entity.cloak().is_none()
         && entity.rocking.is_none()
         && entity.passenger_role().occupants().is_empty()
@@ -736,6 +799,11 @@ fn building_sleep(
             rules,
             interner,
         )
+        && !extension_ai_acts(entity, object, rules)
+        && (!rules.ares()
+            || (!entity.seldom.ares.radar_jam.is_jammed()
+                && (object.ammo == -1
+                    || entity.ammo().is_none_or(|a| a.current() >= object.ammo))))
         && building_operational_state(entities, interner, power_states, session.binary_frame(), id, rules)
             == Some(entity.building.building_last_operational.is_operational());
     if !idle {
@@ -756,27 +824,24 @@ fn building_sleep(
 
 /// Something outside sleeping infantryman `id` that its next turn would
 /// act on: a ground building in its cell, which InfantryClass::AI
-/// scatters it out of (`0x0051BCB2..0x0051BDCF`), or radiation there on a
-/// frame FootClass::AI applies it (`0x004DA554..0x004DA629`).
+/// scatters it out of (`0x0051BCB2..0x0051BDCF`), radiation there on a
+/// frame FootClass::AI applies it (`0x004DA554..0x004DA629`), or an active
+/// Ares Firestorm wall in its cell.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn infantry_disturbed(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     receiver_fixture: &ReceiverFixture,
     terrain: Option<&ResolvedTerrainGrid>,
     radiation_state: &RadiationState,
+    ares_firestorm: &crate::sim::ares_firestorm::FirestormHouses,
     binary_frame: u32,
     id: u64,
     rules: &RuleSet,
 ) -> bool {
-    // With the Phobos capability nothing sleeps.
-    #[cfg(feature = "phobos")]
-    let radiation = {
-        let _ = rules;
-        true
-    };
-    #[cfg(not(feature = "phobos"))]
     let radiation = crate::sim::combat::world_receiver::radiation_reaches_foot(
         entities,
         voxel_anims,
@@ -788,7 +853,18 @@ pub(super) fn infantry_disturbed(
         rules,
         id,
     );
+    let firestorm = rules.ares()
+        && crate::sim::ares_firestorm::ares_foot_firestorm_could_apply(
+            occupancy,
+            entities,
+            interner,
+            terrain,
+            ares_firestorm,
+            id,
+            rules,
+        );
     radiation
+        || firestorm
         || entities
             .get(id)
             .is_none_or(|entity| ground_building_in_cell(occupancy, terrain, entity).is_some())
@@ -801,6 +877,7 @@ pub(crate) fn infantry_sleep(
     occupancy: &OccupancyGrid,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -810,7 +887,7 @@ pub(crate) fn infantry_sleep(
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
     object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -827,6 +904,7 @@ pub(crate) fn infantry_sleep(
         occupancy,
         hidden_occupation,
         entities,
+        slave_managers,
         bombs,
         voxel_anims,
         interner,
@@ -858,6 +936,7 @@ pub(crate) fn infantry_sleep_at_slot(
     occupancy: &OccupancyGrid,
     hidden_occupation: &HiddenOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -867,7 +946,7 @@ pub(crate) fn infantry_sleep_at_slot(
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
     object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -883,8 +962,7 @@ pub(crate) fn infantry_sleep_at_slot(
     use crate::sim::movement::infantry_action::{DO_GUARD, DO_READY};
     // A Wasm module's push or `MoveFrame` (`ext_modules::motion`) acts at
     // the locomotor Process of a standing infantryman too.
-    if extension_steps_unsorted(rules)
-        || module_motion_active(triggers, ext_modules)
+    if module_motion_active(triggers, ext_modules)
         || session.uses_local_player_shroud()
         || !session.rule_policy().allows_idle_object_sleep()
     {
@@ -899,6 +977,7 @@ pub(crate) fn infantry_sleep_at_slot(
     let idle = infantry_rests(
         entity,
         entities,
+        slave_managers,
         slot,
         object,
         move_sound_active,
@@ -935,6 +1014,10 @@ pub(crate) fn infantry_sleep_at_slot(
         && entity.airstrike_link().is_none()
         && entity.invulnerability.is_none()
         && !object_custom_sounds.contains_key(&id)
+        && !extension_ai_acts(entity, object, rules)
+        && (!rules.ares()
+            || object.ammo == -1
+            || entity.ammo().is_none_or(|a| a.current() >= object.ammo))
         && ground_building_in_cell(occupancy, terrain, entity).is_none()
         // The Behind indicator (`0x006FA24A`): no Cell of his that could
         // hide him. On one, UpdateBehindIndicator (`0x0070F1D0`) acts once
@@ -1004,6 +1087,7 @@ pub(crate) fn infantry_sleep_at_slot(
 fn infantry_rests(
     entity: &crate::sim::game_entity::GameEntity,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     slot: crate::sim::entity_store::EntitySlot,
     object: &ObjectType,
     move_sound_active: bool,
@@ -1028,7 +1112,7 @@ fn infantry_rests(
         && !entity.is_falling_down()
         && !entity.falling_edge_pending()
         && !bombed
-        && entity.slave_manager().is_none()
+        && slave_managers.get(entity.stable_id()).is_none()
         && entity.capture_manager().is_none()
         && entity.spawn_manager().is_none()
         && entity.cloak().is_none()

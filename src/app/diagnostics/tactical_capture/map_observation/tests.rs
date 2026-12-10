@@ -629,6 +629,7 @@ fn building_placement_projection_reads_actual_issuer_and_independent_saved_targe
     input.submit_building_placement(
         &mut crate::app::sidebar_projection::SidebarModel::default(),
         None,
+        Some(crate::sim::production::ProductionCategory::Building),
     );
     assert!(input.begin_building_placement("GAPILL", 40, issuer));
     let observed = MapBuildingPlacementObservation::capture(&input, &interner);

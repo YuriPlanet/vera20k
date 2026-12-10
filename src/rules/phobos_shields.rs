@@ -16,9 +16,12 @@
 //! `TechnoClass::ReceiveDamage @ 0x00701900` entry
 //! (installed hook `0x701900+0x6`, `src/Ext/Techno/Hooks.ReceiveDamage.cpp`).
 //!
-//! Read but not consumed here: `Pips*`, `IdleAnim*`, `HitFlash*`, `AllowTransfer*`
-//! and the warhead-side `Shield.AttachTypes`/`RemoveTypes`/`Break`/`HitAnim`
-//! keys. Those are separate presentation, transfer and warhead-effect chains.
+//! `IdleAnim*` (`IdleAnim`, `IdleAnimDamaged`, their condition overrides and
+//! the offline/temporal actions) is read here and spawned by `sim::shield`.
+//! `HitFlash.Red/Green/Blue/Black` masks are applied by the absorbed-hit
+//! spotlight. Every other `Pips*`, `HitFlash`, `AllowTransfer*` and
+//! warhead-side `Shield.*` key is consumed by the shield bar, the receive
+//! stage or the type-conversion/transfer owner.
 
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ini_value::truncate_native_bytes;
@@ -81,7 +84,7 @@ impl Default for AffectedHouse {
 }
 
 /// `Valueable<AffectedHouse>` read: absent or rejected text keeps `current`.
-pub(crate) fn read_affected_house(
+pub fn read_affected_house(
     section: &crate::rules::ini_parser::IniSection,
     key: &str,
     current: AffectedHouse,
@@ -89,6 +92,96 @@ pub(crate) fn read_affected_house(
     section.read_string_with(key, 2048, current, |current, raw| {
         AffectedHouse::parse(raw).unwrap_or(current)
     })
+}
+
+/// Phobos `AttachedAnimFlag` for `IdleAnim.OfflineAction`/`.TemporalAction`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct IdleAnimAction(u8);
+
+impl IdleAnimAction {
+    pub const NONE: Self = Self(0x0);
+    pub const HIDES: Self = Self(0x1);
+    pub const TEMPORAL: Self = Self(0x2);
+    pub const PAUSED: Self = Self(0x4);
+
+    pub fn hides(self) -> bool {
+        self.0 & Self::HIDES.0 != 0
+    }
+
+    pub fn temporal(self) -> bool {
+        self.0 & Self::TEMPORAL.0 != 0
+    }
+
+    pub fn paused(self) -> bool {
+        self.0 & Self::PAUSED.0 != 0
+    }
+
+    /// `Read<AttachedAnimFlag>`: `none`, `hides`, `temporal`, `paused` or
+    /// `pausedtemporal`; unknown text retains `current`.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw
+            .trim_matches(|c| matches!(c, ' ' | '\t' | '\r'))
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "none" => Some(Self::NONE),
+            "hides" => Some(Self::HIDES),
+            "temporal" => Some(Self::TEMPORAL),
+            "paused" => Some(Self::PAUSED),
+            "pausedtemporal" => Some(Self(Self::PAUSED.0 | Self::TEMPORAL.0)),
+            _ => None,
+        }
+    }
+}
+
+/// `ShieldTypeClass` constructor: both actions default to `Hides`.
+impl Default for IdleAnimAction {
+    fn default() -> Self {
+        Self::HIDES
+    }
+}
+
+/// `Valueable<AttachedAnimFlag>` read: absent or rejected text keeps `current`.
+pub fn read_idle_anim_action(
+    section: &crate::rules::ini_parser::IniSection,
+    key: &str,
+    current: IdleAnimAction,
+) -> IdleAnimAction {
+    section
+        .read_name(key, 0x20)
+        .and_then(IdleAnimAction::parse)
+        .unwrap_or(current)
+}
+
+/// `Valueable<AnimTypeClass*>`/`Nullable<...>` read for a `Damageable` slot:
+/// missing, blank or `none` leaves the slot unset.
+fn read_idle_anim_name(
+    section: &crate::rules::ini_parser::IniSection,
+    key: &str,
+) -> Option<String> {
+    section
+        .read_name(key, 0x80)
+        .filter(|name| !is_none_name(name))
+        .map(str::to_owned)
+}
+
+/// `Damageable<AnimTypeClass*>` selection: the red threshold wins over
+/// yellow, and a missing override falls back to the base animation.
+pub fn select_damageable_anim<'a>(
+    base: Option<&'a str>,
+    yellow: Option<&'a str>,
+    red: Option<&'a str>,
+    ratio: f64,
+    condition_yellow: f64,
+    condition_red: f64,
+) -> Option<&'a str> {
+    if let Some(red) = red.filter(|_| ratio <= condition_red) {
+        return Some(red);
+    }
+    if let Some(yellow) = yellow.filter(|_| ratio <= condition_yellow) {
+        return Some(yellow);
+    }
+    base
 }
 
 /// `ShieldTypeClass`'s constructor values. Every field keeps the current value
@@ -117,6 +210,26 @@ pub struct ShieldType {
     self_healing_restart_in_combat: bool,
     self_healing_restart_in_combat_delay: i32,
     self_healing_enabled_by: Vec<String>,
+    /// `Damageable<AnimTypeClass*>` `IdleAnim`: `IdleAnim`, then the
+    /// `IdleAnim.ConditionYellow` / `.ConditionRed` overrides.
+    #[serde(default)]
+    idle_anim: Option<String>,
+    #[serde(default)]
+    idle_anim_yellow: Option<String>,
+    #[serde(default)]
+    idle_anim_red: Option<String>,
+    #[serde(default)]
+    idle_anim_damaged: Option<String>,
+    #[serde(default)]
+    idle_anim_damaged_yellow: Option<String>,
+    #[serde(default)]
+    idle_anim_damaged_red: Option<String>,
+    #[serde(default)]
+    idle_anim_offline_action: IdleAnimAction,
+    #[serde(default)]
+    idle_anim_temporal_action: IdleAnimAction,
+    allow_transfer: Option<bool>,
+    allow_transfer_convert: Option<bool>,
     absorb_over_damage: bool,
     immune_to_berserk: bool,
     immune_to_crit: bool,
@@ -170,6 +283,10 @@ impl ShieldType {
     /// `InitialStrength.Get(Strength)`: the constructor's nullable default.
     pub fn initial_strength(&self) -> i32 {
         self.initial_strength.unwrap_or(self.strength)
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn strength(&self) -> i32 {
@@ -228,7 +345,7 @@ impl ShieldType {
         self.respawn_restart_in_combat_delay
     }
 
-    pub(crate) fn respawn_weapon(&self) -> Option<&str> {
+    pub fn respawn_weapon(&self) -> Option<&str> {
         self.respawn_weapon.as_deref()
     }
 
@@ -246,6 +363,93 @@ impl ShieldType {
 
     pub fn self_healing_restart_in_combat_delay(&self) -> i32 {
         self.self_healing_restart_in_combat_delay
+    }
+
+    pub fn respawn_anim(&self) -> &[String] {
+        &self.respawn_anim
+    }
+
+    pub fn break_anim(&self) -> &[String] {
+        &self.break_anim
+    }
+
+    pub fn hit_anim(&self) -> &[String] {
+        &self.hit_anim
+    }
+
+    pub fn hit_flash(&self) -> bool {
+        self.hit_flash
+    }
+
+    pub fn hit_flash_fixed_size(&self) -> Option<i32> {
+        self.hit_flash_fixed_size
+    }
+
+    pub fn hit_flash_color(&self) -> (bool, bool, bool, bool) {
+        (
+            self.hit_flash_red,
+            self.hit_flash_green,
+            self.hit_flash_blue,
+            self.hit_flash_black,
+        )
+    }
+
+    pub fn break_weapon(&self) -> Option<&str> {
+        self.break_weapon.as_deref()
+    }
+
+    /// `SelfHealing.EnabledBy`: empty means every shield object; otherwise
+    /// only an owner building type whose id is in the list enables self
+    /// healing and respawn. The field is `BuildingTypeClass*` in Phobos.
+    pub fn self_healing_enabled_by(&self) -> &[String] {
+        &self.self_healing_enabled_by
+    }
+
+    /// `IdleAnim` `Damageable`: `IdleAnim` with yellow/red overrides.
+    pub fn idle_anim(&self, ratio: f64, yellow: f64, red: f64) -> Option<&str> {
+        select_damageable_anim(
+            self.idle_anim.as_deref(),
+            self.idle_anim_yellow.as_deref(),
+            self.idle_anim_red.as_deref(),
+            ratio,
+            yellow,
+            red,
+        )
+    }
+
+    /// `IdleAnimDamaged` `Damageable`: used only while the techno itself is
+    /// in the yellow health band.
+    pub fn idle_anim_damaged(&self, ratio: f64, yellow: f64, red: f64) -> Option<&str> {
+        select_damageable_anim(
+            self.idle_anim_damaged.as_deref(),
+            self.idle_anim_damaged_yellow.as_deref(),
+            self.idle_anim_damaged_red.as_deref(),
+            ratio,
+            yellow,
+            red,
+        )
+    }
+
+    pub fn idle_anim_offline_action(&self) -> IdleAnimAction {
+        self.idle_anim_offline_action
+    }
+
+    pub fn idle_anim_temporal_action(&self) -> IdleAnimAction {
+        self.idle_anim_temporal_action
+    }
+
+    /// `AllowTransfer.Get(attached)`: whether a conversion/deploy keeps this
+    /// shield with the object. `attached` is the source shield's own flag;
+    /// VERA's constructed shields are attached.
+    pub fn allow_transfer(&self, attached: bool) -> bool {
+        self.allow_transfer.unwrap_or(attached)
+    }
+
+    /// `AllowTransfer.Convert.Get(AllowTransfer.Get(attached))`: a plain type
+    /// conversion has its own override, which falls back to the base key.
+    pub fn allow_transfer_convert(&self, attached: bool) -> bool {
+        self.allow_transfer_convert
+            .unwrap_or_else(|| self.allow_transfer(attached))
     }
 
     pub fn absorb_over_damage(&self) -> bool {
@@ -367,6 +571,16 @@ impl std::hash::Hash for ShieldType {
         self.tint_color.hash(state);
         self.tint_intensity.to_bits().hash(state);
         self.tint_visible_to_houses.hash(state);
+        self.allow_transfer.hash(state);
+        self.allow_transfer_convert.hash(state);
+        self.idle_anim.hash(state);
+        self.idle_anim_yellow.hash(state);
+        self.idle_anim_red.hash(state);
+        self.idle_anim_damaged.hash(state);
+        self.idle_anim_damaged_yellow.hash(state);
+        self.idle_anim_damaged_red.hash(state);
+        self.idle_anim_offline_action.hash(state);
+        self.idle_anim_temporal_action.hash(state);
     }
 }
 
@@ -477,6 +691,30 @@ impl ShieldTypeCatalog {
                 if let Some(tokens) = section.read_list("SelfHealing.EnabledBy", 0x80) {
                     entry.self_healing_enabled_by = tokens.into_iter().map(str::to_owned).collect();
                 }
+                entry.allow_transfer =
+                    section.read_phobos_nullable_bool("AllowTransfer", entry.allow_transfer);
+                entry.allow_transfer_convert = section.read_phobos_nullable_bool(
+                    "AllowTransfer.Convert",
+                    entry.allow_transfer_convert,
+                );
+                entry.idle_anim = read_idle_anim_name(section, "IdleAnim");
+                entry.idle_anim_yellow = read_idle_anim_name(section, "IdleAnim.ConditionYellow");
+                entry.idle_anim_red = read_idle_anim_name(section, "IdleAnim.ConditionRed");
+                entry.idle_anim_damaged = read_idle_anim_name(section, "IdleAnimDamaged");
+                entry.idle_anim_damaged_yellow =
+                    read_idle_anim_name(section, "IdleAnimDamaged.ConditionYellow");
+                entry.idle_anim_damaged_red =
+                    read_idle_anim_name(section, "IdleAnimDamaged.ConditionRed");
+                entry.idle_anim_offline_action = read_idle_anim_action(
+                    section,
+                    "IdleAnim.OfflineAction",
+                    entry.idle_anim_offline_action,
+                );
+                entry.idle_anim_temporal_action = read_idle_anim_action(
+                    section,
+                    "IdleAnim.TemporalAction",
+                    entry.idle_anim_temporal_action,
+                );
                 entry.absorb_over_damage =
                     section.read_bool("AbsorbOverDamage", entry.absorb_over_damage);
                 entry.immune_to_berserk =
@@ -549,13 +787,55 @@ pub struct ShieldWarheadRules {
     pub affect_types: Vec<String>,
     /// `Shield.Penetrate.Types`: when non-empty, a shield type outside it is
     /// never penetrated.
-    pub(crate) penetrate_types: Vec<String>,
+    pub penetrate_types: Option<Vec<String>>,
     pub absorb_percent: Option<f64>,
     pub pass_percent: Option<f64>,
     pub received_minimum: Option<i32>,
     pub received_maximum: Option<i32>,
     pub received_min_multiplier: f64,
     pub received_max_multiplier: f64,
+    /// `Shield.Break`: break the eligible active shield after a hit.
+    pub break_shield: bool,
+    /// `Shield.Break.Types` (`NullableVector`): unset falls back to
+    /// `Shield.AffectTypes`.
+    pub break_types: Option<Vec<String>>,
+    /// `Shield.BreakAnim`: empty falls back to the type's `BreakAnim`.
+    pub break_anim: Vec<String>,
+    /// `Shield.BreakWeapon`: `None` falls back to the type's `BreakWeapon`.
+    pub break_weapon: Option<String>,
+    /// `Shield.Respawn.*`: the warhead's temporary recovery modifier.
+    pub respawn_duration: i32,
+    pub respawn_amount: Option<f64>,
+    pub respawn_rate_in_minutes: f64,
+    pub respawn_rate: i32,
+    pub respawn_restart_in_combat: Option<bool>,
+    pub respawn_restart_in_combat_delay: i32,
+    pub respawn_restart_timer: bool,
+    pub respawn_anim: Vec<String>,
+    pub respawn_weapon: Option<String>,
+    pub respawn_types: Option<Vec<String>>,
+    /// `Shield.SelfHealing.*`: the warhead's temporary recovery modifier.
+    pub self_healing_duration: i32,
+    pub self_healing_amount: Option<f64>,
+    pub self_healing_rate_in_minutes: f64,
+    pub self_healing_rate: i32,
+    pub self_healing_restart_in_combat: Option<bool>,
+    pub self_healing_restart_in_combat_delay: i32,
+    pub self_healing_restart_timer: bool,
+    pub self_healing_types: Option<Vec<String>>,
+    /// `Shield.AttachTypes`/`Shield.RemoveTypes`/`Shield.RemoveAll`.
+    pub attach_types: Vec<String>,
+    pub remove_types: Vec<String>,
+    pub remove_all: bool,
+    pub replace_only: bool,
+    pub replace_non_respawning: bool,
+    pub inherit_state_on_replace: bool,
+    pub minimum_replace_delay: i32,
+    /// `Shield.HitAnim`: empty falls back to the type's `HitAnim`.
+    pub hit_anim: Vec<String>,
+    pub skip_hit_anim: bool,
+    /// `Shield.HitFlash` (default true): gate the type's hit flash.
+    pub hit_flash: bool,
 }
 
 impl Default for ShieldWarheadRules {
@@ -563,13 +843,45 @@ impl Default for ShieldWarheadRules {
         Self {
             penetrate: false,
             affect_types: Vec::new(),
-            penetrate_types: Vec::new(),
+            penetrate_types: None,
             absorb_percent: None,
             pass_percent: None,
             received_minimum: None,
             received_maximum: None,
             received_min_multiplier: 1.0,
             received_max_multiplier: 1.0,
+            break_shield: false,
+            break_types: None,
+            break_anim: Vec::new(),
+            break_weapon: None,
+            respawn_duration: 0,
+            respawn_amount: None,
+            respawn_rate_in_minutes: -1.0,
+            respawn_rate: -1,
+            respawn_restart_in_combat: None,
+            respawn_restart_in_combat_delay: -1,
+            respawn_restart_timer: false,
+            respawn_anim: Vec::new(),
+            respawn_weapon: None,
+            respawn_types: None,
+            self_healing_duration: 0,
+            self_healing_amount: None,
+            self_healing_rate_in_minutes: -1.0,
+            self_healing_rate: -1,
+            self_healing_restart_in_combat: None,
+            self_healing_restart_in_combat_delay: -1,
+            self_healing_restart_timer: false,
+            self_healing_types: None,
+            attach_types: Vec::new(),
+            remove_types: Vec::new(),
+            remove_all: false,
+            replace_only: false,
+            replace_non_respawning: false,
+            inherit_state_on_replace: false,
+            minimum_replace_delay: 0,
+            hit_anim: Vec::new(),
+            skip_hit_anim: false,
+            hit_flash: true,
         }
     }
 }
@@ -585,23 +897,58 @@ impl std::hash::Hash for ShieldWarheadRules {
         self.received_maximum.hash(state);
         self.received_min_multiplier.to_bits().hash(state);
         self.received_max_multiplier.to_bits().hash(state);
+        self.break_shield.hash(state);
+        self.break_types.hash(state);
+        self.break_anim.hash(state);
+        self.break_weapon.hash(state);
+        self.respawn_duration.hash(state);
+        self.respawn_amount.map(f64::to_bits).hash(state);
+        self.respawn_rate_in_minutes.to_bits().hash(state);
+        self.respawn_rate.hash(state);
+        self.respawn_restart_in_combat.hash(state);
+        self.respawn_restart_in_combat_delay.hash(state);
+        self.respawn_restart_timer.hash(state);
+        self.respawn_anim.hash(state);
+        self.respawn_weapon.hash(state);
+        self.respawn_types.hash(state);
+        self.self_healing_duration.hash(state);
+        self.self_healing_amount.map(f64::to_bits).hash(state);
+        self.self_healing_rate_in_minutes.to_bits().hash(state);
+        self.self_healing_rate.hash(state);
+        self.self_healing_restart_in_combat.hash(state);
+        self.self_healing_restart_in_combat_delay.hash(state);
+        self.self_healing_restart_timer.hash(state);
+        self.self_healing_types.hash(state);
+        self.attach_types.hash(state);
+        self.remove_types.hash(state);
+        self.remove_all.hash(state);
+        self.replace_only.hash(state);
+        self.replace_non_respawning.hash(state);
+        self.inherit_state_on_replace.hash(state);
+        self.minimum_replace_delay.hash(state);
+        self.hit_anim.hash(state);
+        self.skip_hit_anim.hash(state);
+        self.hit_flash.hash(state);
     }
 }
 
 impl ShieldWarheadRules {
     /// `WarheadTypeClass::ReadINI`'s shield block, in native order.
-    pub(crate) fn from_section(section: &crate::rules::ini_parser::IniSection) -> Self {
+    pub fn from_section(section: &crate::rules::ini_parser::IniSection) -> Self {
         crate::rules::phobos_switch::phobos_read(|| {
             let mut rules = Self::default();
             rules.penetrate = section.read_bool("Shield.Penetrate", rules.penetrate);
-            rules.affect_types = section
-                .read_list("Shield.AffectTypes", 0x80)
-                .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
-                .unwrap_or_default();
-            rules.penetrate_types = section
-                .read_list("Shield.Penetrate.Types", 0x80)
-                .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
-                .unwrap_or_default();
+            rules.break_shield = section.read_bool("Shield.Break", rules.break_shield);
+            rules.break_anim = read_phobos_name_list(section, "Shield.BreakAnim");
+            rules.hit_anim = read_phobos_name_list(section, "Shield.HitAnim");
+            rules.skip_hit_anim = section.read_bool("Shield.SkipHitAnim", rules.skip_hit_anim);
+            rules.hit_flash = section.read_bool("Shield.HitFlash", rules.hit_flash);
+            // `Nullable<WeaponTypeClass*>::Read<true>`: `none`/`<none>`
+            // answer null, and an unknown name constructs the weapon on this
+            // pass.
+            rules.break_weapon = section
+                .read_type_name("Shield.BreakWeapon", 2048)
+                .map(str::to_owned);
             rules.absorb_percent =
                 section.read_phobos_nullable_double("Shield.AbsorbPercent", rules.absorb_percent);
             rules.pass_percent =
@@ -618,8 +965,86 @@ impl ShieldWarheadRules {
                 "Shield.ReceivedDamage.MaxMultiplier",
                 rules.received_max_multiplier,
             );
+            rules.respawn_duration =
+                section.read_int("Shield.Respawn.Duration", rules.respawn_duration);
+            rules.respawn_amount =
+                section.read_phobos_nullable_double("Shield.Respawn.Amount", rules.respawn_amount);
+            // `Body.cpp:262..263`: the minutes field is a `Valueable<double>`;
+            // every reached read recomputes `(int)(minutes * 900)`.
+            rules.respawn_rate_in_minutes =
+                section.read_phobos_double("Shield.Respawn.Rate", rules.respawn_rate_in_minutes);
+            rules.respawn_rate = (rules.respawn_rate_in_minutes * 900.0) as i32;
+            rules.respawn_restart_in_combat = section.read_phobos_nullable_bool(
+                "Shield.Respawn.RestartInCombat",
+                rules.respawn_restart_in_combat,
+            );
+            rules.respawn_restart_in_combat_delay = section.read_int(
+                "Shield.Respawn.RestartInCombatDelay",
+                rules.respawn_restart_in_combat_delay,
+            );
+            rules.respawn_restart_timer =
+                section.read_bool("Shield.Respawn.RestartTimer", rules.respawn_restart_timer);
+            rules.respawn_anim = read_phobos_name_list(section, "Shield.Respawn.Anim");
+            rules.respawn_weapon = section
+                .read_type_name("Shield.Respawn.Weapon", 2048)
+                .map(str::to_owned);
+            rules.respawn_types = read_nullable_shield_type_list(section, "Shield.Respawn.Types");
+            rules.self_healing_duration =
+                section.read_int("Shield.SelfHealing.Duration", rules.self_healing_duration);
+            rules.self_healing_amount = section.read_phobos_nullable_double(
+                "Shield.SelfHealing.Amount",
+                rules.self_healing_amount,
+            );
+            rules.self_healing_rate_in_minutes = section.read_phobos_double(
+                "Shield.SelfHealing.Rate",
+                rules.self_healing_rate_in_minutes,
+            );
+            rules.self_healing_rate = (rules.self_healing_rate_in_minutes * 900.0) as i32;
+            rules.self_healing_restart_in_combat = section.read_phobos_nullable_bool(
+                "Shield.SelfHealing.RestartInCombat",
+                rules.self_healing_restart_in_combat,
+            );
+            rules.self_healing_restart_in_combat_delay = section.read_int(
+                "Shield.SelfHealing.RestartInCombatDelay",
+                rules.self_healing_restart_in_combat_delay,
+            );
+            rules.self_healing_restart_timer = section.read_bool(
+                "Shield.SelfHealing.RestartTimer",
+                rules.self_healing_restart_timer,
+            );
+            rules.attach_types = read_phobos_name_list(section, "Shield.AttachTypes");
+            rules.remove_types = read_phobos_name_list(section, "Shield.RemoveTypes");
+            rules.remove_all = section.read_bool("Shield.RemoveAll", rules.remove_all);
+            rules.replace_only = section.read_bool("Shield.ReplaceOnly", rules.replace_only);
+            rules.replace_non_respawning =
+                section.read_bool("Shield.ReplaceNonRespawning", rules.replace_non_respawning);
+            rules.inherit_state_on_replace = section.read_bool(
+                "Shield.InheritStateOnReplace",
+                rules.inherit_state_on_replace,
+            );
+            rules.minimum_replace_delay =
+                section.read_int("Shield.MinimumReplaceDelay", rules.minimum_replace_delay);
+            rules.affect_types = read_phobos_name_list(section, "Shield.AffectTypes");
+            rules.penetrate_types =
+                read_nullable_shield_type_list(section, "Shield.Penetrate.Types");
+            rules.break_types = read_nullable_shield_type_list(section, "Shield.Break.Types");
+            rules.self_healing_types =
+                read_nullable_shield_type_list(section, "Shield.SelfHealing.Types");
             rules
         })
+    }
+
+    /// `PossibleCellSpreadDetonate`'s shield members
+    /// (`src/Ext/WarheadType/Body.cpp:495..516`): the per-target detonation
+    /// pass reaches a warhead that carries any shield attach/remove/break or
+    /// a respawn/self-healing duration.
+    pub fn has_per_target_modifier(&self) -> bool {
+        self.break_shield
+            || self.respawn_duration > 0
+            || self.self_healing_duration > 0
+            || !self.attach_types.is_empty()
+            || !self.remove_types.is_empty()
+            || self.remove_all
     }
 
     /// `Shield.AffectTypes`: whether this warhead reaches the given shield
@@ -635,10 +1060,9 @@ impl ShieldWarheadRules {
     /// `CanBePenetrated`'s shield-type gate: `Shield.Penetrate.Types` falls
     /// back to `Shield.AffectTypes` and restricts only when non-empty.
     pub fn penetration_allowed(&self, shield_type: &str) -> bool {
-        let list = if self.penetrate_types.is_empty() {
-            &self.affect_types
-        } else {
-            &self.penetrate_types
+        let list = match &self.penetrate_types {
+            Some(list) => list.as_slice(),
+            None => &self.affect_types,
         };
         list.is_empty()
             || list
@@ -649,6 +1073,32 @@ impl ShieldWarheadRules {
 
 fn is_none_name(name: &str) -> bool {
     name.is_empty() || name.eq_ignore_ascii_case("none") || name.eq_ignore_ascii_case("<none>")
+}
+
+/// `ValueableVector<T*>::Read` (`Utilities/TemplateDef.h:1947..1956`): a
+/// reached read replaces the vector, parsing each comma token through
+/// `Parser<T>::Parse`; unknown names drop and an absent key keeps the
+/// current list. Raw tokens; the catalog filter runs at the use site.
+fn read_phobos_name_list(section: &crate::rules::ini_parser::IniSection, key: &str) -> Vec<String> {
+    section
+        .read_list(key, 2048)
+        .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// `NullableVector<T*>::Read` (`Utilities/TemplateDef.h:2135..2147`): a
+/// reached read sets the vector unless the value is `<default>`, which
+/// restores the unset state. Empty text never reaches the template because
+/// `ReadString` returns zero, so an absent and an empty key are both unset.
+fn read_nullable_shield_type_list(
+    section: &crate::rules::ini_parser::IniSection,
+    key: &str,
+) -> Option<Vec<String>> {
+    let tokens = section.read_list(key, 2048)?;
+    if tokens.len() == 1 && tokens[0].eq_ignore_ascii_case("<default>") {
+        return None;
+    }
+    Some(tokens.into_iter().map(str::to_owned).collect())
 }
 
 /// `Vector3D<int>` read: the first three tokens replace the defaults; an
@@ -677,8 +1127,8 @@ pub struct ShieldGlobals {
     pub condition_yellow: f64,
     pub condition_red: f64,
     pub pips: [i32; 3],
-    pub(crate) pips_building: [i32; 3],
-    pub(crate) pips_background: Option<String>,
+    pub pips_building: [i32; 3],
+    pub pips_background: Option<String>,
     pub pips_building_empty: Option<i32>,
 }
 
@@ -730,6 +1180,10 @@ impl ShieldGlobals {
         self.apply_armor_mult
     }
 
+    pub fn pips_background(&self) -> Option<&str> {
+        self.pips_background.as_deref()
+    }
+
     pub fn condition_yellow(&self) -> f64 {
         self.condition_yellow
     }
@@ -745,10 +1199,6 @@ impl ShieldGlobals {
         } else {
             self.pips
         }
-    }
-
-    pub fn pips_background(&self) -> Option<&str> {
-        self.pips_background.as_deref()
     }
 
     pub fn pips_building_empty(&self) -> Option<i32> {

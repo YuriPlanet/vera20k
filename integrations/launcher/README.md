@@ -1,0 +1,51 @@
+# VERA 20 000 LAUNCHER
+
+Native desktop multiplayer launcher for **VERA20k** (*Command & Conquer: Red Alert 2 — Yuri's Revenge*), built with **Tauri v2 (Rust)** + **Vite / TypeScript / Tailwind CSS** + a real-time **8K WebGL2 spinning Planet Earth** backdrop.
+
+> **Architecture & Boundary:** This launcher lives under `integrations/launcher/` as a standalone Tauri v2 desktop application with its own Cargo workspace (`integrations/launcher/src-tauri`). It communicates with the `vera20k` game binary strictly over process CLI contracts (`--version`, `--probe`, `--generate-map`, `-SPAWN` with `spawn.ini`) and VERA20k Online Lobby Protocol v4. No retail game assets are included. See [../../LEGAL.md](../../LEGAL.md) for license and VERA20K branding terms and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party media and library notices.
+
+## Features
+
+- **Native Windows, macOS & Linux desktop shell** (Tauri v2 using native WebView2 on Windows, WKWebView on macOS, and WebKitGTK on Linux)
+- **Live 8K WebGL2 Spinning Planet Earth** non-interactive orbital backdrop with Solar System Scope / NASA Blue Marble daylight imagery, 4K drifting clouds, 8× anisotropic mipmapping, atmospheric orbital effects, and **Orbit View**
+- **5 UI languages** (简体中文, English, Deutsch, ไทย, Tiếng Việt) with instant top-bar switching and script-aware typography
+- **Orbital Glass workspace:** Open Lobbies, Room Studio (OS team balancing, clickable spawn pins), Quick Match, Watch Live, Leaderboard, Collection & Achievement Badges, Map Library, Mods & live `--probe` Inspector, Replays, Campaign, and Offline Skirmish
+- **Live VERA20k Online Protocol v4 integration:** HTTPS + WebSocket lobby client, auth/guest sessions, UDP relay ping probes, live Watch streams, and SHA-256 verified online map downloads
+- **Real VERA20k CLI & Updater integration (Rust backend):**
+  - Auto-detection & native file pickers for `vera20k(.exe)` and retail `ra2_dir`
+  - Live `vera20k --version`, `--probe`, `--generate-map` (`VR1-…` share codes), and `-SPAWN` (`spawn.ini`) launch handoff
+  - Ed25519-verified engine update checks (`downloads.vera20k.org`) and GitHub launcher release checks (`launcher-v*` tags)
+
+## Development
+
+### Prerequisites
+- Node.js 20+
+- Rust 1.80+ (`rustup`)
+- On Windows: Visual Studio Build Tools (C++ workload) & WebView2 (preinstalled on Windows 10/11)
+- On Linux: `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, `libxdo-dev`, `libssl-dev`, `file`
+
+### Run locally
+
+```bash
+cd integrations/launcher
+npm install
+npm run tauri dev
+```
+
+### Run tests
+
+```bash
+cd integrations/launcher
+npm run test:all
+```
+
+### Build native installer
+
+```bash
+cd integrations/launcher
+npm run tauri build
+```
+
+- **Windows:** produces `.msi` and NSIS `.exe` installers under `integrations/launcher/src-tauri/target/release/bundle/`
+- **macOS:** produces `.app` and `.dmg` under `integrations/launcher/src-tauri/target/release/bundle/`
+- **Linux:** produces `.AppImage`, `.deb`, and `.rpm` under `integrations/launcher/src-tauri/target/release/bundle/`

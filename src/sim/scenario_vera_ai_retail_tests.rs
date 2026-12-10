@@ -153,7 +153,7 @@ fn each_brutal_commander_first_thinks_its_house_index_of_frames_in() {
 }
 
 #[test]
-fn brutal_vera_plays_with_the_players_cash_ore_refunds_and_combat_multipliers() {
+fn brutal_vera_plays_with_the_players_cash_refunds_combat_multipliers_and_one_virtual_purifier() {
     let rules = RuleSet::from_ini(&IniFile::from_str(
         "[General]\nMultiplayerAICM=400,0,0\nAIVirtualPurifiers=4,2,0\nPurifierBonus=.25\nRefundPercent=50%\n\
          [Countries]\n0=Russians\n[Russians]\nSide=Nod\n\
@@ -161,6 +161,10 @@ fn brutal_vera_plays_with_the_players_cash_ore_refunds_and_combat_multipliers() 
          [BuildingTypes]\n0=REF\n1=PUR\n[REF]\nStrength=500\nCost=1000\n\
          [PUR]\nStrength=500\nOrePurifier=yes\n[Tiberiums]\n0=Riparius\n[Riparius]\nValue=20\n[Clear]\nBuildable=yes\n",
     )).unwrap();
+    let mut medium = seat(&rules, "Medium", false, false);
+    medium.difficulty = HouseDifficulty::Normal;
+    let mut easy = seat(&rules, "Easy", false, false);
+    easy.difficulty = HouseDifficulty::Easy;
     let mut previous = seat(&rules, "Previous", false, false);
     previous.previous_vera = true;
     let mut sim = launched(
@@ -168,6 +172,8 @@ fn brutal_vera_plays_with_the_players_cash_ore_refunds_and_combat_multipliers() 
         &[
             seat(&rules, "Human", true, false),
             seat(&rules, "Brutal", false, false),
+            medium,
+            easy,
             seat(&rules, "Original", false, true),
             previous,
         ],
@@ -189,11 +195,16 @@ fn brutal_vera_plays_with_the_players_cash_ore_refunds_and_combat_multipliers() 
     assert_eq!(house(&sim, "Brutal").difficulty(), HouseDifficulty::Hard);
     let policy = sim.session.rule_policy();
     super::apply_skirmish_ai_opening_credits(&mut sim.houses, &rules, policy);
+    // 8 bales * Value=20 = 160 base; each purifier (PurifierBonus=.25) adds +40:
+    // Human/Easy: 0 virtual (160), Brutal VERA: 1 virtual (200), Medium: 2 virtual (240),
+    // Original/Previous Brutal: 4 virtual (320).
     for (name, x, cash, ore, refund) in [
-        ("Human", 8, start, 160, 500),
-        ("Brutal", 10, start, 160, 500),
-        ("Original", 15, start * 5, 320, 1000),
-        ("Previous", 20, start * 5, 320, 1000),
+        ("Human", 4, start, 160, 500),
+        ("Brutal", 8, start, 200, 500),
+        ("Medium", 12, start, 240, 1000),
+        ("Easy", 16, start, 160, 1000),
+        ("Original", 20, start * 5, 320, 1000),
+        ("Previous", 24, start * 5, 320, 1000),
     ] {
         let refinery = sim
             .spawn_object("REF", name, x, 8, 0, &rules)
@@ -229,6 +240,7 @@ fn brutal_vera_plays_with_the_players_cash_ore_refunds_and_combat_multipliers() 
                 refinery,
                 crate::rules::tiberium_type::TiberiumTypeId(0),
                 8,
+                None,
             );
             assert_eq!(
                 house(&sim, name).economy().available_money() - before,
@@ -237,4 +249,335 @@ fn brutal_vera_plays_with_the_players_cash_ore_refunds_and_combat_multipliers() 
             );
         }
     }
+}
+
+#[test]
+fn brutal_vera_virtual_purifier_applies_to_ore_gems_slaves_ares_and_respects_policy() {
+    use crate::rules::tiberium_type::TiberiumTypeId;
+    use crate::sim::house_state::BenchHandicap;
+    use crate::sim::miner::{CargoBale, ResourceType};
+    use crate::sim::scenario_session::ScenarioGameMode;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nAIVirtualPurifiers=4,2,0\nPurifierBonus=.25\n\
+         [Countries]\n0=Russians\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=REF\n1=PUR\n2=SMIN\n3=AREFN\n\
+         [InfantryTypes]\n0=SLAV\n\
+         [REF]\nStrength=500\nRefinery=yes\n\
+         [PUR]\nStrength=500\nOrePurifier=yes\n\
+         [SMIN]\nStrength=500\nRefinery=yes\n\
+         [AREFN]\nStrength=500\nRefinery=yes\nStorage=30\nRefinery.UseStorage=yes\n\
+         [SLAV]\nStrength=100\nStorage=4\n\
+         [Tiberiums]\n0=Riparius\n1=Cruentus\n\
+         [Riparius]\nValue=25\n\
+         [Cruentus]\nValue=50\n\
+         [Clear]\nBuildable=yes\n",
+    ))
+    .unwrap();
+    let mut sim = launched(
+        &rules,
+        &[
+            seat(&rules, "Human", true, false),
+            seat(&rules, "Brutal", false, false),
+        ],
+    );
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+
+    let human_ref = sim.spawn_object("REF", "Human", 6, 8, 0, &rules).unwrap();
+    let brutal_ref = sim.spawn_object("REF", "Brutal", 12, 8, 0, &rules).unwrap();
+    let human_smin = sim.spawn_object("SMIN", "Human", 6, 14, 0, &rules).unwrap();
+    let brutal_smin = sim
+        .spawn_object("SMIN", "Brutal", 12, 14, 0, &rules)
+        .unwrap();
+    let human_slave = sim
+        .spawn_object("SLAV", "Human", 7, 15, 0, &rules)
+        .unwrap();
+    let brutal_slave = sim
+        .spawn_object("SLAV", "Brutal", 13, 15, 0, &rules)
+        .unwrap();
+
+    // Retail Ore (slot 0, Value=25) and Gems (slot 1, Value=50) on refineries:
+    // Chrono Miner (20 bales) and War Miner (40 bales).
+    for (name, refinery, slot, bales, expected) in [
+        ("Human", human_ref, 0, 20, 500),
+        ("Brutal", brutal_ref, 0, 20, 625),
+        ("Human", human_ref, 1, 20, 1000),
+        ("Brutal", brutal_ref, 1, 20, 1250),
+        ("Brutal", brutal_ref, 0, 40, 1250),
+        ("Brutal", brutal_ref, 1, 40, 2500),
+    ] {
+        let before = house(&sim, name).economy().available_money();
+        crate::sim::miner::pay_refinery_owner(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            &rules,
+            refinery,
+            TiberiumTypeId(slot),
+            bales,
+            None,
+        );
+        assert_eq!(
+            house(&sim, name).economy().available_money() - before,
+            expected,
+            "{name} slot={slot} bales={bales}"
+        );
+    }
+
+    // Yuri Slave deposit (4 bales of Ore = $100 -> $125; 4 bales of Gems = $200 -> $250).
+    for (name, slave, master, slot, resource, value, expected) in [
+        ("Human", human_slave, human_smin, 0, ResourceType::Ore, 25, 100),
+        ("Brutal", brutal_slave, brutal_smin, 0, ResourceType::Ore, 25, 125),
+        ("Human", human_slave, human_smin, 1, ResourceType::Gem, 50, 200),
+        ("Brutal", brutal_slave, brutal_smin, 1, ResourceType::Gem, 50, 250),
+    ] {
+        *sim.substrate.entities.get_mut(slave).unwrap().seldom.slave =
+            crate::sim::slave_manager::SlaveLink::for_test(
+                Some(master),
+                vec![
+                    CargoBale {
+                        tiberium_type: TiberiumTypeId(slot),
+                        resource_type: resource,
+                        value,
+                    };
+                    4
+                ],
+            );
+        let before = house(&sim, name).economy().available_money();
+        crate::sim::slave_manager::slave_deposit(
+            &mut sim.substrate,
+            &sim.interner,
+            &mut sim.terrain_objects,
+            &sim.session,
+            &mut sim.native_unique_ids,
+            &mut sim.lifecycle_test_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &mut sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            sim.map.smudge_grid.as_ref(),
+            &mut sim.alpha_shapes,
+            slave,
+            master,
+            &rules,
+        );
+        assert_eq!(
+            house(&sim, name).economy().available_money() - before,
+            expected,
+            "slave {name} slot={slot}"
+        );
+    }
+
+    // Real Ore Purifier stacks additively with Brutal VERA's 1 virtual purifier (1 + 1 = +50%).
+    sim.spawn_object("PUR", "Brutal", 12, 20, 0, &rules).unwrap();
+    let brutal_id = sim.interner.get("Brutal").unwrap();
+    assert_eq!(
+        crate::sim::miner::miner_system::effective_purifier_count(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            brutal_id,
+        ),
+        2
+    );
+    let before = house(&sim, "Brutal").economy().available_money();
+    crate::sim::miner::pay_refinery_owner(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.session,
+        &mut sim.houses,
+        &rules,
+        brutal_ref,
+        TiberiumTypeId(1),
+        20,
+        None,
+    );
+    assert_eq!(house(&sim, "Brutal").economy().available_money() - before, 1500);
+
+    // Campaign disables AI virtual purifiers (only the 1 real PUR remains).
+    let campaign = ScenarioGameMode::from_game_mode(0);
+    let skirmish_policy = sim.session.rule_policy();
+    sim.install_session_admission(campaign, None, campaign.stock_rule_policy(None));
+    assert_eq!(
+        crate::sim::miner::miner_system::effective_purifier_count(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            brutal_id,
+        ),
+        1
+    );
+
+    // Legacy replays (without vera_commander_player_rules) keep retail AIVirtualPurifiers (4 + 1 real = 5).
+    sim.install_session_admission(
+        ScenarioGameMode::from_game_mode(5),
+        None,
+        skirmish_policy.with_vera_commander_player_rules(false),
+    );
+    assert_eq!(
+        crate::sim::miner::miner_system::effective_purifier_count(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &sim.houses,
+            &rules,
+            brutal_id,
+        ),
+        5
+    );
+
+    // Restore current skirmish policy and verify Ares Refinery.UseStorage + BenchHandicap::income_cut.
+    sim.install_session_admission(ScenarioGameMode::from_game_mode(5), None, skirmish_policy);
+    {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let ares_rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nAIVirtualPurifiers=4,2,0\nPurifierBonus=.25\n\
+             [Countries]\n0=Russians\n[Russians]\nSide=Nod\n\
+             [BuildingTypes]\n0=AREFN\n\
+             [AREFN]\nStrength=500\nRefinery=yes\nStorage=30\nRefinery.UseStorage=yes\n\
+             [Tiberiums]\n0=Riparius\n[Riparius]\nValue=25\n[Clear]\nBuildable=yes\n",
+        ))
+        .unwrap();
+        let mut ares_sim = launched(
+            &ares_rules,
+            &[
+                seat(&ares_rules, "Human", true, false),
+                seat(&ares_rules, "Brutal", false, false),
+            ],
+        );
+        crate::sim::arena_fixture::flat_ground(&mut ares_sim, &ares_rules);
+        let human_arefn = ares_sim
+            .spawn_object("AREFN", "Human", 6, 8, 0, &ares_rules)
+            .unwrap();
+        let brutal_arefn = ares_sim
+            .spawn_object("AREFN", "Brutal", 14, 8, 0, &ares_rules)
+            .unwrap();
+        for (name, refinery, expected_cash, expected_avail) in [
+            ("Human", human_arefn, 0, 500),
+            ("Brutal", brutal_arefn, 125, 625),
+        ] {
+            let cash_before = house(&ares_sim, name).economy().credits();
+            let avail_before = house(&ares_sim, name).economy().available_money();
+            crate::sim::miner::pay_refinery_owner(
+                &ares_sim.substrate.entities,
+                &ares_sim.interner,
+                &ares_sim.session,
+                &mut ares_sim.houses,
+                &ares_rules,
+                refinery,
+                TiberiumTypeId(0),
+                20,
+                None,
+            );
+            assert_eq!(
+                house(&ares_sim, name).economy().credits() - cash_before,
+                expected_cash,
+                "ares {name} cash"
+            );
+            assert_eq!(
+                house(&ares_sim, name).economy().available_money() - avail_before,
+                expected_avail,
+                "ares {name} available"
+            );
+        }
+    }
+
+    // BenchHandicap::income_cut scales both base and virtual-purifier bonus proportionally.
+    let mut cut_sim = launched(&rules, &[seat(&rules, "Brutal", false, false)]);
+    crate::sim::arena_fixture::flat_ground(&mut cut_sim, &rules);
+    let cut_owner = cut_sim.interner.get("Brutal").unwrap();
+    cut_sim.houses.get_mut(&cut_owner).unwrap().set_bench_handicap(
+        BenchHandicap {
+            income_cut: 10,
+            ..Default::default()
+        },
+        &rules,
+        0,
+        0,
+    );
+    let cut_ref = cut_sim
+        .spawn_object("REF", "Brutal", 8, 8, 0, &rules)
+        .unwrap();
+    let before = house(&cut_sim, "Brutal").economy().available_money();
+    crate::sim::miner::pay_refinery_owner(
+        &cut_sim.substrate.entities,
+        &cut_sim.interner,
+        &cut_sim.session,
+        &mut cut_sim.houses,
+        &rules,
+        cut_ref,
+        TiberiumTypeId(0),
+        20,
+        None,
+    );
+    // 20 bales * 25 * 0.9 = 449 (x87 chop) + 5 bales * 25 * 0.9 = 112 -> 561.
+    assert_eq!(
+        house(&cut_sim, "Brutal").economy().available_money() - before,
+        561
+    );
+
+    // RA2 Mode keeps the Brutal VERA commander's 1 virtual purifier (+25% = 625).
+    let mut ra2_rules = rules.clone();
+    ra2_rules.set_ra2_for_test(true);
+    let mut ra2_sim = launched(&ra2_rules, &[seat(&ra2_rules, "Brutal", false, false)]);
+    crate::sim::arena_fixture::flat_ground(&mut ra2_sim, &ra2_rules);
+    let ra2_ref = ra2_sim
+        .spawn_object("REF", "Brutal", 8, 8, 0, &ra2_rules)
+        .unwrap();
+    let before = house(&ra2_sim, "Brutal").economy().available_money();
+    crate::sim::miner::pay_refinery_owner(
+        &ra2_sim.substrate.entities,
+        &ra2_sim.interner,
+        &ra2_sim.session,
+        &mut ra2_sim.houses,
+        &ra2_rules,
+        ra2_ref,
+        TiberiumTypeId(0),
+        20,
+        None,
+    );
+    assert_eq!(
+        house(&ra2_sim, "Brutal").economy().available_money() - before,
+        625
+    );
+
+    // [General] VeraAI=no keeps computers on Original AI (retail 4 virtual purifiers = 1000).
+    let no_vera_rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nVeraAI=no\nAIVirtualPurifiers=4,2,0\nPurifierBonus=.25\n\
+         [Countries]\n0=Russians\n[Russians]\nSide=Nod\n\
+         [BuildingTypes]\n0=REF\n[REF]\nStrength=500\nRefinery=yes\n\
+         [Tiberiums]\n0=Riparius\n[Riparius]\nValue=25\n[Clear]\nBuildable=yes\n",
+    ))
+    .unwrap();
+    let mut no_vera_sim = launched(
+        &no_vera_rules,
+        &[seat(&no_vera_rules, "Brutal", false, false)],
+    );
+    crate::sim::arena_fixture::flat_ground(&mut no_vera_sim, &no_vera_rules);
+    let no_vera_ref = no_vera_sim
+        .spawn_object("REF", "Brutal", 8, 8, 0, &no_vera_rules)
+        .unwrap();
+    let before = house(&no_vera_sim, "Brutal").economy().available_money();
+    crate::sim::miner::pay_refinery_owner(
+        &no_vera_sim.substrate.entities,
+        &no_vera_sim.interner,
+        &no_vera_sim.session,
+        &mut no_vera_sim.houses,
+        &no_vera_rules,
+        no_vera_ref,
+        TiberiumTypeId(0),
+        20,
+        None,
+    );
+    assert_eq!(
+        house(&no_vera_sim, "Brutal").economy().available_money() - before,
+        1000
+    );
 }

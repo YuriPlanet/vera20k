@@ -127,6 +127,7 @@ pub(crate) fn mission_enter(
                 let popped = pop_nav_queue(
                     &sim.substrate.occupancy,
                     &mut sim.substrate.entities,
+                    &sim.substrate.miners,
                     &mut sim.substrate.call_follow_ups,
                     &sim.substrate.voxel_anims,
                     &sim.interner,
@@ -182,6 +183,7 @@ pub(crate) fn mission_enter(
 fn pop_nav_queue(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -203,6 +205,7 @@ fn pop_nav_queue(
     let _ = try_end_piggyback(
         occupancy,
         &mut *entities,
+        miners,
         interner,
         houses,
         terrain,

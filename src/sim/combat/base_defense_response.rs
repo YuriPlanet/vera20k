@@ -233,7 +233,7 @@ impl ResponseSelection {
         session: &ScenarioSession,
         rng: &mut SimRng,
         alliances: &HouseAlliances,
-        teams: &TeamScriptVm,
+        teams: &dyn TeamRoster,
         houses: &Houses,
         map: &WorldMap,
         rules: &RuleSet,
@@ -349,8 +349,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::suspend_teams_for_base_defense;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -478,7 +477,7 @@ pub(crate) fn respond_to_base_attack(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &mut TeamScriptVm,
+    teams: &mut dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     power_states: &PowerStates,
@@ -549,7 +548,7 @@ pub(crate) fn respond_to_base_attack(
     }
 
     let left = call_follow_ups.len();
-    suspend_teams_for_base_defense(
+    crate::sim::teams::suspend_teams_for_base_defense(
         &mut *entity_store,
         &mut *call_follow_ups,
         session,
@@ -598,6 +597,18 @@ pub(crate) fn respond_to_base_attack(
     );
 }
 
+impl crate::sim::game_entity::GameEntity {
+    /// `Techno+0x421`, RecruitableA.
+    pub fn recruitable_a(&self) -> bool {
+        self.seldom.base_defense_response.recruitable_a()
+    }
+
+    /// `Techno+0x422`, RecruitableB.
+    pub fn recruitable_b(&self) -> bool {
+        self.seldom.base_defense_response.recruitable_b()
+    }
+}
+
 impl crate::sim::world::Simulation {
     /// The applier's call of [`respond_to_base_attack_scan`]
     /// ([`CallFollowUp::BaseDefenseScan`](crate::sim::world::CallFollowUp::BaseDefenseScan)),
@@ -626,7 +637,7 @@ impl crate::sim::world::Simulation {
             &self.fog,
             &self.house_alliances,
             &self.active_wave_links,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.map,
             &self.power_states,
@@ -660,7 +671,7 @@ pub(crate) fn respond_to_base_attack_scan(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     power_states: &PowerStates,

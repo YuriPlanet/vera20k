@@ -1285,8 +1285,8 @@ impl Simulation {
     /// TAction8 DropZoneFlare6E1CC0: its tail waypoint, inline ground/bridge
     ///coordinate, Rules+147C, then Anim421EA0(delay0,loop1,flags600). The
     ///post-constructor +198 write leaves first Start and DropZone reveal live.
-    #[cfg(test)]
-    pub(crate) fn trigger_drop_zone_flare(&mut self, rules: &RuleSet, waypoint: i32) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn trigger_drop_zone_flare(&mut self, rules: &RuleSet, waypoint: i32) -> bool {
         trigger_drop_zone_flare(
             self.object_placement_scope_depth(),
             &mut self.substrate,
@@ -2211,7 +2211,7 @@ pub(crate) fn spawn_named_anim<'k>(
 
 /// The type's effective End and LoopEnd, or `None` when its ART body was read
 /// but no SHP frame count was bound.
-pub(super) fn effective_bounds(config: &AnimTypeRuntimeConfig) -> Option<(i32, i32)> {
+pub(crate) fn effective_bounds(config: &AnimTypeRuntimeConfig) -> Option<(i32, i32)> {
     if !config.art_body_read {
         return Some((config.end, config.loop_end));
     }
@@ -2332,4 +2332,43 @@ pub(super) fn anim_random_rate(
     config
         .random_rate_logic_frames
         .map(|(low, high)| rng.next_range_u32_inclusive(u32::from(low), u32::from(high)) as u16)
+}
+
+impl crate::sim::world::Simulation {
+    /// `trigger_play_anim_at_cell` on the world's owners: animation
+    /// `anim_type_index` at `cell`, for `house`. Whether it played.
+    pub fn play_anim_at_cell(
+        &mut self,
+        rules: &RuleSet,
+        anim_type_index: i32,
+        cell: (i16, i16),
+        house: Option<InternedId>,
+    ) -> bool {
+        trigger_play_anim_at_cell(
+            self.object_placement_scope_depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.houses,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &mut self.alpha_shapes,
+            rules,
+            anim_type_index,
+            cell,
+            house,
+        )
+    }
 }

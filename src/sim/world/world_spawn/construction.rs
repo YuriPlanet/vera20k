@@ -16,7 +16,6 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::{GameEntity, TechnoConstructorInit};
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
-use crate::sim::miner::{Miner, MinerConfig, miner_kind_for_object};
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
@@ -211,19 +210,47 @@ impl Simulation {
         let uses_voxel = ge.is_voxel();
         // Phobos attaches the type's AttachEffect.AttachTypes at creation,
         // before the object can be observed or act. The list mutably borrows
-        // the entity, so the gate's target facts are read first.
-        #[cfg(feature = "phobos")]
+        // the entity, so the gate's target facts are read first. The owner
+        // country's list attaches in the same step, as
+        // `TechnoExt::InitializeAttachEffects` does.
+        let mut attached = 0;
         if let Some(obj) = obj {
+            let mut initial = crate::sim::attach_effect::AttachEffectList::default();
             let invulnerability = ge.invulnerability.clone();
-            crate::sim::attach_effect::attach_initial_effects(
-                ge.phobos_attach_effects_mut(),
+            let frame = session.binary_frame();
+            let incoming = crate::sim::attach_effect::AttachEffectDurationFactors {
+                firepower: 1.0,
+                armor: f64::from_bits(ge.armor_multiplier().bits()) * ge.phobos_armor_multiplier(),
+            };
+            attached = crate::sim::attach_effect::attach_initial_effects(
+                &mut initial,
                 category.into(),
                 invulnerability.as_ref(),
                 obj,
                 rules,
-                session.binary_frame(),
+                frame,
                 None,
+                &[],
+                incoming,
             );
+            if let Some(country) = houses.get(&ge.owner()).and_then(|house| house.country()) {
+                let country = interner.resolve(country).to_owned();
+                attached += crate::sim::attach_effect::attach_country_effects(
+                    &mut initial,
+                    category.into(),
+                    invulnerability.as_ref(),
+                    obj,
+                    rules,
+                    frame,
+                    &country,
+                    &[],
+                    incoming,
+                );
+            }
+            ge.set_phobos_attach_effects(initial);
+        }
+        if attached > 0 {
+            ge.recalculate_phobos_stat_multipliers(rules.attach_effect_types().types());
         }
         // InitManagers6F3F40 classifies the owner after construction; it does
         // not manufacture either discovery-history byte. The launch-owned
@@ -259,11 +286,12 @@ impl Simulation {
             && let Some(ty) = rules.shield_type(name)
             && ty.strength() > 0
         {
-            ge.seldom.shield = Some(Box::new(crate::sim::shield::ShieldState::new(
+            let state = crate::sim::shield::ShieldState::new(
                 name.to_owned(),
                 ty.initial_strength(),
                 ty.strength(),
-            )));
+            );
+            ge.seldom.shield = Some(Box::new(state));
         }
         // The class constructor's one `+0x388` rate write (`Set_ROT`): `ROT=`
         // for a unit (`0x00735579`), an aircraft (`0x00413FE7`) and a building
@@ -408,11 +436,6 @@ impl Simulation {
         }
         install_authored_bridge(ge, origin);
 
-        if let Some(kind) = miner_kind_for_object(obj) {
-            let mcfg = MinerConfig::default();
-            let storage = obj.storage.max(0) as u16;
-            ge.install_miner(Box::new(Miner::new(kind, &mcfg, storage)));
-        }
         // Cargo+114 is independent of Building occupants+684 (Ctor43B8DC).
         if obj.passengers > 0 {
             ge.passenger_role_mut()
@@ -869,7 +892,7 @@ impl TypeFacts {
     }
 
     /// The BuildingType registry index, `-1` for any other type.
-    pub(crate) fn base_plan_type_index(&self) -> i32 {
+    pub fn base_plan_type_index(&self) -> i32 {
         self.building.base_plan_type_index
     }
 

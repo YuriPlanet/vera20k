@@ -75,6 +75,7 @@ fn check_fill(row: &serde_json::Value, rules: &RuleSet) {
         }
         entity.set_passenger_role_for_test(PassengerRole::transport(cargo));
     }
+    let mut miner_for_fill = None;
     if let Some(slots) = input["storage"].as_array() {
         let total = int(&row["arithmetic"]["storage_total"]);
         assert!(
@@ -99,15 +100,14 @@ fn check_fill(row: &serde_json::Value, rules: &RuleSet) {
         ];
         let mut miner = Miner::new(MinerKind::War, &MinerConfig::default(), 0);
         miner.set_cargo_for_test(bales.clone());
-        entity.install_miner(Box::new(miner));
+        miner_for_fill = Some(miner);
         // The same native integer Storage total is already represented by
         // the slave owner's bales. Test its fallback without claiming a
         // complete SLAV draw/lifecycle comparison or inventing new goldens.
         let mut slave_storage = entity.clone();
-        slave_storage.clear_miner();
         *slave_storage.seldom.slave = SlaveLink::for_test(None, bales);
         assert_eq!(
-            slave_storage.techno_pip_fill_level(object, rules, None),
+            slave_storage.techno_pip_fill_level(None, object, rules, None),
             int(&row["result"]),
             "slave storage: {row}"
         );
@@ -121,7 +121,7 @@ fn check_fill(row: &serde_json::Value, rules: &RuleSet) {
     );
     assert_eq!(object.pip_max(rules), int(&row["pip_max"]), "{row}");
     assert_eq!(
-        entity.techno_pip_fill_level(object, rules, None),
+        entity.techno_pip_fill_level(miner_for_fill.as_ref(), object, rules, None),
         int(&row["result"]),
         "{row}"
     );

@@ -12,10 +12,21 @@ still separate this from a release.
 
 ## Layout
 
-Android's activity, Java/Kotlin bridges and native libraries live in `android/`,
-which is both the `vera20k-android` Cargo package and the Gradle project root.
-The platform-neutral queues they feed (`src/util/android_*`) live in the shared
-crate so desktop builds compile them with no hooks installed.
+The Android port spans two repositories. This one, the engine, holds the Rust
+side: the two native libraries in `android/lib_main/` and `android/lib_mappic/`,
+and the platform-neutral queues they feed (`src/util/android_*`), which live in
+the shared crate so desktop builds compile them with no hooks installed. The
+[Android shell](https://github.com/YuriPlanet/vera20k-shell) holds the Gradle project in its `android/`: the Kotlin
+runtime the native code calls (`android/vera-activity/`), the stand-alone APK
+(`android/app/`), the resources and branding, and the APK's build and release.
+In the table and below, paths under `android/vera-activity/`, `android/app/` and
+`android/tools/` are in the shell repository.
+
+The two halves meet in a contract of names: the native library exports JNI
+methods bound to `org.vera20k.VeraActivity`, `MapPictureService` and
+`VeraHeadless`, and calls named Kotlin methods back. A change to that bridge
+lands here first, then in the shell, and in every other app that embeds its own
+copy of the Kotlin runtime (the VERA20K launcher's Android app does).
 
 | Path | What it is |
 |---|---|
@@ -42,64 +53,67 @@ artifact is `libvera20k_android.so`. GameActivity carries no
 `android.app.lib_name` metadata, so `VeraActivity`'s companion loads that library
 itself, and `MapPictureService` loads `libvera20k_mappic.so` the same way.
 
+## Official release APKs
+
+The Android ARM64 APK for 64-bit ARM phones and tablets is released from the
+[Android shell's releases](https://github.com/YuriPlanet/vera20k-shell/releases), not with this repository's desktop
+installers. Open it to install VERA20K, then choose **Import Game Files** and
+select your retail game folder. To update an official installation, open the
+newer APK on the same device. Android checks the signing certificate and keeps
+the app's files and settings.
+
+The shell's `android-release.yml` packages the tag of a published engine
+release on `main` (a stable `vX.Y.Z` or a dev build's tag) at its exact commit,
+with the shipping native libraries and Gradle's release build; the maintainer
+approves signing in that repository's `android-signing` environment on `main`.
+Dev builds and stable releases use the same signing key and package ID
+(`org.vera20k`). Each tag is packaged on its own: a dev build's APK is a
+pre-release there, and a stable tag's is a draft until it has been tested as
+below and published.
+
+Before promoting a candidate, use an ARM64 device to check a fresh install,
+a game-file import and a match. Then install the candidate over an older
+official build containing imported files and a saved game. For v0.4.8, use
+two successively built, release-signed dev APKs. With the older one installed,
+run `adb install -r <candidate.apk>`, check the version in App info, and
+launch VERA20K. Confirm the game finds the imported files and loads the save.
+Use a spare device if your existing debug installation contains data you
+want to keep.
+
 ## Building
 
-For a test build, run **Android ARM64 APK** in GitHub Actions and download
-`vera20k-android-arm64-debug.apk` from the run's artifacts. Each run uses a fresh
-debug signing key. Switching between these builds requires uninstalling the previous
-copy, which removes its app data, including imported game files.
+This repository builds the two native libraries; the [Android shell](https://github.com/YuriPlanet/vera20k-shell)
+packages them into an APK. Its `android/README.md` has the whole recipe, and its
+**Android ARM64 APK** workflow builds a test APK against any engine branch, tag
+or commit. Its `android/scripts/build-native.sh` runs the two commands below in
+the engine checkout named by `VERA_ENGINE_DIR`.
 
-Prerequisites: `platforms;android-36`, `build-tools;36.1.0`, `ndk;28.2.13676358`,
-`cargo-ndk`, a JDK 17+ that `JAVA_HOME` and `PATH` agree on. The Gradle wrapper
-is committed, so no separate Gradle install is needed — the first `gradlew` run
-downloads the distribution it pins.
+Prerequisites: `ndk;28.2.13676358`, `cargo-ndk`, and the `aarch64-linux-android`
+Rust target. Run from this repository's root, with `ANDROID_NDK_HOME` pointing
+at that NDK and `<jniLibs>` the folder the libraries should land in (the shell's
+`android/vera-activity/src/main/jniLibs`):
 
-Run every command below from the repository root.
-
-```powershell
-# 0. Once per checkout. AGP only auto-generates a debug keystore at
-#    %USERPROFILE%\.android, and build.gradle.kts points it into the checkout
-#    instead, so it has to be created here. android/.android/ is git-ignored.
-New-Item -ItemType Directory -Force android\.android | Out-Null
-keytool -genkeypair -keystore android\.android\debug.keystore `
-  -storepass android -alias androiddebugkey -keypass android `
-  -keyalg RSA -keysize 2048 -validity 10000 `
-  -dname "CN=Android Debug,O=Android,C=US"
-rustup target add aarch64-linux-android
-
-# 1. Native library for one ABI. Shipping strips symbols: an unstripped Rust
-#    .so is commonly 100 MB+.
+```bash
+# 1. The game's library for one ABI. Shipping strips symbols (an unstripped
+#    Rust .so is commonly 100 MB+) and leaves the dev overlays out.
 #    --platform 26 is required, not cosmetic: cpal's AAudio backend links
 #    -laaudio, which only exists in the NDK sysroot from API 26, and
 #    cargo-ndk otherwise links at its default level (21) and fails with
 #    "ld.lld: error: unable to find library -laaudio".
-$env:CARGO_PROFILE_SHIPPING_STRIP = "symbols"
-cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
-  --profile shipping -p vera20k-android --no-default-features
+CARGO_PROFILE_SHIPPING_STRIP=symbols cargo ndk -t arm64-v8a --platform 26 -o <jniLibs> \
+  build --locked --profile shipping -p vera20k-android --no-default-features
 
-# 1b. The map-picture helper library, in a Cargo run of its own: in one with
-#     the game's library it would get that library's 27 MB of fallback fonts.
-cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
-  --profile shipping -p vera20k-mappic
-
-# 2. Package. Point android\local.properties at the SDK first:
-#    sdk.dir=D\:\\Programming\\android-sdk
-android\gradlew.bat -p android :app:assembleDebug
+# 2. The map-picture helper library, in a Cargo run of its own: in one with
+#    the game's library it would get that library's 27 MB of fallback fonts.
+cargo ndk -t arm64-v8a --platform 26 -o <jniLibs> \
+  build --locked --profile shipping -p vera20k-mappic
 ```
 
-`For iteration build `--profile fast` and `:app:assembleDebug`; the recipe above
-(shipping plus a symbol strip) is for releases. Remove
-`android/app/build/outputs/apk` and `android/app/build/intermediates/merged_native_libs`
-when a rebuild must repackage the native library: Gradle otherwise keeps the
-previous `.so`. A `cargo check` that prints `Finished` in under a second means
-Cargo did not see the edit — touch the file and check again before trusting a
-device build.
-
-`x86_64` is only for the emulator; install `x86_64-linux-android` with `rustup`
-and add `-t x86_64` when you need it. Drop it for releases. On macOS/Linux, use
-`mkdir -p android/.android`, forward-slash paths, a shell environment assignment
-for `CARGO_PROFILE_SHIPPING_STRIP`, and
-`./android/gradlew -p android :app:assembleDebug`.
+For faster local iteration, use `--profile fast` (and keep the default
+features). A `cargo check` that prints `Finished` in under a second means Cargo
+did not see the edit — touch the file and check again before trusting a device
+build. `x86_64` is only for the emulator; install `x86_64-linux-android` with
+`rustup` and add `-t x86_64` when you need it.
 
 ### Build caches across checkouts
 
@@ -176,12 +190,12 @@ activity tells the two answers apart by their URI
 
 ## HD map previews
 
-Until a sharper picture of the selected map arrives, the preview box shows black
-where the map's own thumbnail would, as on the desktop. On Android the hidden
-`--map-picture` run cannot be started the desktop way: `current_exe()` is
-`/system/bin/app_process64`, and a bare app_process aborts with
-`Error changing dalvik-cache ownership`. The run therefore lives in a process of
-its own.
+Until a sharper picture of the selected map arrives, the preview box shows the
+map's own thumbnail, or black where the picture will go for a map without one,
+as on the desktop. On Android the hidden `--map-picture` run cannot be started
+the desktop way: `current_exe()` is `/system/bin/app_process64`, and a bare
+app_process aborts with `Error changing dalvik-cache ownership`. The run
+therefore lives in a process of its own.
 
 1. The menus write `files/tmp/mappic-request`: the arguments a desktop run
    gets, one to a line, so the map, its SHA-256, the PNG path, the game's mod
@@ -205,9 +219,9 @@ its own.
    window, and the process is killed when it finishes so the next picture starts
    from a clean map.
 4. The menus poll for the PNG (`app::map_picture::pictures::poll_helper`), and
-   the picture replaces the black when it lands. The helper deletes the request
-   once it holds its lock (`map_picture::take_request_file`), so one that ends
-   without a picture is noticed on the next poll
+   the picture replaces the thumbnail or the black when it lands. The helper
+   deletes the request once it holds its lock (`map_picture::take_request_file`),
+   so one that ends without a picture is noticed on the next poll
    (`map_picture::helper_done_with_request`), and one that hangs is timed out
    like a desktop run; either way the map is remembered as failed. A helper
    still drawing when a match starts or HD Map Previews is unticked finishes in
@@ -414,7 +428,8 @@ A guest also needs the host's map in its own map library.
   the next import, not at start-up: a sweep at start-up would have to hold
   the import's admission, and an import begun meanwhile would not start.
 
-Run the import regression tests with `./android/gradlew -p android :vera-activity:testDebugUnitTest`
+Run the import regression tests in the Android shell with
+`./android/gradlew -p android :vera-activity:testDebugUnitTest`
 (`android\\gradlew.bat -p android :vera-activity:testDebugUnitTest` on Windows).
 
 ## Launching a match from a launcher
@@ -466,12 +481,16 @@ Intent(action = "org.vera20k.action.SPAWN")
   loop), so every launch is a cold start of `:game`.
 - **Without the extra** nothing changes: the menu, import and mods work as before.
 
-An embedding Gradle project includes the library with
-`include(":vera-activity")` and
-`project(":vera-activity").projectDir = file("<engine>/android/vera-activity")`,
-adds `implementation(project(":vera-activity"))`, sets
-`manifestPlaceholders["veraGameProcess"] = ":game"`, and gets the Rust
-libraries from the same `jniLibs/` directory the cargo-ndk commands above fill.
+An embedding app keeps its own copy of the `vera-activity` module (the
+[Android shell](https://github.com/YuriPlanet/vera20k-shell) has the reference copy; the VERA20K launcher keeps
+another) and must keep it in step with the JNI bridge of the engine commit it
+builds against. Its Gradle settings include the module
+(`include(":vera-activity")` and its `projectDir`) and set
+`gradle.extra["veraEngineDir"]` to the engine checkout as a `File`, from which
+the module packages `data/Maps` and `data/Terrain`. The app adds
+`implementation(project(":vera-activity"))`, sets
+`manifestPlaceholders["veraGameProcess"] = ":game"`, and puts the Rust
+libraries in the module's `jniLibs/` with the cargo-ndk commands above.
 
 ## Headless commands from a launcher
 
@@ -550,10 +569,9 @@ page index, shared with the SHP pages) are not exhausted.
 
 ## What is still open
 
-1. **Release validation.** The recipe uses `--profile shipping` and strips
-   symbols, but the contributor's earlier device results were from a debug APK.
-   Rebuild the current code, inspect ELF/APK alignment and signing, and repeat
-   device testing before treating it as a release.
+1. **Release validation.** The earlier device results below used a debug APK.
+   Test each signed release candidate on a device as described under
+   [Official release APKs](#official-release-apks).
 2. **Live import progress.** The dialog shows the copy's step and the folder it
    landed in, and the copy refuses a folder without `ra2md.mix`/`ra2.mix` before
    touching anything (a ZIP once it is unpacked, before publishing), but the
@@ -966,11 +984,16 @@ or detail seen so far in the match, bounded by a minimum of 184 dp in 4-tab
 mode (four 44 dp icon tabs plus padding) or 272 dp in experimental 6-tab mode
 (`[VERA] ExperimentalMaster=` + `[VERA] SidebarSixTabs=`, which switches the
 Build drawer live between 4 and 6 tabs) and a 240 dp soft cap scaled by
-`fontScale` and clamped to the safe width. The width grows monotonically so
-paging or unlocking items never makes the drawer jump narrower, and resets on
-match start, configuration change, tab-count change or language change; long
-row titles wrap up to two lines with balanced breaks and normal hyphenation
-instead of widening past the soft cap. All 49 touch HUD strings (`touch_hud.xml`)
+`fontScale` and clamped to the safe width. Under the same Experimental page,
+**Compact non-build drawers (6-tab)** (`[VERA] TouchHudCompactDrawers=`, on by
+default) keeps the Orders, Teams, Units and Powers drawers on the 4-tab width
+rules (`184 dp` min / `240 dp` soft cap with separate monotonic measurement) so
+non-production panels do not reserve extra width for 6 tabs; unticking it keeps
+every drawer at the 6-tab width. The width grows monotonically so paging or
+unlocking items never makes the drawer jump narrower, and resets on match start,
+configuration change, tab-count/compact change or language change; long row
+titles wrap up to two lines with balanced breaks and normal hyphenation instead
+of widening past the soft cap. All 49 touch HUD strings (`touch_hud.xml`)
 ship in 13 locales (`en`, `zh-CN`, `zh-TW`,
 `de`, `es`, `pt-BR`, `ru`, `ko`, `sv`, `tr`, `ar`, `th`, `vi`). Because the
 engine's language can differ from the system locale and change at runtime,
@@ -1025,5 +1048,5 @@ built-in HUD is installed as before; nothing of it changed.
 ## TODO
 
 Save/Map files import/export, the rest of the touch UI (the shell pages are still
-pointer-sized for a mouse), audio focus, LAN locks, CI, and the soft-keyboard
+pointer-sized for a mouse), audio focus, LAN locks, and the soft-keyboard
 insets that would lift a page above the keyboard.

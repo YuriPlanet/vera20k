@@ -647,10 +647,80 @@ pub(crate) fn radiation_reaches_foot(
         })
 }
 
+/// Fast read-only check whether [`apply_building_radiation`] could apply damage
+/// to building `stable_id` on `binary_frame`. Returns `false` in O(1) whenever
+/// Phobos is off, radiation is disabled, or no radiation site exists on the map.
+pub(crate) fn radiation_reaches_building(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    receiver_fixture: &ReceiverFixture,
+    radiation: &RadiationState,
+    binary_frame: u32,
+    rules: &RuleSet,
+    stable_id: u64,
+) -> bool {
+    if !rules.phobos() || !radiation_enabled(receiver_fixture) || radiation.is_empty() {
+        return false;
+    }
+    if rules.radiation.use_global_rad_application_delay {
+        let delay = rules.radiation.application_delay_building;
+        if delay <= 0 || !binary_frame.is_multiple_of(delay as u32) {
+            return false;
+        }
+    }
+    let Some(entity) = entities.get(stable_id) else {
+        return false;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return false;
+    };
+    if entity.module_immune(Radiation, object.immune_to_radiation) {
+        return false;
+    }
+    let origin = (entity.position.rx(), entity.position.ry());
+    crate::sim::crew_survival::foundation_cells(origin.0, origin.1, &object.foundation).any(
+        |cell| {
+            radiation.cell_site_levels(cell).any(|(site_id, level)| {
+                if level <= 0 {
+                    return false;
+                }
+                let Some(site) = radiation.site(site_id) else {
+                    return false;
+                };
+                let effective =
+                    crate::rules::phobos_radiation::effective_radiation(rules, site.rad_type());
+                if site_warhead(rules, effective.site_warhead).is_none() {
+                    return false;
+                }
+                rules.radiation.use_global_rad_application_delay
+                    || (effective.application_delay_building > 0
+                        && binary_frame
+                            .is_multiple_of(effective.application_delay_building as u32))
+            })
+        },
+    )
+}
+
 /// Fast read-only check whether [`apply_foot_radiation`] could apply damage to
 /// `stable_id` on `binary_frame`. Returns `false` in O(1) whenever radiation is
-/// disabled, off-cadence, or absent from the map; under Phobos defers conservatively
-/// whenever radiation is present on an application frame.
+/// disabled, off-cadence, or absent from the map; under Phobos checks the
+/// entity's own cell sites via [`radiation_reaches_foot`] instead of deferring
+/// the whole phase.
+/// Fast global O(1) precheck for [`foot_radiation_could_apply`]: returns `false`
+/// when radiation is disabled, off-cadence, or absent from the map, so callers
+/// can skip loading individual entity records.
+#[inline]
+pub(crate) fn foot_radiation_globally_possible(
+    receiver_fixture: &ReceiverFixture,
+    radiation: &RadiationState,
+    binary_frame: u32,
+    rules: &RuleSet,
+) -> bool {
+    radiation_enabled(receiver_fixture)
+        && radiation_delay_admits(binary_frame, rules)
+        && !radiation.is_empty()
+}
+
 pub(crate) fn foot_radiation_could_apply(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
@@ -662,23 +732,18 @@ pub(crate) fn foot_radiation_could_apply(
     rules: &RuleSet,
     stable_id: u64,
 ) -> bool {
-    if !radiation_enabled(receiver_fixture)
-        || !radiation_delay_admits(binary_frame, rules)
-        || radiation.is_empty()
-    {
+    if !foot_radiation_globally_possible(receiver_fixture, radiation, binary_frame, rules) {
         return false;
     }
-    #[cfg(feature = "phobos")]
-    {
-        let _ = (entities, voxel_anims, terrain_objects, terrain, stable_id);
-        true
-    }
-    #[cfg(not(feature = "phobos"))]
-    {
-        matches!(
-            foot_radiation_cell(entities, voxel_anims, terrain_objects, terrain, stable_id),
-            Some(crate::sim::cell_rect::CellRef::Real(cell))
-                if cell_radiation_level(radiation, rules, cell) > 0
-        )
-    }
+    radiation_reaches_foot(
+        entities,
+        voxel_anims,
+        terrain_objects,
+        receiver_fixture,
+        terrain,
+        radiation,
+        binary_frame,
+        rules,
+        stable_id,
+    )
 }

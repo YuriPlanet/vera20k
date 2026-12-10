@@ -12,19 +12,15 @@
 //! filters. Discard conditions, animations, multipliers and weapons add their
 //! own keys here as their slices land, so the reader stays one owner.
 
-#[cfg(feature = "phobos")]
 use crate::rules::ini_parser::IniFile;
-#[cfg(feature = "phobos")]
 use crate::rules::ini_value::truncate_native_bytes;
 use crate::rules::phobos_shields::AffectedHouse;
 
 /// `Enumerable` stores `Name[32]` with `_TRUNCATE`.
-#[cfg(feature = "phobos")]
 const NAME_PAYLOAD_BYTES: usize = 0x1F;
 
 /// `CCINIClass::GetSection` compares the CRC of the uppercased name, so a
 /// catalog entry resolves its own section whatever case the file used.
-#[cfg(feature = "phobos")]
 fn section_named<'a>(
     pass: &'a IniFile,
     name: &str,
@@ -79,7 +75,6 @@ impl AttachEffectTargets {
 
     /// Phobos `TechnoTypeFlags` enumeration names, in declaration order.
     /// Unknown tokens keep the previous value, as the native list read does.
-    #[cfg(feature = "phobos")]
     fn from_tokens(current: Self, tokens: &[&str]) -> Self {
         let mut next = Self {
             infantry: false,
@@ -115,7 +110,6 @@ pub enum AttachedAnimFlag {
 }
 
 impl AttachedAnimFlag {
-    #[cfg(feature = "phobos")]
     fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "none" => Some(Self::None),
@@ -163,7 +157,6 @@ impl DiscardOn {
 
     /// `read<DiscardCondition>`: comma-separated tokens, unknown tokens
     /// ignored, `none` contributes no bit.
-    #[cfg(feature = "phobos")]
     fn parse(raw: &str) -> Self {
         let mut parsed = Self::NONE;
         for token in raw.split(|c: char| matches!(c, ',' | ' ' | '\t' | '\r')) {
@@ -214,7 +207,6 @@ impl ExpireWeaponCondition {
     /// `read<ExpireWeaponCondition>`: comma-separated tokens. A token outside
     /// the enumeration makes the whole read fail, so the caller keeps its
     /// current value (unlike `DiscardOn`, whose parser ignores it).
-    #[cfg(feature = "phobos")]
     fn parse(raw: &str) -> Option<Self> {
         let mut parsed = Self::NONE;
         for token in raw.split(|c: char| matches!(c, ',' | ' ' | '\t' | '\r')) {
@@ -322,6 +314,7 @@ pub struct AttachEffectType {
     /// running when the effect initializes.
     pub rof_multiplier: f64,
     pub rof_multiplier_apply_on_current_timer: bool,
+    /// `Cloakable`: the carrier gains cloak ability while the effect is active.
     pub cloakable: bool,
     pub force_decloak: bool,
     /// `WeaponRange.Multiplier` applies first, `.ExtraRange` (in cells) adds
@@ -579,6 +572,101 @@ impl AttachEffectType {
     }
 }
 
+/// Phobos `AEAttachInfoTypeClass`: the attach/remove list a WarheadType or
+/// WeaponType section carries. The two sections read the same keys; the
+/// caller owns the source identity and the optional `hasDelay` behavior.
+/// `Delays` and `RecreationDelays` stay out because no weapon or warhead
+/// attach call asks for them (`hasDelay = false`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AttachEffectAttachInfo {
+    pub attach_types: Vec<String>,
+    pub duration_overrides: Vec<i32>,
+    /// `AttachEffect.InitialDelays`, paired with `attach_types`. It applies
+    /// even when the caller passes `hasDelay = false`.
+    pub initial_delays: Vec<i32>,
+    /// `AttachEffect.CumulativeSourceMaxCount`; negative means no cap.
+    pub cumulative_source_max_count: i32,
+    pub cumulative_refresh_all: bool,
+    pub cumulative_refresh_all_on_attach: bool,
+    pub cumulative_refresh_same_source_only: bool,
+    /// `AttachEffect.ReplaceLongerDuration`; `None` inherits `[General]`.
+    pub replace_longer_duration: Option<bool>,
+    pub remove_types: Vec<String>,
+    pub remove_groups: Vec<String>,
+    pub cumulative_remove_min_counts: Vec<i32>,
+    pub cumulative_remove_max_counts: Vec<i32>,
+}
+
+impl Default for AttachEffectAttachInfo {
+    fn default() -> Self {
+        Self {
+            attach_types: Vec::new(),
+            duration_overrides: Vec::new(),
+            initial_delays: Vec::new(),
+            cumulative_source_max_count: -1,
+            cumulative_refresh_all: false,
+            cumulative_refresh_all_on_attach: false,
+            cumulative_refresh_same_source_only: true,
+            replace_longer_duration: None,
+            remove_types: Vec::new(),
+            remove_groups: Vec::new(),
+            cumulative_remove_min_counts: Vec::new(),
+            cumulative_remove_max_counts: Vec::new(),
+        }
+    }
+}
+
+impl AttachEffectAttachInfo {
+    pub fn from_section(section: &crate::rules::ini_parser::IniSection) -> Self {
+        // Every key below belongs to Phobos AttachEffect, so a weapon or
+        // warhead carrying one turns the runtime switch on.
+        let _phobos = crate::rules::ares_switch::phobos_reads();
+        let list = |key: &str| {
+            section
+                .read_list(key, 0x800)
+                .map(|tokens| {
+                    tokens
+                        .into_iter()
+                        .map(|token| token.trim().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        Self {
+            attach_types: list("AttachEffect.AttachTypes"),
+            duration_overrides: section
+                .read_int_list("AttachEffect.DurationOverrides")
+                .unwrap_or_default(),
+            initial_delays: section
+                .read_int_list("AttachEffect.InitialDelays")
+                .unwrap_or_default(),
+            cumulative_source_max_count: section
+                .read_int("AttachEffect.CumulativeSourceMaxCount", -1),
+            cumulative_refresh_all: section.read_bool("AttachEffect.CumulativeRefreshAll", false),
+            cumulative_refresh_all_on_attach: section
+                .read_bool("AttachEffect.CumulativeRefreshAll.OnAttach", false),
+            cumulative_refresh_same_source_only: section
+                .read_bool("AttachEffect.CumulativeRefreshSameSourceOnly", true),
+            replace_longer_duration: section
+                .read_phobos_nullable_bool("AttachEffect.ReplaceLongerDuration", None),
+            remove_types: list("AttachEffect.RemoveTypes"),
+            remove_groups: list("AttachEffect.RemoveGroups"),
+            cumulative_remove_min_counts: section
+                .read_int_list("AttachEffect.CumulativeRemoveMinCounts")
+                .unwrap_or_default(),
+            cumulative_remove_max_counts: section
+                .read_int_list("AttachEffect.CumulativeRemoveMaxCounts")
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.attach_types.is_empty()
+            && self.remove_types.is_empty()
+            && self.remove_groups.is_empty()
+    }
+}
+
 /// The `[AttachEffectTypes]` catalog, retained across Rules passes.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct AttachEffectTypeCatalog {
@@ -590,7 +678,6 @@ impl AttachEffectTypeCatalog {
         &self.types
     }
 
-    #[cfg(feature = "phobos")]
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.types.iter().map(|entry| entry.name.as_str())
     }
@@ -609,19 +696,20 @@ impl AttachEffectTypeCatalog {
 
     /// Read one reached Rules pass: the pass's `[AttachEffectTypes]` list
     /// appends entries, then every retained entry re-reads its own section.
-    #[cfg(feature = "phobos")]
     pub fn apply_pass(&mut self, pass: &IniFile) {
+        // `[AttachEffectTypes]` is Phobos data: the reads below register with
+        // the runtime switch only when the pass carries the list.
+        let _phobos = pass
+            .section("AttachEffectTypes")
+            .map(|_| crate::rules::ares_switch::phobos_reads());
         if let Some(list) = pass.section("AttachEffectTypes") {
             for key in list.physical_keys() {
                 let Some(name) = list.read_name(key, 2048) else {
                     continue;
                 };
-                if self.entry(name).is_none() {
-                    self.types
-                        .push(AttachEffectType::named(&truncate_native_bytes(
-                            name,
-                            NAME_PAYLOAD_BYTES,
-                        )));
+                let stored = truncate_native_bytes(name, NAME_PAYLOAD_BYTES);
+                if self.entry(stored).is_none() {
+                    self.types.push(AttachEffectType::named(stored));
                 }
             }
         }
@@ -976,6 +1064,9 @@ impl AttachEffectGlobals {
     /// `DiscardOn.ConsiderHarvestingAsStationary` default to `true`; the rest
     /// to `false`.
     pub fn from_ini(ini: &crate::rules::ini_parser::IniFile) -> Self {
+        // Every key below belongs to Phobos AttachEffect, so a `[General]` that
+        // carries one turns the runtime switch on.
+        let _phobos = crate::rules::ares_switch::phobos_reads();
         let Some(section) = ini.section("General") else {
             return Self {
                 discard_sequences_immediate: true,
@@ -1021,7 +1112,7 @@ impl AttachEffectGlobals {
     }
 }
 
-#[cfg(all(test, tests_rules_a_n, feature = "phobos"))]
+#[cfg(all(test, tests_rules_a_n))]
 mod tests {
     use super::*;
 
@@ -1341,5 +1432,17 @@ ReflectDamage.UseInvokerAsOwner=yes
             "[General]\nAttachEffect.AttachOnOwnerChange=yes\n",
         ));
         assert!(!singular.attach_on_owner_change);
+    }
+
+    /// A name longer than the native payload is stored truncated; a later
+    /// rules pass must look it up by that stored form, not the full name.
+    #[test]
+    fn a_long_type_name_enters_the_catalog_once_across_passes() {
+        let name = "A".repeat(40);
+        let ini = IniFile::from_str(&format!("[AttachEffectTypes]\n0={name}\n"));
+        let mut catalog = AttachEffectTypeCatalog::default();
+        catalog.apply_pass(&ini);
+        catalog.apply_pass(&ini);
+        assert_eq!(catalog.types().len(), 1);
     }
 }

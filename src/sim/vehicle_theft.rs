@@ -519,6 +519,7 @@ impl Simulation {
         mission_queue_exact(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &mut self.substrate.miners,
             &self.interner,
             &self.houses,
             self.map.resolved_terrain.as_ref(),

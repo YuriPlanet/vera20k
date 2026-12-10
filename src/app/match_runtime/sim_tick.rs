@@ -10,6 +10,7 @@
 use crate::util::time::Instant;
 use std::path::Path;
 
+use super::movie_owns_the_audio_pump;
 use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
@@ -581,7 +582,10 @@ fn local_end_game_entry<'a>(
 ) -> Option<crate::rules::end_game::EndGamePresentation<'a>> {
     let sim = &match_state.sim_runtime.runtime()?.simulation;
     // A mission owns its own result screens; the match card is a match's.
-    if sim.session().uses_campaign_world() {
+    // Someone who watched only AI play has no result of their own.
+    if sim.session().uses_campaign_world()
+        || crate::app::match_runtime::scenario_exit::watching_only_ai(sim)
+    {
         return None;
     }
     let house = sim
@@ -1143,7 +1147,7 @@ pub(crate) fn pump_audio_service<R>(
     // `Play_Movie @ 0x005BED40`'s Bink loop (`0x00432C70`) never reaches
     // `Network_ServiceLoop`, so a full-screen movie runs no pump: Theme AI
     // does not move on past the held song, and only the outputs run.
-    if movie_player.is_playing() {
+    if movie_owns_the_audio_pump(movie_player.is_playing(), &frontend.screen) {
         service_audio_outputs(&frontend.screen, match_state, audio, now_ms);
         return;
     }
@@ -2004,7 +2008,6 @@ fn after_frame(
         } else {
             crate::app::presentation::sidebar_render::refresh_sidebar_cameo_draw_state(match_state);
         }
-        #[cfg(feature = "phobos")]
         crate::app::presentation::sw_sidebar::refresh_draw_state(match_state);
     }
 }
@@ -3866,6 +3869,7 @@ fn finish_simulation_frame(
                 | LifecycleOutput::ProductionFactoryUnlinked { .. }
                 | LifecycleOutput::BuildingPlacementRetry { .. }
                 | LifecycleOutput::BuildingPlacementSucceeded { .. }
+                | LifecycleOutput::BuildingPlacementRefused { .. }
                 | LifecycleOutput::BuildingProductionAbandoned { .. }
                 | LifecycleOutput::ConstructionYardCaptured { .. }
                 | LifecycleOutput::FollowReleased { .. }

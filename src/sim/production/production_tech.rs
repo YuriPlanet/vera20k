@@ -865,26 +865,7 @@ pub fn building_base_foundation_cells(
 /// contact, `0x0073F74B..774` UnitRepair/Bunker through `0x00458A00`), which
 /// the Unit Find_Path search reaches through `Simulation::foot_can_enter`; it
 /// is not static terrain data.
-pub fn building_movement_blocking_cells(
-    origin: (u16, u16),
-    foundation: &crate::rules::foundation::Foundation,
-    has_bib: bool,
-) -> impl Iterator<Item = (u16, u16)> + '_ {
-    let (origin_rx, origin_ry) = origin;
-    crate::sim::crew_survival::foundation_cells(origin_rx, origin_ry, foundation).filter(
-        move |&(x, y)| {
-            !has_bib
-                || x.checked_add(1).is_some_and(|east| {
-                    let dx = i32::from(east) - i32::from(origin_rx);
-                    let dy = i32::from(y) - i32::from(origin_ry);
-                    i16::try_from(dx)
-                        .ok()
-                        .zip(i16::try_from(dy).ok())
-                        .is_some_and(|offset| foundation.contains_cell_offset(offset))
-                })
-        },
-    )
-}
+pub use crate::sim::sim_geo::building_movement_blocking_cells;
 
 #[cfg(all(test, tests_sim_production))]
 mod footprint_tests {

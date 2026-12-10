@@ -546,7 +546,6 @@ impl SellBackGates {
 /// sale (`UpdateRepairAndPower`, `0x0045080D` -> `0x00450813`). Nothing is
 /// left for an object that is not a building, which Sell_Back refuses
 /// before its effects.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn leave_sell_back(
     entities: &EntityStore,
     call_follow_ups: &mut crate::sim::world::CallFollowUps,
@@ -579,7 +578,7 @@ pub(crate) fn leave_sell_back(
 /// uninitialised (`vt+0xF8`) at once, with no click or refund (the branch
 /// computes Cost_Of `Type vt+0x84` and asks `0x0050B730`, and discards
 /// both). Returns whether the order was taken.
-pub(crate) fn sell_back(
+pub fn sell_back(
     sim: &mut Simulation,
     rules: &RuleSet,
     id: u64,
@@ -682,6 +681,7 @@ pub(crate) fn begin_selling(
     if mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         houses,
         terrain,
@@ -924,7 +924,7 @@ pub fn sell_stage_zero(
         //44AA3D..44AA9F: only a different archived Cell with LandType5
         //and a SlaveManager enters the building arm. Blank goals stay literal.
         let recall = sim.entities().get(id).is_some_and(|building| {
-            if building.slave_manager().is_none() {
+            if sim.substrate.slave_managers.get(id).is_none() {
                 return false;
             }
             let Some(crate::sim::combat::TargetKind::Cell(x, y)) = building.archive_target() else {

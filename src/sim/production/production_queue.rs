@@ -281,7 +281,7 @@ pub(in crate::sim) fn npatch_holds_unfinished_factory(
 /// their refund/retry/release policies remain with their respective callers.
 /// A Building or Aircraft takes its own class's arm; a Unit or Infantry the
 /// arm its producer's type picks ([`exit_arm`]).
-pub(in crate::sim) fn exit_produced_object(
+pub fn exit_produced_object(
     sim: &mut Simulation,
     rules: &RuleSet,
     producer_id: u64,
@@ -931,13 +931,14 @@ fn exit_at_dock(
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
         &sim.substrate.entities,
+        &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
         &sim.debug_tools,
         &sim.fog,
         &sim.house_alliances,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
@@ -1260,6 +1261,7 @@ fn infantry_exit_tail(
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
         &mut sim.substrate.entities,
+        &sim.substrate.miners,
         &mut sim.substrate.call_follow_ups,
         &sim.interner,
         &sim.terrain_objects,
@@ -1333,6 +1335,7 @@ fn infantry_exit_post(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1361,6 +1364,7 @@ fn infantry_exit_post(
         occupancy,
         raw_occupation,
         &mut *entities,
+        miners,
         interner,
         terrain_objects,
         &mut *rng,
@@ -1441,6 +1445,7 @@ fn exit_post(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     rng: &mut SimRng,
@@ -1458,6 +1463,7 @@ fn exit_post(
     let _ = mission_queue_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -1538,6 +1544,7 @@ fn generic_exit_tail(
             &sim.substrate.occupancy,
             &sim.substrate.raw_cell_occupation,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &sim.terrain_objects,
             &mut sim.scenario_rng,

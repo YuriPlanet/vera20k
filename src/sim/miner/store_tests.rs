@@ -1,16 +1,15 @@
-//! The miner table owns the record; the entity box is its derived cache.
+//! The miner table owns the record; the entity carries no derived cache.
 
 use crate::rules::tiberium_type::TiberiumTypeId;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::miner::{CargoBale, Miner, MinerConfig, MinerKind, ResourceType};
 use crate::sim::world::Simulation;
 
-/// A stored Harvester whose cache was seeded by construction.
+/// A stored Harvester whose record construction installed.
 fn stored_harvester(sim: &mut Simulation, id: u64, miner: Miner) -> u64 {
-    let mut entity = GameEntity::test_default(id, "HARV", "Americans", 4, 5);
-    entity.install_miner(Box::new(miner));
+    let entity = GameEntity::test_default(id, "HARV", "Americans", 4, 5);
     sim.substrate.entities.insert(entity);
-    sim.substrate.import_miner_cache(id);
+    sim.substrate.install_miner_record(id, miner);
     id
 }
 
@@ -23,7 +22,7 @@ fn bale() -> CargoBale {
 }
 
 #[test]
-fn update_miner_writes_the_record_and_leaves_the_entity_cache_in_step() {
+fn update_miner_writes_the_only_record() {
     let mut sim = Simulation::new();
     let id = stored_harvester(
         &mut sim,
@@ -36,17 +35,6 @@ fn update_miner_writes_the_record_and_leaves_the_entity_cache_in_step() {
         .expect("the Harvester carries a record");
 
     assert_eq!(sim.substrate.miner(id).unwrap().cargo(), [bale()]);
-    assert_eq!(
-        sim.substrate
-            .entities
-            .get(id)
-            .unwrap()
-            .miner()
-            .unwrap()
-            .cargo(),
-        [bale()],
-        "the cache takes the record's hold"
-    );
     sim.substrate.assert_miners_consistent_for_test();
 }
 
@@ -68,7 +56,7 @@ fn the_table_never_invents_a_record_for_a_non_harvester() {
 }
 
 #[test]
-fn removing_the_record_clears_the_entity_cache_with_it() {
+fn removing_the_record_leaves_no_trace() {
     let mut sim = Simulation::new();
     let id = stored_harvester(
         &mut sim,
@@ -80,8 +68,4 @@ fn removing_the_record_clears_the_entity_cache_with_it() {
 
     assert_eq!(sim.substrate.miner_record_count_for_test(), 0);
     assert!(sim.substrate.miner(id).is_none());
-    assert!(
-        sim.substrate.entities.get(id).unwrap().miner().is_none(),
-        "the cache never outlives its record"
-    );
 }

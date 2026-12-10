@@ -94,7 +94,20 @@ disabled (`gh workflow list --all` shows its state). By hand:
    done
    ```
 
-5. In a PR, raise the version in `Cargo.toml`, `src/Cargo.toml`, `android/lib_main/Cargo.toml`,
+5. The Android APK is released from the Android shell, not here. Package the same tag there,
+   tell the maintainer, and let them approve its `sign` job in that repository's
+   `android-signing` environment:
+
+   ```bash
+   gh workflow run android-release.yml -R YuriPlanet/vera20k-shell -f engine_ref=vX.Y.Z
+   ```
+
+   It accepts only the tag of a published release whose commit is on main. A dev build's tag
+   gives a pre-release there; a stable tag gives a draft. Install the draft's APK over an older
+   official build on an ARM64 device (fresh install, game-file import, a match, an update that
+   keeps imported files and a save) before publishing it with
+   `gh release edit <tag> -R YuriPlanet/vera20k-shell --draft=false --latest`.
+6. In a PR, raise the version in `Cargo.toml`, `src/Cargo.toml`, `android/lib_main/Cargo.toml`,
    `android/lib_mappic/Cargo.toml` and their four `Cargo.lock` entries above the release and
    check all eight versions agree. This allows the development build workflow to start again.
 

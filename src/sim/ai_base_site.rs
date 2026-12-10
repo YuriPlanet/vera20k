@@ -288,8 +288,14 @@ fn richest_yard_cell(
         let mut count = 0u32;
         let x0 = cell.0.saturating_sub(18);
         let y0 = cell.1.saturating_sub(18);
-        let x1 = cell.0.saturating_add(18).min(terrain.width().saturating_sub(1));
-        let y1 = cell.1.saturating_add(18).min(terrain.height().saturating_sub(1));
+        let x1 = cell
+            .0
+            .saturating_add(18)
+            .min(terrain.width().saturating_sub(1));
+        let y1 = cell
+            .1
+            .saturating_add(18)
+            .min(terrain.height().saturating_sub(1));
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let dx = i32::from(x) - i32::from(cell.0);

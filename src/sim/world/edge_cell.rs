@@ -36,7 +36,7 @@ impl Edge {
     /// Shared authored-edge choice in Retreat415A50, SendParadrop65E6C5
     /// and SendSpyPlanes65EB17. Their 0..3 override falls back to the sole
     /// GetEdge50DA80 owner above; it does not overwrite the waypoint field.
-    pub(crate) fn authored_or_waypoint(authored: i32, waypoint_edge: u8) -> Self {
+    pub fn authored_or_waypoint(authored: i32, waypoint_edge: u8) -> Self {
         u8::try_from(authored)
             .ok()
             .and_then(Self::from_index)

@@ -128,7 +128,7 @@ const SLOPE_QUATERNIONS: [[NativeF32Bits; 4]; 21] = [
 ];
 
 /// `7559B0`: select one of the 21 initialized terrain matrices.
-pub(crate) fn slope_matrix(slope: u8) -> Option<[NativeF32Bits; 12]> {
+pub fn slope_matrix(slope: u8) -> Option<[NativeF32Bits; 12]> {
     SLOPE_MATRICES.get(slope as usize).copied()
 }
 

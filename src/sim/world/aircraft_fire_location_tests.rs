@@ -862,6 +862,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
         assert!(mission_ready_to_commence(
             &sim.substrate.occupancy,
             &sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -965,7 +966,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
             &sim.session,
             sim.object_placement_scope.depth(),
             &mut sim.scenario_rng,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             sim.map.zone_grid.as_ref(),
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),

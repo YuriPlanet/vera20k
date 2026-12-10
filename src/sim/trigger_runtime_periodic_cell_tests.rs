@@ -46,7 +46,7 @@ fn successful_load_discards_only_the_dummy_cell_tag_attachment() {
             &sim.interner,
             &sim.session,
             &mut sim.scenario_rng,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             &sim.power_states,

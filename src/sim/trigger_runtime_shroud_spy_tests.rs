@@ -111,7 +111,7 @@ fn network_spy_house_event_has_no_current_player_fallback() {
             &sim.substrate.entities,
             &sim.interner,
             &sim.session,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             &sim.power_states,

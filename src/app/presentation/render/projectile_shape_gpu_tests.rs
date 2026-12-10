@@ -220,6 +220,7 @@ fn compare_shape_corpus(
                 &gpu.queue,
                 &batch,
                 &crate::sim::entity_store::EntityStore::new(),
+                false,
                 assets,
                 &palette,
                 "tem",

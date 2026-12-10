@@ -26,19 +26,19 @@ use super::zone_hierarchy::{ZONE_PRECHECK_LEVELS, ZoneHierarchy, ZoneLevelGraph}
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::terrain_rules::LandType;
-use crate::sim::movement::locomotor::MovementLayer;
+use crate::sim::sim_geo::MovementLayer;
 
 /// A native CellStruct pointer may refer to a copied local (Foot4D3810) or
 /// retained CellClass+24 (Cell-click4DE1D0). Only the latter follows Dummy
 /// coordinate writes performed by intervening map queries.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum ZoneQueryCell {
+pub enum ZoneQueryCell {
     Copied((i16, i16)),
     Retained(crate::map::cell_index::NativeCellIdentity),
 }
 
 impl ZoneQueryCell {
-    pub(crate) fn coord(
+    pub fn coord(
         self,
         cells: &crate::map::resolved_terrain::NativeCellQuery<'_>,
     ) -> (i16, i16) {
@@ -50,14 +50,15 @@ impl ZoneQueryCell {
 }
 
 #[path = "bridge_repair_zones.rs"]
-mod bridge_repair_zones;
+pub mod bridge_repair_zones;
 
 /// Zone ID: 0 = impassable/unassigned, 1+ = valid zone.
 // In-memory IDs can address a large hierarchy. Native word interpretation
 // remains selected by each map; snapshot layout versions describe this storage.
 pub type ZoneId = u32;
 
-pub(crate) fn raw_zone_invalid(grid: crate::map::cell_index::CellGrid) -> ZoneId {
+#[inline]
+pub fn raw_zone_invalid(grid: crate::map::cell_index::CellGrid) -> ZoneId {
     if grid.is_extended() {
         ZoneId::MAX
     } else {
@@ -68,7 +69,7 @@ pub(crate) fn raw_zone_invalid(grid: crate::map::cell_index::CellGrid) -> ZoneId
 /// Per-cell bridge-layer redirect: the ground cell whose zone a bridge-layer
 /// query reads, or `None` where the cell has no bridge layer. One table serves
 /// every movement row that uses bridges, so the rows share it.
-pub(crate) type BridgeRedirect = Arc<[Option<(u16, u16)>]>;
+pub type BridgeRedirect = Arc<[Option<(u16, u16)>]>;
 
 /// Sentinel for impassable or unassigned cells.
 pub const ZONE_INVALID: ZoneId = 0;
@@ -100,7 +101,7 @@ impl ZoneMap {
     }
 
     /// Construct a ZoneMap from pre-computed arrays.
-    pub(crate) fn new(
+    pub fn new(
         zone_ids: Vec<ZoneId>,
         bridge_redirect: Option<BridgeRedirect>,
         width: u16,
@@ -117,13 +118,15 @@ impl ZoneMap {
     /// Highest assigned zone ID. Native-derived maps reserve label 1, so this
     /// can be greater than the number of publicly passable components.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn zone_count(&self) -> ZoneId {
+    #[inline]
+    pub fn zone_count(&self) -> ZoneId {
         self.zone_ids.iter().copied().max().unwrap_or(ZONE_INVALID)
     }
 
     /// The ground-layer zone ID array (test fixtures only).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn zone_ids_slice(&self) -> &[ZoneId] {
+    #[inline]
+    pub fn zone_ids_slice(&self) -> &[ZoneId] {
         &self.zone_ids
     }
 
@@ -140,6 +143,7 @@ impl ZoneMap {
     /// does not cover — and every cell when the map has no high bridge at all —
     /// has no bridge layer and is invalid. Answering such a query with the
     /// ground zone would report every cell as bridge-reachable.
+    #[inline]
     pub fn zone_at(&self, x: u16, y: u16, layer: MovementLayer) -> ZoneId {
         if x >= self.width || y >= self.height {
             return ZONE_INVALID;
@@ -160,15 +164,20 @@ impl ZoneMap {
         }
     }
 
-    pub(crate) fn set_ground_zone_at_index(&mut self, index: usize, zone: ZoneId) {
+    pub fn set_ground_zone_at_index(&mut self, index: usize, zone: ZoneId) {
         if let Some(slot) = self.zone_ids.get_mut(index) {
             *slot = zone;
         }
     }
 
     /// Replace the bridge redirect table.
-    pub(crate) fn set_bridge_redirect(&mut self, redirect: Option<BridgeRedirect>) {
+    pub fn set_bridge_redirect(&mut self, redirect: Option<BridgeRedirect>) {
         self.bridge_redirect = redirect;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bridge_redirect_for_test(&self) -> Option<&BridgeRedirect> {
+        self.bridge_redirect.as_ref()
     }
 }
 
@@ -179,6 +188,8 @@ pub struct ZoneGrid {
     maps: BTreeMap<MovementZone, ZoneMap>,
     /// The gamemd-style route-selection hierarchy shared by all rows.
     hierarchy: ZoneHierarchy,
+    /// Monotonic counter bumped whenever `hierarchy` is replaced or rebuilt.
+    hierarchy_replaces: u64,
     /// Derived digest of this owner's retained navigation history. Mutable
     /// entry points invalidate it before returning any writable borrow.
     navigation_history_hash: crate::util::sync::OnceLock<u64>,
@@ -190,7 +201,7 @@ pub struct ZoneGrid {
     base_topology: zone_build::BaseZoneTopology,
     /// Ordered bridge records paired with the native base-zone projection and
     /// hierarchy snapshot; record-only changes invalidate cached connectivity.
-    bridge_records: Vec<crate::sim::bridge_state::BridgeEndpointRecord>,
+    bridge_records: Vec<crate::sim::sim_geo::BridgeEndpointRecord>,
     native_bridge_source_size: Option<(i32, i32)>,
     /// `Some(signed_levels)` while `base_topology` and `maps` are exactly what
     /// [`Self::rebuild_base_connectivity_preserving_hierarchy`] last produced
@@ -279,6 +290,7 @@ impl<'de> serde::Deserialize<'de> for ZoneGrid {
         Ok(Self {
             maps,
             hierarchy: ZoneHierarchy::new(empty(), empty(), empty()),
+            hierarchy_replaces: 1,
             navigation_history_hash: crate::util::sync::OnceLock::new(),
             pending_native_load: true,
             base_topology: base,
@@ -300,15 +312,15 @@ impl ZoneGrid {
         self.height
     }
 
-    pub(crate) fn is_native_load_pending(&self) -> bool {
+    pub fn is_native_load_pending(&self) -> bool {
         self.pending_native_load
     }
 
-    pub(crate) fn saved_hierarchy(&self) -> &[ZoneLevelGraph; ZONE_PRECHECK_LEVELS] {
+    pub fn saved_hierarchy(&self) -> &[ZoneLevelGraph; ZONE_PRECHECK_LEVELS] {
         self.hierarchy.saved_levels()
     }
 
-    pub(crate) fn restore_saved_hierarchy(
+    pub fn restore_saved_hierarchy(
         &mut self,
         levels: [ZoneLevelGraph; ZONE_PRECHECK_LEVELS],
     ) -> Result<(), &'static str> {
@@ -325,11 +337,11 @@ impl ZoneGrid {
     /// loaded Map+68 plane and raw movement rows. It does not call56C510 to
     /// renumber base connectivity from current terrain. Executable retained
     /// Save/Load and physical rebuild controls: anytown_navigation_restore.
-    pub(crate) fn finish_native_load(
+    pub fn finish_native_load(
         &mut self,
         path: &PathGrid,
         terrain: &ResolvedTerrainGrid,
-        records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+        records: &[crate::sim::sim_geo::BridgeEndpointRecord],
         bounds: Option<crate::map::playfield::PlayfieldBounds>,
     ) -> Result<(), String> {
         if terrain.width() != self.width || terrain.height() != self.height {
@@ -352,13 +364,14 @@ impl ZoneGrid {
             self.width,
             self.height,
             &mut |x, y| {
-                crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                crate::sim::sim_geo::cell_is_in_playfield_height_aware(
                     (x, y),
                     bounds,
                     Some(terrain),
                 )
             },
         );
+        self.hierarchy_replaces = self.hierarchy_replaces.wrapping_add(1);
         self.bridge_records = records.to_vec();
         self.pending_native_load = false;
         Ok(())
@@ -370,7 +383,7 @@ impl ZoneGrid {
     /// so equal current terrain does not justify excluding them from the
     /// lockstep hash. Ordinary load intentionally rebuilds the hierarchy at
     /// LoadContent67E8CD; this method does not change save/load policy.
-    pub(crate) fn fold_navigation_history(&self, hasher: &mut impl std::hash::Hasher) {
+    pub fn fold_navigation_history(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         // Dimensions remain public read fields. Fold them outside the digest
         // so an existing dimension assignment cannot leave a stale cache.
@@ -424,10 +437,10 @@ impl ZoneGrid {
     /// Build zone maps from resolved terrain with no playfield bounds and no
     /// native Map Size receipt.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn build_with_terrain(
+    pub fn build_with_terrain(
         path_grid: &PathGrid,
         terrain: &ResolvedTerrainGrid,
-        bridge_records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+        bridge_records: &[crate::sim::sim_geo::BridgeEndpointRecord],
         width: u16,
         height: u16,
     ) -> Self {
@@ -442,10 +455,10 @@ impl ZoneGrid {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn build_with_native_bridge_geometry(
+    pub fn build_with_native_bridge_geometry(
         path_grid: &PathGrid,
         terrain: &ResolvedTerrainGrid,
-        bridge_records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+        bridge_records: &[crate::sim::sim_geo::BridgeEndpointRecord],
         width: u16,
         height: u16,
         native_bridge_source_size: Option<(i32, i32)>,
@@ -462,8 +475,8 @@ impl ZoneGrid {
 
     /// Zones from terrain whose zone classes follow `grid`: walkable cells are
     /// ground, the rest rock (test fixtures only).
-    #[cfg(test)]
-    pub(crate) fn following_path_grid(grid: &PathGrid) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn following_path_grid(grid: &PathGrid) -> Self {
         let (width, height) = (grid.width(), grid.height());
         let mut classes = Vec::with_capacity(usize::from(width) * usize::from(height));
         let mut levels = Vec::with_capacity(classes.capacity());
@@ -477,17 +490,16 @@ impl ZoneGrid {
                 levels.push(grid.cell(x, y).map_or(0, |cell| cell.ground_level));
             }
         }
-        let terrain =
-            super::zone_map_tests::terrain_from_zone_classes(width, height, &classes, &levels);
+        let terrain = terrain_from_zone_classes(width, height, &classes, &levels);
         Self::build_with_terrain(grid, &terrain, &[], width, height)
     }
 
     /// Live581F90 construction. Bounds are borrowed from the current world
     /// operation, never inferred from Size or retained in the navigation cache.
-    pub(crate) fn build_with_native_map_context(
+    pub fn build_with_native_map_context(
         path_grid: &PathGrid,
         terrain: &ResolvedTerrainGrid,
-        bridge_records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+        bridge_records: &[crate::sim::sim_geo::BridgeEndpointRecord],
         native_bridge_source_size: Option<(i32, i32)>,
         bounds: Option<crate::map::playfield::PlayfieldBounds>,
     ) -> Self {
@@ -498,7 +510,7 @@ impl ZoneGrid {
             (terrain.width(), terrain.height()),
             native_bridge_source_size,
             Some(&mut |x, y| {
-                crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                crate::sim::sim_geo::cell_is_in_playfield_height_aware(
                     (x, y),
                     bounds,
                     Some(terrain),
@@ -515,11 +527,11 @@ impl ZoneGrid {
     /// `Cell+0x4C` to `zone_class::GROUND` on every untouched cell (mirroring
     /// `CellClass::Load @ 0x00483A12`), while later cell recalculations update
     /// individual entries via [`Self::refresh_base_cell_attributes_at`].
-    pub(crate) fn rebuild_from_retained_classes_with_native_map_context(
+    pub fn rebuild_from_retained_classes_with_native_map_context(
         &self,
         path_grid: &PathGrid,
         terrain: &ResolvedTerrainGrid,
-        bridge_records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+        bridge_records: &[crate::sim::sim_geo::BridgeEndpointRecord],
         native_bridge_source_size: Option<(i32, i32)>,
         bounds: Option<crate::map::playfield::PlayfieldBounds>,
     ) -> Self {
@@ -540,7 +552,7 @@ impl ZoneGrid {
             self.width,
             self.height,
             &mut |x, y| {
-                crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                crate::sim::sim_geo::cell_is_in_playfield_height_aware(
                     (x, y),
                     bounds,
                     Some(terrain),
@@ -558,6 +570,7 @@ impl ZoneGrid {
         ZoneGrid {
             maps,
             hierarchy,
+            hierarchy_replaces: self.hierarchy_replaces.wrapping_add(1),
             navigation_history_hash: crate::util::sync::OnceLock::new(),
             pending_native_load: false,
             base_topology,
@@ -572,7 +585,7 @@ impl ZoneGrid {
     fn build_with_hierarchy_query(
         path_grid: &PathGrid,
         terrain: &ResolvedTerrainGrid,
-        bridge_records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+        bridge_records: &[crate::sim::sim_geo::BridgeEndpointRecord],
         (width, height): (u16, u16),
         native_bridge_source_size: Option<(i32, i32)>,
         query: Option<&mut dyn FnMut(i32, i32) -> bool>,
@@ -614,6 +627,7 @@ impl ZoneGrid {
         ZoneGrid {
             maps,
             hierarchy,
+            hierarchy_replaces: 1,
             navigation_history_hash: crate::util::sync::OnceLock::new(),
             pending_native_load: false,
             base_topology,
@@ -631,7 +645,7 @@ impl ZoneGrid {
         base: &zone_build::BaseZoneTopology,
         path_grid: &PathGrid,
         terrain: &ResolvedTerrainGrid,
-        bridge_records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+        bridge_records: &[crate::sim::sim_geo::BridgeEndpointRecord],
         width: u16,
         height: u16,
     ) -> BTreeMap<MovementZone, ZoneMap> {
@@ -657,22 +671,23 @@ impl ZoneGrid {
         rows.iter().copied().zip(maps).collect()
     }
 
-    pub(crate) fn bridge_inputs_match(
+    pub fn bridge_inputs_match(
         &self,
-        records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+        records: &[crate::sim::sim_geo::BridgeEndpointRecord],
         source_size: Option<(i32, i32)>,
     ) -> bool {
         self.bridge_records == records && self.native_bridge_source_size == source_size
     }
 
     /// Get the zone map for a movement zone.
+    #[inline]
     pub fn map_for(&self, mz: MovementZone) -> Option<&ZoneMap> {
         self.maps.get(&mz)
     }
 
     /// Mutable access to one row's zone map (test fixtures only).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn map_mut(&mut self, mz: MovementZone) -> Option<&mut ZoneMap> {
+    pub fn map_mut(&mut self, mz: MovementZone) -> Option<&mut ZoneMap> {
         self.invalidate_navigation_history();
         self.rebuilt_unchanged = None;
         self.maps.get_mut(&mz)
@@ -693,7 +708,8 @@ impl ZoneGrid {
     /// topology. Native permits an unchecked movement-row access, but Rust has
     /// no sound equivalent for that undefined read, so a non-concrete row or a
     /// missing cluster entry fails explicitly.
-    pub(crate) fn get_zone_id_nonbridge_native(
+    #[inline]
+    pub fn get_zone_id_nonbridge_native(
         &self,
         coord: (i32, i32),
         movement_zone: MovementZone,
@@ -727,6 +743,7 @@ impl ZoneGrid {
     /// raw row value `0xFFFF`. Otherwise it projects the cell's own base
     /// cluster through the movement row. It reads the current native cell
     /// identity and flags rather than a cache.
+    #[inline]
     pub fn get_zone_id_native(
         &self,
         terrain: &ResolvedTerrainGrid,
@@ -737,7 +754,8 @@ impl ZoneGrid {
         self.get_zone_id_native_in_query(terrain, coord, movement_zone, check_bridge, None)
     }
 
-    pub(crate) fn get_zone_id_native_in_query(
+    #[inline]
+    pub fn get_zone_id_native_in_query(
         &self,
         terrain: &ResolvedTerrainGrid,
         coord: (u16, u16),
@@ -745,7 +763,7 @@ impl ZoneGrid {
         check_bridge: bool,
         query: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
     ) -> Option<u32> {
-        use crate::sim::cell_rect::{CellRef, get_cellclass_in_query};
+        use crate::sim::sim_geo::{CellRef, get_cellclass_in_query};
         let mut selected = coord;
         if check_bridge {
             let cell = get_cellclass_in_query(
@@ -826,7 +844,8 @@ impl ZoneGrid {
     /// raw zone queries in that order. A missing topology is unavailable input,
     /// not a negative native predicate. Raw WORDFFFF and DWORDFFFFFFFF remain
     /// distinct. See walk_move_admission and walk_failed_path native corpora.
-    pub(crate) fn can_reach_native(
+    #[inline]
+    pub fn can_reach_native(
         &self,
         cells: &crate::map::resolved_terrain::NativeCellQuery<'_>,
         source: ZoneQueryCell,
@@ -835,10 +854,10 @@ impl ZoneGrid {
         source_bridge: bool,
         destination_bridge: bool,
         allow_destination_fringe: bool,
-        bounds: crate::sim::cell_rect::PlayfieldBounds,
+        bounds: crate::sim::sim_geo::PlayfieldBounds,
         size: (i32, i32),
     ) -> Option<bool> {
-        use crate::sim::cell_rect::cell_is_in_playfield_height_aware_in_query;
+        use crate::sim::sim_geo::cell_is_in_playfield_height_aware_in_query;
         if movement_zone == MovementZone::Invalid {
             return Some(true);
         }
@@ -892,7 +911,8 @@ impl ZoneGrid {
 
     /// The native projected endpoint can address padding or a linear alias.
     /// Ordinary A* expansion keeps its represented-cell lookup on the graph.
-    pub(crate) fn hierarchy_zone_at_native(
+    #[inline]
+    pub fn hierarchy_zone_at_native(
         &self,
         level: usize,
         coord: (u16, u16),
@@ -906,11 +926,47 @@ impl ZoneGrid {
     }
 
     /// Get the shared route-selection hierarchy when this movement row exists.
+    #[inline]
     pub fn hierarchy_for(&self, mz: MovementZone) -> Option<&ZoneHierarchy> {
         self.maps.contains_key(&mz).then_some(&self.hierarchy)
     }
 
-    pub(crate) fn bridge_records(&self) -> &[crate::sim::bridge_state::BridgeEndpointRecord] {
+    /// Current `(replace_count, in_place_generation)` tag of the shared
+    /// route-selection hierarchy.
+    #[inline]
+    pub fn hierarchy_generation(&self) -> (u64, u64) {
+        (self.hierarchy_replaces, self.hierarchy.generation())
+    }
+
+    /// Carry the hierarchy-replace generation forward from an overwritten grid
+    /// so pass-level precheck caches always observe a new generation.
+    #[inline]
+    pub fn advance_hierarchy_replaces_from(&mut self, previous: Option<&ZoneGrid>) {
+        self.hierarchy_replaces =
+            previous.map_or(1, |zones| zones.hierarchy_replaces.wrapping_add(1));
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hierarchy_for_test(&self) -> &ZoneHierarchy {
+        &self.hierarchy
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hierarchy_mut_for_test(&mut self) -> &mut ZoneHierarchy {
+        &mut self.hierarchy
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn base_topology_for_test(&self) -> &zone_build::BaseZoneTopology {
+        &self.base_topology
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn maps_for_test(&self) -> &BTreeMap<MovementZone, ZoneMap> {
+        &self.maps
+    }
+
+    pub fn bridge_records(&self) -> &[crate::sim::sim_geo::BridgeEndpointRecord] {
         &self.bridge_records
     }
 
@@ -918,7 +974,7 @@ impl ZoneGrid {
     /// zone. EstimateZoneCost uses this for its two bridge-distance terms.
     /// Original instructions and bounded controls are retained alongside
     /// tools/spatial_oracle/fv_cell_attack/zone_cost.json.
-    pub(crate) fn bridge_cell_for_hierarchy_zone(
+    pub fn bridge_cell_for_hierarchy_zone(
         &self,
         terrain: &ResolvedTerrainGrid,
         original: (u16, u16),
@@ -926,7 +982,7 @@ impl ZoneGrid {
         zone: ZoneId,
         bounds: Option<crate::map::playfield::PlayfieldBounds>,
     ) -> Result<(u16, u16), String> {
-        use crate::sim::cell_rect::{
+        use crate::sim::sim_geo::{
             CellRef, cell_is_in_playfield_height_aware, get_cellclass_fallback,
         };
         use crate::util::direction::DIRECTION_DELTAS;
@@ -1033,7 +1089,7 @@ impl ZoneGrid {
         Ok((0, 0))
     }
 
-    pub(crate) fn movement_classes_match(&self, terrain: &ResolvedTerrainGrid) -> bool {
+    pub fn movement_classes_match(&self, terrain: &ResolvedTerrainGrid) -> bool {
         let base = &self.base_topology;
         base.movement_classes.len() == self.width as usize * self.height as usize
             && (0..self.height).all(|y| {
@@ -1051,7 +1107,7 @@ impl ZoneGrid {
     /// visible to earlier ordered neighbor repairs.
     /// Whether the cell's retained class and level already match `terrain`;
     /// a shared copy (docs/en/sim-thread.md) is then left shared.
-    pub(crate) fn base_cell_attributes_current(
+    pub fn base_cell_attributes_current(
         &self,
         terrain: &ResolvedTerrainGrid,
         x: u16,
@@ -1067,7 +1123,7 @@ impl ZoneGrid {
                 == Some(&terrain.cell(x, y).map_or(0, |cell| cell.level))
     }
 
-    pub(crate) fn refresh_base_cell_attributes_at(
+    pub fn refresh_base_cell_attributes_at(
         &mut self,
         terrain: &ResolvedTerrainGrid,
         x: u16,
@@ -1094,7 +1150,8 @@ impl ZoneGrid {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn base_movement_class_at(&self, x: u16, y: u16) -> Option<u8> {
+    #[inline]
+    pub fn base_movement_class_at(&self, x: u16, y: u16) -> Option<u8> {
         if x >= self.width || y >= self.height {
             return None;
         }
@@ -1116,11 +1173,11 @@ impl ZoneGrid {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn base_topology_mut_for_test(&mut self) -> &mut zone_build::BaseZoneTopology {
+    pub fn base_topology_mut_for_test(&mut self) -> &mut zone_build::BaseZoneTopology {
         self.base_topology_mut()
     }
 
-    pub(crate) fn base_and_hierarchy_mut(
+    pub fn base_and_hierarchy_mut(
         &mut self,
     ) -> (&zone_build::BaseZoneTopology, &mut ZoneHierarchy) {
         self.invalidate_navigation_history();
@@ -1129,7 +1186,7 @@ impl ZoneGrid {
 
     /// Project one adopted base cluster through the retained raw 13-row maps.
     /// No topology, count, adjacency, or unrelated cell is rewritten.
-    pub(crate) fn project_adopted_base_cell(&mut self, cell_index: usize) {
+    pub fn project_adopted_base_cell(&mut self, cell_index: usize) {
         self.invalidate_navigation_history();
         self.rebuilt_unchanged = None;
         let Some(&cluster) = self.base_topology.zone_ids.get(cell_index) else {
@@ -1159,18 +1216,19 @@ impl ZoneGrid {
         }
     }
 
-    pub(crate) fn replace_hierarchy(&mut self, hierarchy: ZoneHierarchy) {
+    pub fn replace_hierarchy(&mut self, hierarchy: ZoneHierarchy) {
         self.invalidate_navigation_history();
         self.hierarchy = hierarchy;
+        self.hierarchy_replaces = self.hierarchy_replaces.wrapping_add(1);
     }
 
     /// Rebuild the products owned by the base connectivity pass while retaining
     /// the hierarchy's append-only identifiers for the following local patch.
-    pub(crate) fn rebuild_base_connectivity_preserving_hierarchy(
+    pub fn rebuild_base_connectivity_preserving_hierarchy(
         &mut self,
         path_grid: &PathGrid,
         resolved_terrain: &ResolvedTerrainGrid,
-        bridge_records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+        bridge_records: &[crate::sim::sim_geo::BridgeEndpointRecord],
     ) {
         self.invalidate_navigation_history();
         let signed_levels = resolved_terrain.terrain_deformation();
@@ -1220,9 +1278,10 @@ impl ZoneGrid {
 
     /// Replace the one shared route-selection hierarchy (test fixtures only).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_hierarchy(&mut self, hierarchy: ZoneHierarchy) {
+    pub fn set_hierarchy(&mut self, hierarchy: ZoneHierarchy) {
         self.invalidate_navigation_history();
         self.hierarchy = hierarchy;
+        self.hierarchy_replaces = self.hierarchy_replaces.wrapping_add(1);
     }
 
     /// O(1) reachability check: can a unit with this movement zone reach `to`
@@ -1249,6 +1308,7 @@ impl ZoneGrid {
     /// whose endpoint is in the map border outside the playfield rect. Player
     /// effect: the unit refuses an order retail accepts. Frequency: map-edge
     /// clicks only. Downstream risk: none; both are head-of-function predicates.
+    #[inline]
     pub fn can_reach(
         &self,
         mz: MovementZone,
@@ -1265,7 +1325,8 @@ impl ZoneGrid {
     }
 }
 
-pub(crate) fn cell_is_in_native_map_diamond(
+#[inline]
+pub fn cell_is_in_native_map_diamond(
     coord: (i32, i32),
     map_size_width: i32,
     map_size_height: i32,
@@ -1279,6 +1340,43 @@ pub(crate) fn cell_is_in_native_map_diamond(
 
 // Tests are declared in zone/mod.rs (zone_map_tests.rs).
 
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
+#[cfg(any(test, feature = "test-support"))]
+pub fn terrain_from_zone_classes(
+    width: u16,
+    height: u16,
+    classes: &[u8],
+    levels: &[u8],
+) -> ResolvedTerrainGrid {
+    use crate::map::resolved_terrain::zone_class;
+    assert_eq!(classes.len(), width as usize * height as usize);
+    assert_eq!(levels.len(), classes.len());
+    let cells = classes
+        .iter()
+        .zip(levels)
+        .enumerate()
+        .map(|(index, (&zone_type, &level))| {
+            let rx = (index % width as usize) as u16;
+            let ry = (index / width as usize) as u16;
+            let mut cell = crate::map::resolved_terrain::test_flat_cell(rx, ry);
+            cell.level = level;
+            cell.zone_type = zone_type;
+            cell.outside_playfield = zone_type == zone_class::OUTSIDE;
+            cell.land_type = if zone_type == zone_class::WATER {
+                crate::sim::pathfinding::passability::LandType::Water.as_index()
+            } else if zone_type == zone_class::BEACH {
+                crate::sim::pathfinding::passability::LandType::Beach.as_index()
+            } else {
+                crate::sim::pathfinding::passability::LandType::Clear.as_index()
+            };
+            cell.ground_walk_blocked = false;
+            cell.terrain_object_blocks = false;
+            cell.overlay_blocks = false;
+            cell
+        })
+        .collect();
+    ResolvedTerrainGrid::from_cells(width, height, cells)
+}
+
+#[cfg(all(test, tests_sim_pathfinding))]
 #[path = "zone_history_hash_tests.rs"]
 mod history_hash_tests;

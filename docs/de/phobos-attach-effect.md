@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, um `[AttachEffectTypes]` zu registrieren, diese Effekte von Sprengköpfen und TechnoTypes hinzuzufügen und die Werte, Waffen, Tönungen, Abwürfe und Blöcke für kritische Treffer zu lesen, die jeder Effekt enthält. Standard-Builds haben nirgendwo im Spiel einen Anhängevektor, Instanzlebenszyklus oder Waffenauslöser.
+Dieses Merkmal ist in jedem Build enthalten. Es registriert `[AttachEffectTypes]`, hängt diese Effekte von Sprengköpfen, Waffen und TechnoTypes an und liest die Werte, Waffen, Tönungen, Abwürfe und Blöcke für kritische Treffer jedes Effekts nur dann, wenn der Phobos-Schalter des Spiels an ist: `[VERA] Phobos=`, die Optionseinstellung, `[General] Phobos=` oder ein Phobos-eigener Schlüssel in den geladenen Regeln (siehe [Phobos](phobos.md)). Mit Retail-Daten ist der Schalter aus; ein Standardspiel hat keinen Anhängevektor, Instanzlebenszyklus oder Waffenauslöser und spielt wie `gamemd.exe`.
 
 ```ini
 [AttachEffectTypes]
@@ -16,18 +16,22 @@ Ein Build mit `--features phobos` ist nötig, um `[AttachEffectTypes]` zu regist
 
 [EXAMPLEBUFF]                       ; AttachEffectType
 Duration=0                          ; game frames; negative = indefinite
-Duration.ApplyFirepowerMult=no      ; fold FirepowerMultiplier into Duration
+Duration.ApplyFirepowerMult=no      ; invoker firepower folds into the refreshed duration
+Duration.ApplyArmorMultOnTarget=no  ; target armor divides the refreshed duration
 Cumulative=no                       ; same-type instances stack
 Cumulative.MaxCount=0               ; 0 = uncapped
 Powered=no                          ; an unpowered carrier pauses the effect
-Cloakable=no                        ; the effect hides while the carrier is cloaked
+Cloakable=no                        ; the carrier gains cloak ability
 ForceDecloak=no                     ; attach decloaks the carrier
 Unkillable=no                       ; clamps lethal damage; the carrier survives
 PenetratesIronCurtain=no
-AllowTransfer=                      ; move to a passenger/convert recipient
-AllowTransfer.Convert=              ; move across a type conversion
+AllowTransfer=                      ; retained; no transfer site consumes it
+AllowTransfer.Convert=              ; retained; no transfer site consumes it
 Animation=                          ; AnimType shown on the carrier
-Animation.ResetOnReapply=no
+Animation.ResetOnReapply=no         ; refresh kills and recreates the AnimClass
+Animation.TemporalAction=none       ; none/hides/temporal/paused/pausedtemporal
+CumulativeAnimations=               ; per layer count, in attach order
+CumulativeAnimations.RestartOnChange=yes ; no changes type in place
 Animation.UseInvokerAsOwner=no
 Animation.HideIfAttachedWith=       ; hide while these AttachEffectTypes are held
 Tint.Color=255,0,0                  ; 0..255 per channel
@@ -49,9 +53,8 @@ Crit.Multiplier=1.0                 ; critical-hit block, see the crit page
 Crit.ExtraChance=0.0
 Crit.AllowWarheads=
 Crit.DisallowWarheads=
-DisableWeapons=no
-AffectsTarget=All                   ; None/Land/Water/NoContent/Infantry/Unit/
-                                    ; Building/Aircraft/All/AllCells/AllTechnos
+DisableWeapons=no                   ; active effect answers Rearm
+AffectsTarget=All                   ; All/None/Infantry/Units/Aircraft/Buildings
 AffectTypes=                        ; only these TechnoTypes carry the effect
 IgnoreTypes=                        ; never these TechnoTypes
 Groups=                             ; ownership groups for Count gates
@@ -89,7 +92,29 @@ AttachEffect.Delays=                ; per-list-position attach delay, frames
 AttachEffect.InitialDelays=         ; per-list-position initial delay, frames
 AttachEffect.DurationOverrides=     ; per-list-position Duration override
 AttachEffect.RecreationDelays=      ; per-list-position re-create delay, frames
+OpenTopped.CheckTransportDisableWeapons= ; unset inherits [General]
+OpenTopped.UseTransportRangeModifiers=   ; unset inherits [General]
 ```
+
+Die Liste eines Landes wird bei der Erstellung eines Technos angehängt und
+nach einem Besitzerwechsel erneut, wenn `AttachOnOwnerChange=yes` gilt (oder
+der Vorgabewert `[General] AttachEffects.AttachOnOwnerChange`, wenn er fehlt):
+
+```ini
+[Americans]
+AttachEffect.AttachTypes=EXAMPLEBUFF
+AttachEffect.Delays=
+AttachEffect.InitialDelays=
+AttachEffect.DurationOverrides=
+AttachEffect.RecreationDelays=
+AttachEffect.AttachOnOwnerChange=no  ; anhängen, wenn der neue Besitzer dieses Land ist
+```
+
+`OpenTopped.CheckTransportDisableWeapons=yes` lässt einen Passagier in einem
+offenen Transporter mit `OutOfRange` ablehnen, solange die Waffen des
+Transporters deaktiviert sind (ein aktiver `DisableWeapons`-Effekt, ein
+Wasm-Modul-Modifikator oder der Ares-Timer). Der Schlüssel des TechnoTyps
+überschreibt `[General] OpenTopped.CheckTransportDisableWeapons`.
 
 Sprengköpfe haben Auswirkungen auf die Detonation:
 
@@ -97,6 +122,25 @@ Sprengköpfe haben Auswirkungen auf die Detonation:
 EXAMPLEWH
 AttachEffect.AttachTypes=EXAMPLEBUFF
 AttachEffect.DurationOverrides=
+AttachEffect.InitialDelays=          ; per-list-position first delay
+AttachEffect.CumulativeSourceMaxCount=-1   ; negative = no cap
+AttachEffect.CumulativeRefreshAll=no
+AttachEffect.CumulativeRefreshAll.OnAttach=no
+AttachEffect.CumulativeRefreshSameSourceOnly=no
+AttachEffect.ReplaceLongerDuration=
+AttachEffect.RemoveTypes=
+AttachEffect.RemoveGroups=
+AttachEffect.CumulativeRemoveMinCounts=
+AttachEffect.CumulativeRemoveMaxCounts=
+```
+
+Waffen hängen Effekte beim Feuern an (`TechnoClass_FireAt_BeforeTruelyFire`):
+
+```ini
+[SOMEWEAPON]
+AttachEffect.AttachTypes=EXAMPLEBUFF
+AttachEffect.DurationOverrides=      ; per-list-position Duration override
+AttachEffect.InitialDelays=          ; per-list-position first delay
 AttachEffect.CumulativeSourceMaxCount=-1   ; negative = no cap
 AttachEffect.CumulativeRefreshAll=no
 AttachEffect.CumulativeRefreshAll.OnAttach=no
@@ -129,20 +173,39 @@ AttachEffect.IgnoreFromSameSource=no
 AttachEffect.SameSourceOnly=no            ; match only same-source instances
 ```
 
+Die Dauerfaktoren lesen die vorhandenen Kampfstufen. Jeder Typ-Schlüssel ist ein Phobos-Nullable: fehlt er, gilt der globale Stockwert. Die Stufen folgen `[General] Phobos=`, `no` hält sie also auch bei vorhandenen Schlüsseln heraus.
+
+```ini
+[CombatDamage]
+OpenTransport.DamageMultiplier=1.0   ; global für die eigene Stufe des Passagiers
+[BFRT]
+OpenTopped.DamageMultiplier=         ; die Open-Topped-Stufe des Transports
+[E1]
+OpenTransport.DamageMultiplier=       ; die eigene Stufe des Passagiers
+[BARRACKS]
+OccupyDamageMultiplier=              ; die Besatzungsstufe eines belegbaren Gebäudes
+[BUNKER]
+BunkerDamageMultiplier=              ; die Stufe des Panzerbunkers
+```
+
+`OccupyDamageMultiplier` und `BunkerDamageMultiplier` sind `BuildingTypeExt`-Schlüssel: VERA20K liest sie nur aus einem `[BuildingTypes]`-Abschnitt, daher übernimmt ein Vehicle-/Infantry-/Aircraft-Abschnitt mit demselben Schlüssel weder den Wert noch schaltet er Phobos ein.
+
 ## Wo VERA20K es besitzt
 
 - `rules/attach_effect.rs`: der `[AttachEffectTypes]`-Katalog (`AttachEffectTypeClass`, ein `Enumerable`, dessen Einträge bei jedem erreichten Regeldurchlauf ihren eigenen Abschnitt neu lesen und dabei den vorherigen Wert für einen fehlenden Schlüssel beibehalten).
 - `rules/phobos_crit.rs` und `sim/combat/crit.rs`: der `Crit.*`-Block und der Gefechtskopfdurchgang pro Ziel; siehe [critical hits](phobos-critical-hit.md).
-- `rules/warhead_type.rs` und `rules/object_type.rs`: die Sprengkopf- und TechnoType-seitigen `AttachEffect.*`-Listen oben.
+- `rules/warhead_type.rs`, `rules/weapon_type.rs` und `rules/object_type.rs`: die Sprengkopf-, Waffen- und TechnoType-seitigen `AttachEffect.*`-Listen sowie `OpenTopped.CheckTransportDisableWeapons`.
 - `sim/attach_effect.rs`: Der Timing-Status einer Instanz und der AI-Walk pro Frame – anfängliche Verzögerung, Verzögerung bei der Neuerstellung, Daueraktualisierung, Dauertick und die Animation, die jeder Effekt zeigt (`AttachEffectClass::AI`).
+- `sim/attach_effect/combat.rs`: ein gemeinsamer `AttachEffectAttachInfo`-Durchgang für Sprengkopfdetonationen und Waffenfeuer; `sim/combat/world_fire.rs` ruft den Waffendurchgang bei `FireAt_BeforeTruelyFire` auf.
 - `sim/game_entity/attach_effect.rs`: die trägerseitigen Befestigungsstellen (`CreateAndAttach` Gate, Stacking Counts, Source House).
 - `sim/combat/world_receiver.rs`: Schadenszeit-Waffen – verfallen/Rachewaffen bei Tod (`0x702050`), reflektieren Schaden und den Durchgang pro Ziel, der AttachEffect-Listen und kritische Treffer vor dem nativen Bereichsschaden ausführt (`BulletClass_Detonate 0x46920B`, `MapClass_DamageArea 0x489286`).
-- `sim/combat/fire_error.rs` und das waffenseitige Tor: `Required`/ `Disallowed` Typen und Gruppen, Zählungen, `CheckOnFirer`, `IgnoreFromSameSource`, `SameSourceOnly`, `Required.Any`/ `Disallowed.Any`, `Required.Houses`/`Disallowed.Houses` (`TechnoClass_CanFire 0x6FC339`).
+- `sim/combat/fire_error.rs` und das waffenseitige Tor: `Required`/ `Disallowed` Typen und Gruppen, Zählungen, `CheckOnFirer`, `IgnoreFromSameSource`, `SameSourceOnly`, `Required.Any`/ `Disallowed.Any`, `Required.Houses`/`Disallowed.Houses` (`TechnoClass_CanFire 0x6FC339`); `DisableWeapons` antwortet Rearm (`0x6FC0C5`) und `OpenTopped.CheckTransportDisableWeapons` antwortet OutOfRange nach T32/T33 und vor T34 (`0x6FC5C7`).
 - Darstellung: Der Tönungsblock speist die vorhandene Schadens-Tönungsspur; der `ForceDecloak` eines Trägers durchläuft die Original-Cloak-Übergänge.
 
 ## Reste
 
 - `LaserTrail.Type` wird als Rohschlüsseltext beibehalten: VERA20K hat noch keinen LaserTrail-Katalog oder Trail-Besitzer, daher wird kein Trail gezeichnet.
 - `AllowTransfer` wird beibehalten (`Nullable<bool>`, `AllowTransfer.Convert` daneben), aber noch keine Übertragungsstelle verbraucht es.
-- `Duration.ApplyFirepowerMult` faltet einen Feuerkraftmultiplikator in die Dauer ein, so wie der Leser ihn speichert; `ArmorMultiplier` faltet sich auf die Rüstung des Ziels, der Besitzer der gemeinsamen Kampfstatistiken faltet bereits Ares-Anhänge durch.
+- `Duration.ApplyFirepowerMult` und `Duration.ApplyArmorMultOnTarget` falten die aktuelle Feuerkraft des Aufrufers und die aktuelle Panzerung des Ziels in `RefreshDuration`, auch bei einer Override-Dauer. Eine aktualisierte Animation folgt `Animation.ResetOnReapply`; ein temporal eingefrorenes Ziel wendet `Animation.TemporalAction` in seinem Temporal-Durchlauf an; und eine kumulative Liste mit `CumulativeAnimations.RestartOnChange=no` ändert den Typ der vorhandenen AnimClass an Ort und Stelle und behält den Prozentwert durch `End`. `DiscardOn.OwnerChange.IgnoreRevertOnExit` liest das Transport-Exit-Revert-Latch, aber VERA20K setzt `Passengers.SyncOwner_RevertOnExit` derzeit nirgends, sodass dieser Zweig bis zum Producer ruht.
+- Der Dauer-Panzerungsfaktor faltet jetzt die Einheitenpanzerung, die Kategorie-Panzerung des Besitzerlandes, das unbedingte AttachEffect-Produkt und die STRONGER-Rangstufe; bei der Konstruktion multipliziert zusätzlich der eigene unbedingte `ArmorMultiplier` des neuen Typs in diesen Divisor, und ein erneutes Anhängen wendet seinen eigenen `DurationOverrides`-Wert an. Der bedingte AttachEffect-Panzerungszweig, dessen Chance pro Effekt mit Sprengkopf und Quellhaus gezogen wird, fehlt noch. Der Feuerkraftfaktor faltet jetzt die Besatzungs-, Bunker- und typbezogenen Open-Topped-/Transport-Stufen über ihren Globals.
 - Der Pro-Ziel-Pass läuft nur im normalen Schadensarm der Kugeldetonation und `DamageArea`; ein Sprengkopf an einem Spezialarm (Ivan-Bombe, Gedankenkontrolle, Zeit-, Bewegungs-, ...) überspringt seine zielbezogenen Effekte und Präfixzüge.

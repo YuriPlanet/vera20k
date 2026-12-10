@@ -29,6 +29,8 @@ ska gå.
 
 Fastnat? Läs [hjälpsidan](https://vera20k.org/sv/help).
 
+Spelar du på en Android-telefon eller surfplatta med 64-bitars ARM? Från v0.4.8 hämtar du APK-filen från [Android-releaserna](https://github.com/YuriPlanet/vera20k-shell/releases).
+
 Spelar du på en Nintendo Switch? Testa den inofficiella [homebrew-porten](https://gitee.com/chumenzuoguai/vera20k-switch/releases) av chumenzuoguai.
 
 Spelar du på en HarmonyOS-dator? Testa den inofficiella [HRA20K-porten](https://github.com/IChuJianI/HRA20K/releases) av IChuJianI.
@@ -47,7 +49,9 @@ VERA20K framåt.
 Underhållarna hjälper till med granskning, integrering och sammanslagning. Du får fullt
 erkännande för ditt bidrag. Se [CONTRIBUTING.md](../../CONTRIBUTING.md) för villkor för bidrag.
 
-Administratörer: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
+Administratörer: [Halvor Nikolai Rusten](https://github.com/hrusten), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [Norrapat Nimmanee](https://github.com/icharge)
+
+Underhållare: [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [zzzzzzzh321](https://github.com/zzzzzzzh321), [八音盒](https://github.com/1372704087), [hathlife](https://github.com/hathlife), [IronShock](https://github.com/IronShock)
 
 Diskussionen sker på [Discord](https://discord.gg/kmjRUn5m5F) och i QQ-gruppen (1097193563).
 
@@ -64,6 +68,15 @@ Denna uppdelning stöder deterministiskt spel.
 Pilarna visar dataflödet:
 
 ![Applikationen skickar kommandon till simuleringen, som returnerar världstillståndet; applikationen skickar renderingsdata till renderingen.](../images/architecture.sv.png)
+
+### Motor och plattformsskal
+
+Det här repot är motorn. För varje plattform innehåller det bara Rust-ingångspunkten och den nativa halvan av bryggan till plattformen, ingen plattformsapp. Ett plattformsskal bygger appen runt motorn: plattformsprojektet, koden i plattformens språk som motorn anropar (Kotlin, Swift, ArkTS och så vidare), ikoner och andra apptillgångar, paketering, signering och appens releaser.
+
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) innehåller de officiella skalen: Android i dag, med iOS, HarmonyOS, Nintendo Switch och Linux på ARM planerade.
+- Andra appar som bäddar in motorn, till exempel VERA20K-launcherns Android-app, är egna skal och byggs direkt mot det här repot.
+
+Skrivbordsinstallationerna för Windows, macOS och Linux byggs fortfarande här.
 
 ## Bygg och kör
 

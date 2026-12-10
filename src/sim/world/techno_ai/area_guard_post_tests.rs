@@ -285,6 +285,7 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
     assert!(mission_ready_to_commence(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -339,6 +340,8 @@ fn an_empty_harrier_given_move_then_guard_uses_enter_cadence_after_idle() {
         sim.playfield_size_height(),
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.miners,
+        &sim.substrate.slave_managers,
         &sim.bombs,
         &sim.substrate.voxel_anims,
         &sim.interner,

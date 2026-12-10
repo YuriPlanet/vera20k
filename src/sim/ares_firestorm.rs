@@ -102,7 +102,7 @@ const ANIM_Z_ADJUST: i32 = -10;
 /// `HouseExt::IsAnyFirestormActive` (`0x100C19F4`, saved with the House
 /// globals by `10021AC0`/`10022400`), the gate of every firestorm hook.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct FirestormHouses {
+pub struct FirestormHouses {
     active: BTreeSet<InternedId>,
 }
 
@@ -1058,6 +1058,38 @@ fn ares_immolate_bullet(
 /// left for the world caller ([`CallFollowUp::ImmolateVictim`]). A
 /// bridge the burn changes reaches the frame's end through the damage
 /// commit's navigation request.
+/// Read-only check whether [`ares_foot_firestorm`] would act on Foot `id`
+/// during its AI visit. Returns `false` in O(1) when no house has an active
+/// Firestorm.
+pub(crate) fn ares_foot_firestorm_could_apply(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    ares_firestorm: &crate::sim::ares_firestorm::FirestormHouses,
+    id: u64,
+    rules: &RuleSet,
+) -> bool {
+    if !ares_firestorm.any_active() || !ares_firestorm_burns(entities, interner, id, rules) {
+        return false;
+    }
+    let Some(entity) = entities.get(id) else {
+        return false;
+    };
+    if !entity.is_object_alive() {
+        return false;
+    }
+    let Some(wall) = ares_cell_building(
+        occupancy,
+        resolved_terrain,
+        i32::from(entity.position.rx()),
+        i32::from(entity.position.ry()),
+    ) else {
+        return false;
+    };
+    ares_is_active_firestorm_wall(entities, interner, ares_firestorm, wall, None, rules)
+}
+
 pub(crate) fn ares_foot_firestorm(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,

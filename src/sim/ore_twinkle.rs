@@ -60,7 +60,7 @@ pub(crate) struct OreTwinkleReceipt {
 /// synthetic `Full_Init`'s setup before any generator constructor; the later
 /// post-`Post_Map_Init` setup then skips. Set once per load, never cleared.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct PostLoadGasCloud {
+pub struct PostLoadGasCloud {
     constructed: bool,
 }
 

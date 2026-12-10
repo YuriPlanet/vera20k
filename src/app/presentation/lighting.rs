@@ -464,7 +464,6 @@ fn rgb565_word([red, green, blue]: [u8; 3]) -> u16 {
 
 /// `TechnoExt::ApplyCustomTintValues`'s viewer bucket: the owner's own draw
 /// takes Owner, an ally's Allies and anyone else's Enemies.
-#[cfg(feature = "phobos")]
 fn tint_bucket(
     owner: crate::sim::intern::InternedId,
     viewer: Option<crate::sim::intern::InternedId>,
@@ -491,37 +490,28 @@ pub(crate) fn shield_tint(
     simulation: &Simulation,
     rules: &RuleSet,
 ) -> (u16, i32) {
-    #[cfg(feature = "phobos")]
-    {
-        let Some(shield) = entity.shield().filter(|shield| shield.is_active()) else {
-            return (0, 0);
-        };
-        let Some(shield_type) = rules.shield_type(shield.type_name()) else {
-            return (0, 0);
-        };
-        if !shield_type.has_tint() {
-            return (0, 0);
-        }
-        let bucket = viewer_bucket(entity, simulation);
-        if !shield_type.tint_visible_to_houses().contains(bucket) {
-            return (0, 0);
-        }
-        let word = shield_type
-            .tint_color()
-            .map_or(0, |(red, green, blue)| rgb565_word([red, green, blue]));
-        let intensity = (shield_type.tint_intensity() * 1000.0) as i32;
-        (word, intensity)
+    let Some(shield) = entity.shield().filter(|shield| shield.is_active()) else {
+        return (0, 0);
+    };
+    let Some(shield_type) = rules.shield_type(shield.type_name()) else {
+        return (0, 0);
+    };
+    if !shield_type.has_tint() {
+        return (0, 0);
     }
-    #[cfg(not(feature = "phobos"))]
-    {
-        let _ = (entity, simulation, rules);
-        (0, 0)
+    let bucket = viewer_bucket(entity, simulation);
+    if !shield_type.tint_visible_to_houses().contains(bucket) {
+        return (0, 0);
     }
+    let word = shield_type
+        .tint_color()
+        .map_or(0, |(red, green, blue)| rgb565_word([red, green, blue]));
+    let intensity = (shield_type.tint_intensity() * 1000.0) as i32;
+    (word, intensity)
 }
 
 /// `ApplyCustomTintValues`'s viewer bucket: the current player sees its own
 /// objects as Owner, an ally's as Allies and anyone else's as Enemies.
-#[cfg(feature = "phobos")]
 fn viewer_bucket(
     entity: &crate::app::presentation::frame::ObjectRecord,
     simulation: &Simulation,
@@ -555,7 +545,6 @@ fn viewer_bucket(
 /// the owner's custom tint to an owner-attached animation; building slot anims
 /// already take it, ordinary attached anims (AttachEffect and parachutes) do
 /// not yet.
-#[cfg(feature = "phobos")]
 pub(crate) fn attach_effect_tint(
     entity: &crate::app::presentation::frame::ObjectRecord,
     simulation: &Simulation,
@@ -634,7 +623,6 @@ pub(crate) fn custom_tint(
     rules: &RuleSet,
 ) -> (u16, i32) {
     let base = shield_tint(entity, simulation, rules);
-    #[cfg(feature = "phobos")]
     let base = {
         let (effect_word, effect_intensity) = attach_effect_tint(entity, simulation, rules);
         (base.0 | effect_word, base.1 + effect_intensity)
@@ -1556,7 +1544,11 @@ impl MatchLighting {
                     self.queue_area(old.as_ref(), self.detail_level, &mut dirty);
                     self.queue_area(source.as_ref(), self.detail_level, &mut dirty);
                 }
-                LightingEvent::Radiation { site, center, source } => {
+                LightingEvent::Radiation {
+                    site,
+                    center,
+                    source,
+                } => {
                     let old = match source {
                         Some(source) => self.radiation.insert(*site, source.clone()),
                         None => self.radiation.remove(site),

@@ -45,7 +45,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
@@ -272,7 +272,7 @@ pub(crate) fn unit_damage_response(
     fog: &FogState,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -338,6 +338,7 @@ pub(crate) fn unit_damage_response(
     };
     if !(object.harvester || object.weeder)
         || unit.techno_pip_fill_level(
+            substrate.miners.get(id),
             object,
             rules,
             capture_effective_count(&substrate.entities, interner, id, rules),
@@ -395,6 +396,7 @@ pub(crate) fn unit_damage_response(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             interner,
             houses,
             terrain,

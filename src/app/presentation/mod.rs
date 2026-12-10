@@ -36,7 +36,6 @@ pub(crate) mod overlay_index;
     expect(dead_code, reason = "only the Android touch HUD and the Phobos placement ghost use it")
 )]
 pub(crate) mod placement_geometry;
-#[cfg(feature = "phobos")]
 pub(crate) mod placement_preview;
 pub(crate) mod radial_indicators;
 pub(crate) mod radiation_beams;
@@ -50,9 +49,7 @@ pub(crate) mod sidebar_render;
 pub(crate) mod sidebar_surface;
 pub(crate) mod sidebar_text;
 pub(crate) mod state;
-#[cfg(feature = "phobos")]
 pub(crate) mod sw_sidebar;
-#[cfg(feature = "phobos")]
 pub(crate) mod sw_sidebar_build;
 pub(crate) mod super_timer_groups;
 pub(crate) mod super_timers;

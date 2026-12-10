@@ -176,6 +176,10 @@ fn show_skirmish_flags(
     let entries = maps.catalog().shell_maps();
     let flag = |slot: usize| {
         if slot == 0 {
+            // VERA: an observing player shows the network rooms' observer flag.
+            if shell.player_observer {
+                return flag_pcx_for_side_item_data(-3);
+            }
             let (random, country) = (shell.player_country_random, shell.player_country);
             return flag_name_for_country_choice(&shell.country_catalog, random, country);
         }
@@ -397,7 +401,7 @@ pub(crate) fn render_skirmish_shell(
     destination: &wgpu::Texture,
 ) -> anyhow::Result<SkirmishShellAction> {
     let color = state.renderer.shell_surface_presenter.source_render_view();
-    let depth = state.renderer.depth_target.view().clone();
+    let depth = state.renderer.depth_target.surface_view().clone();
     let action = render_skirmish_shell_to_target(
         state,
         encoder,
@@ -601,8 +605,8 @@ pub(crate) fn render_skirmish_shell_to_target(
         .and_then(|index| state.maps.catalog().shell_maps().get(index));
     // Read the picture's run here, while only the catalog is borrowed: the
     // page paints and mutates its own state before the text is collected.
-    // Only Android's black box says what it waits for, as its helper waits for
-    // the page's entrance before it starts; elsewhere the box stays plain.
+    // Only Android's box says what it waits for, as its helper waits for the
+    // page's entrance before it starts; elsewhere the box stays plain.
     let hd_picture_pending = cfg!(target_os = "android")
         && preview::selected_record_file_name(&state.frontend, &state.maps)
             .is_some_and(|name| crate::app::map_picture::drawing_map(state.maps.pictures(), name));
@@ -1151,8 +1155,12 @@ pub(crate) fn render_skirmish_shell_to_target(
         .create_instance_buffer(&state.renderer.gpu, &marker_label_instances);
     state.renderer.batch_renderer.update_camera(
         &state.renderer.gpu,
-        state.renderer.render_width(&state.frontend.screen) as f32,
-        state.renderer.render_height(&state.frontend.screen) as f32,
+        state
+            .renderer
+            .window_chrome_width(&state.frontend.screen) as f32,
+        state
+            .renderer
+            .window_chrome_height(&state.frontend.screen) as f32,
         0.0,
         0.0,
         1.0,
@@ -1299,7 +1307,7 @@ pub(crate) fn render_skirmish_shell_to_target(
             *count,
         );
     }
-    let target = state.renderer.render_size(&state.frontend.screen);
+    let target = state.renderer.window_chrome_size(&state.frontend.screen);
     crate::render::shell_text::draw_clipped(
         &mut pass,
         &state.renderer.batch_renderer,

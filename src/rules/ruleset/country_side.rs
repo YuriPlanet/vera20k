@@ -32,6 +32,16 @@ impl RuleSet {
             .is_some_and(|country| country.multiplay_passive)
     }
 
+    /// Phobos `HouseTypeExt::DisguiseBlinkingVisibility`, or `None` when the
+    /// country has no override and `[General]` should decide.
+    pub fn country_disguise_blinking_visibility(
+        &self,
+        id: &str,
+    ) -> Option<crate::rules::phobos_shields::AffectedHouse> {
+        self.country_rules(id)
+            .and_then(|country| country.disguise_blinking_visibility)
+    }
+
     /// Ares `File.Flag=` (stock/unknown defaults included). None in a stock
     /// game, where the shell keeps its fixed flag table.
     pub fn country_flag(&self, id: &str) -> Option<&str> {
@@ -505,21 +515,20 @@ impl RuleSet {
 
     /// Phobos `WarheadTypeExt::AllowDamageOnSelf.Get([General] ...)`: the
     /// warhead's own nullable value, then the global, defaulting to false.
-    #[cfg(feature = "phobos")]
+    /// The whole answer is off when the Phobos switch is off, including a
+    /// `[General] Phobos=no` game whose sections still carry the keys.
     pub fn allow_damage_on_self_for(&self, warhead: &WarheadType) -> bool {
-        warhead
-            .allow_damage_on_self()
-            .unwrap_or(self.general.allow_damage_on_self)
-    }
-
-    /// Phobos is compiled out: the native `DamageSelf` gate stays final.
-    #[cfg(not(feature = "phobos"))]
-    pub fn allow_damage_on_self_for(&self, _warhead: &WarheadType) -> bool {
-        false
+        self.phobos()
+            && warhead
+                .allow_damage_on_self()
+                .unwrap_or(self.general.allow_damage_on_self)
     }
 
     /// Phobos `WarheadTypeExt::DecloakDamagedTargets.Get([General] ...)`: the
     /// warhead's own nullable value, then the global, defaulting to true.
+    /// This is the effective key value; the native uncloak slot applies it
+    /// only while the Phobos switch is on and keeps the retail unconditional
+    /// call otherwise. The shield path applies it under the same switch.
     pub fn decloak_damaged_targets_for(&self, warhead: &WarheadType) -> bool {
         warhead
             .decloak_damaged_targets()
@@ -581,18 +590,22 @@ impl RuleSet {
     /// when CanBeSelectedNow (vt+0x13C) answers true or its type has
     /// `UndeploysInto=` (`0x00732C61..0x00732C83`). A building's
     /// CanBeSelectedNow (`0x00459C00`) first asks `0x00465D40`, true only for
-    /// a 1x1 `UndeploysInto=` type, so retail admits exactly the
-    /// `UndeploysInto=` buildings. Phobos's hook makes `0x00465D40` answer true
-    /// during the ID match under `BuildingTypeSelectable`, with Ares loaded.
-    /// RESIDUAL: with the switch on, native still applies CanBeSelectedNow's
-    /// TechnoClass checks (`0x006FC030`); this admits every building of the
-    /// type.
+    /// a 1x1 `UndeploysInto=` type, so retail YR admits exactly the
+    /// `UndeploysInto=` buildings. RA2's ID match (game.exe `0x006F7610`)
+    /// compares IDs only, and its candidate filter (`0x006F6FE0`) has no
+    /// building test, so in RA2 mode every building of a listed type is
+    /// admitted. Phobos's hook makes `0x00465D40` answer true
+    /// during the ID match under `BuildingTypeSelectable`, with Ares and Phobos
+    /// running, which gives YR the same practical answer.
+    /// RESIDUAL: with the Phobos switch on, native still applies
+    /// CanBeSelectedNow's TechnoClass checks (`0x006FC030`); this admits every
+    /// building of the type.
     pub fn structure_type_selectable(&self, id: &str) -> bool {
-        #[cfg(feature = "phobos")]
-        {
-            if self.ares && self.general.building_type_selectable {
-                return true;
-            }
+        if self.ra2() {
+            return true;
+        }
+        if self.ares && self.phobos && self.general.building_type_selectable {
+            return true;
         }
         self.object(id)
             .is_some_and(|object| object.undeploys_into.is_some())
@@ -630,7 +643,6 @@ impl RuleSet {
 
     /// Phobos `[SIDE] SuperWeaponSidebar.*PCX=` for a native side index.
     /// Missing sides have no artwork, which is valid.
-    #[cfg(feature = "phobos")]
     pub fn side_sw_sidebar_art(
         &self,
         index: i32,

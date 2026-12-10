@@ -19,85 +19,20 @@ use crate::skirmish_launch::{LaunchStartPosition, SkirmishLaunchSession};
 use crate::util::native_x87::{X87Chop53, sqrt_approx_f32};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Copy)]
-pub struct NativeStartBounds {
-    pub min_rx: u16,
-    pub min_ry: u16,
-    pub width: u16,
-    pub height: u16,
-}
+pub use crate::sim::sim_geo::NativeStartBounds;
 
-impl NativeStartBounds {
-    /// Construct the post-Resize cell-array rectangle directly from parsed
-    /// `[Map] Size`, before Fill has produced a resolved terrain grid.
-    pub fn from_map_header(header: &MapHeader) -> Option<Self> {
-        // Keep pre-Fill admission with the map owner's selected grid capacity.
-        if !header.fits_cell_grid() {
-            return None;
-        }
-        let extent = header.width.checked_add(header.height)?;
-        let extent = u16::try_from(extent).ok()?;
-        (extent > 1).then_some(Self {
-            min_rx: 1,
-            min_ry: 1,
-            width: extent - 1,
-            height: extent - 1,
-        })
-    }
-
-    /// gamemd-derived: active YR start placement is bounded by the MapClass
-    /// CELL-ARRAY rect, never by `LocalSize=`. `MapClass::Resize @ 0x00565C10` writes
-    /// `MapClass+0x124..0x130` as `(1, 1, SizeW+SizeH-1, SizeW+SizeH-1)`, and
-    /// both `ScenarioClass__Gather_Start_Positions @ 0x00688380` (deficient
-    /// seed block `0x00688528..0x0068857C`) and
-    /// `Try_Unlimbo_Object_At_Or_Near_Cell @ 0x00688ED0` (fallback probe clamp)
-    /// read exactly those four fields. Playable-area
-    /// acceptance is the separate isometric-diamond predicate
-    /// (`cell_rect::cell_is_in_playfield_height_aware`); `LocalSize=` feeds that test's
-    /// band constants only, never an axis-aligned bound. Treating LocalSize
-    /// as a cell rectangle here previously rejected most authored starts and
-    /// clamped every displaced MCV onto the false edge.
-    pub fn from_session(session: &ScenarioSession, terrain: &ResolvedTerrainGrid) -> Self {
-        // `session.map_width/height` hold the canonical cell-array extent
-        // (~SizeW+SizeH), so the native rect side is that extent minus one.
-        // Sessions without header data (headless fixtures) fall back to the
-        // terrain grid extent — VERA-internal, same shape.
-        let (extent_x, extent_y) = if session.map_width() != 0 && session.map_height() != 0 {
-            (session.map_width(), session.map_height())
-        } else {
-            (terrain.width(), terrain.height())
-        };
-        Self {
-            min_rx: 1,
-            min_ry: 1,
-            width: extent_x.saturating_sub(1),
-            height: extent_y.saturating_sub(1),
-        }
-    }
-
-    /// The inclusive test native walks make against `+0x124..+0x130`:
-    /// `left <= x <= left + width`, and the same for y. Both CABHUT tails
-    /// walk inside it (repair `0x005738B1`, death `0x005744F7..0x00574531`).
-    pub(crate) fn contains(self, at: (i16, i16)) -> bool {
-        let (left, top) = (i32::from(self.min_rx), i32::from(self.min_ry));
-        (left..=left + i32::from(self.width)).contains(&i32::from(at.0))
-            && (top..=top + i32::from(self.height)).contains(&i32::from(at.1))
-    }
-
-    pub(super) fn max_rx(self) -> u16 {
-        self.min_rx.saturating_add(self.width.saturating_sub(1))
-    }
-
-    pub(super) fn max_ry(self) -> u16 {
-        self.min_ry.saturating_add(self.height.saturating_sub(1))
-    }
-
-    pub(crate) fn clamp(self, rx: i32, ry: i32) -> (u16, u16) {
-        (
-            rx.clamp(i32::from(self.min_rx), i32::from(self.max_rx())) as u16,
-            ry.clamp(i32::from(self.min_ry), i32::from(self.max_ry())) as u16,
-        )
-    }
+/// Construct [`NativeStartBounds`] from the live [`ScenarioSession`] extents,
+/// falling back to `terrain` dimensions in mapless headless fixtures.
+pub fn native_start_bounds_from_session(
+    session: &ScenarioSession,
+    terrain: &ResolvedTerrainGrid,
+) -> NativeStartBounds {
+    let (extent_x, extent_y) = if session.map_width() != 0 && session.map_height() != 0 {
+        (session.map_width(), session.map_height())
+    } else {
+        (terrain.width(), terrain.height())
+    };
+    NativeStartBounds::from_extents(extent_x, extent_y)
 }
 
 /// Build the native multiplayer-start vector before assigning houses.

@@ -1158,7 +1158,7 @@ impl Simulation {
         true
     }
 
-    fn choose_anim_rate(
+    pub(crate) fn choose_anim_rate(
         session: &ScenarioSession,
         scenario_rng: &mut SimRng,
         config: &AnimTypeRuntimeConfig,

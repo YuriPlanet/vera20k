@@ -32,6 +32,7 @@ mod anim_translucency_gpu_tests;
 #[cfg(all(test, tests_app_presentation_render))]
 mod bridge_shadow_gpu_tests;
 mod build_instances;
+mod building_anim_depth;
 #[cfg(all(test, tests_app_presentation_render))]
 mod building_bracket_gpu_tests;
 #[cfg(all(test, tests_app_presentation_render))]
@@ -350,6 +351,7 @@ pub(crate) fn render_game(
         state.renderer.render_width(&state.frontend.screen) as f32,
         state.renderer.render_height(&state.frontend.screen) as f32,
     );
+    state.renderer.ensure_depth_target((sw as u32, sh as u32));
     // What this picture draws of the world (`presentation::frame`).
     state.match_state.sim_runtime.ensure_frame();
     // The sidebar chrome of the side the local player draws, built on the
@@ -879,20 +881,14 @@ pub(crate) fn render_game(
     let rules = sim_runtime
         .map(|runtime| &runtime.resources.rules)
         .or(state.shell_rules.rules());
-    let show_power_plant_enhancer_range = {
-        #[cfg(feature = "phobos")]
-        {
-            rules.is_some_and(|rules| rules.power_plant_enhancer.show_range)
-                && state
-                    .match_state
-                    .match_presentation
-                    .show_power_plant_enhancer_range
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            false
-        }
-    };
+    let show_power_plant_enhancer_range = rules.is_some_and(|rules| {
+        rules.phobos()
+            && rules.power_plant_enhancer.show_range
+            && state
+                .match_state
+                .match_presentation
+                .show_power_plant_enhancer_range
+    });
     let match_presentation = &mut state.match_state.match_presentation;
     let radials = crate::app::presentation::radial_indicators::build(
         simulation,
@@ -1389,7 +1385,7 @@ fn upload_to_gpu(
         sounds,
     );
     let mut message_hud = std::mem::take(&mut state.match_state.match_presentation.message_hud);
-    let (message_fill, message_text) = crate::app::input::messages::build_message_instances(
+    let (mut message_fill, mut message_text) = crate::app::input::messages::build_message_instances(
         &state.platform.ime,
         &state.renderer.bit_font,
         &state.frontend.screen,
@@ -1400,7 +1396,7 @@ fn upload_to_gpu(
     let verdict = crate::app::presentation::outcome_banner::visible_verdict(&state.match_state);
     let mut banner_huds =
         std::mem::take(&mut state.match_state.match_presentation.outcome_banner_huds);
-    let (outcome_shape, outcome_text) = match verdict {
+    let (mut outcome_shape, mut outcome_text) = match verdict {
         Some(kind) => crate::app::presentation::outcome_banner::instances(
             &state.platform,
             &state.renderer,
@@ -1571,7 +1567,7 @@ fn upload_to_gpu(
         &state.shell_rules,
         &state.match_state.sim_runtime,
     );
-    let (build_text_fill, build_text_text) = crate::app::presentation::build_text::build_instances(
+    let (mut build_text_fill, mut build_text_text) = crate::app::presentation::build_text::build_instances(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
@@ -1580,6 +1576,28 @@ fn upload_to_gpu(
         &state.settings,
     );
     state.renderer.bit_font.set_raster(frame_raster);
+    // A subscribed whole-map viewer draws the battlefield alone
+    // (`telemetry_map_view`): its picture must carry no screen-anchored UI.
+    #[cfg(feature = "telemetry-dashboard")]
+    let map_picture = state.diag.map_view.active;
+    #[cfg(not(feature = "telemetry-dashboard"))]
+    let map_picture = false;
+    // These layers are anchored to the screen, not the world: the picture
+    // would otherwise carry the same banner, message row and timers at its
+    // centre. Normal matches never set this flag, so their UI is unchanged.
+    if map_picture {
+        message_fill.clear();
+        message_text.clear();
+        outcome_shape.clear();
+        outcome_text.clear();
+        tooltip_fill.clear();
+        tooltip_border.clear();
+        tooltip_text.clear();
+        super_timer_fill.clear();
+        super_timer_text.clear();
+        build_text_fill.clear();
+        build_text_text.clear();
+    }
     // The client modules' panels and the map's overlay (`ui.wasm`, map
     // `[VeraUI]`): laid out and painted at the frame's pixels, as the
     // sidebar's text is.
@@ -1601,19 +1619,25 @@ fn upload_to_gpu(
         Some(raster) => quads.into_iter().map(|quad| raster.quad(quad)).collect(),
         None => quads,
     });
-    // The software cursor follows them into the window, last.
+    // The software cursor follows them into the window, last. A whole-map
+    // picture carries no cursor: it would sit at the map's centre in every
+    // published frame.
     let software_cursor: std::borrow::Cow<'_, [crate::render::batch::SpriteInstance]> =
-        match crate::app::presentation::window_ui::zoom_raster(
-            &state.renderer,
-            &state.frontend.screen,
-            &state.match_state.input,
-        ) {
-            Some(raster) => ui
-                .software_cursor
-                .iter()
-                .map(|quad| raster.quad(*quad))
-                .collect(),
-            None => ui.software_cursor.as_slice().into(),
+        if map_picture {
+            Vec::new().into()
+        } else {
+            match crate::app::presentation::window_ui::zoom_raster(
+                &state.renderer,
+                &state.frontend.screen,
+                &state.match_state.input,
+            ) {
+                Some(raster) => ui
+                    .software_cursor
+                    .iter()
+                    .map(|quad| raster.quad(*quad))
+                    .collect(),
+                None => ui.software_cursor.as_slice().into(),
+            }
         };
 
     // BeaconClass::Draw's label boxes (`beacon_labels`), in frame pixels.
@@ -1760,7 +1784,6 @@ fn upload_to_gpu(
     pool.upload_strokes("ground_strokes", &ui.ground_strokes);
     pool.upload("software_cursor", &software_cursor);
     pool.upload("placement", &ui.placement);
-    #[cfg(feature = "phobos")]
     pool.upload("placement_ghost", &ui.placement_ghost);
     pool.upload_strokes("factory_rally_first", &ui.factory_rally_first);
     pool.upload_strokes("target_lines", &ui.target_line);
@@ -1788,10 +1811,10 @@ fn upload_to_gpu(
     pool.upload_following("sidebar_label_text", &sidebar.label_text, text_camera);
     pool.upload_following("sidebar_cameo_overlay", &sidebar.cameo_overlay, ui_camera);
     pool.upload_following("sidebar_text", &sidebar.text, text_camera);
-    #[cfg(feature = "phobos")]
     {
         pool.upload("sw_sidebar_chrome", &sidebar.sw_sidebar_chrome);
         pool.upload("sw_sidebar_cameo", &sidebar.sw_sidebar_cameo);
+        pool.upload("sw_sidebar_darken", &sidebar.sw_sidebar_darken);
         pool.upload("sw_sidebar_gclock", &sidebar.sw_sidebar_gclock);
         pool.upload("sw_sidebar_hover", &sidebar.sw_sidebar_hover);
         pool.upload("sw_sidebar_overlay", &sidebar.sw_sidebar_overlay);

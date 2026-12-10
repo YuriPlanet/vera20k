@@ -191,6 +191,13 @@ fn produce_cash_fires(timer: CdTimer, frame: u32) -> bool {
     timer.remaining(frame as i32) == 1
 }
 
+impl crate::sim::world::Simulation {
+    /// [`add_credits`] on `owner`'s wallet (`HouseClass::Add_Credits @ 0x004F9950`).
+    pub fn add_credits(&mut self, owner: InternedId, amount: i32) {
+        add_credits(&mut self.houses, owner, amount);
+    }
+}
+
 /// [`Economy::add_credits`](crate::sim::economy::Economy::add_credits) on
 /// `owner`'s wallet (`HouseClass::Add_Credits @ 0x004F9950`).
 pub fn add_credits(houses: &mut Houses, owner: InternedId, amount: i32) {
@@ -225,7 +232,7 @@ pub(crate) fn transact_money(houses: &mut Houses, owner: InternedId, amount: i32
 /// [`Economy::available_money`](crate::sim::economy::Economy::available_money)
 /// of `owner`'s wallet (the money interface's slot `+0x18`,
 /// `Available_Money @ 0x004F6990`); 0 for a house that does not exist.
-pub(crate) fn available_money(houses: &Houses, owner: InternedId) -> i32 {
+pub fn available_money(houses: &Houses, owner: InternedId) -> i32 {
     houses
         .get(&owner)
         .map_or(0, |house| house.economy().available_money())

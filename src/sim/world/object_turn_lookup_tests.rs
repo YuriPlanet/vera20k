@@ -25,9 +25,9 @@ fn scene() -> (Simulation, RuleSet, u64, u64) {
 
 /// The store's lookups by id during `turn`, and those its id index answered.
 fn lookups_during(sim: &mut Simulation, turn: impl FnOnce(&mut Simulation)) -> (u64, u64) {
-    let before = sim.substrate.entities.lookups();
+    let before = sim.substrate.entities.lookups_for_test();
     turn(sim);
-    let after = sim.substrate.entities.lookups();
+    let after = sim.substrate.entities.lookups_for_test();
     (after.0 - before.0, after.1 - before.1)
 }
 
@@ -74,7 +74,7 @@ fn walk_and_mech_skip_the_drive_ship_slope_lookup() {
         }));
         sim.substrate.entities.focus(1);
 
-        let before = sim.substrate.entities.lookups();
+        let before = sim.substrate.entities.lookups_for_test();
         sample_ground_locomotor_slope(
             &mut sim.substrate.entities,
             sim.map.resolved_terrain.as_ref(),
@@ -82,7 +82,7 @@ fn walk_and_mech_skip_the_drive_ship_slope_lookup() {
             1,
         );
         assert_eq!(
-            sim.substrate.entities.lookups().0 - before.0,
+            sim.substrate.entities.lookups_for_test().0 - before.0,
             1,
             "{kind:?} took the Drive/Ship slope sampler"
         );
@@ -112,6 +112,8 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
         assert!(!tank.building.is_stored());
         assert!(!tank.building_art.is_stored());
         assert!(!tank.damage_fires.is_stored());
+        assert!(!tank.seldom.crate_multipliers.is_stored());
+        assert!(!tank.phobos_attach_effects_is_stored());
     }
     let (plant, loaded_plant) = reloaded(plant);
     assert!(plant.building.is_stored());
@@ -134,6 +136,12 @@ fn a_tanks_turn_and_a_load_store_no_building_state() {
 /// such pointer, another 8, and its AutoDeath and PassengerDeletion clocks,
 /// pending death, exit-revert latch and placement history are 24 more.
 /// Moving those behind one pointer would change the save layout.
+/// Phobos AttachEffect joined every build with #5880: its instance list and
+/// derived stat cache share one sparse pointer, another 8 bytes.
+/// With #5941, boxing `low_bridge_tube_state` and `rocking` and moving the
+/// 16-byte `door` (`DoorClass`) into the seldom part shrunk `GameEntity` by
+/// 40 bytes to 688 (lowering its ceiling from 744, after #5911 also dropped
+/// the 8-byte `slave_manager` cache) and raised `Seldom` from 712 to 728 bytes.
 #[cfg(all(
     target_pointer_width = "64",
     not(any(feature = "phobos", feature = "debug-tools"))
@@ -148,7 +156,7 @@ fn the_object_record_stays_under_its_ceiling() {
         std::mem::size_of::<LocomotorState>(),
     );
     assert!(
-        main <= 744 && seldom <= 712 && loco <= 96,
+        main <= 688 && seldom <= 728 && loco <= 96,
         "GameEntity is {main} bytes, Seldom {seldom}, LocomotorState {loco}"
     );
 }

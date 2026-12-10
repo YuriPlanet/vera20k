@@ -2,6 +2,7 @@
 //! deferred delete queue, receiver fatal limbo and the smudge clearing a
 //! dying structure performs.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::team_script_vm::create_team;
 use crate::sim::team_script_vm::team_add_member;
@@ -97,7 +98,7 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
         );
         install_team_ai_registry(
             &mut sim.interner,
-            &mut sim.team_script_vm,
+            &mut *sim.team_script_vm,
             &mut sim.trigger_runtime,
             &registry,
             &rules,
@@ -110,7 +111,7 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
                     &sim.interner,
                     &sim.session,
                     &mut sim.scenario_rng,
-                    &mut sim.team_script_vm,
+                    sim.team_script_vm.vm_mut(),
                     &sim.houses,
                     sim.map.resolved_terrain.as_ref(),
                     &mut sim.trigger_runtime,
@@ -139,7 +140,7 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
                 sim.playfield_bounds(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &mut sim.substrate.entities,
+                &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
                 &mut sim.substrate.call_follow_ups,
                 &sim.substrate.voxel_anims,
                 &sim.interner,
@@ -150,7 +151,7 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
                 &sim.object_placement_scope,
                 &sim.fog,
                 &sim.house_alliances,
-                &mut sim.team_script_vm,
+                sim.team_script_vm.vm_mut(),
                 &sim.houses,
                 &sim.map,
                 &sim.ares_firestorm,
@@ -176,6 +177,7 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
         };
         assert_eq!(
             sim.team_script_vm
+                .vm()
                 .team(team)
                 .unwrap()
                 .taskforce_counts_for_test()
@@ -199,7 +201,7 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
             i32::try_from(input["game_active_byte"].as_i64().unwrap()).unwrap(),
         );
         assert!(!sim.entities().contains(member), "{input}");
-        let state = sim.team_script_vm.team(team).unwrap();
+        let state = sim.team_script_vm.vm().team(team).unwrap();
         assert_eq!(
             state.taskforce_counts_for_test().as_slice(),
             counts("after_dtor"),

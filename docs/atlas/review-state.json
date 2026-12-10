@@ -1,7 +1,7 @@
 {
   "version": 2,
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
-  "generated": "2026-12-06",
+  "generated": "2026-12-10",
   "files": {
     "en/npatch.md": {
       "status": "ok",
@@ -216,6 +216,302 @@
       "note": "AI review after Phobos building-provided self-heal implementation",
       "hash": "33adbd396873a8555ec0eabb59df2283582dbc3143fd91697d3f20b15f7b331c",
       "updated": "2026-12-06T16:11:59Z",
+      "ai": true,
+      "human": false
+    },
+    "en/extra-upgrade-crates.md": {
+      "status": "ok",
+      "note": "AI review against sim/crates, GameOptions, LAN options and save paths; front matter added and healing/LAN wording clarified",
+      "hash": "439be056c32eeb18ef1e34b80bbe774ce203b17b86a6b9a85507341d944003c3",
+      "updated": "2026-12-08T14:20:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/extra-upgrade-crates.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first disclaimer kept",
+      "hash": "67b0b09f7f9c4a8aab04d70691a83fb175def2dc963e7fadcd442521cee43cf9",
+      "updated": "2026-12-08T14:20:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/extra-upgrade-crates.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first disclaimer kept",
+      "hash": "049b0f95badbd8f503e55e9e7cff6c3466a8c412530d204acde8b3ba27a2a370",
+      "updated": "2026-12-08T14:20:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/upgrade-crate-limit.md": {
+      "status": "ok",
+      "note": "AI review against sim/crates, the limit clamp and LAN/save paths; front matter added and LAN wording limited to the room box",
+      "hash": "b5708f544c99c033167fca72589bc19bef245c0516979c314cb97d03af7d4bc8",
+      "updated": "2026-12-08T15:05:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/upgrade-crate-limit.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "5c501f10de5fc8aa7b9b4a0774446ee050262f2a910b59870a671281635ecec3",
+      "updated": "2026-12-08T15:05:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/upgrade-crate-limit.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "fd8795b11f211fd89d34dc1615cd36daa6c78df80ddaef0593c83b3cf2c94a75",
+      "updated": "2026-12-08T15:05:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/webm-movies.md": {
+      "status": "ok",
+      "note": "AI review against webm_file parsing, movie lookup, playback lookahead, browser gating and the movies_webm tool; front matter added",
+      "hash": "e62d3369d3036455d13a07418d87ee9ba73e6a16153d8be08f6504d05690ad0c",
+      "updated": "2026-12-08T15:30:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/webm-movies.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "766d4b3d7ae041fde2c5774a8cbaec925b9a463f5c3884c070d356c695398856",
+      "updated": "2026-12-08T15:30:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/webm-movies.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "b38c3398fd41ee2c49a9e69e17f87ba3885e277ccd3cf54225cd3641b898846f",
+      "updated": "2026-12-08T15:30:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/guard-zone.md": {
+      "status": "ok",
+      "note": "AI review against guard_zone input, support powers, targeting, render rings and hotkeys; front matter added",
+      "hash": "433e952dec5396ea2e0bbcd651a18307cd5e2193d437d1982e5c8feef04c684a",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/guard-zone.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "fbf3529ee2a3596b76f33944e89517a3e67a3d20689d1e4837141562db6e53fe",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/guard-zone.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "2ccd9ed100d20e409860749a1472c14d4563f0e53fc5a424012736fa85c193d8",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/no-harvester-auto-attack.md": {
+      "status": "ok",
+      "note": "AI review against greatest_threat, hunter_seeker, vehicle_theft, combat_aoe and ScenarioSession; front matter added",
+      "hash": "806a3c3bfcfbdcfded7bd779ccd8e1f6f4f552bcd5d61778798bee92b33ef901",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/no-harvester-auto-attack.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "c2f99d244621c582f9a33e490c5f530c16acfd3ac6a616989ca0876fb9683406",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/no-harvester-auto-attack.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "9f854201d806311035ad10a68ab32e785f428c32a4f850063a2ecb4ed7aed1f9",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/lightning-storm-concurrency.md": {
+      "status": "ok",
+      "note": "AI review against lightning_storm instances and cap, superweapon fire, AI targeting and general rules reader; front matter added",
+      "hash": "81f219f08e671ec6fa8954fded65150ced803876e4af1f3ecf76dd69a4557244",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/lightning-storm-concurrency.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "7cf5c70a56d16e114dde842fd6535073643fd517bc7ab5ea7cff51555aabc143",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/lightning-storm-concurrency.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "6dc6b855b9e68d4c51b16795d28be8c29a826e3f4b1a626e1d2ba937994b89b2",
+      "updated": "2026-12-08T15:33:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/replay-video.md": {
+      "status": "ok",
+      "note": "AI review against the replay-video CLI, encoder, watermark, audio capture and endpoint verification; front matter added and watermark/verification wording corrected",
+      "hash": "5e36316d9cfb5366d356f1797bb6b2de2195dc2b3eccefa7f420a72f4ce20bc8",
+      "updated": "2026-12-08T15:18:45Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/replay-video.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "ed52055351fc42c3be003a6955183d1836314dd81f733511512b9c5ab5251db5",
+      "updated": "2026-12-08T15:18:45Z",
+      "ai": true,
+      "human": false
+    },
+    "de/replay-video.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "09054867030b44a4d15f54e8fa97aaa24e4980217feca99a111ee44f90d0d9d8",
+      "updated": "2026-12-08T15:18:45Z",
+      "ai": true,
+      "human": false
+    },
+    "en/ai-mass-team-phase.md": {
+      "status": "ok",
+      "note": "AI review against HouseState::set_difficulty, team_phase, AI activation and retail TeamDelays tests; front matter added and phase/production wording clarified",
+      "hash": "cdf2f6d83954aaa610f5a6c5e192a136ba2470234f269f36590ac9ee1b32c198",
+      "updated": "2026-12-08T15:24:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/ai-mass-team-phase.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine translation note kept",
+      "hash": "143932ffce738da3fbd4aa4c6328079a06b2f7eda719a115a7d76f648b5e86df",
+      "updated": "2026-12-08T15:24:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/ai-mass-team-phase.md": {
+      "status": "ok",
+      "note": "AI translation review against the English source; machine-first note kept",
+      "hash": "06e96289925a1a77cea63e4b32ec0954bde1847473753022a45f107522469bb4",
+      "updated": "2026-12-08T15:24:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-ore-spawners.md": {
+      "status": "ok",
+      "note": "AI review after runtime Phobos ore spawner port and support tags",
+      "hash": "63194dc36778ec74d286a1097c76f89d9badddb93e9282c0ec8d91e05bc2bfd5",
+      "updated": "2026-12-09T17:24:30Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-power-plant-enhancer.md": {
+      "status": "ok",
+      "note": "AI review after Phobos power plant enhancers moved into every build, with support status",
+      "hash": "8f2e7d0891f91973fe52ce5b3048ea2b2348c7c09f993bd3c2839061d8d244a5",
+      "updated": "2026-12-09T17:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-power-plant-enhancer.md": {
+      "status": "ok",
+      "note": "AI translation review after Phobos power plant enhancers moved into every build, with support status",
+      "hash": "8895e2abf54b854415692966cfa7ffaf181153605910760b5fb3832199e60422",
+      "updated": "2026-12-09T17:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-power-plant-enhancer.md": {
+      "status": "ok",
+      "note": "AI translation review after Phobos power plant enhancers moved into every build, with support status",
+      "hash": "cff0be6418fb2b2b28041d3102f1acf2359cfb0821aacc4e68bb16bc9ae517c2",
+      "updated": "2026-12-09T17:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-custom-insignia.md": {
+      "status": "ok",
+      "note": "AI review after Phobos nullable/None resets, country visibility and test-map alignment",
+      "hash": "56dad76f44325538ec9139e09b14e750ae89790614ccf2114e15b2d808d073c6",
+      "updated": "2026-12-09T23:15:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-custom-insignia.md": {
+      "status": "ok",
+      "note": "AI translation review against the updated English source; machine translation note kept",
+      "hash": "89840c2ecf8be7844224ecebd0e5707ba3be65dd3323d0bc95f04c6784e13634",
+      "updated": "2026-12-09T23:15:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-custom-insignia.md": {
+      "status": "ok",
+      "note": "AI translation review against the updated English source; machine-first note kept",
+      "hash": "5129748ed8f4a8787f03884587b06b156d0411e0ad55c658beef81e26d86df06",
+      "updated": "2026-12-09T23:15:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-pip-scale.md": {
+      "status": "ok",
+      "note": "AI review after the runtime custom PipScale port, the Weeder house store, Ares admission and support tags",
+      "hash": "0e3258c8dc85b403bd5621fc6bd7ff566ead617b7b4b4e8d1b1a5f8ccd428f01",
+      "updated": "2026-12-09T23:16:28Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-pip-scale.md": {
+      "status": "ok",
+      "note": "AI review after the runtime custom PipScale port, the Weeder house store, Ares admission and support tags",
+      "hash": "50cbb4b8a247134634d122727c5c3e00be89e2457b99924578c51aeabb980708",
+      "updated": "2026-12-09T23:16:28Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-pip-scale.md": {
+      "status": "ok",
+      "note": "AI review after the runtime custom PipScale port, the Weeder house store, Ares admission and support tags",
+      "hash": "d398e63307981897a244fc0832bbf0c1fd9722739975a76b656acdfd5b6d66a9",
+      "updated": "2026-12-09T23:16:28Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-decloak-damaged-targets.md": {
+      "status": "ok",
+      "note": "AI review after warhead decloaking moved into every build behind the Phobos switch, including the shield path",
+      "hash": "1706f658732aad2a26521ca7dadd6ac1224a94ad99e8e08a9a42a35707e75b31",
+      "updated": "2026-12-10T01:56:06Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-decloak-damaged-targets.md": {
+      "status": "ok",
+      "note": "AI review after warhead decloaking moved into every build behind the Phobos switch, including the shield path",
+      "hash": "3df29f3cdf64ad125a7c3b66728f1b407146813e8b2237c40c33501dd290d07b",
+      "updated": "2026-12-10T01:56:06Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-decloak-damaged-targets.md": {
+      "status": "ok",
+      "note": "AI review after warhead decloaking moved into every build behind the Phobos switch, including the shield path",
+      "hash": "af8ca6279bc6ac95689b753521c28d0e5179aee1094b288293f15530e8856e1e",
+      "updated": "2026-12-10T01:56:06Z",
       "ai": true,
       "human": false
     }

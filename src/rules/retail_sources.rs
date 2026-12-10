@@ -56,8 +56,8 @@ pub fn select_ini(assets: &AssetManager, name: &str) -> Result<SelectedIni, Stri
 /// `uimd.ini` as the game loads it, or `None` without the file. Ares.dll
 /// hooks every `CCINIClass::ReadCCFile` (`0x004741F0`), so a game read the
 /// Ares way expands the file's `[#include]` like any other INI ([`select_ini`]),
-/// and a Phobos build its `$Include`. A file that fails to load reads as
-/// absent, as a missing one does.
+/// and every build expands the document's own `[$Include]` and `$Inherits`.
+/// A file that fails to load reads as absent, as a missing one does.
 pub fn select_uimd(assets: &AssetManager) -> Option<IniFile> {
     match select_optional_ini(assets, "UIMD.INI", assets.ships_ares()) {
         OptionalIniSelection::Absent => None,
@@ -71,7 +71,8 @@ pub fn select_uimd(assets: &AssetManager) -> Option<IniFile> {
 
 /// [`select_ini`] for a game that ships `ares.mix` or not: such a game loads
 /// its INIs with Ares' syntax and `[#include]` (`ares_switch::ares_way`), as
-/// its launch does.
+/// its launch does. Every build then expands the document's own directives:
+/// Phobos `[$Include]` and `$Inherits` are data, not a build capability.
 pub(crate) fn select_game_ini(
     assets: &AssetManager,
     name: &str,
@@ -83,16 +84,7 @@ pub(crate) fn select_game_ini(
             .ok_or_else(|| format!("room INI {name} is absent"));
     }
     let _ares_way = crate::rules::ares_switch::read_ares_way(ships_ares);
-    if expands_directives(ships_ares) {
-        select_ini_with_options(assets, name, DirectiveOptions::production())
-    } else {
-        select_physical_ini(assets, name)
-    }
-}
-
-/// Whether a game that ships `ares.mix` or not expands its INIs' directives.
-pub(crate) fn expands_directives(ships_ares: bool) -> bool {
-    ships_ares || crate::rules::PHOBOS_ENABLED
+    select_ini_with_options(assets, name, DirectiveOptions::production())
 }
 
 /// Explicit file-composition probe. Tool callers may inspect extension syntax
@@ -899,9 +891,6 @@ pub fn select_ai_ini(assets: &AssetManager, file: AiFile) -> Result<IniFile, Str
         let _ares_way = crate::rules::ares_switch::read_ares_way(ships_ares);
         let ini = IniFile::from_bytes(bytes)
             .map_err(|error| format!("parse the original {name}: {error}"))?;
-        if !expands_directives(ships_ares) {
-            return Ok(ini);
-        }
         return expand_ini_with_assets(assets, ini, name, DirectiveOptions::production())
             .map(|(expanded, _)| expanded.ini);
     }

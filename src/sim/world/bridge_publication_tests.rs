@@ -12,9 +12,6 @@ use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 #[path = "bridge_rim_publication_tests.rs"]
 mod rim;
 
-#[path = "bridge_middle_publication_tests.rs"]
-mod middle;
-
 fn rules() -> RuleSet {
     RuleSet::from_ini(&IniFile::from_str(
         "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nArmor=heavy\nSpeed=6\n\

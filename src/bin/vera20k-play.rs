@@ -21,10 +21,14 @@ const COUNTRIES: [LaunchCountry; 7] = [
 const USAGE: &str = "\
 Usage: vera20k-play [--ra2-dir DIR] [--map NAME_OR_PATH] [--script FILE]
                     [--opponents 0..7] [--difficulty easy|normal|hard]
-                    [--seed NUMBER] [--max-ticks NUMBER]
+                    [--seed NUMBER] [--max-ticks NUMBER] [--spectate]
+                    [--bot N=FILE]...
 
 Play a headless skirmish over JSON Lines. See src/play_cli/README.md.
 Defaults: Dustbowl.mmx, one normal opponent, seed 0, standard input.
+--spectate watches two or more opponents play each other.
+--bot N=FILE has bot module FILE (a .wasm file) play opponent N (1..7);
+every bot file must be in one folder.
 Retail files: --ra2-dir, RA2_DIR, or [paths] ra2_dir in config.toml.
 ";
 
@@ -36,6 +40,9 @@ struct Args {
     seed: u32,
     script: Option<PathBuf>,
     max_ticks: Option<u64>,
+    spectate: bool,
+    /// (opponent index, bot file path).
+    bots: Vec<(usize, PathBuf)>,
 }
 
 fn main() -> ExitCode {
@@ -63,6 +70,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         seed: 0,
         script: None,
         max_ticks: None,
+        spectate: false,
+        bots: Vec::new(),
     };
     let mut args = args.iter();
     while let Some(flag) = args.next() {
@@ -72,6 +81,16 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         };
         match flag.as_str() {
             "--ra2-dir" => options.retail_dir = Some(next_value()?.into()),
+            "--spectate" => options.spectate = true,
+            "--bot" => {
+                let value = next_value()?;
+                let (opponent, file) = value
+                    .split_once('=')
+                    .and_then(|(n, file)| Some((n.parse::<usize>().ok()?, file)))
+                    .filter(|(n, file)| (1..=COUNTRIES.len()).contains(n) && !file.is_empty())
+                    .ok_or("--bot must be N=FILE with N between 1 and 7")?;
+                options.bots.push((opponent - 1, file.into()));
+            }
             "--map" => options.map = next_value()?.clone(),
             "--script" => options.script = Some(next_value()?.into()),
             "--opponents" => {
@@ -138,6 +157,25 @@ fn run(args: Args) -> Result<bool, String> {
         }
         None => Box::new(stdin.lock()),
     };
+    // The bots' folder is the Bots folder the launch reads them from.
+    let mut bots = Vec::new();
+    let mut folder = None;
+    for (opponent, path) in &args.bots {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| format!("--bot {}: no file name", path.display()))?;
+        let dir = std::path::absolute(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        if folder.get_or_insert_with(|| dir.clone()) != &dir {
+            return Err("every --bot file must be in one folder".into());
+        }
+        bots.push((*opponent, name.to_owned()));
+    }
+    vera20k_core::bot_files::set_bots_dir(folder);
     let (mut session, ready) = Session::start(SessionOptions {
         retail_dir,
         map: args.map,
@@ -147,6 +185,8 @@ fn run(args: Args) -> Result<bool, String> {
             .map(|&country| (country, args.difficulty))
             .collect(),
         max_ticks: args.max_ticks,
+        spectate: args.spectate,
+        bots,
     })?;
     let stdout = io::stdout();
     let mut output = stdout.lock();

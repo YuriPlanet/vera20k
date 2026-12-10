@@ -16,7 +16,7 @@ mod tests;
 /// A cell's eight neighbours in row order: the order of
 /// `Tactical::6D8700`'s lookups, and the bit order of
 /// [`AllocatedCellOrder::missing_neighbors`].
-pub(crate) const ROW_NEIGHBORS: [(i16, i16); 8] = [
+pub const ROW_NEIGHBORS: [(i16, i16); 8] = [
     (-1, -1),
     (0, -1),
     (1, -1),
@@ -37,7 +37,7 @@ pub(crate) const ROW_NEIGHBORS: [(i16, i16); 8] = [
 /// cursor position yielding its own cell. [`Self::build`] gives `None` for
 /// any other, and its walks visit every cell.
 #[derive(Debug)]
-pub(crate) struct AllocatedCellOrder {
+pub struct AllocatedCellOrder {
     size_width: i32,
     len: u32,
     /// The cursor a complete walk leaves: one step past its first null.
@@ -48,7 +48,7 @@ pub(crate) struct AllocatedCellOrder {
 }
 
 impl AllocatedCellOrder {
-    pub(crate) fn build(terrain: &ResolvedTerrainGrid, size_width: i32) -> Option<Self> {
+    pub fn build(terrain: &ResolvedTerrainGrid, size_width: i32) -> Option<Self> {
         if size_width < 2 || !terrain.is_regular() {
             return None;
         }
@@ -90,17 +90,17 @@ impl AllocatedCellOrder {
     }
 
     /// How many cells the walk yields.
-    pub(crate) fn len(&self) -> u32 {
+    pub fn len(&self) -> u32 {
         self.len
     }
 
     /// The cursor a complete walk leaves.
-    pub(crate) fn end(&self) -> NativeAllocatedCellCursor {
+    pub fn end(&self) -> NativeAllocatedCellCursor {
         self.end
     }
 
     /// The rank of `cell`, when the walk yields it.
-    pub(crate) fn rank(&self, cell: (i32, i32)) -> Option<u32> {
+    pub fn rank(&self, cell: (i32, i32)) -> Option<u32> {
         let row = u32::try_from(cell.0 + cell.1 - (self.size_width + 1)).ok()?;
         let ((start_x, _), len) = self.row(row);
         let column = u32::try_from(cell.0 - start_x)
@@ -111,12 +111,12 @@ impl AllocatedCellOrder {
     }
 
     /// The cell at `rank`.
-    pub(crate) fn cell(&self, rank: u32) -> (u16, u16) {
+    pub fn cell(&self, rank: u32) -> (u16, u16) {
         self.position(rank).0
     }
 
     /// The shared cursor once a walk from reset has yielded `rank`.
-    pub(crate) fn cursor_after(&self, rank: u32) -> NativeAllocatedCellCursor {
+    pub fn cursor_after(&self, rank: u32) -> NativeAllocatedCellCursor {
         let ((x, y), remaining) = self.position(rank);
         let mut cursor = NativeAllocatedCellCursor::at(i32::from(x), i32::from(y), remaining);
         cursor.advance(self.size_width);
@@ -125,7 +125,7 @@ impl AllocatedCellOrder {
 
     /// The walk's cells with an unallocated neighbour, ranked at most
     /// `through`, and which neighbours.
-    pub(crate) fn missing_neighbors_through(&self, through: u32) -> &[(u32, u8)] {
+    pub fn missing_neighbors_through(&self, through: u32) -> &[(u32, u8)] {
         let end = self
             .missing_neighbors
             .partition_point(|&(rank, _)| rank <= through);
@@ -175,9 +175,15 @@ impl AllocatedCellOrder {
 /// any neighbour returns that very cell, so it neither misses nor stamps the
 /// shared Dummy, and its storage index is `y * width + x`.
 #[derive(Debug)]
-pub(crate) struct InteriorCells {
+pub struct InteriorCells {
     width: u16,
     bits: Vec<u64>,
+    /// Per-row `[x_lo, x_hi)` contiguous allocated span (`x_lo < x_hi` implies
+    /// every `x in x_lo..x_hi` at row `y` is allocated with index `y * width + x`).
+    row_allocated_range: Vec<(u16, u16)>,
+    /// Per-column `[y_lo, y_hi)` contiguous allocated span (`y_lo < y_hi` implies
+    /// every `y in y_lo..y_hi` at column `x` is allocated with index `y * width + x`).
+    col_allocated_range: Vec<(u16, u16)>,
 }
 
 impl InteriorCells {
@@ -200,21 +206,61 @@ impl InteriorCells {
                 }
             }
         }
+        let mut row_allocated_range = vec![(0u16, 0u16); height];
+        for (y, span) in row_allocated_range.iter_mut().enumerate() {
+            if let Some(lo) = (0..width).find(|&x| allocated(x, y)) {
+                let mut hi = lo + 1;
+                while hi < width && allocated(hi, y) {
+                    hi += 1;
+                }
+                *span = (lo as u16, hi as u16);
+            }
+        }
+        let mut col_allocated_range = vec![(0u16, 0u16); width];
+        for (x, span) in col_allocated_range.iter_mut().enumerate() {
+            if let Some(lo) = (0..height).find(|&y| allocated(x, y)) {
+                let mut hi = lo + 1;
+                while hi < height && allocated(x, hi) {
+                    hi += 1;
+                }
+                *span = (lo as u16, hi as u16);
+            }
+        }
         Some(Self {
             width: terrain.width,
             bits,
+            row_allocated_range,
+            col_allocated_range,
         })
     }
 
+    /// Whether every cell `(x, y)` for `x in x0..=x1` on row `y` is allocated
+    /// (guaranteeing a real regular cell with zero Dummy stamping).
+    #[inline]
+    pub fn row_all_allocated(&self, y: u16, x0: u16, x1: u16) -> bool {
+        self.row_allocated_range
+            .get(usize::from(y))
+            .is_some_and(|&(lo, hi)| x0 <= x1 && x0 >= lo && x1 < hi)
+    }
+
+    /// Whether every cell `(x, y)` for `y in y0..=y1` on column `x` is allocated
+    /// (guaranteeing a real regular cell with zero Dummy stamping).
+    #[inline]
+    pub fn col_all_allocated(&self, x: u16, y0: u16, y1: u16) -> bool {
+        self.col_allocated_range
+            .get(usize::from(x))
+            .is_some_and(|&(lo, hi)| y0 <= y1 && y0 >= lo && y1 < hi)
+    }
+
     /// Whether `cell` and its eight neighbours are allocated.
-    pub(crate) fn contains(&self, (x, y): (u16, u16)) -> bool {
+    pub fn contains(&self, (x, y): (u16, u16)) -> bool {
         let index = usize::from(y) * usize::from(self.width) + usize::from(x);
         x < self.width && self.contains_index(index)
     }
 
     /// Whether [`Self::contains`] holds for every cell of row `y` from
     /// `x0` to `x1`, both included.
-    pub(crate) fn contains_row(&self, y: u16, x0: u16, x1: u16) -> bool {
+    pub fn contains_row(&self, y: u16, x0: u16, x1: u16) -> bool {
         let row = usize::from(y) * usize::from(self.width);
         x1 < self.width
             && crate::util::bit_span::span_words(row + usize::from(x0), row + usize::from(x1))
@@ -224,7 +270,7 @@ impl InteriorCells {
     /// The index of the cell one `(dx, dy)` step from the cell with storage
     /// `index` when that cell is interior: the real cell a lookup of the
     /// neighbour's coordinate finds. `None` for any other cell.
-    pub(crate) fn neighbour_index(&self, index: usize, (dx, dy): (i32, i32)) -> Option<usize> {
+    pub fn neighbour_index(&self, index: usize, (dx, dy): (i32, i32)) -> Option<usize> {
         debug_assert!(dx.abs() <= 1 && dy.abs() <= 1, "a neighbour's step");
         let step = dy as isize * self.width as isize + dx as isize;
         self.contains_index(index)
@@ -233,7 +279,7 @@ impl InteriorCells {
     }
 
     #[inline]
-    pub(crate) fn contains_index(&self, index: usize) -> bool {
+    pub fn contains_index(&self, index: usize) -> bool {
         self.bits
             .get(index / 64)
             .is_some_and(|word| word >> (index % 64) & 1 != 0)
@@ -253,7 +299,7 @@ impl ResolvedTerrainGrid {
     /// Cells stored row-major, narrower than the 512 stride, so that no
     /// neighbour lookup wraps onto a real cell and a real cell's lookup
     /// index is its storage index.
-    pub(crate) fn is_regular(&self) -> bool {
+    pub fn is_regular(&self) -> bool {
         *self.allocation_caches.regular.get_or_init(|| {
             let width = usize::from(self.width);
             width < usize::from(self.cell_grid().side())
@@ -264,7 +310,7 @@ impl ResolvedTerrainGrid {
     }
 
     /// [`InteriorCells`], on a regular terrain.
-    pub(crate) fn interior_cells(&self) -> Option<&InteriorCells> {
+    pub fn interior_cells(&self) -> Option<&InteriorCells> {
         self.allocation_caches
             .interior
             .get_or_init(|| InteriorCells::build(self).map(Arc::new))
@@ -273,7 +319,7 @@ impl ResolvedTerrainGrid {
 
     /// [`AllocatedCellOrder`] for walks with Size width `size_width`; the
     /// first width asked is kept.
-    pub(crate) fn allocated_cell_order(&self, size_width: i32) -> Option<Arc<AllocatedCellOrder>> {
+    pub fn allocated_cell_order(&self, size_width: i32) -> Option<Arc<AllocatedCellOrder>> {
         let (cached_width, order) = self.allocation_caches.order.get_or_init(|| {
             (
                 size_width,

@@ -1,3 +1,9 @@
+---
+layout: default
+title: "Extra Upgrade Crates"
+lang: en
+---
+
 # Extra Upgrade Crates
 
 The retail rules give the Explosion, Napalm, Gas and Tiberium crates a weight of 0, so
@@ -7,7 +13,8 @@ four more upgrade crates, each at the Firepower crate's weight:
 - **Range**: +25% weapon range a crate.
 - **Rate of Fire**: +25% rate of fire a crate.
 - **HP**: +50% hit points a crate (the damage taken is divided like the Armor crate's).
-- **Healing**: heals 2% of the unit's Strength every 45 frames a crate.
+- **Healing**: heals 2% of the unit's Strength every 45 frames a crate, at least 1
+  hit point.
 
 Without an Upgrade Crate Limit a unit takes each of them once; with one, as often as
 the limit allows, like the stock upgrades. Range and Rate of Fire only go to units with
@@ -22,7 +29,8 @@ It is off by default, which plays the original game's crates. On the skirmish sc
 press **Game Options** and tick **Extra Upgrade Crates**; `[Skirmish]
 ExtraUpgradeCrates=` in VERA.INI and each saved setup keep it. A launcher's network
 match (`tools/spawn`) may set `[Settings] ExtraUpgradeCrates=yes` in its spawn file.
-LAN and online rooms don't offer it yet, and campaign missions play without it. A save
+The Game Options box of LAN and online rooms doesn't offer the checkbox yet; LAN
+rooms still carry the value in their options. Campaign missions play without it. A save
 keeps the setting its match started with.
 
 ## How it works

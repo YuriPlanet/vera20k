@@ -1656,6 +1656,7 @@ fn snapshot(state: &mut AppState) -> Value {
                 .collect()
         };
         out["tabs"] = Value::Array(tabs);
+        out["compactOtherDrawers"] = json!(state.settings.effective_compact_non_build_drawers());
     }
     if let Some(alert) = attack_fraction(state) {
         out["alert"] = json!(alert);

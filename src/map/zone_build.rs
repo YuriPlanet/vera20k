@@ -10,23 +10,23 @@ use std::collections::VecDeque;
 use crate::map::resolved_terrain::zone_class;
 
 /// Zone ID: 0 = impassable/unassigned, 1+ = valid zone.
-pub(crate) type ZoneId = u32;
+pub type ZoneId = u32;
 
 /// Sentinel for impassable or unassigned cells.
-pub(crate) const ZONE_INVALID: ZoneId = 0;
+pub const ZONE_INVALID: ZoneId = 0;
 
-pub(crate) struct BaseEdgeBuckets {
+pub struct BaseEdgeBuckets {
     buckets: Vec<Vec<(ZoneId, ZoneId)>>,
 }
 
 impl BaseEdgeBuckets {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             buckets: vec![Vec::new(); 256],
         }
     }
 
-    pub(crate) fn register(&mut self, neighbor: ZoneId, current: ZoneId) {
+    pub fn register(&mut self, neighbor: ZoneId, current: ZoneId) {
         if neighbor == ZONE_INVALID || current == ZONE_INVALID || neighbor == current {
             return;
         }
@@ -36,7 +36,7 @@ impl BaseEdgeBuckets {
     /// Register a pair exactly as native's bucket table does, including node 0.
     /// `register` excludes the invalid sentinel; bridge records keep a node-0
     /// edge in native bucket state even though class 7 suppresses traversal.
-    pub(crate) fn register_native_pair(&mut self, neighbor: ZoneId, current: ZoneId) {
+    pub fn register_native_pair(&mut self, neighbor: ZoneId, current: ZoneId) {
         self.register_pair(neighbor, current);
     }
 
@@ -49,12 +49,12 @@ impl BaseEdgeBuckets {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn pairs(&self) -> impl Iterator<Item = (ZoneId, ZoneId)> + '_ {
+    pub fn pairs(&self) -> impl Iterator<Item = (ZoneId, ZoneId)> + '_ {
         self.buckets.iter().flatten().copied()
     }
 
     /// Each base cluster's bordering clusters (1-indexed), in discovery order.
-    pub(crate) fn into_adjacency(self, zone_count: ZoneId) -> Vec<Vec<ZoneId>> {
+    pub fn into_adjacency(self, zone_count: ZoneId) -> Vec<Vec<ZoneId>> {
         let mut adjacency = vec![Vec::new(); zone_count as usize + 1];
         for bucket in self.buckets {
             for (neighbor, current) in bucket {
@@ -65,7 +65,7 @@ impl BaseEdgeBuckets {
     }
 }
 
-pub(crate) fn rebuild_node_indices(
+pub fn rebuild_node_indices(
     movement_classes: &[u8],
     levels: &[u8],
     signed_levels: bool,
@@ -325,7 +325,7 @@ impl BaseZoneFill<'_> {
     }
 }
 
-pub(crate) fn base_record_index(x: i32, y: i32, width: u16, height: u16) -> Option<usize> {
+pub fn base_record_index(x: i32, y: i32, width: u16, height: u16) -> Option<usize> {
     if x < 0 || y < 0 || x >= i32::from(width) || y >= i32::from(height) {
         return None;
     }
@@ -344,7 +344,7 @@ fn base_level_at(levels: &[u8], x: i32, y: i32, width: u16, height: u16) -> Opti
 /// ([`ResolvedTerrainGrid::terrain_deformation`]) they read signed, as a
 /// cell's own height is; unsigned, a crater would split from the ground
 /// around it at the next zone rebuild.
-pub(crate) fn level_gap(a: u8, b: u8, signed: bool) -> u8 {
+pub fn level_gap(a: u8, b: u8, signed: bool) -> u8 {
     if signed {
         (a as i8).abs_diff(b as i8)
     } else {
@@ -390,7 +390,7 @@ fn register_scanline_edge(
 /// Each base node's movement class: that of its first cell in cell order.
 /// Every movement row reads the same table, so a rebuild scans the cells
 /// for it once rather than once per row.
-pub(crate) fn node_movement_classes(
+pub fn node_movement_classes(
     movement_classes: &[u8],
     node_indices: &[ZoneId],
     node_count: ZoneId,
@@ -404,7 +404,7 @@ pub(crate) fn node_movement_classes(
     node_movement_classes
 }
 
-pub(crate) fn rebuild_zone_ids_for_passability(
+pub fn rebuild_zone_ids_for_passability(
     node_movement_classes: &[u8],
     node_count: ZoneId,
     node_adj: &[Vec<ZoneId>],
@@ -449,10 +449,10 @@ pub(crate) fn rebuild_zone_ids_for_passability(
 /// Base topology plus one already-derived passability row, for callers that
 /// classify their own grid and do not carry a `ResolvedTerrainGrid`.
 pub(crate) struct BaseZoneComponents {
-    pub(crate) zone_ids: Vec<ZoneId>,
-    pub(crate) derived: Vec<ZoneId>,
+    pub zone_ids: Vec<ZoneId>,
+    pub derived: Vec<ZoneId>,
     /// Strictly largest base component; lowest id wins ties.
-    pub(crate) largest: ZoneId,
+    pub largest: ZoneId,
 }
 
 /// Run `RebuildZoneConnectivity @ 0x0056C510` and its flood `0x0056CB90` over

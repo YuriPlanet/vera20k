@@ -43,6 +43,60 @@ fn phobos_self_heal_pips_read_from_audio_visual() {
 }
 
 #[test]
+fn phobos_custom_pip_sizes_and_tiberium_pips_read_from_audio_visual() {
+    let rules_ini = IniFile::from_str(
+        "[AudioVisual]\n\
+         Pips.Generic.Size=6,-2\n\
+         Pips.Generic.Buildings.Size=6,1\n\
+         Pips.Ammo.Size=2,3\n\
+         Pips.Ammo.Buildings.Size=2,4\n\
+         Pips.Tiberiums.EmptyFrame=9\n\
+         Pips.Tiberiums.Frames=7,8,-1\n\
+         Pips.Tiberiums.DisplayOrder=3,1,3,9\n\
+         Pips.Tiberiums.WeedEmptyFrame=6\n\
+         Pips.Tiberiums.WeedFrame=5\n",
+    );
+    let audio_visual = rules_ini.section("AudioVisual").expect("AudioVisual");
+    assert_eq!(audio_visual.get_for_test("Pips.Generic.Size"), Some("6,-2"));
+    assert_eq!(
+        audio_visual.read_phobos_int_pair("Pips.Generic.Size", [4, 0]),
+        [6, -2]
+    );
+    let rules = GeneralRules::from_ini(&rules_ini);
+    assert_eq!(rules.pip_generic_size, [6, -2]);
+    assert_eq!(rules.pip_generic_buildings_size, [6, 1]);
+    assert_eq!(rules.pip_ammo_size, [2, 3]);
+    assert_eq!(rules.pip_ammo_buildings_size, [2, 4]);
+    assert_eq!(rules.pip_tiberiums_empty_frame, 9);
+    assert_eq!(
+        rules.pip_tiberiums_frames,
+        [7, 8, -1],
+        "the reader keeps negative entries for the draw fallbacks"
+    );
+    assert_eq!(
+        rules.pip_tiberiums_display_order,
+        [3, 1, 3, 9],
+        "the draw owner drops the duplicate and out-of-range indices"
+    );
+    assert_eq!(rules.pip_tiberiums_weed_empty_frame, 6);
+    assert_eq!(rules.pip_tiberiums_weed_frame, 5);
+}
+
+#[test]
+fn phobos_custom_pip_defaults_match_the_documented_values() {
+    let rules = GeneralRules::default();
+    assert_eq!(rules.pip_generic_size, [4, 0]);
+    assert_eq!(rules.pip_generic_buildings_size, [4, 2]);
+    assert_eq!(rules.pip_ammo_size, [4, 0]);
+    assert_eq!(rules.pip_ammo_buildings_size, [4, 2]);
+    assert_eq!(rules.pip_tiberiums_empty_frame, 0);
+    assert!(rules.pip_tiberiums_frames.is_empty());
+    assert!(rules.pip_tiberiums_display_order.is_empty());
+    assert_eq!(rules.pip_tiberiums_weed_frame, 1);
+    assert_eq!(rules.pip_tiberiums_weed_empty_frame, 0);
+}
+
+#[test]
 fn phobos_self_heal_pip_defaults_match_phobos_body() {
     let rules = GeneralRules::default();
     assert_eq!(rules.self_heal_pips_infantry, [13, 20]);
@@ -645,5 +699,51 @@ fn retail_lasher_range_inputs_match_original_readers() {
             "open_topped_bonus": rules.garrison_rules.open_topped_range_bonus,
         }),
         native["inputs"]["layers"][0]["state"],
+    );
+}
+
+/// Phobos `[General] DisableOveroptimizationInTargeting` (`Ext/Rules/Body.cpp`,
+/// `RulesExt`) is a plain `ReadBool` whose default is false, and its presence is
+/// also a Phobos input: retail data, which has no such key, keeps the native
+/// band early return in the ring walk.
+#[test]
+fn phobos_targeting_overoptimization_switch_defaults_off_and_opens_the_switch() {
+    let absent = IniFile::from_str("[General]\n");
+    assert!(!GeneralRules::from_ini(&absent).disable_overoptimization_in_targeting);
+
+    let authored = IniFile::from_str("[General]\nDisableOveroptimizationInTargeting=yes\n");
+    assert!(GeneralRules::from_ini(&authored).disable_overoptimization_in_targeting);
+    assert!(
+        RuleSet::from_ini(&authored).expect("rules").phobos(),
+        "the key alone turns the Phobos paths on"
+    );
+}
+
+/// The switch decides which target a walk takes, so a game where it differs
+/// cannot play together. `source_ini_hash` already covers the text, so this
+/// reads the resolved flag instead: two games built from the same INI disagree
+/// only through the Phobos tag, and only while Phobos plays.
+#[test]
+fn phobos_targeting_overoptimization_switch_enters_the_config_hash() {
+    let make = || RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).expect("rules");
+    let stock = make();
+    let mut switched = make();
+    assert_eq!(stock.source_ini_hash(), switched.source_ini_hash());
+    switched.general.disable_overoptimization_in_targeting = true;
+    assert_ne!(
+        stock.simulation_config_hash(),
+        switched.simulation_config_hash(),
+        "the switch changes what a match plays"
+    );
+
+    let mut off = make();
+    off.set_phobos_for_test(false);
+    let mut off_switched = make();
+    off_switched.set_phobos_for_test(false);
+    off_switched.general.disable_overoptimization_in_targeting = true;
+    assert_eq!(
+        off.simulation_config_hash(),
+        off_switched.simulation_config_hash(),
+        "with Phobos off the switch changes nothing"
     );
 }

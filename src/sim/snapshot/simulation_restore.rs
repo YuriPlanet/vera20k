@@ -13,7 +13,6 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::ares_firestorm::ares_firestorm_restore_zone_classes;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::restore_ext_modules;
 use crate::sim::factory_owners::validate_factory_country_references;
 use crate::sim::game_entity::validate_attached_stats_after_restore;
 use crate::sim::occupancy::OccupancyGrid;
@@ -170,17 +169,12 @@ impl Simulation {
     /// rejects any unmatched modeled native pointer, cleans only deliberate
     /// weak/derived identities, and reconstructs skipped indexes in dependency
     /// order.
-    pub(crate) fn restore_after_snapshot_load(&mut self) -> Result<(), SnapshotRestoreError> {
+    pub fn restore_after_snapshot_load(&mut self) -> Result<(), SnapshotRestoreError> {
         let retain_continuation = retains_snapshot_continuation(&self.session);
         // Wasm extension modules come back with their memory and globals;
         // no module code runs.
-        restore_ext_modules(
-            &mut self.substrate.entities,
-            &mut self.houses,
-            &mut self.trigger_runtime,
-            &mut self.ext_modules,
-        )
-        .map_err(SnapshotRestoreError::ExtModule)?;
+        self.restore_ext_modules_after_load()
+            .map_err(SnapshotRestoreError::ExtModule)?;
         for (_, entity) in self.substrate.entities.iter_sorted() {
             if !entity.seldom.type_facts.foundation().valid() {
                 return Err(SnapshotRestoreError::InvalidFoundation {
@@ -213,6 +207,7 @@ impl Simulation {
         self.validate_planning_references()
             .map_err(|reason| SnapshotRestoreError::InvalidPlanningReferences { reason })?;
         self.team_script_vm
+            .definitions()
             .validate_restored_task_forces()
             .map_err(|reason| SnapshotRestoreError::InvalidTeamState { reason })?;
         if let Some(owner) = self.session.current_house()
@@ -512,7 +507,7 @@ impl Simulation {
     /// through the dynamic terrain cells above, and its overlay identity and
     /// state byte through OverlayGrid.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn restore_map_authority_after_snapshot_load(
+    pub fn restore_map_authority_after_snapshot_load(
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
         overlay_registry: &crate::rules::overlay_types::OverlayTypeRegistry,
@@ -619,6 +614,9 @@ impl Simulation {
             })?;
             validate_factory_country_references(&self.substrate.entities, &self.houses, rules)
                 .map_err(|reason| SnapshotRestoreError::InvalidFactoryCountry { reason })?;
+        }
+        if rules.phobos() {
+            self.rebuild_phobos_stat_multipliers(rules);
         }
         self.validate_disk_lasers_after_restore(rules)
             .map_err(
@@ -848,7 +846,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.projectiles,
             &self.waves,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             self.map.smudge_grid.as_ref(),

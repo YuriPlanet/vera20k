@@ -15,6 +15,7 @@ use crate::sim::{entity_store::EntityStore, intern::StringInterner, occupancy::O
 
 pub(crate) struct SlaveDepositQuery<'a> {
     pub entities: &'a EntityStore,
+    pub slave_managers: &'a crate::sim::slave_manager::SlaveManagerStore,
     pub occupancy: &'a OccupancyGrid,
     pub terrain: &'a ResolvedTerrainGrid,
     pub rules: &'a RuleSet,
@@ -26,9 +27,8 @@ impl SlaveDepositQuery<'_> {
     /// existing empty manager remains admitted to the geometry/lookup body.
     pub(crate) fn master(&self, slave: u64) -> Option<u64> {
         let master = self.entities.get(slave)?.seldom.slave.owner()?;
-        self.entities
-            .get(master)?
-            .slave_manager()
+        self.slave_managers
+            .get(master)
             .is_some()
             .then_some(master)
     }
@@ -75,8 +75,9 @@ impl SlaveDepositQuery<'_> {
                 .is_some_and(|c| self.terrain.native_cell_identity(c) == queried);
         //6B09E0 only touches the manager list after geometry has matched.
         matched
-            && owner
-                .slave_manager()
+            && self
+                .slave_managers
+                .get(owner.stable_id())
                 .is_some_and(|manager| manager.holds(slave))
     }
 

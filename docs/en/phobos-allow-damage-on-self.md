@@ -1,7 +1,7 @@
 # Optional Phobos warhead self-damage
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-let a warhead damage the object that fired it even when that object's type keeps
+This Phobos feature is in every build and switches on with the Phobos switch.
+A warhead can damage the object that fired it even when that object's type keeps
 `DamageSelf=no`.
 
 ```ini
@@ -15,6 +15,12 @@ AllowDamageOnSelf=            ; boolean, defaults to [General]
 The warhead key is a Phobos `Nullable<bool>`: `yes` and `no` override the
 global, while an empty, `none` or invalid value leaves it to `[General]`.
 
+Both keys are read in every build. A key turns Phobos on for that game
+(`rules::phobos_switch`); `[General] Phobos=no` keeps the whole feature off even
+when the sections carry the keys, and stock rules keep the native
+`DamageSelf=no` gate. The switch can also come from another Phobos key or the
+launch setting.
+
 ## Native sites
 
 - `MapClass::DamageArea @ 0x00489280` leaves the firer out of its ground and
@@ -26,11 +32,11 @@ global, while an empty, `none` or invalid value leaves it to `[General]`.
   `0x00442262`. Phobos `BuildingClass_ReceiveDamage_DamageSelf` (`0x0044224F`)
   skips that return to `0x00442268` for an allowing warhead.
 - Retail's airborne phase of `DamageArea` takes the firer unconditionally.
-  Phobos `MapClass_DamageArea_AirDamageSelfFix` (`0x00489416`) is an
-  unconditional bug fix: an aircraft is hit by its own blast only when its type
+  Phobos `MapClass_DamageArea_AirDamageSelfFix` (`0x00489416`) is a bug fix:
+  while Phobos plays, an aircraft is hit by its own blast only when its type
   has `DamageSelf=yes` or the warhead allows self-damage. `CrushWarhead=` plays
-  no part there. Every `phobos` build applies it, so an aircraft with
-  `DamageSelf=no` no longer takes its own splash damage.
+  no part there. The fix is part of Phobos, so a retail game or one with
+  `[General] Phobos=no` keeps the native airborne admission.
 
 Source: `src/Ext/WarheadType/Hooks.cpp`, `src/Ext/WarheadType/Body.cpp`,
 `src/Ext/Rules/Body.cpp` (the toggle, by Starkku) and
@@ -38,9 +44,15 @@ Source: `src/Ext/WarheadType/Hooks.cpp`, `src/Ext/WarheadType/Body.cpp`,
 
 ## Where VERA20K owns it
 
-- `rules/warhead_type.rs`: the per-warhead `AllowDamageOnSelf`.
-- `rules/ruleset.rs`: `[General] AllowDamageOnSelf` and
-  `RuleSet::allow_damage_on_self_for`, which falls back from the warhead to the
-  global. A non-Phobos build answers no.
-- `sim/combat/combat_aoe.rs`: the ground/deck and airborne source admissions.
+- `rules/warhead_type.rs`: the per-warhead `AllowDamageOnSelf`, read through
+  `phobos_switch::phobos_read`.
+- `rules/ruleset/general.rs`: the `[General] AllowDamageOnSelf` fallback, read
+  through the same switch.
+- `rules/ruleset/country_side.rs`: `RuleSet::allow_damage_on_self_for`, which
+  falls back from the warhead to the global and returns false while the Phobos
+  switch is off.
+- `sim/combat/combat_aoe.rs`: the ground/deck and airborne source admissions;
+  the airborne fix runs only while Phobos plays.
 - `sim/combat/receiver_call.rs`: the building receive prelude's self return.
+- `rules/ruleset/config_hash.rs`: the global and per-warhead values enter the
+  multiplayer rules digest.

@@ -30,6 +30,8 @@ VERA20K is made by gamers, for gamers, and gamers have the final say in where it
 
 Stuck? See the [help page](https://vera20k.org/help).
 
+On an Android phone or tablet with a 64-bit ARM chip? From v0.4.8, get the APK from the [Android releases](https://github.com/YuriPlanet/vera20k-shell/releases).
+
 On a Nintendo Switch? Try the unofficial [homebrew port](https://gitee.com/chumenzuoguai/vera20k-switch/releases) by chumenzuoguai.
 
 On a HarmonyOS PC? Try the unofficial [HRA20K port](https://github.com/IChuJianI/HRA20K/releases) by IChuJianI.
@@ -48,7 +50,9 @@ move VERA20K forward.
 Maintainers will help with review, integration and merging. You'll keep full credit for your
 contribution. See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution terms.
 
-Admins: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
+Admins: [Halvor Nikolai Rusten](https://github.com/hrusten), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [Norrapat Nimmanee](https://github.com/icharge)
+
+Maintainers: [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [zzzzzzzh321](https://github.com/zzzzzzzh321), [八音盒](https://github.com/1372704087), [hathlife](https://github.com/hathlife), [IronShock](https://github.com/IronShock)
 
 Discussion is on [Discord](https://discord.gg/kmjRUn5m5F) and in the QQ group (1097193563).
 
@@ -65,6 +69,15 @@ This separation supports deterministic gameplay.
 Arrows show data flow:
 
 ![Application sends commands to simulation, which returns world state; application sends draw data to rendering.](docs/images/architecture.png)
+
+### Engine and platform shells
+
+This repository is the engine. For each platform it holds only the Rust entry point and the native half of the bridge to the platform, not a platform app. A platform shell builds the app around the engine: the platform project, the platform-language code the engine calls (Kotlin, Swift, ArkTS and so on), icons and other app assets, packaging, signing and the app's releases.
+
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) holds the official shells: Android now, with iOS, HarmonyOS, Nintendo Switch and Linux on ARM planned.
+- Other apps that embed the engine, such as the VERA20K launcher's Android app, are shells of their own and build against this repository directly.
+
+The desktop installers for Windows, macOS and Linux are still built here.
 
 ## Build and run
 

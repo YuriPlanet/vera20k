@@ -391,6 +391,41 @@ pub fn set_mod(folder: Option<String>) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// A bot's place in the in-memory Bots folder, for a name a launch may give
+/// it (`skirmish_launch::valid_bot_file_name`).
+fn bot_path(name: &str) -> Result<String, JsValue> {
+    if !crate::skirmish_launch::valid_bot_file_name(name) {
+        return Err(JsValue::from_str("Expected a bot file name"));
+    }
+    Ok(format!("{}/{name}", crate::util::config::WEB_BOTS_DIR))
+}
+
+/// Import a bot module (RFC 0001 6j, docs/en/spawn.md "Bot seats") into the
+/// in-memory Bots folder, where the Skirmish page, `probe`'s `bots` and a
+/// launch's `[HouseBots]` find it. Between launches, as launch files are; a
+/// page keeps its bots itself and imports them again after a reload.
+#[wasm_bindgen]
+pub fn import_bot_file(name: &str, bytes: Vec<u8>) -> Result<(), JsValue> {
+    let path = bot_path(name)?;
+    if bytes.len() > crate::bot_files::MAX_BOT_BYTES {
+        return Err(JsValue::from_str(&format!(
+            "A bot file holds at most {} bytes",
+            crate::bot_files::MAX_BOT_BYTES
+        )));
+    }
+    idle("Import bot files")?;
+    crate::util::file_system::import_file(path, bytes);
+    Ok(())
+}
+
+/// Drop a bot from engine memory. Returns whether the folder held it.
+#[wasm_bindgen]
+pub fn remove_bot_file(name: &str) -> Result<bool, JsValue> {
+    let path = bot_path(name)?;
+    idle("Remove bot files")?;
+    Ok(crate::util::file_system::forget_tree(path) > 0)
+}
+
 /// A file being imported in parts: its place and its bytes so far.
 struct PendingImport {
     path: String,
@@ -698,6 +733,7 @@ pub fn probe(map_name: Option<String>) -> Result<String, JsValue> {
     };
     let config = crate::util::config::GameConfig::load().map_err(error)?;
     let profile = crate::app::spawn_probe::existing_profile(config.paths.settings_dir());
+    crate::app::spawn_probe::init_probe_language(config.paths.settings_dir(), &profile, None);
     let personal_rules = crate::app::spawn_probe::existing_personal_rules(&profile);
     let report = crate::app::spawn_probe::probe(
         &config,

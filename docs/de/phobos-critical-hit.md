@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, um Sprengköpfen eine Chance auf einen kritischen Treffer zu geben: Ein Treffer kann zusätzlichen Schaden verursachen, einen zweiten Sprengkopf auf das Ziel abfeuern und eine Animation abspielen. Standard-Builds führen nie zu einem kritischen Treffer.
+Dieses Merkmal ist in jedem Build enthalten. Ist der Phobos-Schalter des Spiels an (`[VERA] Phobos=`, die Optionseinstellung, `[General] Phobos=` oder ein Phobos-eigener Schlüssel in den geladenen Regeln; siehe [Phobos](phobos.md)), erhalten Sprengköpfe eine Chance auf einen kritischen Treffer: Ein Treffer kann zusätzlichen Schaden verursachen, einen zweiten Sprengkopf auf das Ziel abfeuern und eine Animation abspielen. Mit Retail-Daten ist der Schalter aus; ein Standardspiel führt nie zu einem kritischen Treffer und spielt wie `gamemd.exe`.
 
 ```ini
 [WarheadType]                       ; rulesmd.ini

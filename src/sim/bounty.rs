@@ -50,6 +50,12 @@ pub(crate) struct BountyDisplayState {
 }
 
 impl BountyDisplayState {
+    /// Whether any queued bounty amount waits to be flushed in AI.
+    #[inline]
+    pub(crate) fn has_pending(&self) -> bool {
+        self.pending != 0
+    }
+
     /// Add `amount` to BountyDisplayAmount: a bounty payout, or Ares'
     /// produced cash (AddProduceCashDisplay 100117C0, `sim::credit_income`).
     pub(crate) fn queue(&mut self, amount: i32) {

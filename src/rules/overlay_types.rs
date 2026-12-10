@@ -286,6 +286,11 @@ pub struct OverlayTypeRegistry {
     /// The Rock row when that byte is 2, which the Recalc then writes on an
     /// overlay cell behind a cliff (`0x0047D53E`).
     cliff_back_rock: Option<crate::rules::terrain_rules::LandTypeSemantics>,
+    /// Bitset over `0..256` marking overlay IDs with `flags.wall == true`.
+    wall_mask: [u64; 4],
+    /// Bitset over `0..256` marking overlay IDs that are walls, crates, or
+    /// unregistered (`flags(id).is_none_or(|f| f.wall || f.crate_type)`).
+    wall_or_crate_mask: [u64; 4],
 }
 
 impl OverlayTypeRegistry {
@@ -455,6 +460,7 @@ impl OverlayTypeRegistry {
             names.len(),
             max_index,
         );
+        let (wall_mask, wall_or_crate_mask) = Self::build_masks(&flags);
         OverlayTypeRegistry {
             names,
             flags,
@@ -463,7 +469,33 @@ impl OverlayTypeRegistry {
             cliff_back_impassability,
             cliff_back_rock: (cliff_back_impassability == 2)
                 .then(|| *terrain_rules.row(LandType::Rock)),
+            wall_mask,
+            wall_or_crate_mask,
         }
+    }
+
+    fn build_masks(flags: &[OverlayTypeFlags]) -> ([u64; 4], [u64; 4]) {
+        let mut wall_mask = [0u64; 4];
+        let mut wall_or_crate_mask = [0u64; 4];
+        for id in 0..256usize {
+            let word = id >> 6;
+            let bit = 1u64 << (id & 63);
+            match flags.get(id) {
+                Some(f) => {
+                    if f.wall {
+                        wall_mask[word] |= bit;
+                        wall_or_crate_mask[word] |= bit;
+                    } else if f.crate_type {
+                        wall_or_crate_mask[word] |= bit;
+                    }
+                }
+                None => {
+                    // Unregistered overlay IDs conservatively fall back in `PlainCell::of`.
+                    wall_or_crate_mask[word] |= bit;
+                }
+            }
+        }
+        (wall_mask, wall_or_crate_mask)
     }
 
     /// OverlayRead5FE928, InitTheater5FE620 and saved Load5FEAF0's
@@ -511,7 +543,21 @@ impl OverlayTypeRegistry {
             images: Vec::new(),
             cliff_back_impassability: 0,
             cliff_back_rock: None,
+            wall_mask: [0u64; 4],
+            wall_or_crate_mask: [u64::MAX; 4],
         }
+    }
+
+    /// 256-bit mask of overlay IDs with `wall == true`.
+    #[inline]
+    pub fn wall_mask(&self) -> &[u64; 4] {
+        &self.wall_mask
+    }
+
+    /// 256-bit mask of overlay IDs that are walls, crates, or unregistered.
+    #[inline]
+    pub fn wall_or_crate_mask(&self) -> &[u64; 4] {
+        &self.wall_or_crate_mask
     }
 
     /// The scenario's `CliffBackImpassability=` byte, which gates the
@@ -540,6 +586,7 @@ impl OverlayTypeRegistry {
     }
 
     /// Look up the rendering flags for an overlay ID.
+    #[inline]
     pub fn flags(&self, overlay_id: u8) -> Option<&OverlayTypeFlags> {
         self.flags.get(overlay_id as usize)
     }

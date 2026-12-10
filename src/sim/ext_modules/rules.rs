@@ -37,7 +37,10 @@ use vera20k_wasm_ext::{
 };
 
 use super::vars::VarStore;
-use super::{FRAME_BUDGET, MAP_FRAME_BUDGET, MIN_BUDGET, ModuleSource, ONCE_BUDGET, SEAT_BUDGET};
+use super::{
+    BOT_FRAME_BUDGET, FRAME_BUDGET, MAP_FRAME_BUDGET, MIN_BUDGET, ModuleSource, ONCE_BUDGET,
+    SEAT_BUDGET,
+};
 
 /// A budget key's value: at most `ceiling`; below [`MIN_BUDGET`] it is an
 /// error naming the key.
@@ -52,6 +55,7 @@ fn checked_budget(key: &str, value: i64, ceiling: u64) -> Result<u64, String> {
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::rules::native_processing::{ExtRulesHook, ExtRulesLayer};
 use crate::rules::ruleset::RuleSet;
+use crate::sim::headless_scenario::ScenarioModules;
 
 /// How a mod lets map modules show interface (`[VeraWasm] MapUI=`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -156,10 +160,22 @@ impl WasmPolicy {
         })
     }
 
+    /// A bot's budget is the same for every bot and no key sets it (RFC
+    /// 0001 6j).
     pub const fn budget_of(&self, source: ModuleSource) -> u64 {
         match source {
             ModuleSource::Mod => self.budget,
             ModuleSource::Map => self.map_budget,
+            ModuleSource::Bot(_) => BOT_FRAME_BUDGET,
+        }
+    }
+
+    /// What each claimed seat adds to `source`'s budget: `SeatBudget=`,
+    /// nothing for a bot, whose one seat its own budget covers.
+    pub const fn seat_budget_of(&self, source: ModuleSource) -> u64 {
+        match source {
+            ModuleSource::Bot(_) => 0,
+            _ => self.seat_budget,
         }
     }
 
@@ -175,6 +191,8 @@ impl WasmPolicy {
 /// A module loaded for a scenario, initialized during rules processing.
 pub(super) struct PreparedModule {
     pub(super) source: ModuleSource,
+    /// A bot's file name (`Slot::name`).
+    pub(super) name: Option<String>,
     pub(super) module: SimModule,
     pub(super) initialized: bool,
     /// The "mod AI" seats its memory limit counts ([`vera20k_wasm_ext::Limits::with_seats`]).
@@ -240,6 +258,7 @@ impl PreparedExtModules {
             let seats = if policy.controller { mod_ai_seats } else { 0 };
             modules.push(PreparedModule {
                 source: ModuleSource::Mod,
+                name: None,
                 module: SimModule::load(bytes, ModuleSource::Mod.limits().with_seats(seats))
                     .map_err(|e| format!("the mod's rules.wasm: {e}"))?,
                 initialized: false,
@@ -256,6 +275,7 @@ impl PreparedExtModules {
             }
             modules.push(PreparedModule {
                 source: ModuleSource::Map,
+                name: None,
                 module: SimModule::load(&bytes, ModuleSource::Map.limits())
                     .map_err(|e| format!("the map's rules module: {e}"))?,
                 initialized: false,
@@ -279,6 +299,53 @@ impl PreparedExtModules {
 
     pub fn policy(&self) -> &WasmPolicy {
         &self.policy
+    }
+
+    /// Reads the bots of `launch`'s seats (`bot_files::read_verified`) into
+    /// these modules ([`Self::add_bot`]), in seat order: only seats whose
+    /// computer the launch still seats, the ones its houses will be given to.
+    pub fn add_launch_bots(
+        &mut self,
+        launch: &crate::skirmish_launch::SkirmishLaunchSession,
+    ) -> Result<(), String> {
+        for (seat, _) in launch.bot_houses() {
+            let bytes = crate::bot_files::read_verified(seat)?;
+            self.add_bot(seat.raw_slot_index, &seat.file, &bytes)?;
+        }
+        Ok(())
+    }
+
+    /// Adds the bot module `bytes` for computer seat `seat` (its
+    /// `raw_slot_index`), from the file `name` (RFC 0001 6j). A bot never
+    /// runs at the rules stage and declares no variables, so one that
+    /// exports `on_rules` or has `vera.vars` entries cannot be seated. An
+    /// error is what the player is told; the match must not start.
+    pub fn add_bot(&mut self, seat: u8, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let source = ModuleSource::Bot(seat);
+        let label = super::module_label(source, Some(name));
+        if self.modules.iter().any(|m| m.source == source) {
+            return Err(format!("{label}: the seat already has a bot"));
+        }
+        let module =
+            SimModule::load(bytes, source.limits()).map_err(|e| format!("{label}: {e}"))?;
+        if module.has_export(Export::Rules) {
+            return Err(format!(
+                "{label} exports on_rules; a bot does not run at the rules stage"
+            ));
+        }
+        if !module.vars().is_empty() {
+            return Err(format!(
+                "{label} declares variables (vera.vars); a bot declares none"
+            ));
+        }
+        self.modules.push(PreparedModule {
+            source,
+            name: Some(name.to_owned()),
+            module,
+            initialized: false,
+            memory_seats: 0,
+        });
+        Ok(())
     }
 
     /// The room switch "Allow automation" (`PersonalRules::automation_allowed`;
@@ -345,6 +412,52 @@ const fn source_of(layer: ExtRulesLayer) -> ModuleSource {
     match layer {
         ExtRulesLayer::Mod => ModuleSource::Mod,
         ExtRulesLayer::Map => ModuleSource::Map,
+    }
+}
+
+/// The modules of a scenario load (`ScenarioPlugins::prepare_modules`):
+/// `mod_module`, else the selected mod's `rules.wasm` in `assets`, then the
+/// map's, under the rules root `mod_rules` the load selected.
+pub fn prepare_scenario_modules(
+    assets: &crate::assets::asset_manager::AssetManager,
+    mod_module: Option<&[u8]>,
+    mod_rules: &IniFile,
+    map: &IniFile,
+    player_budget: u32,
+    mod_ai_seats: usize,
+    automation_allowed: bool,
+) -> Result<Box<dyn ScenarioModules>, String> {
+    let mod_file;
+    let mod_module = match mod_module {
+        Some(bytes) => Some(bytes),
+        None => {
+            mod_file = PreparedExtModules::read_mod_file(assets)?;
+            mod_file.as_deref()
+        }
+    };
+    let mut prepared =
+        PreparedExtModules::load(mod_rules, mod_module, map, player_budget, mod_ai_seats)
+            .map_err(|error| format!("Wasm extension module: {error}"))?;
+    prepared.set_automation_allowed(automation_allowed);
+    Ok(Box::new(prepared))
+}
+
+impl ScenarioModules for PreparedExtModules {
+    fn add_launch_bots(
+        &mut self,
+        launch: &crate::skirmish_launch::SkirmishLaunchSession,
+    ) -> Result<(), String> {
+        PreparedExtModules::add_launch_bots(self, launch)
+    }
+
+    fn install(
+        self: Box<Self>,
+        sim: &mut crate::sim::world::Simulation,
+        rules: &RuleSet,
+        rules_ini: IniFile,
+    ) -> Result<(), String> {
+        use super::SimExtModulesExt;
+        sim.install_scenario_ext_modules(rules, *self, rules_ini)
     }
 }
 
@@ -594,7 +707,7 @@ impl SimHost for RulesHost<'_> {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_ext))]
 mod tests {
     use super::*;
 

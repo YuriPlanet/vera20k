@@ -119,7 +119,7 @@ pub(super) fn strike_air(
             log.push(format!(
                 "air strike: {} aircraft on {} at {:?}",
                 ready.len(),
-                sim.interner.resolve(target.type_id),
+                sim.interner().resolve(target.type_id),
                 target.cell
             ));
         }
@@ -225,7 +225,7 @@ pub(super) fn hunt_with_drones(
             )
         })
         .filter(|enemy| {
-            sim.substrate.entities.get(enemy.id).is_some_and(|entity| {
+            sim.entities().get(enemy.id).is_some_and(|entity| {
                 entity.category() == crate::map::entities::EntityCategory::Unit
                     && !entity.parasite.is_infested()
             })
@@ -459,7 +459,7 @@ pub(super) fn lead_navy(
                     memory
                         .objects
                         .get(&id)
-                        .map_or("?", |object| sim.interner.resolve(object.type_id)),
+                        .map_or("?", |object| sim.interner().resolve(object.type_id)),
                     water
                 ));
             }

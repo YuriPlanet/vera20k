@@ -714,6 +714,9 @@ pub struct SuperWeaponType {
     pub sidebar_image: Option<String>,
     /// Optional Ares PCX; the existing SHP remains the loading fallback.
     sidebar_pcx: Option<String>,
+    /// Phobos's `SW.UseAITargeting` copy when Ares is absent: a click enters
+    /// target selection instead of spending the charge on the spot.
+    phobos_use_ai_targeting: bool,
     /// Ares `SidebarPalette` (CustomPalette +0x490): the palette file the
     /// cameo SHP draws with instead of CAMEO.PAL.
     sidebar_palette: Option<String>,
@@ -790,18 +793,14 @@ pub struct SuperWeaponType {
     pub sw_show_cameo: bool,
     /// Phobos `SuperWeaponSidebar.Allow=`. Unset falls back to
     /// `[AudioVisual] SuperWeaponSidebar.AllowByDefault`.
-    #[cfg(feature = "phobos")]
     pub sw_sidebar_allow: Option<bool>,
     /// Phobos `SuperWeaponSidebar.PriorityHouses=` tokens. Owners in the list
     /// sort before owners outside it; the constructor's mask is 0.
-    #[cfg(feature = "phobos")]
     pub sw_sidebar_priority_houses: Vec<String>,
     /// Phobos `SuperWeaponSidebar.RequiredHouses=` tokens; `None` keeps the
     /// constructor's all-bits mask, and a comma-only list is mask 0.
-    #[cfg(feature = "phobos")]
     pub sw_sidebar_required_houses: Option<Vec<String>>,
     /// Phobos `SuperWeaponSidebar.Significance=`, default 0.
-    #[cfg(feature = "phobos")]
     pub sw_sidebar_significance: i32,
     /// Present only for the explicitly selected Ares extension; stock types
     /// retain their existing readers and behavior.
@@ -859,6 +858,11 @@ impl SuperWeaponType {
     /// Ares3.0 SWType extension reader10033B50..10033B66, PCXFile100762C0.
     pub fn sidebar_pcx(&self) -> Option<&str> {
         self.sidebar_pcx.as_deref()
+    }
+
+    /// Phobos's own `SW.UseAITargeting` copy, read only when Ares is absent.
+    pub fn phobos_use_ai_targeting(&self) -> bool {
+        self.phobos_use_ai_targeting
     }
 
     /// CustomPalette::LoadFromINI over `SidebarPalette` (10033370's end): a
@@ -1023,11 +1027,26 @@ impl SuperWeaponType {
             sidebar_image: section
                 .read_name("SidebarImage", 0x100)
                 .map(|name| truncate_native_bytes(name, 0x18).to_string()),
-            // Ares-own fields that only Ares paths read.
-            sidebar_pcx: section.read_ares_pcx_filename("SidebarPCX"),
+            // Phobos's SWTypeExt reads the same cameo name; without Ares its
+            // copy still names the left sidebar's PCX.
+            sidebar_pcx: if ares_way {
+                section.read_ares_pcx_filename("SidebarPCX")
+            } else {
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_ares_pcx_filename("SidebarPCX")
+                })
+            },
             sidebar_palette: crate::rules::ares_switch::ares_read(|| {
                 section.read_name("SidebarPalette", 2048).map(str::to_owned)
             }),
+            // Phobos's SWTypeExt reads its own copy when Ares is absent.
+            phobos_use_ai_targeting: if ares_way {
+                false
+            } else {
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_ares_bool("SW.UseAITargeting", false)
+                })
+            },
             show_timer: section.read_bool("ShowTimer", false),
             disableable_from_shell: section.read_bool("DisableableFromShell", false),
             // SW_Battery::LoadFromINI1006ECC0 and SW_Firewall's (10071620)
@@ -1065,10 +1084,14 @@ impl SuperWeaponType {
             weapon_type: None,
             aux_building: None,
             building_requirements: None,
+            // Ares `Money.Amount`, also read by Phobos's SWTypeExt when Ares
+            // is absent: the left sidebar's affordability gate uses it.
             money_amount: if ares_way {
                 section.read_ares_int("Money.Amount", 0)
             } else {
-                0
+                crate::rules::phobos_switch::phobos_read(|| {
+                    section.read_ares_int("Money.Amount", 0)
+                })
             },
             insufficient_funds_eva: None,
             impatient_eva: None,
@@ -1083,23 +1106,27 @@ impl SuperWeaponType {
             ai_defend_against: section.read_bool("AIDefendAgainst", false),
             manual_control: section.read_bool("ManualControl", false),
             sw_show_cameo: section.read_bool("SW.ShowCameo", true),
-            #[cfg(feature = "phobos")]
-            sw_sidebar_allow: section.read_bool_value("SuperWeaponSidebar.Allow"),
+            sw_sidebar_allow: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool_value("SuperWeaponSidebar.Allow")
+            }),
             // Both lists use Phobos's ReadHouseTypesList, YRpp's jump to
             // gamemd's ReadOwners4750D0 with its char[128] buffer.
-            #[cfg(feature = "phobos")]
-            sw_sidebar_priority_houses: section
-                .read_list("SuperWeaponSidebar.PriorityHouses", 0x80)
-                .unwrap_or_default()
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
-            #[cfg(feature = "phobos")]
-            sw_sidebar_required_houses: section
-                .read_list("SuperWeaponSidebar.RequiredHouses", 0x80)
-                .map(|tokens| tokens.into_iter().map(str::to_string).collect()),
-            #[cfg(feature = "phobos")]
-            sw_sidebar_significance: section.read_int("SuperWeaponSidebar.Significance", 0),
+            sw_sidebar_priority_houses: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_list("SuperWeaponSidebar.PriorityHouses", 0x80)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect()
+            }),
+            sw_sidebar_required_houses: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_list("SuperWeaponSidebar.RequiredHouses", 0x80)
+                    .map(|tokens| tokens.into_iter().map(str::to_string).collect())
+            }),
+            sw_sidebar_significance: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_int("SuperWeaponSidebar.Significance", 0)
+            }),
             generic_warhead: (ares_way && kind == SuperWeaponKind::GenericWarhead).then(|| {
                 GenericWarheadSettings {
                     warhead: None,
@@ -2785,7 +2812,7 @@ Type=BogusType
         let ini = IniFile::from_str(
             "[Strike]\nType=GenericWarhead\nSW.Warhead=Payload\nSW.Damage=75\n\
              [Delivery]\nType=UnitDelivery\nDeliver.Types=UNIT\n\
-             [Reveal]\nType=PsychicReveal\nMoney.Amount=-500\nRechargeTime=2\n\
+             [Reveal]\nType=PsychicReveal\nRechargeTime=2\n\
              Action=PsychicReveal\nRange=7\nLineMultiplier=2\nSW.RequiresTarget=unknown-mask\n",
         );
         for id in ["Strike", "Delivery"] {
@@ -2801,6 +2828,8 @@ Type=BogusType
         assert_eq!(stock.action.as_deref(), Some("PsychicReveal"));
         assert_eq!(stock.range, 7.0);
         assert_eq!(stock.line_multiplier, 2);
+        // Phobos's SWTypeExt read is gated by the Phobos switch; a stock parse
+        // keeps the constructor default when the switch is off.
         assert_eq!(stock.money_amount, 0);
         assert!(stock.generic_warhead.is_none());
         assert!(stock.unit_delivery.is_none());

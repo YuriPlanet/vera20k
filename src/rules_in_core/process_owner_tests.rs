@@ -471,6 +471,7 @@ fn ra2_building_drop_survives_type_reset_and_saved_rules() {
     assert_eq!(load(&mut game, None, &cue).as_deref(), Some("LocalDrop"));
     let previous = save_codec::PreviousLayout {
         absent_fields: &[("GlobalSoundReferences", &["building_drop"])],
+        common_absent_fields: &[],
         absent_fills: &[],
         removed_fields: &[],
         absent_variants: &[],
@@ -665,7 +666,7 @@ fn tmcj4f_runs_after_team_ai_read_and_does_not_retroactively_bind_a_member() {
     assert!(loaded.rules.infantry_ids.iter().any(|id| id == "TMCJONLY"));
     assert!(ai_diagnostics.iter().any(|diagnostic| matches!(
         diagnostic,
-        crate::sim::team_script_vm::TeamAiInstallDiagnostic::UnknownTaskForceMember {
+        crate::sim::teams::TeamAiInstallDiagnostic::UnknownTaskForceMember {
             member_type,
             ..
         } if member_type == "TMCJONLY"

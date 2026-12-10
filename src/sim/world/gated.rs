@@ -6,15 +6,13 @@
 
 /// The opt-in trainer's state.
 #[cfg(feature = "debug-tools")]
-pub(crate) type DebugTools = crate::sim::cheats::DebugToolsState;
+pub type DebugTools = crate::sim::cheats::DebugToolsState;
+/// Builds without the debug tools keep no trainer state.
 #[cfg(not(feature = "debug-tools"))]
-pub(crate) type DebugTools = ();
+pub type DebugTools = ();
 
 /// The warhead Phobos is reflecting right now.
-#[cfg(feature = "phobos")]
 pub(crate) type ReflectedWarhead = Option<crate::sim::intern::InternedId>;
-#[cfg(not(feature = "phobos"))]
-pub(crate) type ReflectedWarhead = ();
 
 /// The lifecycle order tests record.
 #[cfg(any(test, feature = "test-support"))]
@@ -23,9 +21,9 @@ pub(crate) type LifecycleTestEvents = Vec<super::LifecycleTestEvent>;
 pub(crate) type LifecycleTestEvents = ();
 
 /// The damage receiver tests' fixture policy.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) type ReceiverFixture = Option<crate::sim::combat::receiver_fixture::FixturePolicy>;
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 pub(crate) type ReceiverFixture = ();
 
 /// The master-frame steps tests record.

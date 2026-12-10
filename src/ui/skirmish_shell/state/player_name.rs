@@ -17,6 +17,9 @@ use super::{
 };
 
 pub const PLAYER_NAME_DEFAULT: &str = "Player";
+/// The status line over the player's Observer: VERA's, as gamemd's page
+/// has no observer.
+pub const OBSERVER_HELP: &str = "VERA:SkirmishObserverHelp";
 /// The name box `0x6A0`'s `EM_LIMITTEXT`: bytes in the ANSI code page.
 pub const PLAYER_NAME_EDIT_LIMIT_BYTES: usize = 19;
 
@@ -116,6 +119,7 @@ impl CountryMenuCatalog {
     pub fn status_key_for_choice(&self, choice: super::SkirmishCountryChoice) -> Option<&str> {
         match choice {
             super::SkirmishCountryChoice::Random => Some("STT:PlayerSideRandom"),
+            super::SkirmishCountryChoice::Observer => Some(OBSERVER_HELP),
             super::SkirmishCountryChoice::Country(country) => self
                 .entries
                 .iter()
@@ -138,6 +142,11 @@ pub struct SkirmishShellState {
     pub player_name: String,
     pub player_country: LaunchCountry,
     pub player_country_random: bool,
+    /// VERA: the player picked Observer in their Side list
+    /// ([`super::SkirmishCountryChoice::Observer`]). The country above stays
+    /// what it was, for when they play again; their row claims no colour,
+    /// start or team, and the map seats one more computer row.
+    pub player_observer: bool,
     pub player_color_index: usize,
     pub player_color_claimed: bool,
     pub player_start_position: LaunchStartPosition,
@@ -178,6 +187,9 @@ pub struct SkirmishShellState {
     pub panel_map: bool,
     pub selected_mode_allies_allowed: bool,
     pub selected_mode_must_ally: bool,
+    /// The selected mode's class admits observers (vtable `+0xBC`), so the
+    /// player's Side list offers Observer.
+    pub selected_mode_observers_allowed: bool,
     pub choose_map_modal: Option<ChooseMapModalState>,
     /// The Create Random Map dialog, opened over the choose-map modal.
     pub random_map_setup_modal: Option<RandomMapSetupModalState>,
@@ -196,6 +208,8 @@ pub struct SkirmishShellState {
     pub game_options: Option<crate::ui::skirmish_shell::game_options::GameOptionsBox>,
     /// The kind-1 statics; the status line holds the hover help.
     pub statics: SkirmishStatics,
+    /// VERA: the bot modules a computer row may pick (RFC 0001 6j).
+    pub bots: BotChoices,
 }
 
 /// A family dialog of the Skirmish stack. Choose Map `0x6B` hides `0x102`
@@ -210,6 +224,30 @@ pub enum SkirmishShellDialog {
     SeedBrowser,
     /// VERA's Setups page, which covers `0x102` while it is open.
     Setups,
+}
+
+/// VERA: the bot modules in the Bots folder (RFC 0001 6j) as the Skirmish
+/// page lists them, read when the page opens; each is a choice of every
+/// computer row's list.
+#[derive(Debug, Default)]
+pub struct BotChoices(Vec<crate::bot_files::BotFile>);
+
+impl BotChoices {
+    /// The Bots folder's bots, by name.
+    pub fn read() -> Self {
+        Self(crate::bot_files::list())
+    }
+
+    /// The bot a row's [`super::SkirmishAiRowType::Bot`] `n` names.
+    pub fn get(&self, n: u8) -> Option<&crate::bot_files::BotFile> {
+        self.0.get(usize::from(n))
+    }
+
+    /// A row type for each bot, as many as a row type can name.
+    pub fn row_types(&self) -> impl Iterator<Item = super::SkirmishAiRowType> + '_ {
+        (0..self.0.len().min(usize::from(u8::MAX) + 1))
+            .map(|n| super::SkirmishAiRowType::Bot(n as u8))
+    }
 }
 
 impl SkirmishShellState {
@@ -290,6 +328,7 @@ impl Default for SkirmishShellState {
             player_name: PLAYER_NAME_DEFAULT.to_owned(),
             player_country: LaunchCountry::default(),
             player_country_random: false,
+            player_observer: false,
             player_color_index: 0,
             player_color_claimed: true,
             // Native population selects Random when the local row owns no
@@ -313,6 +352,7 @@ impl Default for SkirmishShellState {
             panel_map: false,
             selected_mode_allies_allowed: true,
             selected_mode_must_ally: false,
+            selected_mode_observers_allowed: true,
             choose_map_modal: None,
             random_map_setup_modal: None,
             saved_seed_browser: None,
@@ -321,6 +361,7 @@ impl Default for SkirmishShellState {
             validation_modal: None,
             game_options: None,
             statics: SkirmishStatics::default(),
+            bots: BotChoices::default(),
         }
     }
 }
@@ -412,14 +453,22 @@ impl SkirmishShellState {
 /// The Team a computer row takes from the mode: gamemd's mode default
 /// (`0x005D5DD0`: Team D where `AlliesAllowed=`), else none. RA2 Mode's rows
 /// start on none: game.exe's lobby has no Team lists, so its computers turn
-/// on the human together (`house_diplomacy::computer_paranoid`).
+/// on the human together (`house_diplomacy::computer_paranoid`). VERA: while
+/// the player observes there is no human for the computers to side against,
+/// so they start on none and play each other, where the mode lets them.
 pub(super) fn inactive_ai_team_default(state: &SkirmishShellState) -> i32 {
-    if state.selected_mode_allies_allowed && !crate::util::ra2_launch::enabled() {
-        3
+    if state.selected_mode_allies_allowed
+        && !crate::util::ra2_launch::enabled()
+        && (!state.player_observer || state.selected_mode_must_ally)
+    {
+        COMPUTER_TEAM
     } else {
         -2
     }
 }
+
+/// Team D, the mode's computer team (`0x005D5DD0`).
+pub(super) const COMPUTER_TEAM: i32 = 3;
 
 /// Whether a complete player-row control group is visible for the selected map.
 /// Slot zero is the local row and never hides; opponent rows are bounded by the
@@ -434,7 +483,29 @@ pub fn player_row_visible(state: &SkirmishShellState, maps: &[MapMenuEntry], row
 }
 
 /// The player rows the selected map admits: the retail eight with no map.
+/// VERA: an observing player takes no start, so the map seats a computer in
+/// every start and the page shows one more computer row.
 pub fn selected_player_rows(state: &SkirmishShellState, maps: &[MapMenuEntry]) -> usize {
+    let capacity = maps
+        .get(state.selected_map_idx)
+        .map_or(SKIRMISH_PLAYER_SLOT_COUNT as i32, |map| map.player_capacity);
+    rows_for_capacity(state, capacity)
+}
+
+/// The player rows a map of `capacity` starts admits on this page: one more
+/// while the player observes.
+fn rows_for_capacity(state: &SkirmishShellState, capacity: i32) -> usize {
+    let rows = admitted_player_rows(capacity);
+    if state.player_observer && rows > 0 {
+        (rows + 1).min(SKIRMISH_MAX_SLOT_COUNT)
+    } else {
+        rows
+    }
+}
+
+/// The starts the selected map has, as rows, whoever plays: the Team list
+/// reads it, which an observer leaves unchanged.
+pub(super) fn selected_map_start_rows(state: &SkirmishShellState, maps: &[MapMenuEntry]) -> usize {
     maps.get(state.selected_map_idx)
         .map_or(SKIRMISH_PLAYER_SLOT_COUNT, |map| {
             admitted_player_rows(map.player_capacity)
@@ -447,8 +518,17 @@ fn admitted_player_rows(capacity: i32) -> usize {
     capacity.clamp(0, SKIRMISH_MAX_SLOT_COUNT as i32) as usize
 }
 
+/// Close the computer rows past what the selected map admits now, as an
+/// accepted map does: after the player stops observing, the computer row
+/// the observer's extra row held closes on a map with no start for it.
+pub fn fit_rows_to_selected_map(state: &mut SkirmishShellState, maps: &[MapMenuEntry]) {
+    if let Some(map) = maps.get(state.selected_map_idx) {
+        reset_rows_hidden_by_capacity(state, map.player_capacity);
+    }
+}
+
 fn reset_rows_hidden_by_capacity(state: &mut SkirmishShellState, capacity: i32) {
-    let capacity = admitted_player_rows(capacity);
+    let capacity = rows_for_capacity(state, capacity);
     state.first_opponent = state
         .first_opponent
         .min(state.last_first_opponent(capacity));
@@ -548,6 +628,12 @@ pub fn repair_teams_for_selected_mode(state: &mut SkirmishShellState, modes: &[S
     if let Some(mode) = mode {
         state.selected_mode_allies_allowed = mode.allies_allowed;
         state.selected_mode_must_ally = mode.must_ally;
+        state.selected_mode_observers_allowed = mode.class.policy().observers_allowed;
+    }
+    // A mode without observers seats the player again. Its rows are the
+    // map's own, so a computer row the observer's extra row held closes.
+    if state.player_observer && !state.selected_mode_observers_allowed {
+        state.player_observer = false;
     }
 
     let inactive_default = inactive_ai_team_default(state);

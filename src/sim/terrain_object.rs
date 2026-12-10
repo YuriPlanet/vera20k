@@ -496,7 +496,7 @@ pub(crate) enum TerrainAreaReceiveResult {
 /// the cells whose first Terrain has `SpawnsTiberium=yes`. Construction,
 /// Limbo and disposal keep the indexes in step with the objects; nothing
 /// outside this owner writes them.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TerrainObjectStore {
     /// Derived from the loaded map; restored before membership validation.
     #[serde(skip)]
@@ -505,6 +505,13 @@ pub struct TerrainObjectStore {
     /// Synced into the presentation copy (docs/en/sim-thread.md).
     objects: crate::util::synced::Synced<BTreeMap<u64, TerrainObjectState>>,
     cells: BTreeMap<(u16, u16), u64>,
+    /// Transient flat O(1) mirror of `cells` for hot A* / occupancy cell lookups.
+    /// Never serialized or hashed; rebuilt from `cells` in `configure_cell_grid`
+    /// and kept in sync by `add_to_cell` / `unlink`.
+    #[serde(skip)]
+    cell_fast: crate::sim::cell_map::CellMap<u64>,
+    #[serde(skip)]
+    cell_fast_ready: bool,
     tiberium_spawning_cells: BTreeSet<(u16, u16)>,
     #[serde(skip)]
     touched: crate::sim::touch_log::TouchLogs<1>,
@@ -514,9 +521,30 @@ pub struct TerrainObjectStore {
     membership_epoch: u64,
 }
 
+impl Default for TerrainObjectStore {
+    fn default() -> Self {
+        Self {
+            cell_grid: CellGrid::default(),
+            animations: BTreeMap::new(),
+            objects: crate::util::synced::Synced::default(),
+            cells: BTreeMap::new(),
+            cell_fast: crate::sim::cell_map::CellMap::default(),
+            cell_fast_ready: true,
+            tiberium_spawning_cells: BTreeSet::new(),
+            touched: crate::sim::touch_log::TouchLogs::default(),
+            membership_epoch: 0,
+        }
+    }
+}
+
 impl TerrainObjectStore {
     pub(crate) fn configure_cell_grid(&mut self, grid: CellGrid) {
         self.cell_grid = grid;
+        self.cell_fast = crate::sim::cell_map::CellMap::new();
+        for (&cell, &id) in &self.cells {
+            self.cell_fast.insert(cell, id);
+        }
+        self.cell_fast_ready = true;
     }
     /// Every represented object by stable id.
     pub fn objects(&self) -> &BTreeMap<u64, TerrainObjectState> {
@@ -532,11 +560,33 @@ impl TerrainObjectStore {
         &self.cells
     }
 
+    #[inline]
     pub fn id_at(&self, cell: (u16, u16)) -> Option<u64> {
+        if self.cells.is_empty() {
+            return None;
+        }
         let key = self
             .cell_grid
             .canonical_coord(i32::from(cell.0), i32::from(cell.1))?;
-        self.cells.get(&key).copied()
+        if self.cell_fast_ready {
+            self.cell_fast.get(&key).copied()
+        } else {
+            self.cells.get(&key).copied()
+        }
+    }
+
+    /// O(1) lookup of the first Terrain on an already-canonical real map cell
+    /// `(rx, ry)` (skips `canonical_coord` and avoids `BTreeMap` traversal).
+    #[inline]
+    pub(crate) fn id_at_canonical(&self, rx: u16, ry: u16) -> Option<u64> {
+        if self.cells.is_empty() {
+            return None;
+        }
+        if self.cell_fast_ready {
+            self.cell_fast.get(&(rx, ry)).copied()
+        } else {
+            self.cells.get(&(rx, ry)).copied()
+        }
     }
 
     /// CellAddContent47E8A0 / RemoveContent47EA90 retain every Terrain in
@@ -729,6 +779,9 @@ impl TerrainObjectStore {
                 .expect("constructed Terrain Cell member")
                 .next_in_cell = head;
             self.cells.insert(cell, stable_id);
+            if self.cell_fast_ready {
+                self.cell_fast.insert(cell, stable_id);
+            }
             self.touched.note(stable_id, self.objects.len());
             self.membership_epoch = self.membership_epoch.wrapping_add(1);
         }
@@ -796,8 +849,14 @@ impl TerrainObjectStore {
         let found = if self.id_at(cell) == Some(stable_id) {
             if let Some(successor) = successor {
                 self.cells.insert(cell, successor);
+                if self.cell_fast_ready {
+                    self.cell_fast.insert(cell, successor);
+                }
             } else {
                 self.cells.remove(&cell);
+                if self.cell_fast_ready {
+                    self.cell_fast.remove(&cell);
+                }
             }
             true
         } else if let Some(predecessor) = predecessor {
@@ -1136,6 +1195,8 @@ impl TerrainObjectStore {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn cell_index_mut_for_test(&mut self) -> &mut BTreeMap<(u16, u16), u64> {
+        self.cell_fast_ready = false;
+        self.membership_epoch = self.membership_epoch.wrapping_add(1);
         &mut self.cells
     }
 
@@ -1156,7 +1217,7 @@ impl TerrainObjectStore {
 /// container and its transfers exist only in tests.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Default, Clone)]
-pub(crate) struct TerrainAreaState {
+pub struct TerrainAreaState {
     store: TerrainObjectStore,
     raw_occupation: RawCellOccupationGrid,
     navigation_changed_cells: Vec<(u16, u16)>,
@@ -1270,9 +1331,7 @@ impl TerrainAreaState {
 /// TerrainClass::Mark_Occupation71C110 / Unmark_Occupation71C070,
 /// original instructions: TEST BL,1/2/4 maps only those bits from the raw
 /// signed INI dword into Cell+124 (`0x04|0x08|0x10`), without clamping.
-pub(crate) fn terrain_raw_occupation_mask(source_mask: i32) -> u8 {
-    ((source_mask & 0x07) as u8) << 2
-}
+pub(crate) use crate::sim::sim_geo::terrain_raw_occupation_mask;
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn mark_terrain_raw_occupation(
@@ -1364,6 +1423,8 @@ impl TerrainObjectStore {
             animations,
             objects,
             cells,
+            cell_fast,
+            cell_fast_ready,
             tiberium_spawning_cells,
             touched,
             membership_epoch,
@@ -1372,6 +1433,8 @@ impl TerrainObjectStore {
         mirror.animations.clone_from(animations);
         objects.sync_into(&mut mirror.objects);
         mirror.cells.clone_from(cells);
+        cell_fast.sync_into(&mut mirror.cell_fast);
+        mirror.cell_fast_ready = *cell_fast_ready;
         mirror
             .tiberium_spawning_cells
             .clone_from(tiberium_spawning_cells);
@@ -1771,5 +1834,29 @@ mod tests {
         assert!(!cell.terrain_object_blocks);
         assert!(!cell.ground_walk_blocked);
         assert_eq!(cell.zone_type, zone_class::GROUND);
+    }
+
+    #[test]
+    fn cell_fast_falls_back_after_serde_and_test_index_mutation() {
+        let mut store = TerrainObjectStore::default();
+        store.cell_index_mut_for_test().insert((3, 4), 42);
+        assert_eq!(store.id_at((3, 4)), Some(42));
+        assert_eq!(store.id_at_canonical(3, 4), Some(42));
+
+        store.configure_cell_grid(crate::map::cell_index::CellGrid::for_extent(16, 16));
+        assert_eq!(store.id_at((3, 4)), Some(42));
+        assert_eq!(store.id_at_canonical(3, 4), Some(42));
+
+        let bytes =
+            crate::util::save_codec::serialize(&store).expect("serialize terrain store");
+        let mut restored: TerrainObjectStore =
+            crate::util::save_codec::deserialize(&bytes).expect("deserialize terrain store");
+        // Before configure_cell_grid, transient cell_fast_ready is false and
+        // lookups must fall back cleanly to `self.cells`.
+        assert_eq!(restored.id_at((3, 4)), Some(42));
+        assert_eq!(restored.id_at_canonical(3, 4), Some(42));
+        restored.configure_cell_grid(crate::map::cell_index::CellGrid::for_extent(16, 16));
+        assert_eq!(restored.id_at((3, 4)), Some(42));
+        assert_eq!(restored.id_at_canonical(3, 4), Some(42));
     }
 }

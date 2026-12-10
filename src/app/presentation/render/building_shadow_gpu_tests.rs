@@ -154,6 +154,7 @@ fn assert_retail_embedded_shadow(expected_type: &str, expected_frame_count: u16)
         &gpu.queue,
         &batch,
         sim.entities(),
+        false,
         &assets,
         &theater.unit_palette,
         theater.extension,

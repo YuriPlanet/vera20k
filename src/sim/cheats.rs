@@ -83,8 +83,11 @@ pub enum DebugToolsError {
     NoLocalHouse,
 }
 
+/// The opt-in trainer's state in a `debug-tools` build. Its fields stay
+/// private: the crates above the world only hand it back to the build checks
+/// (`can_build`, `can_place_building_at`) through `Simulation::debug_tools`.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct DebugToolsState {
+pub struct DebugToolsState {
     context: DebugSessionContext,
     flags: CheatFlags,
     owner: Option<InternedId>,

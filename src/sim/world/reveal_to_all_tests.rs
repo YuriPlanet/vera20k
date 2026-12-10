@@ -774,7 +774,7 @@ fn no_edge_make_enemy_counts_reveal_to_all_sight_again() {
             &mut sim.house_alliances,
             &mut sim.sound_events,
             &sim.projectiles,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &mut sim.houses,
             &mut sim.reveal_viewers,
             &sim.map.path_grid,
@@ -888,7 +888,7 @@ fn make_enemy_alternate_reveal_restores_the_released_client_cache() {
         &mut sim.house_alliances,
         &mut sim.sound_events,
         &sim.projectiles,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &mut sim.houses,
         &mut sim.reveal_viewers,
         &sim.map.path_grid,
@@ -934,7 +934,7 @@ fn make_enemy_alternate_reveal_restores_the_released_client_cache() {
         &mut sim.house_alliances,
         &mut sim.sound_events,
         &sim.projectiles,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &mut sim.houses,
         &mut sim.reveal_viewers,
         &sim.map,
@@ -953,4 +953,107 @@ fn make_enemy_alternate_reveal_restores_the_released_client_cache() {
     assert_eq!(sim.fog.source_sight(id, player), Some(cache));
     assert!(!sim.fog.sight_is_latched(id, player));
     assert_eq!(counter(&sim, player, SITE), before);
+}
+
+/// Retail rules with `NAIRON`'s `RevealToAll=` turned on and an optional
+/// `RevealToAll.Radius=` (a mode or map layer would add both).
+fn reveal_radius_rules(radius: Option<i32>, phobos: Option<bool>) -> Option<RuleSet> {
+    use crate::rules::ini_parser::IniFile;
+    let mut ini = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini")?;
+    let art = crate::rules::retail_ini_fixture::retail_ini("artmd.ini")?;
+    let mut patch = String::from("[NAIRON]\nRevealToAll=yes\n");
+    if let Some(radius) = radius {
+        patch.push_str(&format!("RevealToAll.Radius={radius}\n"));
+    }
+    match phobos {
+        Some(phobos) => patch.push_str(&format!(
+            "[General]\nPhobos={}\n",
+            if phobos { "yes" } else { "no" }
+        )),
+        None => {}
+    }
+    ini.merge(&IniFile::from_str(&patch));
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).ok()?;
+    rules.install_art_data(crate::rules::retail_ini_fixture::art_registry(&art));
+    Some(rules)
+}
+
+/// Phobos `RevealToAll.Radius=` (`0x446816`, `0x4ADE55`): the radius the
+/// current house's map receives, `Sight=` when absent, and ignored when the
+/// key does not select Phobos. The key alone turns Phobos on.
+#[test]
+fn phobos_reveal_to_all_radius_replaces_the_opening_sight() {
+    let Some(rules) = reveal_radius_rules(Some(2), None) else {
+        return;
+    };
+    assert!(rules.phobos(), "RevealToAll.Radius= is a Phobos key");
+    assert_eq!(
+        rules.object("NAIRON").unwrap().reveal_to_all_radius(),
+        Some(2)
+    );
+    let (rules, mut sim, americans) = world_on(rules);
+    let id = sim
+        .spawn_object("NAIRON", "Russians", SITE.0, SITE.1, 0, &rules)
+        .unwrap();
+    let admission = &sim.fog.alternate_sight_admissions_for_test()[&(id, americans)];
+    assert_eq!(admission.radius, 2);
+    assert!(admission.cells.contains(&SITE));
+    for &(x, y) in &admission.cells {
+        assert!(
+            x.abs_diff(SITE.0) <= 2 && y.abs_diff(SITE.1) <= 2,
+            "({x},{y}) outside the radius-2 256-point circle"
+        );
+    }
+
+    // The key absent: the raw `Sight=4`, never an elevation- or
+    // veteran-scaled sight, as `Get(pType->Sight)` passes it.
+    let Some(rules) = reveal_radius_rules(None, Some(true)) else {
+        return;
+    };
+    assert_eq!(rules.object("NAIRON").unwrap().reveal_to_all_radius(), None);
+    let (rules, mut sim, americans) = world_on(rules);
+    let id = sim
+        .spawn_object("NAIRON", "Russians", SITE.0, SITE.1, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        sim.fog.alternate_sight_admissions_for_test()[&(id, americans)].radius,
+        4
+    );
+
+    // `[General] Phobos=no` keeps the key off the reveal.
+    let Some(rules) = reveal_radius_rules(Some(2), Some(false)) else {
+        return;
+    };
+    assert!(!rules.phobos());
+    let (rules, mut sim, americans) = world_on(rules);
+    let id = sim
+        .spawn_object("NAIRON", "Russians", SITE.0, SITE.1, 0, &rules)
+        .unwrap();
+    assert_eq!(
+        sim.fog.alternate_sight_admissions_for_test()[&(id, americans)].radius,
+        4,
+        "Phobos off: the reveal stays the computed sight"
+    );
+}
+
+/// Phobos reads `RevealToAll.Radius=` in `BuildingTypeExt` only: the same key
+/// under a unit section neither applies nor selects Phobos.
+#[test]
+fn reveal_to_all_radius_is_read_for_buildings_only() {
+    use crate::rules::ini_parser::IniFile;
+    let Some(mut ini) = crate::rules::retail_ini_fixture::retail_ini("rulesmd.ini") else {
+        return;
+    };
+    let Some(art) = crate::rules::retail_ini_fixture::retail_ini("artmd.ini") else {
+        return;
+    };
+    ini.merge(&IniFile::from_str("[E1]\nRevealToAll.Radius=2\n"));
+    let Some(rules) = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).ok() else {
+        return;
+    };
+    assert!(
+        !rules.phobos(),
+        "a unit's RevealToAll.Radius= is not a Phobos read"
+    );
+    assert_eq!(rules.object("E1").unwrap().reveal_to_all_radius(), None);
 }

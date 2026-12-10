@@ -3,6 +3,7 @@
 //! in the positive controls is authored [Harvest] Recruitable=yes. These are
 //! Rust composition regressions, not a joined original-executable replay.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::{SimSoundEvent, Simulation};
 use crate::map::map_file::MapFile;
 use crate::rules::ini_parser::IniFile;
@@ -126,7 +127,7 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
     }
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &mut sim.trigger_runtime,
         &teams,
         &rules,
@@ -153,10 +154,7 @@ fn scene(recruitable: bool, tagged: bool) -> Option<Scene> {
         .spawn_object("YAREFN", "YuriCountry", 12, 12, 0, &rules)
         .expect("retail refinery Unlimbos on the declared flat foundation");
     let slaves: [u64; 5] = sim
-        .entities()
-        .get(master)
-        .unwrap()
-        .slave_manager()
+        .substrate.slave_managers.get(master)
         .unwrap()
         .nodes()
         .iter()
@@ -218,7 +216,7 @@ impl Scene {
             &self.sim.session,
             &mut self.sim.object_placement_scope,
             &mut self.sim.scenario_rng,
-            &mut self.sim.team_script_vm,
+            self.sim.team_script_vm.vm_mut(),
             &self.sim.houses,
             &self.sim.map,
             &mut self.sim.trigger_runtime,
@@ -235,12 +233,14 @@ impl Scene {
             if self
                 .sim
                 .team_script_vm
+                .vm()
                 .team(team)
                 .is_some_and(|team| team.formed())
             {
                 let mut members: Vec<_> = self
                     .sim
                     .team_script_vm
+                    .vm()
                     .team(team)
                     .unwrap()
                     .members()
@@ -329,10 +329,13 @@ impl Scene {
 
     fn assert_released(&self) {
         assert!(
-            self.sim
-                .entities()
-                .get(self.master)
-                .is_none_or(|master| master.slave_manager().is_none())
+            self.sim.entities().get(self.master).is_none()
+                || self
+                    .sim
+                    .substrate
+                    .slave_managers
+                    .get(self.master)
+                    .is_none()
         );
         for id in self.slaves {
             assert_eq!(
@@ -439,7 +442,10 @@ fn retail_harvest_mission_refuses_the_slave_team_recruitment() {
     // TeamAI scans before the object turns. Every candidate enters this
     // visit on Harvest; a later natural return on Move has another gate.
     s.frame();
-    assert_eq!(s.sim.team_script_vm.team(team).unwrap().member_count(), 0);
+    assert_eq!(
+        s.sim.team_script_vm.vm().team(team).unwrap().member_count(),
+        0
+    );
     for id in s.slaves {
         let slave = s.sim.entities().get(id).unwrap();
         assert_eq!(slave.seldom.slave.owner(), Some(s.master));

@@ -57,7 +57,7 @@ use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -241,6 +241,7 @@ impl Simulation {
             && mission_ready_to_commence(
                 &self.substrate.occupancy,
                 &self.substrate.entities,
+                &self.substrate.miners,
                 &self.interner,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
@@ -269,7 +270,7 @@ impl Simulation {
             &mut self.scenario_rng,
             &self.fog,
             &mut self.lifecycle_test_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &mut self.houses,
             &mut self.map,
             &mut self.power_states,
@@ -311,6 +312,7 @@ impl Simulation {
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
                 &mut self.substrate.entities,
+                &self.substrate.miners,
                 &mut self.substrate.call_follow_ups,
                 &self.substrate.voxel_anims,
                 &mut self.interner,
@@ -320,7 +322,7 @@ impl Simulation {
                 &mut self.scenario_rng,
                 &self.fog,
                 &mut self.lifecycle_outputs,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 &self.map,
                 &mut self.planning,
@@ -403,7 +405,7 @@ fn fly_update_flight_motion(
     rng: &mut SimRng,
     fog: &FogState,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     map: &mut WorldMap,
     power_states: &mut PowerStates,
@@ -427,12 +429,7 @@ fn fly_update_flight_motion(
         .and_then(|locomotor| locomotor.fly_runtime())
         .is_some_and(crate::sim::movement::fly_height::FlyRuntime::is_moving_now);
     if cell != entity.air_tracker_cell() && moving_now {
-        crate::sim::world::Simulation::aircraft_tracker_update_cell(
-            session,
-            substrate,
-            id,
-            cell,
-        );
+        crate::sim::world::Simulation::aircraft_tracker_update_cell(session, substrate, id, cell);
     }
     let entity = substrate.entities.get_mut(id).unwrap();
     let mission = entity.mission.effective();
@@ -541,7 +538,7 @@ fn fly_flight_step(
     rng: &mut SimRng,
     fog: &FogState,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     map: &mut WorldMap,
     power_states: &mut PowerStates,
@@ -658,6 +655,7 @@ fn fly_flight_step(
         && begin_fly_landing(
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             &mut substrate.call_follow_ups,
             interner,
             session,
@@ -766,7 +764,7 @@ fn fly_map_edge_admission(
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     rng: &mut SimRng,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     candidate: DriveCoord,
@@ -936,6 +934,7 @@ fn fly_horizontal_step(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &mut StringInterner,
@@ -945,7 +944,7 @@ fn fly_horizontal_step(
     rng: &mut SimRng,
     fog: &FogState,
     lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     planning: &mut PlanningState,
@@ -1195,6 +1194,7 @@ fn fly_horizontal_step(
         let _ = begin_fly_landing(
             occupancy,
             entities,
+            miners,
             call_follow_ups,
             &*interner,
             scenario_session,

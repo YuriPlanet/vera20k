@@ -36,14 +36,15 @@ fn strength(seat: Option<AiDifficulty>) -> u32 {
     }
 }
 
-/// The rows that play, in row order: the player's (0), then each computer
-/// row the map admits with an AI in it, with its difficulty.
+/// The rows that play, in row order: the player's (0) unless they observe,
+/// then each computer row the map admits with an AI in it, with its
+/// difficulty.
 fn playing_rows(
     state: &SkirmishShellState,
     maps: &[MapMenuEntry],
 ) -> Vec<(usize, Option<AiDifficulty>, LaunchTeam)> {
     let rows = selected_player_rows(state, maps);
-    let player = (0, None, shell_team(state.player_team));
+    let player = (!state.player_observer).then(|| (0, None, shell_team(state.player_team)));
     let ais = state
         .opponents
         .iter()
@@ -57,7 +58,7 @@ fn playing_rows(
                 shell_team(opponent.team),
             )
         });
-    std::iter::once(player).chain(ais).collect()
+    player.into_iter().chain(ais).collect()
 }
 
 /// The teams the playing rows are on, in letter order.

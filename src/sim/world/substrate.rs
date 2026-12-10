@@ -75,7 +75,7 @@ impl DeferredDeleteQueue {
             .contains_key(&DeferredDeleteTicket::Object(*id))
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn contains_overlay(&self, id: u64) -> bool {
+    pub fn contains_overlay(&self, id: u64) -> bool {
         self.positions
             .contains_key(&DeferredDeleteTicket::Overlay(id))
     }
@@ -96,14 +96,14 @@ impl DeferredDeleteQueue {
         self.entries[position]
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.live_count
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.live_count == 0
     }
-    pub(crate) fn retained_tickets(&self) -> impl Iterator<Item = DeferredDeleteTicket> + '_ {
+    pub fn retained_tickets(&self) -> impl Iterator<Item = DeferredDeleteTicket> + '_ {
         self.entries.iter().flatten().copied()
     }
     pub fn object_tickets(&self) -> impl Iterator<Item = u64> + '_ {
@@ -199,7 +199,7 @@ impl DeferredDeleteQueue {
         self.rebuild_prefix();
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn tickets(&self) -> Vec<DeferredDeleteTicket> {
+    pub fn tickets_for_test(&self) -> Vec<DeferredDeleteTicket> {
         self.entries.iter().flatten().copied().collect()
     }
     /// Check every derived index against the sole serialized order source.
@@ -224,11 +224,11 @@ impl DeferredDeleteQueue {
         assert_eq!(self.ticket(self.live_count), None);
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn object_ids(&self) -> Vec<u64> {
+    pub fn object_ids(&self) -> Vec<u64> {
         self.object_tickets().collect()
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn overlay_count(&self) -> usize {
+    pub fn overlay_count(&self) -> usize {
         self.entries
             .iter()
             .flatten()
@@ -388,7 +388,7 @@ macro_rules! object_kinds {
         ///
         /// [`Simulation::classify_object`]: super::Simulation::classify_object
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub(crate) enum ObjectKind {
+        pub enum ObjectKind {
             $($(#[$doc])* $kind,)+
         }
 
@@ -478,7 +478,7 @@ pub struct ObjectSubstrate {
     pub(crate) base_reservations: CellReservationGrid,
     /// Plain-struct entity storage (dense, in stable_id order, + infantry registry).
     /// The authoritative object store — serialized verbatim (NOT skipped).
-    pub(in crate::sim) entities: EntityStore,
+    pub(crate) entities: EntityStore,
     /// Authoritative controller→CaptureManagerClass records. Entity manager
     /// boxes are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
@@ -487,16 +487,17 @@ pub struct ObjectSubstrate {
     /// are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
     pub(crate) spawn_managers: crate::sim::spawn_manager::SpawnManagerStore,
-    /// Authoritative master→SlaveManagerClass records. Entity manager boxes
-    /// are derived read/save caches; a load rebuilds this table.
+    /// Authoritative master→SlaveManagerClass records. No entity slot
+    /// mirrors them: a current save carries the table, and an old layout's
+    /// entity cache is moved here by the layout converter.
     #[serde(skip)]
     pub(crate) slave_managers: crate::sim::slave_manager::SlaveManagerStore,
     /// Authoritative entity→CloakRuntime records. Entity cloak boxes are
     /// derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
     pub(crate) cloaks: crate::sim::cloak_disguise::CloakStore,
-    /// Authoritative entity→Miner records (harvester hold and latches). Entity
-    /// miner boxes are derived read/save caches; a load rebuilds this table.
+    /// Authoritative entity→Miner records (harvester hold and latches). The
+    /// entity carries no copy; a load rebuilds this table.
     #[serde(skip)]
     pub(crate) miners: crate::sim::miner::MinerStore,
     /// Synchronous Phobos limbo hook controls; stable saves restore enabled/idle.
@@ -595,16 +596,15 @@ impl ObjectSubstrate {
 }
 
 impl ObjectSubstrate {
-    /// Install the authoritative tables into every entity's read cache.
-    /// A load calls this once after the tables are in place; runtime writers
-    /// keep the two in step themselves.
+    /// Install the authoritative tables that still have an entity read cache
+    /// (capture, spawn, cloak) into every entity. A load calls this once after
+    /// the tables are in place; runtime writers keep the two in step
+    /// themselves. The slave manager and the miner have no entity cache.
     pub(crate) fn mirror_manager_caches(&mut self) {
         for id in self.entities.keys_sorted() {
             let capture_manager = self.capture_managers.records().get(&id).cloned();
             let spawn_manager = self.spawn_managers.records().get(&id).cloned();
-            let slave_manager = self.slave_managers.records().get(&id).cloned();
             let cloak = self.cloaks.records().get(&id).copied();
-            let miner = self.miners.records().get(&id).cloned();
             let Some(entity) = self.entities.get_mut(id) else {
                 continue;
             };
@@ -616,15 +616,7 @@ impl ObjectSubstrate {
                 Some(record) => entity.install_spawn_manager(Box::new(record)),
                 None => entity.clear_spawn_manager(),
             }
-            match slave_manager {
-                Some(record) => entity.install_slave_manager(Box::new(record)),
-                None => entity.clear_slave_manager(),
-            }
             entity.install_cloak(cloak.map(Box::new));
-            match miner {
-                Some(record) => entity.install_miner(Box::new(record)),
-                None => entity.clear_miner(),
-            }
         }
     }
 }
@@ -663,7 +655,7 @@ impl ObjectSubstrate {
                 return Err(SnapshotRestoreError::MissingDisplayIdentity { object_id });
             }
         }
-        for &object_id in self.logic.as_slice() {
+        for object_id in self.logic.iter() {
             if !seen_logic.insert(object_id) {
                 return Err(SnapshotRestoreError::DuplicateLogicIdentity { object_id });
             }

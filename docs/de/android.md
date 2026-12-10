@@ -10,7 +10,9 @@ lang: de
 
 ## Aufbau
 
-Alles Android-Spezifische liegt in `android/`: Es ist zugleich das Cargo-Paket `vera20k-android` und das Gradle-Projektstammverzeichnis.
+Die Android-Portierung verteilt sich auf zwei Repositorys. Dieses, die Engine, enthält nur die Rust-Seite: die beiden nativen Bibliotheken in `android/lib_main/` und `android/lib_mappic/` sowie die plattformneutralen Warteschlangen, die sie befüllen (`src/util/android_*`); diese liegen im gemeinsamen Crate, damit Desktop-Builds sie ohne installierte Hooks kompilieren. Die [Android-Shell](https://github.com/YuriPlanet/vera20k-shell) enthält in ihrem `android/` das Gradle-Projekt: die Kotlin-Laufzeit, die der native Code aufruft (`android/vera-activity/`), das eigenständige APK (`android/app/`), Ressourcen und Branding sowie Build und Release des APK. In der Tabelle und im Folgenden liegen Pfade unter `android/vera-activity/`, `android/app/` und `android/tools/` im Shell-Repository.
+
+Beide Hälften verbindet ein Vertrag aus Namen: Die native Bibliothek exportiert JNI-Methoden, die an `org.vera20k.VeraActivity`, `MapPictureService` und `VeraHeadless` gebunden sind, und ruft benannte Kotlin-Methoden zurück. Eine Änderung an dieser Brücke landet zuerst hier, dann in der Shell und in jeder anderen App mit eigener Kopie der Kotlin-Laufzeit (die Android-App des VERA20K-Launchers hat eine).
 
 | Pfad | Was es ist |
 |---|---|
@@ -30,46 +32,27 @@ Der Bibliotheksname muss synchron bleiben: Das Crate heißt `vera20k-android`, d
 
 ## Bauen
 
-Für einen Test-Build in GitHub Actions **Android ARM64 APK** ausführen und `vera20k-android-arm64-debug.apk` aus den Artefakten des Laufs herunterladen. Jeder Lauf nutzt einen frischen Debug-Signaturschlüssel. Ein Wechsel zwischen diesen Builds erfordert das Deinstallieren der vorigen Kopie, was ihre App-Daten einschließlich der importierten Spieldateien entfernt.
+Dieses Repository baut die beiden nativen Bibliotheken; die [Android-Shell](https://github.com/YuriPlanet/vera20k-shell) packt sie in ein APK. Ihre `android/README.md` enthält das vollständige Rezept, ihr Workflow **Android ARM64 APK** baut ein Test-APK gegen jeden Engine-Branch, -Tag oder -Commit, und ihr `android/scripts/build-native.sh` führt die beiden folgenden Befehle im Engine-Checkout aus, den `VERA_ENGINE_DIR` nennt.
 
-Voraussetzungen: `platforms;android-36`, `build-tools;36.1.0`, `ndk;28.2.13676358`, `cargo-ndk` sowie ein JDK 17+, bei dem `JAVA_HOME` und `PATH` übereinstimmen. Der Gradle-Wrapper ist eingecheckt, eine separate Gradle-Installation ist also nicht nötig — der erste `gradlew`-Lauf lädt die festgelegte Distribution herunter.
+Voraussetzungen: `ndk;28.2.13676358`, `cargo-ndk` und das Rust-Target `aarch64-linux-android`. Im Stamm dieses Repositorys ausführen, mit `ANDROID_NDK_HOME` auf diesem NDK und `<jniLibs>` als Zielordner der Bibliotheken (in der Shell `android/vera-activity/src/main/jniLibs`):
 
-Alle folgenden Befehle im Repository-Stamm ausführen.
-
-```powershell
-# 0. Once per checkout. AGP only auto-generates a debug keystore at
-#    %USERPROFILE%\.android, and build.gradle.kts points it into the checkout
-#    instead, so it has to be created here. android/.android/ is git-ignored.
-New-Item -ItemType Directory -Force android\.android | Out-Null
-keytool -genkeypair -keystore android\.android\debug.keystore `
-  -storepass android -alias androiddebugkey -keypass android `
-  -keyalg RSA -keysize 2048 -validity 10000 `
-  -dname "CN=Android Debug,O=Android,C=US"
-rustup target add aarch64-linux-android
-
-# 1. Native library for one ABI. Shipping strips symbols: an unstripped Rust
-#    .so is commonly 100 MB+.
+```bash
+# 1. The game's library for one ABI. Shipping strips symbols (an unstripped
+#    Rust .so is commonly 100 MB+) and leaves the dev overlays out.
 #    --platform 26 is required, not cosmetic: cpal's AAudio backend links
 #    -laaudio, which only exists in the NDK sysroot from API 26, and
 #    cargo-ndk otherwise links at its default level (21) and fails with
 #    "ld.lld: error: unable to find library -laaudio".
-$env:CARGO_PROFILE_SHIPPING_STRIP = "symbols"
-cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
-  --profile shipping -p vera20k-android --no-default-features
+CARGO_PROFILE_SHIPPING_STRIP=symbols cargo ndk -t arm64-v8a --platform 26 -o <jniLibs> \
+  build --locked --profile shipping -p vera20k-android --no-default-features
 
-# 1b. The map-picture helper library, in a Cargo run of its own: in one with
-#     the game's library it would get that library's 27 MB of fallback fonts.
-cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
-  --profile shipping -p vera20k-mappic
-
-# 2. Package. Point android\local.properties at the SDK first:
-#    sdk.dir=D\:\\Programming\\android-sdk
-android\gradlew.bat -p android :app:assembleDebug
+# 2. The map-picture helper library, in a Cargo run of its own: in one with
+#    the game's library it would get that library's 27 MB of fallback fonts.
+cargo ndk -t arm64-v8a --platform 26 -o <jniLibs> \
+  build --locked --profile shipping -p vera20k-mappic
 ```
 
-Für die Iteration `--profile fast` und `:app:assembleDebug` bauen; das Rezept oben (Shipping plus Symbol-Strip) gilt für Releases. `android/app/build/outputs/apk` und `android/app/build/intermediates/merged_native_libs` löschen, wenn ein Rebuild die native Bibliothek neu packen muss: Sonst behält Gradle die vorige `.so`. Ein `cargo check`, das in unter einer Sekunde `Finished` druckt, heißt, Cargo hat die Änderung nicht gesehen — die Datei anfassen und erneut prüfen, bevor einem Geräte-Build getraut wird.
-
-`x86_64` ist nur für den Emulator; `x86_64-linux-android` mit `rustup` installieren und bei Bedarf `-t x86_64` ergänzen. Für Releases weglassen. Unter macOS/Linux `mkdir -p android/.android`, Vorwärtsschrägstriche, eine Shell-Umgebungszuweisung für `CARGO_PROFILE_SHIPPING_STRIP` und `./android/gradlew -p android :app:assembleDebug` verwenden.
+Für schnelle lokale Iteration `--profile fast` verwenden (und die Standard-Features behalten). Ein `cargo check`, das in unter einer Sekunde `Finished` meldet, hat die Änderung nicht gesehen — die Datei anfassen und erneut prüfen, bevor man einem Geräte-Build traut. `x86_64` ist nur für den Emulator; `x86_64-linux-android` mit `rustup` installieren und bei Bedarf `-t x86_64` ergänzen.
 
 ### Build-Caches über Checkouts hinweg
 
@@ -105,12 +88,12 @@ Beide Wege brauchen denselben freien Platz und kopieren in einen neuen Ordner `f
 
 ## HD-Kartenvorschauen
 
-Bis ein schärferes Bild der gewählten Karte ankommt, zeigt das Vorschaufeld Schwarz, wo das eigene Vorschaubild der Karte stünde, wie auf dem Desktop. Unter Android lässt sich der versteckte `--map-picture`-Lauf nicht auf Desktop-Art starten: `current_exe()` ist `/system/bin/app_process64`, und ein nacktes app_process bricht mit `Error changing dalvik-cache ownership` ab. Der Lauf lebt dort deshalb in einem eigenen Prozess.
+Bis ein schärferes Bild der gewählten Karte ankommt, zeigt das Vorschaufeld das eigene Vorschaubild der Karte, bei einer Karte ohne eigenes Vorschaubild Schwarz, wo das Bild hinkommt, wie auf dem Desktop. Unter Android lässt sich der versteckte `--map-picture`-Lauf nicht auf Desktop-Art starten: `current_exe()` ist `/system/bin/app_process64`, und ein nacktes app_process bricht mit `Error changing dalvik-cache ownership` ab. Der Lauf lebt dort deshalb in einem eigenen Prozess.
 
 1. Die Menüs schreiben `files/tmp/mappic-request`: die Argumente, die ein Desktop-Lauf bekommt, eines pro Zeile, also Karte, ihre SHA-256, der PNG-Pfad, Mod und RA2-Modus des Spiels (`map_picture::start_helper`, `MapPictureRequest::run_args`). Sie starten einen Helfer erst, wenn der Prozess des letzten geendet ist, was die Sperre auf `files/tmp/mappic.lock` freigibt (`map_picture::helper_ended`): Ein Start, der einen noch endenden Prozess erreichte, würde dort laufen und mit ihm verloren gehen.
 2. `util::mappic::start` erreicht `VeraActivity.startMapPicture`, das `MapPictureService` im Prozess `:mappic` startet. Ein Dienst, keine Activity: Das Starten einer Activity pausiert die eigene des Spiels, und winit verwirft ihre Oberfläche und ihr Audio, ein Bild fror die Menüs also für die Sekunden ein, die es brauchte.
 3. Der Dienst lädt `libvera20k_mappic.so`; sein JNI-Einstieg nimmt das files-Verzeichnis des Dienstes, übernimmt es als Datenordner, protokolliert nach `files/logs/map-picture.log` und ruft `app::run_map_picture_helper` auf einem 8-MiB-Thread. Der nimmt Edition und Mod der Anfrage an, wie ein Desktop-Lauf seine Argumente annimmt, beendet sich nach demselben Zeitlimit (`map_picture::watch_lifetime`) und rendert dieselbe Sitzung — echter Renderer, eigener Vorschauplatz der Karte, Startmarker — in einen Offscreen-GPU-Frame (`GpuContext::new_offscreen`, `PlatformWindow::headless`) statt in ein Fenster, und der Prozess wird nach dem Ende getötet, damit das nächste Bild mit einer sauberen Karte beginnt.
-4. Die Menüs pollen auf das PNG (`app::map_picture::pictures::poll_helper`), und das Bild ersetzt das Schwarz, sobald es eintrifft. Der Helfer löscht die Anfrage, sobald er ihre Sperre hält (`map_picture::take_request_file`), ein ohne Bild endender wird also beim nächsten Poll bemerkt (`map_picture::helper_done_with_request`), und ein hängender läuft wie ein Desktop-Lauf in ein Timeout; so oder so wird die Karte als fehlgeschlagen gemerkt. Ein Helfer, der beim Start eines Matches oder beim Abwählen von HD Map Previews noch zeichnet, endet in seinem eigenen Prozess: Die Menüs warten nicht mehr auf ihn, und der nächste Helfer startet, sobald er geendet hat. Solange die Anfrage läuft, zeigt die Vorschaukarte `VERA:MapPictureRendering` („Rendering the HD map picture..."), in Gelb der Shell auf einer halbtransparenten Platte.
+4. Die Menüs pollen auf das PNG (`app::map_picture::pictures::poll_helper`), und das Bild ersetzt das Vorschaubild oder das Schwarz, sobald es eintrifft. Der Helfer löscht die Anfrage, sobald er ihre Sperre hält (`map_picture::take_request_file`), ein ohne Bild endender wird also beim nächsten Poll bemerkt (`map_picture::helper_done_with_request`), und ein hängender läuft wie ein Desktop-Lauf in ein Timeout; so oder so wird die Karte als fehlgeschlagen gemerkt. Ein Helfer, der beim Start eines Matches oder beim Abwählen von HD Map Previews noch zeichnet, endet in seinem eigenen Prozess: Die Menüs warten nicht mehr auf ihn, und der nächste Helfer startet, sobald er geendet hat. Solange die Anfrage läuft, zeigt die Vorschaukarte `VERA:MapPictureRendering` („Rendering the HD map picture..."), in Gelb der Shell auf einer halbtransparenten Platte.
 
 Der Helfer ist eine zweite Kopie des Clients und lässt deshalb mit dem Feature `ui-fonts` die Noto/Unifont-Ersatzschriften (27,3 MB) weg; die Ziffern seiner Startmarker kommen aus der Retail-GAME.FNT. Nur Android-Builds lesen das Feature: Jeder andere Build hat die Schriften unabhängig von seinen Features, und die Bibliothek des Spiels schaltet es ein (`android/lib_main/Cargo.toml`). Es geht nicht in die Netzwerk-Build-Prüfung ein. Der Helfer behält die Wasm-Engine: Der Lauf lädt die Wasm-Module einer Karte und eines Mods wie ein Match und kann eine solche Karte ohne sie nicht laden.
 
@@ -196,7 +179,7 @@ Eine Gegenseite braucht außerdem die Karte des Hosts in der eigenen Kartenbibli
 - **System-Auswahlen.** Der Importer liest nur den Baum oder die ZIP, die der Spieler wählt, und schreibt nur in app-privaten Speicher. Er braucht keine All-Files-Berechtigung.
 - **Import vor dem Wechsel der Installationen.** Jede Kopie geht in ein neues app-privates Verzeichnis. Nur eine erfolgreiche Kopie aktualisiert den Spielpfad über den Rust-Konfigurations-Owner und bewahrt andere Einstellungen sowie die vorige Installation. Ein Abbruch wartet, bis der Worker stoppt und aufräumt, bevor ein weiterer Versuch starten kann. Das Aufräumen, das ein getöteter Prozess versäumt, geschieht beim nächsten Import, nicht beim Start: Ein Sweep beim Start müsste die Importzulassung halten, und ein währenddessen begonnener Import würde nicht starten.
 
-Die Import-Regressionstests mit `./android/gradlew -p android :app:testDebugUnitTest` ausführen (unter Windows `android\gradlew.bat -p android :app:testDebugUnitTest`).
+Die Import-Regressionstests in der Android-Shell mit `./android/gradlew -p android :vera-activity:testDebugUnitTest` ausführen (unter Windows `android\gradlew.bat -p android :vera-activity:testDebugUnitTest`).
 
 ## Was noch offen ist
 
@@ -311,7 +294,7 @@ Ist ein Gebäude, eine Verteidigung oder eine betriebsbereite Superwaffe bereit 
 | Bau-Tabs | `ic_hud_aircraft.xml` | Wählt den Flugzeug-Tab (`tab: 4`, im 6-Tab-Modus sichtbar). |
 | Bau-Tabs | `ic_hud_naval.xml` | Wählt den Marine-Tab (`tab: 5`, im 6-Tab-Modus sichtbar). |
 
-`DrawerWidth.kt` (`drawerWidthPx`) bemisst die Breite der Lade nach dem breitesten bisher im Match gezeigten Zeilentitel oder Detailtext, begrenzt durch mindestens 184 dp im 4-Tab-Modus (vier 44-dp-Symbol-Tabs plus Innenabstand) bzw. 272 dp im experimentellen 6-Tab-Modus (`[VERA] ExperimentalMaster=` + `[VERA] SidebarSixTabs=`, womit die Build-Lade live zwischen 4 und 6 Tabs wechselt) und eine weiche Obergrenze von 240 dp, skaliert mit `fontScale` und auf die verfügbare sichere Breite gekappt. Die Breite wächst monoton, sodass Blättern oder das Freischalten neuer Einträge die Lade nie schmaler springen lässt, und wird bei Match-Start, Konfigurations-, Tab-Anzahl- oder Sprachwechsel zurückgesetzt; lange Zeilentitel brechen auf bis zu zwei Zeilen mit ausgewogenem Umbruch und normaler Silbentrennung um, statt die Obergrenze zu überschreiten. Alle 49 Zeichenketten des Touch-HUD (`touch_hud.xml`) liegen in 13 Sprachen vor (`en`, `zh-CN`, `zh-TW`, `de`, `es`, `pt-BR`, `ru`, `ko`, `sv`, `tr`, `ar`, `th`, `vi`). Da die Spielsprache vom Android-Systemgebietsschema abweichen und zur Laufzeit wechseln kann, veröffentlicht `app::mobile_hud` `"lang"` (`i18n::selected_language()`), und `TouchHud.kt` erzeugt daraus einen lokalisierten `Context` (`createConfigurationContext`), um `layoutDirection` (RTL für Arabisch), alle Beschriftungen, Symbolbeschreibungen, das Label des Kamera-Sticks, den Chat-Dialog, die Zahlenformatierung des Guthabens und die Ladenbreite ohne Neustart zu aktualisieren. Unter Android speichert eine Sprachwahl in den Launcher-Optionen das Optionsprofil sofort auf Platte (`persist_options_profile`), während Seitentitel der Shell, zwischengespeicherte Optionsbeschriftungen, Sprachauswahlen sowie die Beschriftungen für Spielgeschwindigkeit und Ton im Spiel live mitziehen (und Zurück/Escape zuerst ein geöffnetes Dropdown der Launcher-Optionen schließt).
+`DrawerWidth.kt` (`drawerWidthPx`) bemisst die Breite der Lade nach dem breitesten bisher im Match gezeigten Zeilentitel oder Detailtext, begrenzt durch mindestens 184 dp im 4-Tab-Modus (vier 44-dp-Symbol-Tabs plus Innenabstand) bzw. 272 dp im experimentellen 6-Tab-Modus (`[VERA] ExperimentalMaster=` + `[VERA] SidebarSixTabs=`, womit die Build-Lade live zwischen 4 und 6 Tabs wechselt) und eine weiche Obergrenze von 240 dp, skaliert mit `fontScale` und auf die verfügbare sichere Breite gekappt. Auf derselben Experimental-Seite belässt **Kompakte Nicht-Bau-Laden (6 Tabs)** (`[VERA] TouchHudCompactDrawers=`, standardmäßig an) die Laden Orders, Teams, Units und Powers auf den 4-Tab-Breitenregeln (184 dp Minimum / 240 dp weiche Obergrenze mit eigener monotoner Messung), während Abwählen alle Laden einheitlich auf 6-Tab-Breite hält. Die Breite wächst monoton, sodass Blättern oder das Freischalten neuer Einträge die Lade nie schmaler springen lässt, und wird bei Match-Start, Konfigurations-, Tab-Anzahl-/Kompakt- oder Sprachwechsel zurückgesetzt; lange Zeilentitel brechen auf bis zu zwei Zeilen mit ausgewogenem Umbruch und normaler Silbentrennung um, statt die Obergrenze zu überschreiten. Alle 49 Zeichenketten des Touch-HUD (`touch_hud.xml`) liegen in 13 Sprachen vor (`en`, `zh-CN`, `zh-TW`, `de`, `es`, `pt-BR`, `ru`, `ko`, `sv`, `tr`, `ar`, `th`, `vi`). Da die Spielsprache vom Android-Systemgebietsschema abweichen und zur Laufzeit wechseln kann, veröffentlicht `app::mobile_hud` `"lang"` (`i18n::selected_language()`), und `TouchHud.kt` erzeugt daraus einen lokalisierten `Context` (`createConfigurationContext`), um `layoutDirection` (RTL für Arabisch), alle Beschriftungen, Symbolbeschreibungen, das Label des Kamera-Sticks, den Chat-Dialog, die Zahlenformatierung des Guthabens und die Ladenbreite ohne Neustart zu aktualisieren. Unter Android speichert eine Sprachwahl in den Launcher-Optionen das Optionsprofil sofort auf Platte (`persist_options_profile`), während Seitentitel der Shell, zwischengespeicherte Optionsbeschriftungen, Sprachauswahlen sowie die Beschriftungen für Spielgeschwindigkeit und Ton im Spiel live mitziehen (und Zurück/Escape zuerst ein geöffnetes Dropdown der Launcher-Optionen schließt).
 
 Restpunkte:
 
