@@ -485,7 +485,7 @@ pub(crate) enum CallFollowUp {
     /// trainee turns elite first (`promote`).
     HospitalExit { building: u64, promote: bool },
     /// `TeamClass::Remove_Member` (`0x006EA870`, idle entry allowed,
-    /// [`crate::sim::team_script_vm::team_remove_member`]) of `id` from `team` that its
+    /// [`crate::sim::teams::TeamRoster::team_remove_member`]) of `id` from `team` that its
     /// callee made as its last act: Drop_Payload's landed passenger
     /// (`0x00415DF6..0x00415EAA`).
     TeamRemove { team: u64, id: u64 },

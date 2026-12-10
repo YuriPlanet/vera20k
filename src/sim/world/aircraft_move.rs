@@ -558,9 +558,7 @@ impl crate::sim::aircraft::carryall::CarryallMoveHost for WorldMove<'_> {
         // `0x00416EE4..0x00416EF5` rereads the team and the NavCom after the
         // destination setter.
         if let Some(team) = self.sim.team_script_vm.team_of(self.id) {
-            let target = self
-                .nav()
-                .map(|nav| crate::sim::combat::TargetKind::from(nav).into());
+            let target = self.nav().map(crate::sim::combat::TargetKind::from);
             let playfield_bounds = self.sim.playfield_bounds();
             self.sim.team_script_vm.team_assign_mission_target(
                 playfield_bounds,

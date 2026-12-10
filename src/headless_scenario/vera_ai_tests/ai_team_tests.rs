@@ -269,7 +269,7 @@ fn retail_yuri_teams_attack() {
         let sim = scenario.sim();
         infantry_attacked |= sim
             .team_script_vm()
-            .vm()
+            .vm_for_test()
             .team(teams[0])
             .is_some_and(|team| {
                 team.members().any(|id| {
@@ -291,7 +291,7 @@ fn retail_yuri_teams_attack() {
         };
         if report {
             for &team_id in &teams {
-                let Some(team) = sim.team_script_vm().vm().team(team_id) else {
+                let Some(team) = sim.team_script_vm().vm_for_test().team(team_id) else {
                     eprintln!("frame {frame}: team {team_id} is gone");
                     continue;
                 };
@@ -311,7 +311,7 @@ fn retail_yuri_teams_attack() {
                     .collect();
                 eprintln!(
                     "frame {frame}: team {team_id} action {} at line {}, formed {}: {members:?}",
-                    team.current_action(sim.team_script_vm().vm()),
+                    team.current_action(sim.team_script_vm().vm_for_test()),
                     team.cursor(),
                     team.formed(),
                 );
@@ -464,7 +464,7 @@ fn retail_transport_teams_load_and_unload() {
             .create_team(id, Some(house), &resources.rules)
             .or_else(|| {
                 sim.team_script_vm()
-                    .vm()
+                    .vm_for_test()
                     .teams_in_order()
                     .find(|team| team.team_type_id() == Some(id) && team.owner() == house)
                     .map(|team| team.id())
@@ -492,7 +492,7 @@ fn retail_transport_teams_load_and_unload() {
         for frame in 1..=6_000u32 {
             scenario.tick();
             let sim = scenario.sim();
-            let team = sim.team_script_vm().vm().team(team_id);
+            let team = sim.team_script_vm().vm_for_test().team(team_id);
             let aboard = infantry.iter().all(|&id| {
                 sim.entities().get(id).is_some_and(|entity| {
                     entity.passenger_role().inside_transport_id() == Some(transport)
@@ -555,7 +555,7 @@ fn retail_transport_teams_load_and_unload() {
                 match team {
                     Some(team) => eprintln!(
                         "frame {frame}: {team_type} action {} at line {}: {members:?}",
-                        team.current_action(sim.team_script_vm().vm()),
+                        team.current_action(sim.team_script_vm().vm_for_test()),
                         team.cursor(),
                     ),
                     None => eprintln!("frame {frame}: {team_type} is gone: {members:?}"),
@@ -658,7 +658,7 @@ fn retail_hard_soviet_mcv_team_rebuilds_its_yard() {
         .create_team(team_type, Some(soviet), &resources.rules)
         .or_else(|| {
             sim.team_script_vm()
-                .vm()
+                .vm_for_test()
                 .teams_in_order()
                 .find(|team| team.team_type_id() == Some(team_type) && team.owner() == soviet)
                 .map(|team| team.id())
@@ -669,7 +669,7 @@ fn retail_hard_soviet_mcv_team_rebuilds_its_yard() {
     for frame in 1..=3_000u32 {
         scenario.tick();
         let sim = scenario.sim();
-        let line = sim.team_script_vm().vm().team(team);
+        let line = sim.team_script_vm().vm_for_test().team(team);
         if joined.is_none() && line.is_some_and(|line| line.members().any(|id| id == mcv)) {
             joined = Some(frame);
         }
@@ -702,7 +702,7 @@ fn retail_hard_soviet_mcv_team_rebuilds_its_yard() {
     let sim = scenario.sim();
     let live = sim
         .team_script_vm()
-        .vm()
+        .vm_for_test()
         .teams_in_order()
         .filter(|line| line.team_type_id() == Some(team_type) && line.owner() == soviet)
         .count();
@@ -793,7 +793,7 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
         .create_team(team_type, Some(soviet), &resources.rules)
         .or_else(|| {
             sim.team_script_vm()
-                .vm()
+                .vm_for_test()
                 .teams_in_order()
                 .find(|team| team.team_type_id() == Some(team_type) && team.owner() == soviet)
                 .map(|team| team.id())
@@ -807,7 +807,7 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
         if scenario
             .sim()
             .team_script_vm()
-            .vm()
+            .vm_for_test()
             .team(team)
             .is_some_and(|line| line.formed() && line.members().any(|id| id == mcv))
         {
@@ -820,13 +820,13 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
         .runtime
         .simulation
         .team_script_vm_mut_for_test()
-        .vm_mut()
+        .vm_mut_for_test()
         .seek_line_for_test(team, 1);
     let (mut ordered, mut deployed, mut done) = (None, None, None);
     for frame in 1..=1_500u32 {
         scenario.tick();
         let sim = scenario.sim();
-        let line = sim.team_script_vm().vm().team(team);
+        let line = sim.team_script_vm().vm_for_test().team(team);
         if ordered.is_none()
             && line.is_some_and(|line| line.cursor() == 1)
             && sim.entities().get(mcv).is_some_and(|entity| {

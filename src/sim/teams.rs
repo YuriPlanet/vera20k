@@ -1,11 +1,13 @@
 //! What the world may ask of computer teams.
 //!
 //! The team scripts (`sim::team_script_vm`) own every live team, its members
-//! and its script. The rest of the simulation reaches them only through
-//! [`TeamRoster`]: which team an object is in, what that team lets its
-//! members do, and the member calls an object makes on its team
+//! and its script. The other areas of the simulation read and tell the teams
+//! only through [`TeamRoster`]: which team an object is in, what that team
+//! lets its members do, and the member calls an object makes on its team
 //! (`Add_Member`, `Remove_Member`, a damage report). The world holds
-//! whoever implements it in a box.
+//! whoever implements it in a box. The team scripts' own passes over the
+//! world (each team's update, the computer's team creation) are still
+//! `Simulation` methods the frame calls by name.
 //!
 //! ## Dependency rules
 //! - Names only world parts and plain values; never the team scripts.
@@ -46,41 +48,6 @@ use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
-
-/// An `AbstractClass*` a team keeps: its centre (`+0x34`), mission target
-/// (`+0x3C`) or move target (`+0x40`). A cell is the `CellClass` at those
-/// coordinates. Invalid lookup tokens name the shared Dummy allocation;
-/// its live coordinate can change after another map miss. Native pointer
-/// comparisons use NavTargetRef::same_pointer; GetCoords uses the retained
-/// target-coordinate owner rather than coordinate equality or another lookup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum TeamTarget {
-    Cell { x: i16, y: i16 },
-    Object(u64),
-}
-
-impl TeamTarget {
-    /// The target as a member's TarCom (`+0x2B4`) holds it.
-    pub const fn target_kind(self) -> TargetKind {
-        match self {
-            Self::Cell { x, y } => TargetKind::Cell(x as u16, y as u16),
-            Self::Object(id) => TargetKind::Entity(id),
-        }
-    }
-}
-
-impl From<TargetKind> for TeamTarget {
-    /// A TarCom or ArchiveTarget (`+0x218`) as a team target.
-    fn from(target: TargetKind) -> Self {
-        match target {
-            TargetKind::Cell(x, y) => Self::Cell {
-                x: x as i16,
-                y: y as i16,
-            },
-            TargetKind::Entity(id) => Self::Object(id),
-        }
-    }
-}
 
 /// The resolved ScriptType and TaskForce attachments carried by a TeamType.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,7 +156,7 @@ pub trait TeamRoster: Any + Send + Sync {
 
     /// The member's team (`FootClass+0x5D4`).
     fn team_of(&self, entity_id: u64) -> Option<u64>;
-    /// The member's team and whether that team is formed.
+    /// The member's team and whether its TeamType is `IsBaseDefense=`.
     fn team_for_member(&self, entity_id: u64) -> Option<(u64, bool)>;
     /// Whether the member's team avoids threats on its paths.
     fn member_avoids_threats(&self, entity_id: u64) -> bool;
@@ -227,7 +194,7 @@ pub trait TeamRoster: Any + Send + Sync {
     /// A pointer expired; answers whether any team named it.
     fn pointer_expired(&mut self, expired: u64, all: bool) -> bool;
     /// Detach70D554..70D57B: clear the teams' matching targets.
-    fn detach_target(&mut self, target: TeamTarget, terrain: Option<&ResolvedTerrainGrid>);
+    fn detach_target(&mut self, target: TargetKind, terrain: Option<&ResolvedTerrainGrid>);
     /// Refresh the cache of teams on script action 3 before the object turn.
     fn sync_action3_cache(&mut self);
 
@@ -329,7 +296,7 @@ pub trait TeamRoster: Any + Send + Sync {
     /// object-placement scope skips: `0x006EAA1E` tests `[0x00A8E7AC]` first.
     /// If no member left is initiated, the head is, and the team loses its
     /// centre. The team is marked altered. The idle entry is left for the
-    /// caller ([`crate::sim::world::CallFollowUp::Idle`]), which makes it when
+    /// caller (the world's `Idle` call follow-up), which makes it when
     /// its call returns.
     fn team_remove_member(
         &mut self,
@@ -404,7 +371,7 @@ pub trait TeamRoster: Any + Send + Sync {
         resolved_terrain: Option<&ResolvedTerrainGrid>,
         overlays: Option<&OverlayGrid>,
         team_id: u64,
-        target: Option<TeamTarget>,
+        target: Option<TargetKind>,
         rules: &RuleSet,
     );
 

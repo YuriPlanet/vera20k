@@ -1,8 +1,10 @@
 //! The team scripts as the rest of the world reaches them (`sim::teams`).
 //!
 //! ## Dependency rules
-//! - The only place the VM answers through [`TeamRoster`]; the world's
-//!   handle hands the VM itself back to the team scripts alone.
+//! - The only place the VM answers through [`TeamRoster`]. The world's
+//!   handle hands the VM itself back (`vm`, `vm_mut`) to the team scripts'
+//!   own code and to tests; an architecture guard holds other code to the
+//!   trait.
 
 use std::any::Any;
 use std::hash::Hasher;
@@ -14,6 +16,7 @@ use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::houses::Houses;
@@ -26,10 +29,8 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::slave_manager::SlaveManagerStore;
-use crate::sim::team_script_vm::{TeamScriptState, TeamScriptVm};
-use crate::sim::teams::{
-    TeamMemberTypeIdentity, TeamRoster, TeamTarget, TeamTypeDefinition, TeamView,
-};
+use crate::sim::team_script_vm::{TeamScriptState, TeamScriptVm, TeamTarget};
+use crate::sim::teams::{TeamMemberTypeIdentity, TeamRoster, TeamTypeDefinition, TeamView};
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -188,8 +189,8 @@ impl TeamRoster for TeamScriptVm {
         Self::pointer_expired(self, expired, all)
     }
 
-    fn detach_target(&mut self, target: TeamTarget, terrain: Option<&ResolvedTerrainGrid>) {
-        Self::detach_target(self, target, terrain);
+    fn detach_target(&mut self, target: TargetKind, terrain: Option<&ResolvedTerrainGrid>) {
+        Self::detach_target(self, target.into(), terrain);
     }
 
     fn sync_action3_cache(&mut self) {
@@ -427,7 +428,7 @@ impl TeamRoster for TeamScriptVm {
         resolved_terrain: Option<&ResolvedTerrainGrid>,
         overlays: Option<&OverlayGrid>,
         team_id: u64,
-        target: Option<TeamTarget>,
+        target: Option<TargetKind>,
         rules: &RuleSet,
     ) {
         crate::sim::team_script_vm::team_assign_mission_target(
@@ -446,7 +447,7 @@ impl TeamRoster for TeamScriptVm {
             resolved_terrain,
             overlays,
             team_id,
-            target,
+            target.map(TeamTarget::from),
             rules,
         )
     }
@@ -593,18 +594,31 @@ impl TeamRoster for TeamScriptVm {
 }
 
 impl dyn TeamRoster {
-    /// The team scripts in the world's box.
-    pub fn vm(&self) -> &TeamScriptVm {
+    /// The team scripts in the world's box, for the team scripts' own code
+    /// (the `team_script_vm_handle_stays_with_the_team_scripts` guard).
+    pub(crate) fn vm(&self) -> &TeamScriptVm {
         self.as_any()
             .downcast_ref()
             .expect("the team scripts are this world's teams")
     }
 
     /// See [`Self::vm`].
-    pub fn vm_mut(&mut self) -> &mut TeamScriptVm {
+    pub(crate) fn vm_mut(&mut self) -> &mut TeamScriptVm {
         self.as_any_mut()
             .downcast_mut()
             .expect("the team scripts are this world's teams")
+    }
+
+    /// [`Self::vm`] for another crate's tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn vm_for_test(&self) -> &TeamScriptVm {
+        self.vm()
+    }
+
+    /// [`Self::vm_mut`] for another crate's tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn vm_mut_for_test(&mut self) -> &mut TeamScriptVm {
+        self.vm_mut()
     }
 }
 

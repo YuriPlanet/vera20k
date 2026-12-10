@@ -666,7 +666,7 @@ fn tmcj4f_runs_after_team_ai_read_and_does_not_retroactively_bind_a_member() {
     assert!(loaded.rules.infantry_ids.iter().any(|id| id == "TMCJONLY"));
     assert!(ai_diagnostics.iter().any(|diagnostic| matches!(
         diagnostic,
-        crate::sim::team_script_vm::TeamAiInstallDiagnostic::UnknownTaskForceMember {
+        crate::sim::teams::TeamAiInstallDiagnostic::UnknownTaskForceMember {
             member_type,
             ..
         } if member_type == "TMCJONLY"

@@ -283,7 +283,7 @@ impl Simulation {
         &mut self,
         registry: &crate::rules::team_ai_ini::TeamAiIniRegistry,
         rules: &crate::rules::ruleset::RuleSet,
-    ) -> Vec<crate::sim::team_script_vm::TeamAiInstallDiagnostic> {
+    ) -> Vec<crate::sim::teams::TeamAiInstallDiagnostic> {
         install_team_ai_registry(
             &mut self.interner,
             &mut *self.team_script_vm,
