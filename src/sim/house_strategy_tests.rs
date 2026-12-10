@@ -54,11 +54,17 @@ fn events<'a>(row: &'a Value, kind: &str) -> Vec<&'a Value> {
 /// A factory (`Factory=`), a plain building and one Foot type of each kind;
 /// both buildings sell (a Buildup control).
 fn rules() -> RuleSet {
-    let mut rules = RuleSet::from_ini(&IniFile::from_str(
-        "[InfantryTypes]\n0=FOOT\n[VehicleTypes]\n0=WHEELS\n[AircraftTypes]\n0=WINGS\n\
+    rules_with_general("")
+}
+
+/// [`rules`] with extra `[General]` lines; a Phobos key turns Phobos on.
+fn rules_with_general(general: &str) -> RuleSet {
+    let mut rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[General]\n{general}\n\
+         [InfantryTypes]\n0=FOOT\n[VehicleTypes]\n0=WHEELS\n[AircraftTypes]\n0=WINGS\n\
          [BuildingTypes]\n0=FACTORY\n1=PLAIN\n\
-         [FACTORY]\nFactory=UnitType\n[PLAIN]\n[FOOT]\n[WHEELS]\n[WINGS]\n",
-    ))
+         [FACTORY]\nFactory=UnitType\n[PLAIN]\n[FOOT]\n[WHEELS]\n[WINGS]\n"
+    )))
     .unwrap();
     for building in ["FACTORY", "PLAIN"] {
         rules.set_buildup_control_for_test(building, [0, 17, 3]);
@@ -135,6 +141,77 @@ fn spawn_building(
 
 fn selling(sim: &Simulation, id: u64) -> bool {
     sim.substrate.entities.get(id).unwrap().building_down()
+}
+
+/// A computer house past the attack-suppression window, with one live
+/// `PLAIN` building and one `WHEELS`, its base block armed.
+fn last_legs_fixture(general: &str) -> (Simulation, RuleSet, InternedId, u64) {
+    let rules = rules_with_general(general);
+    let (mut sim, names) = houses(true, 1);
+    let owner = names[0];
+    let building = spawn_building(&mut sim, owner, "PLAIN", 1000, false);
+    spawn(&mut sim, owner, "WHEELS", EntityCategory::Unit, 400);
+    let house = sim.houses.get_mut(&owner).unwrap();
+    house.strategy_emergency_mut().set_mode_for_test(0);
+    house.strategy_emergency_mut().note_building_attack(0);
+    // Fire_Sale returns early for a house that tracks no building.
+    house.tracking_mut_for_test().set_buildings_for_test(1);
+    house.tracking_mut_for_test().set_economy_for_test(1, 1, 0);
+    (sim, rules, owner, building)
+}
+
+/// Phobos `[General] AIFireSale=` and `AIAllToHunt=` (`src/Ext/House/Hooks.cpp`)
+/// gate the two calls of `0x004FD8FB..0x004FD904` one each: the sale can stop
+/// while the hunt still runs, and the hunt can stop while buildings still sell.
+#[test]
+fn last_legs_keys_gate_their_own_call() {
+    for (general, sells, hunts) in [
+        ("", true, true),
+        ("AIFireSale=no", false, true),
+        ("AIAllToHunt=no", true, false),
+        ("AIFireSale=no\nAIAllToHunt=no", false, false),
+    ] {
+        let (mut sim, rules, owner, building) = last_legs_fixture(general);
+        assert_eq!(rules.phobos(), !general.is_empty(), "{general}");
+        sim.session.set_binary_frame_for_test(1000);
+        building_strategy(
+            &mut sim,
+            &rules,
+            owner,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(selling(&sim, building), sells, "{general}: Fire_Sale");
+        assert_eq!(
+            sim.houses[&owner].strategy_emergency().all_to_hunt_bias(),
+            hunts,
+            "{general}: All_To_Hunt"
+        );
+    }
+}
+
+/// Phobos `[General] AIFireSaleDelay=30` arms the per-house timer on the first
+/// last-legs tick and sells one the frame it runs out; `All_To_Hunt` keeps
+/// running while the sale waits.
+#[test]
+fn ai_fire_sale_delay_arms_the_timer_before_it_sells() {
+    let (mut sim, rules, owner, building) = last_legs_fixture("AIFireSaleDelay=30");
+    assert!(rules.phobos());
+    for (frame, sells) in [(1000, false), (1029, false), (1030, true)] {
+        sim.session.set_binary_frame_for_test(frame);
+        building_strategy(
+            &mut sim,
+            &rules,
+            owner,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(selling(&sim, building), sells, "frame {frame}: Fire_Sale");
+        assert!(
+            sim.houses[&owner].strategy_emergency().all_to_hunt_bias(),
+            "frame {frame}: All_To_Hunt still runs"
+        );
+    }
 }
 
 #[test]
