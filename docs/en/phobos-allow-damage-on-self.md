@@ -1,3 +1,13 @@
+---
+layout: default
+title: "Optional Phobos warhead self-damage"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Optional Phobos warhead self-damage
 
 This Phobos feature is in every build and switches on with the Phobos switch.
