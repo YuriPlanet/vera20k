@@ -71,6 +71,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-jumpjet-climb.sav` | `04032b47a2` (Phobos Jumpjet climb, OmniFire, PipScale and insignia) | `skirmish` |
 | `per-factory-5b310138a.sav` | `5b310138a` (experimental per-factory production queues) | `skirmish` |
 | `phobos-falling-damage-868d0ea91.sav` | `868d0ea91` (Phobos custom falling damage, PR #6031) | `skirmish` |
+| `phobos-ore-gathering-b60ed8ef4.sav` | `b60ed8ef4` (Phobos custom harvester gather animations, PR #6054) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -182,6 +183,12 @@ The Phobos falling-damage writer `868d0ea91` is in PR #6031: fetch
 `pull/6031/head` before checking it out. It stores Phobos' `OnParachuted`
 beside each object's fall state (`ObjectFallState::on_parachuted`), layout
 `0xF1018E42`. No older world could raise it, so they convert with it clear.
+
+The Phobos harvester-gathering writer `b60ed8ef4` is the merge of PR #6054 on
+`main`. Its processed rules keep each VehicleType's three `OreGathering.*`
+lists (`ProcessedType::ore_gathering`) in every build, layout `0x9991E97E`.
+Earlier writers compiled the field out, so their worlds convert with the lists
+empty: the stock gather animation they played.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
