@@ -61,6 +61,7 @@ Message.SilosNeeded=MSG:Silos  ; 已读取；其打印是客户端残留
 - `sim/combat/world_receiver.rs`：`OverlayExplodeThreshold`（`1002C8E0`，钩子 `48A2D9`）；ReceiveDamage 致死分支中的 `TiberiumSpill`（`1004AEC0`，钩子 `702200`）与 `TiberiumRemains`（`1004B050`，钩子 `702216`），经由 `sim/ares_tiberium.rs`。
 - `sim/ares_tiberium.rs`：Foot 的伤害（`10049280`，钩子 `4D85E4`，来自 `FootClass::Per_Cell_Process`）、Foot 的治疗（`10014BA0`，钩子 `4DA53E`，来自 TechnoAI 之后的 Foot AI）与 TiberiumExplosive 爆炸（`1004BD90`，钩子 `738749`，位于 `Death_Explosion` 的 `Explosion=` 块内：没有 `Explosion=` 条目的单位永远不会爆炸）。泰伯利亚矿通过 `Simulation::increase_tiberium_cells` 放置，也就是实时地图的 `CellClass::IncreaseTiberium @ 0x00487190`，泰伯利亚矿箱也用它。
 - `sim/miner/`：`Harvester.*` 替换 Mission_Harvest 中的规则扫描（`1004D640`、`1004D680`、`1004D6D0`、`1004D710`）与被跳过的 Dock= 循环（`1004D6C0`，钩子 `73E66D`）；`sim/slave_manager.rs` 是奴隶矿工的扫描与踢出延迟（`1004D3F0..1004D5F0`）。
+- `sim/economy.rs`：房屋 `+0x314` 的杂草储存（`GiveWeed @ 0x004F9700`，总量与百分比在 `0x004F9750`）；`sim/miner/refinery_dock.rs` 由 `Weeder=` 卸载者（`0x0073E474`）填充，建筑的格条通过 `GetWeedStoragePercentage` 读取它（Phobos `Pips.Tiberiums.*`）。
 - `sim/crates/effects.rs`：RandomCrateMoney（`1002C8A0`，钩子 `48248D`）；`sim/production/production_repair.rs`：RepairStopOnInsufficientFunds（`10014630`，钩子 `4509B4`）。
 - `sim/ares_tiberium.rs`：泰伯利亚矿致死的变异体（`TechnoExt::SpawnVisceroid @ 100468B0`，从 `10049280` 调用）：一次 `RandomRanged(0, 99) < TiberiumTransmogrify` 抽取之后，在死亡 Foot 的 GetCoords 处为中立阵营生成一个已设置的 `[General] SmallVisceroid`（由 `RulesTypeReferences` 发布），除非有单位占据该格。它需要地图的 `[Basic] TiberiumDeathToVisceroid`（Scenario+0x34B3，`Read_INI_Basic @ 0x00689E90`），`Set_Defaults @ 0x00683610` 把它重置为 **true**；`ScenarioSession` 保留它（为 false 时保存并参与哈希）。原版的 `TiberiumTransmogrify=40` 与 `SmallVisceroid=VISC_SML`，只要 mod 设置 `TiberiumDamageEnabled=yes`，就让这条逻辑生效。
 - `sim/visceroid.rs`：合并（`UnitClass_UpdatePosition_Visceroid @ 1004C530`，钩子 `0x739F21`，位于 Per_Cell_Process 的到达分支）。gamemd 的 UpdateVisceroid 把一个小变异体送到另一个那里，并让它进入对方的格子（[dormant-stock-rules.md](dormant-stock-rules.md#visceroids)）；到达后，追踪者离开游戏，另一个按裸 Type 存储变成满 Strength 的 `[General] LargeVisceroid`（由 `RulesTypeReferences` 发布）：与 Ares 一样，它所属阵营的类型计数不会转到新类型上。
@@ -85,9 +86,9 @@ Message.SilosNeeded=MSG:Silos  ; 已读取；其打印是客户端残留
 ## 未涵盖
 
 - 变异体合并（`UnitClass_UpdatePosition_Visceroid`，`1004C530`，钩子 `739F21`，位于 `UnitClass::PerCellProcess @ 0x00739EC0`）：一个小变异体到达它正前往的那个小变异体所在格（其 Destination）时，把对方变成满 Strength 的 `[General] LargeVisceroid`，并 UnInit 自己。只有原版的 `UnitClass__UpdateVisceroid`（由 `UnitClass::AI @ 0x007360C0` 调用）会给变异体这样的 Destination，而 VERA 没有移植它，所以合并永远不会运行。原版也没有定义任何 `SmallVisceroid=yes` 的单位。
-- 储量格（客户端）：`10013FD0`（钩子 `44D755`）按 `Storage=` 从储存填充建筑的泰伯利亚矿格，或者对没有 Storage 的类型用阵营的 `GetStoragePercentage @ 0x004F6E70`；`100148B0`（钩子 `709B4E`）只在 `Refinery.UseStorage` 时给带 `Storage=` 的精炼厂或 ResourceDestination 画泰伯利亚矿格条（其他建筑总是画）。VERA 的格绘制（`app/presentation/ui_overlays.rs`，原版 `0x00709B61`）跳过建筑的泰伯利亚矿格，底座填充读取的是货包。只有开启 UseStorage 才看得见。
+- 储量格（客户端）：`10013FD0`（钩子 `44D755`）按 `Storage=` 从储存填充建筑的泰伯利亚矿格，或者对没有 Storage 的类型用阵营的 `GetStoragePercentage @ 0x004F6E70`；`100148B0`（钩子 `709B4E`）只在 `Refinery.UseStorage` 时给带 `Storage=` 的精炼厂或 ResourceDestination 画泰伯利亚矿格条（其他建筑总是画）。VERA 的格绘制（`app/presentation/ui_overlays.rs`，原版 `0x00709B61`）除 Phobos 的 Weeder 建筑行外复现了这一建筑跳过（见 [phobos-pip-scale.md](phobos-pip-scale.md)）；普通 Ares 储量填充未移植，原版货包填充只用于非建筑行。
 - `Message.SilosNeeded` 会被读取但不打印：提示需要一条 sim 事件，把一行阵营颜色的消息（MessageDelay）送到客户端的消息列表；实际只有 EVA 台词会播。
-- Removed_From_Game 的 `keepTiberium` 分支（在不触碰阵营储存的情况下把储存兑现）没有 VERA 调用者；`Weeder=` 储存（`+0x314`，`0x004F9700`）未移植。
+- Removed_From_Game 的 `keepTiberium` 分支（在不触碰阵营储存的情况下把储存兑现）没有 VERA 调用者。
 - 超过 4 的槽位下标（第五种 `[Tiberiums]` 类型）在原生下会越界索引四槽储存；VERA 不存这些（现金阵营照常收款）。
 - 低于一帧的治疗延迟在原版下会除以零（崩溃）；VERA 则什么都不治疗。
 - SpawnVisceroid 会保留 Put 失败的对象（3.0 会泄漏它）；VERA 将其删除。显式写 `ExplosionWarhead=none` 时，原生会把空弹头交给 CellChainReact 的动画选择器与 Apply_area_damage；VERA 既不播放也不造成伤害。

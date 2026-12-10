@@ -242,12 +242,18 @@ const PHOBOS_SHIELDS: u32 = 0xDCC4_2271;
 // extension in every build, where earlier writers compiled it out. It is the
 // last field of `TerrainTypeReadState`, so every earlier layout lacks it.
 const PHOBOS_ORE_SPAWNERS: u32 = 0xCD11_912E;
+// The Phobos PipScale writer stores each House's four weed-storage slots in
+// `Economy::weed_storage`. Every earlier world has no weed store, so it
+// converts with four zero bales, which is how a Weeder house started.
+const PHOBOS_PIP_SCALE: u32 = 0xB79B_9874;
+const WEED_STORAGE: (&str, &[&str]) = ("Economy", &["weed_storage"]);
+const EMPTY_WEED_STORAGE: &[u8] = &[0; 32];
 const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns_tiberium_ext"]);
-// This writer stores Phobos insignia in every build, where the ore-spawner
-// writer compiled it out. `ProcessedType.phobos_insignia` is all-zero in its
-// constructor, so the historical decoder's absent-field bytes already read as
-// the value an older world needs.
-const PHOBOS_INSIGNIA: u32 = 0x9E34_19C2;
+// This writer stores Phobos insignia in every build and also includes the
+// PipScale writer's weed store. `ProcessedType.phobos_insignia` is all-zero in
+// its constructor, so the historical decoder's absent-field bytes already read
+// as the value an older world needs.
+const PHOBOS_INSIGNIA: u32 = 0xF14A_5A5B;
 const PROCESSED_TYPE_INSIGNIA: (&str, &[&str]) = ("ProcessedType", &["phobos_insignia"]);
 /// `PhobosSpawnsTiberium::ctor()` as the codec writes it: type 0, range 1,
 /// growth stage `{3}`, one cell per animation and no particle. An old stock
@@ -2306,12 +2312,17 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
-        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS => &[],
+        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE => &[],
         _ => return None,
+    };
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_ORE_SPAWNERS {
+        &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
+    } else {
+        &[TERRAIN_READ_SPAWNER, WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
-        common_absent_fields: &[TERRAIN_READ_SPAWNER, PROCESSED_TYPE_INSIGNIA],
+        common_absent_fields,
         absent_fills: &[
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
             ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
@@ -2322,6 +2333,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 "spawns_tiberium_ext",
                 PHOBOS_SPAWNER_CTOR,
             ),
+            ("Economy", "weed_storage", EMPTY_WEED_STORAGE),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -2337,7 +2349,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | UPGRADE_CRATE_LIMIT
             | EXTRA_UPGRADE_CRATES
             | PHOBOS_ATTACH_EFFECT
-            | BOT_SEATS => &[],
+            | BOT_SEATS
+            | PHOBOS_ORE_SPAWNERS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2374,7 +2387,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | UPGRADE_CRATE_LIMIT
             | EXTRA_UPGRADE_CRATES
             | PHOBOS_ATTACH_EFFECT
-            | BOT_SEATS => &[],
+            | BOT_SEATS
+            | PHOBOS_ORE_SPAWNERS => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2725,7 +2739,7 @@ mod tests {
         assert!(previous.absent_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[TERRAIN_READ_SPAWNER, PROCESSED_TYPE_INSIGNIA]
+            &[TERRAIN_READ_SPAWNER, WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
         );
 
         let state = crate::rules::terrain_object_type::TerrainTypeReadState::new();
@@ -2744,6 +2758,25 @@ mod tests {
             save_codec::serialize(&crate::rules::terrain_object_type::PhobosSpawnsTiberium::ctor())
                 .unwrap();
         assert_eq!(encoded, PHOBOS_SPAWNER_CTOR);
+    }
+
+    #[test]
+    fn the_ore_spawner_writer_lacks_only_the_house_weed_store() {
+        let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[WEED_STORAGE]);
+
+        let state = crate::sim::economy::Economy::default();
+        let old = save_codec::serialize_previous(&state, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (crate::sim::economy::Economy, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].1, EMPTY_WEED_STORAGE);
+        assert_eq!(decoded.weed_storage_total(), 0);
     }
 
     #[test]
@@ -3511,8 +3544,8 @@ mod tests {
         )
         .unwrap();
         // The AI profile, then the commander and the bench handicap, sit
-        // before the policy; the House's limbo counters and the two Phobos
-        // force fields sit after it.
+        // before the policy; the House's two 32-byte stores, its limbo counters
+        // and the two Phobos force fields sit after it.
         let widths: Vec<(usize, usize)> = added
             .iter()
             .map(|&(offset, fill)| (offset, fill.len()))
@@ -3523,12 +3556,13 @@ mod tests {
             (_, 3),
             (policy_offset, 4),
             (_, 32),
+            (_, 32),
             (_, 1),
             (_, 1),
         ] = widths.as_slice()
         else {
             panic!(
-                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters and the two Phobos force fields: {widths:?}"
+                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, two stores, limbo counters and the two Phobos force fields: {widths:?}"
             );
         };
         // The preceding byte was the external controller's ownership flag.

@@ -66,7 +66,7 @@ and executes the saved command before it accepts the fixture.
 | `bot-seats-05756bb86.sav` | `05756bb86` (Wasm bot seats, RFC 0001 6j) | `skirmish` |
 | `phobos-shields-c6e403ccd.sav` | `c6e403ccd` (Phobos shields, PR #5984) | `skirmish` |
 | `phobos-ore-spawners-0e5acfe8e.sav` | `0e5acfe8e` (Phobos ore spawners, PR #6010) | `skirmish` |
-| `main-84f9dd7574.sav` | `84f9dd7574` (Phobos custom insignia, PR #6022) | `skirmish` |
+| `phobos-pip-scale-b6e9c163d.sav` | `b6e9c163db` (Phobos PipScale and Weeder pips, PR #6023) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -162,6 +162,11 @@ build, where earlier writers compiled it out
 (`TerrainTypeReadState::spawns_tiberium_ext`, PR #6010), layout `0xCD11912E`.
 Older worlds convert with the extension's constructor values: type 0, range 1,
 growth stage 3, one cell per animation and no particle.
+
+The Phobos PipScale writer `b6e9c163db` adds each House's four weed-storage
+slots (`Economy::weed_storage`), layout `0xB79B9874`. The ore-spawner world
+converts with four empty bales; older worlds also gain the ore-spawner
+constructor values.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

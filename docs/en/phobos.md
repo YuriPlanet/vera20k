@@ -24,6 +24,7 @@ match reach the same answer from the same rules, mode and map
 - [Airstrike target eligibility](phobos-airstrike-targets.md)
 - [Alternate fire FLH](phobos-alternate-flh.md)
 - [Building-provided self-heal](phobos-self-heal.md)
+- [Custom pip sizes and frames](phobos-pip-scale.md)
 - [Warhead self-damage](phobos-allow-damage-on-self.md)
 - [Type select for buildings](phobos-building-type-selectable.md)
 

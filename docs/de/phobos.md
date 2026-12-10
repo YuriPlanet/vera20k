@@ -25,6 +25,7 @@ Diese Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und sp
 - [Eignung für Luftangriffsziele](phobos-airstrike-targets.md)
 - [AlternateFLH-Raumwahl](phobos-alternate-flh.md)
 - [Selbstheilende Gebäude](phobos-self-heal.md)
+- [Benutzerdefinierte Pip-Größen und -Frames](phobos-pip-scale.md)
 - [Sprengkopf-Selbstschaden](phobos-allow-damage-on-self.md)
 - [Gebäudetypauswahl](phobos-building-type-selectable.md)
 
