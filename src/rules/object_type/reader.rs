@@ -738,6 +738,25 @@ impl ObjectType {
             gap_generator: section.read_bool("GapGenerator", false),
             radar: section.read_bool("Radar", false),
             radar_invisible: section.read_bool("RadarInvisible", false),
+            radar_invisible_to_house: crate::rules::phobos_switch::phobos_read(|| {
+                // Phobos `Nullable<AffectedHouse>`: every rules pass replaces
+                // the value; an empty pass keeps it, `<default>` clears it and
+                // an unknown token is ignored. With no value the use site asks
+                // for enemies, as stock `RadarInvisible` plays.
+                section.read_string_with(
+                    "RadarInvisibleToHouse",
+                    2048,
+                    crate::rules::phobos_shields::AffectedHouse::ENEMIES,
+                    |current, raw| {
+                        if raw.eq_ignore_ascii_case("<default>") {
+                            crate::rules::phobos_shields::AffectedHouse::ENEMIES
+                        } else {
+                            crate::rules::phobos_shields::AffectedHouse::parse(raw)
+                                .unwrap_or(current)
+                        }
+                    },
+                )
+            }),
             radar_visible: section.read_bool("RadarVisible", false),
             insignificant: section.read_bool("Insignificant", false),
             to_protect: section.read_bool("ToProtect", false),
