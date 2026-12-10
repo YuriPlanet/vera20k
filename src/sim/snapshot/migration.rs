@@ -2720,10 +2720,13 @@ mod tests {
     }
 
     #[test]
-    fn the_shields_writer_lacks_only_the_ore_spawner_extension() {
+    fn the_shields_writer_lacks_the_later_extensions() {
         let previous = previous_layout(PHOBOS_SHIELDS).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[TERRAIN_READ_SPAWNER]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[TERRAIN_READ_SPAWNER, PROCESSED_TYPE_INSIGNIA]
+        );
 
         let state = crate::rules::terrain_object_type::TerrainTypeReadState::new();
         let old = save_codec::serialize_previous(&state, &previous).unwrap();
