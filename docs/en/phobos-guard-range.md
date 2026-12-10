@@ -31,7 +31,11 @@ An eight-cell `AreaGuardRange` therefore already reaches the default
 Patrol, whose seven-cell floor (1792 leptons) is applied before the cap. The
 undoubled mode-0 result that answers a `ThreatType=Range` query is returned
 unchanged, so the cap is not a general cap on that query. Both keys are read as
-signed lepton values, as Phobos reads them.
+signed lepton values, as Phobos reads them. A negative value stays negative:
+the control-0 query returns it unchanged and a scan on that mask walks no
+rings, while the doubled controls clamp it to zero (Patrol's floor still
+replaces it on control 2). A negative `MaxGuardRange` clamps a doubled range to
+that negative value the same way.
 
 Source: Phobos replaces `TechnoClass::GetGuardRange @ 0x00707E60` with a hook
 at `0x00707E63` and resumes at `0x00707F4B` (`src/Ext/Techno/Hooks.cpp`). Its
@@ -73,3 +77,8 @@ cells) in `src/Ext/TechnoType/Body.h`; both are read in
   `MultiWeapon.IsSecondary`, so that arm is dormant and such a type keeps the
   wider of slots 0 and 1. Trigger: a modded `MultiWeapon` type with no explicit
   `GuardRange=`; retail data sets no `MultiWeapon` key.
+- An `AreaGuardRange=` value that is only whitespace is unverified: Phobos'
+  `Nullable::Read` has an `INIClass::IsBlank` reset branch for it
+  (`src/Utilities/TemplateDef.h`), while VERA reads a blank value as absent and
+  keeps the layer below. Settling it needs a native `INIClass::ReadString`
+  check; retail data and Phobos' own documentation use no such value.
