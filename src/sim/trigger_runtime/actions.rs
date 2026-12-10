@@ -1,6 +1,7 @@
 //! Trigger action execution: TAction's House selection and helpers, the
 //! talk bubble, and `execute_live_trigger_action`, the per-kind action body.
 
+use crate::sim::team_script_vm::passes::SimTeamReinforcements;
 use super::{
     ACTION_ANNOUNCE_LOSE, ACTION_ANNOUNCE_WIN, ACTION_CENTER_CAMERA,
     ACTION_CHANGE_VISIBLE_MAP_AREA, ACTION_CLEAR_ALTERNATE_BASE, ACTION_CLEAR_GLOBAL,

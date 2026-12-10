@@ -1,6 +1,7 @@
 //! Team19/41 call Infantry521C10/521C40; the latter clears fear only.
 //! The formed-Team seam does not stand for recruitment or gathering.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;

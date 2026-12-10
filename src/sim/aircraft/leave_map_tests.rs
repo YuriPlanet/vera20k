@@ -5,6 +5,7 @@
 //! of the diamond, for plain, `FlyBy=` and `FlyBack=` types and each exit of
 //! the predicate.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::map::entities::EntityCategory;
 use crate::map::playfield::PlayfieldBounds;
 use crate::rules::ini_parser::IniFile;

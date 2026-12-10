@@ -1,6 +1,9 @@
 //! Which of its house's objects `Recruit` weighs in VERA (a cost; the search
 //! itself replays the original in `recruit_oracle_tests`).
 
+use crate::sim::team_script_vm::passes::SimTeamAi;
+use crate::sim::team_script_vm::passes::SimTeamMembership;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;

@@ -8,6 +8,7 @@
 //! and reach the same result. The eligibility gates these rows leave open
 //! rest on instruction reading.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use std::hash::{DefaultHasher, Hasher};
 
 use super::*;
@@ -144,7 +145,9 @@ fn selector_fixture(row: &Value) -> SelectorFixture {
     sim.houses.reorder_for_test(&[owner, enemy]);
     let house = sim.houses.get_mut(&owner).unwrap();
     house.set_difficulty_for_test(HouseDifficulty::from_native(dword(&row["difficulty"])).unwrap());
-    house.team_creation_mut().set_trigger_ratio(dword(&row["ratio"]));
+    house
+        .team_creation_mut()
+        .set_trigger_ratio(dword(&row["ratio"]));
     house.set_ai_triggers_active(flag(&row["active"]));
     house.set_enemy_house_for_test(flag(&row["enemy"]).then_some(enemy));
     let script = sim.interner.intern("SCRIPT");
@@ -514,7 +517,12 @@ fn the_team_block_matches_the_original() {
         house.set_difficulty_for_test(
             HouseDifficulty::from_native(dword(&row["difficulty"])).unwrap(),
         );
-        house.team_creation_mut().set_timer_for_test(CdTimer::from_raw(dword(&row["start"]), dword(&row["duration"])));
+        house
+            .team_creation_mut()
+            .set_timer_for_test(CdTimer::from_raw(
+                dword(&row["start"]),
+                dword(&row["duration"]),
+            ));
         sim.houses.register(house);
         let before = rng_digest(&sim.scenario_rng);
         update_team_creation(
@@ -624,7 +632,9 @@ fn a_vera_ai_house_restarts_on_its_own_team_delays() {
         let mut house = HouseState::new(owner, 0, None, false, 0, 10);
         house.set_difficulty_for_test(HouseDifficulty::Hard);
         house.play_ai_profile(profile, &rules, 0, 0);
-        house.team_creation_mut().set_timer_for_test(CdTimer::from_raw(0, 1));
+        house
+            .team_creation_mut()
+            .set_timer_for_test(CdTimer::from_raw(0, 1));
         sim.houses.register(house);
         update_team_creation(
             &mut sim,

@@ -1,3 +1,4 @@
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::arena_fixture::{flood, rival_arena_with_size};
 use crate::sim::mission::authority::mission_queue_exact;

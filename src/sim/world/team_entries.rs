@@ -6,6 +6,7 @@
 //! - Lives beside the world so a delegate can read a value field while it
 //!   lends the roster.
 
+use crate::sim::team_script_vm::passes::SimTeamAi;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::intern::InternedId;

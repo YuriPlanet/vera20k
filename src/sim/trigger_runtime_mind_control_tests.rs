@@ -3,6 +3,7 @@
 //! The flat arena and already-acquired YURI are explicit fixture inputs: this
 //! does not replay the Engineer acquisition/base-building campaign opening.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::rule_policy::RulePolicy;
 use crate::sim::world::intern_rule_type_ids;

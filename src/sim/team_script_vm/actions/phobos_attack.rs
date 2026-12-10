@@ -12,6 +12,8 @@
 //! candidate eligibility, the zone test and the mission target lifecycle stay
 //! with their existing owners.
 
+use crate::sim::team_script_vm::passes::SimTeamAttack;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::{RuleSet, Simulation, TeamTarget, team_leader, team_phobos_attack_mission};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::combat::{PhobosTargetType, TargetKind, ThreatOrder};
@@ -23,7 +25,7 @@ use crate::sim::world::FrameEffects;
 /// to the keep direction VERA's scan understands; `list` reads the argument as
 /// an `[AITargetTypes]` index, and `random` narrows it to one entry.
 #[derive(Clone, Copy)]
-struct AttackProfile {
+pub(crate) struct AttackProfile {
     order: ThreatOrder,
     repeat: bool,
     list: bool,
@@ -80,7 +82,7 @@ fn attack_profile(action_id: i32) -> Option<AttackProfile> {
 /// What one `Mission_Attack` visit gets from the shared scan: a target (or no
 /// target to wait on), a line that must stay put because `Mission_Attack_List`
 /// found no list to read, and a random-list line that Phobos steps at once.
-enum PhobosAttackAcquire {
+pub(crate) enum PhobosAttackAcquire {
     Target(Option<TargetKind>),
     Stay,
     /// Step the action. `clear_wait` mirrors `Mission_Attack`'s no-leader arm,
@@ -91,7 +93,66 @@ enum PhobosAttackAcquire {
     },
 }
 
-impl Simulation {
+/// Phobos' attack actions over the world.
+pub(crate) trait SimTeamPhobosAttack {
+    fn phobos_team_flags(&self, team_id: u64, rules: &RuleSet) -> (bool, bool, bool);
+
+    fn team_action_phobos_wait_if_no_target(&mut self, team_id: u64, argument: i32);
+
+    fn team_action_phobos_force_only_target_house_enemy(&mut self, team_id: u64, argument: i32);
+
+    fn team_action_phobos_attack(
+        &mut self,
+        team_id: u64,
+        action_id: i32,
+        argument: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn phobos_focus_available(&self, target: Option<TeamTarget>) -> bool;
+
+    fn phobos_existing_target_valid(
+        &self,
+        team_id: u64,
+        target: Option<TeamTarget>,
+        rules: &RuleSet,
+    ) -> bool;
+
+    fn phobos_reset_aircraft_after_target_kill(
+        &mut self,
+        team_id: u64,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn phobos_adjust_member_missions(
+        &mut self,
+        team_id: u64,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+        force_next_on_underwater: bool,
+    ) -> bool;
+
+    fn acquire_phobos_attack_target(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        profile: AttackProfile,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) -> PhobosAttackAcquire;
+
+    fn pick_phobos_attack_type(
+        &mut self,
+        list_index: usize,
+        owner: InternedId,
+        rules: &RuleSet,
+    ) -> Option<usize>;
+}
+
+impl SimTeamPhobosAttack for Simulation {
     /// `Mission_Attack`'s team-level flags (`Mission.Attack.cpp` 116–143):
     /// any live infantry is a spy/agent or engineer, every live member is
     /// unarmed, and any airport-bound landed aircraft is below its type's
@@ -147,7 +208,7 @@ impl Simulation {
     /// starts in its never-started state and `Completed()` is false for that
     /// state, so the action never actually creates a 30-frame wait; VERA
     /// reproduces that Phobos behavior.
-    pub(super) fn team_action_phobos_wait_if_no_target(&mut self, team_id: u64, argument: i32) {
+    fn team_action_phobos_wait_if_no_target(&mut self, team_id: u64, argument: i32) {
         let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) else {
             return;
         };
@@ -158,11 +219,7 @@ impl Simulation {
     /// Phobos `ScriptExt::ForceGlobalOnlyTargetHouseEnemy` (action 14004):
     /// write the house-wide override for Phobos attack actions. `-1` (or any
     /// other invalid argument) disables it; `2` draws its boolean once.
-    pub fn team_action_phobos_force_only_target_house_enemy(
-        &mut self,
-        team_id: u64,
-        argument: i32,
-    ) {
+    fn team_action_phobos_force_only_target_house_enemy(&mut self, team_id: u64, argument: i32) {
         let Some(owner) = self
             .team_script_vm()
             .vm()
@@ -180,7 +237,7 @@ impl Simulation {
         }
     }
 
-    pub fn team_action_phobos_attack(
+    fn team_action_phobos_attack(
         &mut self,
         team_id: u64,
         action_id: i32,

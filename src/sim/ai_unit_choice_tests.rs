@@ -7,6 +7,7 @@
 //! the original asked for their needs (`Get_Needed_Types`); which teams
 //! qualify (`TeamScriptState::wants_members`) rests on instruction reading.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::ai_team_creation::tests::{Draws, events, index};
 use crate::sim::ai_team_creation::tests::{dword, flag, native_draws, rows};

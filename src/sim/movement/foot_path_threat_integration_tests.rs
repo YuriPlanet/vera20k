@@ -2,6 +2,8 @@
 //! Find_Path, its hierarchy/precheck, A* and both native finishing owners.
 //! This contrast is not a native whole-route golden; exact arithmetic and
 //! coefficient/Team reader/getter controls are pinned in astar_threat_inputs.
+use crate::sim::team_script_vm::passes::SimTeamMembership;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;

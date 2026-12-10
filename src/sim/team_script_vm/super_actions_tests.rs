@@ -4,6 +4,8 @@
 //! centre stands at the row's coordinates, and Fire_SW's calls, the mission
 //! target and the step in the oracle's terms.
 
+use crate::sim::team_script_vm::passes::SimTeamSuperActions;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use serde_json::Value;
 
 use super::super::{

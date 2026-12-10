@@ -4,6 +4,7 @@
 //! `locomotor_lift`, `jumpjet_flight` and `world::crash`; no native execution
 //! backs them.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::locomotor_lift::LocomotorShotTarget;
 use crate::rules::locomotor_type::LocomotorKind;
 use crate::rules::ruleset::RuleSet;

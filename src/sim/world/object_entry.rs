@@ -2806,6 +2806,7 @@ fn building_impassable(
 
 #[cfg(all(test, tests_sim_world_c_o))]
 mod tests {
+    use crate::sim::team_script_vm::passes::TeamRosterVm;
     use super::*;
 
     fn impassable(

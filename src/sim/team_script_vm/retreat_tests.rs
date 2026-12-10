@@ -1,3 +1,4 @@
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::super::*;
 use super::*;
 use crate::rules::retail_ini_fixture::{retail_battle_rules_for_map, retail_ini};

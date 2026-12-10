@@ -2,6 +2,7 @@
 //! corpus excludes virtual lifecycle bodies; these regressions exercise their
 //! existing world owners through the actual script consumer and late drain.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;

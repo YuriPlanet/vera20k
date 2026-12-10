@@ -3,6 +3,7 @@
 //! comparisons exercise the production shared tail, not shot admission,
 //! Bullet destruction, bomb attachment or the complete native Logic walk.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::components::NavTargetRef;
 use crate::sim::mission::MissionId;

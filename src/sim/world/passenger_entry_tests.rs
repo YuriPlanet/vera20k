@@ -2,6 +2,7 @@
 //! ([`Simulation::entry_click_action`]): the Foot target's team and
 //! locomotor gates (`0x0051EDC5..0x0051EE18`, `0x00740324..0x00740357`).
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;

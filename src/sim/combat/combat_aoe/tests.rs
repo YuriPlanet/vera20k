@@ -1,3 +1,4 @@
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::terrain_object::{TerrainObjectLifecycle, TerrainObjectState};
 
 use super::*;

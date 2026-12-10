@@ -1,6 +1,8 @@
 //! Asset-independent regression scenes for action 10. These are not native
 //! execution goldens or a retail playtest.
 
+use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::components::DriveCoord;

@@ -3,6 +3,7 @@
 //! and Gattling Tanks that fight and then stand, and twins with the switch
 //! off, stay in the same state and play the same sounds, frame by frame.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::{FrameEffects, Simulation, TickLane};
 use crate::map::entities::{EntityCategory, MapEntity};
 use crate::rules::ini_parser::IniFile;

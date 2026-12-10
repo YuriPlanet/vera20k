@@ -1,6 +1,7 @@
 //! Script actions 18, 28, 29, 35, 36, 44 and 45 through the production script
 //! step (`TeamClass::AI @ 0x006E9140`, table `0x006E9F74`).
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;

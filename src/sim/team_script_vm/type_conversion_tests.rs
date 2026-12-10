@@ -1,4 +1,6 @@
 //! TeamClass_Update6E9443/Ares10039D7C through the production script step.
+use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;

@@ -56,6 +56,23 @@ mod super_actions;
 pub mod team_ai;
 mod team_array;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use roster::TeamRosterVmForTest;
+
+/// The methods the team scripts add to the world: each team's update, the
+/// script actions, recruiting and reinforcements.
+pub(crate) mod passes {
+    pub(crate) use super::actions::{SimTeamActions, SimTeamAttack, SimTeamCoordinateMove};
+    #[cfg(test)]
+    pub(crate) use super::actions::{SimTeamPhobosAttack, SimTeamPhobosMove, SimTeamTransport};
+    pub(crate) use super::follow_friendlies::SimTeamFollowFriendlies;
+    pub(crate) use super::membership::SimTeamMembership;
+    pub(crate) use super::reinforcements::SimTeamReinforcements;
+    pub(crate) use super::super_actions::SimTeamSuperActions;
+    pub(crate) use super::roster::TeamRosterVm;
+    pub(crate) use super::team_ai::SimTeamAi;
+}
+
 pub use crate::sim::teams::TeamTarget;
 pub use crate::sim::teams::member_type_identity;
 pub(crate) use crate::sim::teams::{

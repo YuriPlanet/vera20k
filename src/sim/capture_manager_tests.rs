@@ -4,6 +4,7 @@
 //! replayed on a clone of the Scenario stream in the native order recorded on
 //! each function (Rust regression only).
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::anim_class::anim_absolute_coord;

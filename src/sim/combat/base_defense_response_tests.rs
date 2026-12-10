@@ -1,5 +1,6 @@
 //! Focused native-contract tests for the House base-defence responder.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::ini_parser::IniFile;

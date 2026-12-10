@@ -3,6 +3,7 @@
 //! join of a passenger a team's transport lets out, and the native replay of
 //! action 9 (deploy), which orders Unload as action 8 does.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;

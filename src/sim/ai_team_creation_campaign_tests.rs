@@ -1,4 +1,5 @@
 //! Campaign House team selection through its production recruitment and script owners.
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;

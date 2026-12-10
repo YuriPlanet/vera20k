@@ -62,7 +62,7 @@ use crate::sim::world::TypeTechLevels;
 use crate::util::lookup_hash::LookupMap;
 
 /// Read-only narrow-component view consumed by [`prepare_team_pass`].
-pub(super) struct TeamPrepView<'a> {
+pub(crate) struct TeamPrepView<'a> {
     pub(super) playfield_bounds: Option<PlayfieldBounds>,
     pub(super) object_placement_scope_depth: u32,
     pub(super) occupancy: &'a OccupancyGrid,
@@ -92,7 +92,7 @@ type RecruitBucket = LookupMap<TeamMemberTypeIdentity, Vec<RecruitCandidate>>;
 
 /// Precomputed per-pass team centers and per-`(owner, class)` recruit index.
 #[derive(Default)]
-pub(super) struct TeamPassPrep {
+pub(crate) struct TeamPassPrep {
     precomputed_centers: LookupMap<u64, (u64, Option<TeamTarget>, Option<u64>)>,
     recruit_buckets: LookupMap<(InternedId, EntityCategory), RecruitBucket>,
     group_overrides: LookupMap<u64, i32>,
@@ -382,6 +382,9 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
 
 #[cfg(all(test, tests_sim_t_z))]
 mod tests {
+    use crate::sim::team_script_vm::passes::SimTeamActions;
+    use crate::sim::team_script_vm::passes::SimTeamAi;
+    use crate::sim::team_script_vm::passes::TeamRosterVm;
     use super::*;
     use crate::rules::object_type::ObjectCategory;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};

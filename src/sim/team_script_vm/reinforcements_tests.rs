@@ -4,6 +4,9 @@
 //! Building-exit regressions additionally exercise instruction-derived rules
 //! through production owners; they are not original whole-spawn goldens.
 
+use crate::sim::team_script_vm::passes::SimTeamReinforcements;
+use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use std::collections::HashMap;
 
 use serde_json::Value;

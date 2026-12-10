@@ -1,3 +1,4 @@
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::house_diplomacy::install_house_alliances;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;

@@ -2,6 +2,7 @@
 //! The native corpus supplies cropped map/Team priors explicitly. These
 //! comparisons cover the connected action and shared state, not ALL07 scenes.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::retail_ini_fixture::{retail_assets, retail_rules_and_art};

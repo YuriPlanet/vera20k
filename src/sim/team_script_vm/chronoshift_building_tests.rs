@@ -2,6 +2,8 @@
 //! Adapted from the author's ra2-mono action-56 primary-House/building-selector
 //! scenario and charge/pair tests, contributed under VERA's GPLv3.
 
+use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use serde_json::{Value, json};
 
 use super::{OWNER, Replay, replay};

@@ -1,6 +1,7 @@
 //! SOV07's authored discovery/recruitment chain in a controlled flat arena.
 //! This exercises the stock records, not a campaign playthrough.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use std::collections::BTreeSet;
 
 use crate::map::entities::EntityCategory;

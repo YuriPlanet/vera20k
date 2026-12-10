@@ -37,6 +37,7 @@
 //!   ported: none of these functions has a call or a pointer anywhere in the
 //!   executable (`tools.native_inspect calls` and `find-bytes`).
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
@@ -100,7 +101,7 @@ pub(super) struct RecruitCandidate {
 /// short TaskForce entries of a class in one update (`TeamClass::AI`'s loop,
 /// `0x006E927A`); see [`Simulation::team_recruit`].
 #[derive(Debug, Default)]
-pub(super) struct RecruitWalks(Vec<RecruitWalk>);
+pub(crate) struct RecruitWalks(Vec<RecruitWalk>);
 
 /// One walk of a house's objects of one class.
 #[derive(Debug)]
@@ -566,11 +567,32 @@ pub(crate) fn team_join_member(
     true
 }
 
-impl Simulation {
+/// Recruiting over the world.
+pub(crate) trait SimTeamMembership {
+    #[cfg(any(test, feature = "test-support"))]
+    fn team_remove_member_for_test(
+        &mut self,
+        team_id: u64,
+        entity_id: u64,
+        no_idle: bool,
+        rules: &RuleSet,
+    );
+
+    fn team_recruit(
+        &mut self,
+        team_id: u64,
+        slot: usize,
+        walks: &mut RecruitWalks,
+        prep: Option<&mut super::parallel_team::TeamPassPrep>,
+        rules: &RuleSet,
+    ) -> Option<u64>;
+}
+
+impl SimTeamMembership for Simulation {
     /// [`Simulation::team_remove_member`] with what it leaves applied, as its world
     /// callers do.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn team_remove_member_for_test(
+    fn team_remove_member_for_test(
         &mut self,
         team_id: u64,
         entity_id: u64,
@@ -580,25 +602,7 @@ impl Simulation {
         self.team_remove_member(team_id, entity_id, no_idle);
         self.apply_call_follow_ups_for_test(rules);
     }
-}
 
-/// `TeamClass::Has_Entered_Map @ 0x006EC370`: no member of team `team_id`
-/// is outside the playfield (`+0x3D5`); an empty team answers true.
-pub(crate) fn team_has_entered_map(
-    entities: &EntityStore,
-    teams: &TeamScriptVm,
-    team_id: u64,
-) -> bool {
-    teams.team(team_id).is_none_or(|team| {
-        team.members().all(|member| {
-            entities
-                .get(member)
-                .is_some_and(|entity| entity.in_playfield())
-        })
-    })
-}
-
-impl Simulation {
     /// `TeamClass::Recruit @ 0x006EAA90` for TaskForce entry `slot`: while
     /// the entry is short (signed), the class array of the entry's type is
     /// searched in construction order for the object nearest the team's
@@ -615,7 +619,7 @@ impl Simulation {
     /// [`CallFollowUp::TeamJoin`](crate::sim::world::CallFollowUp)) wait for
     /// the caller, which applies them right after the call: the next short
     /// entry's search reads slot counts, `Can_Add` and membership again.
-    pub(super) fn team_recruit(
+    fn team_recruit(
         &mut self,
         team_id: u64,
         slot: usize,
@@ -798,6 +802,22 @@ impl Simulation {
         let added = self.team_add_member(team_id, winner, false, rules);
         added.then_some(winner)
     }
+}
+
+/// `TeamClass::Has_Entered_Map @ 0x006EC370`: no member of team `team_id`
+/// is outside the playfield (`+0x3D5`); an empty team answers true.
+pub(crate) fn team_has_entered_map(
+    entities: &EntityStore,
+    teams: &TeamScriptVm,
+    team_id: u64,
+) -> bool {
+    teams.team(team_id).is_none_or(|team| {
+        team.members().all(|member| {
+            entities
+                .get(member)
+                .is_some_and(|entity| entity.in_playfield())
+        })
+    })
 }
 
 /// `TeamClass::~TeamClass @ 0x006E8DE0`, reached through the scalar

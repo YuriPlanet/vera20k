@@ -1,4 +1,5 @@
 //! Steam gamemd: Execute6DF588, TeamType6F1F70, Talk70F120.
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::trigger_runtime::dispatch::trigger_action_context;

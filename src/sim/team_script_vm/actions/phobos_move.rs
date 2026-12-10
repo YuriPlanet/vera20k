@@ -9,6 +9,7 @@
 //! says the team has reached it. The persistent close-enough and end-mode
 //! values are `TeamExt` state, not per-action state.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::{RuleSet, Simulation, TeamTarget, team_leader, team_phobos_move_mission};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::combat::{PhobosTargetType, TargetKind, ThreatOrder};
@@ -23,7 +24,7 @@ use crate::sim::world::FrameEffects;
 /// `[AITargetTypes]` index; `random` narrows it to one entry; `pick_allies`
 /// chooses the friendly variants.
 #[derive(Clone, Copy)]
-struct MoveProfile {
+pub(crate) struct MoveProfile {
     order: ThreatOrder,
     list: bool,
     random: bool,
@@ -63,18 +64,91 @@ fn move_profile(action_id: i32) -> Option<MoveProfile> {
 /// What one `Mission_Move` visit gets before it writes the focus: a target, a
 /// no-target completion, a list line that must stay put, or a random-list line
 /// whose failed draw steps at once.
-enum MoveAcquire {
+pub(crate) enum MoveAcquire {
     Target(u64),
     NoTarget,
     Stay,
     Finish,
 }
 
-impl Simulation {
+/// Phobos' move actions over the world.
+pub(crate) trait SimTeamPhobosMove {
+    fn team_action_phobos_modify_target_distance(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        rules: &RuleSet,
+    );
+
+    fn team_action_phobos_set_move_mission_end_mode(&mut self, team_id: u64, argument: i32);
+
+    fn team_action_phobos_move(
+        &mut self,
+        team_id: u64,
+        action_id: i32,
+        argument: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn phobos_move_acquire(
+        &mut self,
+        team_id: u64,
+        leader: u64,
+        first_owner: Option<InternedId>,
+        argument: i32,
+        profile: MoveProfile,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) -> MoveAcquire;
+
+    fn phobos_move_random_list_index(
+        &mut self,
+        list_index: i32,
+        pick_allies: bool,
+        first_owner: InternedId,
+        rules: &RuleSet,
+    ) -> Option<usize>;
+
+    fn phobos_move_kick_out_location(
+        &mut self,
+        target_id: u64,
+        passenger_id: u64,
+        rules: &RuleSet,
+    ) -> Option<(i16, i16)>;
+
+    fn phobos_move_clear_member(&mut self, member: u64, rules: &RuleSet);
+
+    fn phobos_move_set_destination(
+        &mut self,
+        member: u64,
+        destination: Option<TeamTarget>,
+        rules: &RuleSet,
+        keep_queue: bool,
+    );
+
+    fn phobos_move_queue(&mut self, member: u64, mission: MissionType, rules: &RuleSet);
+
+    fn phobos_move_queue_starting(&mut self, member: u64, mission: MissionType, rules: &RuleSet);
+
+    fn phobos_move_mission_end_status(
+        &mut self,
+        team_id: u64,
+        focus: TeamTarget,
+        has_leader: bool,
+        mode: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool;
+}
+
+impl SimTeamPhobosMove for Simulation {
     /// `ScriptExt::SetCloseEnoughDistance` (action 12001): a positive
     /// argument is a cell count; a non-positive one restores
     /// `[General] CloseEnough=` / `LeptonsPerCell`.
-    pub fn team_action_phobos_modify_target_distance(
+    fn team_action_phobos_modify_target_distance(
         &mut self,
         team_id: u64,
         argument: i32,
@@ -95,7 +169,7 @@ impl Simulation {
 
     /// `ScriptExt::SetMoveMissionEndMode` (action 12002): only 0..=2 is
     /// stored; an invalid argument leaves the previous mode untouched.
-    pub fn team_action_phobos_set_move_mission_end_mode(&mut self, team_id: u64, argument: i32) {
+    fn team_action_phobos_set_move_mission_end_mode(&mut self, team_id: u64, argument: i32) {
         if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
             if (0..=2).contains(&argument) {
                 team.phobos_move_mission_end_mode = argument;
@@ -104,7 +178,7 @@ impl Simulation {
         }
     }
 
-    pub fn team_action_phobos_move(
+    fn team_action_phobos_move(
         &mut self,
         team_id: u64,
         action_id: i32,
