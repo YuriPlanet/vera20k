@@ -1089,6 +1089,7 @@ fn gsi_04_07_damage_nonfatal_infantry_scatter_precedes_fear() {
             event.receiver_flags.ignore_defenses = true;
         }
         let mut world = crate::sim::world::Simulation::new();
+        crate::sim::team_script_vm::attach(&mut world);
         world.substrate.entities = entities;
         world.substrate.occupancy = occupancy;
         world.substrate.raw_cell_occupation = raw;

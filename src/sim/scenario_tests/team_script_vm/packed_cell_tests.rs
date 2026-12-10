@@ -93,6 +93,7 @@ pub(super) fn scene(
     launch.options.crates = false;
     launch.options.shroud = shroud;
     let mut scene = load_session(&root, name, 0x6E95B3, launch).unwrap();
+    crate::sim::team_script_vm::attach(&mut scene.runtime.simulation);
     prepare(&mut scene);
     let sim = scene.sim();
     let owner = Simulation::scenario_house_named(&sim.houses, "Computer").unwrap();
@@ -143,6 +144,7 @@ pub(super) fn reload(scene: &mut HeadlessScenario) {
         GameSnapshot::load_validated(&bytes, map_hash, rules_hash, sim.session.map_name())
             .unwrap()
             .sim;
+    crate::sim::team_script_vm::attach(&mut loaded);
     retain_process_state_for_load(
         &mut loaded.substrate.raw_cell_occupation,
         &mut loaded.session,
@@ -375,6 +377,7 @@ fn a_team_only_dummy_target_makes_its_live_coordinate_part_of_the_hash() {
     };
     let rules = retail.rules;
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let owner = sim.interner.intern("Owner");
     sim.houses

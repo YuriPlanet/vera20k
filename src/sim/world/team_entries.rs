@@ -8,12 +8,11 @@
 //! - Lives beside the world so a delegate can read a value field while it
 //!   lends the roster.
 
-use crate::sim::team_script_vm::passes::SimTeamAi;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::intern::InternedId;
-use crate::sim::teams::TeamRoster;
+use crate::sim::teams::{DormantTeams, TeamRoster};
 use crate::sim::world::Simulation;
 
 impl Simulation {
@@ -283,7 +282,89 @@ impl Simulation {
         self.substrate
             .occupancy
             .sync_entity_slots(&self.substrate.entities);
-        self.team_ai_pass(rules, registry, frame_effects);
+        match team_scripts(self.team_driver, &*self.team_script_vm) {
+            Some(teams) => (teams.team_pass)(self, rules, registry, frame_effects),
+            None => DormantTeams::team_pass_without_scripts(&mut *self.team_script_vm),
+        }
         crate::sim::world::finish_batched_scans(&mut self.scan_batch);
     }
+
+    /// House `owner`'s team creation for the frame.
+    pub(crate) fn run_team_creation(
+        &mut self,
+        owner: InternedId,
+        rules: &RuleSet,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        match team_scripts(self.team_driver, &*self.team_script_vm) {
+            Some(teams) => (teams.team_creation)(self, rules, owner, frame_effects),
+            None => {
+                if forms_teams(&self.houses, &self.ext_modules, &self.session, owner) {
+                    DormantTeams::team_creation_without_scripts(&mut *self.team_script_vm);
+                }
+            }
+        }
+    }
+
+    /// A trigger's reinforcement team of `team_type` at `waypoint`, by
+    /// chronoshift when `chrono`: whether the action succeeded, and the cell
+    /// its recent event names. Without the team scripts no team arrives and
+    /// the action fails.
+    pub(crate) fn team_reinforcements(
+        &mut self,
+        chrono: bool,
+        team_type: InternedId,
+        waypoint: i32,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) -> (bool, Option<(i16, i16)>) {
+        let Some(teams) = team_scripts(self.team_driver, &*self.team_script_vm) else {
+            DormantTeams::reinforcements_without_scripts(&mut *self.team_script_vm);
+            return (false, None);
+        };
+        let bring = if chrono {
+            teams.chrono_reinforcements
+        } else {
+            teams.reinforcements
+        };
+        bring(self, team_type, waypoint, rules, registry, frame_effects)
+    }
+}
+
+/// The attached team scripts, once they hold the world's teams.
+#[inline]
+fn team_scripts(
+    driver: Option<&'static crate::sim::drivers::TeamDriver>,
+    teams: &dyn TeamRoster,
+) -> Option<&'static crate::sim::drivers::TeamDriver> {
+    let stands_in = DormantTeams::of(teams).is_some();
+    // Only the attached scripts put their roster in a world.
+    debug_assert!(
+        driver.is_some() || stands_in,
+        "the team scripts' roster is in a world they are not attached to: none of their passes runs"
+    );
+    driver.filter(|_| !stands_in)
+}
+
+/// Whether house `owner` is a computer house whose team creation is due: the
+/// gates of the team scripts' own entry, with its AI triggers switched on.
+fn forms_teams(
+    houses: &crate::sim::houses::Houses,
+    ext_modules: &crate::sim::ext_modules::ExtModules,
+    session: &crate::sim::scenario_session::ScenarioSession,
+    owner: InternedId,
+) -> bool {
+    let frame = session.binary_frame() as i32;
+    houses.get(&owner).is_some_and(|house| {
+        house.team_creation().timer().expired(frame)
+            && !house.is_controlled_by_human(session.rule_policy())
+            && !house.multiplay_passive()
+            && house.ai_activation().ai_triggers_active
+    }) && !crate::sim::ext_modules::module_claims(
+        houses,
+        ext_modules,
+        owner,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
+    )
 }

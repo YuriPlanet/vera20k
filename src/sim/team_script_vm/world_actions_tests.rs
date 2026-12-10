@@ -83,6 +83,7 @@ const SCRIPTS: &str = "[ScriptTypes]\n0=RUN\n1=IDLE\n[IDLE]\n0=5,9\n";
 #[test]
 fn script18_moves_members_into_a_new_team_and_deletes_the_old_one() {
     let (mut sim, rules, owner) = scene(&format!("{SCRIPTS}[RUN]\n0=18,1\n"));
+    crate::sim::team_script_vm::attach(&mut sim);
     let trucks: Vec<u64> = [4, 6]
         .into_iter()
         .map(|x| {
@@ -118,6 +119,7 @@ fn script18_moves_members_into_a_new_team_and_deletes_the_old_one() {
 fn script18_deletes_a_human_teams_tag_after_its_members_join() {
     let (mut sim, rules, owner) =
         scene_keyed(&format!("{SCRIPTS}[RUN]\n0=18,1\n"), "", "Tag=TEAMTAG\n");
+    crate::sim::team_script_vm::attach(&mut sim);
     sim.houses_mut_for_test()
         .get_mut(&owner)
         .unwrap()
@@ -143,6 +145,7 @@ fn script18_deletes_a_human_teams_tag_after_its_members_join() {
 #[test]
 fn script18_keeps_a_team_whose_argument_names_no_team_type() {
     let (mut sim, rules, owner) = scene(&format!("{SCRIPTS}[RUN]\n0=18,7\n"));
+    crate::sim::team_script_vm::attach(&mut sim);
     let truck = sim
         .spawn_object("TRUCKA", "Americans", 4, 4, 0, &rules)
         .unwrap();
@@ -168,6 +171,7 @@ fn script18_keeps_a_team_whose_argument_names_no_team_type() {
 #[test]
 fn script44_swaps_the_truck_type_only_and_script29_starts_production() {
     let (mut sim, mut rules, owner) = scene(&format!("{SCRIPTS}[RUN]\n0=44,0\n1=29,0\n"));
+    crate::sim::team_script_vm::attach(&mut sim);
     let art = IniFile::from_str("[TRUCKB]\nVoxel=yes\n[TRUCKA]\nVoxel=no\n");
     rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
     let loaded = sim
@@ -225,6 +229,7 @@ fn script45_trucks_path_across_water_as_their_new_type() {
         "[Water]\nTrack=0%\nAmphibious=100%\n\
          [TRUCKB]\nSpeedType=Amphibious\nMovementZone=Amphibious\n",
     );
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::arena_fixture::flood(&mut sim, &rules, 32, (0..32).map(|y| (8, y)));
     let trucks = [4, 6].map(|y| {
         sim.spawn_object("TRUCKA", "Americans", 4, y, 0, &rules)
@@ -256,6 +261,7 @@ fn script45_trucks_path_across_water_as_their_new_type() {
 #[test]
 fn script28_reduces_ore_under_each_member() {
     let (mut sim, rules, owner) = scene(&format!("{SCRIPTS}[RUN]\n0=28,0\n"));
+    crate::sim::team_script_vm::attach(&mut sim);
     let registry = crate::sim::tiberium::test_support::overlay_registry();
     let ore = registry.id_for_name("TIB01").unwrap();
     let truck = sim
@@ -287,6 +293,7 @@ fn script28_reduces_ore_under_each_member() {
 #[test]
 fn script36_reveals_and_script35_shrouds_the_whole_map_again() {
     let (mut sim, rules, owner) = scene(&format!("{SCRIPTS}[RUN]\n0=36,0\n1=35,0\n"));
+    crate::sim::team_script_vm::attach(&mut sim);
     let truck = sim
         .spawn_object("TRUCKA", "Americans", 8, 8, 0, &rules)
         .unwrap();

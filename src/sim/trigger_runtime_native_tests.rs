@@ -3099,6 +3099,7 @@ fn team_member_tag_admission_and_removal_match_original_controls() {
         let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
         rules.install_art_data(crate::rules::retail_ini_fixture::art_registry(&art));
         let mut sim = Simulation::new();
+        crate::sim::team_script_vm::attach(&mut sim);
         intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("Americans");

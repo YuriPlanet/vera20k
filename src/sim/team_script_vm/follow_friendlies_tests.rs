@@ -34,6 +34,7 @@ impl Fixture {
         ))
         .unwrap();
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x6EDB50);
+        crate::sim::team_script_vm::attach(&mut sim);
         let member = sim
             .spawn_object("TANK", "Russians", 4, 4, 0, &rules)
             .unwrap();
@@ -225,6 +226,7 @@ fn follow_friendlies_snapshot_keeps_focus_and_continues_reselection_without_rng_
     );
     let bytes = GameSnapshot::save(&f.sim, 0, 0, "follow-fixture", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
+    crate::sim::team_script_vm::attach(&mut restored);
     assert_eq!(
         restored.team_script_vm().vm().team(f.team),
         f.sim.team_script_vm().vm().team(f.team)

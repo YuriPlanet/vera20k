@@ -152,6 +152,7 @@ fn replay(row: &Value, plant: bool) -> Replay {
 fn replay_with(row: &Value, plant: bool, extra: &[(usize, &str)]) -> Replay {
     let rules = rules_for_with(row, extra);
     let mut sim = Simulation::with_seed(0x5C57);
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
     sim.resolve_type_handles(&rules);

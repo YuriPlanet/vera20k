@@ -59,6 +59,7 @@ use crate::sim::world::lifecycle::ObjectPlacementScope;
 
 mod arrival;
 mod definitions;
+mod dormant;
 mod house_creation;
 mod membership;
 pub mod orders;
@@ -71,6 +72,7 @@ pub use definitions::{
     TeamScriptAction, TeamScriptDefinition, TeamTaskForceDefinition, TeamTaskForceEntry,
     TeamTypeHouse, TeamTypeIniMetadata,
 };
+pub use dormant::DormantTeams;
 pub use house_creation::HouseTeamCreation;
 pub use membership::member_type_identity;
 pub use membership::{

@@ -100,6 +100,7 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
     launch.options.short_game = false;
     launch.options.crates = false;
     let mut scenario = load_session(&retail, &map_name, 0x5EED_0001, launch).unwrap();
+    crate::sim::team_script_vm::attach(&mut scenario.runtime.simulation);
     let map_hash = scenario.map.ini.content_hash();
     let runtime = &mut scenario.runtime;
     let sim = &mut runtime.simulation;
@@ -361,6 +362,7 @@ fn retail_harrier_team_strikes_the_enemy_miner_and_goes_home() {
                 GameSnapshot::load_validated(&bytes, map_hash, rules_hash, sim.session.map_name())
                     .unwrap()
                     .sim;
+            crate::sim::team_script_vm::attach(&mut loaded);
             retain_process_state_for_load(
                 &mut loaded.substrate.raw_cell_occupation,
                 &mut loaded.session,

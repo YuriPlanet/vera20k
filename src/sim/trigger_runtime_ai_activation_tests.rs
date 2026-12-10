@@ -40,6 +40,7 @@ fn team_lookup_fixed_ai_uses_final_map_names_and_dependencies() {
         TeamAiIniRegistry::from_sources(&fixed, &map.ini, RulePolicy::stock_multiplayer());
     for prepared in [false, true] {
         let mut sim = Simulation::new();
+        crate::sim::team_script_vm::attach(&mut sim);
         intern_rule_type_ids(&mut sim.interner, &rules);
         if prepared {
             initialize_trigger_definitions(
@@ -341,6 +342,7 @@ fn ai_activation_replays_original_action_to_timer_selector_histories() {
         }
         let rules = RuleSet::from_ini(&IniFile::from_str(&ini)).unwrap();
         let mut sim = Simulation::new();
+        crate::sim::team_script_vm::attach(&mut sim);
         sim.session.set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(
                 input["game_mode"].as_i64() != Some(0),
@@ -572,6 +574,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
     let roster =
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(31);
+    crate::sim::team_script_vm::attach(&mut sim);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(false));
     intern_rule_type_ids(&mut sim.interner, &rules);
@@ -706,6 +709,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
         .set_binary_frame_for_test(timer.start_frame().wrapping_add(timer.duration()) as u32);
     let before = GameSnapshot::save(&sim, 0, 0, "ALL05UMD.MAP", 0);
     let mut restored = GameSnapshot::load(&before).unwrap().sim;
+    crate::sim::team_script_vm::attach(&mut restored);
     restored.restore_after_snapshot_load().unwrap();
     for candidate in [&mut sim, &mut restored] {
         candidate.trigger_runtime.action_trace.clear();
@@ -819,6 +823,7 @@ fn retail_all05_elapsed_stop_keeps_explicit_teams_and_saved_activation() {
         );
         let after = GameSnapshot::save(candidate, 0, 0, "ALL05UMD.MAP", 0);
         let mut loaded = GameSnapshot::load(&after).unwrap().sim;
+        crate::sim::team_script_vm::attach(&mut loaded);
         loaded.restore_after_snapshot_load().unwrap();
         for id in &targets {
             assert!(!loaded.houses[id].ai_activation().ai_triggers_active);
@@ -1116,6 +1121,7 @@ fn house_team_controls_ordered_tag_history_preserves_native_due_selection_and_sa
     use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
     use crate::sim::house_state::HouseDifficulty;
     let (mut sim, mut rules, registry, houses) = super::tests::event_ingress_fixture();
+    crate::sim::team_script_vm::attach(&mut sim);
     // The declared skirmish priors of the existing original AI fixture.
     rules.general = RuleSet::from_ini(&IniFile::from_str(
         "[General]\nTeamDelays=300,600,900\nTotalAITeamCap=8,8,8\nMaximumAIDefensiveTeams=2,2,2\nMinimumAIDefensiveTeams=9,2,9\nUseMinDefenseRule=no\n",

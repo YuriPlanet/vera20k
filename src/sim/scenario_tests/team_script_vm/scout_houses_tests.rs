@@ -13,6 +13,7 @@ use crate::sim::snapshot::GameSnapshot;
 fn scout_marks_a_house_without_buildings_then_completes() {
     let rules = RuleSet::from_ini(&IniFile::empty()).unwrap();
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     let owner = sim.interner.intern("Owner");
     let peer = sim.interner.intern("Peer");
     for house in [owner, peer] {
@@ -51,6 +52,7 @@ fn scout_marks_a_house_without_buildings_then_completes() {
     let hash = sim.state_hash();
     let bytes = GameSnapshot::save(&sim, 0, 0, "scout", 0);
     sim = GameSnapshot::load(&bytes).unwrap().sim;
+    crate::sim::team_script_vm::attach(&mut sim);
     assert_eq!(sim.state_hash(), hash);
     sim.team_run_action(
         team,
@@ -90,6 +92,7 @@ fn scout_draws_from_the_global_building_array_including_dead_and_limbo_entries()
         return;
     };
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0);
+    crate::sim::team_script_vm::attach(&mut sim);
     let owner = sim.interner.get("Russians").unwrap();
     let peer = sim.interner.get("Americans").unwrap();
     let third = sim.interner.intern("Third");

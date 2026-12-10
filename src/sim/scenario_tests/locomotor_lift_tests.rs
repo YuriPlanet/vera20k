@@ -1002,6 +1002,7 @@ fn retail_lifted_team_member_commences_guard_at_once() {
         return;
     };
     let (mut sim, _) = arena(&rules);
+    crate::sim::team_script_vm::attach(&mut sim);
     let magnetron = spawn(&mut sim, &rules, "TELE", "Russians", 10, 16);
     let tank = spawn(&mut sim, &rules, "MTNK", "Americans", 16, 16);
     let owner = sim.interner.intern("Americans");

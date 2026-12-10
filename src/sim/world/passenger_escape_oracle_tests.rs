@@ -358,6 +358,7 @@ fn scene(input: &Value) -> Scene {
         assert!(matches!(outcome, RevealOutcome::Revealed { .. }));
     }
     if input["team"] == true {
+        crate::sim::team_script_vm::attach(&mut sim);
         let script = sim.interner.intern("ESCAPE");
         sim.team_script_vm
             .vm_mut()

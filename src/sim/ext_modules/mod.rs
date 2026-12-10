@@ -442,6 +442,7 @@ fn attach_host(sim: &mut Simulation) {
     sim.attach_drivers(crate::sim::drivers::SimDrivers {
         commander: None,
         ext: Some(&DRIVER),
+        teams: None,
     });
 }
 

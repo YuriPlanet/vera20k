@@ -39,6 +39,7 @@ fn scene() -> (Simulation, RuleSet, u64, Vec<u64>) {
     };
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 19);
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
     sim.resolve_type_handles(&rules);
     let members: Vec<_> = [("OLD", 10), ("FOOT", 12), ("BAD", 14)]
@@ -272,6 +273,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
     let mut restored = crate::sim::snapshot::GameSnapshot::load(&saved)
         .unwrap()
         .sim;
+    crate::sim::team_script_vm::attach(&mut restored);
     assert_eq!(
         restored.miner(members[0]).unwrap().cargo(),
         cargo.as_slice()

@@ -1339,6 +1339,7 @@ fn script_type_id_past_the_saved_interner_refuses_the_load() {
     use crate::sim::team_script_vm::TeamScriptDefinition;
 
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     let unknown = crate::sim::intern::InternedId::from_index(9_999);
     sim.team_script_vm
         .vm_mut()

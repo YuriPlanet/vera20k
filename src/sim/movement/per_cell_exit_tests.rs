@@ -155,6 +155,7 @@ fn inside_ingress_guard_team_and_turn_completion_do_not_remove_the_grizzly() {
         ("turn", (20, 20), true, false, PerCellReason::TurnComplete),
     ] {
         let mut sim = arena(&rules);
+        crate::sim::team_script_vm::attach(&mut sim);
         let id = grizzly(&mut sim, &rules, cell);
         sim.set_playfield_bounds_for_test(Some(PLAYFIELD));
         sim.substrate
@@ -309,6 +310,7 @@ fn a_retail_grizzly_team_walks_out_and_retires_through_the_production_tick() {
         return;
     };
     let mut sim = arena(&rules);
+    crate::sim::team_script_vm::attach(&mut sim);
     sim.set_playfield_bounds_for_test(Some(PLAYFIELD));
     let id = grizzly(&mut sim, &rules, (12, 12));
     sim.spawn_object_at_height("E1", "Americans", 8, 16, 0, 0, &rules)

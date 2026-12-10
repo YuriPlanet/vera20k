@@ -37,6 +37,7 @@ fn self_destruct_scene() -> Option<(Simulation, RuleSet, InternedId)> {
         .into_parts();
     assert_eq!(rules.bridge_warheads.c4_name, "ScriptKill");
     let mut sim = Simulation::with_seed(31);
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
     intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
     sim.resolve_type_handles(&rules);
@@ -58,6 +59,7 @@ fn script31_uses_fatal_damage_and_finishes_the_death_weapon_chain() {
     let Some((mut sim, rules, owner)) = self_destruct_scene() else {
         return;
     };
+    crate::sim::team_script_vm::attach(&mut sim);
     let members: Vec<_> = [10, 14]
         .into_iter()
         .map(|x| {
@@ -98,6 +100,7 @@ fn script31_skips_unmarked_and_limbo_members_and_still_advances() {
     let Some((mut sim, rules, owner)) = self_destruct_scene() else {
         return;
     };
+    crate::sim::team_script_vm::attach(&mut sim);
     let live = sim
         .spawn_object_at_height("SCRIPTNEIGHBOR", "Russians", 10, 10, 0, 0, &rules)
         .unwrap();
@@ -162,6 +165,7 @@ fn script37_caches_native_next_and_uses_ordered_limbo_uninit_before_drain() {
     let rules = removal_rules();
     for row in rows.as_array().unwrap() {
         let mut sim = Simulation::with_seed(37);
+        crate::sim::team_script_vm::attach(&mut sim);
         let owner = sim.interner_mut_for_test().intern("Owner");
         sim.houses_mut_for_test()
             .register(HouseState::new(owner, 0, None, true, 0, 10));
@@ -283,6 +287,7 @@ fn first_unit_limbo_uses_shared_stop_driver_before_hiding_the_actor() {
     use crate::sim::movement::track_process::TrackFamily;
     let rules = removal_rules();
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     let owner = sim.interner_mut_for_test().intern("Owner");
     sim.houses_mut_for_test()
         .register(HouseState::new(owner, 0, None, true, 0, 10));

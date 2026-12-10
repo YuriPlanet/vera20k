@@ -164,6 +164,7 @@ fn gsi_04_05_zero_budget_still_suspends_low_priority_teams_before_scan_exit() {
     ))
     .expect("zero-budget response fixture");
     let mut sim = response_world(9, (6, 4));
+    crate::sim::team_script_vm::attach(&mut sim);
     let victim_owner = test_intern("Victim");
     let member_type = test_intern("DEFENDER");
     let script_id = test_intern("LOW_SCRIPT");
@@ -389,6 +390,7 @@ fn a_member_freed_by_the_suspension_answers_after_its_idle_entry() {
     ))
     .unwrap();
     let mut sim = response_world(41, (5, 5));
+    crate::sim::team_script_vm::attach(&mut sim);
     let input = &row["input"];
     let terrain = native::terrain(input);
     sim.map.zone_grid = Some(native::zones(&terrain, row).into());

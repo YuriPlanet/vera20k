@@ -43,6 +43,7 @@ fn all_to_hunt_action_matches_original_selector_mode_timer_and_ordinary_foot() {
     for control in controls {
         let input = &control["input"];
         let mut sim = Simulation::with_seed(31);
+        crate::sim::team_script_vm::attach(&mut sim);
         intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let houses: Vec<_> = native["country_priors"]
@@ -323,6 +324,7 @@ fn all06_elapsed_enable_chain(with_enemy: bool) {
     let roster =
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(31);
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::scenario_bootstrap::initialize_map_roster_houses(
         &mut sim,
         &roster,

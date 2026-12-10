@@ -60,6 +60,7 @@ fn scene(extra: &str) -> Option<(RuleSet, Simulation, u64, u64)> {
     );
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x521C40);
+    crate::sim::team_script_vm::attach(&mut sim);
     sim.session_mut_for_test()
         .game_options_mut_for_test()
         .short_game = false;

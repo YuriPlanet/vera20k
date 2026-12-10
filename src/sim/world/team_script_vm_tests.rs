@@ -43,6 +43,7 @@ fn recruiting_team_fixture() -> (Simulation, RuleSet, u64, [u64; 2]) {
         RulePolicy::stock_multiplayer(),
     );
     let mut sim = Simulation::with_seed(0xA11CE);
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     intern_rule_type_ids(&mut sim.interner, &rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
@@ -109,6 +110,7 @@ fn a_recruiting_team_survives_save_load() {
     let mut restored = GameSnapshot::load_validated(&bytes, 0, 0, original.session.map_name())
         .expect("snapshot")
         .sim;
+    crate::sim::team_script_vm::attach(&mut restored);
     restored
         .restore_after_snapshot_load()
         .expect("references resolve");
@@ -132,7 +134,9 @@ fn a_recruiting_team_survives_save_load() {
 #[test]
 fn team_member_order_is_hashed() {
     let mut forward = Simulation::with_seed(7);
+    crate::sim::team_script_vm::attach(&mut forward);
     let mut reverse = Simulation::with_seed(7);
+    crate::sim::team_script_vm::attach(&mut reverse);
     for (sim, members) in [
         (&mut forward, vec![19, 7, 11]),
         (&mut reverse, vec![11, 7, 19]),
@@ -177,6 +181,7 @@ fn production_install_resolves_both_ai_team_buffers_in_fixed_and_map_passes() {
     let registry =
         TeamAiIniRegistry::from_sources(&fixed, &scenario, RulePolicy::stock_multiplayer());
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(&mut sim.interner, &rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
     assert!(
@@ -221,6 +226,7 @@ fn production_install_keeps_fixed_and_scenario_resolution_losses_as_diagnostics(
     assert!(fixed_registry.fixed_source_is_complete());
 
     let mut fixed_sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut fixed_sim);
     intern_rule_type_ids(&mut fixed_sim.interner, &rules);
     resolve_type_handles(&mut fixed_sim.interner, &mut fixed_sim.rule_handles, &rules);
     let fixed_diagnostics = install_team_ai_registry(
@@ -273,6 +279,7 @@ fn production_install_keeps_fixed_and_scenario_resolution_losses_as_diagnostics(
     assert!(scenario_registry.fixed_source_is_complete());
 
     let mut scenario_sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut scenario_sim);
     intern_rule_type_ids(&mut scenario_sim.interner, &rules);
     resolve_type_handles(
         &mut scenario_sim.interner,
@@ -322,6 +329,7 @@ fn fixed_trigger_naming_an_absent_team_type_installs_without_a_team() {
         RulePolicy::stock_multiplayer(),
     );
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(&mut sim.interner, &rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
 
@@ -372,6 +380,7 @@ fn production_install_diagnoses_fixed_resolution_loss_under_same_identity_map_ov
         TeamAiIniRegistry::from_sources(&fixed, &scenario, RulePolicy::stock_multiplayer());
     assert!(registry.fixed_source_is_complete());
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(&mut sim.interner, &rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
 
@@ -431,6 +440,7 @@ fn team_fixture(
         RulePolicy::stock_multiplayer(),
     );
     let mut sim = Simulation::with_seed(0xA77AC);
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     intern_rule_type_ids(&mut sim.interner, &rules);
     resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);

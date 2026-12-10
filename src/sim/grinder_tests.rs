@@ -94,6 +94,7 @@ fn mission(sim: &mut Simulation, id: u64, current: MissionType, queued: MissionI
 #[test]
 fn script60_uses_only_own_grinders_and_releases_members_only_on_success() {
     let (mut sim, rules) = fixture();
+    crate::sim::team_script_vm::attach(&mut sim);
     spawn(&mut sim, &rules, "GRINDER", "Americans", 14, 10);
     let civ = spawn(&mut sim, &rules, "CIV", "Russians", 10, 10);
     let team = team(&mut sim, vec![civ]);
@@ -153,6 +154,7 @@ fn grinder_seek_keeps_the_last_registered_building_on_distance_ties() {
 #[ignore = "slow; CI runs it"]
 fn script60_walks_to_the_grinder_refunds_once_and_resumes_after_save() {
     let (mut sim, rules) = fixture();
+    crate::sim::team_script_vm::attach(&mut sim);
     sim.hash_state_every(std::num::NonZeroU64::MIN);
     let grinder = spawn(&mut sim, &rules, "GRINDER", "Russians", 18, 10);
     let civ = spawn(&mut sim, &rules, "CIV", "Russians", 10, 10);
@@ -170,6 +172,7 @@ fn script60_walks_to_the_grinder_refunds_once_and_resumes_after_save() {
     );
     let bytes = GameSnapshot::save_validated(&sim, 0, 0, "Grind approach", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
+    crate::sim::team_script_vm::attach(&mut restored);
     restored.restore_after_snapshot_load().unwrap();
     crate::sim::arena_fixture::flat_ground(&mut restored, &rules);
     sim.scenario_rng = crate::sim::rng::SimRng::new(0);

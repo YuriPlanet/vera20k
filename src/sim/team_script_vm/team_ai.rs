@@ -1787,6 +1787,7 @@ mod tests {
     #[test]
     fn an_aircraft_member_refuses_a_shrouded_centre() {
         let (mut sim, rules, _registry) = crate::sim::world::entry_test_fixture::fixture();
+        crate::sim::team_script_vm::attach(&mut sim);
         let hornet = sim
             .spawn_object("HORNET", "Americans", 17, 15, 0, &rules)
             .expect("aircraft");

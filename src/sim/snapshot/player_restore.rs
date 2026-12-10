@@ -73,8 +73,9 @@ pub struct StagedPlayerSave {
 impl StagedPlayerSave {
     /// Decodes a player save with the drivers of the crates above
     /// (`vera20k_core::sim_drivers()`): the world restore needs the module
-    /// driver to re-create the save's modules, and the match needs the
-    /// commander driver to run its VERA AI commanders.
+    /// driver to re-create the save's modules and the team scripts to take
+    /// over its teams, and the match needs the commander driver to run its
+    /// VERA AI commanders.
     pub fn load(
         bytes: &[u8],
         drivers: crate::sim::drivers::SimDrivers,

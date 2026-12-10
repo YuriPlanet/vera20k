@@ -73,7 +73,7 @@ pub(super) fn record_replay_diagnostic(
             "cached_contribution":sim.substrate.entities.cached_spatial_threat(actor.stable_id()),
             "team_override":sim.team_script_vm.member_avoids_threats(actor.stable_id()),
         })).collect::<Vec<_>>(),
-        "team_count":sim.team_script_vm.vm().teams_in_order().count(),
+        "team_count":sim.team_script_vm.teams_in_order().count(),
         // House/Factory receipts observe shared consumers through their existing
         // owners, including private power state; they never mutate the replay.
         "engineer_house_attribution":{

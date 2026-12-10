@@ -6,6 +6,7 @@ fn attach(sim: &mut Simulation) {
     sim.attach_drivers(crate::sim::drivers::SimDrivers {
         commander: Some(driver()),
         ext: None,
+        teams: None,
     });
 }
 

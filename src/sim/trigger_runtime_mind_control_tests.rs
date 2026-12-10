@@ -102,6 +102,7 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
             },
         )
         .unwrap();
+    crate::sim::team_script_vm::attach(&mut sim);
     assert!(projection.is_none());
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);

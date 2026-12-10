@@ -609,6 +609,7 @@ fn a_captive_leaving_its_team_hunts_after_its_idle_entry() {
     let mut rules = rules();
     rules.mind_control.ai_capture = std::array::from_fn(|_| vec![0, 0, 0, 100]);
     let mut sim = sim(41);
+    crate::sim::team_script_vm::attach(&mut sim);
     let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
     let tank = spawn(&mut sim, &rules, "HTNK", "Russians", 12, 10);
     let russians = sim.interner.intern("Russians");
@@ -1906,6 +1907,7 @@ fn ra2_capture_and_release_match_game_exe() {
         let mut rules = rules();
         rules.set_ra2_for_test(true);
         let mut sim = sim(53);
+        crate::sim::team_script_vm::attach(&mut sim);
         let effects = &mut crate::sim::world::FrameEffects::default();
         let yuri = spawn(&mut sim, &rules, "YURI", "YuriCountry", 10, 10);
         let (kind, victim_owner) = match case {

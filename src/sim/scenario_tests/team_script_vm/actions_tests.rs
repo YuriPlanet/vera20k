@@ -38,6 +38,7 @@ fn tesla_charger_team_recalls_an_automatic_target_but_keeps_an_explicit_attack()
     let rules = retail.rules;
     for automatic in [true, false] {
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x7E51A);
+        crate::sim::team_script_vm::attach(&mut sim);
         let coil = sim
             .spawn_object("TESLA", "Americans", 12, 12, 0, &rules)
             .unwrap();
@@ -210,6 +211,7 @@ fn patrol_team_fixture(armed: bool, waypoint: i32) -> (Simulation, RuleSet, u64,
     )
     .unwrap();
     let mut sim = Simulation::with_seed(0x6ECCE0);
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
     let (team, members, _) = building_team(&mut sim, &rules, &[(16, waypoint), (2, 0)], &[]);
     let index = waypoint as u32;
@@ -286,6 +288,7 @@ fn batched_patrol_answers_do_not_depend_on_the_thread_count() {
             .unwrap();
         pool.install(|| {
             let (mut sim, rules, _) = patrol_scene(4);
+            crate::sim::team_script_vm::attach(&mut sim);
             batch_target_scans(&mut sim.scan_batch);
             let period = rules.general.patrol_scan_frames() as u32;
             let mut due = 0;
@@ -350,6 +353,7 @@ fn script17_replacement_and_next_visit_match_original_controls() {
         }
         let rules = rules();
         let mut sim = Simulation::with_seed(0x6E972C);
+        crate::sim::team_script_vm::attach(&mut sim);
         crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
         let ordinal = row["ordinal"].as_u64().unwrap() as usize;
         let (team, members, _) = building_team(&mut sim, &rules, &[(17, ordinal as i32)], &[]);
@@ -420,6 +424,7 @@ fn script17_replacement_and_next_visit_match_original_controls() {
 fn sound_movie_and_music_actions_play_and_advance() {
     let rules = rules();
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     let owner = sim.interner.intern("Russians");
     sim.houses
         .register(HouseState::new(owner, 1, None, false, 0, 10));
@@ -510,6 +515,7 @@ fn script34_focuses_the_zone_at_ground_or_bridge_height_and_finishes_immediately
         );
         let rules = rules();
         let mut sim = Simulation::with_seed(0x6E9ACF);
+        crate::sim::team_script_vm::attach(&mut sim);
         crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
         let (team, members, _) = building_team(&mut sim, &rules, &[(34, 4), (5, 1)], &[]);
         sim.substrate
@@ -649,6 +655,7 @@ fn script59_building_gate_and_retained_ammo_route_match_original_controls() {
             "{input}: supplied native type ammo"
         );
         let mut sim = Simulation::new();
+        crate::sim::team_script_vm::attach(&mut sim);
         sim.session.set_binary_frame_for_test(1);
         crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
         let first = input["first"].as_bool().unwrap();
@@ -794,6 +801,7 @@ fn run_team(
 fn scatter_sends_every_member_to_a_neighbouring_cell() {
     let rules = rules();
     let mut sim = Simulation::with_seed(0x6E9650);
+    crate::sim::team_script_vm::attach(&mut sim);
     let owner = sim.interner.intern("Russians");
     sim.houses
         .register(HouseState::new(owner, 1, None, false, 0, 10));
@@ -872,6 +880,7 @@ fn the_team_attacks_the_building_its_first_member_finds() {
     let rules = rules();
     for (mode, pick) in [(2, Some(3)), (3, Some(2)), (4, None)] {
         let mut sim = Simulation::with_seed(0x6EE310);
+        crate::sim::team_script_vm::attach(&mut sim);
         let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
         let (team, members, plants) = building_team(
             &mut sim,
@@ -923,6 +932,7 @@ fn the_team_moves_to_the_building_its_first_member_finds() {
     let rules = rules();
     for mode in [2, 4] {
         let mut sim = Simulation::with_seed(0x6EE3F0);
+        crate::sim::team_script_vm::attach(&mut sim);
         let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
         let (team, members, _) = building_team(
             &mut sim,
@@ -992,6 +1002,7 @@ fn the_threat_modes_read_each_building_s_getcoords_cell() {
     let rules = rules();
     for (threat, mode, pick) in [(false, 0, 0), (false, 1, 0), (true, 0, 0), (true, 1, 1)] {
         let mut sim = Simulation::with_seed(0x6EEBD0);
+        crate::sim::team_script_vm::attach(&mut sim);
         let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
         let plants = [("Americans", 11, 20), ("Americans", 23, 20)];
         let (team, _, plants) = building_team(
@@ -1036,6 +1047,7 @@ fn the_building_search_admits_by_alliance_passivity_and_enemy() {
     for ((allied, passive, only_enemy, enemy), pick) in cases {
         let case = (allied, passive, only_enemy, enemy);
         let mut sim = Simulation::with_seed(0x6EE310);
+        crate::sim::team_script_vm::attach(&mut sim);
         let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
         let (team, _, plants) = building_team(
             &mut sim,
@@ -1122,6 +1134,7 @@ fn the_retail_tech_capture_scripts_run_ported_actions() {
         RulePolicy::stock_multiplayer(),
     );
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     install_team_ai_registry(
@@ -1227,6 +1240,7 @@ impl DeployTeam {
         )
         .expect("deploy rules");
         let mut sim = Simulation::with_seed(0x6ED4D0);
+        crate::sim::team_script_vm::attach(&mut sim);
         let owner = sim.interner.intern("Russians");
         sim.houses
             .register(HouseState::new(owner, 1, None, false, 0, 10));
@@ -1428,6 +1442,7 @@ fn phobos_wait_if_no_target_never_starts_a_never_started_timer() {
     rules.set_phobos_for_test(true);
     assert!(rules.phobos());
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x12000, 48);
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let hunter = sim
@@ -1521,6 +1536,7 @@ fn phobos_14004_writes_the_house_wide_only_target_house_enemy() {
     let mut rules = retail.rules;
     rules.set_phobos_for_test(true);
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x14004, 48);
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let hunter = sim
@@ -1618,6 +1634,7 @@ fn phobos_random_attack_keeps_its_picked_list_item_across_a_target_loss() {
     let rules = retail.rules;
     assert!(rules.phobos());
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10004, 48);
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::arena_fixture::flood(
         &mut sim,
         &rules,
@@ -1737,6 +1754,7 @@ fn phobos_list_actions_separate_a_missing_list_from_an_empty_random_draw() {
 
     fn run(rules: crate::rules::ruleset::RuleSet, action_id: i32, seed: u64) -> (bool, i32, i32) {
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, seed, 48);
+        crate::sim::team_script_vm::attach(&mut sim);
         intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let hunter = sim
@@ -1840,6 +1858,7 @@ fn phobos_attack_action_10000_target_type_33_reads_the_linked_bridge() {
     let rules = retail.rules;
     assert!(rules.phobos());
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10000, 32);
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
@@ -1917,6 +1936,7 @@ fn phobos_attack_action_10010_follows_the_target_zone() {
         let rules = retail.rules;
         assert!(rules.phobos());
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10010, 48);
+        crate::sim::team_script_vm::attach(&mut sim);
         crate::sim::arena_fixture::flood(
             &mut sim,
             &rules,
@@ -2006,6 +2026,7 @@ fn phobos_move_nearest_farthest_and_allies_follow_find_best_object() {
     let rules = retail.rules;
     assert!(rules.phobos());
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10050, 48);
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let hunter = sim
@@ -2107,6 +2128,7 @@ fn phobos_move_random_list_without_a_live_match_clears_the_one_shot_close() {
     };
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10052, 48);
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let hunter = sim
@@ -2148,6 +2170,7 @@ fn phobos_move_random_list_keeps_a_saved_pick_without_a_usable_list() {
     };
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x10052, 48);
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let hunter = sim
@@ -2202,6 +2225,7 @@ fn phobos_move_tuners_store_cells_and_restore_the_rule_distance() {
     };
     let rules = retail.rules;
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x12001, 32);
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
     let hunter = sim
@@ -2290,6 +2314,7 @@ fn phobos_move_end_status_reads_all_three_arrival_modes() {
     for (mode, close, target_x, initiated, completed) in cases {
         let mut sim =
             crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x12002 + mode as u64, 32);
+        crate::sim::team_script_vm::attach(&mut sim);
         intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let hunter = sim

@@ -20,6 +20,7 @@ fn forming_team(entries: &[(&str, i32)]) -> (Simulation, RuleSet, u64, [u64; 2],
     ))
     .unwrap();
     let mut sim = rival_arena(&rules, 0x6E_AA90);
+    crate::sim::team_script_vm::attach(&mut sim);
     let mut spawn = |kind: &str, x: u16, y: u16| {
         sim.spawn_object(kind, "Russians", x, y, 0, &rules)
             .unwrap_or_else(|| panic!("{kind} spawns"))

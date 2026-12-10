@@ -136,6 +136,7 @@ fn reinforcement_scene(
     let registry =
         TeamAiIniRegistry::load_retail(&assets, &map.ini, RulePolicy::stock_multiplayer()).unwrap();
     let mut sim = arena(&retail.rules);
+    crate::sim::team_script_vm::attach(&mut sim);
     install_team_ai_registry(
         &mut sim.interner,
         &mut *sim.team_script_vm,
@@ -193,6 +194,7 @@ fn authored_reinforcement_crosses_then_foot_ai_admits_before_the_next_process() 
         let Some((mut sim, rules, overlays, team, actor)) = reinforcement_scene(balloon) else {
             return;
         };
+        crate::sim::team_script_vm::attach(&mut sim);
         let mut crossed = false;
         for _ in 0..240 {
             let was_inside = inside(&sim, actor);

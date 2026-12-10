@@ -37,6 +37,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
     let roster =
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(0x6EAA90);
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
     sim.resolve_type_handles(&rules);
@@ -129,6 +130,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
     let mut sim = GameSnapshot::load_validated(&bytes, 0, 0, sim.session().map_name())
         .unwrap()
         .sim;
+    crate::sim::team_script_vm::attach(&mut sim);
     sim.restore_after_snapshot_load().unwrap();
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let mut reached_attack = false;

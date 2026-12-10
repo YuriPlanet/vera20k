@@ -447,7 +447,7 @@ impl Simulation {
             if let Some(power) = self.power_states.get_mut(&owner) {
                 power.clamp_negative_totals();
             }
-            crate::sim::ai_team_creation::update_team_creation(self, rules, owner, frame_effects);
+            self.run_team_creation(owner, rules, frame_effects);
             // Ares 3.0 100247A0 (hook 0x004F8B08), ahead of the player block.
             if rules.ares() {
                 self.ares_degrade_buildings(owner, rules, registry, frame_effects);

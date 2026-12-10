@@ -44,6 +44,7 @@ fn timer(value: &Value) -> CdTimer {
 
 fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Option<u64>) {
     let mut sim = Simulation::with_seed(1);
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::arena_fixture::flat_arena(&mut sim, rules);
     // Keep the native world-lepton poses without granting this tail fixture
     // a claim about the original map's terrain or preceding placement.
@@ -215,6 +216,8 @@ fn fixture(row: &Value, rules: &RuleSet) -> (Simulation, Vec<u64>, [u64; 2], Opt
         team["advance_pending"] = row["before"]["team"]["advance_pending"].clone();
         team["leaving_map"] = row["before"]["team"]["is_leaving_map"].clone();
         sim.team_script_vm = serde_json::from_value(vm).unwrap();
+        // The edited teams are read back as a save's: the scripts take them over.
+        crate::sim::team_script_vm::attach(&mut sim);
         Some(id)
     };
     sim.main_rng = serde_json::from_value(row["rng_before"]["main"].clone()).unwrap();
@@ -408,6 +411,7 @@ fn fire_once_tail_matches_12_original_retained_state_and_rng_boundaries() {
         if row["name"] == "ivan_team_clear_old_focus" {
             let bytes = GameSnapshot::save_validated(&sim, 0, 0, "FireOnce", 0);
             let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
+            crate::sim::team_script_vm::attach(&mut restored);
             restored.restore_after_snapshot_load().unwrap();
             // Keep the separate save reader's Scenario reseed out of this
             // FireOnce retained-state comparison.

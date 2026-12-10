@@ -293,6 +293,7 @@ fn a_hunting_demolition_man_whose_scan_finds_a_building_sabotages_it() {
 fn a_tanya_ordered_to_sabotage_walks_in_and_plants_the_charge() {
     let rules = rules();
     let (mut sim, grid) = arena(&rules);
+    crate::sim::team_script_vm::attach(&mut sim);
     let building = spawn(&mut sim, &rules, "GAPILE", "Russians", 16, 10);
     let tanya = spawn(&mut sim, &rules, "TANY", "Americans", 10, 10);
     order_plant(&mut sim, "Americans", tanya, building);

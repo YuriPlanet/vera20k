@@ -52,6 +52,34 @@ impl SavedTeams {
         whole(&save_codec::serialize(live)?)
     }
 
+    /// A new world's: no team, and each AI trigger at its initial weight
+    /// with no team counted.
+    pub(super) fn of_new_world(definitions: &TeamDefinitions) -> Self {
+        Self {
+            ai_trigger_records: definitions
+                .ai_trigger_order()
+                .iter()
+                .filter_map(|&id| {
+                    let weight = definitions.ai_trigger(id)?.weights[0];
+                    Some((
+                        id,
+                        SavedTrackRecord {
+                            weight,
+                            successes: 0,
+                            attempts: 0,
+                        },
+                    ))
+                })
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Whether the record holds a live team.
+    pub(super) fn has_live_teams(&self) -> bool {
+        !self.teams.is_empty()
+    }
+
     /// The team scripts' own state out of the record. Fails when that state
     /// refuses the saved values, as a damaged save's.
     pub fn restore<T: DeserializeOwned>(&self) -> Result<T, save_codec::Error> {

@@ -61,6 +61,7 @@ fn constructor_complete_foot_destructors_match_native_team_gate_and_rng() {
         let input = &row["input"];
         let typ = input["type"].as_str().unwrap();
         let mut sim = Simulation::new();
+        crate::sim::team_script_vm::attach(&mut sim);
         intern_rule_type_ids(&mut sim.interner, &rules);
         resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
         install_resolved_terrain_for_new_map(
