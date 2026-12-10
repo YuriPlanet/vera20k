@@ -4,7 +4,7 @@
 #[cfg(feature = "dev-overlays")]
 use crate::app::AppState;
 #[cfg(feature = "dev-overlays")]
-use crate::app::diagnostics::debug_overlays::{DebugOverlay, DebugOverlays};
+use crate::app::diagnostics::state::{DebugOverlay, DebugOverlays};
 #[cfg(feature = "dev-overlays")]
 use crate::app::diagnostics::state::DebugFrameStep;
 #[cfg(feature = "dev-overlays")]

@@ -99,7 +99,11 @@ const TIP_DRAW_PAD: [f32; 2] = [8.0, 4.0];
 pub(crate) const TIP_TEXT_INSET: [f32; 2] = [4.0, 2.0];
 
 pub(crate) fn now_ms(diag: &DiagnosticsState, match_state: &MatchState) -> u64 {
-    crate::app::diagnostics::state::diagnostic_presentation_ms(diag, match_state).unwrap_or_else(
+    crate::app::diagnostics::state::diagnostic_presentation_ms(
+        diag,
+        match_state.sim_runtime.committed_tick(),
+    )
+    .unwrap_or_else(
         || {
             match_state
                 .match_presentation
@@ -811,7 +815,7 @@ fn sync_in_game_regions(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         settings,
         demand,

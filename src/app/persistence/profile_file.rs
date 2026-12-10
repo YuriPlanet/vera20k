@@ -10,15 +10,15 @@ use crate::util::case_insensitive_path::find;
 use crate::util::config::PathsConfig;
 use crate::util::ini_writer::replace_ini_section;
 
-pub(crate) const FILENAME: &str = "VERA.INI";
+pub const FILENAME: &str = "VERA.INI";
 
-pub(crate) fn path(directory: &Path) -> PathBuf {
+pub fn path(directory: &Path) -> PathBuf {
     find(directory, FILENAME).unwrap_or_else(|| directory.join(FILENAME))
 }
 
 /// Import once, before any of the profile's owners load their sections. Keep
 /// the old files byte-for-byte, including profiles outside the retail folder.
-pub(crate) fn import_legacy(paths: &PathsConfig) -> io::Result<()> {
+pub fn import_legacy(paths: &PathsConfig) -> io::Result<()> {
     let destination = path(paths.settings_dir());
     if crate::util::file_system::try_exists(&destination)? {
         return Ok(());
@@ -61,7 +61,7 @@ fn read_legacy(directories: &[&Path], name: &str) -> io::Result<Option<Vec<u8>>>
 }
 
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-pub(super) fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -82,7 +82,7 @@ pub(super) fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Read current disk bytes for every update, so independent section owners
 /// cannot erase each other's newer settings.
-pub(crate) fn update(directory: &Path, transform: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()> {
+pub fn update(directory: &Path, transform: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()> {
     crate::util::file_system::create_dir_all(directory)?;
     update_with(
         directory,
@@ -92,7 +92,7 @@ pub(crate) fn update(directory: &Path, transform: impl FnOnce(&[u8]) -> Vec<u8>)
     )
 }
 
-pub(super) fn update_with(
+pub fn update_with(
     directory: &Path,
     read: impl FnOnce(&Path) -> io::Result<Vec<u8>>,
     write: impl FnOnce(&Path, &[u8]) -> io::Result<()>,
@@ -108,14 +108,14 @@ pub(super) fn update_with(
 }
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-pub(super) fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     match crate::util::file_system::write_new(path, bytes) {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         result => result,
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::app::frontend::startup_options::RetailStartupOptions;

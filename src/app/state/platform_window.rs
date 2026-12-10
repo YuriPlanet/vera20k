@@ -14,7 +14,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 
 /// The window the game draws to. Its operations are the window calls the
 /// game makes; which window it is stays private.
-pub(crate) struct PlatformWindow {
+pub struct PlatformWindow {
     surface: Surface,
 }
 
@@ -38,13 +38,13 @@ impl Clone for PlatformWindow {
 
 impl PlatformWindow {
     /// A real winit window.
-    pub(crate) fn from_winit(window: Arc<Window>) -> Self {
+    pub fn from_winit(window: Arc<Window>) -> Self {
         Self {
             surface: Surface::Winit(window),
         }
     }
 
-    pub(crate) fn headless(size: PhysicalSize<u32>) -> Self {
+    pub fn headless(size: PhysicalSize<u32>) -> Self {
         Self {
             surface: Surface::Headless(size),
         }
@@ -58,28 +58,28 @@ impl PlatformWindow {
     }
 
     #[cfg(any(windows, target_os = "macos"))]
-    pub(crate) fn as_winit(&self) -> Option<&Arc<Window>> {
+    pub fn as_winit(&self) -> Option<&Arc<Window>> {
         self.winit()
     }
 
-    pub(crate) fn request_redraw(&self) {
+    pub fn request_redraw(&self) {
         if let Some(window) = self.winit() {
             window.request_redraw();
         }
     }
 
-    pub(crate) fn is_visible(&self) -> Option<bool> {
+    pub fn is_visible(&self) -> Option<bool> {
         self.winit().and_then(|window| window.is_visible())
     }
 
-    pub(crate) fn has_focus(&self) -> bool {
+    pub fn has_focus(&self) -> bool {
         self.winit().is_some_and(|window| window.has_focus())
     }
 
     /// X11's input focus stays on the window during a global shortcut's
     /// keyboard grab, even though winit reports `Focused(false)`.
     #[cfg(target_os = "linux")]
-    pub(crate) fn has_x11_input_focus(&self) -> bool {
+    pub fn has_x11_input_focus(&self) -> bool {
         use raw_window_handle::{
             HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
         };
@@ -106,67 +106,67 @@ impl PlatformWindow {
         ok != 0 && focused == handle.window
     }
 
-    pub(crate) fn scale_factor(&self) -> f64 {
+    pub fn scale_factor(&self) -> f64 {
         self.winit().map_or(1.0, |window| window.scale_factor())
     }
 
-    pub(crate) fn fullscreen(&self) -> Option<Fullscreen> {
+    pub fn fullscreen(&self) -> Option<Fullscreen> {
         self.winit().and_then(|window| window.fullscreen())
     }
 
-    pub(crate) fn inner_size(&self) -> PhysicalSize<u32> {
+    pub fn inner_size(&self) -> PhysicalSize<u32> {
         match &self.surface {
             Surface::Winit(window) => window.inner_size(),
             Surface::Headless(size) => *size,
         }
     }
 
-    pub(crate) fn id(&self) -> WindowId {
+    pub fn id(&self) -> WindowId {
         match &self.surface {
             Surface::Winit(window) => window.id(),
             Surface::Headless(_) => WindowId::dummy(),
         }
     }
 
-    pub(crate) fn set_cursor_visible(&self, visible: bool) {
+    pub fn set_cursor_visible(&self, visible: bool) {
         if let Some(window) = self.winit() {
             window.set_cursor_visible(visible);
         }
     }
 
-    pub(crate) fn set_ime_cursor_area(&self, position: impl Into<Position>, size: impl Into<Size>) {
+    pub fn set_ime_cursor_area(&self, position: impl Into<Position>, size: impl Into<Size>) {
         if let Some(window) = self.winit() {
             window.set_ime_cursor_area(position.into(), size.into());
         }
     }
 
-    pub(crate) fn set_ime_allowed(&self, allowed: bool) {
+    pub fn set_ime_allowed(&self, allowed: bool) {
         if let Some(window) = self.winit() {
             window.set_ime_allowed(allowed);
         }
     }
 
-    pub(crate) fn set_fullscreen(&self, fullscreen: Option<Fullscreen>) {
+    pub fn set_fullscreen(&self, fullscreen: Option<Fullscreen>) {
         if let Some(window) = self.winit() {
             window.set_fullscreen(fullscreen);
         }
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub(crate) fn set_cursor(&self, cursor: impl Into<winit::window::Cursor>) {
+    pub fn set_cursor(&self, cursor: impl Into<winit::window::Cursor>) {
         if let Some(window) = self.winit() {
             window.set_cursor(cursor);
         }
     }
 
-    pub(crate) fn request_user_attention(&self, request: Option<winit::window::UserAttentionType>) {
+    pub fn request_user_attention(&self, request: Option<winit::window::UserAttentionType>) {
         if let Some(window) = self.winit() {
             window.request_user_attention(request);
         }
     }
 
     #[cfg(target_os = "macos")]
-    pub(crate) fn set_cursor_position(
+    pub fn set_cursor_position(
         &self,
         position: impl Into<Position>,
     ) -> Result<(), winit::error::ExternalError> {
@@ -181,7 +181,7 @@ impl PlatformWindow {
         target_os = "windows",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     )))]
-    pub(crate) fn set_cursor_grab(
+    pub fn set_cursor_grab(
         &self,
         mode: winit::window::CursorGrabMode,
     ) -> Result<(), winit::error::ExternalError> {
@@ -192,33 +192,33 @@ impl PlatformWindow {
     }
 
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    pub(crate) fn set_visible(&self, visible: bool) {
+    pub fn set_visible(&self, visible: bool) {
         if let Some(window) = self.winit() {
             window.set_visible(visible);
         }
     }
 
-    pub(crate) fn is_minimized(&self) -> Option<bool> {
+    pub fn is_minimized(&self) -> Option<bool> {
         self.winit().and_then(|window| window.is_minimized())
     }
 
-    pub(crate) fn current_monitor(&self) -> Option<MonitorHandle> {
+    pub fn current_monitor(&self) -> Option<MonitorHandle> {
         self.winit().and_then(|window| window.current_monitor())
     }
 
-    pub(crate) fn primary_monitor(&self) -> Option<MonitorHandle> {
+    pub fn primary_monitor(&self) -> Option<MonitorHandle> {
         self.winit().and_then(|window| window.primary_monitor())
     }
 
     /// The desktop's screens; a hidden run has none.
-    pub(crate) fn available_monitors(&self) -> impl Iterator<Item = MonitorHandle> {
+    pub fn available_monitors(&self) -> impl Iterator<Item = MonitorHandle> {
         self.winit()
             .into_iter()
             .flat_map(|window| window.available_monitors())
     }
 
     /// The size with the window's frame; a hidden run has no frame.
-    pub(crate) fn outer_size(&self) -> PhysicalSize<u32> {
+    pub fn outer_size(&self) -> PhysicalSize<u32> {
         match &self.surface {
             Surface::Winit(window) => window.outer_size(),
             Surface::Headless(size) => *size,
@@ -227,30 +227,30 @@ impl PlatformWindow {
 
     /// The client area's corner on the desktop; a hidden run is on no desktop.
     #[cfg(target_os = "macos")]
-    pub(crate) fn inner_position(&self) -> Option<winit::dpi::PhysicalPosition<i32>> {
+    pub fn inner_position(&self) -> Option<winit::dpi::PhysicalPosition<i32>> {
         self.winit().and_then(|window| window.inner_position().ok())
     }
 
     /// Ask for a new client size. A hidden run keeps its frame size and
     /// answers `None`, as a window that resizes later does.
-    pub(crate) fn request_inner_size(&self, size: impl Into<Size>) -> Option<PhysicalSize<u32>> {
+    pub fn request_inner_size(&self, size: impl Into<Size>) -> Option<PhysicalSize<u32>> {
         self.winit()
             .and_then(|window| window.request_inner_size(size))
     }
 
-    pub(crate) fn set_maximized(&self, maximized: bool) {
+    pub fn set_maximized(&self, maximized: bool) {
         if let Some(window) = self.winit() {
             window.set_maximized(maximized);
         }
     }
 
-    pub(crate) fn set_outer_position(&self, position: impl Into<Position>) {
+    pub fn set_outer_position(&self, position: impl Into<Position>) {
         if let Some(window) = self.winit() {
             window.set_outer_position(position);
         }
     }
 
-    pub(crate) fn set_window_icon(&self, icon: Option<winit::window::Icon>) {
+    pub fn set_window_icon(&self, icon: Option<winit::window::Icon>) {
         if let Some(window) = self.winit() {
             window.set_window_icon(icon);
         }
@@ -258,7 +258,7 @@ impl PlatformWindow {
 
     /// The native window handle, where a real window provides one.
     #[cfg(windows)]
-    pub(crate) fn window_handle(
+    pub fn window_handle(
         &self,
     ) -> Result<winit::raw_window_handle::WindowHandle<'_>, winit::raw_window_handle::HandleError>
     {

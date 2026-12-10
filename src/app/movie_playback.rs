@@ -172,21 +172,21 @@ impl Soundtrack {
 /// A visible background movie keeps its PCM cursor in step with the picture,
 /// while the activation edge silences its independent rodio player.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum MovieActivity {
+pub enum MovieActivity {
     Paused,
     Muted,
     Playing,
 }
 
 impl MovieActivity {
-    pub(crate) fn for_window(
+    pub fn for_window(
         window_active: bool,
         window_hidden: bool,
         pause_on_focus_loss: bool,
-        session: Option<crate::app::match_runtime::session::SessionMode>,
+        session: Option<crate::app::session_types::SessionMode>,
     ) -> Self {
         if window_hidden
-            || crate::app::state::focus_freeze_from_flags(
+            || crate::app::session_types::focus_freeze_from_flags(
                 pause_on_focus_loss,
                 window_active,
                 session,
@@ -200,7 +200,7 @@ impl MovieActivity {
         }
     }
 
-    pub(crate) fn runs(self) -> bool {
+    pub fn runs(self) -> bool {
         self != Self::Paused
     }
 
@@ -213,7 +213,7 @@ impl MovieActivity {
     }
 }
 
-pub(crate) struct MoviePlayback {
+pub struct MoviePlayback {
     surface: BinkMovieSurface,
     soundtrack: Option<Soundtrack>,
     /// None until the first serviced frame after a resume.
@@ -229,7 +229,7 @@ pub(crate) struct MoviePlayback {
 }
 
 impl MoviePlayback {
-    pub(crate) fn new(
+    pub fn new(
         surface: BinkMovieSurface,
         mixer: Option<&rodio::mixer::Mixer>,
         voice_volume: f32,
@@ -274,14 +274,14 @@ impl MoviePlayback {
     }
 
     /// The subtitle on screen, if any.
-    pub(crate) fn shown_subtitle(&self) -> Option<&Subtitle> {
+    pub fn shown_subtitle(&self) -> Option<&Subtitle> {
         self.subtitles.as_ref()?.shown()
     }
 
     /// The retail Bink service at 0x00432E80 reads the activation byte and
     /// calls BinkPause(1) at 0x00432EAB or BinkPause(0) at 0x00432ED1.
     /// VERA keeps the timer and PCM cursor running for a visible muted movie.
-    pub(crate) fn set_activity(&mut self, activity: MovieActivity) {
+    pub fn set_activity(&mut self, activity: MovieActivity) {
         if self.activity == activity {
             return;
         }
@@ -305,7 +305,7 @@ impl MoviePlayback {
     /// picks `trunc(vol * 127 / 32767)` from a `2000·log10(k/127)` millibel
     /// table (`0x1003E820`), so linear gain is the right curve. RESIDUAL: native
     /// steps in 1/127s, at most 0.5 dB quieter (at 0.1); inaudible.
-    pub(crate) fn set_voice_volume(&mut self, volume: f32) {
+    pub fn set_voice_volume(&mut self, volume: f32) {
         if volume == self.voice_volume {
             return;
         }
@@ -318,7 +318,7 @@ impl MoviePlayback {
     }
 
     /// Advance by wall time. Returns `true` once the last frame has played.
-    pub(crate) fn step(&mut self, gpu: &crate::render::gpu::GpuContext) -> Result<bool> {
+    pub fn step(&mut self, gpu: &crate::render::gpu::GpuContext) -> Result<bool> {
         if self.ended {
             return Ok(true);
         }
@@ -357,13 +357,13 @@ impl MoviePlayback {
     }
 
     /// Mark the movie finished (bare Escape release).
-    pub(crate) fn abort(&mut self) {
+    pub fn abort(&mut self) {
         self.ended = true;
     }
 
     /// Diagnostic shell capture: decode forward until video frame `target`
     /// (zero-based) is displayed, independent of wall time, then pin it.
-    pub(crate) fn hold_at_frame_for_capture(
+    pub fn hold_at_frame_for_capture(
         &mut self,
         gpu: &crate::render::gpu::GpuContext,
         target: usize,
@@ -378,16 +378,16 @@ impl MoviePlayback {
     }
 
     /// Zero-based index of the displayed video frame.
-    pub(crate) fn displayed_frame(&self) -> usize {
+    pub fn displayed_frame(&self) -> usize {
         self.surface.next_frame().saturating_sub(1)
     }
 
-    pub(crate) fn surface(&self) -> &BinkMovieSurface {
+    pub fn surface(&self) -> &BinkMovieSurface {
         &self.surface
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::assets::bink_file::BinkFile;
@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn background_playback_mutes_the_track_and_honors_the_session_freeze() {
-        use crate::app::match_runtime::session::SessionMode;
+        use crate::app::session_types::SessionMode;
         let visible = MovieActivity::for_window(false, false, false, Some(SessionMode::Campaign));
         assert!(visible.runs());
         assert_eq!(visible.output_volume(0.6), 0.0);

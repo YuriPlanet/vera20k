@@ -46,7 +46,9 @@ impl App {
         let browser = frontend.skirmish_shell_state.saved_seed_browser.as_ref()?;
         Some(shell_layout::saved_seed_layout(
             renderer,
-            frontend,
+            &frontend.screen,
+            frontend.shell_route,
+            &frontend.skirmish_shell_state,
             browser.mode,
         ))
     }
@@ -70,7 +72,9 @@ impl App {
         let empty = strings.label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
         let rows = saved_browser_rows(&shell_layout::saved_seed_layout(
             renderer,
-            frontend,
+            &frontend.screen,
+            frontend.shell_route,
+            &frontend.skirmish_shell_state,
             mode,
         ));
         let time = saved_seeds::new_slot_file_time(crate::util::time::SystemTime::now());
@@ -220,7 +224,9 @@ impl App {
                 Self::refresh_saved_random_maps(game_config, renderer, frontend);
                 let layout = shell_layout::saved_seed_layout(
                     renderer,
-                    frontend,
+                    &frontend.screen,
+                    frontend.shell_route,
+                    &frontend.skirmish_shell_state,
                     SavedSeedMode::Delete,
                 );
                 let rows = saved_browser_rows(&layout);

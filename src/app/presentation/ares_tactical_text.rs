@@ -53,7 +53,7 @@ pub(crate) fn execute_fps_counter(
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
 ) {
-    if crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+    if crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
         .is_some_and(RuleSet::ares)
     {
         let presentation = &mut match_state.match_presentation;

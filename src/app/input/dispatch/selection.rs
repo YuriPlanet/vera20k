@@ -419,7 +419,7 @@ pub(super) fn apply_selection_mutation(
     };
     let current = selected_stable_ids_in_order(
         Some(sim),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -433,7 +433,7 @@ pub(super) fn apply_selection_mutation(
         unselected_all,
     } = resolve_selection_mutation(
         sim,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         current,
         match_state.input.follow_target,
         match_state.input.armed_building_type().is_some(),

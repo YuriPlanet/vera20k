@@ -48,7 +48,7 @@ pub(crate) mod selection_brackets;
 pub(crate) mod sidebar_build;
 pub(crate) mod sidebar_gadgets;
 pub(crate) mod sidebar_render;
-pub(crate) mod sidebar_surface;
+pub(crate) use vera20k_app_leaf::app::presentation::sidebar_surface;
 pub(crate) mod sidebar_text;
 pub(crate) mod state;
 pub(crate) mod sw_sidebar;

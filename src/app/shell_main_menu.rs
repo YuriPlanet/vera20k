@@ -167,13 +167,13 @@ pub(crate) fn clear_typed_codes_for_network_session(
 /// game in their own game folder (`StartupFiles::copy_game_to`).
 fn shell_error_card(
     windows: bool,
-    files: &crate::app::initialize::StartupFiles,
+    files: &crate::app::startup::StartupFiles,
     menu_assets: bool,
     game_files: Option<&std::path::Path>,
     log_file: Option<&std::path::Path>,
     details: &str,
 ) -> (String, String) {
-    use crate::app::initialize::StartupProblem;
+    use crate::app::startup::StartupProblem;
     use crate::i18n::{tr, tr_fill};
 
     let config = files.config_file.as_deref().map_or_else(
@@ -643,7 +643,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -707,7 +707,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -1215,7 +1215,7 @@ impl App {
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets.audio_catalog(),
             &mut audio.sfx_player,
@@ -1229,7 +1229,7 @@ impl App {
             )
         });
         for event in events {
-            crate::app::persistence::options::launcher::dispatch_launcher_preview_event(
+            crate::app::persistence::launcher_apply::dispatch_launcher_preview_event(
                 platform,
                 config,
                 renderer,
@@ -1372,7 +1372,7 @@ impl App {
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
+                crate::app::persistence::launcher_apply::dispatch_launcher_parent_result(
                     &mut state.platform,
                     &state.config,
                     &state.renderer,
@@ -1473,7 +1473,7 @@ impl App {
         let Some(dialog) = frontend.options_dialog.take() else {
             return;
         };
-        crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
+        crate::app::persistence::launcher_apply::dispatch_launcher_parent_result(
             platform,
             config,
             renderer,
@@ -1516,7 +1516,7 @@ impl App {
         dialog: crate::ui::main_menu_dialogs::OptionsDialogState,
         opened: crate::ui::main_menu_dialogs::options::LauncherOptionsPacked,
     ) {
-        crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
+        crate::app::persistence::launcher_apply::dispatch_launcher_parent_result(
             platform,
             config,
             renderer,
@@ -1604,7 +1604,7 @@ impl App {
         let Some(dialog) = frontend.options_dialog.take() else {
             return;
         };
-        crate::app::persistence::options::launcher::dispatch_launcher_parent_result(
+        crate::app::persistence::launcher_apply::dispatch_launcher_parent_result(
             platform,
             config,
             renderer,
@@ -1771,16 +1771,7 @@ impl App {
         events: Vec<crate::ui::shell::page::PageEvent>,
         list_click: bool,
     ) -> Vec<crate::ui::shell::page::PageEvent> {
-        use crate::ui::shell::page::PageEvent;
-        let mut rest = Vec::with_capacity(events.len());
-        for event in events {
-            match event {
-                PageEvent::Cue(PageCue::ListClick) if !list_click => {}
-                PageEvent::Cue(cue) => sounds.push(cue.into()),
-                event => rest.push(event),
-            }
-        }
-        rest
+        crate::app::ui_sound::take_page_cues(sounds, events, list_click)
     }
 
     /// A pointer message on the main menu or a menu page, and the dialog
@@ -1808,7 +1799,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -1941,7 +1932,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -2551,7 +2542,7 @@ impl App {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -3135,7 +3126,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -3164,7 +3155,7 @@ impl App {
 #[cfg(all(test, tests_app))]
 mod status_error_tests {
     use super::shell_error_card;
-    use crate::app::initialize::{StartupFiles, StartupProblem};
+    use crate::app::startup::{StartupFiles, StartupProblem};
     use std::path::Path;
 
     #[test]

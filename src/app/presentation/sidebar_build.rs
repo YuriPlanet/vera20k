@@ -56,7 +56,7 @@ pub(crate) fn build_sidebar_chrome_instances(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         )
         .is_none()
@@ -81,7 +81,7 @@ pub(crate) fn build_sidebar_chrome_instances(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         ),
     ) {
@@ -145,7 +145,7 @@ pub(crate) fn build_command_bar_instances(
 ) -> Vec<SpriteInstance> {
     if current_sidebar_chrome(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .is_none()
     {
@@ -156,7 +156,7 @@ pub(crate) fn build_command_bar_instances(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     );
     let Some(nodes) =
@@ -181,7 +181,7 @@ pub(crate) fn build_command_bar_instances(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         ),
     ) {
@@ -1534,4 +1534,359 @@ mod tests {
             false
         ));
     }
+
+    #[test]
+    #[ignore = "requires a wgpu adapter and configured retail assets; executes native sidebar packed drawing"]
+    fn darken_indices_clip_native_size_and_load_later_status_layers() {
+        use crate::app::presentation::sidebar_surface::{
+            SidebarPart, SidebarSurface, test_gpu::{composite, frame_pixel, gpu, has_packed_scratch, window_scale_of},
+        };
+        use crate::render::batch::BatchRenderer;
+        use crate::ui::sidebar::SidebarFrame;
+        use crate::render::terrain_draw::{PackedSpriteKind, TerrainDrawRenderer};
+        use wgpu::util::DeviceExt;
+        use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
+        use crate::assets::pal_file::Palette;
+        use crate::render::batch::SpriteInstance;
+        use crate::render::sidebar_chrome::SidebarDarkenMask;
+        use crate::render::terrain_draw_gpu_tests::encoded;
+        use crate::ui::sidebar::Rect;
+        const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let gpu = gpu();
+        let path = std::env::var_os("RA2_DIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                crate::util::config::GameConfig::load()
+                    .ok()
+                    .map(|config| config.paths.ra2_dir)
+            })
+            .expect("retail data is required for the explicit sidebar GPU test");
+        let assets = AssetManager::new(&path, MediaArchiveMode::STOCK_DIGITAL).unwrap();
+        // Exercise the original global resolver and production frame decoder.
+        let source = assets
+            .load_file_from_mix("DARKEN.SHP")
+            .expect("retail DARKEN.SHP");
+        assert_eq!(
+            crate::util::sha256::sha256_hex(&source.bytes),
+            "c4455fb08203e0089af30dab37553854a892ba73eb3e00bb0fdf049576cf4e8a"
+        );
+        let palette = Palette::from_rgb(|_| [255, 37, 91]);
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
+        let retail =
+            SidebarDarkenMask::from_bytes(&gpu.device, &gpu.queue, &batch, &source.bytes, &palette)
+                .unwrap();
+        assert_eq!(
+            (
+                retail.texture.width,
+                retail.texture.height,
+                retail.frame_origin
+            ),
+            (75, 52, [0.0; 2])
+        );
+        let custom_indices: Vec<u8> = (0..75 * 52)
+            .map(|i| if i % 7 == 0 { 0 } else { 3 })
+            .collect();
+        let custom = SidebarDarkenMask {
+            texture: batch.create_texture_on_device(
+                &gpu.device,
+                &gpu.queue,
+                &vec![255; 75 * 52 * 4],
+                75,
+                52,
+                Some(&custom_indices),
+            ),
+            frame_origin: [3.0, 4.0],
+        };
+        let native_half =
+            crate::test_fixture::bytes("tools/terrain_draw_oracle/fixtures/half-rgb565.bin");
+        let at = usize::from(u16::MAX) * 2;
+        let half_white = encoded(
+            u16::from_le_bytes([native_half[at], native_half[at + 1]]),
+            FORMAT,
+        );
+        let frame = SidebarFrame::native(400, 300);
+        let mut world = batch.camera_uniform();
+        world.camera_pos = [123.25, 456.75];
+        world.zoom = 1.5;
+        batch.write_camera(&gpu.queue, world);
+        let slot = Rect {
+            x: frame.layout_left() + 24.0,
+            y: 100.0,
+            w: 60.0,
+            h: 48.0,
+        };
+        let solid =
+            batch.create_texture_on_device(&gpu.device, &gpu.queue, &[255, 0, 0, 255], 1, 1, None);
+        let hold_solid =
+            batch.create_texture_on_device(&gpu.device, &gpu.queue, &[0, 0, 255, 255], 1, 1, None);
+        let clock_texture = batch.create_texture_on_device(
+            &gpu.device,
+            &gpu.queue,
+            &[0, 0, 0, 255],
+            1,
+            1,
+            Some(&[1]),
+        );
+        let clock_frames = vec![
+            crate::render::sidebar_chrome::SidebarChromeEntry {
+                uv_origin: [0.0; 2],
+                uv_size: [1.0; 2],
+                pixel_size: [60.0, 48.0],
+            };
+            55
+        ];
+        // Zoomed to 300%, each piece covers its pixels' 3x3 blocks, which the
+        // copy shows at the window's pixels.
+        let zoomed = frame.in_window(300, false);
+        for (frame, mask, synthetic) in [
+            (frame, &retail, false),
+            (frame, &custom, true),
+            (zoomed, &retail, false),
+            (zoomed, &custom, true),
+        ] {
+            let mut renderer = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, FORMAT, &batch);
+            let mut surface = SidebarSurface::new(&gpu.device, &gpu.queue, FORMAT, &batch, frame);
+            surface.write_cameras(&gpu.queue, batch.ui_camera_uniform());
+            surface.prepare_packed(&gpu.device, &renderer);
+            let instance = crate::app::presentation::sidebar_build::build_darken_instance(
+                mask,
+                slot,
+                world.camera_pos,
+                1,
+            )
+            .unwrap();
+            assert_eq!(
+                instance.size,
+                if synthetic {
+                    [57.0, 44.0]
+                } else {
+                    [60.0, 48.0]
+                }
+            );
+            let buffer = gpu
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: bytemuck::bytes_of(&instance),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+            let status = SpriteInstance {
+                position: [
+                    slot.x + world.camera_pos[0] + 10.0,
+                    slot.y + world.camera_pos[1] + 10.0,
+                ],
+                size: [2.0; 2],
+                uv_size: [1.0; 2],
+                tint: [1.0; 3],
+                alpha: 1.0,
+                depth: 0.00042,
+                ..Default::default()
+            };
+            let status_buffer = gpu
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: bytemuck::bytes_of(&status),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+            let clock = crate::app::presentation::sidebar_build::build_gclock_instance(
+                &clock_frames,
+                53.0 / 54.0,
+                slot,
+                world.camera_pos,
+            )
+            .unwrap();
+            let clock_buffer = gpu
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: bytemuck::bytes_of(&clock),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+            let hold = SpriteInstance {
+                position: [
+                    slot.x + world.camera_pos[0] + 20.0,
+                    slot.y + world.camera_pos[1] + 20.0,
+                ],
+                ..status
+            };
+            let hold_buffer = gpu
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: None,
+                    contents: bytemuck::bytes_of(&hold),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+            let pixels = composite(&gpu, &surface, FORMAT, (400, 300), |encoder| {
+                drop(surface.begin_pass(SidebarPart::Column, encoder, wgpu::Color::WHITE));
+                surface.draw_packed_layer(
+                    &mut renderer,
+                    encoder,
+                    &batch,
+                    &buffer,
+                    &[instance],
+                    &mask.texture,
+                    PackedSpriteKind::IndexMask,
+                );
+                let mut pass = surface.begin_load_pass(SidebarPart::Column, encoder);
+                pass.set_pipeline(batch.overlay_pipeline());
+                pass.set_bind_group(0, surface.camera(SidebarPart::Column), &[]);
+                pass.set_bind_group(1, &solid.bind_group, &[]);
+                pass.set_vertex_buffer(0, status_buffer.slice(..));
+                pass.draw(0..6, 0..1);
+                drop(pass);
+                // The original404 reads the earlier badge glyph destination.
+                surface.draw_packed_layer(
+                    &mut renderer,
+                    encoder,
+                    &batch,
+                    &clock_buffer,
+                    &[clock],
+                    &clock_texture,
+                    PackedSpriteKind::UiPalette,
+                );
+                let mut pass = surface.begin_load_pass(SidebarPart::Column, encoder);
+                pass.set_pipeline(batch.overlay_pipeline());
+                pass.set_bind_group(0, surface.camera(SidebarPart::Column), &[]);
+                pass.set_bind_group(1, &hold_solid.bind_group, &[]);
+                pass.set_vertex_buffer(0, hold_buffer.slice(..));
+                pass.draw(0..6, 0..1);
+                drop(pass);
+                drop(surface.begin_pass(SidebarPart::Bar, encoder, wgpu::Color::BLACK));
+            });
+            for y in 98..154 {
+                for x in 22..102 {
+                    let local = [x as i32 - 24, y as i32 - 100];
+                    let inside = local[0] >= 0 && local[0] < 60 && local[1] >= 0 && local[1] < 48;
+                    let admitted = inside
+                        && if synthetic {
+                            let sx = local[0] - 3;
+                            let sy = local[1] - 4;
+                            sx >= 0 && sy >= 0 && custom_indices[(sy * 75 + sx) as usize] != 0
+                        } else {
+                            true
+                        };
+                    let half_word = |word: u16| {
+                        let at = usize::from(word) * 2;
+                        u16::from_le_bytes([native_half[at], native_half[at + 1]])
+                    };
+                    let expected = if (20..22).contains(&local[0]) && (20..22).contains(&local[1]) {
+                        [255, 0, 0, 255] // later HOLD/status stays above clock
+                    } else if (10..12).contains(&local[0]) && (10..12).contains(&local[1]) {
+                        encoded(half_word(0xf800), FORMAT) // earlier badge was read by404
+                    } else if admitted {
+                        encoded(half_word(half_word(u16::MAX)), FORMAT)
+                    } else if inside {
+                        half_white
+                    } else {
+                        [255; 4]
+                    };
+                    assert_eq!(
+                        frame_pixel(
+                            &pixels,
+                            400,
+                            window_scale_of(frame),
+                            frame.frame_left() as u32 + x,
+                            y
+                        ),
+                        expected,
+                        "scale={} synthetic={synthetic} ({x},{y})",
+                        frame.draw_scale()
+                    );
+                }
+            }
+            // Scratch survives same-size frame changes; a real resize retires
+            // it with its source attachments instead of switching tactical data.
+            surface.set_frame(&gpu.device, &gpu.queue, frame);
+            assert!(has_packed_scratch(&surface));
+            surface.set_frame(&gpu.device, &gpu.queue, SidebarFrame::native(400, 301));
+            assert!(!has_packed_scratch(&surface));
+            surface.prepare_packed(&gpu.device, &renderer);
+            assert!(has_packed_scratch(&surface));
+        }
+    }
+
+    /// At Large the column surface holds 1.5 pixels per sidebar pixel, so a
+    /// packed mask must cover the 1.5x pixels its cell shows, through the 1:1
+    /// copy. A whole-scale packed rectangle would leave the mask's right and
+    /// bottom thirds unmasked.
+    #[test]
+    #[ignore = "requires a wgpu adapter; executes the production sidebar packed drawing at Large"]
+    fn a_large_packed_mask_covers_its_shown_cell() {
+        use crate::app::presentation::sidebar_surface::{
+            SidebarPart, SidebarSurface, test_gpu::{composite, gpu, pixel},
+        };
+        use crate::render::batch::BatchRenderer;
+        use crate::ui::sidebar::SidebarFrame;
+        use crate::render::terrain_draw::{PackedSpriteKind, TerrainDrawRenderer};
+        use wgpu::util::DeviceExt;
+        use crate::app::presentation::sidebar_build::build_darken_instance;
+        use crate::render::sidebar_chrome::SidebarDarkenMask;
+        use crate::ui::sidebar::Rect;
+        const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let gpu = gpu();
+        let batch = BatchRenderer::new_with_device(&gpu.device, &gpu.queue, FORMAT);
+        let frame = SidebarFrame::new(400, 300, 150).in_window(100, false);
+        assert_eq!(frame.surface_draw_size(), (252, 300));
+        let mut renderer = TerrainDrawRenderer::new(&gpu.device, &gpu.queue, FORMAT, &batch);
+        let mut surface = SidebarSurface::new(&gpu.device, &gpu.queue, FORMAT, &batch, frame);
+        surface.write_cameras(&gpu.queue, batch.ui_camera_uniform());
+        surface.prepare_packed(&gpu.device, &renderer);
+        let indices = vec![3u8; 60 * 48];
+        let mask = SidebarDarkenMask {
+            texture: batch.create_texture_on_device(
+                &gpu.device,
+                &gpu.queue,
+                &vec![255; 60 * 48 * 4],
+                60,
+                48,
+                Some(&indices),
+            ),
+            frame_origin: [0.0; 2],
+        };
+        let slot = Rect {
+            x: frame.layout_left() + 24.0,
+            y: 100.0,
+            w: 60.0,
+            h: 48.0,
+        };
+        let instance = build_darken_instance(&mask, slot, [0.0; 2], 1).unwrap();
+        let buffer = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytemuck::bytes_of(&instance),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let pixels = composite(&gpu, &surface, FORMAT, (400, 300), |encoder| {
+            drop(surface.begin_pass(SidebarPart::Column, encoder, wgpu::Color::WHITE));
+            surface.draw_packed_layer(
+                &mut renderer,
+                encoder,
+                &batch,
+                &buffer,
+                &[instance],
+                &mask.texture,
+                PackedSpriteKind::IndexMask,
+            );
+        });
+        // The cell (24, 100)-(84, 148) in sidebar pixels covers
+        // (36, 150)-(126, 222) on the 1.5x surface, copied 1:1 at the column.
+        let column_x = frame.column().0;
+        let white = [255u8; 4];
+        assert_ne!(
+            pixel(&pixels, 400, column_x + 36 + 45, 150 + 36),
+            white,
+            "the cell's middle is masked"
+        );
+        for (x, y) in [
+            (column_x + 35, 150 + 36),
+            (column_x + 36 + 90, 150 + 36),
+            (column_x + 36 + 45, 149),
+            (column_x + 36 + 45, 150 + 72),
+        ] {
+            assert_eq!(pixel(&pixels, 400, x, y), white, "({x}, {y}) is outside");
+        }
+    }
+
 }

@@ -36,7 +36,7 @@ pub(crate) fn commit_create(state: &mut AppState, observe: bool) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         message_line(
             &mut state.frontend,

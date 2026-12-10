@@ -260,6 +260,20 @@ pub(crate) struct ScenarioExitTick {
     pub finished: bool,
 }
 
+impl ScenarioExitTick {
+    pub(crate) fn audio_step(&self) -> crate::app::audio_runtime::ExitAudioStep {
+        let play_theme = match &self.after_cleanup {
+            Some(ScenarioExitAudioAction::PlayTheme(theme)) => Some(theme.clone()),
+            None => None,
+        };
+        crate::app::audio_runtime::ExitAudioStep {
+            fade_sound_master: self.fade_sound_master,
+            clear_sounds: self.clear_sounds,
+            play_theme,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ScenarioExitAudioAction {
     /// The theme the score dialog starts: the side's own name under Ares,
@@ -646,5 +660,102 @@ mod tests {
         let mut exit = ScenarioExitCascade::start_holding_banner(0, score_destination(), false);
         assert!(!exit.holding_banner());
         assert!(exit.tick(0, true, false).fade_sound_master);
+    }
+
+    #[test]
+    fn defeat_audio_cleanup_preserves_theme_until_the_next_destination_requests_one() {
+        use crate::app::audio_runtime::AppAudioRuntime;
+        use crate::assets::asset_manager::AssetManager;
+        use crate::audio::theme::MusicOutputState;
+
+        let root =
+            std::env::temp_dir().join(format!("vera20k-defeat-theme-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("thememd.ini"),
+            "[Themes]\n0=Battle\n1=INTRO\n2=SCORE\n[Battle]\nSound=Battle\n[INTRO]\nSound=Drok\nNormal=no\n[SCORE]\nSound=ScoreX\nNormal=no\n",
+        )
+        .unwrap();
+        // One stereo PCM frame is a transport fixture, not a retail sound.
+        std::fs::write(
+            root.join("Battle.wav"),
+            b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x22\x56\0\0\x88\x58\x01\0\x04\0\x10\0data\x04\0\0\0\0\0\0\0",
+        )
+        .unwrap();
+        let assets = AssetManager::from_loose_root_for_test(&root);
+        let mut runtime = AppAudioRuntime::new_for_test();
+        runtime.initialize_theme(&assets);
+        // Restore through the production Theme owner with an admitted stream;
+        // a device-less restore leaves active=-1 and cannot expose this bug.
+        let gates = runtime.theme_gates_for_test();
+        runtime.theme_mut_for_test().restore_saved_slots(
+            [0, -1],
+            true,
+            &assets,
+            gates,
+            MusicOutputState::Idle,
+            |_| MusicOutputState::Playing,
+        );
+        assert_eq!(runtime.theme_mut_for_test().slots().active, 0);
+        let before = runtime.theme_mut_for_test().saved_slots();
+        assert_eq!(before, [0, -1]);
+        let mut exit = ScenarioExitCascade::start(0, ScenarioExitDestination::CampaignDefeat);
+        runtime.apply_scenario_exit_tick(
+            &exit.tick(0, false, false).audio_step(),
+            Some(&assets),
+            0,
+        );
+        let moving = runtime.sound_master_moving();
+        runtime.apply_scenario_exit_tick(
+            &exit.tick(500, moving, false).audio_step(),
+            Some(&assets),
+            500,
+        );
+        // GameExit__Defeat glides only the effects master (0x00685715); the
+        // Theme stream keeps playing at full.
+        assert_eq!(runtime.sound_master_value_for_test(), 0x2000);
+        assert_eq!(runtime.theme_mut_for_test().saved_slots(), before);
+        let moving = runtime.sound_master_moving();
+        runtime.apply_scenario_exit_tick(
+            &exit.tick(1_000, moving, false).audio_step(),
+            Some(&assets),
+            1_000,
+        );
+        assert_eq!(runtime.sound_master_value_for_test(), 0x4000);
+        assert_eq!(
+            runtime.theme_mut_for_test().saved_slots(),
+            before,
+            "GameExit cleanup preserves Theme"
+        );
+        runtime.maintain_main_menu_theme(&assets, 1_001);
+        assert_eq!(
+            runtime.theme_mut_for_test().current_song(),
+            1,
+            "PrepareSession selects INTRO on shell return"
+        );
+        let mut score = ScenarioExitCascade::start(
+            2_000,
+            ScenarioExitDestination::Score {
+                title: String::new(),
+                detail: String::new(),
+                model: crate::ui::score_shell::ScoreScreenModel::default(),
+            },
+        );
+        runtime.apply_scenario_exit_tick(
+            &score.tick(3_000, false, false).audio_step(),
+            Some(&assets),
+            3_000,
+        );
+        runtime.apply_scenario_exit_tick(
+            &score.tick(3_000, false, false).audio_step(),
+            Some(&assets),
+            3_000,
+        );
+        assert_eq!(
+            runtime.theme_mut_for_test().current_song(),
+            2,
+            "score explicitly selects SCORE"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

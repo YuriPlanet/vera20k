@@ -117,13 +117,13 @@ pub(super) fn execute_object_navigation(
     };
     let current = super::selected_stable_ids_in_order(
         Some(sim),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
     let Some(id) = next_object(
         sim,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         current.first().copied(),
         direction,
     ) else {
@@ -280,7 +280,7 @@ pub(super) fn execute_combatant_selection(
         let Some(rules) = crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,
-            &match_state.sim_runtime,
+            match_state.sim_runtime.rules(),
         ) else {
             return;
         };
@@ -322,7 +322,7 @@ pub(super) fn execute_combatant_selection(
     );
     let selected = super::selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -562,7 +562,7 @@ pub(super) fn execute_category_navigation(
             .sim_runtime
             .runtime()
             .map(|runtime| &runtime.simulation),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -621,13 +621,13 @@ pub(super) fn execute_category_navigation(
     );
     let selected = super::selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
     let sim = &match_state.sim_runtime.runtime().unwrap().simulation;
     let rules =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .unwrap();
     let mixed = selected.iter().any(|id| {
         entity_navigation_category(sim, rules, *id, kind)
@@ -647,7 +647,7 @@ pub(super) fn execute_category_navigation(
             let rules = crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             )?;
             let object = sim.interner().object_type(entity.type_ref(), rules)?;
             Some(sim.cost_of(entity.owner(), object, rules))

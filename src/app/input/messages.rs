@@ -118,7 +118,7 @@ pub(crate) fn post_module_message(state: &mut crate::app::AppState, text: &str, 
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -278,7 +278,7 @@ fn post_silent_house_feedback(
     let rgb = house_message_rgb(
         crate::app::input::commands::preferred_local_owner_name(match_state).as_deref(),
         &match_state.match_presentation.house_color_map,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .map(|rules| rules.color_schemes.as_slice()),
     );
     let font = &renderer.bit_font;
@@ -364,7 +364,7 @@ pub(crate) fn post_selection_navigation_text(
     let rgb = house_message_rgb(
         crate::app::input::commands::preferred_local_owner_name(match_state).as_deref(),
         &match_state.match_presentation.house_color_map,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .map(|rules| rules.color_schemes.as_slice()),
     );
     let font = &renderer.bit_font;
@@ -613,7 +613,7 @@ pub(crate) fn post_ares_superweapon_message(
     firer: Option<&str>,
 ) {
     let Some(sw_messages) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| rules.super_weapon(section))
             .map(|sw| sw.ares_messages().clone())
     else {
@@ -621,7 +621,7 @@ pub(crate) fn post_ares_superweapon_message(
     };
     let player = crate::app::input::commands::preferred_local_owner_name(match_state);
     let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
     else {
         return;
     };
@@ -738,7 +738,7 @@ pub(crate) fn post_hud_message(
         let Some(rules) = crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,
-            &match_state.sim_runtime,
+            match_state.sim_runtime.rules(),
         ) else {
             return;
         };
@@ -772,7 +772,7 @@ pub(crate) fn post_hud_message(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
             type_id,
@@ -850,7 +850,7 @@ pub(crate) fn post_hud_message(
         return;
     }
     let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
     else {
         return;
     };
@@ -1002,7 +1002,7 @@ fn post_eva_type_line(
         return;
     }
     let Some(name) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| eva_text_name(type_key, rules, strings.table()))
     else {
         return;
@@ -1081,7 +1081,7 @@ fn post_eva_plain_text(
         return;
     };
     let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
     else {
         return;
     };
@@ -1132,7 +1132,7 @@ fn post_eva_text(
     };
     let text = crate::i18n::fill(&template, &[("name", &name)]);
     let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
     else {
         return;
     };
@@ -1190,7 +1190,7 @@ pub(crate) fn post_eva_auto_loaded(
         return;
     };
     let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
     else {
         return;
     };
@@ -1326,7 +1326,7 @@ fn post_house_names_line(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 house,
@@ -1388,7 +1388,7 @@ fn post_named_house_line(
         .and_then(|house_state| house_state.country())
         .map(|country| sim.interner().resolve(country).to_string());
     let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
     else {
         return;
     };
@@ -1486,7 +1486,7 @@ pub(crate) fn post_chat_line(
     rgb: [f32; 3],
 ) {
     let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
     else {
         return;
     };
@@ -1527,7 +1527,7 @@ pub(crate) fn post_movie_subtitle(
     duration: u32,
 ) {
     let rgb =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .map_or(MESSAGE_RGB_SYSTEM, |rules| {
                 country_message_rgb(0, &rules.color_schemes)
             });
@@ -1725,7 +1725,7 @@ fn post_grey_row(
     silent: bool,
 ) {
     let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
     else {
         return;
     };
@@ -1837,7 +1837,7 @@ pub(crate) fn show_status_notices(
         return;
     }
     let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
     else {
         return;
     };

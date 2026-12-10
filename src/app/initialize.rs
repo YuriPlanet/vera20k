@@ -204,56 +204,7 @@ fn black_window_background(window: &Window, black: bool) {
     }
 }
 
-/// What the startup error card says about the player's own files.
-#[derive(Debug, Default)]
-pub(crate) struct StartupFiles {
-    /// The config.toml this launch read, or where a new one belongs.
-    pub(crate) config_file: Option<std::path::PathBuf>,
-    /// Why the launch has no game configuration, when it has none.
-    pub(crate) problem: Option<StartupProblem>,
-    /// The own game folder of a launch from the app bundle or the AppImage
-    /// (`app_bundle::own_game_folder`), when the game folder it uses lacks
-    /// the game or is in the own game folder.
-    pub(crate) own_game_folder: Option<std::path::PathBuf>,
-}
-
-impl StartupFiles {
-    /// Where the error card asks the player to copy the game, offering to
-    /// open the folder and start again: the own game folder, unless the
-    /// player's own files stopped the launch first.
-    pub(crate) fn copy_game_to(&self) -> Option<&std::path::Path> {
-        match self.problem {
-            None => self.own_game_folder.as_deref(),
-            Some(_) => None,
-        }
-    }
-}
-
-/// Which of the player's own files stopped startup, so the error card does
-/// not send them looking for game files that are fine.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum StartupProblem {
-    /// config.toml could not be read or parsed.
-    ConfigFile,
-    /// The settings folder or VERA.INI could not be prepared;
-    /// the folder, when it is known.
-    Settings(Option<std::path::PathBuf>),
-}
-
-impl StartupProblem {
-    /// Where a failed [`GameConfig::load`] stopped: the file itself, or the
-    /// settings folder it names or defaults to.
-    pub(crate) fn of_config_load(error: &anyhow::Error) -> Self {
-        if error
-            .downcast_ref::<crate::util::config::ConfigFileError>()
-            .is_some()
-        {
-            Self::ConfigFile
-        } else {
-            Self::Settings(None)
-        }
-    }
-}
+pub(crate) use crate::app::startup::{StartupFiles, StartupProblem};
 
 /// Keep the first actionable failure while still constructing the error-screen state.
 fn startup_asset_or_error<T>(result: Result<T>, error: &mut Option<String>) -> Option<T> {
@@ -961,7 +912,7 @@ impl App {
             None => BitFont::without_fnt(gpu.device(), gpu.queue(), &batch_renderer),
         };
         let outcome_banner_art = startup_asset_manager.as_ref().and_then(|assets| {
-            crate::app::presentation::outcome_banner::OutcomeBannerArt::build(
+            crate::app::outcome_banner_art::OutcomeBannerArt::build(
                 &gpu,
                 &batch_renderer,
                 assets,
@@ -1244,7 +1195,7 @@ impl App {
                 let mut startup_tooltips = crate::ui::tooltips::TooltipService::new();
                 let mut startup_target_lines =
                     crate::app::presentation::target_lines::TargetLineState::default();
-                crate::app::persistence::options::apply_presentation_option_gates(
+                crate::app::presentation::target_lines::apply_presentation_option_gates(
                     &mut startup_target_lines,
                     &mut startup_tooltips,
                     &startup_in_game_options,
@@ -1688,10 +1639,10 @@ impl App {
                     crate::app::loading::pump::begin_loading(&mut state, request);
                 }
 
-                crate::app::mods::finish_start(
-                    &mut state.frontend,
-                    &state.process_assets,
-                    external_launch,
+                state.frontend.mods.finish_start(
+                    state.frontend.main_menu_shell_error.is_some(),
+                    state.process_assets.has_native_rules(),
+                    external_launch || state.frontend.screen != GameScreen::MainMenu,
                 );
                 Ok(InitializationStep::Ready(Box::new(state), Vec::new()))
             })

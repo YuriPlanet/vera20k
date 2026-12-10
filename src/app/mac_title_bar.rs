@@ -38,7 +38,7 @@ const BUTTONS_GAP: f64 = 14.0;
 const TITLE_GAP: f64 = 4.0;
 
 /// Colours `window`'s title bar and puts the logo after its buttons.
-pub(super) fn style(window: &Window) {
+pub fn style(window: &Window) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };

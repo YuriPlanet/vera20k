@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::app::diagnostics::replay_video::audio::{CHANNELS, ReplayAudioCapture, SAMPLE_RATE};
+use crate::app::replay_audio::{CHANNELS, ReplayAudioCapture, SAMPLE_RATE};
 use crate::app::diagnostics::replay_video::encoder::{ReplayVideoEncoder, output_fps};
 use crate::app::diagnostics::replay_video::watermark::ReplayWatermark;
 use crate::app::diagnostics::state::DiagnosticsState;

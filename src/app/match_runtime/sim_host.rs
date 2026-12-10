@@ -196,6 +196,17 @@ impl SimHost {
         self.runtime.as_ref()
     }
 
+    /// The installed world's rules, if any.
+    pub(crate) fn rules(&self) -> Option<&crate::rules::ruleset::RuleSet> {
+        self.runtime().map(|rt| &rt.resources.rules)
+    }
+
+    /// The installed world's committed simulation tick, or 0 without a world.
+    pub(crate) fn committed_tick(&self) -> u64 {
+        self.runtime()
+            .map_or(0, |runtime| runtime.simulation.session().tick())
+    }
+
     /// The live runtime while it is home; `None` while a tick has it. For
     /// diagnostics that read what drawing may not (objects' paths, the path
     /// grid): they show nothing beside a lent tick.
@@ -922,32 +933,13 @@ fn browser_sim_thread() -> Option<&'static str> {
         target_arch = "wasm32",
         target_os = "unknown"
     ))]
-    return Some(BROWSER_SIM_THREAD.get_or_init(|| "0".to_owned()).as_str());
+    return Some(crate::web::sim_worker::browser_sim_thread());
     #[cfg(not(all(
         feature = "wasm-threads",
         target_arch = "wasm32",
         target_os = "unknown"
     )))]
     None
-}
-
-/// The page's simulation-thread setting (`web::set_simulation_thread`).
-#[cfg(all(
-    feature = "wasm-threads",
-    target_arch = "wasm32",
-    target_os = "unknown"
-))]
-static BROWSER_SIM_THREAD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// Set the page's simulation-thread setting before the engine first reads
-/// it; a later call changes nothing.
-#[cfg(all(
-    feature = "wasm-threads",
-    target_arch = "wasm32",
-    target_os = "unknown"
-))]
-pub(crate) fn set_browser_sim_thread(value: &str) {
-    let _ = BROWSER_SIM_THREAD.set(value.to_owned());
 }
 
 /// Whether a frame the browser's worker can take goes to it whatever its

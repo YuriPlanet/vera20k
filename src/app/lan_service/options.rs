@@ -579,7 +579,7 @@ pub(super) fn receive_extended(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let step = super::reject_setup_compatibility(
                     &state.renderer,

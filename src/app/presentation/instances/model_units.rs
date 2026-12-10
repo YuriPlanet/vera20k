@@ -142,7 +142,7 @@ pub(crate) fn begin_model_frame(state: &mut AppState, camera_zoom: f32) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     )
     .is_some_and(|rules| rules.declares_models())
     {

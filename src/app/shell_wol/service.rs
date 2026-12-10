@@ -1154,7 +1154,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1192,7 +1192,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1217,7 +1217,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::lobby::message_received(
                 &mut state.frontend,
@@ -1260,7 +1260,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::lobby::message_received(
                 &mut state.frontend,
@@ -1319,7 +1319,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1347,7 +1347,7 @@ pub(crate) fn service_event(state: &mut AppState, event: WolServiceEvent) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::lobby::channel_ban(
                 &mut state.frontend,
@@ -1564,7 +1564,7 @@ fn apply(state: &mut AppState, step: WolStep) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 super::my_info::open(
                     &mut state.shell_art,

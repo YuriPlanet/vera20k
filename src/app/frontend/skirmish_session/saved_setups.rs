@@ -337,7 +337,7 @@ fn seat_value(seat: SkirmishSetupSeat) -> String {
     )
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::skirmish_launch::LaunchCountry;

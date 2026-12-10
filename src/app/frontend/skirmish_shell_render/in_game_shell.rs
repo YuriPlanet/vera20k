@@ -793,7 +793,7 @@ pub(super) fn render_shell_frame<R>(
         .unwrap_or(crate::render::bit_font::TextRaster::NATIVE)
     });
     let cursor: Vec<_> = match cursor_policy {
-        ShellFrameCursor::Visible => crate::app::frontend::shell_pass::software_cursor(
+        ShellFrameCursor::Visible => crate::app::frontend::shell_cursor::software_cursor(
             platform,
             renderer,
             shell_art,
@@ -820,7 +820,7 @@ pub(super) fn render_shell_frame<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
             )
             .expect("active side art")
@@ -899,7 +899,7 @@ pub(super) fn render_shell_frame<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 settings,
             )
@@ -913,7 +913,7 @@ pub(super) fn render_shell_frame<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 &shell,
             )?;

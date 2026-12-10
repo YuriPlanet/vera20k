@@ -22,21 +22,7 @@ pub(crate) fn cell_sweep_key(rx: u16, ry: u16) -> (Reverse<u32>, u16) {
     (Reverse(u32::from(rx) + u32::from(ry)), rx)
 }
 
-/// The atlas a body samples. Every body draws through the same SHP pipeline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CellBodyAtlas {
-    /// Ordinary overlays (`OverlayAtlas`).
-    Overlay,
-    /// High-bridge bodies (`BridgeAtlas`).
-    Bridge,
-}
-
-/// How one uploaded body instance draws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CellBodyDraw {
-    pub atlas: CellBodyAtlas,
-    pub render_z: RenderZPolicy,
-}
+pub(crate) use crate::app::terrain_picture::{CellBodyAtlas, CellBodyDraw};
 
 /// One cell's body, before the sweep orders it.
 pub(crate) struct CellBody {

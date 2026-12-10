@@ -925,7 +925,7 @@ pub(crate) fn via_key_edge(
         return;
     }
     let sound =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| {
                 if down {
                     rules.general.start_planning_mode_sound.as_deref()

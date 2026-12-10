@@ -1218,7 +1218,10 @@ mod tests {
             offline_startup.session_mode(),
             SessionMode::from_game_mode(5)
         );
-        assert!(crate::app::mod_additions::reach(&offline_startup));
+        assert!(crate::app::mod_additions::reach(
+            offline_startup.match_spec().rules().mod_map_additions(),
+            offline_startup.physical_map_file(),
+        ));
         let offline = offline_startup.match_spec();
         assert_eq!(offline.topology(), ExecutionTopology::LocalOffline);
         assert_eq!(offline.rules(), RulePolicy::stock_multiplayer());
@@ -1278,7 +1281,10 @@ mod tests {
             co_op.rules(),
             co_op.rules().with_ares_psychic_reveal_exclusions(false)
         );
-        assert!(!crate::app::mod_additions::reach(&network));
+        assert!(!crate::app::mod_additions::reach(
+            network.match_spec().rules().mod_map_additions(),
+            network.physical_map_file(),
+        ));
 
         let spec = serde_json::to_value(co_op).unwrap();
         assert_eq!(spec.as_object().unwrap().len(), 2);

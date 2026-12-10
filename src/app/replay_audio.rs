@@ -15,11 +15,11 @@ use anyhow::{Context, Result};
 use rodio::mixer::MixerSource;
 
 /// Both mixers and the raw PCM handed to ffmpeg use these values.
-pub(crate) const SAMPLE_RATE: u32 = 44_100;
-pub(crate) const CHANNELS: u16 = 2;
+pub const SAMPLE_RATE: u32 = 44_100;
+pub const CHANNELS: u16 = 2;
 
 /// The two live mixers the game played into during a capture.
-pub(crate) struct ReplayAudioCapture {
+pub struct ReplayAudioCapture {
     sfx: Option<MixerSource>,
     music: Option<MixerSource>,
     channels: u16,
@@ -35,7 +35,7 @@ pub(crate) struct ReplayAudioCapture {
 }
 
 impl ReplayAudioCapture {
-    pub(crate) fn new(
+    pub fn new(
         sfx: Option<MixerSource>,
         music: Option<MixerSource>,
         channels: u16,
@@ -61,7 +61,7 @@ impl ReplayAudioCapture {
     /// that truncation loses 1.12 seconds over a 4952-tick replay, which is
     /// heard as audio running ahead of the pictures. Computing the cumulative
     /// target each time also avoids accumulating per-tick rounding error.
-    pub(crate) fn pump(&mut self, tick_hz: u32) {
+    pub fn pump(&mut self, tick_hz: u32) {
         debug_assert!(tick_hz > 0, "a replay tick rate must be positive");
         self.ticks += 1;
         let target = u128::from(self.ticks) * u128::from(self.rate) / u128::from(tick_hz);
@@ -95,14 +95,14 @@ impl ReplayAudioCapture {
     }
 
     /// Number of audio frames captured, used in logs and sanity checks.
-    pub(crate) fn frames(&self) -> u64 {
+    pub fn frames(&self) -> u64 {
         self.pulled
     }
 
     /// Write raw f32le PCM for ffmpeg to mux onto the silent video. Returns
     /// false when no samples were pulled, in which case the video stays
     /// silent rather than gaining an empty track.
-    pub(crate) fn finish(self, path: &Path) -> Result<bool> {
+    pub fn finish(self, path: &Path) -> Result<bool> {
         if self.pcm.is_empty() {
             return Ok(false);
         }
@@ -114,7 +114,7 @@ impl ReplayAudioCapture {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 
