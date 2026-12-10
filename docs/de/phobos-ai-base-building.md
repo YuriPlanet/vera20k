@@ -26,7 +26,9 @@ eingeschaltetem Schalter; ausgeschaltet werden sie gelesen, tun aber nichts.
 - `AIForbidConYard=ja` ist ein Gebäudeverhalten, kein Produktionsstopp: Der Bau
   kostet weiter Zeit, die folgenden Planschritte laufen weiter. Ein platzierter
   Bauzentralen-Knoten wird nur bei der Suche nach einem offenen Knoten
-  abgelehnt, nicht bei der Suche nach einem bestimmten Gebäudetyp.
+  abgelehnt, nicht bei der Suche nach einem bestimmten Gebäudetyp. In einer
+  Kampagne gibt die Suche den Knoten zurück, bevor der Phobos-Test erreicht
+  wird (`0x42EB76`); dort ändert der Schlüssel nur den Bau selbst.
 - `AINodeWallsOnly=` prüft jede Richtung einzeln: Die nächste Zelle muss ein
   Mauerknoten sein, sonst entfällt die ganze Richtung.
 - `AICleanWallNode=` prüft die acht Nachbarzellen auf beliebige Gebäude mit

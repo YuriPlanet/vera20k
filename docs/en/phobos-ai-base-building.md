@@ -26,7 +26,9 @@ it off they are read but do nothing.
 - `AIForbidConYard=yes` is a building behaviour, not a production stop: the
   build still takes its time, and the following plan steps keep running. A
   placed yard node is rejected only while looking up an open node, not when a
-  specific building type is searched.
+  specific building type is searched. In a campaign the lookup returns the
+  node before Phobos' test is reached (`0x42EB76`), so there the key changes
+  only the build itself.
 - `AINodeWallsOnly=` gates each direction separately: the adjacent cell must be
   a wall node, and a direction that fails is skipped whole.
 - `AICleanWallNode=` looks at the eight neighbouring cells for any building
