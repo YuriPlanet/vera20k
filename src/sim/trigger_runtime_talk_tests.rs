@@ -1,4 +1,5 @@
 //! Steam gamemd: Execute6DF588, TeamType6F1F70, Talk70F120.
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
 use crate::sim::trigger_runtime::dispatch::trigger_action_context;
@@ -141,24 +142,11 @@ fn talk_dispatch_uses_first_team_head_and_current_player_reveal_without_rng() {
     let first = tests::spawn_event_ingress_unit(&mut sim, &rules, houses[1], (15, 15));
     let second = tests::spawn_event_ingress_unit(&mut sim, &rules, houses[1], (16, 15));
     let third = tests::spawn_event_ingress_unit(&mut sim, &rules, houses[2], (17, 15));
-    let team = crate::sim::team_script_vm::join_team_for_test(
-        &sim.substrate.entities,
-        &mut sim.interner,
-        &mut sim.team_script_vm,
-        &[first, second],
-        false,
-        false,
-    );
-    crate::sim::team_script_vm::join_team_for_test(
-        &sim.substrate.entities,
-        &mut sim.interner,
-        &mut sim.team_script_vm,
-        &[third],
-        false,
-        false,
-    );
+    let team =
+        crate::sim::team_script_vm::join_team_for_test(&mut sim, &[first, second], false, false);
+    crate::sim::team_script_vm::join_team_for_test(&mut sim, &[third], false, false);
     assert_eq!(
-        sim.team_script_vm.team(team).unwrap().members().next(),
+        sim.team_script_vm.vm().team(team).unwrap().members().next(),
         Some(first)
     );
     sim.substrate
@@ -301,14 +289,7 @@ fn talk_reveal_passes_native_s28_height_gate_to_the_shared_visibility_owner() {
         // SightHeights reads the navigation owner's derived level plane.
         // Publish the declared terrain input through that existing owner.
         assert!(sim.rebuild_dynamic_navigation(&rules));
-        crate::sim::team_script_vm::join_team_for_test(
-            &sim.substrate.entities,
-            &mut sim.interner,
-            &mut sim.team_script_vm,
-            &[actor],
-            false,
-            false,
-        );
+        crate::sim::team_script_vm::join_team_for_test(&mut sim, &[actor], false, false);
         let mut defs = RuntimeDefinitions::default();
         defs.trigger_type("SPEECH").unwrap();
         let ty = defs.team_type("TEST_TEAM").unwrap();
@@ -329,14 +310,7 @@ fn nested_discovery_speech_overrides_outer_request_in_native_write_order() {
     sim.fog = crate::sim::vision::FogState::new(33, 33);
     sim.session.set_current_house_for_test(Some(houses[0]));
     let actor = tests::spawn_event_ingress_unit(&mut sim, &rules, houses[1], (15, 15));
-    crate::sim::team_script_vm::join_team_for_test(
-        &sim.substrate.entities,
-        &mut sim.interner,
-        &mut sim.team_script_vm,
-        &[actor],
-        false,
-        false,
-    );
+    crate::sim::team_script_vm::join_team_for_test(&mut sim, &[actor], false, false);
     tests::install_event_ingress_map(
         &mut sim,
         &rules,

@@ -474,7 +474,7 @@ fn ordinary_and_recursive_walk_responses_match_original_decoder() {
                     &sim.substrate.entities,
                     &sim.interner,
                     &sim.session,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     sim.map.zone_grid.as_ref(),
                     sim.map.resolved_terrain.as_ref(),
                     id,

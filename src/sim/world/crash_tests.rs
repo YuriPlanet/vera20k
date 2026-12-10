@@ -223,7 +223,7 @@ fn aircraft_drop_landing_uses_original_wheel_controls() {
                 &sim.substrate.entities,
                 &sim.session,
                 &sim.fog,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 sim.map.resolved_terrain.as_ref(),
                 falling,
                 (10, 16)

@@ -49,7 +49,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -60,7 +60,7 @@ use crate::sim::world::owner_is_human;
 /// The two flags every Scatter call passes after its coordinate, under
 /// Westwood's names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ScatterFlags {
+pub struct ScatterFlags {
     /// Second argument: overrides the current mission's MissionControl
     /// `Scatter=` (Unit `0x00743AD8..0x00743AEA`). Infantry drops it while
     /// its locomotor is moving (`0x0051D172`).
@@ -73,7 +73,7 @@ pub(crate) struct ScatterFlags {
 }
 
 impl ScatterFlags {
-    pub(crate) const fn new(forced: bool, no_kidding: bool) -> Self {
+    pub const fn new(forced: bool, no_kidding: bool) -> Self {
         Self { forced, no_kidding }
     }
 }
@@ -390,7 +390,7 @@ impl Simulation {
     /// Answers whether an Infantry receiver's immediate Process changed bridge
     /// state. Missing map state leaves the receiver where it stands; malformed
     /// live class state is an error.
-    pub(crate) fn scatter(
+    pub fn scatter(
         &mut self,
         id: u64,
         source: Option<DriveCoord>,
@@ -443,7 +443,7 @@ impl Simulation {
                     &mut self.scenario_rng,
                     &self.fog,
                     &self.house_alliances,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
                     self.map.overlay_grid.as_ref(),
@@ -575,7 +575,7 @@ pub(super) fn unit_scatter_from(
     rng: &mut SimRng,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &crate::sim::houses::Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,

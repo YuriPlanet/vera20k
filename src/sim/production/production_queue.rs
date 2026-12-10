@@ -12,6 +12,7 @@ use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
 
 use super::PRODUCTION_STEPS;
+use super::factory::FactoryHolder;
 use super::factory_lifecycle;
 use super::production_spawn::{
     ExitArm, dock_exit, exit_arm, held_naval_unit_coord, mark_war_factory_spawn_contact,
@@ -281,7 +282,7 @@ pub(in crate::sim) fn npatch_holds_unfinished_factory(
 /// their refund/retry/release policies remain with their respective callers.
 /// A Building or Aircraft takes its own class's arm; a Unit or Infantry the
 /// arm its producer's type picks ([`exit_arm`]).
-pub(in crate::sim) fn exit_produced_object(
+pub fn exit_produced_object(
     sim: &mut Simulation,
     rules: &RuleSet,
     producer_id: u64,
@@ -938,7 +939,7 @@ fn exit_at_dock(
         &sim.debug_tools,
         &sim.fog,
         &sim.house_alliances,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
@@ -1731,13 +1732,24 @@ pub fn queue_view_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -> V
     let Some(owner_id) = sim.interner.get(owner) else {
         return Vec::new();
     };
-    // (category, stamp, type_id, state, progress); progress feeds only the
-    // test-support view field.
-    let mut items: Vec<(ProductionCategory, u64, InternedId, BuildQueueState, u16)> = Vec::new();
-    for (_, f) in sim.production.factories().holders_insertion_ordered() {
+    // (category, stamp, type_id, state, progress, source); progress feeds
+    // only the test-support view field.
+    let mut items: Vec<(
+        ProductionCategory,
+        u64,
+        InternedId,
+        BuildQueueState,
+        u16,
+        QueueItemSource,
+    )> = Vec::new();
+    for (holder, f) in sim.production.factories().holders_insertion_ordered() {
         if f.owner() != owner_id {
             continue;
         }
+        let source = match holder {
+            FactoryHolder::PlayerBuilding(building, _) => QueueItemSource::Factory(building),
+            _ => QueueItemSource::House,
+        };
         if let Some(obj) = f.object() {
             let state = f.view().cameo_state();
             items.push((
@@ -1746,6 +1758,7 @@ pub fn queue_view_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -> V
                 obj.type_id,
                 state,
                 f.progress().min(PRODUCTION_STEPS),
+                source.clone(),
             ));
         }
         for e in f.queue() {
@@ -1755,27 +1768,44 @@ pub fn queue_view_for_owner(sim: &Simulation, rules: &RuleSet, owner: &str) -> V
                 e.type_id,
                 BuildQueueState::Queued,
                 0,
+                source.clone(),
+            ));
+        }
+    }
+    // VERA `PerFactoryQueues=yes`: the orders still waiting for a factory.
+    for demand in sim.production.demands() {
+        if demand.owner() == owner_id {
+            items.push((
+                demand.category(),
+                demand.enqueue_order(),
+                demand.type_id(),
+                BuildQueueState::Queued,
+                0,
+                QueueItemSource::Demand(demand.scope().to_vec()),
             ));
         }
     }
     items.sort_by_key(|&(category, stamp, ..)| (category, stamp));
     items
         .into_iter()
-        .map(|(queue_category, _stamp, type_id, state, _progress)| {
-            let type_str = sim.interner.resolve(type_id);
-            let display_name = rules
-                .object(type_str)
-                .and_then(|obj| obj.name.clone())
-                .unwrap_or_else(|| type_str.to_string());
-            QueueItemView {
-                type_id,
-                display_name,
-                queue_category,
-                state,
-                #[cfg(any(test, feature = "test-support"))]
-                progress: _progress,
-            }
-        })
+        .map(
+            |(queue_category, _stamp, type_id, state, _progress, source)| {
+                let type_str = sim.interner.resolve(type_id);
+                let display_name = rules
+                    .object(type_str)
+                    .and_then(|obj| obj.name.clone())
+                    .unwrap_or_else(|| type_str.to_string());
+                QueueItemView {
+                    type_id,
+                    display_name,
+                    queue_category,
+                    state,
+                    source,
+                    #[cfg(any(test, feature = "test-support"))]
+                    progress: _progress,
+                }
+            },
+        )
         .collect()
 }
 
@@ -1791,18 +1821,40 @@ pub fn ready_buildings_for_owner(
     let Some(owner_id) = interner.get(owner) else {
         return Vec::new();
     };
-    [ProductionCategory::Building, ProductionCategory::Defense]
-        .into_iter()
-        .filter_map(|category| {
-            let factory = production.factories().view(owner_id, category)?;
-            let type_id = factory.complete_object()?.type_id;
-            let type_str = interner.resolve(type_id);
-            let obj = rules.object(type_str)?;
-            Some(ReadyBuildingView {
-                type_id,
-                display_name: obj.name.clone().unwrap_or_else(|| type_str.to_string()),
-                queue_category: category,
-            })
-        })
-        .collect()
+    let mut out = Vec::new();
+    let mut push_ready = |category: ProductionCategory, type_id: InternedId| {
+        if out
+            .iter()
+            .any(|v: &ReadyBuildingView| v.queue_category == category && v.type_id == type_id)
+        {
+            return;
+        }
+        let type_str = interner.resolve(type_id);
+        let Some(obj) = rules.object(type_str) else {
+            return;
+        };
+        out.push(ReadyBuildingView {
+            type_id,
+            display_name: obj.name.clone().unwrap_or_else(|| type_str.to_string()),
+            queue_category: category,
+        });
+    };
+    for category in [ProductionCategory::Building, ProductionCategory::Defense] {
+        if let Some(type_id) = production
+            .factories()
+            .view(owner_id, category)
+            .and_then(|f| f.complete_object().map(|o| o.type_id))
+        {
+            push_ready(category, type_id);
+        }
+        for (_, factory) in production
+            .factories()
+            .player_building_factories(owner_id, category)
+        {
+            if let Some(object) = factory.view().complete_object() {
+                push_ready(category, object.type_id);
+            }
+        }
+    }
+    out
 }

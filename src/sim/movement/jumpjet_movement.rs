@@ -204,10 +204,7 @@ impl JumpjetRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn with_params_for_test(
-        mut self,
-        params: jumpjet_flight::JumpjetFlightParams,
-    ) -> Self {
+    pub fn with_params_for_test(mut self, params: jumpjet_flight::JumpjetFlightParams) -> Self {
         self.params = params;
         self
     }
@@ -238,6 +235,33 @@ impl JumpjetRuntime {
     pub(crate) fn link(&mut self, type_params: &crate::rules::jumpjet_params::JumpjetParams) {
         self.params = jumpjet_flight::JumpjetFlightParams::link(type_params);
         self.flight = jumpjet_flight::JumpjetFlight::linked(&self.params);
+    }
+
+    /// Phobos: aim the locomotor facing at a firing target while not in the
+    /// cruise state. Native's `UpdateFiring` hook checks the Jumpjet state
+    /// against Cruising; hover, ground, climb and descent all accept the set.
+    pub(crate) fn aim_facing(&mut self, facing: u16, frame: u32) -> bool {
+        if self.phase == jumpjet_flight::STATE_TRANSLATE {
+            return false;
+        }
+        self.flight.set_facing_destination(facing, frame);
+        true
+    }
+
+    /// Phobos type flags applied after [`Self::link`].
+    pub(crate) fn set_type_flags(
+        &mut self,
+        climb_ignore_building: bool,
+        rotate_on_crash: bool,
+        allow_layer_deviation: bool,
+        crash_rot: i32,
+    ) {
+        self.params.set_type_flags(
+            climb_ignore_building,
+            rotate_on_crash,
+            allow_layer_deviation,
+            crash_rot,
+        );
     }
 
     /// The prologue both orders share (`0x0054B1C3..0x0054B21A`,

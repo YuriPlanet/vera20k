@@ -29,7 +29,9 @@
 //! - The shared Enter, pending-entry and destination owners handle depot and
 //!   refinery consumers; retained controls/histories compare their native
 //!   cadence, contact, cargo and cleanup boundaries in refinery_dock.json.
-//! - Weeder= types (`GiveWeed 0x004F9700`) are not represented; no stock type.
+//! - `Weeder=` unload fills the unloader House's `+0x314` weed store through
+//!   `GiveWeed 0x004F9700`; a fifth slot index is refused instead of writing
+//!   past the four-slot store.
 //! - Storage preserves native type identity and slot order, using whole
 //!   bales rather than native fractional float amounts. Payment reads each
 //!   slot's current signed32 type value and the native income/bonus floats.
@@ -87,7 +89,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -161,7 +163,7 @@ pub(crate) fn mission_unload(
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.zone_grid.as_ref(),
             &sim.map.path_grid,
@@ -304,7 +306,7 @@ pub(crate) fn mission_unload(
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 &sim.map.path_grid,
@@ -441,6 +443,7 @@ fn unload_dumping(
                 building,
                 slot,
                 bales,
+                Some(id),
             );
             // `Unit+0xF8 = 0` (`0x0073E493`).
             substrate.entities.set_native_stage_value(id, 0);
@@ -542,7 +545,7 @@ fn unload_finishing(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -891,7 +894,7 @@ fn stop_if_moving(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -1006,13 +1009,20 @@ pub(crate) fn drain_first_slot(
 /// owner's purifiers plus `AIVirtualPurifiers[difficulty]` for a computer
 /// house outside the campaign (`0x0073E3D5..0x0073E408`) — or `[VeraAIBrain]
 /// VirtualPurifiers=` for a Brutal VERA commander (`effective_purifier_count`).
-/// A slave's deposit pays its master the same way (`0x00522D71..0x00522E36`). The unloader's
-/// `Weeder=` arm (`0x0073E474`) is not ported; no retail unit sets it.
+/// A slave's deposit pays its master the same way (`0x00522D71..0x00522E36`).
+///
+/// A `Weeder=` unloader takes the other arm (`0x0073E474`): `GiveWeed` adds
+/// the removed amount to its own House's `+0x314` weed store, capped by
+/// `[General] WeedCapacity=`, with no cash or score. `unloader` names the
+/// Unit whose `Mission_Unload` type decides that arm and whose House receives
+/// the weeds; a slave's `Slave_UnloadAt_Storage` has no Weeder arm and passes
+/// `None`. Fixtures also pass `None`, which keeps the cash arm.
 ///
 /// In a game read the Ares way (`RuleSet::ares_form`) both payments are
 /// replaced with `TechnoExt::DepositTiberium` (`10044230`; hooks `0x73E4A2`
 /// and `0x522D75`, which zero the stock amounts so the stock calls pay
-/// nothing): [`Simulation::ares_deposit_tiberium`].
+/// nothing): [`Simulation::ares_deposit_tiberium`]. The Weeder arm sits before
+/// that hook, so it still fills the House store in an Ares game.
 pub(crate) fn pay_refinery_owner(
     entities: &EntityStore,
     interner: &StringInterner,
@@ -1022,11 +1032,32 @@ pub(crate) fn pay_refinery_owner(
     building: u64,
     slot: crate::rules::tiberium_type::TiberiumTypeId,
     bales: i32,
+    unloader: Option<u64>,
 ) {
     use crate::util::native_x87::MaskedX87Chop53 as X87;
     let Some(owner) = entities.get(building).map(|b| b.owner()) else {
         return;
     };
+    let weeder_owner = unloader
+        .and_then(|id| entities.get(id))
+        .filter(|entity| {
+            interner
+                .object_type(entity.type_ref(), rules)
+                .is_some_and(|object| object.weeder)
+        })
+        .map(|entity| entity.owner());
+    if let Some(weeder_owner) = weeder_owner {
+        if bales > 0 {
+            if let Some(house) = houses.get_mut(&weeder_owner) {
+                house.economy_mut().give_weed(
+                    bales,
+                    usize::from(slot.0),
+                    rules.general.weed_capacity,
+                );
+            }
+        }
+        return;
+    }
     let purifiers = super::miner_system::effective_purifier_count(
         entities, interner, session, &*houses, rules, owner,
     );
@@ -1090,5 +1121,81 @@ mod income_tests {
                 input["name"]
             );
         }
+    }
+}
+
+#[cfg(all(test, tests_sim_h_o))]
+mod weeder_tests {
+    use super::pay_refinery_owner;
+    use crate::rules::ruleset::RuleSet;
+    use crate::rules::tiberium_type::TiberiumTypeId;
+
+    /// `Weeder=` unload (`0x0073E474`): `GiveWeed` fills the unloader's
+    /// House `+0x314` store up to `[General] WeedCapacity=`, pays no cash,
+    /// and a full store loses the excess.
+    #[test]
+    fn weeder_unload_fills_the_unloader_house_store_without_paying_cash() {
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[General]\nWeedCapacity=56\n\
+             [VehicleTypes]\n0=WEEDER\n[WEEDER]\nStrength=100\nWeeder=yes\nStorage=200\n\
+             [BuildingTypes]\n0=WEEDBLD\n\
+             [WEEDBLD]\nStrength=100\nWeeder=yes\nStorage=200\nFoundation=2x2\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("custom weeder rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x51EED);
+        let building = sim
+            .spawn_object("WEEDBLD", "Americans", 8, 8, 0, &rules)
+            .expect("weeder building placement");
+        let unloader = sim
+            .spawn_object("WEEDER", "Americans", 9, 8, 0, &rules)
+            .expect("weeder unit placement");
+        let owner = sim.interner().get("Americans").expect("arena house");
+        let money_before = sim.houses.get(&owner).unwrap().economy().available_money();
+
+        pay_refinery_owner(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            &rules,
+            building,
+            TiberiumTypeId(0),
+            14,
+            Some(unloader),
+        );
+        assert_eq!(
+            sim.houses.get(&owner).unwrap().economy().available_money(),
+            money_before,
+            "weeds pay no cash"
+        );
+        assert_eq!(
+            sim.houses
+                .get(&owner)
+                .unwrap()
+                .economy()
+                .weed_storage_total(),
+            14
+        );
+
+        pay_refinery_owner(
+            &sim.substrate.entities,
+            &sim.interner,
+            &sim.session,
+            &mut sim.houses,
+            &rules,
+            building,
+            TiberiumTypeId(1),
+            100,
+            Some(unloader),
+        );
+        assert_eq!(
+            sim.houses
+                .get(&owner)
+                .unwrap()
+                .economy()
+                .weed_storage_total(),
+            56,
+            "the native GiveWeed loop stops at WeedCapacity"
+        );
     }
 }

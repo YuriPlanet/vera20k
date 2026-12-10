@@ -54,7 +54,7 @@ mod scan_batch;
 mod target_scan;
 pub(in crate::sim::world) use mission_handlers::SteadyHandler;
 pub(crate) use mission_handlers::dispatch_foot_mission;
-pub(crate) use mission_handlers::enter_idle_mode;
+pub use mission_handlers::enter_idle_mode;
 pub(crate) use mission_handlers::foot_enter_idle_mode_selection;
 pub(in crate::sim::world) use mission_handlers::steady_due_handler;
 pub use mission_handlers::techno_unlimbo_idle_mode;
@@ -2217,7 +2217,7 @@ pub(crate) use building_missions::building_admits_target;
 pub(crate) use building_retaliation::building_c4_alarm;
 pub(crate) use building_retaliation::building_hit_retaliation;
 pub use common_body::object_seen_by;
-pub use common_body::object_visible_on_known_cell;
+pub(crate) use common_body::object_visible_on_known_cell;
 #[cfg(any(test, feature = "test-support"))]
 pub use mission_handlers::infantry_idle_guard_pick_for_test;
 pub(crate) use scan_batch::answer_batched_direct_scans;

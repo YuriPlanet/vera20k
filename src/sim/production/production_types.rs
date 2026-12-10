@@ -24,6 +24,34 @@ pub struct ProductionFactoryVisit {
     pub construction_order: u64,
 }
 
+/// Where a [`QueueItemView`] comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueueItemSource {
+    /// A House or computer factory (stock production).
+    House,
+    /// A `PerFactoryQueues=yes` factory slot: its building.
+    Factory(u64),
+    /// A waiting `PerFactoryQueues=yes` order: the factories it is bound to
+    /// (empty for ALL).
+    Demand(Vec<u64>),
+}
+
+impl QueueItemSource {
+    /// Whether a view of the selected factories `scope` (sorted; empty for
+    /// ALL) shows the item: stock items always, a slot's when its factory is
+    /// selected, a waiting order when it is bound to a selected factory
+    /// (`Demand::visible_in`).
+    pub fn shown_in(&self, scope: &[u64]) -> bool {
+        match self {
+            Self::House => true,
+            Self::Factory(building) => scope.is_empty() || scope.binary_search(building).is_ok(),
+            Self::Demand(bound) => {
+                scope.is_empty() || bound.iter().any(|id| scope.binary_search(id).is_ok())
+            }
+        }
+    }
+}
+
 /// One queued item formatted for UI rendering.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueueItemView {
@@ -31,6 +59,7 @@ pub struct QueueItemView {
     pub display_name: String,
     pub queue_category: ProductionCategory,
     pub state: BuildQueueState,
+    pub source: QueueItemSource,
     /// Factory progress in steps (`0..=PRODUCTION_STEPS`, Factory `+0x24`, read by
     /// the sidebar through `0x004CA120`); `0` for a queued item.
     #[cfg(any(test, feature = "test-support"))]

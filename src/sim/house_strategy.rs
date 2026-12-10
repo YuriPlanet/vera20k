@@ -75,7 +75,6 @@ use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::production::{SellOrder, sell_back};
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::leave_team;
 use crate::sim::world::Simulation;
 
 /// `0x004FD918..0x004FD928`: `RandomRanged(1, 7) + 105`.
@@ -83,8 +82,7 @@ const RESCHEDULE_BASE_FRAMES: i32 = 105;
 /// `HouseClass::Update @ 0x004F8FBE..0x004F9032`: a computer house whose
 /// Strategy timer has expired runs [`building_strategy`], and the timer
 /// restarts at this frame with the delay it returns.
-#[doc(hidden)]
-pub fn update_strategy(
+pub(crate) fn update_strategy(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner: InternedId,
@@ -413,6 +411,16 @@ fn pick_enemy(
             ares,
             nearest_enemy,
         );
+        // The seed is the only place a house's first enemy appears, and a
+        // spectator match has no human to be angry at: without this line a
+        // dashboard showing two idle armies gives no clue whom they picked.
+        if let Some(enemy) = houses.get(&owner).and_then(|house| house.enemy_house()) {
+            log::info!(
+                "Enemy seed: {} takes {} as its enemy",
+                interner.resolve(owner),
+                interner.resolve(enemy)
+            );
+        }
     }
 }
 
@@ -663,12 +671,13 @@ pub(crate) fn all_to_hunt(
             );
             continue;
         }
-        leave_team(
-            sim.object_placement_scope_depth(),
+        let placement_scope_depth = sim.object_placement_scope_depth();
+        crate::sim::teams::leave_team(
+            placement_scope_depth,
             &mut sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.session,
-            &mut sim.team_script_vm,
+            &mut *sim.team_script_vm,
             &sim.houses,
             &mut sim.trigger_runtime,
             id,

@@ -50,6 +50,18 @@ committed entry is `tests/maps/radiation.map`; see `tests/maps/radiation.md`.
 scene: a human MCV and six engineers beside four neutral superweapon buildings
 and two power plants, with map-level Phobos and sidebar rules. The UIMD switch
 stays local; see `tests/maps/sw-sidebar.md`.
+
+`--ore-spawners` (with exactly two starts) writes the Phobos ore-spawner scene:
+three Tiberium-tree types on the same row, one stock control, one custom gem
+field, and one cell-suppressed particle. Its committed entry is
+`tests/maps/phobos-ore-spawners.map`; see `tests/maps/phobos-ore-spawners.md`.
+
+`--power-plant-enhancers` (with exactly two starts) writes the Phobos
+power-plant-enhancer scene: a human MCV and four engineers beside one neutral
+power plant and three neutral pillboxes that name it as their
+`PowerPlantEnhancer.PowerPlants`, with `Amount`, `Factor` and `MaxCount` keys.
+Capturing them shows the output steps; see
+`tests/maps/phobos-power-plant-enhancer.md`.
 """
 
 import argparse
@@ -230,6 +242,8 @@ def build_map(
     airstrike: bool = False,
     radiation: bool = False,
     sw_sidebar: bool = False,
+    ore_spawners: bool = False,
+    power_plant_enhancers: bool = False,
 ) -> str:
     if cell_array_width is None:
         cell_array_width = 512 if size <= 256 else 1024
@@ -255,6 +269,16 @@ def build_map(
         raise ValueError('a superweapon-sidebar map needs exactly two starts')
     if sw_sidebar and (battle is not None or airstrike or radiation):
         raise ValueError('a superweapon-sidebar map cannot also be a battle or colour scene')
+    if ore_spawners and starts != 2:
+        raise ValueError('an ore-spawner map needs exactly two starts')
+    if ore_spawners and (battle is not None or airstrike or radiation or sw_sidebar
+                         or power_plant_enhancers):
+        raise ValueError('an ore-spawner map cannot also be a battle or other scene')
+    if power_plant_enhancers and starts != 2:
+        raise ValueError('a power-plant-enhancer map needs exactly two starts')
+    if power_plant_enhancers and (battle is not None or airstrike or radiation or sw_sidebar
+                                  or ore_spawners):
+        raise ValueError('a power-plant-enhancer map cannot also be a battle or colour scene')
     cells = bytearray()
     for y in range(1, 2 * size):
         for x in range(1, 2 * size):
@@ -516,6 +540,52 @@ Armor=none
 [GAPOWR]
 Strength=100000
 '''
+    ore_spawners_text = ''
+    if ore_spawners:
+        sx, sy = start_cells[0]
+        placements = (
+            (sx + 6, sy, 'TIBTRE01'),
+            (sx + 12, sy, 'TIBTRE02'),
+            (sx + 18, sy, 'TIBTRE03'),
+        )
+        if not all(in_diamond(size, x, y) for x, y, _ in placements):
+            raise ValueError('ore-spawner scene needs eighteen cells to the right of start 0')
+        if any((x, y) in ore or (x, y) in trees for x, y, _ in placements):
+            raise ValueError('ore-spawner scene needs clear cells to the right of start 0')
+        terrain += ''.join(
+            f'{y * 1000 + x}={kind}\n' for x, y, kind in placements
+        )
+        name = 'VERA Phobos Ore Spawners Test'
+        home_cell = 'HomeCell=0\n'
+        ore_spawners_text = f'''
+[Header]
+Width={2 * size}
+Height={2 * size}
+StartX={sx}
+StartY={sy}
+NumberStartingPoints=2
+
+[Units]
+0=<human player>,AMCV,256,{sx - 6},{sy},64,Guard,None,0,-1,0,-1,1,0
+
+[TIBTRE01]
+AnimationRate=2
+AnimationProbability=1.0
+
+[TIBTRE02]
+AnimationRate=2
+AnimationProbability=1.0
+SpawnsTiberium.Type=1
+SpawnsTiberium.Range=2
+SpawnsTiberium.GrowthStage=6,10
+SpawnsTiberium.CellsPerAnim=3
+
+[TIBTRE03]
+AnimationRate=2
+AnimationProbability=1.0
+SpawnsTiberium.CellsPerAnim=0
+SpawnsTiberium.Particle=SmallGreySmoke
+'''
     sidebar_text = ''
     if sw_sidebar:
         sx, sy = start_cells[0]
@@ -595,7 +665,72 @@ Capturable=true
 Power=1000
 Strength=100000
 '''
-    if cell_array_width > 512 and not airstrike and not radiation and not sw_sidebar:
+    enhancer_text = ''
+    if power_plant_enhancers:
+        sx, sy = start_cells[0]
+        # One capturable power plant and three capturable pillboxes: the plant
+        # proves the base output, the pillboxes name it as their PowerPlants,
+        # and MaxCount=2 makes the third one observable as a no-op.
+        structures = (
+            ('GAPOWR', sx + 4, sy - 2),
+            ('GAPILL', sx + 10, sy - 2),
+            ('GAPILL', sx + 5, sy + 5),
+            ('GAPILL', sx + 9, sy - 7),
+        )
+        engineers = (
+            (sx + 4, sy + 3),
+            (sx + 10, sy + 2),
+            (sx + 5, sy + 8),
+            (sx + 9, sy - 10),
+        )
+        if not all(in_diamond(size, x, y) for _, x, y in structures):
+            raise ValueError('power-plant-enhancer scene needs clear cells to the right of start 0')
+        if not all(in_diamond(size, x, y) for x, y in engineers):
+            raise ValueError('power-plant-enhancer engineers need clear cells beside the buildings')
+        name = 'VERA Power Plant Enhancer Test'
+        structure_lines = '\n'.join(
+            f'{index}=Neutral,{kind},256,{x},{y},64,None,1,0,1,0,0,None,None,None,0,0'
+            for index, (kind, x, y) in enumerate(structures))
+        engineer_lines = '\n'.join(
+            f'{index}=<human player>,ENGINEER,256,{x},{y},64,Guard,None,0,-1,0,0,0'
+            for index, (x, y) in enumerate(engineers))
+        enhancer_text = f'''
+[Header]
+Width={2 * size}
+Height={2 * size}
+StartX={sx}
+StartY={sy}
+NumberStartingPoints=2
+
+[AudioVisual]
+ShowPowerPlantEnhancerRange=yes
+
+[Structures]
+{structure_lines}
+
+[Units]
+0=<human player>,AMCV,256,{sx - 6},{sy},64,Guard,None,0,-1,0,-1,1,0
+
+[Infantry]
+{engineer_lines}
+
+[GAPOWR]
+Capturable=true
+Power=200
+Strength=100000
+PowerPlant.DamageFactor=0.5
+
+[GAPILL]
+Capturable=true
+Strength=100000
+PowerPlantEnhancer.PowerPlants=GAPOWR
+PowerPlantEnhancer.Range=8
+PowerPlantEnhancer.Amount=100
+PowerPlantEnhancer.Factor=2.0
+PowerPlantEnhancer.MaxCount=2
+'''
+    if (cell_array_width > 512 and not airstrike and not radiation and not sw_sidebar
+            and not ore_spawners and not power_plant_enhancers):
         name = f'Large Size {size}x{size} - {len(start_cells)} Starts'
     waypoints = '\n'.join(
         f'{index}={ry * 1000 + rx}'
@@ -634,7 +769,7 @@ Level=0.032
 
 [IsoMapPack5]
 {pack_lzo(bytes(cells))}
-{battle_text}{airstrike_text}{radiation_text}{sidebar_text}'''
+{battle_text}{airstrike_text}{radiation_text}{ore_spawners_text}{sidebar_text}{enhancer_text}'''
 
 
 def main() -> None:
@@ -652,6 +787,10 @@ def main() -> None:
                         help='with exactly two starts: the Phobos multi-radiation-type scene')
     parser.add_argument('--sw-sidebar', action='store_true',
                         help='with exactly two starts: the Phobos superweapon-sidebar scene')
+    parser.add_argument('--ore-spawners', action='store_true',
+                        help='with exactly two starts: the Phobos ore-spawner scene')
+    parser.add_argument('--power-plant-enhancers', action='store_true',
+                        help='with exactly two starts: the Phobos power-plant-enhancer scene')
     parser.add_argument('--cell-array-width', type=int, choices=(512, 1024), default=None,
                         help='overlay encoding width (default: select from map Size)')
     parser.add_argument('--ore-fields', type=int, default=1,
@@ -675,6 +814,19 @@ def main() -> None:
         parser.error('--sw-sidebar needs exactly two starts')
     if args.sw_sidebar and (args.battle is not None or args.airstrike or args.radiation):
         parser.error('--sw-sidebar cannot be combined with --battle or colour scenes')
+    if args.ore_spawners and args.starts != 2:
+        parser.error('--ore-spawners needs exactly two starts')
+    if args.ore_spawners and (
+        args.battle is not None or args.airstrike or args.radiation or args.sw_sidebar
+        or args.power_plant_enhancers
+    ):
+        parser.error('--ore-spawners cannot be combined with another scene')
+    if args.power_plant_enhancers and args.starts != 2:
+        parser.error('--power-plant-enhancers needs exactly two starts')
+    if args.power_plant_enhancers and (
+            args.battle is not None or args.airstrike or args.radiation or args.sw_sidebar
+            or args.ore_spawners):
+        parser.error('--power-plant-enhancers cannot be combined with --battle or colour scenes')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     # Explicit LF: the map is committed and regenerated byte-identically, so
     # the writer must not follow the host platform's newline translation.
@@ -689,6 +841,8 @@ def main() -> None:
             airstrike=args.airstrike,
             radiation=args.radiation,
             sw_sidebar=args.sw_sidebar,
+            ore_spawners=args.ore_spawners,
+            power_plant_enhancers=args.power_plant_enhancers,
         ),
         encoding='ascii',
         newline='\n',

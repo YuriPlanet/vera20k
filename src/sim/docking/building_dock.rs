@@ -108,7 +108,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::radio::{self, RadioMessage, RadioPayload, RadioResponse};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -980,7 +980,7 @@ pub(crate) fn building_dock_cell(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -1239,7 +1239,7 @@ pub(crate) fn try_pending_entry(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -1751,7 +1751,7 @@ fn release_contact(
             &sim.debug_tools,
             &sim.fog,
             &sim.house_alliances,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
@@ -2185,7 +2185,7 @@ pub(crate) fn mission_repair(
                         &sim.session,
                         &mut sim.scenario_rng,
                         &mut sim.lifecycle_test_events,
-                        &sim.team_script_vm,
+                        &*sim.team_script_vm,
                         &sim.houses,
                         sim.map.zone_grid.as_ref(),
                         sim.map.path_grid.as_deref(),

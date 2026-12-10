@@ -77,7 +77,7 @@ fn ini_start_records(
     let registries: Vec<(String, i32)> = ext_modules
         .ini()
         .of(source, INI_REGISTRY)
-        .map(|r| (r.name.clone(), r.key))
+        .map(|r| (r.name().to_owned(), r.key()))
         .collect();
     for (list, key) in registries {
         let Some(section) = merged.section(&list) else {
@@ -105,7 +105,7 @@ fn ini_start_records(
     let keys: Vec<(String, i32, i32)> = ext_modules
         .ini()
         .of(source, INI_KEY)
-        .map(|r| (r.name.clone(), r.section, r.key))
+        .map(|r| (r.name().to_owned(), r.section(), r.key()))
         .collect();
     for (name, section, key) in keys {
         for (section_name, subject) in sections_of(rules, section) {
@@ -148,16 +148,12 @@ impl SimExtIniStart for Simulation {
         index: usize,
         budget: u64,
     ) -> Result<u64, Fault> {
-        let records = ini_start_records(
-            &mut self.ext_modules,
-            self.session.binary_frame(),
-            rules,
-            index,
-        );
+        let frame = self.session().binary_frame();
+        let records = ini_start_records(self.ext_modules_mut(), frame, rules, index);
         if records.is_empty() {
             return Ok(0);
         }
-        let capacity = ext_slots(&self.ext_modules)[index].module.batch_capacity();
+        let capacity = ext_slots(self.ext_modules())[index].module.batch_capacity();
         if capacity == 0 {
             return Err(Fault::Invalid(format!(
                 "{} INI start records need on_events and a vera.delivery area",

@@ -119,6 +119,10 @@ pub struct CountryRules {
     pub attach_effect_recreation_delays: Vec<i32>,
     /// `AttachEffect.AttachOnOwnerChange`; `None` inherits `[General]`.
     pub attach_effect_attach_on_owner_change: Option<bool>,
+    /// Phobos `HouseTypeExt::DisguiseBlinkingVisibility`: `None` inherits
+    /// `[General] DisguiseBlinkingVisibility`; `Some(AffectedHouse::NONE)`
+    /// is an explicit `none` audience. Read only through the Phobos switch.
+    pub disguise_blinking_visibility: Option<crate::rules::phobos_shields::AffectedHouse>,
     /// HouseType+148: ReadDouble511D0B -> FSTP float511D10, default1.0.
     /// Both base and purifier deposits read these exact retained float bits.
     pub income_mult: NativeF32Bits,
@@ -272,6 +276,7 @@ impl Default for CountryRules {
             attach_effect_initial_delays: Vec::new(),
             attach_effect_recreation_delays: Vec::new(),
             attach_effect_attach_on_owner_change: None,
+            disguise_blinking_visibility: None,
             income_mult: NativeF32Bits::ONE,
             armor_infantry_mult: 1.0,
             armor_units_mult: 1.0,
@@ -344,6 +349,23 @@ impl CountryRules {
                 section.read_phobos_nullable_bool(
                     "AttachEffect.AttachOnOwnerChange",
                     Self::default().attach_effect_attach_on_owner_change,
+                )
+            }),
+            // Phobos `HouseTypeExt::DisguiseBlinkingVisibility` is
+            // `Nullable<AffectedHouse>` read with allowNone=true: `<default>`
+            // clears it, while `none` is an explicit AffectedHouse::NONE.
+            disguise_blinking_visibility: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_string_with(
+                    "DisguiseBlinkingVisibility",
+                    0x40,
+                    None,
+                    |current, raw| {
+                        if raw.eq_ignore_ascii_case("<default>") {
+                            None
+                        } else {
+                            crate::rules::phobos_shields::AffectedHouse::parse(raw).or(current)
+                        }
+                    },
                 )
             }),
             // IncomeMult is a raw multiplier (NOT a percent). Round in f64 to avoid f32
@@ -866,7 +888,6 @@ pub struct RuleSet {
     fly_no_wobbles: Option<bool>,
     /// Phobos `[AudioVisual] ShowPowerPlantEnhancerRange=`: the rules switch
     /// for the placement-time enhancer rings.
-    #[cfg(feature = "phobos")]
     pub power_plant_enhancer: crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals,
     /// Phobos `[CombatDamage]` airburst/splits defaults, consumed by the
     /// projectile emitter's nullable type keys.
@@ -1091,10 +1112,8 @@ pub struct RuleSet {
     /// Process owner. Empty in builds without the capability.
     pub(crate) shield_types: crate::rules::phobos_shields::ShieldTypeCatalog,
     /// Phobos `[InsigniaTypes]` catalog.
-    #[cfg(feature = "phobos")]
     pub insignia_types: crate::rules::insignia_type::InsigniaTypeCatalog,
     /// Phobos `[General]`/`[AudioVisual]` insignia settings.
-    #[cfg(feature = "phobos")]
     pub phobos_draw_globals: crate::rules::insignia_type::PhobosDrawGlobals,
     /// Phobos shield globals: `[CombatDamage] ShieldApplyArmorMult` and
     /// `[AudioVisual] Shield.ConditionYellow/ConditionRed`.
@@ -1119,7 +1138,8 @@ pub struct RuleSet {
     /// Phobos AttachEffect globals (`[General]`).
     pub attach_effect_globals: crate::rules::attach_effect::AttachEffectGlobals,
     /// Phobos placement preview globals (`[AudioVisual] PlacementPreview*`).
-    #[cfg(feature = "phobos")]
+    /// Read in every build as Phobos keys; they act only while
+    /// [`Self::phobos`] is on.
     pub placement_preview_globals: crate::rules::phobos_placement_preview::PlacementPreviewGlobals,
     /// The player-colour conversion every launcher and loading-screen consumer
     /// reads, and the colours a lobby lists: `[SkirmishColors]` and Phobos

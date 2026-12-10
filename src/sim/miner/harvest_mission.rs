@@ -119,7 +119,7 @@ fn harvest_mission_step(
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &mut sim.houses,
             &mut sim.map,
             &mut sim.dirty_cells,

@@ -957,7 +957,7 @@ pub struct HouseState {
     /// `+0x565C`), owned by `sim::ai_team_creation`. Persisted and hashed
     /// (schema v238).
     #[serde(default)]
-    team_creation: crate::sim::ai_team_creation::HouseTeamCreation,
+    team_creation: crate::sim::teams::HouseTeamCreation,
     /// Native House bytes `+0x1EE`, `+0x1EF`, `+0x1F2`, and `+0x1F3`. All four
     /// persist, while Production, AutocreateAllowed, and AITriggersActive
     /// directly enter House CRC.
@@ -1142,8 +1142,7 @@ impl HouseState {
     }
 
     /// The base plan's anchor cell, written where the plan is (re)centred.
-    #[doc(hidden)]
-    pub fn anchor_base_plan(&mut self, cell: (u16, u16)) {
+    pub(crate) fn anchor_base_plan(&mut self, cell: (u16, u16)) {
         self.base_plan_center = cell;
     }
 
@@ -1260,8 +1259,7 @@ impl HouseState {
     }
 
     /// MultiplayPassive from the House's country ([`resolve_multiplay_passive`]).
-    #[doc(hidden)]
-    pub fn resolve_multiplay_passive(
+    pub(crate) fn resolve_multiplay_passive(
         &mut self,
         rules: &crate::rules::ruleset::RuleSet,
         country: Option<&str>,
@@ -1272,7 +1270,7 @@ impl HouseState {
     /// Harness Houses that sit the match out (the benchmark and synthetic
     /// digest worlds) take `MultiplayPassive`, which the defeat gate and the
     /// game-over alive scan skip. A native House takes it only from its
-    /// country at construction ([`Self::resolve_multiplay_passive`]); no
+    /// country at construction (`Self::resolve_multiplay_passive`); no
     /// native write changes it later.
     pub fn make_multiplay_passive(&mut self) {
         self.multiplay_passive = true;
@@ -1363,8 +1361,7 @@ impl HouseState {
 
     /// House50E000's explicit primary write, called at Unit7398CE and scenario
     /// launch. It does not recalculate radius or replace alternate/BasePlan cells.
-    #[doc(hidden)]
-    pub fn set_base_center(&mut self, cell: (u16, u16)) {
+    pub(crate) fn set_base_center(&mut self, cell: (u16, u16)) {
         self.base_center = Some(cell);
     }
 
@@ -1406,13 +1403,13 @@ impl HouseState {
         &mut self.economy
     }
 
-    pub(crate) fn team_creation_mut(
-        &mut self,
-    ) -> &mut crate::sim::ai_team_creation::HouseTeamCreation {
+    pub(crate) fn team_creation_mut(&mut self) -> &mut crate::sim::teams::HouseTeamCreation {
         &mut self.team_creation
     }
 
-    pub fn ai_production_mut(&mut self) -> &mut crate::sim::ai_base_building::HouseAiProduction {
+    pub(crate) fn ai_production_mut(
+        &mut self,
+    ) -> &mut crate::sim::ai_base_building::HouseAiProduction {
         &mut self.ai_production
     }
 
@@ -1422,7 +1419,8 @@ impl HouseState {
         &mut self.ai_unit_choices
     }
 
-    pub fn base_plan_mut(&mut self) -> &mut crate::sim::base_plan::BasePlanState {
+    /// The house's base plan, whose order VERA AI's commander changes.
+    pub(crate) fn base_plan_mut(&mut self) -> &mut crate::sim::base_plan::BasePlanState {
         &mut self.base_plan
     }
 
@@ -1708,8 +1706,7 @@ impl HouseState {
 
     /// Whether VERA AI's commander owns this house's unit orders and suppresses
     /// native computer auto-hijacks (`RespondToBaseAttack` and idle `AreaGuard`).
-    #[doc(hidden)]
-    pub fn commander_controls_units(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+    pub(crate) fn commander_controls_units(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         self.plays_commander()
             && self
                 .ai_rules(rules)
@@ -1730,8 +1727,7 @@ impl HouseState {
     /// Whether VERA AI's commander expands with MCVs, relocates MCVs to reach
     /// water for a Naval Yard, and selects among all live Construction Yards
     /// when placing Naval Yards and expansion Refineries.
-    #[doc(hidden)]
-    pub fn commander_expands_bases(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+    pub(crate) fn commander_expands_bases(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
         self.plays_commander()
             && self
                 .ai_rules(rules)
@@ -1747,7 +1743,7 @@ impl HouseState {
         !self.is_human && self.vera_commander.is_some()
     }
 
-    pub fn commander_uses_player_rules(&self, policy: RulePolicy) -> bool {
+    pub(crate) fn commander_uses_player_rules(&self, policy: RulePolicy) -> bool {
         policy.vera_commander_player_rules() && self.plays_commander()
     }
 
@@ -1801,8 +1797,7 @@ impl HouseState {
     }
 
     /// Resume the VERA team controller used before the Brutal commander.
-    #[doc(hidden)]
-    pub fn keep_team_ai(&mut self) {
+    pub(crate) fn keep_team_ai(&mut self) {
         self.vera_commander = None;
     }
 
@@ -1841,6 +1836,7 @@ impl HouseState {
         self.vera_commander.as_deref()
     }
 
+    /// VERA AI's commander state, which the commander updates after a think.
     pub fn vera_commander_mut(
         &mut self,
     ) -> Option<&mut crate::sim::commander_state::CommanderState> {
@@ -2033,7 +2029,7 @@ impl HouseState {
         &self.enemy_search_timer
     }
 
-    pub const fn team_creation(&self) -> &crate::sim::ai_team_creation::HouseTeamCreation {
+    pub const fn team_creation(&self) -> &crate::sim::teams::HouseTeamCreation {
         &self.team_creation
     }
 
@@ -3658,8 +3654,7 @@ pub struct BenchHandicap {
 
 impl BenchHandicap {
     /// The house's `IncomeMult` once the income cut is taken.
-    #[doc(hidden)]
-    pub fn income(
+    pub(crate) fn income(
         self,
         mult: crate::util::native_x87::NativeF32Bits,
     ) -> crate::util::native_x87::NativeF32Bits {
@@ -4118,6 +4113,56 @@ mod difficulty_tests {
     use super::{HouseDifficulty, HouseState, NativeF64Bits};
 
     #[test]
+    fn the_bench_income_cut_keeps_the_rest_of_the_income() {
+        use crate::sim::house_state::BenchHandicap;
+        use crate::util::native_x87::NativeF32Bits;
+        let mult = NativeF32Bits::from_bits(1.0f32.to_bits());
+        let kept = |cut| {
+            f32::from_bits(
+                BenchHandicap {
+                    income_cut: cut,
+                    ..Default::default()
+                }
+                .income(mult)
+                .bits(),
+            )
+        };
+        assert_eq!(kept(0), 1.0);
+        assert!((kept(10) - 0.9).abs() < 1e-6);
+        assert_eq!(kept(100), 0.0);
+        assert_eq!(kept(250), 0.0, "a cut past 100 takes all");
+    }
+
+    #[test]
+    fn commander_expands_bases_is_gated_by_profile_and_ini() {
+        use crate::rules::vera_ai::AiProfile;
+        use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+        use crate::sim::house_state::HouseDifficulty;
+
+        let rules_on = crate::rules::ruleset::RuleSet::from_ini(&clear_ground_ini(
+            "[Countries]\n0=Americans\n1=Russians\n[Americans]\nSide=GDI\n[Russians]\nSide=Nod\n",
+        ))
+        .unwrap();
+        let mut sim = rival_arena(&rules_on, 4);
+        let owner = sim.interner.get("Russians").unwrap();
+        {
+            let house = sim.houses.get_mut(&owner).unwrap();
+            house.set_difficulty_for_test(HouseDifficulty::Hard);
+            house.play_ai_profile(AiProfile::Vera, &rules_on, 0, 0);
+        }
+        assert!(sim.houses[&owner].commander_expands_bases(&rules_on));
+
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .play_ai_profile(AiProfile::Original, &rules_on, 0, 0);
+        assert!(
+            !sim.houses[&owner].commander_expands_bases(&rules_on),
+            "Original AI must never enable commander_expands_bases"
+        );
+    }
+
+    #[test]
     fn campaign_can_admit_country_difficulty_biases() {
         use crate::rules::ruleset::{CountryDifficultyBiases, GeneralRules};
         use crate::sim::scenario_session::ScenarioGameMode;
@@ -4439,5 +4484,28 @@ mod produced_total_tests {
             house.produced_total(&rules, ObjectCategory::Vehicle, true),
             2
         );
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl HouseState {
+    /// [`Self::initialize_scenario_parameters`] for a fixture's house.
+    pub fn initialize_scenario_parameters_for_test(
+        &mut self,
+        read: crate::map::houses::ScenarioHouseParameters,
+        campaign_player_difficulty: Option<HouseDifficulty>,
+        general: Option<&crate::rules::ruleset::GeneralRules>,
+    ) {
+        self.initialize_scenario_parameters(read, campaign_player_difficulty, general)
+    }
+
+    /// The house's team-creation state for a fixture to stage.
+    pub fn team_creation_mut_for_test(&mut self) -> &mut crate::sim::teams::HouseTeamCreation {
+        self.team_creation_mut()
+    }
+
+    /// [`Self::set_ai_triggers_active`] for a fixture's house.
+    pub fn set_ai_triggers_active_for_test(&mut self, active: bool) {
+        self.set_ai_triggers_active(active)
     }
 }

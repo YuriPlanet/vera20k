@@ -9,18 +9,13 @@
 //! says the team has reached it. The persistent close-enough and end-mode
 //! values are `TeamExt` state, not per-action state.
 
-use super::{
-    RuleSet, Simulation, TeamTarget, team_leader, team_mission_threat, team_phobos_move_mission,
-};
+use crate::sim::team_script_vm::passes::TeamRosterVm;
+use super::{RuleSet, Simulation, TeamTarget, team_leader, team_phobos_move_mission};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::combat::{PhobosTargetType, TargetKind, ThreatOrder};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
-use crate::sim::team_script_vm::orders::{
-    team_member_clear_target, team_member_queue_mission, team_member_queue_mission_starting,
-    team_member_set_destination, team_member_set_destination_keeping_queue,
-};
 use crate::sim::team_script_vm::team_ai::team_member_initiated;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::FrameEffects;
@@ -29,7 +24,7 @@ use crate::sim::world::FrameEffects;
 /// `[AITargetTypes]` index; `random` narrows it to one entry; `pick_allies`
 /// chooses the friendly variants.
 #[derive(Clone, Copy)]
-struct MoveProfile {
+pub(crate) struct MoveProfile {
     order: ThreatOrder,
     list: bool,
     random: bool,
@@ -69,18 +64,91 @@ fn move_profile(action_id: i32) -> Option<MoveProfile> {
 /// What one `Mission_Move` visit gets before it writes the focus: a target, a
 /// no-target completion, a list line that must stay put, or a random-list line
 /// whose failed draw steps at once.
-enum MoveAcquire {
+pub(crate) enum MoveAcquire {
     Target(u64),
     NoTarget,
     Stay,
     Finish,
 }
 
-impl Simulation {
+/// Phobos' move actions over the world.
+pub(crate) trait SimTeamPhobosMove {
+    fn team_action_phobos_modify_target_distance(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        rules: &RuleSet,
+    );
+
+    fn team_action_phobos_set_move_mission_end_mode(&mut self, team_id: u64, argument: i32);
+
+    fn team_action_phobos_move(
+        &mut self,
+        team_id: u64,
+        action_id: i32,
+        argument: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn phobos_move_acquire(
+        &mut self,
+        team_id: u64,
+        leader: u64,
+        first_owner: Option<InternedId>,
+        argument: i32,
+        profile: MoveProfile,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) -> MoveAcquire;
+
+    fn phobos_move_random_list_index(
+        &mut self,
+        list_index: i32,
+        pick_allies: bool,
+        first_owner: InternedId,
+        rules: &RuleSet,
+    ) -> Option<usize>;
+
+    fn phobos_move_kick_out_location(
+        &mut self,
+        target_id: u64,
+        passenger_id: u64,
+        rules: &RuleSet,
+    ) -> Option<(i16, i16)>;
+
+    fn phobos_move_clear_member(&mut self, member: u64, rules: &RuleSet);
+
+    fn phobos_move_set_destination(
+        &mut self,
+        member: u64,
+        destination: Option<TeamTarget>,
+        rules: &RuleSet,
+        keep_queue: bool,
+    );
+
+    fn phobos_move_queue(&mut self, member: u64, mission: MissionType, rules: &RuleSet);
+
+    fn phobos_move_queue_starting(&mut self, member: u64, mission: MissionType, rules: &RuleSet);
+
+    fn phobos_move_mission_end_status(
+        &mut self,
+        team_id: u64,
+        focus: TeamTarget,
+        has_leader: bool,
+        mode: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool;
+}
+
+impl SimTeamPhobosMove for Simulation {
     /// `ScriptExt::SetCloseEnoughDistance` (action 12001): a positive
     /// argument is a cell count; a non-positive one restores
     /// `[General] CloseEnough=` / `LeptonsPerCell`.
-    pub fn team_action_phobos_modify_target_distance(
+    fn team_action_phobos_modify_target_distance(
         &mut self,
         team_id: u64,
         argument: i32,
@@ -91,7 +159,7 @@ impl Simulation {
         } else {
             f64::from(rules.general.close_enough) / 256.0
         };
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+        if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
             team.phobos_move_close_enough = Some(
                 crate::util::native_x87::NativeF64Bits::from_bits(distance.to_bits()),
             );
@@ -101,12 +169,8 @@ impl Simulation {
 
     /// `ScriptExt::SetMoveMissionEndMode` (action 12002): only 0..=2 is
     /// stored; an invalid argument leaves the previous mode untouched.
-    pub fn team_action_phobos_set_move_mission_end_mode(
-        &mut self,
-        team_id: u64,
-        argument: i32,
-    ) {
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+    fn team_action_phobos_set_move_mission_end_mode(&mut self, team_id: u64, argument: i32) {
+        if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
             if (0..=2).contains(&argument) {
                 team.phobos_move_mission_end_mode = argument;
             }
@@ -114,7 +178,7 @@ impl Simulation {
         }
     }
 
-    pub fn team_action_phobos_move(
+    fn team_action_phobos_move(
         &mut self,
         team_id: u64,
         action_id: i32,
@@ -129,7 +193,7 @@ impl Simulation {
         if !rules.phobos() {
             return;
         }
-        let frame = self.session.binary_frame() as i32;
+        let frame = self.session().binary_frame() as i32;
 
         // `Mission_Move` 13–27: an in-progress pause keeps the line. Both
         // 30-frame starts further down are guarded by `Completed()` on a timer
@@ -137,7 +201,7 @@ impl Simulation {
         // `12000` only stores the attempt count and does not start it either.
         // They are kept in source order like the attack action.
         let no_wait_loop = {
-            let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
+            let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) else {
                 return;
             };
             if team.phobos_wait_no_target_counter > 0 {
@@ -155,7 +219,7 @@ impl Simulation {
             }
         };
 
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
             return;
         };
         let members: Vec<(usize, u64)> = team
@@ -167,15 +231,15 @@ impl Simulation {
             .collect();
         let first_unit = members.first().map(|(_, id)| *id);
         let first_owner =
-            first_unit.and_then(|id| self.substrate.entities.get(id).map(|entity| entity.owner()));
+            first_unit.and_then(|id| self.entities().get(id).map(|entity| entity.owner()));
         let aircraft_without_ammo = members.iter().any(|(_, id)| {
-            self.substrate.entities.get(*id).is_some_and(|entity| {
+            self.entities().get(*id).is_some_and(|entity| {
                 entity.is_alive()
                     && !entity.in_limbo()
                     && entity.category() == crate::map::entities::EntityCategory::Aircraft
-                    && !in_air(entity, self.map.resolved_terrain.as_ref())
+                    && !in_air(entity, self.resolved_terrain())
                     && self
-                        .interner
+                        .interner()
                         .object_type(entity.type_ref(), rules)
                         .is_some_and(|object| {
                             object.airport_bound
@@ -186,22 +250,21 @@ impl Simulation {
 
         let leader = team_leader(
             self.object_placement_scope_depth(),
-            &self.substrate.entities,
-            &self.interner,
-            &self.team_script_vm,
+            self.entities(),
+            self.interner(),
+            self.team_script_vm().vm(),
             team_id,
             rules,
         );
         let leader_available = leader.is_some_and(|id| {
-            self.substrate
-                .entities
+            self.entities()
                 .get(id)
                 .is_some_and(|entity| unit_available(entity))
         });
         if !leader_available || aircraft_without_ammo {
             // `Mission_Move` 63–95: clear the saved pick, a positive close
             // enough value and any pending wait, then step to the next line.
-            if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+            if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
                 team.phobos_attack_item = None;
                 if close_enough(team) > 0.0 {
                     team.phobos_move_close_enough = None;
@@ -220,18 +283,20 @@ impl Simulation {
         };
 
         let focus = self
-            .team_script_vm
+            .team_script_vm()
+            .vm()
             .teams
             .get(&team_id)
             .and_then(|team| match team.focus {
-                Some(TeamTarget::Object(id)) if self.substrate.entities.get(id).is_some() => {
+                Some(TeamTarget::Object(id)) if self.entities().get(id).is_some() => {
                     Some(TeamTarget::Object(id))
                 }
                 _ => None,
             });
         if let Some(focus) = focus {
             let mode = self
-                .team_script_vm
+                .team_script_vm()
+                .vm()
                 .teams
                 .get(&team_id)
                 .map_or(0, |team| team.phobos_move_mission_end_mode);
@@ -244,7 +309,7 @@ impl Simulation {
                 registry,
                 frame_effects,
             ) {
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
                     team.phobos_move_mission_end_mode = 0;
                     team.phobos_attack_item = None;
                     if close_enough(team) >= 0.0 {
@@ -268,7 +333,7 @@ impl Simulation {
         match acquire {
             MoveAcquire::Stay => return,
             MoveAcquire::Finish => {
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
                     team.advance_pending = true;
                 }
                 return;
@@ -276,7 +341,7 @@ impl Simulation {
             MoveAcquire::NoTarget => {
                 // `Mission_Move` 171–207. `Completed()` on the never-started
                 // timer is false, so both 30-frame arms below are skipped.
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
                     if !no_wait_loop && team.phobos_wait_no_target_timer.completed(frame) {
                         team.phobos_wait_no_target_counter = 30;
                         team.phobos_wait_no_target_timer = CdTimer::started(frame, 30);
@@ -297,14 +362,12 @@ impl Simulation {
                 return;
             }
             MoveAcquire::Target(target_id) => {
-                let Some(target) = self.substrate.entities.get(target_id) else {
+                let Some(target) = self.entities().get(target_id) else {
                     return;
                 };
                 let target_cell = (target.position.rx(), target.position.ry());
                 let target_water = self
-                    .map
-                    .resolved_terrain
-                    .as_ref()
+                    .resolved_terrain()
                     .and_then(|terrain| terrain.cell(target_cell.0, target_cell.1))
                     .is_some_and(|cell| {
                         cell.land_type == crate::rules::terrain_rules::LandType::Water.as_index()
@@ -312,17 +375,17 @@ impl Simulation {
                 // The focus is a team-level Techno pointer; the destination
                 // below is set per member. The naval arm reads the target
                 // cell; only the ordinary arm runs the kick-out search.
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
                     team.focus = Some(TeamTarget::Object(target_id));
                     team.phobos_wait_no_target_attempts = 0;
                     team.phobos_wait_no_target_timer = CdTimer::default();
                     team.phobos_wait_no_target_counter = 0;
                 }
                 for (_, member) in members {
-                    let Some(entity) = self.substrate.entities.get(member) else {
+                    let Some(entity) = self.entities().get(member) else {
                         continue;
                     };
-                    let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
+                    let Some(object) = self.interner().object_type(entity.type_ref(), rules) else {
                         continue;
                     };
                     if !unit_available(entity) {
@@ -332,7 +395,7 @@ impl Simulation {
                     let aircraft_ready = entity.category()
                         == crate::map::entities::EntityCategory::Aircraft
                         && entity.ammo().is_some_and(|ammo| ammo.current() > 0)
-                        && !in_air(entity, self.map.resolved_terrain.as_ref());
+                        && !in_air(entity, self.resolved_terrain());
                     if underwater_land_target && !target_water {
                         self.phobos_move_clear_member(member, rules);
                         // `QueueMission(Mission::Area_Guard, true)`, not a
@@ -341,7 +404,7 @@ impl Simulation {
                         continue;
                     }
                     self.phobos_move_clear_member(member, rules);
-                    let _ = self.substrate.mission_assign_exact(
+                    let _ = self.mission_assign_exact(
                         member,
                         MissionId::from_known(MissionType::Guard),
                         frame as u32,
@@ -384,7 +447,8 @@ impl Simulation {
         if profile.list {
             if profile.random {
                 let saved = self
-                    .team_script_vm
+                    .team_script_vm()
+                    .vm()
                     .teams
                     .get(&team_id)
                     .and_then(|team| team.phobos_attack_item);
@@ -417,7 +481,7 @@ impl Simulation {
                     ) else {
                         return MoveAcquire::NoTarget;
                     };
-                    if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                    if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
                         team.phobos_attack_item = Some(chosen);
                     }
                     list_index = Some(index);
@@ -437,7 +501,7 @@ impl Simulation {
             } else {
                 // `Mission_Move_List` clears the saved random entry before
                 // checking the list.
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
                     team.phobos_attack_item = None;
                 }
                 let Ok(index) = usize::try_from(argument) else {
@@ -458,42 +522,16 @@ impl Simulation {
             PhobosTargetType::from_argument(argument)
         };
         let mission = team_phobos_move_mission(
-            &self.team_script_vm,
+            self.team_script_vm().vm(),
             team_id,
             target,
             list_index,
             profile.order,
             profile.pick_allies,
             first_owner,
-            &self.houses,
+            self.houses(),
         );
-        let found = team_mission_threat(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &mut self.substrate,
-            &self.bombs,
-            &self.interner,
-            &self.type_tech_levels,
-            &self.terrain_objects,
-            &self.session,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &self.active_wave_links,
-            &self.team_script_vm,
-            &self.houses,
-            &mut self.scan_batch,
-            self.map.zone_grid.as_ref(),
-            self.map.path_grid.as_deref(),
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            self.map.bridge_state.as_ref(),
-            &self.power_states,
-            leader,
-            mission,
-            rules,
-            registry,
-        );
+        let found = self.direct_greatest_threat(rules, registry, leader, mission);
         match found {
             Some(TargetKind::Entity(id)) => MoveAcquire::Target(id),
             _ => MoveAcquire::NoTarget,
@@ -518,17 +556,17 @@ impl Simulation {
             return None;
         }
         let mut valid = Vec::new();
-        for entity in self.substrate.entities.values_sorted() {
+        for entity in self.entities().values_sorted() {
             if !unit_available(entity) {
                 continue;
             }
             let allied =
-                self.house_alliances
-                    .is_allied(&self.interner, first_owner, entity.owner());
+                self.house_alliances()
+                    .is_allied(self.interner(), first_owner, entity.owner());
             if pick_allies != allied {
                 continue;
             }
-            let Some(object) = self.interner.object_type(entity.type_ref(), rules) else {
+            let Some(object) = self.interner().object_type(entity.type_ref(), rules) else {
                 continue;
             };
             if let Some(index) = names
@@ -541,9 +579,7 @@ impl Simulation {
         if valid.is_empty() {
             return None;
         }
-        let draw = self
-            .scenario_rng
-            .next_range_u32_inclusive(0, (valid.len() - 1) as u32);
+        let draw = self.scenario_random_u32(0, (valid.len() - 1) as u32);
         valid.get(draw as usize).copied()
     }
 
@@ -561,9 +597,9 @@ impl Simulation {
         passenger_id: u64,
         rules: &RuleSet,
     ) -> Option<(i16, i16)> {
-        let target = self.substrate.entities.get(target_id)?;
-        let passenger = self.substrate.entities.get(passenger_id)?;
-        let passenger_object = self.interner.object_type(passenger.type_ref(), rules)?;
+        let target = self.entities().get(target_id)?;
+        let passenger = self.entities().get(passenger_id)?;
+        let passenger_object = self.interner().object_type(passenger.type_ref(), rules)?;
         let (speed_type, movement_zone) =
             if passenger.category() == crate::map::entities::EntityCategory::Aircraft {
                 (
@@ -583,15 +619,15 @@ impl Simulation {
             let Some(cell) = crate::sim::find_nearby_cell::nearby_passable_cell(
                 self.playfield_bounds(),
                 self.playfield_size_height(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.terrain_objects,
-                self.map.zone_grid.as_ref(),
-                self.map.path_grid.as_deref(),
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                self.session.binary_frame(),
+                self.occupancy(),
+                self.raw_cell_occupation(),
+                self.entities(),
+                self.terrain_objects(),
+                self.zone_grid(),
+                self.path_grid(),
+                self.resolved_terrain(),
+                self.overlay_grid(),
+                self.session().binary_frame(),
                 seed,
                 crate::sim::find_nearby_cell::NearbyArgs {
                     passability: crate::sim::find_nearby_cell::PassabilityArgs {
@@ -615,31 +651,15 @@ impl Simulation {
             };
             let candidate = (cell.0 as i16, cell.1 as i16);
             last_candidate = Some(candidate);
-            if crate::sim::world::mover_can_enter(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
-                &self.substrate.slave_managers,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.debug_tools,
-                &self.fog,
-                &self.house_alliances,
-                &self.team_script_vm,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                &self.ares_firestorm,
-                target_id,
-                candidate,
-                crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-                crate::sim::movement::infantry_entry::EntryQueryMode::SkipLocomotor,
-                rules,
-            )
-            .is_ok_and(|code| code == 0)
+            if self
+                .mover_can_enter(
+                    target_id,
+                    candidate,
+                    crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
+                    crate::sim::movement::infantry_entry::EntryQueryMode::SkipLocomotor,
+                    rules,
+                )
+                .is_ok_and(|code| code == 0)
             {
                 return Some(candidate);
             }
@@ -655,20 +675,7 @@ impl Simulation {
     /// Guard. The destination is the closest free seat the Phobos kick-out
     /// search finds, or the target's cell when none is found.
     fn phobos_move_clear_member(&mut self, member: u64, rules: &RuleSet) {
-        team_member_clear_target(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            member,
-            rules,
-        );
+        self.team_member_clear_target(member, rules);
         self.phobos_move_set_destination(member, None, rules, false);
     }
 
@@ -679,56 +686,19 @@ impl Simulation {
         rules: &RuleSet,
         keep_queue: bool,
     ) {
-        let setter = if keep_queue {
-            team_member_set_destination_keeping_queue
+        if keep_queue {
+            self.team_member_set_destination_keeping_queue(member, destination, rules);
         } else {
-            team_member_set_destination
-        };
-        setter(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            member,
-            destination,
-            rules,
-        );
+            self.team_member_set_destination(member, destination, rules);
+        }
     }
 
     fn phobos_move_queue(&mut self, member: u64, mission: MissionType, rules: &RuleSet) {
-        team_member_queue_mission(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.substrate.miners,
-            &self.interner,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            member,
-            mission,
-            rules,
-        );
+        self.team_member_queue_mission(member, mission, rules);
     }
 
     fn phobos_move_queue_starting(&mut self, member: u64, mission: MissionType, rules: &RuleSet) {
-        team_member_queue_mission_starting(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.substrate.miners,
-            &self.interner,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            member,
-            mission,
-            rules,
-        );
+        self.team_member_queue_mission_starting(member, mission, rules);
     }
 
     /// `ScriptExt::MoveMissionEndStatus` (`Ext/Script/Body.cpp` 735–835). Mode
@@ -752,12 +722,12 @@ impl Simulation {
         if mode < 0 || (mode != 2 && mode != 1 && !has_leader) {
             return false;
         }
-        let Some(focus_entity) = self.substrate.entities.get(focus_id) else {
+        let Some(focus_entity) = self.entities().get(focus_id) else {
             return false;
         };
         let focus_cell_x = focus_entity.position.rx();
         let focus_cell_y = focus_entity.position.ry();
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
             return false;
         };
         let close = if close_enough(team) > 0.0 {
@@ -774,7 +744,7 @@ impl Simulation {
             .collect();
         let mut force_next = mode == 2;
         for (position, member) in members {
-            let Some(entity) = self.substrate.entities.get(member) else {
+            let Some(entity) = self.entities().get(member) else {
                 continue;
             };
             if !unit_available(entity)
@@ -787,10 +757,10 @@ impl Simulation {
                 crate::sim::combat::object_distance_to(
                     member,
                     &TargetKind::Cell(focus_cell_x, focus_cell_y),
-                    &self.substrate.entities,
-                    &self.terrain_objects,
-                    &self.projectiles,
-                    self.map.resolved_terrain.as_ref(),
+                    self.entities(),
+                    self.terrain_objects(),
+                    self.projectiles(),
+                    self.resolved_terrain(),
                 )
                 .unwrap_or(i32::MAX),
             );
@@ -838,7 +808,12 @@ impl Simulation {
                             self.phobos_move_queue(member, MissionType::Move, rules);
                         }
                     } else {
-                        if team_member_initiated(&self.team_script_vm, team_id, position, member) {
+                        if team_member_initiated(
+                            self.team_script_vm().vm(),
+                            team_id,
+                            position,
+                            member,
+                        ) {
                             force_next = true;
                         }
                         if aircraft && ammo <= 0 {

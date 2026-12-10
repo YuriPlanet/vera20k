@@ -138,7 +138,7 @@ impl Veterancy {
 
     /// `VeterancyStruct::SetRookie @ 0x00750080`: store 0.0f (its byte
     /// argument is unused, `0x00750080..0x00750088`).
-    pub fn set_rookie(&mut self) {
+    pub(crate) fn set_rookie(&mut self) {
         self.raw = NativeF32Bits::POSITIVE_ZERO;
     }
 
@@ -199,7 +199,7 @@ impl Veterancy {
     /// and the victim's own rank multiplier. Which object is the recipient is
     /// decided by the caller (`record_kill::award_kill_experience`), which walks the
     /// native redirection chain.
-    pub fn award_kill(
+    pub(crate) fn award_kill(
         &mut self,
         recipient_cost: i32,
         points: i32,
@@ -316,6 +316,53 @@ impl Veterancy {
             floored
         };
         self.raw = X87::store_f32_masked_chop(stored);
+        true
+    }
+}
+
+impl crate::sim::world::Simulation {
+    /// A Wasm module's `AddExperience`: `VeterancyClass::Add` (`0x0074FF50`)
+    /// as a kill worth `points` would add it to object `id`, at the object's
+    /// own Cost. `false` when there is no such object or its type is not
+    /// Trainable.
+    pub fn award_experience(
+        &mut self,
+        id: u64,
+        points: i32,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> bool {
+        let object = self.substrate.entities.get(id).and_then(|entity| {
+            crate::sim::world::entity_object_type(&self.interner, entity, rules)
+        });
+        let Some(object) = object.filter(|object| object.trainable) else {
+            return false;
+        };
+        let cost = rules.cost_of(object, None);
+        if let Some(entity) = self.substrate.entities.get_mut(id) {
+            entity.veterancy.award_kill(
+                cost,
+                points,
+                true,
+                rules.general.veteran_ratio,
+                rules.general.veteran_cap,
+            );
+        }
+        true
+    }
+
+    /// Sets object `id`'s rank outright, as VeterancyStruct's SetRookie,
+    /// SetVeteran and SetElite do; the next AI_Update sample announces a
+    /// promotion as it does for a crate's. `false` when there is no such
+    /// object.
+    pub fn set_rank(&mut self, id: u64, rank: VeterancyRank) -> bool {
+        let Some(entity) = self.substrate.entities.get_mut(id) else {
+            return false;
+        };
+        match rank {
+            VeterancyRank::Rookie => entity.veterancy.set_rookie(),
+            VeterancyRank::Veteran => entity.veterancy.set_veteran(),
+            VeterancyRank::Elite => entity.veterancy.set_elite(),
+        }
         true
     }
 }

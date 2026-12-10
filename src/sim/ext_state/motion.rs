@@ -63,7 +63,7 @@
 //! mission stay, and its locomotor carries on from where the push left it.
 //! A new `Push` replaces the object's push; a refused step, a `Teleport`,
 //! a `Convert` or the object leaving ends it. A push is kept per object in
-//! [`ModuleMotions`] (saved and hashed while one runs) and waits while the
+//! `ModuleMotions` (saved and hashed while one runs) and waits while the
 //! object is not a mover here (in a transport, warping, a step in flight).
 //!
 //! `SetFacing` (100045, code 1045): `value` the body facing 0..255; the
@@ -125,7 +125,7 @@ use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
 use crate::sim::movement::track_process::TrackFamily;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -146,7 +146,7 @@ const PUSH_LEPTONS_PER_FRAME: u64 = 64;
 
 /// The pushes in progress (module docs), by object creation serial.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct ModuleMotions {
+pub(crate) struct ModuleMotions {
     pushes: BTreeMap<u64, Push>,
 }
 
@@ -165,7 +165,8 @@ impl ModuleMotions {
         self.pushes.is_empty()
     }
 
-    pub fn end_push(&mut self, id: u64) {
+    /// Ends `id`'s module push, if it has one.
+    pub(crate) fn end_push(&mut self, id: u64) {
         if !self.pushes.is_empty() {
             self.pushes.remove(&id);
         }
@@ -339,7 +340,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -380,7 +381,7 @@ impl Simulation {
             &self.fog,
             &self.house_alliances,
             &mut self.lifecycle_test_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &mut self.houses,
             &mut self.map,
             &mut self.power_states,
@@ -434,7 +435,7 @@ fn module_ground_step(
     fog: &FogState,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     map: &mut WorldMap,
     power_states: &mut PowerStates,
@@ -569,8 +570,35 @@ fn module_ground_step(
     }
 }
 
-/// `Push` on object `id` toward `cell` (module docs).
-pub fn start_module_push(
+impl Simulation {
+    /// `Push` on object `id` toward `cell` (module docs): `force` leptons
+    /// toward it (away when negative) over `frames` frames.
+    pub fn start_module_push(
+        &mut self,
+        id: u64,
+        cell: (i16, i16),
+        force: i64,
+        frames: i64,
+    ) -> Status {
+        start_module_push(
+            &mut self.substrate.entities,
+            &mut self.ext_modules,
+            id,
+            cell,
+            force,
+            frames,
+        )
+    }
+
+    /// `SetFacing` on object `id` (module docs).
+    pub fn module_set_facing(&mut self, id: u64, facing: u8) -> Status {
+        let frame = self.session.binary_frame();
+        module_set_facing(&mut self.substrate.entities, frame, id, facing)
+    }
+}
+
+/// [`Simulation::start_module_push`] over the stores it touches.
+fn start_module_push(
     entities: &mut EntityStore,
     ext_modules: &mut ExtModules,
     id: u64,
@@ -614,13 +642,8 @@ pub fn start_module_push(
     Status::Ok
 }
 
-/// `SetFacing` on object `id` (module docs).
-pub fn module_set_facing(
-    entities: &mut EntityStore,
-    binary_frame: u32,
-    id: u64,
-    facing: u8,
-) -> Status {
+/// [`Simulation::module_set_facing`] over the entities.
+fn module_set_facing(entities: &mut EntityStore, binary_frame: u32, id: u64, facing: u8) -> Status {
     let live = match entities.get(id) {
         None => return Status::Gone,
         Some(entity) => entity.lifecycle.object_alive() && !entity.lifecycle.in_limbo(),

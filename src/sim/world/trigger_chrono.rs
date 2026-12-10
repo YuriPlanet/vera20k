@@ -78,7 +78,7 @@ impl Simulation {
                     &self.debug_tools,
                     &self.fog,
                     &self.house_alliances,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
                     self.map.overlay_grid.as_ref(),
@@ -116,7 +116,7 @@ impl Simulation {
 
 /// The coordinate House50D6D0 hands WarpTo for `cell`; a Wasm module's
 /// `Teleport` uses it too.
-pub fn chrono_warp_coord(
+pub(crate) fn chrono_warp_coord(
     substrate: &ObjectSubstrate,
     interner: &StringInterner,
     rng: &mut SimRng,
@@ -139,7 +139,7 @@ pub fn chrono_warp_coord(
         //50D93B passes priority0/false/false to original481180.
         //Its existing owner pays any sub-cell RNG, even if WarpTo
         //subsequently refuses. A null result is the zero coordinate.
-        coord = crate::sim::world::Simulation::place_infantry_spot_in_cell(
+        coord = crate::sim::movement::bump_crush::place_infantry_spot_in_cell(
             interner,
             &mut *rng,
             substrate,
@@ -151,4 +151,36 @@ pub fn chrono_warp_coord(
         .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 });
     }
     Ok(coord)
+}
+
+impl Simulation {
+    /// A module `Teleport` of foot object `id` to `cell`: the coordinate
+    /// House50D6D0 hands WarpTo (`chrono_warp_coord`), the warp
+    /// (`Self::foot_chrono_warp_to`) and the call follow-ups it leaves; a
+    /// module `Push` on the object ends with the warp. Whether it warped.
+    pub fn chrono_warp_to_cell(
+        &mut self,
+        id: u64,
+        cell: (i16, i16),
+        infantry: bool,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> Result<bool, String> {
+        let coord = chrono_warp_coord(
+            &self.substrate,
+            &self.interner,
+            &mut self.scenario_rng,
+            &self.map.resolved_terrain,
+            cell,
+            infantry,
+            rules,
+        )?;
+        let warped = self.foot_chrono_warp_to(id, coord, rules, registry, effects);
+        self.apply_call_follow_ups(rules, effects);
+        if matches!(warped, Ok(true)) {
+            self.ext_modules.motions_mut().end_push(id);
+        }
+        warped
+    }
 }

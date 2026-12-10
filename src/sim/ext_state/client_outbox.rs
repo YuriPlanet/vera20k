@@ -39,7 +39,7 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::Simulation;
 
 /// The event kinds `SimEvent` forwards (RFC 0001 section 10).
-pub const CLIENT_FORWARDED_EVENTS: [i32; 6] = [
+pub(crate) const CLIENT_FORWARDED_EVENTS: [i32; 6] = [
     EVENT_COMMANDED,
     EVENT_ORDER_REFUSED,
     EVENT_TAKE_DAMAGE,
@@ -91,7 +91,7 @@ impl ClientOutbox {
         push_bounded(&mut self.notifies, notify);
     }
 
-    pub fn push_sim_event(&mut self, event: ClientSimEvent) {
+    pub(super) fn push_sim_event(&mut self, event: ClientSimEvent) {
         push_bounded(&mut self.sim_events, event);
     }
 }

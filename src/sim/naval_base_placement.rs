@@ -29,7 +29,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 /// gamemd-derived: `HouseClass__AI_FindBasePlacement @ 0x005060B0`, naval
 /// branch `0x005060E8..0x00506213`; type selection delegates to
 /// `HouseClass__FirstBuildableFromArray @ 0x005051E0`.
-pub fn find_naval_base_placement(
+pub(crate) fn find_naval_base_placement(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,

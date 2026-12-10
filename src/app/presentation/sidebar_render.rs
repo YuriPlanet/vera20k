@@ -828,6 +828,11 @@ fn refresh_projection(
             &match_state.match_presentation,
             settings,
         ),
+        factory_scope: crate::app::input::per_factory::selected_factories(
+            &match_state.sim_runtime,
+            &match_state.input,
+            &crate::app::input::per_factory::factory_slots(&match_state.sim_runtime),
+        ),
     };
     // The gadget refresh runs this on every service pass, several per game
     // frame; while the inputs, strips and Factory links all hold, the view
@@ -879,6 +884,29 @@ fn build_view(
     inputs: &SidebarViewInputs,
     owner: crate::sim::intern::InternedId,
 ) -> SidebarView {
+    // VERA `PerFactoryQueues=yes`: with factories selected, each category's
+    // cameos count only the selected factories' products and the orders
+    // bound to them.
+    let scoped_items: Vec<crate::sim::production::QueueItemView>;
+    let queue_items: &[crate::sim::production::QueueItemView] = if inputs.factory_scope.is_empty() {
+        &inputs.sim.queue_items
+    } else {
+        scoped_items = inputs
+            .sim
+            .queue_items
+            .iter()
+            .filter(|item| {
+                let scope = crate::ui::per_factory::category_scope(
+                    &inputs.sim.factory_slots,
+                    &inputs.factory_scope,
+                    item.queue_category,
+                );
+                item.source.shown_in(&scope)
+            })
+            .cloned()
+            .collect();
+        &scoped_items
+    };
     let mut view = sidebar::build_sidebar_view_with_spec(
         inputs.spec,
         inputs.frame,
@@ -887,7 +915,7 @@ fn build_view(
         inputs.sim.power_produced,
         inputs.sim.power_drained,
         inputs.button_sizes[0],
-        &inputs.sim.queue_items,
+        queue_items,
         &inputs.sim.build_options,
         &inputs.sim.ready_buildings,
         inputs.armed.as_ref(),
@@ -915,7 +943,7 @@ fn build_view(
         &mut view,
         inputs.spec,
         &inputs.grids,
-        &inputs.sim.queue_items,
+        queue_items,
         &inputs.sim.build_options,
         &inputs.sim.ready_buildings,
         inputs.armed.as_ref(),

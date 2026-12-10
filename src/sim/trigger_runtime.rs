@@ -377,13 +377,14 @@ mod untriggered;
 
 pub use untriggered::{StockActionCall, StockReference, StockReferenceKind};
 
+pub use module_events::StockInput;
+pub use module_events::value_names_house;
 pub use module_events::{
-    StockClass, StockInput, StockReading, stock_class, stock_poll_due, value_filters_actor_house,
-    value_names_house,
+    StockClass, StockReading, stock_class, stock_poll_due, value_filters_actor_house,
 };
 pub use module_triggers::{
     DeferredFiring, MAX_BACKLOG_RECORDS, MAX_DEFERRED, MAX_QUEUED_RECORDS, MAX_RECORDS_PER_FRAME,
-    ModuleTrigger, ModuleTriggers, TriggerScope,
+    ModuleTrigger, ModuleTriggers, ProductionAnswers, TriggerScope,
 };
 
 use crate::sim::entity_store::EntityStore;
@@ -406,7 +407,7 @@ pub use dispatch::tag_dispatch_trace_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use dispatch::trigger_local_is_set_for_test;
 pub(crate) use lifecycle::attach_object_trigger_tag;
-pub(crate) use lifecycle::attach_team_trigger_tag;
+pub use lifecycle::attach_team_trigger_tag;
 pub use lifecycle::classify_map_triggers;
 pub(crate) use lifecycle::delete_live_tag;
 #[cfg(test)]
@@ -425,11 +426,23 @@ pub use module_events::module_stock_event_holds;
 #[cfg(any(test, feature = "dev-overlays"))]
 use trace::TriggerTrace;
 #[cfg(any(test, feature = "dev-overlays"))]
-pub(crate) use trace::trace_placement_refused;
-#[cfg(any(test, feature = "dev-overlays"))]
 pub use trace::{TraceTag, TriggerSpringRecord, TriggerTraceEvent};
+
 pub use untriggered::stock_definition;
 pub use untriggered::stock_team_type_name;
+
+/// Record a reinforcement member the placement could not place; nothing
+/// where the trigger trace is not built.
+pub(crate) fn trace_placement_refused(
+    triggers: &mut TriggerRuntime,
+    binary_frame: u32,
+    cell: (i16, i16),
+) {
+    #[cfg(any(test, feature = "dev-overlays"))]
+    trace::trace_placement_refused(triggers, binary_frame, cell);
+    #[cfg(not(any(test, feature = "dev-overlays")))]
+    let _ = (triggers, binary_frame, cell);
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct LiveTrigger {
@@ -626,7 +639,7 @@ impl TriggerRuntime {
 
     /// `TeamTypeClass::Array[index]` (`0x00A8ECA4`) by ID, in constructor
     /// order. None past its end, where native reads out of bounds.
-    pub(crate) fn team_type_at(&self, index: usize) -> Option<&str> {
+    pub fn team_type_at(&self, index: usize) -> Option<&str> {
         self.definitions.team_types.get(index).map(String::as_str)
     }
 
@@ -783,6 +796,8 @@ impl TriggerRuntime {
         self.client_forward && crate::sim::ext_modules::CLIENT_FORWARDED_EVENTS.contains(&kind)
     }
 
+    /// Whether events of the forwarded kinds go to the client outbox: on
+    /// while client modules run.
     pub fn set_client_forwarding(&mut self, on: bool) {
         self.client_forward = on;
     }
@@ -824,7 +839,8 @@ impl TriggerRuntime {
             checksum.fold_value(tag.type_index as u32);
             checksum.fold_value(u32::from(tag.pending));
         }
-        self.module.fold_match_checksum(checksum);
+        self.module
+            .fold_match_checksum(|value| checksum.fold_value(value));
     }
     pub fn tag(&self, index: usize) -> Option<&LiveTag> {
         self.tags.get(index)?.as_ref()
@@ -1016,7 +1032,7 @@ pub(crate) enum AresEventSource {
 
 /// The two native TeamClass event23 broadcasts use opposite array walks.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TeamTagOrder {
+pub enum TeamTagOrder {
     Forward,
     Reverse,
 }
@@ -1025,7 +1041,7 @@ pub(crate) enum TeamTagOrder {
 /// actor and packed Cell alongside the live Trigger. Direct TAction controls
 /// may deliberately supply no live instance.
 #[derive(Clone, Copy)]
-pub struct TriggerActionContext {
+pub(crate) struct TriggerActionContext {
     live_index: Option<usize>,
     incoming_house: Option<crate::sim::intern::InternedId>,
     input: TagEventInput,
@@ -1097,7 +1113,7 @@ impl TriggerRuntime {
         // A module trigger binding goes with its object (RFC 0001 section 7).
         self.module.forget_object(object);
     }
-    pub(crate) fn attach_team_member_trigger_tag(&mut self, team: u64, object: u64) {
+    pub fn attach_team_member_trigger_tag(&mut self, team: u64, object: u64) {
         // AddMember6EA582..6EA587 skips attachment when Team+70 is NULL,
         // retaining an authored Object Tag. The B3/Passengers admission gate
         // belongs to the shared Team caller; Object5F5B50 owns references.

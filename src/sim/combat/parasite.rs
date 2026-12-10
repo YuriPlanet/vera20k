@@ -93,7 +93,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::vision::FogState;
@@ -527,7 +527,7 @@ impl Simulation {
             &mut self.scenario_rng,
             &self.fog,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_firestorm,
@@ -633,7 +633,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,
@@ -662,7 +662,7 @@ impl Simulation {
 /// its team to rejoin (`+0x434`, `Add_Member(owner, 0)` at `0x0062A759`
 /// and `0x0062A3BC`), which asks `Can_Add`; the add is left for the world
 /// caller ([`CallFollowUp::TeamAdd`](crate::sim::world::CallFollowUp::TeamAdd)).
-fn parasite_rejoin_team(call_follow_ups: &mut CallFollowUps, teams: &TeamScriptVm, owner: u64) {
+fn parasite_rejoin_team(call_follow_ups: &mut CallFollowUps, teams: &dyn TeamRoster, owner: u64) {
     if let Some(team) = teams.team_to_rejoin(owner) {
         call_follow_ups.push(crate::sim::world::CallFollowUp::TeamAdd { team, id: owner });
     }
@@ -1043,7 +1043,7 @@ impl Simulation {
                 &mut self.scenario_rng,
                 &self.fog,
                 &self.house_alliances,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 &self.map,
                 &self.ares_firestorm,
@@ -1081,7 +1081,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             parasite_rejoin_team(
                 &mut self.substrate.call_follow_ups,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 owner,
             );
             self.apply_call_follow_ups(rules, effects);
@@ -1272,7 +1272,7 @@ impl Simulation {
                 &mut self.scenario_rng,
                 &self.fog,
                 &self.house_alliances,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 &self.map,
                 &self.ares_firestorm,
@@ -1317,7 +1317,7 @@ impl Simulation {
                 self.apply_call_follow_ups(rules, effects);
                 parasite_rejoin_team(
                     &mut self.substrate.call_follow_ups,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     owner,
                 );
                 self.apply_call_follow_ups(rules, effects);
@@ -1624,7 +1624,7 @@ fn parasite_unlimbo_request(
     rng: &mut SimRng,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -1691,7 +1691,7 @@ pub(crate) fn prepare_limbo_launch(
     entities: &mut EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &mut TeamScriptVm,
+    teams: &mut dyn TeamRoster,
     houses: &Houses,
     firer: u64,
     target: super::TargetKind,

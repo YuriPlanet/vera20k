@@ -16,6 +16,11 @@ pub mod music;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub mod output_health;
 pub mod sfx;
+/// Whether the player hears the match: the window and the dashboard decide.
+pub mod speaker_gate;
+/// Native output that both players share and the dashboard taps.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+pub mod tap_output;
 pub mod theme;
 pub mod voice_queue;
 pub mod vox;

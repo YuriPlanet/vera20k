@@ -39,6 +39,82 @@ fn scene(rules: &RuleSet) -> (Simulation, u64, u64) {
     (sim, firer, target)
 }
 
+/// Ares `WarheadTypeExt::Detonate` grants the warhead's curtain at the
+/// area-damage boundary too, and the recipient takes the payload's damage
+/// once: the area receivers already dealt it, so the grant passes zero damage.
+/// A warhead's own `AttachEffect` reaches the target before its damage, so an
+/// armour multiplier softens that same strike: Ares runs `applyAttachedEffect`
+/// ahead of `MapClass::DamageArea`.
+#[test]
+fn an_attach_effect_armor_multiplier_softens_the_same_detonation() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = rules("AttachEffect.Duration=100\nAttachEffect.ArmorMultiplier=0.1\n", "", "");
+    let (mut sim, firer, target) = scene(&rules);
+    let coord = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).unwrap().position,
+    );
+    let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
+    let warhead_ref = sim.interner.intern("WH");
+    let house = sim.entities().get(firer).unwrap().owner();
+    let before = sim.entities().get(target).unwrap().health.current();
+    crate::sim::combat::world_receiver::apply_area_damage(
+        &mut sim,
+        &rules,
+        None,
+        impact,
+        10,
+        rules.warhead("WH").unwrap(),
+        true,
+        (firer, Some(house), warhead_ref),
+        &mut FrameEffects::default(),
+    );
+    // 10 at 50% versus is 5; the attached 0.1 armour divides that by 0.1.
+    assert_eq!(
+        sim.entities().get(target).unwrap().health.current(),
+        before - 50,
+        "the attached armour multiplier applies to the payload's own strike"
+    );
+}
+
+#[test]
+fn area_damage_grants_the_warheads_iron_curtain_once() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let rules = rules("IronCurtain.Duration=100\n", "", "");
+    let (mut sim, firer, target) = scene(&rules);
+    let coord = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).unwrap().position,
+    );
+    let impact = crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z);
+    let warhead_ref = sim.interner.intern("WH");
+    let house = sim.entities().get(firer).unwrap().owner();
+    let before = sim.entities().get(target).unwrap().health.current();
+    crate::sim::combat::world_receiver::apply_area_damage(
+        &mut sim,
+        &rules,
+        None,
+        impact,
+        10,
+        rules.warhead("WH").unwrap(),
+        true,
+        (firer, Some(house), warhead_ref),
+        &mut FrameEffects::default(),
+    );
+    let frame = sim.session.binary_frame();
+    let victim = sim.entities().get(target).unwrap();
+    assert!(
+        crate::sim::superweapon::invulnerability::is_invulnerable(
+            victim.invulnerability.as_ref(),
+            frame
+        ),
+        "the area detonation granted the warhead's Iron Curtain"
+    );
+    assert_eq!(
+        victim.health.current(),
+        before - 5,
+        "the payload's damage lands once (10 at 50% versus)"
+    );
+}
+
 /// The same aftermath (1004AB50) restarts the SonarTimer with
 /// `Sonar.Duration` only while that is longer than the time left, which
 /// CloakDisallowed (10043A40) then reads.

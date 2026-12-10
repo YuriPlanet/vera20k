@@ -19,7 +19,6 @@ use crate::sim::passenger::remove_cargo_passenger;
 use crate::sim::passenger::{DepartureRoute, depart_cargo_head};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
@@ -665,12 +664,13 @@ impl Simulation {
             actor.seldom.mind_control.clear_house_controller();
         }
         self.free_all_captures(target, rules, registry, context.effects());
-        leave_team(
-            self.object_placement_scope_depth(),
+        let placement_scope_depth = self.object_placement_scope_depth();
+        crate::sim::teams::leave_team(
+            placement_scope_depth,
             &mut self.substrate.entities,
             &mut self.substrate.call_follow_ups,
             &self.session,
-            &mut self.team_script_vm,
+            &mut *self.team_script_vm,
             &self.houses,
             &mut self.trigger_runtime,
             target,

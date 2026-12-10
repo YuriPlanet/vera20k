@@ -163,8 +163,8 @@ fn a_ground_way_detours_around_a_thin_cliff_splitting_a_tile() {
     let path_grid = PathGrid::from_resolved_terrain(&terrain);
     let zones = ZoneGrid::build_with_terrain(&path_grid, &terrain, &[], w, h);
     let mut sim = Simulation::new();
-    sim.map.resolved_terrain = Some(terrain);
-    sim.map.zone_grid = Some(zones.into());
+    *sim.resolved_terrain_mut_for_test() = Some(terrain);
+    *sim.zone_grid_mut_for_test() = Some(zones.into());
 
     let reach = super::super::army::reach_at(&sim, MovementZone::Infantry, (36, 40)).unwrap();
     let dangers = Dangers::cover(Vec::new(), &[], (i32::from(w), i32::from(h)));

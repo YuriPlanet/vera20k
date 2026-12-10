@@ -260,7 +260,7 @@ impl Simulation {
     /// into the slot. Natively that revisit never ends while one of its
     /// Triggers keeps occurring, and it can first spring a sibling Trigger
     /// that Rust drops.
-    pub(crate) fn raise_team_left_map_tags(
+    pub fn raise_team_left_map_tags(
         &mut self,
         order: TeamTagOrder,
         rules: &crate::rules::ruleset::RuleSet,
@@ -1017,7 +1017,7 @@ impl<'a, 'frame> TriggerDispatch<'a, 'frame> {
                 &self.world.interner,
                 &self.world.session,
                 &mut self.world.scenario_rng,
-                &self.world.team_script_vm,
+                &*self.world.team_script_vm,
                 &self.world.houses,
                 self.world.map.resolved_terrain.as_ref(),
                 &self.world.power_states,
@@ -1214,9 +1214,23 @@ pub fn dev_set_scenario_global(
 }
 
 impl Simulation {
+    /// Sets scenario global or local variable `index` (`set`) as a map
+    /// trigger's action does (`Self::set_trigger_variable`), resetting
+    /// the Tag timers waiting on it. `false` for an index out of range.
+    pub fn set_scenario_variable(&mut self, global: bool, index: i32, set: bool) -> bool {
+        Self::set_trigger_variable(
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.trigger_runtime,
+            global,
+            index,
+            set,
+        )
+    }
+
     /// Shared Scenario SetGlobal689670/SetLocal689910 mutation, including
     /// Tag timer resets. Trigger and Team scripts use this same owner.
-    pub fn set_trigger_variable(
+    pub(crate) fn set_trigger_variable(
         session: &ScenarioSession,
         scenario_rng: &mut SimRng,
         trigger_runtime: &mut TriggerRuntime,

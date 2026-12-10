@@ -52,7 +52,7 @@ use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
 use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
 use crate::sim::superweapon::unit_delivery::UnitDeliveryState;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -317,7 +317,7 @@ impl Simulation {
                         || entities_target_dummy(self.map.resolved_terrain.as_ref(), &entities);
                     hash_shared_cell_dummy(
                         &self.projectiles,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         self.map.resolved_terrain.as_ref(),
                         &self.map.shared_cell_dummy,
                         retained,
@@ -337,7 +337,7 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn hash_owner_diagnostics_for_test(&self) -> [(&'static str, u64); 17] {
+    pub fn hash_owner_diagnostics_for_test(&self) -> [(&'static str, u64); 17] {
         // Preserve the existing snapshot tests' owner selection, houses
         // through projectiles; the new production prefix additionally
         // includes clocks and Scenario RNG.
@@ -432,7 +432,7 @@ impl Simulation {
         );
         hash_shared_cell_dummy(
             &self.projectiles,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
             cells_or_entities_retain_dummy,
@@ -646,7 +646,7 @@ fn fold_fog_through_projectiles(
 pub(super) fn shared_cell_dummy_retained(
     entity_store: &EntityStore,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,
 ) -> bool {
@@ -665,7 +665,7 @@ pub(super) fn shared_cell_dummy_retained(
 /// retains it.
 fn dummy_retained_beyond_cells_and_entities(
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     resolved_terrain_grid: Option<&ResolvedTerrainGrid>,
     dummy: &crate::map::resolved_terrain::SharedCellDummy,
 ) -> bool {
@@ -681,7 +681,7 @@ fn dummy_retained_beyond_cells_and_entities(
 /// (`cells_or_entities_retain_dummy`), or a projectile retains it.
 fn hash_shared_cell_dummy(
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     terrain: Option<&ResolvedTerrainGrid>,
     shared_cell_dummy: &crate::map::resolved_terrain::SharedCellDummy,
     cells_or_entities_retain_dummy: bool,
@@ -1302,6 +1302,9 @@ fn hash_production(
         b"live-production-rules-v1".hash(hasher);
         production.live_rules().hash(hasher);
     }
+    // VERA `PerFactoryQueues=yes`: the orders waiting for a factory; none in
+    // stock play, which keeps its hash.
+    production.hash_demands(hasher);
 
     // Live ore/gem identity and quantity are folded by `hash_overlay_grid`.
     ore_growth_config.hash_enabled(hasher);
@@ -1328,6 +1331,13 @@ fn hash_factory_registry(production: &ProductionState, hasher: &mut impl Hasher)
         if let crate::sim::production::FactoryHolder::Building(building) = holder {
             b"building-factory-v1".hash(hasher);
             building.hash(hasher);
+        }
+        // VERA `PerFactoryQueues=yes`: the building and kind of a player's
+        // factory slot; none in stock play, which keeps its hash.
+        if let crate::sim::production::FactoryHolder::PlayerBuilding(building, category) = holder {
+            b"player-building-factory-v1".hash(hasher);
+            building.hash(hasher);
+            category.hash(hasher);
         }
         f.hash_state(hasher);
     }

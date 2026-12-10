@@ -80,7 +80,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::touch_log::live_read_check_enabled;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -766,7 +766,7 @@ pub(crate) fn computer_paranoid(
     alliances: &mut crate::sim::house_diplomacy::HouseAlliances,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     reveal_viewers: &mut RevealViewers,
     map: &WorldMap,
@@ -921,7 +921,7 @@ pub(crate) fn apply_squad_alliances(
     alliances: &mut crate::sim::house_diplomacy::HouseAlliances,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     reveal_viewers: &mut RevealViewers,
     map: &WorldMap,
@@ -1017,7 +1017,7 @@ impl Simulation {
             &mut self.house_alliances,
             &mut self.sound_events,
             &self.projectiles,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &mut self.houses,
             &mut self.reveal_viewers,
             &self.map,
@@ -1049,7 +1049,7 @@ pub fn make_ally(
     alliances: &mut crate::sim::house_diplomacy::HouseAlliances,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     reveal_viewers: &mut RevealViewers,
     map: &WorldMap,
@@ -1106,7 +1106,7 @@ fn make_ally_with(
     alliances: &mut crate::sim::house_diplomacy::HouseAlliances,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     reveal_viewers: &mut RevealViewers,
     map: &WorldMap,
@@ -1369,7 +1369,7 @@ pub fn make_enemy(
     alliances: &mut crate::sim::house_diplomacy::HouseAlliances,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     reveal_viewers: &mut RevealViewers,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -1426,7 +1426,7 @@ fn make_enemy_with(
     alliances: &mut crate::sim::house_diplomacy::HouseAlliances,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     reveal_viewers: &mut RevealViewers,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,

@@ -2,13 +2,17 @@
 layout: default
 title: "Optionale benutzerdefinierte Phobos-Erz-Spawner"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optionale benutzerdefinierte Phobos-Erz-Spawner
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, um die fünf `SpawnsTiberium.*`-Schlüssel von Phobos `TerrainTypeExt` auf einem `TerrainTypes`-Eintrag zu lesen. Standard-Builds behalten den Standard-Spawner: eine Zelle der Dichte 3 des eigenen Ressourcentyps der Quelle in einem der acht Nachbarn.
+Diese Phobos-Funktion ist in jedem Build enthalten. Jeder `SpawnsTiberium.*`-Schlüssel auf einem `TerrainTypes`-Eintrag ist ein Phobos-Lesevorgang und schaltet den Phobos-Schalter dieser Partie ein. Bei ausgeschaltetem Schalter behält der Standard-Spawner seine Ausbreitung auf die eigene Zelle und die acht Nachbarn, seinen eigenen Ressourcentyp oder den Riparius-Fallback und Dichte 3. Bei eingeschaltetem Schalter nutzt der Spawner die folgenden Erweiterungsfelder.
 
 In `rulesmd.ini`:
 
@@ -39,6 +43,6 @@ Der Animationsmittelpunkt des Spawners (`TerrainClass_AI_Animated @ 0x0071C84D`)
 
 - Ein `SpawnsTiberium.Type=` außerhalb von `[Tiberiums]` dereferenziert nativ einen Null-`TiberiumClass::Array`-Slot, wenn die Quelle kein Erz enthält und diesen Fallback benötigt. VERA keimt nicht, daher stößt der Spawner keine Zellen aus und breitet sich nicht weiter aus. Nur benutzerdefinierte Daten erreichen dies.
 
-Die Erweiterungsfelder werden je Typ im Eigentümer des Regelprozesses aufbewahrt, geben den Simulationskonfigurations-Hash mit dem Rest des Typs ein und überschreiten die Speichergrenze mit den aufbewahrten Regeldatensätzen. Ein Speichervorgang zeichnet die Build-Fähigkeit auf und kann nicht im anderen Modus geladen werden, sodass ein Phobos-Spawner beim Original-Scan nie versehentlich erneut abgespielt wird.
+Die Erweiterungsfelder werden je Typ im Eigentümer des Regelprozesses aufbewahrt, geben den Simulationskonfigurations-Hash nur bei eingeschaltetem Phobos-Schalter ein und überschreiten die Speichergrenze mit den aufbewahrten Regeldatensätzen. Ein Speichervorgang zeichnet nun den Laufzeitschalter statt einer Build-Fähigkeit auf: Ältere Spielstände werden in das aktuelle Layout konvertiert; ein Spielstand mit ausgeschaltetem Schalter spielt den Original-Scan exakt nach, während ein eingeschalteter den benutzerdefinierten Spawner behält. Ein Phobos-Spawner wird daher nie versehentlich im Original-Scan erneut abgespielt.
 
 Diese Funktion lädt keine Phobos-DLLs und stellt keine vollständige Mod-Kompatibilität her.

@@ -98,14 +98,7 @@ fn world(row: &Value) -> Simulation {
     sim.set_playfield_size_height_for_test(Some(int(&row["size_height"])));
     if !row["team"].is_null() {
         // A team with no script action: `0x006EC300` answers false.
-        crate::sim::team_script_vm::join_team_for_test(
-            &sim.substrate.entities,
-            &mut sim.interner,
-            &mut sim.team_script_vm,
-            &[1],
-            false,
-            false,
-        );
+        crate::sim::team_script_vm::join_team_for_test(&mut sim, &[1], false, false);
     }
     sim
 }
@@ -130,7 +123,7 @@ fn removal_past_the_map_matches_native() {
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             sim.map.resolved_terrain.as_ref(),
             1,
             &rules,
@@ -185,7 +178,7 @@ fn removal_releases_the_planes_sounds() {
         &sim.substrate.entities,
         &sim.terrain_objects,
         &sim.session,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         sim.map.resolved_terrain.as_ref(),
         1
     ));
@@ -197,7 +190,7 @@ fn removal_releases_the_planes_sounds() {
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         sim.map.resolved_terrain.as_ref(),
         1,
         &rules

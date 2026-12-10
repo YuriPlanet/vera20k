@@ -3,6 +3,7 @@
 //! The flat arena and already-acquired YURI are explicit fixture inputs: this
 //! does not replay the Engineer acquisition/base-building campaign opening.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::rule_policy::RulePolicy;
 use crate::sim::world::intern_rule_type_ids;
@@ -125,7 +126,7 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
     sim.session.install_waypoints(&map.waypoints);
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &mut sim.trigger_runtime,
         &registry,
         &rules,
@@ -199,6 +200,7 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
         .expect("installing the selected map registry interns its authored TeamType");
     assert!(
         !sim.team_script_vm
+            .vm()
             .teams_in_order()
             .any(|team| team.team_type_id() == Some(team_type))
     );
@@ -233,7 +235,7 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
             |event| matches!(event, SimSoundEvent::TriggerEva { index } if *index == stallone_cue),
         );
         if heard_stallone
-            && sim.team_script_vm.teams_in_order().any(|team| {
+            && sim.team_script_vm.vm().teams_in_order().any(|team| {
                 team.team_type_id() == Some(team_type)
                     && team.members().any(|member| member == stallone)
             })
@@ -265,7 +267,7 @@ fn retail_all02_mind_control_attack_starts_the_authored_stallone_script() {
         americans
     );
     assert!(
-        sim.team_script_vm.teams_in_order().any(|team| {
+        sim.team_script_vm.vm().teams_in_order().any(|team| {
             team.team_type_id() == Some(team_type)
                 && team.owner() == americans
                 && team.members().any(|member| member == stallone)

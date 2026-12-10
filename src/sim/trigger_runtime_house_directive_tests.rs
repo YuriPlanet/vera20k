@@ -1,11 +1,11 @@
 //! House directives through production readers, retained state and consumers.
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::capture_manager::can_capture;
 use crate::sim::house_state::HouseState;
 use crate::sim::intern::InternedId;
-use crate::sim::team_script_vm::destroy_team;
 use crate::sim::world::reconstruct_cellclass_dummy_for_map_resize;
 use crate::sim::world::rng_state;
 use crate::sim::world::techno_original_owner;
@@ -611,15 +611,18 @@ fn house_directive_target_kind_reaches_first_own_team_threat_scan_and_real_super
     let other = sim.spawn_object("TANK", "H2", 16, 15, 0, &rules).unwrap();
     let script = sim.interner.intern("EMPTY");
     sim.team_script_vm
+        .vm_mut()
         .register_script(crate::sim::team_script_vm::TeamScriptDefinition {
             id: script,
             actions: Vec::new(),
             source: crate::rules::team_ai_ini::TeamAiDefinitionSource::FixedAimd,
         });
     sim.team_script_vm
+        .vm_mut()
         .create_team(houses[2], script, vec![other], 0);
     let team = sim
         .team_script_vm
+        .vm_mut()
         .create_team(houses[0], script, vec![leader], 0);
     sim.houses
         .get_mut(&houses[0])
@@ -676,16 +679,7 @@ fn house_directive_target_kind_reaches_first_own_team_threat_scan_and_real_super
         .get_mut(&houses[0])
         .unwrap()
         .clear_preferred_super_weapon_target();
-    destroy_team(
-        &mut sim.substrate,
-        &sim.session,
-        &sim.object_placement_scope,
-        &mut sim.team_script_vm,
-        &sim.houses,
-        &mut sim.trigger_runtime,
-        team,
-        &rules,
-    );
+    sim.destroy_team(team, &rules);
     sim.apply_call_follow_ups_for_test(&rules);
     sim.sound_events.clear_for_test();
     crate::sim::superweapon::chronosphere_tests::charge_super(&mut sim, houses[0], "REVEAL");

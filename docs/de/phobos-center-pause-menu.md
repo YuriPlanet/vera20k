@@ -2,6 +2,10 @@
 layout: default
 title: "Optionaler Phobos-zentrierter Pausenmenü-Hintergrund"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optionaler Phobos-zentrierter Pausenmenü-Hintergrund

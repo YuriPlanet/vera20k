@@ -57,7 +57,7 @@ fn scene() -> Scene {
     let rules = rules();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x10C1);
     let british = sim.intern("British");
-    sim.houses
+    sim.houses_mut_for_test()
         .register(HouseState::new(british, 0, None, true, 10_000, 10));
     for (from, to) in [("AMERICANS", "BRITISH"), ("BRITISH", "AMERICANS")] {
         sim.house_alliances_mut_for_test()
@@ -65,7 +65,7 @@ fn scene() -> Scene {
             .or_default()
             .insert(to.into());
     }
-    intern_rule_type_ids(&mut sim.interner, &rules);
+    intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
     sim.resolve_type_handles(&rules);
     let mut spawn = |kind: &str, house: &str, x: u16, y: u16| {
         sim.spawn_object(kind, house, x, y, 0, &rules)
@@ -81,22 +81,22 @@ fn scene() -> Scene {
     let cloaked_tank = spawn("MTNK", "Russians", 8, 20);
     sim.resolve_type_handles(&rules);
     let index = |sim: &crate::sim::world::Simulation, name: &str| {
-        let id = sim.interner.get(name).expect("house");
-        sim.houses.index_of(id).expect("registered")
+        let id = sim.interner().get(name).expect("house");
+        sim.houses().index_of(id).expect("registered")
     };
     let (americans, russians, british) = (
         index(&sim, "Americans"),
         index(&sim, "Russians"),
         index(&sim, "British"),
     );
-    let player = sim.interner.get("Americans").expect("player");
+    let player = sim.interner().get("Americans").expect("player");
     // The arena starts without a fog map; the scene's is its 32x32 cells.
     *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
     sim.fog_mut_for_test().reveal_cells_for_owner(
         player,
         (0..32_u16).flat_map(|y| (0..EXPLORED).map(move |x| (x, y))),
     );
-    let gi = sim.interner.get("E1").expect("E1");
+    let gi = sim.interner().get("E1").expect("E1");
     sim.entity_mut_for_test(spy)
         .expect("spy")
         .seldom
@@ -242,7 +242,7 @@ fn invisible_and_cloaked_enemies_do_not_exist_unless_detected() {
         }
     }
     // A sensor of the player's over the cloaked tank detects it.
-    let player = scene.sim_mut().interner.get("Americans").expect("player");
+    let player = scene.sim_mut().interner().get("Americans").expect("player");
     scene
         .sim_mut()
         .fog_mut_for_test()
@@ -313,25 +313,24 @@ fn find_clauses_read_through_the_gate() {
 /// Declared variables 1000.. in order: house private, house allies, object
 /// in sight, global public, global private, object private.
 fn declare_vars(scene: &mut Scene) {
-    let decl = |name: &str, scope, visibility, default| {
-        (
-            ModuleSource::Mod,
-            VarDecl {
-                name: name.to_owned(),
-                scope,
-                visibility,
-                default,
-            },
-        )
+    let decl = |name: &str, scope, visibility, default| VarDecl {
+        name: name.to_owned(),
+        scope,
+        visibility,
+        default,
     };
-    scene.sim_mut().ext_modules_mut().declare_vars_for_test(&[
+    let decls = [
         decl("HousePrivate", VarScope::House, Visibility::Private, 7),
         decl("HouseAllies", VarScope::House, Visibility::Allies, 8),
         decl("ObjectInSight", VarScope::Object, Visibility::InSight, 9),
         decl("GlobalPublic", VarScope::Global, Visibility::Public, 10),
         decl("GlobalPrivate", VarScope::Global, Visibility::Private, 11),
         decl("ObjectPrivate", VarScope::Object, Visibility::Private, 12),
-    ]);
+    ];
+    scene
+        .sim_mut()
+        .ext_modules_mut()
+        .declare_vars(std::iter::once((ModuleSource::Mod, decls.as_slice())));
 }
 
 #[test]

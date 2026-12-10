@@ -108,7 +108,7 @@ pub(crate) fn render_multiplayer_setup<R>(
     )
     .with_touch_send(platform.touch_send());
     let scale = layout.page.scale;
-    let screen_size = renderer.render_size(&frontend.screen);
+    let screen_size = renderer.window_chrome_size(&frontend.screen);
     let (width, height) = screen_size;
     // The notice on its widgets before it paints.
     let notice_parts = (frontend.multiplayer_setup.as_ref())

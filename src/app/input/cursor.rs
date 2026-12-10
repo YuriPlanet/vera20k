@@ -1410,7 +1410,8 @@ pub(super) fn capability_cursor_for_hover(
         }
 
         // 5. Entry: a Unit's Select over a friendly building it may enter
-        //    (refinery, Service Depot, Tank Bunker, Grinder), an Infantryman's
+        //    (refinery, Service Depot, Tank Bunker, Grinder; in RA2 mode
+        //    any base action that reaches it, Alt's Move included), an Infantryman's
         //    over a Grinding= building, either's over a friendly passenger
         //    carrier, Alt's Move included, an Aircraft's NoEnter over a
         //    UnitRepair= building and a Carryall's Tote over a Unit

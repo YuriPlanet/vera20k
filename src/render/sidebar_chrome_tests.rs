@@ -542,3 +542,31 @@ fn blit_entry_at_writes_pixels_and_round_trips_uv_origin() {
     let right_off = ((ry * atlas_w + rx) * 4) as usize;
     assert_eq!(&rgba[right_off..right_off + 8], &right.rgba[..]);
 }
+
+/// A tab picture's colour wins over its grey frame and dark shadow, a hue on
+/// a band edge (teal, 180°) included; a picture of greys has none.
+#[test]
+fn art_accent_takes_the_pictures_main_hue() {
+    let picture = |pixels: &[([u8; 3], usize)]| -> Vec<u8> {
+        pixels
+            .iter()
+            .flat_map(|&(rgb, n)| std::iter::repeat_n([rgb[0], rgb[1], rgb[2], 255], n))
+            .flatten()
+            .collect()
+    };
+    let teal = picture(&[
+        ([30, 200, 200], 60),
+        ([120, 124, 128], 400),
+        ([20, 20, 24], 200),
+    ]);
+    let red = picture(&[([210, 40, 30], 30)]);
+    let accent = super::art_accent([teal.as_slice(), red.as_slice()]).expect("a colour");
+    assert!(
+        accent[1] > 0.7 && accent[2] > 0.7 && accent[0] < 0.3,
+        "{accent:?}"
+    );
+    let grey = picture(&[([120, 124, 128], 400), ([200, 200, 200], 100)]);
+    assert_eq!(super::art_accent([grey.as_slice()]), None);
+    let transparent = vec![0u8; 4 * 100];
+    assert_eq!(super::art_accent([transparent.as_slice()]), None);
+}

@@ -26,6 +26,44 @@ fn rules_with_phobos(ini: &str, setting: PhobosSetting) -> RuleSet {
     RuleSet::from_processed_rules(&processed).unwrap()
 }
 
+/// The Ares-compatible `Insignia`/`InsigniaFrame` keys do not claim Phobos;
+/// the shorthand and type registry added by Phobos do.
+#[test]
+fn custom_insignia_keys_leave_phobos_to_its_own_inputs() {
+    let direct = rules_with(
+        "[BuildingTypes]\n0=POWR\n[POWR]\nStrength=750\nInsignia=direct\nInsigniaFrame=1\n",
+    );
+    assert!(
+        !direct.phobos(),
+        "Ares reads the same direct insignia keys, so they turn neither on"
+    );
+
+    let shorthand = rules_with(
+        "[BuildingTypes]\n0=POWR\n[POWR]\nStrength=750\nInsignia=direct\nInsigniaFrames=1,2,3\n",
+    );
+    assert!(shorthand.phobos(), "InsigniaFrames is Phobos' own key");
+
+    let registry = rules_with(
+        "[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\n\
+         [BuildingTypes]\n0=POWR\n[POWR]\nStrength=750\nInsigniaType=TYPE\n",
+    );
+    assert!(registry.phobos(), "InsigniaType is Phobos' own key");
+}
+
+/// `[General] EnemyInsignia` and `[AudioVisual] DrawInsignia.*` both belong
+/// to the drawing block; only the latter is Phobos' own key.
+#[test]
+fn the_enemy_insignia_switch_is_shared_but_draw_insignia_is_phobos() {
+    let shared = rules_with("[General]\nEnemyInsignia=no\n");
+    assert!(
+        !shared.phobos(),
+        "Ares owns EnemyInsignia, so it does not turn Phobos on"
+    );
+
+    let draw = rules_with("[AudioVisual]\nDrawInsignia.OnlyOnSelected=yes\n");
+    assert!(draw.phobos(), "DrawInsignia.OnlyOnSelected turns Phobos on");
+}
+
 /// `[General] Ares=`, `Kratos=` and `Phobos=` play their extension with its
 /// default values even where the game holds no key of theirs, and `no` keeps it
 /// off. The key is a plain read: writing it does not make it a detection key.

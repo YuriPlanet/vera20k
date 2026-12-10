@@ -414,7 +414,7 @@ impl Profile {
         boost(&mut profile.vs_ground);
         boost(&mut profile.vs_plain);
         boost(&mut profile.vs_air);
-        let reach = crate::sim::combat::combat_weapon::occupied_reach_cells(shell, rules).max(1);
+        let reach = crate::sim::commander_bridge::occupied_reach_cells(shell, rules).max(1);
         profile.range = reach;
         if profile.ground_range > 0 {
             profile.ground_range = reach;

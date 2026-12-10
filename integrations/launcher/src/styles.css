@@ -16,6 +16,32 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Startup cover: index.html starts as <html class="app-booting">, and revealApp in main.ts lifts the
+   cover once the first full frame is ready, so the page appears whole instead of piece by piece. Its
+   colour is the page and window background (tauri.conf.json backgroundColor), so nothing flashes. */
+html.app-booting body::after,
+html.app-revealing body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  background: #02050c;
+}
+html.app-revealing body::after {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease-out;
+}
+/* Behind the cover the globe appears at once, so it is fully there when the page is revealed. */
+html.app-booting #earth-canvas {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  html.app-revealing body::after {
+    transition: none;
+  }
+}
+
 /* Sleek cobalt scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

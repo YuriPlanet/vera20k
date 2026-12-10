@@ -308,6 +308,11 @@ fn apply_box(
         // VERA improvement (docs/en/vera-ai.md): a rule switch as the Building
         // Production Queue is; the next offline scenario reads it.
         C::OriginalAi => process_assets.set_original_ai(on),
+        // Experimental, a rule switch as Original AI is: the next offline
+        // scenario reads it, and only while its master switch is on.
+        C::ExperimentalMaster | C::PerFactoryQueues => {
+            process_assets.set_per_factory_queues(settings.effective_per_factory_queues());
+        }
         _ => {}
     }
 }

@@ -313,7 +313,7 @@ fn compare_original_infantry_target_rows(consumer: TargetConsumer) {
                         &sim.house_alliances,
                         &mut sim.lifecycle_test_events,
                         &mut sim.sound_events,
-                        &sim.team_script_vm,
+                        &*sim.team_script_vm,
                         &sim.houses,
                         &sim.map,
                         &sim.ares_firestorm,

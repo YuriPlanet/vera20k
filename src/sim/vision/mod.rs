@@ -726,7 +726,7 @@ pub struct FoggedObjectFootprintRecord {
 /// native6FB170 write from repeat Rust view materialization. Not a second map
 /// authority: production always supplies the live entity's identity and facts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct GapGeneratorSource {
+pub(crate) struct GapGeneratorSource {
     pub stable_id: u64,
     pub owner: InternedId,
     /// The circle's centre Cell ([`conceal_area_centre`]), as its WORDs.
@@ -3705,7 +3705,7 @@ pub(crate) fn apply_gap_generator_sources_with_spy_sat(
 }
 
 impl GapGeneratorSource {
-    pub fn covers(self, x: i32, y: i32) -> bool {
+    pub(crate) fn covers(self, x: i32, y: i32) -> bool {
         let dx = i64::from(x) - i64::from(self.rx as i16);
         let dy = i64::from(y) - i64::from(self.ry as i16);
         let edge = i64::from(self.radius) + 1;

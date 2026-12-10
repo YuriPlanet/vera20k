@@ -520,7 +520,7 @@ pub(crate) fn uses_elite_weapon(obj: &ObjectType, veterancy: u16, index: usize) 
 }
 
 /// `GetWeapon(0)` weapon id at the given veterancy.
-pub(crate) fn primary_for_tier(obj: &ObjectType, veterancy: u16) -> Option<&str> {
+pub fn primary_for_tier(obj: &ObjectType, veterancy: u16) -> Option<&str> {
     weapon_for_index(obj, veterancy, 0).and_then(|record| record.weapon_id)
 }
 
@@ -1788,7 +1788,7 @@ pub(crate) fn half_foundation(obj: &ObjectType) -> i32 {
 /// `[CombatDamage] OccupyWeaponRange=` (`Rules+0xF48`). InRange replaces the
 /// range with it shifted to leptons (`0x006F7288..0x006F729F`), and
 /// Greatest_Threat walks one ring beyond it (`0x006F9189..0x006F91A3`).
-pub fn occupied_reach_cells(obj: &ObjectType, rules: &RuleSet) -> i32 {
+pub(crate) fn occupied_reach_cells(obj: &ObjectType, rules: &RuleSet) -> i32 {
     if rules.ra2() {
         // Original RA2 has no [CombatDamage] OccupyWeaponRange override: the
         // garrison gun keeps its own WeaponType Range (AlliedOccupyW /

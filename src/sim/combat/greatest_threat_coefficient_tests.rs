@@ -39,7 +39,7 @@ fn guard_pick(rules: &RuleSet) -> (Option<u64>, u64) {
             &sim.fog,
             &sim.house_alliances,
             &sim.active_wave_links,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.zone_grid.as_ref(),
             sim.map.path_grid.as_deref(),

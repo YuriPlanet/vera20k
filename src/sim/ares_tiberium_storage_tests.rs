@@ -45,6 +45,7 @@ fn deposit(sim: &mut Simulation, rules: &RuleSet, refinery: u64, bales: i32) {
         refinery,
         TiberiumTypeId(0),
         bales,
+        None,
     );
 }
 

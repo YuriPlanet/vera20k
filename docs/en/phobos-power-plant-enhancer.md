@@ -1,8 +1,21 @@
+---
+layout: default
+title: "Optional Phobos power plant enhancers"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Optional Phobos power plant enhancers
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-let buildings raise the output of nearby power plants, scale a plant's damage
-loss, and show the enhancers' ranges while placing a plant.
+This Phobos feature is in every build, the release build too, and plays in a
+game whose rules hold one of its keys; such a key turns Phobos on for that game
+([the switch](phobos.md#the-phobos-switch)). Retail data holds none, so a retail
+game plays as the original. It lets buildings raise the output of nearby power
+plants, scale a plant's damage loss, and show the enhancers' ranges while
+placing a plant.
 
 ```ini
 [SOMEBUILDING]                     ; rulesmd.ini BuildingType

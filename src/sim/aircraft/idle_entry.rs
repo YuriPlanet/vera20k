@@ -72,8 +72,6 @@ use crate::sim::components::NavTargetRef;
 use crate::sim::mission::authority::mission_ready_to_commence;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::radio::{RadioMessage, RadioPayload, RadioResponse};
-use crate::sim::team_script_vm::leave_team;
-use crate::sim::team_script_vm::team_has_entered_map;
 use crate::sim::world::FrameEffects;
 use crate::sim::world::Simulation;
 use crate::sim::world::display_layers::DisplayLayer;
@@ -529,16 +527,19 @@ impl IdleHost for WorldIdle<'_> {
             .team_script_vm
             .team_of(self.id)
             .expect("asked of a team member");
-        team_has_entered_map(&self.sim.substrate.entities, &self.sim.team_script_vm, team)
+        self.sim
+            .team_script_vm
+            .team_has_entered_map(&self.sim.substrate.entities, team)
     }
 
     fn leave_team(&mut self) {
-        leave_team(
-            self.sim.object_placement_scope_depth(),
+        let placement_scope_depth = self.sim.object_placement_scope_depth();
+        crate::sim::teams::leave_team(
+            placement_scope_depth,
             &mut self.sim.substrate.entities,
             &mut self.sim.substrate.call_follow_ups,
             &self.sim.session,
-            &mut self.sim.team_script_vm,
+            &mut *self.sim.team_script_vm,
             &self.sim.houses,
             &mut self.sim.trigger_runtime,
             self.id,

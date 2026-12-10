@@ -66,8 +66,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::psychic_dominator::PsychicDominatorState;
-use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::team_leader;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::wave::ActiveWaveLinks;
@@ -195,6 +194,23 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// Each Fire_SW on this thread while `run` ran, in order: the Super's type
+/// and its target cell.
+#[cfg(any(test, feature = "test-support"))]
+pub fn ai_fires_during_for_test<R>(run: impl FnOnce() -> R) -> Vec<(InternedId, (u16, u16))> {
+    AI_FIRE_LOG.set(Some(Vec::new()));
+    let _ = run();
+    AI_FIRE_LOG
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|event| match event {
+            AiFireEvent::Fire(id, cell) => Some((id, cell)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn observe(event: AiFireEvent) {
     AI_FIRE_LOG.with(|log| {
@@ -319,7 +335,7 @@ pub(crate) fn try_fire(
                 &sim.fog,
                 &sim.house_alliances,
                 &sim.active_wave_links,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 sim.map.path_grid.as_deref(),
@@ -353,7 +369,7 @@ pub(crate) fn try_fire(
                     &sim.fog,
                     &sim.house_alliances,
                     &sim.active_wave_links,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     &sim.houses,
                     sim.map.zone_grid.as_ref(),
                     sim.map.path_grid.as_deref(),
@@ -379,7 +395,7 @@ pub(crate) fn try_fire(
                 &sim.fog,
                 &sim.house_alliances,
                 &sim.active_wave_links,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 sim.map.path_grid.as_deref(),
@@ -577,7 +593,7 @@ pub(super) fn fire_extension_automatic(
         &sim.fog,
         &sim.house_alliances,
         &sim.active_wave_links,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         sim.map.zone_grid.as_ref(),
         sim.map.path_grid.as_deref(),
@@ -626,7 +642,7 @@ fn extension_target(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &crate::sim::houses::Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&PathGrid>,
@@ -997,7 +1013,7 @@ fn rally_target(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &crate::sim::houses::Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&PathGrid>,
@@ -1083,7 +1099,7 @@ fn find_team_target(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &crate::sim::houses::Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&PathGrid>,
@@ -1102,11 +1118,10 @@ fn find_team_target(
     else {
         return NO_CELL;
     };
-    let Some(leader) = team_leader(
+    let Some(leader) = teams.team_leader(
         object_placement_scope_depth,
         &substrate.entities,
         interner,
-        teams,
         team,
         rules,
     ) else {
@@ -1694,7 +1709,7 @@ fn ground_rally_point(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &crate::sim::houses::Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&PathGrid>,

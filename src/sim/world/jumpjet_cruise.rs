@@ -60,7 +60,10 @@ use crate::sim::world::shroud_refresh::deselect_over_player_shroud;
 use crate::sim::world::shroud_refresh::each_represented_player_map;
 use crate::sim::world::shroud_refresh::refresh_object_sight;
 use crate::sim::world::sim_map_services::map_size_diamond;
-use crate::util::lepton::{ground_height_leptons, lepton_to_cell_packed};
+use crate::util::lepton::{
+    BRIDGE_DECK_HEIGHT_LEPTONS, GROUND_LEVEL_HEIGHT_LEPTONS, ground_height_leptons,
+    lepton_to_cell_packed,
+};
 use crate::util::retail_trig::TrigTable;
 
 struct CruiseHost<'a> {
@@ -95,7 +98,7 @@ impl CruiseHost<'_> {
             &self.sim.house_alliances,
             &mut self.sim.lifecycle_test_events,
             &mut self.sim.sound_events,
-            &self.sim.team_script_vm,
+            &*self.sim.team_script_vm,
             &self.sim.houses,
             self.sim.map.zone_grid.as_ref(),
             &self.sim.map.path_grid,
@@ -153,6 +156,34 @@ impl CruiseHost<'_> {
                 (dummy.level as u8, dummy.slope_type)
             }
         }
+    }
+}
+
+impl CruiseHost<'_> {
+    /// A ground-layer building's `Dimension2.Z` on this cell.
+    fn cell_building_height(&self, xy: [i32; 2]) -> Option<i32> {
+        let (cx, cy) = self.cell_of(xy);
+        if cx < 0 || cy < 0 {
+            return None;
+        }
+        let id = self.sim.substrate.occupancy.first_building_on_layer(
+            cx as u16,
+            cy as u16,
+            MovementLayer::Ground,
+        )?;
+        let height = self
+            .sim
+            .substrate
+            .entities
+            .get(id)
+            .and_then(|building| {
+                self.sim
+                    .interner
+                    .object_type(building.type_ref(), self.rules)
+                    .map(|object| self.rules.building_dimensions(object)[2])
+            })
+            .unwrap_or(0);
+        Some(height)
     }
 }
 
@@ -388,6 +419,29 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 .map_or(JumpjetBridgeDeck::Legacy, JumpjetBridgeDeck::Fixed),
         )
     }
+    fn cell_occupy_height(&self, xy: [i32; 2]) -> i32 {
+        if let Some(height) = self.cell_building_height(xy) {
+            return height;
+        }
+        let (cx, cy) = self.cell_of(xy);
+        if cx < 0 || cy < 0 {
+            return 0;
+        }
+        let mut height = 0;
+        if self
+            .sim
+            .substrate
+            .occupancy
+            .get(cx as u16, cy as u16)
+            .is_some_and(|cell| cell.iter_layer(MovementLayer::Ground).next().is_some())
+        {
+            height = jumpjet_flight::CELL_OBJECT_LIFT;
+        }
+        if self.high_bridge_deck(xy).is_some() {
+            height = height.wrapping_add(BRIDGE_DECK_HEIGHT_LEPTONS);
+        }
+        height
+    }
     fn cell_top_height(&self, xy: [i32; 2]) -> i32 {
         let (level, slope) = self.cell_terrain(xy);
         let centre = ground_height_leptons(level, slope, 128, 128).unwrap_or(0);
@@ -395,34 +449,32 @@ impl JumpjetFlightHost for CruiseHost<'_> {
         if cx < 0 || cy < 0 {
             return jumpjet_flight::cell_top_height(centre, None, false);
         }
-        let (rx, ry) = (cx as u16, cy as u16);
-        // BuildingDimension2 464AF0 uses ART Height * native104; constructor
-        // arithmetic is pinned by spatial_oracle/height_factor.json.
-        let building_height = self
-            .sim
-            .substrate
-            .occupancy
-            .first_building_on_layer(rx, ry, MovementLayer::Ground)
-            .map(|id| {
-                self.sim
-                    .substrate
-                    .entities
-                    .get(id)
-                    .and_then(|building| {
-                        self.sim
-                            .interner
-                            .object_type(building.type_ref(), self.rules)
-                            .map(|object| self.rules.building_dimensions(object)[2])
-                    })
-                    .unwrap_or(0)
-            });
         let any_techno = self
             .sim
             .substrate
             .occupancy
-            .get(rx, ry)
+            .get(cx as u16, cy as u16)
             .is_some_and(|cell| cell.iter_layer(MovementLayer::Ground).next().is_some());
-        jumpjet_flight::cell_top_height(centre, building_height, any_techno)
+        jumpjet_flight::cell_top_height(centre, self.cell_building_height(xy), any_techno)
+    }
+    fn climb_predict_height(&self) -> bool {
+        self.rules.phobos() && self.rules.general.jumpjet_climb_predict_height
+    }
+    fn climb_without_cutout(&self) -> bool {
+        self.rules.phobos() && self.rules.general.jumpjet_climb_without_cutout
+    }
+    fn phobos(&self) -> bool {
+        self.rules.phobos()
+    }
+    fn cell_side_height(&self, xy: [i32; 2], ignore_building: bool) -> i32 {
+        let (level, _) = self.cell_terrain(xy);
+        let level_height = i32::from(level).wrapping_mul(GROUND_LEVEL_HEIGHT_LEPTONS);
+        if ignore_building {
+            return level_height;
+        }
+        // Phobos `getSideHeight`: Level * LevelHeight plus the occupy height,
+        // which includes a structural bridge's deck.
+        level_height.wrapping_add(self.cell_occupy_height(xy))
     }
     fn cell_land_type(&self, xy: [i32; 2]) -> u8 {
         self.terrain().map_or(0, |terrain| {
@@ -443,6 +495,10 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     /// `Foot+0x6AD`: a Magnetron lifted the owner.
     fn piggyback_active(&self) -> bool {
         self.owner().lift.swap_active()
+    }
+    /// `Foot+0x2B0`: the Magnetron holding the owner.
+    fn locomotor_source(&self) -> bool {
+        self.owner().lift.source().is_some()
     }
     fn piggyback_arrival(&mut self, runtime: &mut JumpjetRuntime) {
         let Some(holder) = self.owner().lift.source() else {
@@ -604,7 +660,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             &self.sim.debug_tools,
             &self.sim.fog,
             &self.sim.house_alliances,
-            &self.sim.team_script_vm,
+            &*self.sim.team_script_vm,
             &self.sim.houses,
             self.sim.map.resolved_terrain.as_ref(),
             self.sim.map.overlay_grid.as_ref(),
@@ -763,7 +819,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
                 &self.sim.house_alliances,
                 &mut self.sim.lifecycle_test_events,
                 &mut self.sim.sound_events,
-                &self.sim.team_script_vm,
+                &*self.sim.team_script_vm,
                 &self.sim.houses,
                 self.sim.map.zone_grid.as_ref(),
                 &self.sim.map.path_grid,
@@ -1013,7 +1069,7 @@ impl JumpjetFlightHost for CruiseHost<'_> {
             &self.sim.house_alliances,
             &mut self.sim.lifecycle_test_events,
             &mut self.sim.sound_events,
-            &self.sim.team_script_vm,
+            &*self.sim.team_script_vm,
             &self.sim.houses,
             self.sim.map.zone_grid.as_ref(),
             &self.sim.map.path_grid,

@@ -1259,6 +1259,11 @@ pub enum LauncherCheckboxId {
     /// Experimental: the sidebar splits Vehicles into Vehicles, Aircraft and
     /// Naval tabs (`[VERA] SidebarSixTabs=`), under `ExperimentalMaster`.
     SidebarSixTabs,
+    /// Experimental: every factory building has its own production queue
+    /// (`[VERA] PerFactoryQueues=`), under `ExperimentalMaster`. A rule
+    /// switch the next offline scenario reads (`rules::personal_rules`);
+    /// network games play without it.
+    PerFactoryQueues,
     /// Experimental: moves support powers and superweapons to a C&C 3-style
     /// unlimited multi-column left sidebar (`[VERA] LeftSupportPowerBar=`),
     /// under `ExperimentalMaster`.
@@ -1280,7 +1285,10 @@ impl LauncherCheckboxId {
         }
         matches!(
             self,
-            Self::SidebarSixTabs | Self::LeftSupportPowerBar | Self::LeftSupportPowerNumbers
+            Self::SidebarSixTabs
+                | Self::PerFactoryQueues
+                | Self::LeftSupportPowerBar
+                | Self::LeftSupportPowerNumbers
         )
     }
 
@@ -1510,6 +1518,7 @@ pub const ROWS: &[Row] = {
             "ExperimentalMaster"
         ),
         row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
+        row!(Experimental, Checkbox(PerFactoryQueues), "PerFactoryQueues"),
         #[cfg(target_os = "android")]
         row!(
             Experimental,

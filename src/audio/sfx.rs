@@ -32,35 +32,45 @@ use std::sync::{Arc, OnceLock};
 
 use rodio::Player;
 use rodio::source::EmptyCallback;
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(all(
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+    any(test, feature = "test-support", feature = "video")
+))]
 use rodio::{DeviceSinkBuilder, MixerDeviceSink};
 
+/// The client's SFX player mixes into the shared tapped output, so the
+/// dashboard streams the same mix the player hears (`audio::tap_output`).
 #[cfg(not(any(
+    test,
+    feature = "test-support",
     feature = "video",
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
 )))]
-type SfxOutput = MixerDeviceSink;
+type SfxOutput = crate::audio::tap_output::SharedOutput;
 
-/// A replay video (`--features video`) swaps the physical device for an
-/// offline mixer, so the sounds the match plays can be pulled as PCM instead
-/// of being sent to speakers.
+/// Tests and a capture (`--features video`) keep rodio's own sink.
+/// A replay video swaps the physical device for an offline mixer, so the
+/// sounds the match plays can be pulled as PCM instead of being sent to
+/// speakers.
 #[cfg(all(
-    feature = "video",
-    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+    any(test, feature = "test-support", feature = "video")
 ))]
 enum SfxOutput {
     Device(MixerDeviceSink),
+    #[cfg(feature = "video")]
     Offline(rodio::mixer::Mixer),
 }
 
 #[cfg(all(
-    feature = "video",
-    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+    any(test, feature = "test-support", feature = "video")
 ))]
 impl SfxOutput {
     fn mixer(&self) -> &rodio::mixer::Mixer {
         match self {
             Self::Device(device) => device.mixer(),
+            #[cfg(feature = "video")]
             Self::Offline(mixer) => mixer,
         }
     }
@@ -1306,7 +1316,10 @@ const MAX_COORDINATE_REQUESTS: usize = 200;
 /// device ever rendered them. DirectSound starts a secondary buffer as it is
 /// played, so native ticks are audible. A period below the pump interval lets
 /// each cue reach the device first. Clamped to the device's supported range.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(all(
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+    any(test, feature = "test-support", feature = "video")
+))]
 fn sfx_buffer_frames(sample_rate: u32, supported: &rodio::cpal::SupportedBufferSize) -> u32 {
     let target = (sample_rate / 100).max(1).next_power_of_two();
     match *supported {
@@ -1315,10 +1328,31 @@ fn sfx_buffer_frames(sample_rate: u32, supported: &rodio::cpal::SupportedBufferS
     }
 }
 
+/// Join the shared output. It already runs the 512-frame period
+/// [`sfx_buffer_frames`] derives, so short cues still reach the device before
+/// the arbiter stops them, and both players mix into the one source the
+/// dashboard taps.
+#[cfg(not(any(
+    test,
+    feature = "test-support",
+    feature = "video",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+)))]
+fn open_sfx_sink(
+    health: &crate::audio::output_health::OutputHealth,
+    _device: Option<rodio::cpal::Device>,
+) -> Result<SfxOutput, String> {
+    crate::audio::tap_output::SharedOutput::open(health.choice())
+        .ok_or_else(|| "no audio output device".to_owned())
+}
+
 /// Open `device` (the output's target, `OutputHealth::for_choice`) with
 /// [`sfx_buffer_frames`], falling back to its own period when it refuses that
 /// one, and to rodio's opener when there is no device to name.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+#[cfg(all(
+    not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+    any(test, feature = "test-support", feature = "video")
+))]
 fn open_sfx_sink(
     health: &crate::audio::output_health::OutputHealth,
     device: Option<rodio::cpal::Device>,
@@ -1391,8 +1425,8 @@ impl SfxPlayer {
             .map_err(|e| log::error!("Failed to initialize SFX audio: {}", e))
             .ok()?;
         #[cfg(all(
-            feature = "video",
-            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))
+            not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")),
+            any(test, feature = "test-support", feature = "video")
         ))]
         let device = SfxOutput::Device(device);
 
@@ -2438,7 +2472,7 @@ impl SfxPlayer {
         if let Some(output) = self.taunt_player.take() {
             output.player.stop();
         }
-        #[cfg(feature = "video")]
+        #[cfg(any(test, feature = "test-support", feature = "video"))]
         let device = SfxOutput::Device(device);
         self._device = device;
         self.health = health;

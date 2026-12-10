@@ -7,6 +7,33 @@ use crate::map::actions::ActionEntry;
 use crate::rules::sound_ini::SoundReference;
 use crate::sim::intern::InternedId;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::{FrameEffects, Simulation};
+
+impl Simulation {
+    /// Runs stock action `call` with no live trigger, as the map trigger
+    /// executor (TActionClass::Execute 0x006DD8B0) runs one, then publishes
+    /// its effects. Whether the executor handled it.
+    pub fn run_stock_action(
+        &mut self,
+        call: StockActionCall,
+        rules: &crate::rules::ruleset::RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let (action, context) = call.into_untriggered_action();
+        let mut effects = Vec::new();
+        let handled = self.apply_live_trigger_action(
+            &action,
+            context,
+            &mut effects,
+            rules,
+            overlay_registry,
+            frame_effects,
+        );
+        self.publish_trigger_effects(effects);
+        handled
+    }
+}
 
 /// A TeamType, TriggerType or TagType ordinal in the map's definitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +72,7 @@ impl StockActionCall {
     /// or walk the trigger's tagged objects refuse without one, as the native
     /// executor does for a null trigger.
     #[must_use = "run it through Simulation::apply_live_trigger_action and publish the effects"]
-    pub fn into_untriggered_action(self) -> (RuntimeAction, TriggerActionContext) {
+    pub(crate) fn into_untriggered_action(self) -> (RuntimeAction, TriggerActionContext) {
         let action = RuntimeAction {
             entry: ActionEntry {
                 kind: self.kind,

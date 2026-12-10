@@ -1310,7 +1310,10 @@ fn dispatch_retail_hotkey(
         HotkeyCommand::Ferry => crate::app::input::ferry::hotkey_pressed(match_state),
         // VERA: the next left click names the guard zone (ground defense / air patrol).
         HotkeyCommand::GuardZone => crate::app::input::guard_zone::hotkey_pressed(match_state),
-        // VERA: the selected factories take turns being primary.
+        // VERA: the selected factories take turns being primary; with
+        // `PerFactoryQueues=yes` there is no primary factory.
+        HotkeyCommand::RotatePrimary
+            if crate::app::input::per_factory::is_enabled(&match_state.sim_runtime) => {}
         HotkeyCommand::RotatePrimary => {
             let mut sounds = UiSounds::default();
             crate::app::input::primary_rotation::hotkey_pressed(

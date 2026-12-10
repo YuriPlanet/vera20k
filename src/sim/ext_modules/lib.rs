@@ -46,4 +46,4 @@ pub mod sim {
 
 #[cfg(any(test, feature = "test-support"))]
 pub use sim::ext_modules::ExtModulesSlotExt;
-pub use sim::ext_modules::{self, SimExtModulesExt, driver};
+pub use sim::ext_modules::{self, SimExtModulesExt, driver, prepare_scenario_modules};

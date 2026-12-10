@@ -1966,6 +1966,35 @@ pub enum Command {
     /// module's next `on_message`. Appended to preserve existing serialized
     /// variant indices.
     ModuleMessage { source: u8, data: Vec<u8> },
+    /// VERA experimental `PerFactoryQueues=yes`: order `type_id` for the
+    /// factories in `scope_buildings` (the selected ones; empty = any, ALL).
+    /// `repeat` marks a Ctrl+click build repeat top-up, refused without a
+    /// sound. This and the two below are appended to preserve existing
+    /// serialized variant indices.
+    QueueProductionAtFactory {
+        type_id: InternedId,
+        #[serde(default)]
+        scope_buildings: Vec<u64>,
+        #[serde(default)]
+        repeat: bool,
+    },
+    /// Experimental `PerFactoryQueues=yes`: cancel a waiting order or build of
+    /// `type_id` (every one with `all`) that `scope_buildings` shows.
+    CancelProductionAtFactory {
+        type_id: InternedId,
+        #[serde(default)]
+        scope_buildings: Vec<u64>,
+        all: bool,
+    },
+    /// Experimental `PerFactoryQueues=yes`: hold the running builds of
+    /// `category` (of `type_id` when given) at the factories in
+    /// `scope_buildings`, or at all of the house's when it is empty.
+    SuspendProductionAtFactory {
+        category: ProductionCategory,
+        #[serde(default)]
+        scope_buildings: Vec<u64>,
+        type_id: Option<InternedId>,
+    },
 }
 
 impl Command {
@@ -1983,8 +2012,10 @@ impl Command {
     pub(crate) fn interned_ids(&self) -> impl Iterator<Item = InternedId> {
         let ids = match self {
             Self::QueueProduction { type_id }
+            | Self::QueueProductionAtFactory { type_id, .. }
             | Self::PlaceReadyBuilding { type_id, .. }
-            | Self::CancelProductionByType { type_id, .. } => [Some(*type_id), None],
+            | Self::CancelProductionByType { type_id, .. }
+            | Self::CancelProductionAtFactory { type_id, .. } => [Some(*type_id), None],
             Self::LaunchSuperWeapon { sw_type_id, .. } => [Some(*sw_type_id), None],
             Self::CompletePaidSuperWeapon { selection, .. }
             | Self::CancelPaidSuperWeapon { selection }
@@ -2003,6 +2034,7 @@ impl Command {
             | Self::UndeployBuilding { .. }
             | Self::SetRally { .. }
             | Self::SuspendProduction { .. }
+            | Self::SuspendProductionAtFactory { .. }
             | Self::CycleProducerFocus { .. }
             | Self::SellBuilding { .. }
             | Self::ToggleRepair { .. }
@@ -2058,9 +2090,12 @@ impl Command {
             | Self::UndeployBuilding { .. }
             | Self::SetRally { .. }
             | Self::QueueProduction { .. }
+            | Self::QueueProductionAtFactory { .. }
             | Self::SuspendProduction { .. }
+            | Self::SuspendProductionAtFactory { .. }
             | Self::PlaceReadyBuilding { .. }
             | Self::CancelProductionByType { .. }
+            | Self::CancelProductionAtFactory { .. }
             | Self::SellBuilding { .. }
             | Self::ToggleRepair { .. }
             | Self::EjectBunker { .. }

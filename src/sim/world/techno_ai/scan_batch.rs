@@ -144,7 +144,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -291,7 +291,7 @@ impl ScannerKey {
         session: &ScenarioSession,
         alliances: &HouseAlliances,
         active_wave_links: &ActiveWaveLinks,
-        teams: &TeamScriptVm,
+        teams: &dyn TeamRoster,
         houses: &Houses,
         terrain: Option<&ResolvedTerrainGrid>,
         overlays: Option<&OverlayGrid>,
@@ -418,7 +418,7 @@ impl PassScans<'_> {
         fog: &FogState,
         alliances: &HouseAlliances,
         active_wave_links: &ActiveWaveLinks,
-        teams: &TeamScriptVm,
+        teams: &dyn TeamRoster,
         houses: &Houses,
         zone_grid: Option<&ZoneGrid>,
         path_grid: Option<&PathGrid>,
@@ -547,7 +547,7 @@ impl PassScans<'_> {
         fog: &FogState,
         alliances: &HouseAlliances,
         active_wave_links: &ActiveWaveLinks,
-        teams: &TeamScriptVm,
+        teams: &dyn TeamRoster,
         houses: &Houses,
         zone_grid: Option<&ZoneGrid>,
         path_grid: Option<&PathGrid>,
@@ -691,7 +691,7 @@ pub fn batch_target_scans(scan_batch_slot: &mut Option<crate::sim::world::techno
 
 impl Simulation {
     /// Whether target scans are batched ([`Self::batch_target_scans`]).
-    pub(crate) fn target_scans_batched(&self) -> bool {
+    pub fn target_scans_batched(&self) -> bool {
         self.scan_batch.is_some()
     }
 }
@@ -771,7 +771,7 @@ pub(crate) fn answer_batched_direct_scans(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     scan_batch_slot: &mut Option<crate::sim::world::ScanBatch>,
     zone_grid: Option<&ZoneGrid>,
@@ -901,7 +901,7 @@ fn scan_ahead(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -1015,7 +1015,7 @@ pub(super) fn take_batched_scan(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     scan_batch_slot: &mut Option<crate::sim::world::ScanBatch>,
     terrain: Option<&ResolvedTerrainGrid>,

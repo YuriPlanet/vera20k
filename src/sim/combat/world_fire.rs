@@ -13,6 +13,7 @@ use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::sim::attach_effect::record_phobos_attach_firing;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::gattling::unit_fire_update_tail;
+use crate::sim::combat::parallel_fire::omni_fire_turn;
 use crate::sim::combat::parasite::finish_limbo_launch;
 use crate::sim::combat::parasite::prepare_limbo_launch;
 use crate::sim::deploy::packed_map_cell;
@@ -26,6 +27,7 @@ use crate::sim::limpet::limpet_fire_at;
 use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::infantry_action::infantry_fire_refused_action;
+use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_GROUND, STATE_TRANSLATE};
 use crate::sim::movement::scatter_target_cell_from;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
@@ -38,8 +40,6 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
-use crate::sim::team_script_vm::leave_team;
-use crate::sim::team_script_vm::team_fire_once_complete;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -292,6 +292,25 @@ fn admit_attacker_fire<'r>(
     } else {
         None
     };
+    // Phobos `OmniFire.TurnToTarget=`: Phase 3 aimed a stationary OmniFire
+    // shooter at its target; apply that aim before this visit fires.
+    if let Some(answer) = decided {
+        let binary_frame = world.session.binary_frame();
+        if let Some(facing) = answer.jumpjet_facing
+            && let Some(locomotor) = world
+                .substrate
+                .entities
+                .get_mut(snap.stable_id)
+                .and_then(|entity| entity.locomotor.as_mut())
+        {
+            locomotor.aim_jumpjet_facing(facing, binary_frame);
+        }
+        if let Some(facing) = answer.body_facing
+            && let Some(entity) = world.substrate.entities.get_mut(snap.stable_id)
+        {
+            entity.body_facing.set(facing, binary_frame);
+        }
+    }
     let firer = world.substrate.entities.get(snap.stable_id)?;
     let is_garrison = snap.garrison.is_some();
     let infantry_fire = snap.category == EntityCategory::Infantry;
@@ -606,6 +625,47 @@ fn admit_attacker_fire<'r>(
     } else {
         code
     };
+    // Phobos `UnitClass_UpdateFiring_OmniFireTurnToTarget @ 0x00736E6E` runs
+    // for this visit even when Phase 3's answer was dropped, so ask it here
+    // before the OK/REARM arm fires.
+    if snap.category == EntityCategory::Unit
+        && matches!(
+            code,
+            fire_error::FireError::Ok | fire_error::FireError::Rearm
+        )
+    {
+        let turn = world
+            .substrate
+            .entities
+            .get(snap.stable_id)
+            .and_then(|firer| {
+                omni_fire_turn(
+                    firer,
+                    obj,
+                    selected.as_ref(),
+                    rules,
+                    crate::sim::movement::SpeedRules::new(rules, &world.interner, &world.houses),
+                    world.session.binary_frame(),
+                    code,
+                    (target_rx, target_ry, target_sub_x, target_sub_y),
+                )
+            });
+        if let Some((jumpjet, facing)) = turn {
+            let binary_frame = world.session.binary_frame();
+            if jumpjet {
+                if let Some(locomotor) = world
+                    .substrate
+                    .entities
+                    .get_mut(snap.stable_id)
+                    .and_then(|entity| entity.locomotor.as_mut())
+                {
+                    locomotor.aim_jumpjet_facing(facing, binary_frame);
+                }
+            } else if let Some(entity) = world.substrate.entities.get_mut(snap.stable_id) {
+                entity.body_facing.set(facing, binary_frame);
+            }
+        }
+    }
     match snap.category {
         // The table at `0x00737148`.
         EntityCategory::Unit => match code {
@@ -620,27 +680,49 @@ fn admit_attacker_fire<'r>(
             // and copies the hull's destination into the turret slot
             // (`0x0073701C`). A pending order is neither.
             fire_error::FireError::Facing => {
-                if let Some(barrel) = world
-                    .substrate
-                    .entities
-                    .get_mut(snap.stable_id)
-                    .and_then(|firer| firer.barrel_facing.as_mut())
-                {
-                    // Set_Desired(+3A0)736FAC retains ROT and +6AF. Apply it
-                    // now so the later Facing_Update samples this new arc.
-                    barrel.set(direction(), binary_frame);
-                } else if snap.barrel_facing.is_none()
-                    && world
-                        .substrate
-                        .entities
-                        .get(snap.stable_id)
-                        .is_some_and(|firer| {
-                            firer.navigation.nav_com().is_none()
-                                && crate::sim::movement::motion_query::is_moving(firer)
-                                    != Some(true)
-                        })
-                {
-                    reach.hull_destination = Some(direction());
+                let dir = direction();
+                if let Some(firer) = world.substrate.entities.get_mut(snap.stable_id) {
+                    // `Turret && !HasTurret` is every `Turret=yes` unit:
+                    // ReadINI sets `HasTurret = !Turret` at 0x00747759.
+                    if obj.has_turret {
+                        // Set_Desired(+3A0)736FAC retains ROT and +6AF. Apply
+                        // it now so Facing_Update samples this new arc.
+                        if let Some(barrel) = firer.barrel_facing.as_mut() {
+                            barrel.set(dir, binary_frame);
+                        }
+                    } else {
+                        let jumpjet_phase = firer
+                            .locomotor
+                            .as_ref()
+                            .and_then(|locomotor| locomotor.jumpjet_runtime())
+                            .map(|runtime| runtime.phase());
+                        if let Some(phase) = jumpjet_phase {
+                            // Native B36's Jumpjet arm writes LocomotionFacing
+                            // off Cruising, SecondaryFacing always, and
+                            // PrimaryFacing when Grounded.
+                            if phase != STATE_TRANSLATE {
+                                if let Some(locomotor) = firer.locomotor.as_mut() {
+                                    locomotor.aim_jumpjet_facing(dir, binary_frame);
+                                }
+                                if phase == STATE_GROUND {
+                                    reach.hull_destination = Some(dir);
+                                }
+                                if let Some(barrel) = firer.barrel_facing.as_mut() {
+                                    barrel.set(dir, binary_frame);
+                                }
+                            }
+                        } else if firer.navigation.nav_com().is_none()
+                            && crate::sim::movement::motion_query::is_moving(firer) != Some(true)
+                        {
+                            // The ordinary turretless arm writes body and
+                            // secondary only while stationary with no
+                            // destination (`0x0073701C`).
+                            reach.hull_destination = Some(dir);
+                            if let Some(barrel) = firer.barrel_facing.as_mut() {
+                                barrel.set(dir, binary_frame);
+                            }
+                        }
+                    }
                 }
             }
             // Case 5 (`0x00736E7E`).
@@ -708,7 +790,7 @@ fn admit_attacker_fire<'r>(
                         &world.house_alliances,
                         &mut world.lifecycle_test_events,
                         &mut world.sound_events,
-                        &world.team_script_vm,
+                        &*world.team_script_vm,
                         &world.houses,
                         world.map.zone_grid.as_ref(),
                         &world.map.path_grid,
@@ -820,7 +902,7 @@ fn admit_attacker_fire<'r>(
                 &world.house_alliances,
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
-                &world.team_script_vm,
+                &*world.team_script_vm,
                 &world.houses,
                 world.map.zone_grid.as_ref(),
                 &world.map.path_grid,
@@ -861,7 +943,7 @@ fn admit_attacker_fire<'r>(
                 &world.house_alliances,
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
-                &world.team_script_vm,
+                &*world.team_script_vm,
                 &world.houses,
                 world.map.zone_grid.as_ref(),
                 &world.map.path_grid,
@@ -952,7 +1034,7 @@ fn admit_attacker_fire<'r>(
                 &world.house_alliances,
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
-                &world.team_script_vm,
+                &*world.team_script_vm,
                 &world.houses,
                 world.map.zone_grid.as_ref(),
                 &world.map.path_grid,
@@ -3704,7 +3786,7 @@ fn fireat_tail(
             &mut world.substrate.entities,
             &world.interner,
             &world.session,
-            &mut world.team_script_vm,
+            &mut *world.team_script_vm,
             &world.houses,
             snap.stable_id,
             snap.target,
@@ -3763,8 +3845,9 @@ fn fireat_tail(
     if weapon.fire_once {
         // Native Abstract+0x14 bit 4 admits Foot receivers, not buildings.
         if snap.category != EntityCategory::Structure {
-            team_fire_once_complete(
-                world.playfield_bounds(),
+            let playfield_bounds = world.playfield_bounds();
+            world.team_script_vm.team_fire_once_complete(
+                playfield_bounds,
                 &world.substrate.occupancy,
                 &mut world.substrate.entities,
                 &world.substrate.miners,
@@ -3774,7 +3857,6 @@ fn fireat_tail(
                 &world.terrain_objects,
                 &world.session,
                 &world.house_alliances,
-                &mut world.team_script_vm,
                 &world.houses,
                 world.map.resolved_terrain.as_ref(),
                 world.map.overlay_grid.as_ref(),
@@ -3951,12 +4033,13 @@ fn commit_fire_bookkeeping(
                 drainer_id,
                 rules,
             );
-            leave_team(
-                world.object_placement_scope_depth(),
+            let placement_scope_depth = world.object_placement_scope_depth();
+            crate::sim::teams::leave_team(
+                placement_scope_depth,
                 &mut world.substrate.entities,
                 &mut world.substrate.call_follow_ups,
                 &world.session,
-                &mut world.team_script_vm,
+                &mut *world.team_script_vm,
                 &world.houses,
                 &mut world.trigger_runtime,
                 drainer_id,

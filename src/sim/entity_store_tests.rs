@@ -738,7 +738,7 @@ fn warming_by_slot_reads_and_wakes_nothing() {
         .map(|&id| store.get_in_hot_slot(id).unwrap().0)
         .collect();
     let before = (reads(&store, &ids), save(&store));
-    let counts = (store.hand_outs(), store.lookups());
+    let counts = (store.hand_outs(), store.lookups_for_test());
     fn warm_all(store: &EntityStore, slots: &[EntitySlot]) {
         for &slot in slots {
             store.warm_at_slot(slot);
@@ -748,7 +748,7 @@ fn warming_by_slot_reads_and_wakes_nothing() {
         }
     }
     warm_all(&store, &slots);
-    assert_eq!((store.hand_outs(), store.lookups()), counts);
+    assert_eq!((store.hand_outs(), store.lookups_for_test()), counts);
     assert_eq!((reads(&store, &ids), save(&store)), before);
     assert_eq!(logged(&mut store), <[BTreeSet<u64>; 3]>::default());
 
@@ -756,12 +756,12 @@ fn warming_by_slot_reads_and_wakes_nothing() {
     logged(&mut store);
     let left = [2, 5, 8];
     let before = (reads(&store, &left), save(&store));
-    let counts = (store.hand_outs(), store.lookups());
+    let counts = (store.hand_outs(), store.lookups_for_test());
     warm_all(
         &store,
         &[slots[1], EntitySlot::new(u32::MAX, NonZeroU32::MIN)],
     );
-    assert_eq!((store.hand_outs(), store.lookups()), counts);
+    assert_eq!((store.hand_outs(), store.lookups_for_test()), counts);
     assert_eq!((reads(&store, &left), save(&store)), before);
     assert_eq!(logged(&mut store), <[BTreeSet<u64>; 3]>::default());
 }

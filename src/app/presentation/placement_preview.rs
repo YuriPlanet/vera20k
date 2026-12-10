@@ -31,7 +31,6 @@ use crate::render::selection_overlay::CenteredShapeStrip;
 use crate::rules::house_colors::{HouseColorIndex, NO_REMAP};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::production::BuildingPlacementPreview;
 
 #[derive(Default)]
 pub(crate) struct PlacementPreviewArt {

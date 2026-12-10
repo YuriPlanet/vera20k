@@ -53,7 +53,7 @@ fn guard_pick(patch: &str, wall_owner: &str) -> Option<Option<TargetKind>> {
         &sim.fog,
         &sim.house_alliances,
         &sim.active_wave_links,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         sim.map.zone_grid.as_ref(),
         sim.map.path_grid.as_deref(),

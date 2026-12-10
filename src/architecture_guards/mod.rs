@@ -632,6 +632,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/house_diplomacy.rs", 1),
                 ("sim/miner/ore_scan.rs", 1),
                 ("sim/production/factory_lifecycle.rs", 4),
+                // The per-factory QUEUE's local begin notice, as the stock
+                // PRODUCE's (`enqueue_selected`): sidebar feedback only.
+                ("sim/production/per_factory.rs", 1),
                 ("sim/production/production_placement.rs", 4),
                 ("sim/production/production_tech.rs", 1),
                 ("sim/scenario_bootstrap.rs", 3),
@@ -697,6 +700,9 @@ fn engine_per_client_reads_have_pinned_callers() {
         (
             "observer_houses",
             &[
+                // Launch marks each observer House MultiplayPassive; every peer
+                // holds the same observer list from the room and reads it here.
+                ("sim/scenario_bootstrap/launch_houses.rs", 1),
                 ("sim/scenario_session.rs", 1),
                 ("sim/snapshot/simulation_restore.rs", 1),
                 // `only_ai_play` asks offline whether the match seats an
@@ -2867,6 +2873,12 @@ fn composition_root_slots_are_owner_types() {
         ),
         (
             "Simulation",
+            "team_script_vm",
+            "a boxed `sim::teams::TeamRoster`: the world asks its teams only that trait's \
+             operations; the state behind it is checked as TeamScriptVm (BEHIND_TRAITS)",
+        ),
+        (
+            "Simulation",
             "map",
             "the map root, whose own slots are checked as WorldMap; the object pass counts \
              it as one owner",
@@ -2965,6 +2977,14 @@ fn composition_root_slots_are_owner_types() {
         .filter(|&&(root, slot, _)| !pins_used.contains(&(root, slot.to_string())))
         .collect();
     assert!(stale.is_empty(), "stale PINNED entr(ies): {stale:?}");
+    // The state behind a slot pinned as a trait object is an owner struct
+    // too, though the slot's type no longer names it.
+    const BEHIND_TRAITS: &[&str] = &["TeamScriptVm"];
+    for state in BEHIND_TRAITS {
+        if let Err(why) = owner_type_verdict(&structs, state) {
+            panic!("{state}, the state behind a trait-object slot, {why}");
+        }
+    }
 }
 
 #[test]
@@ -3035,6 +3055,34 @@ fn owner_type_verdict(
     } else {
         Err(format!("has non-private fields {open:?}"))
     }
+}
+
+/// The world keeps its teams as a boxed `sim::teams::TeamRoster`. Only the
+/// team scripts' own code takes the box to change (`team_script_vm_mut`) or
+/// the team scripts back out of it (`vm`, `vm_mut`); every other module asks
+/// the trait through the world's own entries.
+#[test]
+fn team_script_vm_handle_stays_with_the_team_scripts() {
+    const TEAM_SCRIPTS: &[&str] = &["sim/team_script_vm/", "sim/ai_team_creation.rs"];
+    let (own, outside): (Vec<_>, Vec<_>) = production_files_in(&[""])
+        .into_iter()
+        .filter(|(_, code)| {
+            code.contains(".vm()")
+                || code.contains(".vm_mut()")
+                || code.contains(".team_script_vm_mut()")
+        })
+        .map(|(rel, _)| rel)
+        .partition(|rel| TEAM_SCRIPTS.iter().any(|own| rel.starts_with(own)));
+    assert!(
+        !own.is_empty(),
+        "the scan finds no use of the handle in the team scripts themselves"
+    );
+    assert!(
+        outside.is_empty(),
+        "production code outside the team scripts takes them out of the world's \
+         TeamRoster box: {outside:?}\nAsk `sim::teams::TeamRoster` for what the \
+         code needs, or give the trait that operation."
+    );
 }
 
 /// The type a slot names, through `Option`/`Box`/`Arc`/`Rc`/`Sparse`
@@ -3271,7 +3319,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
     const CELL_MAP: &str =
         "a generic cell-keyed container; every CellMap is a private field of its owner";
     const DEFINITIONS: &str = "a generic container of the team AI's definitions by name; every \
-                               Definitions is a private field of TeamScriptVm";
+                               Definitions is a field of TeamDefinitions that only sim::teams sees";
     const TERRAIN: &str = "the resolved terrain grid's private cell storage (pub(super)); \
                              ResolvedTerrainGrid owns every write to its cells";
     const SHARED: &str = "generic change-tracking containers the presentation copy syncs from \
@@ -3296,6 +3344,11 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             DRIVER_STORE,
         ),
         ("sim/ext_state/mod.rs", "get_or_insert_with", DRIVER_STORE),
+        (
+            "sim/commander_bridge.rs",
+            "vera_commander_mut",
+            COMMANDER_MEMORY,
+        ),
         ("sim/house_state.rs", "vera_commander_mut", COMMANDER_MEMORY),
         ("map/resolved_terrain/terrain_cells.rs", "get_mut", TERRAIN),
         ("map/resolved_terrain/terrain_cells.rs", "iter_mut", TERRAIN),
@@ -3382,12 +3435,8 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "SimRuntime's bound resources for a write; SimResources is the slot's own type, \
              shared only with a presentation copy the host drops first (docs/en/sim-thread.md)",
         ),
-        ("sim/team_script_vm/definitions.rs", "get_mut", DEFINITIONS),
-        (
-            "sim/team_script_vm/definitions.rs",
-            "get_or_insert_with",
-            DEFINITIONS,
-        ),
+        ("sim/teams/table.rs", "get_mut", DEFINITIONS),
+        ("sim/teams/table.rs", "get_or_insert_with", DEFINITIONS),
         (
             "sim/world/frame_channel.rs",
             "emit_and_finish",
@@ -3471,6 +3520,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         (
             "rules/personal_rules.rs",
+            "set_per_factory_queues",
+            "VERA's own switch with no native member: the Experimental page's per-factory \
+             queues box, which the app passes in for the rules the next scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
             "set_wasm_budget",
             "VERA's own switch with no native member: VERA.INI's [VERA] WasmBudget=, which the \
              app passes in for the Wasm module budget the next scenario reads",
@@ -3518,11 +3573,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/ai_base_building.rs",
             "set_mode",
             "AI_Manage_Build_Queue's mode: 2 for a harvester (0x004FE109), 1 for a building (0x004FE3AB)",
-        ),
-        (
-            "sim/ai_team_creation.rs",
-            "set_trigger_ratio",
-            "TAction 76 stores the signed +0x90 dword unchanged (0x006DF364)",
         ),
         (
             "sim/aircraft/carryall.rs",
@@ -3749,14 +3799,9 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "the module ROTMultiplier writes the scaled body rate and restores the native rate word when it expires",
         ),
         (
-            "sim/trigger_runtime/module_triggers.rs",
-            "set_production_refusals",
-            "the ProductionAllowed step installs all its vetoes together after asking every decider",
-        ),
-        (
-            "sim/trigger_runtime/module_triggers.rs",
-            "set_production_grants",
-            "the ProductionAllowed step installs all its grants together after asking every decider",
+            "sim/teams/house_creation.rs",
+            "set_trigger_ratio",
+            "TAction 76 stores the signed +0x90 dword unchanged (0x006DF364)",
         ),
         (
             "sim/vehicle_theft.rs",
@@ -4376,180 +4421,206 @@ fn test_gated_files_excludes_architecture_guards_crate_and_path_modules() {
         "split architecture_guards/shared_state.rs must remain test-gated"
     );
     assert!(
-        gated.contains("sim_in_headless/world/ice_tests.rs"),
-        "#[path = \"../sim_in_headless/mod.rs\"] module under multiline cfg containing `mod` must remain test-gated"
+        gated.contains("sim/scenario_tests/world/ice_tests.rs"),
+        "a module under a multiline test cfg (`sim::scenario_tests`) must remain test-gated"
     );
 }
 
-/// Composition-root owner slots on `Simulation` promoted to `#[doc(hidden)] pub`
-/// only so scenario-backed tests in `vera20k-headless` can inspect or stage
-/// world internals must never be read or mutated directly by production code
-/// outside `src/sim/`.
+/// The crates above `vera20k-sim` reach the world through its owner API
+/// (getters, operations, and `*_for_test` hooks behind `test-support`), never
+/// through its fields. So no field of `Simulation`, `ObjectSubstrate` or
+/// `WorldMap` is `pub`, and no simulation crate opens a field as
+/// `#[doc(hidden)] pub` for another crate to reach in, however the attribute
+/// is written (`doc(hidden, ..)`, inside `cfg_attr`, on the field's line or
+/// across lines).
 #[test]
-fn simulation_whitebox_fields_have_no_external_production_callers() {
-    // Unambiguous Simulation-only white-box slot names: must never appear as a
-    // field access (`.name` not followed by `(`) in production code outside `sim/`.
-    const EXCLUSIVE_SLOTS: &[&str] = &[
-        "substrate",
-        "team_script_vm",
-        "trigger_runtime",
-        "dirty_cells",
-        "power_states",
-        "native_unique_ids",
-        "ore_growth_state",
-        "ore_growth_config",
-        "reveal_viewers",
-        "ares_firestorm",
-        "ares_chrono_warps",
-        "ares_tunnels",
-        "scan_batch",
-        "main_rng",
-        "mapgen_rng",
-        "object_placement_scope",
-        "house_alliances",
-        "movement_pass_cache",
-        "effect_anims",
-        "kamikaze",
-        "lightning_storm",
-        "psychic_dominator",
-        "unit_deliveries",
-        "warhead_anim_runtime",
-        "active_wave_links",
-        "auto_death_objects",
-        "approach_threat_memos",
-        "approach_batch",
-        "pass_scratch",
-        "kill_witnesses",
-        "fire_answers",
-        "commander_profiles",
-        "expiry_listeners",
-        "type_tech_levels",
-        "building_upgrade_art_names",
-        "voxel_type_damage",
-        "reflected_warhead",
-        "ares_made_up_rules",
-        "native_map_tubes",
-        "load_objects",
-        "receiver_fixture",
-        "bale_events",
-        "bunker_wall_events",
-        "lifecycle_test_events",
-        "lighting_sources",
-        "combat_light_requests",
-        "post_load_particle_system_constructed",
-        // Unambiguous `#[doc(hidden)] pub` slots on `BuildingPart` and `Seldom`.
-        "building_powered_center",
-        "pending_c4_detonation",
-        "sight_refresh_timers",
-        "drop_credit",
-        "ai_sell_repair",
-        "weapon_burst",
-        "tesla_charger",
-    ];
-    // Extract every `#[doc(hidden)] pub <field>` on `Simulation` so newly added
-    // white-box slots are also covered on explicit `sim.`/`simulation.` receivers.
+fn simulation_fields_stay_behind_the_owner_api() {
     let files = source_files(&src_root());
-    let world_mod = files
-        .iter()
-        .find(|f| f.rel == "sim/world/mod.rs")
-        .expect("sim/world/mod.rs exists");
-    let mut all_hidden_slots = BTreeSet::new();
-    let mut in_simulation = false;
-    let mut saw_doc_hidden = false;
-    for line in world_mod.blanked.lines() {
-        let trimmed = line.trim();
-        if trimmed == "pub struct Simulation {" {
-            in_simulation = true;
-            continue;
-        }
-        if !in_simulation {
-            continue;
-        }
-        if line.starts_with('}') {
-            break;
-        }
-        if trimmed.contains("#[doc(hidden)]") {
-            saw_doc_hidden = true;
-            continue;
-        }
-        if saw_doc_hidden {
-            if let Some(rest) = trimmed.strip_prefix("pub ") {
-                if let Some((name, _)) = rest.split_once(':') {
-                    let name = name.trim();
-                    if !name.is_empty()
-                        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                    {
-                        all_hidden_slots.insert(name.to_string());
-                    }
-                }
-                saw_doc_hidden = false;
-            } else if !trimmed.starts_with("#[") && !trimmed.is_empty() {
-                saw_doc_hidden = false;
+    let mut violations = Vec::new();
+    for (rel, owner) in [
+        ("sim/world/mod.rs", "Simulation"),
+        ("sim/world/substrate.rs", "ObjectSubstrate"),
+        ("sim/world/world_map.rs", "WorldMap"),
+    ] {
+        let file = files
+            .iter()
+            .find(|f| f.rel == rel)
+            .unwrap_or_else(|| panic!("{rel} exists"));
+        let fields: Vec<_> = attributed_struct_fields(&file.blanked)
+            .into_iter()
+            .filter(|field| field.owner == owner)
+            .collect();
+        assert!(
+            fields.len() > 5,
+            "failed to parse {owner}'s fields ({})",
+            fields.len()
+        );
+        for field in fields {
+            if field.decl.starts_with("pub ") {
+                violations.push(format!("{rel}:{}: {owner}.{}", field.line, field.decl));
             }
         }
     }
-    assert!(
-        all_hidden_slots.contains("substrate") && all_hidden_slots.contains("map"),
-        "failed to parse Simulation #[doc(hidden)] pub slots"
-    );
-
-    let gated = test_gated_files(files);
-    let mut violations = Vec::new();
-    for file in files
-        .iter()
-        .filter(|f| !f.rel.starts_with("sim/") && !gated.contains(&f.rel))
-    {
-        let Some(prod) = file.production.as_deref() else {
-            continue;
-        };
-        for (idx, line) in prod.lines().enumerate() {
-            let bytes = line.as_bytes();
-            let mut pos = 0;
-            while let Some(rel_dot) = line[pos..].find('.') {
-                let dot = pos + rel_dot;
-                pos = dot + 1;
-                if dot > 0 && bytes[dot - 1] == b'.' {
-                    continue;
-                }
-                let start = dot + 1;
-                let mut end = start;
-                while end < bytes.len()
-                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
-                {
-                    end += 1;
-                }
-                if end == start {
-                    continue;
-                }
-                let field = &line[start..end];
-                // Skip method calls (`.field(` or `.field::<`).
-                let after = line[end..].trim_start();
-                if after.starts_with('(') || after.starts_with("::<") {
-                    continue;
-                }
-                if EXCLUSIVE_SLOTS.contains(&field) {
-                    violations.push(format!("{}:{}: .{}", file.rel, idx + 1, field));
-                    continue;
-                }
-                if all_hidden_slots.contains(field) {
-                    let before = line[..dot].trim_end();
-                    let on_sim_receiver = before.ends_with(".sim()")
-                        || before.ends_with(".simulation")
-                        || before
-                            .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                            .next()
-                            .is_some_and(|tok| tok == "sim" || tok == "simulation");
-                    if on_sim_receiver {
-                        violations.push(format!("{}:{}: {}", file.rel, idx + 1, line.trim()));
-                    }
-                }
+    for file in files.iter().filter(|f| f.rel.starts_with("sim/")) {
+        for field in attributed_struct_fields(&file.blanked) {
+            let hidden = field.attrs.iter().any(|attr| {
+                attr.split_whitespace()
+                    .collect::<String>()
+                    .contains("doc(hidden")
+            });
+            if hidden && field.decl.starts_with("pub ") {
+                violations.push(format!(
+                    "{}:{}: {}.{}",
+                    file.rel, field.line, field.owner, field.decl
+                ));
             }
         }
     }
     assert!(
         violations.is_empty(),
-        "production code outside src/sim/ accesses #[doc(hidden)] Simulation white-box field(s):\n{}",
+        "a simulation field is opened to other crates; give them a getter, an owner \
+         operation or a test-support `*_for_test` hook instead:\n{}",
         violations.join("\n")
+    );
+}
+
+/// A named field of a `struct Name { .. }`: its struct, the line its
+/// declaration starts on, its attributes and the declaration itself
+/// (`pub(crate) name: Type`, whitespace collapsed).
+struct AttributedField {
+    owner: String,
+    line: usize,
+    attrs: Vec<String>,
+    decl: String,
+}
+
+/// Every named field of every braced struct in comment- and literal-blanked
+/// source, split at the body's top-level commas, so attributes on the field's
+/// line, across lines or around commas are all read as attributes.
+fn attributed_struct_fields(text: &str) -> Vec<AttributedField> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut search = 0;
+    while let Some(found) = text[search..].find("struct ") {
+        let at = search + found;
+        search = at + "struct ".len();
+        if at > 0 && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_') {
+            continue;
+        }
+        let rest = &text[search..];
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if name.is_empty() {
+            continue;
+        }
+        // The body opens at the first `{` ahead of any `;` or `(`: tuple and
+        // unit structs have no named fields.
+        let after = &rest[name.len()..];
+        let Some(open_at) = after.find(['{', ';', '(']) else {
+            continue;
+        };
+        if after.as_bytes()[open_at] != b'{' {
+            continue;
+        }
+        let open = search + name.len() + open_at;
+        let mut depth = 0i32;
+        let mut entry_start = open + 1;
+        let mut entries = Vec::new();
+        let mut i = open;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'{' | b'(' | b'[' | b'<' => depth += 1,
+                b'>' if i > 0 && bytes[i - 1] == b'-' => {}
+                b'}' | b')' | b']' | b'>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if bytes[i] == b'}' {
+                            entries.push((entry_start, i));
+                        }
+                        break;
+                    }
+                }
+                b',' if depth == 1 => {
+                    entries.push((entry_start, i));
+                    entry_start = i + 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        for (from, to) in entries {
+            let mut entry = &text[from..to];
+            let mut offset = from;
+            let mut attrs = Vec::new();
+            loop {
+                let trimmed = entry.trim_start();
+                offset += entry.len() - trimmed.len();
+                entry = trimmed;
+                if !entry.starts_with("#[") {
+                    break;
+                }
+                let mut level = 0i32;
+                let mut close = None;
+                for (k, b) in entry.bytes().enumerate() {
+                    match b {
+                        b'[' => level += 1,
+                        b']' => {
+                            level -= 1;
+                            if level == 0 {
+                                close = Some(k);
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let Some(close) = close else {
+                    break;
+                };
+                attrs.push(entry[..=close].to_owned());
+                offset += close + 1;
+                entry = &entry[close + 1..];
+            }
+            let decl = entry.split_whitespace().collect::<Vec<_>>().join(" ");
+            if decl.is_empty() || !decl.contains(':') {
+                continue;
+            }
+            out.push(AttributedField {
+                owner: name.clone(),
+                line: text[..offset].matches('\n').count() + 1,
+                attrs,
+                decl,
+            });
+        }
+    }
+    out
+}
+
+#[test]
+fn attributed_struct_fields_reads_every_attribute_layout() {
+    let text = "pub struct Owner<'a> {\n    #[doc(hidden)] pub one: u8,\n    #[serde(\n        default\n    )]\n    #[cfg_attr(test, doc(hidden))]\n    pub two: BTreeMap<u8, Vec<u8>>,\n    #[doc(hidden, inline)]\n    pub(crate) three: fn(u8) -> u8,\n    four: &'a str,\n}\nstruct Tuple(u8);\n";
+    let fields = attributed_struct_fields(text);
+    let summary: Vec<_> = fields
+        .iter()
+        .map(|field| {
+            (
+                field.owner.as_str(),
+                field.line,
+                field.attrs.len(),
+                field.decl.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("Owner", 2, 1, "pub one: u8"),
+            ("Owner", 7, 2, "pub two: BTreeMap<u8, Vec<u8>>"),
+            ("Owner", 9, 1, "pub(crate) three: fn(u8) -> u8"),
+            ("Owner", 10, 0, "four: &'a str"),
+        ]
     );
 }
 

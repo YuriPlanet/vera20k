@@ -95,7 +95,7 @@ use crate::sim::production::find_factory;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::slave_manager::slave_manager_hand_off;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::FrameEffects;
@@ -315,12 +315,13 @@ impl HouseAiProduction {
         self.naval_allowed
     }
 
-    #[doc(hidden)]
-    pub fn forbid_naval(&mut self) {
+    pub(crate) fn forbid_naval(&mut self) {
         self.naval_allowed = false;
     }
 
-    pub fn allow_naval(&mut self) {
+    /// The house chooses naval buildings again, as VERA AI's commander lets
+    /// it once a Construction Yard can place a Naval Yard.
+    pub(crate) fn allow_naval(&mut self) {
         self.naval_allowed = true;
     }
 
@@ -331,8 +332,7 @@ impl HouseAiProduction {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    pub fn set_for_test(&mut self, mode: i32, building_choice: i32, naval_allowed: bool) {
+    pub(crate) fn set_for_test(&mut self, mode: i32, building_choice: i32, naval_allowed: bool) {
         self.mode = mode;
         self.building_choice = building_choice;
         self.naval_allowed = naval_allowed;
@@ -441,7 +441,7 @@ pub(crate) fn update_production_choices(
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     rng: &mut SimRng,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&PathGrid>,
@@ -481,7 +481,7 @@ pub(crate) fn update_production_choices(
                         session: &ScenarioSession,
                         debug_tools: &DebugTools,
                         rng: &mut SimRng,
-                        teams: &TeamScriptVm,
+                        teams: &dyn TeamRoster,
                         houses: &mut Houses,
                         triggers: &TriggerRuntime,
                         ext_modules: &ExtModules,
@@ -1528,7 +1528,7 @@ fn ares_power_plant(
 /// What the Construction Yard's exit answers `Factory_AI`
 /// (`BuildingClass::Exit_Object @ 0x00443C60`'s return value).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BuildingExit {
+pub enum BuildingExit {
     /// 0: nothing was placed; the yard abandons the object.
     Failed,
     /// 1: units were told to clear the site; the yard tries again later.
@@ -2331,7 +2331,7 @@ pub(crate) fn node_satisfied(
 /// `BaseClass @ 0x0042E820`: the house's building of the node's type whose
 /// top-left cell is the node's cell. The `PowersUpBuilding=` arm is dormant
 /// (module residual).
-pub fn node_building(
+pub(crate) fn node_building(
     substrate: &ObjectSubstrate,
     owner: InternedId,
     node: &BasePlanNode,

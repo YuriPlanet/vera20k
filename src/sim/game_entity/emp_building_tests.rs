@@ -54,6 +54,41 @@ fn pulse(sim: &mut Simulation, rules: &RuleSet, source: u64, id: u64) {
 /// 10062357..10062376: a tank linked into a Tank Bunker (BunkerLinkedItem a
 /// Building) is spared by a Warhead without PenetratesBunker; the tank
 /// beside it is not.
+/// Ares `WarheadTypeExt::Detonate` runs at the area-damage boundary too: a
+/// superweapon payload's EMP reaches a unit like a bullet's does.
+#[test]
+fn ares_emp_reaches_a_unit_through_area_damage() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let Some(rules) = rules() else {
+        return;
+    };
+    let (mut sim, _grid) = scene(&rules, false);
+    let source = spawn(&mut sim, &rules, "MTNK", "Russians", 4, 4);
+    let victim = spawn(&mut sim, &rules, "MTNK", "Americans", 16, 12);
+    let centre = crate::sim::movement::ground_pose::object_get_coords(
+        sim.entities().get(victim).unwrap(),
+        sim.map.resolved_terrain.as_ref(),
+    );
+    let warhead_ref = sim.interner.intern("EMPWH");
+    let house = sim.entities().get(source).unwrap().owner();
+    crate::sim::combat::world_receiver::apply_area_damage(
+        &mut sim,
+        &rules,
+        None,
+        crate::sim::projectile::ProjectileCoord {
+            x: centre.x,
+            y: centre.y,
+            z: centre.z,
+        },
+        1,
+        rules.warhead("EMPWH").unwrap(),
+        true,
+        (source, Some(house), warhead_ref),
+        &mut FrameEffects::default(),
+    );
+    assert!(emp(&sim, victim) > 0, "the payload's EMP reached the unit");
+}
+
 #[test]
 fn ares_emp_spares_a_tank_in_a_tank_bunker() {
     let _ares = crate::rules::ares_switch::read_ares_way(true);

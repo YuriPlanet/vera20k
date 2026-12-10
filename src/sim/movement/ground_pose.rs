@@ -45,7 +45,7 @@ use crate::util::lepton::{
 ///
 /// It is an object's Location (`ObjectClass+0x9C..+0xA4`), owned by this
 /// module. Its writers are the gamemd Location writes: SetLocation
-/// ([`Self::put_location`], [`Self::put_world_xy`]), the in-cell offset
+/// ([`Self::put_location`], `Self::put_world_xy`), the in-cell offset
 /// ([`Self::put_cell_offset`]), the Z store ([`Self::put_z`]), SetHeight
 /// ([`Self::set_height`]), VERA's level cache ([`Self::store_cell_level`],
 /// [`Self::put_location_with_level`], [`Self::copy_level_from`]) and the
@@ -140,8 +140,7 @@ impl Position {
     /// [`position_world_xy`]; its native cell word comes from that full XY.
     /// Beyond that range the sub-cell overflows (a debug panic, a wrap in
     /// release), where native keeps any `i32`; no mover on a map reaches it.
-    #[doc(hidden)]
-    pub fn put_world_xy(&mut self, xy: [i32; 2]) {
+    pub(crate) fn put_world_xy(&mut self, xy: [i32; 2]) {
         let [x, y] = xy;
         let cell_x = crate::util::lepton::lepton_to_cell(x).clamp(0, i32::from(u16::MAX));
         let cell_y = crate::util::lepton::lepton_to_cell(y).clamp(0, i32::from(u16::MAX));
@@ -535,7 +534,7 @@ fn adjacent_matching_bridge_decks(
 }
 
 /// The world XY of an object's Location (`ObjectClass+0x9C`, `+0xA0`) from
-/// the cell and sub-cell [`Position::put_world_xy`] stores.
+/// the cell and sub-cell `Position::put_world_xy` stores.
 pub fn position_world_xy(position: &Position) -> [i32; 2] {
     [
         i32::from(position.rx())
@@ -931,7 +930,7 @@ pub(crate) fn resolve_target_distance_endpoint(
 /// [`object_distance_to`] for a caller that already holds `&GameEntity`,
 /// avoiding a second id-index lookup on the source object.
 #[inline]
-pub(crate) fn entity_distance_to(
+pub fn entity_distance_to(
     entities: &crate::sim::entity_store::EntityStore,
     voxel_anims: &VoxelAnimStore,
     terrain_objects: &TerrainObjectStore,

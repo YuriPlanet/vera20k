@@ -892,6 +892,7 @@ mod tests {
         progress: u16,
     ) -> QueueItemView {
         QueueItemView {
+            source: crate::sim::production::QueueItemSource::House,
             type_id: interner.intern(id),
             display_name: id.to_string(),
             queue_category: category,

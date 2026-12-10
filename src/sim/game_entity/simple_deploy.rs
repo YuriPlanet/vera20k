@@ -61,15 +61,13 @@ impl GameEntity {
     }
 
     /// The deploy's landing request (`0x00739B2C`).
-    #[doc(hidden)]
-    pub fn request_landing_for_deploy(&mut self) {
+    pub(crate) fn request_landing_for_deploy(&mut self) {
         self.seldom.deploy_attachment.landing_for_deploy = true;
     }
 
     /// The Jumpjet's clear of the landing request: its touchdown
     /// (`0x0054CA75`) and `Move_To`'s lift (`0x0054B46D`).
-    #[doc(hidden)]
-    pub fn clear_landing_for_deploy(&mut self) {
+    pub(crate) fn clear_landing_for_deploy(&mut self) {
         self.seldom.deploy_attachment.landing_for_deploy = false;
     }
 

@@ -30,6 +30,21 @@ fn intern_in_sim(sim_runtime: &mut SimHost, s: &str) -> InternedId {
         .unwrap_or_default()
 }
 
+/// VERA `PerFactoryQueues=yes`: the queue category of `type_id` while the
+/// match plays per-factory queues, whose orders name the selected factories
+/// of that category (`presentation::per_factory_bar::command_scope`).
+fn per_factory_category(
+    match_state: &MatchState,
+    type_id: &str,
+) -> Option<crate::sim::production::ProductionCategory> {
+    if !super::per_factory::scoped_orders(&match_state.sim_runtime) {
+        return None;
+    }
+    super::per_factory::rules(&match_state.sim_runtime)
+        .and_then(|rules| rules.object(type_id))
+        .map(crate::sim::production::category_for_object)
+}
+
 /// Queue `repeat` builds of `type_id` as `repeat` ordinary PRODUCE events.
 ///
 /// `repeat` comes from [`crate::app::input::sidebar_eva::shift_queue_repeat`],
@@ -57,7 +72,20 @@ pub(crate) fn queue_build_by_type(
         return;
     };
     let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
+    let scope = per_factory_category(match_state, type_id).map(|category| {
+        super::per_factory::command_scope(&match_state.sim_runtime, &match_state.input, category)
+    });
     for _ in 0..repeat.max(1) {
+        let command = match &scope {
+            Some(scope) => Command::QueueProductionAtFactory {
+                type_id: type_interned,
+                scope_buildings: scope.clone(),
+                repeat: false,
+            },
+            None => Command::QueueProduction {
+                type_id: type_interned,
+            },
+        };
         schedule_command(
             platform,
             renderer,
@@ -70,9 +98,7 @@ pub(crate) fn queue_build_by_type(
             sounds,
             settings,
             &owner,
-            Command::QueueProduction {
-                type_id: type_interned,
-            },
+            command,
         );
     }
     log::info!(
@@ -80,6 +106,48 @@ pub(crate) fn queue_build_by_type(
         owner,
         type_id,
         repeat.max(1)
+    );
+}
+
+/// VERA `PerFactoryQueues=yes`: one PRODUCE of `type_id` for the factories in
+/// `scope` (empty for ALL). `repeat` marks a build repeat's top-up, which the
+/// simulation refuses without a sound.
+pub(crate) fn queue_build_in_scope(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    type_id: &str,
+    scope: Vec<u64>,
+    repeat: bool,
+) {
+    let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
+        return;
+    };
+    let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
+    schedule_command(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
+        &owner,
+        Command::QueueProductionAtFactory {
+            type_id: type_interned,
+            scope_buildings: scope,
+            repeat,
+        },
     );
 }
 
@@ -99,6 +167,34 @@ pub(crate) fn suspend_build(
     let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
         return;
     };
+    if let Some(category) = per_factory_category(match_state, type_id) {
+        let scope = super::per_factory::command_scope(
+            &match_state.sim_runtime,
+            &match_state.input,
+            category,
+        );
+        let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
+        schedule_command(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
+            &owner,
+            Command::SuspendProductionAtFactory {
+                category,
+                scope_buildings: scope,
+                type_id: Some(type_interned),
+            },
+        );
+        log::info!("Per-factory build hold command queued: owner={owner} type={type_id}");
+        return;
+    }
     let record = match_state.sim_runtime.runtime().and_then(|runtime| {
         let sim = &runtime.simulation;
         sim.encode_production_record(
@@ -149,6 +245,21 @@ pub(crate) fn cancel_build_by_type(
         return;
     };
     let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
+    let command = match per_factory_category(match_state, type_id) {
+        Some(category) => Command::CancelProductionAtFactory {
+            type_id: type_interned,
+            scope_buildings: super::per_factory::command_scope(
+                &match_state.sim_runtime,
+                &match_state.input,
+                category,
+            ),
+            all,
+        },
+        None => Command::CancelProductionByType {
+            type_id: type_interned,
+            all,
+        },
+    };
     schedule_command(
         platform,
         renderer,
@@ -161,10 +272,7 @@ pub(crate) fn cancel_build_by_type(
         sounds,
         settings,
         &owner,
-        Command::CancelProductionByType {
-            type_id: type_interned,
-            all,
-        },
+        command,
     );
     log::info!(
         "Build cancel-by-type queued: owner={} type={} all={} issue_frame=current",
