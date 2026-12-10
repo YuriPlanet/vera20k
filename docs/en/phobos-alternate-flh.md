@@ -128,11 +128,11 @@ A Unit carrier can itself be an open-topped passenger. Phobos calls
 own `UnitClass` override. VERA follows the same chain: it starts with the
 direct carrier, then while that carrier is a Unit inside another open-topped
 transport and the outer carrier has `AlternateFLH.ApplyVehicle=yes`, it moves
-to the outer carrier. The walk stops at the first outer carrier with `no`,
-even when a carrier further out says `yes`. The final port, position,
-transform and facings come from the carrier where the walk stops; the rider's
-aim facing is still the rider's. An Infantry rider recurses in the same way
-because its stock GetFLH also asks the transport.
+to the outer carrier. The walk never enters an outer carrier with `no`, even
+when a carrier further out says `yes`. The final port, position, transform and
+facings come from the last carrier it entered; the rider's aim facing is still
+the rider's. An Infantry rider recurses in the same way because its stock
+GetFLH also asks the transport.
 
 ## Burst parity
 
@@ -184,8 +184,10 @@ is retained for `BurstPerTurret`; only the mirror reduces it to parity.
 
 - VERA reads the alternate ports only through `AlternateFLH5`. Phobos also
   reads `AlternateFLH6` and up until the first missing key, so under Phobos a
-  seventh or later passenger of an open-topped carrier fires from those ports;
-  in VERA it keeps the stock zero FLH.
+  seventh or later passenger of an open-topped carrier that takes the carrier
+  port (an Infantry passenger, or a Unit passenger when the carrier has
+  `AlternateFLH.ApplyVehicle=yes`) fires from those ports; in VERA it keeps
+  the stock zero FLH.
 - With Phobos off, VERA still answers port 5 from an authored `AlternateFLH5`,
   for example for a sixth Infantry passenger of an open-topped carrier. Stock
   gamemd has no sixth port and uses the zero FLH there. This needs `[General]

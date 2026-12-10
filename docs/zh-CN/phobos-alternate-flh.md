@@ -106,9 +106,9 @@ Infantry 乘客不受 `AlternateFLH.ApplyVehicle` 影响，始终使用载具端
 Unit 载具本身也可以位于另一个开顶运输中。Phobos 调用
 `pTransporter->GetFLH(-idx, ...)`，因此会继续经过该载具自己的 `UnitClass`
 覆盖。VERA 遵循同一条链：先看直接载具；当该载具是 Unit 且位于另一个开顶运输
-中、外层载具 `AlternateFLH.ApplyVehicle=yes` 时，转到外层载具。向外查找在第一个
-为 `no` 的外层载具处停止，即使更外层的载具为 `yes`。最终端口、位置、变换和朝向
-来自查找停止处的载具；乘客的瞄准朝向仍来自乘客自己。Infantry 乘客同样递归，
+中、外层载具 `AlternateFLH.ApplyVehicle=yes` 时，转到外层载具。向外查找绝不会
+进入为 `no` 的外层载具，即使更外层的载具为 `yes`。最终端口、位置、变换和朝向
+来自最后进入的那层载具；乘客的瞄准朝向仍来自乘客自己。Infantry 乘客同样递归，
 因为它的原版 GetFLH 也会询问运输载具。
 
 ## Burst 奇偶性
@@ -155,8 +155,10 @@ Phobos 开启时，备用武器臂和开顶载具端口跳过原版的 burst 奇
 ## 残留
 
 - VERA 只读取到 `AlternateFLH5` 为止的备用端口。Phobos 还会继续读取
-  `AlternateFLH6` 及以后的键，直到某个键缺失，因此在 Phobos 下，开顶载具的第七名
-  及以后的乘客会从这些端口开火；在 VERA 中这些乘客仍使用原版零 FLH。
+  `AlternateFLH6` 及以后的键，直到某个键缺失，因此在 Phobos 下，开顶载具中使用
+  载具端口的第七名及以后的乘客（Infantry 乘客，或载具为
+  `AlternateFLH.ApplyVehicle=yes` 时的 Unit 乘客）会从这些端口开火；在 VERA 中
+  这些乘客仍使用原版零 FLH。
 - Phobos 关闭时，VERA 仍会用已设置的 `AlternateFLH5` 回答端口 5，例如开顶载具
   的第六名 Infantry 乘客。原版 gamemd 没有第六端口，在此使用零 FLH。这只在
   `[General] Phobos=no` 或启动设置关闭 Phobos 时出现，因为否则该键本身就会打开
