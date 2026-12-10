@@ -546,6 +546,195 @@ impl TeamRoster for TeamScriptVm {
     fn team_stray(&self, team_id: u64, rules: &RuleSet) -> i32 {
         crate::sim::team_script_vm::team_ai::team_stray(self, team_id, rules)
     }
+
+    fn team_join_member(
+        &mut self,
+        playfield_bounds: Option<PlayfieldBounds>,
+        occupancy: &OccupancyGrid,
+        raw_occupation: &RawCellOccupationGrid,
+        entities: &mut EntityStore,
+        slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        type_tech_levels: &TypeTechLevels,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        debug_tools: &DebugTools,
+        object_placement_scope: &ObjectPlacementScope,
+        fog: &FogState,
+        alliances: &HouseAlliances,
+        houses: &Houses,
+        map: &WorldMap,
+        ares_firestorm: &FirestormHouses,
+        triggers: &mut TriggerRuntime,
+        team_id: u64,
+        entity_id: u64,
+        constrained: bool,
+        slot: usize,
+        rules: &RuleSet,
+    ) -> bool {
+        crate::sim::team_script_vm::membership::team_join_member(
+            playfield_bounds,
+            occupancy,
+            raw_occupation,
+            entities,
+            slave_managers,
+            voxel_anims,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            debug_tools,
+            object_placement_scope,
+            fog,
+            alliances,
+            self,
+            houses,
+            map,
+            ares_firestorm,
+            triggers,
+            team_id,
+            entity_id,
+            constrained,
+            slot,
+            rules,
+        )
+    }
+
+    fn destroy_team(
+        &mut self,
+        substrate: &mut ObjectSubstrate,
+        session: &ScenarioSession,
+        object_placement_scope: &ObjectPlacementScope,
+        houses: &Houses,
+        triggers: &mut TriggerRuntime,
+        team_id: u64,
+        rules: &RuleSet,
+    ) {
+        crate::sim::team_script_vm::membership::destroy_team(
+            substrate,
+            session,
+            object_placement_scope,
+            self,
+            houses,
+            triggers,
+            team_id,
+            rules,
+        )
+    }
+
+    fn destroy_teams_of_type(
+        &mut self,
+        substrate: &mut ObjectSubstrate,
+        session: &ScenarioSession,
+        object_placement_scope: &ObjectPlacementScope,
+        houses: &Houses,
+        triggers: &mut TriggerRuntime,
+        team_type: crate::sim::intern::InternedId,
+        rules: &RuleSet,
+    ) {
+        crate::sim::team_script_vm::membership::destroy_teams_of_type(
+            substrate,
+            session,
+            object_placement_scope,
+            self,
+            houses,
+            triggers,
+            team_type,
+            rules,
+        )
+    }
+
+    fn create_team(
+        &mut self,
+        object_placement_scope_depth: u32,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        houses: &Houses,
+        terrain: Option<&ResolvedTerrainGrid>,
+        triggers: &mut TriggerRuntime,
+        team_type: InternedId,
+        explicit_owner: Option<InternedId>,
+        rules: &RuleSet,
+    ) -> Option<u64> {
+        crate::sim::team_script_vm::reinforcements::create_team(
+            object_placement_scope_depth,
+            interner,
+            session,
+            rng,
+            self,
+            houses,
+            terrain,
+            triggers,
+            team_type,
+            explicit_owner,
+            rules,
+        )
+    }
+
+    fn construct_team_unlimited(
+        &mut self,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        terrain: Option<&ResolvedTerrainGrid>,
+        triggers: &mut TriggerRuntime,
+        team_type: InternedId,
+        owner: InternedId,
+    ) -> Option<u64> {
+        crate::sim::team_script_vm::reinforcements::construct_team_unlimited(
+            interner, session, rng, self, terrain, triggers, team_type, owner,
+        )
+    }
+
+    fn team_calc_center(
+        &mut self,
+        playfield_bounds: Option<PlayfieldBounds>,
+        object_placement_scope_depth: u32,
+        occupancy: &OccupancyGrid,
+        raw_occupation: &RawCellOccupationGrid,
+        entities: &EntityStore,
+        slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        type_tech_levels: &TypeTechLevels,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        debug_tools: &DebugTools,
+        fog: &crate::sim::vision::FogState,
+        alliances: &HouseAlliances,
+        houses: &Houses,
+        resolved_terrain: Option<&ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
+        ares_firestorm: &FirestormHouses,
+        team_id: u64,
+        rules: &RuleSet,
+    ) {
+        crate::sim::team_script_vm::team_ai::team_calc_center(
+            playfield_bounds,
+            object_placement_scope_depth,
+            occupancy,
+            raw_occupation,
+            entities,
+            slave_managers,
+            voxel_anims,
+            interner,
+            type_tech_levels,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            self,
+            houses,
+            resolved_terrain,
+            overlays,
+            ares_firestorm,
+            team_id,
+            rules,
+        )
+    }
 }
 
 impl dyn TeamRoster {

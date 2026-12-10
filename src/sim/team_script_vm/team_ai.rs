@@ -1058,35 +1058,6 @@ pub(crate) fn team_calc_center(
     }
 }
 
-impl crate::sim::world::Simulation {
-    /// [`team_calc_center`] over this world.
-    pub(crate) fn team_calc_center(&mut self, team_id: u64, rules: &RuleSet) {
-        team_calc_center(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.type_tech_levels,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.fog,
-            &self.house_alliances,
-            self.team_script_vm.vm_mut(),
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            team_id,
-            rules,
-        )
-    }
-}
-
 /// `FootClass vt+0x4E0` (`0x004DBFD0`), which a `GuardSlower=` team's
 /// centre weights twice: a type of `TechLevel=-1`, or `DeploysInto=` a
 /// building, or of converted speed 13 leptons/frame or less

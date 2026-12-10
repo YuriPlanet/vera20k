@@ -1,0 +1,189 @@
+//! The world's handles for the team entries: each calls the roster with
+//! the owners the entry takes, so whole-world code names no owner.
+//!
+//! ## Dependency rules
+//! - Names the roster trait and world parts; never the team scripts.
+//! - Lives beside the world so a delegate can read a value field while it
+//!   lends the roster.
+
+use crate::rules::ruleset::RuleSet;
+use crate::sim::combat::TargetKind;
+use crate::sim::intern::InternedId;
+use crate::sim::teams::TeamRoster;
+use crate::sim::world::Simulation;
+
+impl Simulation {
+    /// [`TeamRoster::team_join_member`] over this world.
+    #[inline(never)]
+    pub fn team_join_member(&mut self, team_id: u64, entity_id: u64, constrained: bool, slot: usize, rules: &RuleSet) -> bool {
+        TeamRoster::team_join_member(
+            &mut *self.team_script_vm,
+            self.playfield_bounds,
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &mut self.substrate.entities,
+            &self.substrate.slave_managers,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &self.fog,
+            &self.house_alliances,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &mut self.trigger_runtime,
+            team_id,
+            entity_id,
+            constrained,
+            slot,
+            rules,
+        )
+    }
+
+    /// [`TeamRoster::destroy_team`] over this world.
+    #[inline(never)]
+    pub fn destroy_team(&mut self, team_id: u64, rules: &RuleSet) {
+        TeamRoster::destroy_team(
+            &mut *self.team_script_vm,
+            &mut self.substrate,
+            &self.session,
+            &self.object_placement_scope,
+            &self.houses,
+            &mut self.trigger_runtime,
+            team_id,
+            rules,
+        )
+    }
+
+    /// [`TeamRoster::destroy_teams_of_type`] over this world.
+    #[inline(never)]
+    pub fn destroy_teams_of_type(&mut self, team_type: crate::sim::intern::InternedId, rules: &RuleSet) {
+        TeamRoster::destroy_teams_of_type(
+            &mut *self.team_script_vm,
+            &mut self.substrate,
+            &self.session,
+            &self.object_placement_scope,
+            &self.houses,
+            &mut self.trigger_runtime,
+            team_type,
+            rules,
+        )
+    }
+
+    /// [`TeamRoster::create_team`] over this world.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn create_team(&mut self, team_type: InternedId, explicit_owner: Option<InternedId>, rules: &RuleSet) -> Option<u64> {
+        TeamRoster::create_team(
+            &mut *self.team_script_vm,
+            self.object_placement_scope.depth(),
+            &self.interner,
+            &self.session,
+            &mut self.scenario_rng,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.trigger_runtime,
+            team_type,
+            explicit_owner,
+            rules,
+        )
+    }
+
+    /// [`TeamRoster::construct_team_unlimited`] over this world.
+    pub fn construct_team_unlimited(&mut self, team_type: InternedId, owner: InternedId) -> Option<u64> {
+        TeamRoster::construct_team_unlimited(
+            &mut *self.team_script_vm,
+            &self.interner,
+            &self.session,
+            &mut self.scenario_rng,
+            self.map.resolved_terrain.as_ref(),
+            &mut self.trigger_runtime,
+            team_type,
+            owner,
+        )
+    }
+
+    /// [`TeamRoster::team_calc_center`] over this world.
+    pub fn team_calc_center(&mut self, team_id: u64, rules: &RuleSet) {
+        TeamRoster::team_calc_center(
+            &mut *self.team_script_vm,
+            self.playfield_bounds,
+            self.object_placement_scope.depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.substrate.slave_managers,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            team_id,
+            rules,
+        )
+    }
+
+    /// [`TeamRoster::team_add_member`] over this world.
+    #[inline(never)]
+    pub fn team_add_member(&mut self, team_id: u64, entity_id: u64, constrained: bool, rules: &RuleSet) -> bool {
+        TeamRoster::team_add_member(
+            &mut *self.team_script_vm,
+            self.playfield_bounds,
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &mut self.substrate.entities,
+            &self.substrate.slave_managers,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.type_tech_levels,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.object_placement_scope,
+            &self.fog,
+            &self.house_alliances,
+            &self.houses,
+            &self.map,
+            &self.ares_firestorm,
+            &mut self.trigger_runtime,
+            team_id,
+            entity_id,
+            constrained,
+            rules,
+        )
+    }
+
+    /// [`TeamRoster::team_assign_mission_target`] over this world.
+    pub fn team_assign_mission_target(&mut self, team_id: u64, target: Option<TargetKind>, rules: &RuleSet) {
+        TeamRoster::team_assign_mission_target(
+            &mut *self.team_script_vm,
+            self.playfield_bounds,
+            &self.substrate.occupancy,
+            &mut self.substrate.entities,
+            &self.substrate.miners,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            team_id,
+            target,
+            rules,
+        )
+    }
+}

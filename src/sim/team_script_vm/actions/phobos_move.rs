@@ -17,7 +17,7 @@ use crate::sim::combat::{PhobosTargetType, TargetKind, ThreatOrder};
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
-use crate::sim::team_script_vm::orders::{
+use crate::sim::teams::orders::{
     team_member_set_destination, team_member_set_destination_keeping_queue,
 };
 use crate::sim::team_script_vm::team_ai::team_member_initiated;

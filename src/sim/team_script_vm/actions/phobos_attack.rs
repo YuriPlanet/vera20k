@@ -301,7 +301,11 @@ impl Simulation {
                 }
                 PhobosAttackAcquire::Target(target) => {
                     acquired = target.is_some();
-                    self.team_assign_mission_target(team_id, target.map(TeamTarget::from), rules);
+                    self.team_assign_mission_target(
+                        team_id,
+                        target.map(TeamTarget::from).map(TeamTarget::target_kind),
+                        rules,
+                    );
                     self.apply_call_follow_ups(rules, frame_effects);
                 }
             }

@@ -103,9 +103,9 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::orders::team_member_clear_target;
-use crate::sim::team_script_vm::orders::team_member_queue_mission;
-use crate::sim::team_script_vm::orders::team_member_set_destination;
+use crate::sim::teams::orders::team_member_clear_target;
+use crate::sim::teams::orders::team_member_queue_mission;
+use crate::sim::teams::orders::team_member_set_destination;
 use crate::sim::team_script_vm::team_ai::team_member_distance;
 use crate::sim::team_script_vm::team_ai::team_member_initiated;
 use crate::sim::team_script_vm::team_ai::team_own_turn;
@@ -443,7 +443,7 @@ impl Simulation {
                             (action.argument / 128) as i16,
                         ),
                     );
-                    self.team_assign_mission_target(team_id, Some(target), rules);
+                    self.team_assign_mission_target(team_id, Some(target.target_kind()), rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                 }
                 self.team_coordinate_move(team_id, rules, registry, frame_effects);
@@ -492,7 +492,11 @@ impl Simulation {
                         .map(|target| {
                             TeamTarget::from(crate::sim::combat::TargetKind::from(target))
                         });
-                    self.team_assign_mission_target(team_id, target, rules);
+                    self.team_assign_mission_target(
+                        team_id,
+                        target.map(TeamTarget::target_kind),
+                        rules,
+                    );
                     self.apply_call_follow_ups(rules, frame_effects);
                 }
                 self.team_coordinate_move(team_id, rules, registry, frame_effects);
@@ -1699,7 +1703,7 @@ impl Simulation {
                 return;
             };
             let target = canonical_team_cell(self.map.resolved_terrain.as_ref(), cell);
-            self.team_assign_mission_target(team_id, Some(target), rules);
+            self.team_assign_mission_target(team_id, Some(target.target_kind()), rules);
             self.apply_call_follow_ups(rules, effects);
             if !team_is_moving_outside_playfield(
                 self.playfield_bounds(),
@@ -1770,7 +1774,7 @@ impl Simulation {
             }
             let target = (cell != (0, 0))
                 .then(|| canonical_team_cell(self.map.resolved_terrain.as_ref(), cell));
-            self.team_assign_mission_target(team_id, target, rules);
+            self.team_assign_mission_target(team_id, target.map(TeamTarget::target_kind), rules);
             self.apply_call_follow_ups(rules, effects);
         }
         self.team_coordinate_move(team_id, rules, registry, effects);
@@ -1886,7 +1890,7 @@ impl Simulation {
             self.session.waypoint_cell(waypoint).unwrap_or((0, 0)),
         );
         if first {
-            self.team_assign_mission_target(team_id, Some(waypoint_target), rules);
+            self.team_assign_mission_target(team_id, Some(waypoint_target.target_kind()), rules);
             self.apply_call_follow_ups(rules, effects);
         }
         if self
@@ -1905,7 +1909,7 @@ impl Simulation {
                     })
             })
         {
-            self.team_assign_mission_target(team_id, Some(waypoint_target), rules);
+            self.team_assign_mission_target(team_id, Some(waypoint_target.target_kind()), rules);
             self.apply_call_follow_ups(rules, effects);
         }
         match patrol_scan_due(
@@ -1967,7 +1971,7 @@ impl Simulation {
                     {
                         self.team_assign_mission_target(
                             team_id,
-                            threat.map(TeamTarget::from),
+                            threat.map(TeamTarget::from).map(TeamTarget::target_kind),
                             rules,
                         );
                         self.apply_call_follow_ups(rules, effects);
@@ -2531,7 +2535,7 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             (cell.0 as i16, cell.1 as i16),
         );
-        self.team_assign_mission_target(team_id, Some(target), rules);
+        self.team_assign_mission_target(team_id, Some(target.target_kind()), rules);
     }
 }
 
@@ -2596,7 +2600,7 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
                 (cell.0 as i16, cell.1 as i16),
             );
-            self.team_assign_mission_target(team_id, Some(target), rules);
+            self.team_assign_mission_target(team_id, Some(target.target_kind()), rules);
             self.apply_call_follow_ups(rules, frame_effects);
         }
         let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) else {

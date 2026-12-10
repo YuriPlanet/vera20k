@@ -283,7 +283,7 @@ impl Simulation {
                         registry,
                         frame_effects,
                     );
-                    self.team_assign_mission_target(team_id, Some(target), rules);
+                    self.team_assign_mission_target(team_id, Some(target.target_kind()), rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                 }
             }

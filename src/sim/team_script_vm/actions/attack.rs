@@ -39,7 +39,7 @@ impl Simulation {
                 }
                 None => target,
             });
-            self.team_assign_mission_target(team_id, target, rules);
+            self.team_assign_mission_target(team_id, target.map(TeamTarget::target_kind), rules);
             self.apply_call_follow_ups(rules, frame_effects);
         }
         let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
@@ -83,7 +83,7 @@ impl Simulation {
                 .session
                 .waypoint_cell(waypoint)
                 .map(|cell| canonical_team_cell(self.map.resolved_terrain.as_ref(), cell));
-            self.team_assign_mission_target(team_id, target, rules);
+            self.team_assign_mission_target(team_id, target.map(TeamTarget::target_kind), rules);
             self.apply_call_follow_ups(rules, effects);
         }
         let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
@@ -106,7 +106,11 @@ impl Simulation {
                 else {
                     return;
                 };
-                self.team_assign_mission_target(team_id, Some(TeamTarget::Object(object)), rules);
+                self.team_assign_mission_target(
+                    team_id,
+                    Some(TeamTarget::Object(object).target_kind()),
+                    rules,
+                );
                 self.apply_call_follow_ups(rules, effects);
             }
             Some(TeamTarget::Object(_)) => {}
@@ -195,7 +199,7 @@ impl Simulation {
                     .filter(|entity| entity.category() == EntityCategory::Structure)
                     .map(|_| TeamTarget::Object(id))
             });
-            self.team_assign_mission_target(team_id, target, rules);
+            self.team_assign_mission_target(team_id, target.map(TeamTarget::target_kind), rules);
             self.apply_call_follow_ups(rules, effects);
         }
         let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
@@ -276,7 +280,11 @@ impl Simulation {
                 rules,
                 registry,
             );
-            self.team_assign_mission_target(team_id, target.map(TeamTarget::from), rules);
+            self.team_assign_mission_target(
+                team_id,
+                target.map(TeamTarget::from).map(TeamTarget::target_kind),
+                rules,
+            );
             self.apply_call_follow_ups(rules, frame_effects);
         }
         let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
@@ -372,7 +380,11 @@ impl Simulation {
                 argument,
             )
         {
-            self.team_assign_mission_target(team_id, Some(TeamTarget::Object(building)), rules);
+            self.team_assign_mission_target(
+                team_id,
+                Some(TeamTarget::Object(building).target_kind()),
+                rules,
+            );
             self.apply_call_follow_ups(rules, frame_effects);
         }
         let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
@@ -455,7 +467,11 @@ impl Simulation {
                 .map(|(x, y)| {
                     canonical_team_cell(self.map.resolved_terrain.as_ref(), (x as i16, y as i16))
                 });
-                self.team_assign_mission_target(team_id, target, rules);
+                self.team_assign_mission_target(
+                    team_id,
+                    target.map(TeamTarget::target_kind),
+                    rules,
+                );
                 self.apply_call_follow_ups(rules, frame_effects);
             }
             // `0x006EE59A..0x006EE5A3`.

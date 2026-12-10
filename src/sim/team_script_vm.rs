@@ -49,7 +49,6 @@ mod follow_friendlies;
 #[cfg(all(test, tests_sim_t_z))]
 mod follow_friendlies_tests;
 mod membership;
-pub mod orders;
 mod parallel_team;
 mod reinforcements;
 mod roster;
@@ -57,6 +56,7 @@ mod super_actions;
 pub mod team_ai;
 mod team_array;
 
+pub use crate::sim::teams::TeamTarget;
 pub use crate::sim::teams::member_type_identity;
 pub(crate) use crate::sim::teams::{
     SavedTeams, TASK_FORCE_SLOTS, TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamDefinitions,
@@ -235,41 +235,6 @@ pub struct TeamMember {
     /// `Stray=` of the team's centre. Only team code reads it, and the Foot
     /// CRC; the byte outlives a removal natively, which nothing reads.
     initiated: bool,
-}
-
-/// An `AbstractClass*` a team keeps: its centre (`+0x34`), mission target
-/// (`+0x3C`) or move target (`+0x40`). A cell is the `CellClass` at those
-/// coordinates. Invalid lookup tokens name the shared Dummy allocation;
-/// its live coordinate can change after another map miss. Native pointer
-/// comparisons use NavTargetRef::same_pointer; GetCoords uses the retained
-/// target-coordinate owner rather than coordinate equality or another lookup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum TeamTarget {
-    Cell { x: i16, y: i16 },
-    Object(u64),
-}
-
-impl TeamTarget {
-    /// The target as a member's TarCom (`+0x2B4`) holds it.
-    pub const fn target_kind(self) -> crate::sim::combat::TargetKind {
-        match self {
-            Self::Cell { x, y } => crate::sim::combat::TargetKind::Cell(x as u16, y as u16),
-            Self::Object(id) => crate::sim::combat::TargetKind::Entity(id),
-        }
-    }
-}
-
-impl From<crate::sim::combat::TargetKind> for TeamTarget {
-    /// A TarCom or ArchiveTarget (`+0x218`) as a team target.
-    fn from(target: crate::sim::combat::TargetKind) -> Self {
-        match target {
-            crate::sim::combat::TargetKind::Cell(x, y) => Self::Cell {
-                x: x as i16,
-                y: y as i16,
-            },
-            crate::sim::combat::TargetKind::Entity(id) => Self::Object(id),
-        }
-    }
 }
 
 /// Persistent `TeamClass` state (constructor `0x006E8A90`).

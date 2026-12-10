@@ -141,7 +141,11 @@ impl Simulation {
                             (x as i16, y as i16),
                         )
                     });
-                    self.team_assign_mission_target(team_id, target, rules);
+                    self.team_assign_mission_target(
+                        team_id,
+                        target.map(crate::sim::team_script_vm::TeamTarget::target_kind),
+                        rules,
+                    );
                     self.apply_call_follow_ups(rules, effects);
                 }
             }

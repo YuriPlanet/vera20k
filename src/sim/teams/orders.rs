@@ -1,6 +1,7 @@
 //! The member virtuals `TeamClass` calls, each through its class's port.
 //!
-//! Team code orders its members only through these: `Queue_Mission`
+//! They change the member, which is the world's, so they are the core's;
+//! team code orders its members only through these: `Queue_Mission`
 //! (`vt+0x1E8`), `Ready_To_Commence`/`Commence` (`vt+0x200`/`vt+0x1EC`),
 //! `Assign_Target` (`vt+0x3C8`), `Set_Destination` (`vt+0x480`),
 //! `Enter_Idle_Mode` (`vt+0x484`, [`crate::sim::world::enter_idle_mode`])
@@ -29,7 +30,7 @@ use crate::sim::world::CallFollowUps;
 
 /// `vt+0x1E8` `Queue_Mission(mission, 0)`: `MissionClass::Queue_Mission
 /// @ 0x005B35E0`, behind the Aircraft filter `0x0041BA90`.
-pub(super) fn team_member_queue_mission(
+pub fn team_member_queue_mission(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     miners: &crate::sim::miner::MinerStore,
@@ -59,7 +60,7 @@ pub(super) fn team_member_queue_mission(
 /// `vt+0x1E8` `Queue_Mission(mission, 1)`: the same queue write, then the
 /// readiness check and `Commence` (`start_mission=true`). `Mission_Move`'s
 /// underwater arm uses this for `QueueMission(Area_Guard, true)`.
-pub(super) fn team_member_queue_mission_starting(
+pub fn team_member_queue_mission_starting(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     miners: &crate::sim::miner::MinerStore,
@@ -88,7 +89,7 @@ pub(super) fn team_member_queue_mission_starting(
 
 /// [`Self::team_member_queue_mission`] with a raw mission (script
 /// action 11's argument).
-pub(super) fn team_member_queue_mission_id(
+pub fn team_member_queue_mission_id(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     miners: &crate::sim::miner::MinerStore,
@@ -148,7 +149,7 @@ fn team_member_queue_mission_mode(
 
 /// `vt+0x200` then `vt+0x1EC`: the queued mission commences at once when
 /// the member is ready for it.
-pub(super) fn team_member_commence(
+pub fn team_member_commence(
     substrate: &mut crate::sim::world::ObjectSubstrate,
     interner: &StringInterner,
     houses: &Houses,
@@ -175,7 +176,7 @@ pub(super) fn team_member_commence(
 
 /// `vt+0x3C8` `Assign_Target(NULL)`: `TechnoClass::Assign_Target @
 /// 0x006FCDB0`, Infantry's `0x0051B1F0`.
-pub(super) fn team_member_clear_target(
+pub fn team_member_clear_target(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -243,7 +244,7 @@ pub fn team_member_assign_target(
 
 /// `vt+0x480` `Set_Destination(target, 1)` through the class setters
 /// ([`Simulation::assign_destination_represented`]).
-pub(super) fn team_member_set_destination(
+pub fn team_member_set_destination(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -277,7 +278,7 @@ pub(super) fn team_member_set_destination(
 }
 
 /// `SetDestination(cell, true)`: keep the queued `Move` that precedes it.
-pub(super) fn team_member_set_destination_keeping_queue(
+pub fn team_member_set_destination_keeping_queue(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -351,7 +352,7 @@ fn team_member_set_destination_mode(
 
 impl crate::sim::world::ObjectSubstrate {
     /// `Set_ArchiveTarget(NULL)` (`0x0070C610`), a plain store.
-    pub(super) fn team_member_clear_archive_target(&mut self, id: u64) {
+    pub fn team_member_clear_archive_target(&mut self, id: u64) {
         if let Some(entity) = self.entities.get_mut(id) {
             entity.set_archive_target(None);
         }
@@ -361,12 +362,7 @@ impl crate::sim::world::ObjectSubstrate {
 /// The member virtuals above for code that holds the whole world.
 impl crate::sim::world::Simulation {
     /// [`team_member_queue_mission`] over this world.
-    pub(super) fn team_member_queue_mission(
-        &mut self,
-        id: u64,
-        mission: MissionType,
-        rules: &RuleSet,
-    ) {
+    pub fn team_member_queue_mission(&mut self, id: u64, mission: MissionType, rules: &RuleSet) {
         team_member_queue_mission(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
@@ -382,7 +378,7 @@ impl crate::sim::world::Simulation {
     }
 
     /// [`team_member_queue_mission_starting`] over this world.
-    pub(super) fn team_member_queue_mission_starting(
+    pub fn team_member_queue_mission_starting(
         &mut self,
         id: u64,
         mission: MissionType,
@@ -403,12 +399,7 @@ impl crate::sim::world::Simulation {
     }
 
     /// [`team_member_queue_mission_id`] over this world.
-    pub(super) fn team_member_queue_mission_id(
-        &mut self,
-        id: u64,
-        mission: MissionId,
-        rules: &RuleSet,
-    ) {
+    pub fn team_member_queue_mission_id(&mut self, id: u64, mission: MissionId, rules: &RuleSet) {
         team_member_queue_mission_id(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
@@ -424,7 +415,7 @@ impl crate::sim::world::Simulation {
     }
 
     /// [`team_member_commence`] over this world.
-    pub(super) fn team_member_commence(&mut self, id: u64, rules: &RuleSet) {
+    pub fn team_member_commence(&mut self, id: u64, rules: &RuleSet) {
         team_member_commence(
             &mut self.substrate,
             &self.interner,
@@ -437,7 +428,7 @@ impl crate::sim::world::Simulation {
     }
 
     /// [`team_member_clear_target`] over this world.
-    pub(super) fn team_member_clear_target(&mut self, id: u64, rules: &RuleSet) {
+    pub fn team_member_clear_target(&mut self, id: u64, rules: &RuleSet) {
         team_member_clear_target(
             &self.substrate.entities,
             &mut self.substrate.call_follow_ups,
@@ -455,12 +446,7 @@ impl crate::sim::world::Simulation {
     }
 
     /// [`team_member_assign_target`] over this world.
-    pub(super) fn team_member_assign_target(
-        &mut self,
-        id: u64,
-        target: TeamTarget,
-        rules: &RuleSet,
-    ) {
+    pub fn team_member_assign_target(&mut self, id: u64, target: TeamTarget, rules: &RuleSet) {
         team_member_assign_target(
             &self.substrate.entities,
             &mut self.substrate.call_follow_ups,
@@ -479,7 +465,7 @@ impl crate::sim::world::Simulation {
     }
 
     /// [`team_member_set_destination`] over this world.
-    pub(super) fn team_member_set_destination(
+    pub fn team_member_set_destination(
         &mut self,
         id: u64,
         target: Option<TeamTarget>,

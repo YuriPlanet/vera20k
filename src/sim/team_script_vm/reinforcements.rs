@@ -124,33 +124,6 @@ fn team_initial_zone(
         .map(|cell| canonical_team_cell(terrain, cell))
 }
 
-impl Simulation {
-    /// Original CreateTeam6F09C0 owner. The VM performs its shared Max gate
-    /// and sole6E8A90 constructor; the Simulation resolves House and the
-    /// Scenario-owned initial waypoint. Trigger4 calls with no explicit House,
-    /// while House AI supplies itself, as4F8AAD does.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn create_team(
-        &mut self,
-        team_type: InternedId,
-        explicit_owner: Option<InternedId>,
-        rules: &RuleSet,
-    ) -> Option<u64> {
-        create_team(
-            self.object_placement_scope_depth(),
-            &self.interner,
-            &self.session,
-            &mut self.scenario_rng,
-            self.team_script_vm.vm_mut(),
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            &mut self.trigger_runtime,
-            team_type,
-            explicit_owner,
-            rules,
-        )
-    }
-}
 
 /// Original CreateTeam6F09C0 owner. The VM performs its shared Max gate
 /// and sole6E8A90 constructor; the Simulation resolves House and the
@@ -207,25 +180,6 @@ pub(crate) fn construct_team_unlimited(
     Some(team)
 }
 
-impl crate::sim::world::Simulation {
-    /// [`construct_team_unlimited`] over this world.
-    pub(crate) fn construct_team_unlimited(
-        &mut self,
-        team_type: InternedId,
-        owner: InternedId,
-    ) -> Option<u64> {
-        construct_team_unlimited(
-            &self.interner,
-            &self.session,
-            &mut self.scenario_rng,
-            self.team_script_vm.vm_mut(),
-            self.map.resolved_terrain.as_ref(),
-            &mut self.trigger_runtime,
-            team_type,
-            owner,
-        )
-    }
-}
 
 /// Trigger4 original6DEB6B brackets CreateTeam with A8E7AC. Recruiting
 /// remains in TeamAI's normal same-frame visit, using real class arrays.
