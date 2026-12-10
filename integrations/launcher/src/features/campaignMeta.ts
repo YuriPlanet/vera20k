@@ -1051,6 +1051,61 @@ function extractFlatCampaignGroupLabel(c: ProbeCampaign): string {
 }
 
 /**
+ * Filters `vera20k --probe` campaigns to primary (non-`debug_only`) tracks while
+ * repairing a truncated retail `ALL1`/`SOV1` chain from the probe's own
+ * `ALL02..`/`SOV02..` `debug_only` follow-up entries (for instance when a loose
+ * override on mission 1 carries `EndOfGame=yes` and cuts off `MAPSELMD` chaining).
+ * Never synthesizes missions absent from the probe output, so mods stay untouched.
+ */
+export function normalizeProbeCampaigns(raw: readonly ProbeCampaign[]): ProbeCampaign[] {
+  if (raw.length === 0) return [];
+  const primary = raw.filter((c) => !c.debug_only);
+  const selected = primary.length > 0 ? primary : [...raw];
+  const debugEntries = raw.filter((c) => c.debug_only);
+  if (debugEntries.length === 0) return selected;
+
+  return selected.map((camp) => {
+    const cidUp = camp.id.trim().toUpperCase();
+    const prefix = cidUp === 'ALL1' ? 'ALL' : cidUp === 'SOV1' ? 'SOV' : null;
+    if (!prefix) return camp;
+
+    const pattern = new RegExp(`^${prefix}(\\d{2})$`);
+    const followUps = debugEntries
+      .map((entry) => {
+        const match = entry.id.trim().toUpperCase().match(pattern);
+        return match ? { order: Number(match[1]), entry } : null;
+      })
+      .filter((x): x is { order: number; entry: ProbeCampaign } => x !== null)
+      .sort((a, b) => a.order - b.order);
+
+    if (followUps.length === 0) return camp;
+
+    const baseMissions =
+      camp.missions && camp.missions.length > 0
+        ? [...camp.missions]
+        : [{ scenario: camp.scenario, name: camp.name || camp.description || camp.scenario, briefing: '' }];
+    const seen = new Set(baseMissions.map((m) => normalizeCampaignScenarioKey(m.scenario)));
+    let added = false;
+
+    for (const { entry } of followUps) {
+      const entryMissions =
+        entry.missions && entry.missions.length > 0
+          ? entry.missions
+          : [{ scenario: entry.scenario, name: entry.name || entry.description || entry.scenario, briefing: '' }];
+      for (const m of entryMissions) {
+        const key = normalizeCampaignScenarioKey(m.scenario);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        baseMissions.push(m);
+        added = true;
+      }
+    }
+
+    return added ? { ...camp, missions: baseMissions } : camp;
+  });
+}
+
+/**
  * Organizes `--probe` campaigns for the Campaign UI:
  * - Multi-mission campaigns (like Retail YR's Allied/Soviet 7-mission chains) keep their native campaign tabs.
  * - Flat single-mission mod catalogs (like Mental Omega's 70+ CNCNet `client_campaigns()` rows) are

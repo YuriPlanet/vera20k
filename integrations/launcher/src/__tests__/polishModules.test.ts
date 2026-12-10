@@ -12,6 +12,7 @@ import {
   getCampaignFactionStyle,
   getMissionFlavor,
   loadCampaignMedals,
+  normalizeProbeCampaigns,
   renderCampaignMedalBadgeHtml,
   resolveLocalizedMissionBriefing,
   resolveLocalizedMissionName,
@@ -252,6 +253,64 @@ describe('campaignMeta', () => {
     expect(foehnStyle.bannerArt).toBe('/assets/campaign/factions/foehn.webp');
     expect(getCampaignFactionStyle('epsilon').badgeEn).toBe('EPSILON CAMPAIGN');
     expect(getCampaignFactionStyle('epsilon').bannerArt).toBe('/assets/campaign/factions/epsilon.webp');
+  });
+
+  it('repairs truncated retail SOV1/ALL1 probe chains from probed debug_only follow-ups without touching mods', () => {
+    const truncatedRetail: ProbeCampaign[] = [
+      {
+        id: 'ALL1',
+        scenario: 'ALL01UMD.MAP',
+        name: 'Operation: Time Lapse',
+        debug_only: false,
+        missions: [
+          { scenario: 'ALL01UMD.MAP', name: 'Operation: Time Lapse', briefing: 'Allied 1' },
+          { scenario: 'ALL02UMD.MAP', name: 'Operation: Hollywood and Vain', briefing: 'Allied 2' },
+        ],
+      },
+      {
+        id: 'SOV1',
+        scenario: 'SOV01UMD.MAP',
+        name: 'Operation: Time Shift',
+        debug_only: false,
+        missions: [{ scenario: 'SOV01UMD.MAP', name: 'Operation: Time Shift', briefing: 'Soviet 1' }],
+      },
+      {
+        id: 'SOV02',
+        scenario: 'SOV02SMD.MAP',
+        name: 'Operation: Deja Vu',
+        debug_only: true,
+        missions: [
+          { scenario: 'SOV02SMD.MAP', name: 'Operation: Deja Vu', briefing: 'Soviet 2' },
+          { scenario: 'SOV03UMD.MAP', name: 'Operation: Brain Wash', briefing: 'Soviet 3' },
+        ],
+      },
+      {
+        id: 'SOV04',
+        scenario: 'SOV04DMD.MAP',
+        name: 'Operation: Romanov on the Run',
+        debug_only: true,
+        missions: [
+          { scenario: 'SOV04DMD.MAP', name: 'Operation: Romanov on the Run', briefing: 'Soviet 4' },
+          { scenario: 'SOV05UMD.MAP', name: 'Operation: Escape Velocity', briefing: 'Soviet 5' },
+          { scenario: 'SOV06LMD.MAP', name: 'Operation: To The Moon', briefing: 'Soviet 6' },
+          { scenario: 'SOV07TMD.MAP', name: 'Operation: Head Games', briefing: 'Soviet 7' },
+        ],
+      },
+    ];
+
+    const normalized = normalizeProbeCampaigns(truncatedRetail);
+    expect(normalized.map((c) => c.id)).toEqual(['ALL1', 'SOV1']);
+    expect(normalized[0].missions?.map((m) => m.scenario)).toEqual(['ALL01UMD.MAP', 'ALL02UMD.MAP']);
+    expect(normalized[1].missions?.map((m) => m.scenario)).toEqual([
+      'SOV01UMD.MAP',
+      'SOV02SMD.MAP',
+      'SOV03UMD.MAP',
+      'SOV04DMD.MAP',
+      'SOV05UMD.MAP',
+      'SOV06LMD.MAP',
+      'SOV07TMD.MAP',
+    ]);
+    expect(normalized[1].missions?.[5].briefing).toBe('Soviet 6');
   });
 
   it('groups flat single-mission mod catalogs (e.g. Mental Omega) into clean faction/track tabs while keeping retail YR intact', () => {
