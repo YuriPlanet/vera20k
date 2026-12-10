@@ -54,9 +54,13 @@ instead.
 
 ## Residuals
 
-- VERA accumulates the products in `i64` and saturates each total at the `i32`
-  bounds. Phobos adds them with native 32-bit wrapping. Only an abnormal count
-  large enough to overflow reaches this difference.
+- Phobos combines building and unit contributions in `i64` before clamping
+  each final total to `i32`. VERA clamps each unit subtotal to `i32` and then
+  adds it to the already-32-bit building totals. Only an abnormal total outside
+  `i32` reaches this difference.
 - `Power=` is read with VERA's shared techno-type reader for every category;
-  only present Infantry, Unit and Aircraft counts consume it here. A
-  `Power=` on another category is stored but has no power effect.
+  only present Infantry, Unit and Aircraft counts consume it here. On a
+  non-building category outside those three it is stored but has no power
+  effect; buildings keep their native path.
+- Phobos' `PowerPlantEnhancer.AffectTypes` corrections and `AI.Power` are not
+  ported; totals use each type's base `Power` only.

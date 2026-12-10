@@ -783,6 +783,8 @@ pub(crate) fn unit_power_totals_for_house(
             }
         }
     }
+    // Phobos clamps the combined building+unit totals; this helper clamps its
+    // unit subtotal before the building totals are added (docs residual).
     let clamp = |value: i64| value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
     (clamp(produced), clamp(drained))
 }

@@ -35,5 +35,6 @@ Quelle: `HouseExt::UpdateUnitPower` in `src/Ext/House/Power.cpp`; der Hook `Hous
 
 ## Abweichungen
 
-- VERA summiert die Produkte in `i64` und sättigt jede Summe an den `i32`-Grenzen. Phobos addiert sie mit nativem 32-Bit-Überlauf. Nur eine abnormal große Anzahl, die überläuft, erreicht diesen Unterschied.
-- VERAs gemeinsamer Techno-Typ-Leser liest `Power=` für jede Kategorie; nur anwesende Infanterie-, Fahrzeug- und Flugzeugzähler verwenden ihn hier. Ein `Power=` einer anderen Kategorie wird gespeichert, hat aber keine Stromwirkung.
+- Phobos kombiniert Gebäude- und Einheitenbeiträge in `i64` und begrenzt anschließend jede Endsumme auf `i32`. VERA begrenzt jede Einheitenzwischensumme auf `i32` und addiert sie dann zu den bereits 32-Bit-Gebäudesummen. Nur eine abnormale Summe außerhalb des `i32`-Bereichs erreicht diesen Unterschied.
+- VERAs gemeinsamer Techno-Typ-Leser liest `Power=` für jede Kategorie; nur anwesende Infanterie-, Fahrzeug- und Flugzeugzähler verwenden ihn hier. Bei einer Nicht-Gebäude-Kategorie außerhalb dieser drei wird er gespeichert, hat aber keine Stromwirkung; Gebäude behalten ihren nativen Pfad.
+- Phobos' `PowerPlantEnhancer.AffectTypes`-Korrekturen und `AI.Power` sind nicht portiert; die Summen verwenden nur das Basis-`Power` jedes Typs.
