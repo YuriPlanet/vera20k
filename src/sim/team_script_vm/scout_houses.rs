@@ -21,7 +21,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) {
-        let Some(team) = self.team_script_vm.vm().team(team_id) else {
+        let Some(team) = self.team_script_vm().vm().team(team_id) else {
             return;
         };
         let owner = team.owner();
@@ -31,14 +31,14 @@ impl Simulation {
         if let Some(peer) = selected {
             if team_leader(
                 self.object_placement_scope_depth(),
-                &self.substrate.entities,
-                &self.interner,
-                self.team_script_vm.vm(),
+                self.entities(),
+                self.interner(),
+                self.team_script_vm().vm(),
                 team_id,
                 rules,
             )
             .is_some_and(|leader| {
-                self.substrate.entities.get(leader).is_some_and(|entity| {
+                self.entities().get(leader).is_some_and(|entity| {
                     entity.mission.current().raw() != MissionType::Move as i32
                         && entity.mission.queued().raw() != MissionType::Move as i32
                 })
@@ -46,11 +46,11 @@ impl Simulation {
                 mark = Some(peer);
             }
         } else {
-            let Some(house) = self.houses.get(&owner) else {
+            let Some(house) = self.houses().get(&owner) else {
                 return;
             };
             let peers: Vec<_> = self
-                .houses
+                .houses()
                 .order()
                 .iter()
                 .copied()
@@ -61,11 +61,9 @@ impl Simulation {
             } else {
                 // 6EE84D/6EE93F: Scenario ranges, House then Building. The
                 // common RNG preserves the no-draw single-candidate case.
-                let index = self
-                    .scenario_rng
-                    .next_range_i32_inclusive(0, peers.len() as i32 - 1);
+                let index = self.scenario_random_i32(0, peers.len() as i32 - 1);
                 let peer = peers[index as usize];
-                self.team_script_vm
+                self.team_script_vm_mut()
                     .vm_mut()
                     .teams
                     .get_mut(&team_id)
@@ -73,24 +71,16 @@ impl Simulation {
                     .scout_house = Some(peer);
                 // 6EE8CD..6EE935 reads BuildingClass::Array, filtering only
                 // owner. Dead and limbo entries still belong to this pool.
-                let buildings: Vec<_> = (0..self.substrate.entities.building_registry_len())
-                    .filter_map(|index| self.substrate.entities.building_registry_at(index))
-                    .filter(|&id| {
-                        self.substrate
-                            .entities
-                            .get(id)
-                            .is_some_and(|e| e.owner() == peer)
-                    })
+                let buildings: Vec<_> = (0..self.entities().building_registry_len())
+                    .filter_map(|index| self.entities().building_registry_at(index))
+                    .filter(|&id| self.entities().get(id).is_some_and(|e| e.owner() == peer))
                     .collect();
                 if buildings.is_empty() {
                     mark = Some(peer);
                 } else {
-                    let index = self
-                        .scenario_rng
-                        .next_range_i32_inclusive(0, buildings.len() as i32 - 1);
+                    let index = self.scenario_random_i32(0, buildings.len() as i32 - 1);
                     let building = self
-                        .substrate
-                        .entities
+                        .entities()
                         .get(buildings[index as usize])
                         .expect("the pool keeps only Buildings that exist");
                     // 6EE9E1..6EEA21 uses Location, signed /256 (not GetCoords).
@@ -101,28 +91,28 @@ impl Simulation {
                     );
                     let speed = team_leader(
                         self.object_placement_scope_depth(),
-                        &self.substrate.entities,
-                        &self.interner,
-                        self.team_script_vm.vm(),
+                        self.entities(),
+                        self.interner(),
+                        self.team_script_vm().vm(),
                         team_id,
                         rules,
                     )
-                    .and_then(|id| self.substrate.entities.get(id))
+                    .and_then(|id| self.entities().get(id))
                     .and_then(|entity| self.object_type(entity.type_ref(), rules))
                     .map(|object| object.speed_type);
                     let cell = speed.and_then(|speed_type| {
                         nearby_passable_cell(
                             self.playfield_bounds(),
                             self.playfield_size_height(),
-                            &self.substrate.occupancy,
-                            &self.substrate.raw_cell_occupation,
-                            &self.substrate.entities,
-                            &self.terrain_objects,
-                            self.map.zone_grid.as_ref(),
-                            self.map.path_grid.as_deref(),
-                            self.map.resolved_terrain.as_ref(),
-                            self.map.overlay_grid.as_ref(),
-                            self.session.binary_frame(),
+                            self.occupancy(),
+                            self.raw_cell_occupation(),
+                            self.entities(),
+                            self.terrain_objects(),
+                            self.zone_grid(),
+                            self.path_grid(),
+                            self.resolved_terrain(),
+                            self.overlay_grid(),
+                            self.session().binary_frame(),
                             seed,
                             NearbyArgs::plain(
                                 PassabilityArgs {
@@ -136,10 +126,7 @@ impl Simulation {
                         )
                     });
                     let target = cell.filter(|&cell| cell != (0, 0)).map(|(x, y)| {
-                        canonical_team_cell(
-                            self.map.resolved_terrain.as_ref(),
-                            (x as i16, y as i16),
-                        )
+                        canonical_team_cell(self.resolved_terrain(), (x as i16, y as i16))
                     });
                     self.team_assign_mission_target(
                         team_id,
@@ -154,7 +141,7 @@ impl Simulation {
             if let Some((house, order)) = self.houses.get_mut_with_order(&owner) {
                 house.mark_scouted_house(peer, order);
             }
-            self.team_script_vm
+            self.team_script_vm_mut()
                 .vm_mut()
                 .teams
                 .get_mut(&team_id)
@@ -164,7 +151,7 @@ impl Simulation {
         self.team_coordinate_move(team_id, rules, registry, effects);
         // 6EEB94..6EEBC2 overwrites CoordinateMove's completion result: only
         // finding no unmarked peer at entry completes this script action.
-        if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
+        if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
             team.advance_pending = completed;
         }
     }

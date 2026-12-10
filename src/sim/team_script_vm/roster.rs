@@ -230,15 +230,6 @@ impl TeamRoster for TeamScriptVm {
             .collect()
     }
 
-    fn flash_teams_of_type(
-        &self,
-        substrate: &mut ObjectSubstrate,
-        team_type: InternedId,
-        frames: i32,
-    ) {
-        crate::sim::world::Simulation::flash_teams_of_type(substrate, self, team_type, frames)
-    }
-
     fn member_team_is_moving_outside_playfield(
         &self,
         playfield_bounds: Option<PlayfieldBounds>,

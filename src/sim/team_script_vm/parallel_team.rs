@@ -58,7 +58,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::gated::DebugTools;
-use crate::sim::world::{ScanBatch, TypeTechLevels};
+use crate::sim::world::TypeTechLevels;
 use crate::util::lookup_hash::LookupMap;
 
 /// Read-only narrow-component view consumed by [`prepare_team_pass`].
@@ -80,7 +80,7 @@ pub(super) struct TeamPrepView<'a> {
     pub(super) teams: &'a TeamScriptVm,
     pub(super) houses: &'a Houses,
     pub(super) ext_modules: &'a ExtModules,
-    pub(super) scan_batch: &'a Option<ScanBatch>,
+    pub(super) scans_batched: bool,
     pub(super) resolved_terrain: Option<&'a ResolvedTerrainGrid>,
     pub(super) overlays: Option<&'a OverlayGrid>,
     pub(super) ares_firestorm: &'a FirestormHouses,
@@ -252,7 +252,7 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
             continue;
         };
         let stamp = view.teams.teams.write_stamp(&team_id);
-        let runs = team_own_turn(view.scan_batch, binary_frame, team_id)
+        let runs = team_own_turn(view.scans_batched, binary_frame, team_id)
             || !team_update_can_wait(view.session, view.teams, view.houses, team);
         answers.push(stamp.map(|stamp| (stamp, runs)));
         if !runs {
@@ -587,7 +587,7 @@ mod tests {
             teams: sim.team_script_vm.vm(),
             houses: &sim.houses,
             ext_modules: &sim.ext_modules,
-            scan_batch: &sim.scan_batch,
+            scans_batched: sim.target_scans_batched(),
             resolved_terrain: sim.map.resolved_terrain.as_ref(),
             overlays: sim.map.overlay_grid.as_ref(),
             ares_firestorm: &sim.ares_firestorm,
@@ -727,7 +727,7 @@ mod tests {
                 teams: sim.team_script_vm.vm(),
                 houses: &sim.houses,
                 ext_modules: &sim.ext_modules,
-                scan_batch: &sim.scan_batch,
+                scans_batched: sim.target_scans_batched(),
                 resolved_terrain: sim.map.resolved_terrain.as_ref(),
                 overlays: sim.map.overlay_grid.as_ref(),
                 ares_firestorm: &sim.ares_firestorm,
@@ -930,7 +930,7 @@ mod tests {
                 teams: sim.team_script_vm.vm(),
                 houses: &sim.houses,
                 ext_modules: &sim.ext_modules,
-                scan_batch: &sim.scan_batch,
+                scans_batched: sim.target_scans_batched(),
                 resolved_terrain: sim.map.resolved_terrain.as_ref(),
                 overlays: sim.map.overlay_grid.as_ref(),
                 ares_firestorm: &sim.ares_firestorm,
@@ -1092,7 +1092,7 @@ mod tests {
         let team_id = teams[0];
         sim.batch_target_scans();
         let frame = (0..8)
-            .find(|&frame| !team_own_turn(&sim.scan_batch, frame, team_id))
+            .find(|&frame| !team_own_turn(sim.target_scans_batched(), frame, team_id))
             .expect("a frame off the team's own turn");
         sim.session.set_binary_frame_for_test(frame);
         let dummy = sim.effective_shared_cell_dummy();

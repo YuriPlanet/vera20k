@@ -487,4 +487,28 @@ impl crate::sim::world::Simulation {
             rules,
         )
     }
+
+    /// [`team_member_set_destination_keeping_queue`] over this world.
+    pub fn team_member_set_destination_keeping_queue(
+        &mut self,
+        id: u64,
+        target: Option<TeamTarget>,
+        rules: &RuleSet,
+    ) {
+        team_member_set_destination_keeping_queue(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            target,
+            rules,
+        )
+    }
 }

@@ -139,7 +139,7 @@ pub(crate) fn chrono_warp_coord(
         //50D93B passes priority0/false/false to original481180.
         //Its existing owner pays any sub-cell RNG, even if WarpTo
         //subsequently refuses. A null result is the zero coordinate.
-        coord = crate::sim::world::Simulation::place_infantry_spot_in_cell(
+        coord = crate::sim::movement::bump_crush::place_infantry_spot_in_cell(
             interner,
             &mut *rng,
             substrate,

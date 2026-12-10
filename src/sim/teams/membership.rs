@@ -223,6 +223,36 @@ fn head_member(teams: &dyn TeamRoster, team_id: u64) -> Option<u64> {
     teams.team(team_id)?.members().next()
 }
 
+/// TeamFlash6EF5F0 for one member: the signed store to Techno+F0, as the
+/// team's walk of +54/+5D8 and Script50's inline loop (6E9CFF..6E9D18) make
+/// it. Neither asks TechnoFlash6F9DD0 or filters dead, limbo, disguised or
+/// foreign members. Original Steam gamemd; trigger_flash_team's native
+/// dispatch/member controls and team_creation's signed countdown rows.
+pub(crate) fn team_flash_member(entities: &mut EntityStore, member: u64, frames: i32) {
+    if let Some(flashing) = entities.flashing_mut(member) {
+        flashing.start(frames);
+    }
+}
+
+/// TeamTypeFlash6F1F30, called by TAction104 at6DF574. Matching teams
+/// in live registration order flash all their linked members, including
+/// teams owned by another House. Member writes have no callback and do
+/// not change the registry, so the existing order can be read directly.
+pub(crate) fn flash_teams_of_type(
+    entities: &mut EntityStore,
+    teams: &dyn TeamRoster,
+    team_type: InternedId,
+    frames: i32,
+) {
+    for team in teams.teams_in_order() {
+        if team.team_type_id() == Some(team_type) {
+            for member in team.members() {
+                team_flash_member(entities, member, frames);
+            }
+        }
+    }
+}
+
 impl Simulation {
     /// [`team_remove_member`] over this world.
     pub(crate) fn team_remove_member(&mut self, team_id: u64, entity_id: u64, no_idle: bool) {
@@ -238,5 +268,10 @@ impl Simulation {
             entity_id,
             no_idle,
         )
+    }
+
+    /// [`team_flash_member`] over this world.
+    pub fn team_flash_member(&mut self, member: u64, frames: i32) {
+        team_flash_member(&mut self.substrate.entities, member, frames);
     }
 }

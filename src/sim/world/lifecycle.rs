@@ -614,7 +614,7 @@ pub struct ObjectPlacementScope {
 /// The bracket [`ObjectPlacementScope::open`] began, for
 /// [`ObjectPlacementScope::close`] to end.
 #[must_use = "close the placement scope it opened"]
-pub(crate) struct PlacementBracket(());
+pub struct PlacementBracket(());
 
 /// The depth [`ObjectPlacementScope::suspend`] cleared, for
 /// [`ObjectPlacementScope::resume`] to put back.
@@ -675,7 +675,8 @@ impl Simulation {
         result
     }
 
-    pub(crate) fn object_placement_scope_active(&self) -> bool {
+    /// Whether an object placement scope is open.
+    pub fn object_placement_scope_active(&self) -> bool {
         self.object_placement_scope.active()
     }
 

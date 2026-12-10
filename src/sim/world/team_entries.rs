@@ -15,7 +15,14 @@ use crate::sim::world::Simulation;
 impl Simulation {
     /// [`TeamRoster::team_join_member`] over this world.
     #[inline(never)]
-    pub fn team_join_member(&mut self, team_id: u64, entity_id: u64, constrained: bool, slot: usize, rules: &RuleSet) -> bool {
+    pub fn team_join_member(
+        &mut self,
+        team_id: u64,
+        entity_id: u64,
+        constrained: bool,
+        slot: usize,
+        rules: &RuleSet,
+    ) -> bool {
         TeamRoster::team_join_member(
             &mut *self.team_script_vm,
             self.playfield_bounds,
@@ -61,7 +68,11 @@ impl Simulation {
 
     /// [`TeamRoster::destroy_teams_of_type`] over this world.
     #[inline(never)]
-    pub fn destroy_teams_of_type(&mut self, team_type: crate::sim::intern::InternedId, rules: &RuleSet) {
+    pub fn destroy_teams_of_type(
+        &mut self,
+        team_type: crate::sim::intern::InternedId,
+        rules: &RuleSet,
+    ) {
         TeamRoster::destroy_teams_of_type(
             &mut *self.team_script_vm,
             &mut self.substrate,
@@ -75,8 +86,12 @@ impl Simulation {
     }
 
     /// [`TeamRoster::create_team`] over this world.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn create_team(&mut self, team_type: InternedId, explicit_owner: Option<InternedId>, rules: &RuleSet) -> Option<u64> {
+    pub fn create_team(
+        &mut self,
+        team_type: InternedId,
+        explicit_owner: Option<InternedId>,
+        rules: &RuleSet,
+    ) -> Option<u64> {
         TeamRoster::create_team(
             &mut *self.team_script_vm,
             self.object_placement_scope.depth(),
@@ -93,7 +108,11 @@ impl Simulation {
     }
 
     /// [`TeamRoster::construct_team_unlimited`] over this world.
-    pub fn construct_team_unlimited(&mut self, team_type: InternedId, owner: InternedId) -> Option<u64> {
+    pub fn construct_team_unlimited(
+        &mut self,
+        team_type: InternedId,
+        owner: InternedId,
+    ) -> Option<u64> {
         TeamRoster::construct_team_unlimited(
             &mut *self.team_script_vm,
             &self.interner,
@@ -135,7 +154,13 @@ impl Simulation {
 
     /// [`TeamRoster::team_add_member`] over this world.
     #[inline(never)]
-    pub fn team_add_member(&mut self, team_id: u64, entity_id: u64, constrained: bool, rules: &RuleSet) -> bool {
+    pub fn team_add_member(
+        &mut self,
+        team_id: u64,
+        entity_id: u64,
+        constrained: bool,
+        rules: &RuleSet,
+    ) -> bool {
         TeamRoster::team_add_member(
             &mut *self.team_script_vm,
             self.playfield_bounds,
@@ -165,7 +190,12 @@ impl Simulation {
     }
 
     /// [`TeamRoster::team_assign_mission_target`] over this world.
-    pub fn team_assign_mission_target(&mut self, team_id: u64, target: Option<TargetKind>, rules: &RuleSet) {
+    pub fn team_assign_mission_target(
+        &mut self,
+        team_id: u64,
+        target: Option<TargetKind>,
+        rules: &RuleSet,
+    ) {
         TeamRoster::team_assign_mission_target(
             &mut *self.team_script_vm,
             self.playfield_bounds,
@@ -185,5 +215,20 @@ impl Simulation {
             target,
             rules,
         )
+    }
+
+    /// The frame's team step: every live team's update
+    /// ([`Simulation::team_ai_pass`]), once the cell grid's object slots are
+    /// current.
+    pub fn run_team_ai_pass(
+        &mut self,
+        rules: &RuleSet,
+        registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut crate::sim::world::FrameEffects<'_>,
+    ) {
+        self.substrate
+            .occupancy
+            .sync_entity_slots(&self.substrate.entities);
+        self.team_ai_pass(rules, registry, frame_effects);
     }
 }

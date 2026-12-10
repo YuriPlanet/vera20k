@@ -176,6 +176,7 @@ mod fog_objects;
 mod projectile_collision;
 pub mod shroud_refresh;
 mod substrate;
+mod operations;
 mod team_entries;
 pub mod techno_ai;
 mod track_cell_recalc;

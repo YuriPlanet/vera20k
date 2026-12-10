@@ -70,7 +70,6 @@ pub(crate) use actions::team_fire_once_complete;
 pub(crate) use actions::team_scan_limit;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use actions::{member_team_is_moving_outside_playfield, team_leader};
-pub(crate) use membership::destroy_team;
 #[cfg(test)]
 pub(crate) use membership::team_can_add;
 pub(crate) use membership::team_type_can_recruit;

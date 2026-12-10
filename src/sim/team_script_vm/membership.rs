@@ -638,7 +638,7 @@ impl Simulation {
         mut prep: Option<&mut super::parallel_team::TeamPassPrep>,
         rules: &RuleSet,
     ) -> Option<u64> {
-        let vm = self.team_script_vm.vm();
+        let vm = self.team_script_vm().vm();
         let team = vm.teams.get(&team_id)?;
         let waypoint = team
             .team_type_id
@@ -649,15 +649,15 @@ impl Simulation {
         // without Map lookup or terrain height; Empty keeps the zone.
         let mut origin = team.zone.map_or([0, 0], |zone| {
             team_target_xy(
-                &self.substrate.entities,
-                &self.substrate.voxel_anims,
-                &self.terrain_objects,
-                self.map.resolved_terrain.as_ref(),
+                self.entities(),
+                self.voxel_anims(),
+                self.terrain_objects(),
+                self.resolved_terrain(),
                 zone,
             )
         });
         if let Some(cell) = (waypoint >= 0)
-            .then(|| self.session.waypoint_cell(waypoint))
+            .then(|| self.session().waypoint_cell(waypoint))
             .flatten()
             && cell != (0, 0)
         {
@@ -695,7 +695,7 @@ impl Simulation {
         // type, and nothing a recruit reaches (`Add_Member`, the old team's
         // `Remove_Member` and its idle mode) calls them, so no other object
         // can have become one of a TaskForce type in between.
-        let entities = &self.substrate.entities;
+        let entities = self.entities();
         let owned = entities.owned_ids(team.owner, class);
         let of_task_force_type = |member_type: TeamMemberTypeIdentity| {
             entries.iter().any(|entry| entry.member_type == member_type)
@@ -721,10 +721,10 @@ impl Simulation {
         };
         let can_add = |id| {
             team_can_add(
-                self.object_placement_scope.depth(),
-                &self.substrate.entities,
-                &self.interner,
-                self.team_script_vm.vm(),
+                self.object_placement_scope_depth(),
+                self.entities(),
+                self.interner(),
+                self.team_script_vm().vm(),
                 team_id,
                 id,
                 false,
@@ -739,8 +739,8 @@ impl Simulation {
                 entries,
                 entry.member_type,
                 entities,
-                &self.substrate.occupancy,
-                &self.substrate.raw_cell_occupation,
+                self.occupancy(),
+                self.raw_cell_occupation(),
             )
         }) {
             debug_assert!(
@@ -758,7 +758,7 @@ impl Simulation {
                 recruiter,
                 can_add,
                 rules.ares(),
-                self.session.map_exceeds_original_size(),
+                self.session().map_exceeds_original_size(),
             )
         } else if let Some(typed) = walks.typed(class, owned) {
             debug_assert!(
@@ -780,7 +780,7 @@ impl Simulation {
                 recruiter,
                 can_add,
                 rules.ares(),
-                self.session.map_exceeds_original_size(),
+                self.session().map_exceeds_original_size(),
             )
         } else {
             // Kept only when a later entry of the class may search again.
@@ -801,7 +801,7 @@ impl Simulation {
                 recruiter,
                 can_add,
                 rules.ares(),
-                self.session.map_exceeds_original_size(),
+                self.session().map_exceeds_original_size(),
             );
             if later {
                 walks.keep(class, owned, typed);

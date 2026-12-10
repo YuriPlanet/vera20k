@@ -1791,16 +1791,8 @@ impl Simulation {
                         NativeCellQuery::canonical(self.map.resolved_terrain.as_ref().unwrap())
                             .lookup_world(x, y);
                     // The empty coordinate is the origin.
-                    Self::place_infantry_spot_in_cell(
-                        &self.interner,
-                        &mut self.scenario_rng,
-                        &self.substrate,
-                        &self.map.resolved_terrain,
-                        rules,
-                        cell,
-                        own,
-                    )?
-                    .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 })
+                    self.place_infantry_spot_in_cell(rules, cell, own)?
+                        .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 })
                 } else {
                     DriveCoord::from(cell_center(radial.into(), 0))
                 };
@@ -2244,7 +2236,7 @@ fn approach_nav_center(
 /// When the mover's cell centre lies at most 384 (`0x007E9240`) from the
 /// Target's cell centre (the same cell or a neighbour), it asks for the
 /// spot in its own cell that the Target's coordinate `target_center`
-/// prefers ([`Self::place_infantry_spot_in_cell`]). A spot strictly nearer
+/// prefers ([`super::bump_crush::place_infantry_spot_in_cell`]). A spot strictly nearer
 /// the Target's cell centre becomes its Locomotor's immediate destination
 /// ([`Self::foot_force_immediate_destination`]; both callers pass no-move
 /// false), and the body then sends it to the Target's cell. Answers
@@ -2334,7 +2326,7 @@ fn approach_close_range_spot(
     //4D5E99..5EC6: PlaceInfantryInCell(out, Target->Center, 0, 0, 1) on
     // this->GetCell().
     let cell = query_object_cell(&cells, location);
-    let spot = Simulation::place_infantry_spot_in_cell(
+    let spot = super::bump_crush::place_infantry_spot_in_cell(
         &*interner,
         &mut *rng,
         &*substrate,

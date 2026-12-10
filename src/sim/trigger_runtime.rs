@@ -426,11 +426,23 @@ pub use module_events::module_stock_event_holds;
 #[cfg(any(test, feature = "dev-overlays"))]
 use trace::TriggerTrace;
 #[cfg(any(test, feature = "dev-overlays"))]
-pub(crate) use trace::trace_placement_refused;
-#[cfg(any(test, feature = "dev-overlays"))]
 pub use trace::{TraceTag, TriggerSpringRecord, TriggerTraceEvent};
+
 pub use untriggered::stock_definition;
 pub use untriggered::stock_team_type_name;
+
+/// Record a reinforcement member the placement could not place; nothing
+/// where the trigger trace is not built.
+pub(crate) fn trace_placement_refused(
+    triggers: &mut TriggerRuntime,
+    binary_frame: u32,
+    cell: (i16, i16),
+) {
+    #[cfg(any(test, feature = "dev-overlays"))]
+    trace::trace_placement_refused(triggers, binary_frame, cell);
+    #[cfg(not(any(test, feature = "dev-overlays")))]
+    let _ = (triggers, binary_frame, cell);
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct LiveTrigger {

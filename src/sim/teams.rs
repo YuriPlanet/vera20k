@@ -58,6 +58,7 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 
 mod definitions;
+mod arrival;
 mod membership;
 pub mod orders;
 mod registry_install;
@@ -71,7 +72,8 @@ pub use definitions::{
 };
 pub use membership::member_type_identity;
 pub(crate) use membership::{
-    leave_team, suspend_teams_for_base_defense, team_remove_all_members, team_remove_member,
+    flash_teams_of_type, leave_team, suspend_teams_for_base_defense, team_remove_all_members,
+    team_remove_member,
 };
 pub use saved::SavedTeams;
 
@@ -276,17 +278,6 @@ pub trait TeamRoster: Any + Send + Sync {
         owner: InternedId,
         entities: &EntityStore,
     ) -> Vec<(i32, Vec<TeamMemberTypeIdentity>)>;
-
-    /// TeamTypeFlash6F1F30, called by TAction104 at6DF574. Matching teams
-    /// in live registration order flash all their linked members, including
-    /// teams owned by another House. Member writes have no callback and do
-    /// not change the registry, so the existing order can be read directly.
-    fn flash_teams_of_type(
-        &self,
-        substrate: &mut ObjectSubstrate,
-        team_type: InternedId,
-        frames: i32,
-    );
 
     /// `0x006EC300` for the member's team: whether the waypoint its script
     /// line moves at lies outside the playfield; false outside a team.
