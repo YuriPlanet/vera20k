@@ -20,7 +20,7 @@ use crate::sim::combat::ScanMission;
 use crate::sim::house_state::HouseState;
 use crate::sim::power_system::PowerState;
 use crate::sim::superweapon::SuperWeaponInstance;
-use crate::sim::superweapon::ai_fire::{AI_FIRE_LOG, AiFireEvent};
+use crate::sim::superweapon::{AI_FIRE_LOG, AiFireEvent};
 use crate::sim::team_script_vm::actions::team_leader;
 use crate::sim::team_script_vm::actions::team_quarry_mission;
 use crate::sim::world::Simulation;
@@ -153,30 +153,29 @@ fn replay_with(row: &Value, plant: bool, extra: &[(usize, &str)]) -> Replay {
     let rules = rules_for_with(row, extra);
     let mut sim = Simulation::with_seed(0x5C57);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    intern_rule_type_ids(&mut sim.interner, &rules);
+    intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
     sim.resolve_type_handles(&rules);
-    let owner = sim.interner.intern(OWNER);
-    let enemy = sim.interner.intern(ENEMY);
+    let owner = sim.interner_mut_for_test().intern(OWNER);
+    let enemy = sim.interner_mut_for_test().intern(ENEMY);
     let mut computer = HouseState::new(owner, 0, None, false, 0, 10);
     computer.set_enemy_house_for_test(Some(enemy));
-    sim.houses.register(computer);
-    sim.houses
+    sim.houses_mut_for_test().register(computer);
+    sim.houses_mut_for_test()
         .register(HouseState::new(enemy, 1, None, true, 0, 10));
-    sim.session
+    sim.session_mut_for_test()
         .set_binary_frame_for_test(u32::try_from(int(&row["frame"])).unwrap());
     let mut power = PowerState::default();
     power.set_total_output_for_test(int(&row["output"]));
     power.set_total_drain_for_test(int(&row["drain"]));
-    sim.power_states.map_mut_for_test().insert(owner, power);
+    sim.power_states_mut_for_test().insert(owner, power);
     for (index, sw) in row["supers"].as_array().unwrap().iter().enumerate() {
-        let id = sim.interner.intern(&format!("SW{index}"));
+        let id = sim.interner_mut_for_test().intern(&format!("SW{index}"));
         let mut instance = SuperWeaponInstance::new(id, owner, 0);
         instance.set_is_ready_for_test(flag(&sw["charged"]));
         instance.set_is_active_for_test(flag(&sw["granted"]));
         instance.set_charge_start_tick_for_test(int(&sw["start"]));
         instance.set_charge_duration_for_test(int(&sw["left"]));
-        sim.super_weapons
-            .map_mut_for_test()
+        sim.super_weapons_mut_for_test()
             .entry(owner)
             .or_default()
             .insert(id, instance);
@@ -188,7 +187,7 @@ fn replay_with(row: &Value, plant: bool, extra: &[(usize, &str)]) -> Replay {
         let id = sim
             .spawn_object_at_height(&format!("M{index}"), OWNER, rx, 11, 0, 0, &rules)
             .expect("member spawns");
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        let entity = sim.entities_mut_for_test().get_mut(id).unwrap();
         entity
             .lifecycle
             .set_object_alive_for_test(flag(&member["live"]));
@@ -206,7 +205,7 @@ fn replay_with(row: &Value, plant: bool, extra: &[(usize, &str)]) -> Replay {
     // full replay.
     let (x, y) = (int(&centre[0]), int(&centre[1]));
     if x >= 0 && y >= 0 {
-        let position = &mut sim.substrate.entities.get_mut(probe).unwrap().position;
+        let position = &mut sim.entities_mut_for_test().get_mut(probe).unwrap().position;
         position.set_rx_for_test(u16::try_from(x / 256).unwrap());
         position.set_ry_for_test(u16::try_from(y / 256).unwrap());
         position.set_sub_x_for_test(SimFixed::from_num(x % 256));
@@ -217,10 +216,10 @@ fn replay_with(row: &Value, plant: bool, extra: &[(usize, &str)]) -> Replay {
             .expect("plant spawns")
     });
 
-    let script = sim.interner.intern("SCRIPT");
-    let task_force = sim.interner.intern("TASKFORCE");
-    let team_type = sim.interner.intern("TEAMTYPE");
-    let vm = sim.team_script_vm.vm_mut();
+    let script = sim.interner_mut_for_test().intern("SCRIPT");
+    let task_force = sim.interner_mut_for_test().intern("TASKFORCE");
+    let team_type = sim.interner_mut_for_test().intern("TEAMTYPE");
+    let vm = sim.team_script_vm_mut().vm_mut();
     vm.register_script(TeamScriptDefinition {
         id: script,
         source: TeamAiDefinitionSource::FixedAimd,
@@ -314,7 +313,7 @@ fn the_chronoshift_scan_arguments_match_native() {
             continue;
         }
         let Replay { sim, team, .. } = replay(&row, false);
-        let mission = team_quarry_mission(sim.team_script_vm.vm(), team, int(&row["argument"]));
+        let mission = team_quarry_mission(sim.team_script_vm().vm(), team, int(&row["argument"]));
         for event in events {
             calls += 1;
             let native = ScanMission::Quarry {
@@ -348,9 +347,9 @@ fn the_team_leader_matches_native() {
         } = replay(&row, false);
         let leader = team_leader(
             sim.object_placement_scope_depth(),
-            &sim.substrate.entities,
-            &sim.interner,
-            sim.team_script_vm.vm(),
+            sim.entities(),
+            sim.interner(),
+            sim.team_script_vm().vm(),
             team,
             &rules,
         )
@@ -395,7 +394,7 @@ fn ares_iron_curtain_action_matches_ai_mode_and_group() {
             .unwrap()
             .into_iter()
             .filter_map(|event| match event {
-                AiFireEvent::Fire(id, cell) => Some((sim.interner.resolve(id).to_owned(), cell)),
+                AiFireEvent::Fire(id, cell) => Some((sim.interner().resolve(id).to_owned(), cell)),
                 _ => None,
             })
             .collect();
@@ -405,7 +404,7 @@ fn ares_iron_curtain_action_matches_ai_mode_and_group() {
             Vec::new()
         };
         assert_eq!(fired, expected, "group read {extra:?}");
-        assert!(sim.team_script_vm.vm().teams[&team].advance_pending);
+        assert!(sim.team_script_vm().vm().teams[&team].advance_pending);
     }
 }
 
@@ -461,7 +460,7 @@ fn ra2_iron_curtain_action_matches_native() {
             .unwrap()
             .into_iter()
             .filter_map(|event| match event {
-                AiFireEvent::Fire(id, cell) => Some((sim.interner.resolve(id).to_owned(), cell)),
+                AiFireEvent::Fire(id, cell) => Some((sim.interner().resolve(id).to_owned(), cell)),
                 _ => None,
             })
             .collect();
@@ -477,7 +476,7 @@ fn ra2_iron_curtain_action_matches_native() {
         let name = &row["name"];
         assert_eq!(fired, expected, "{name}");
         assert_eq!(
-            sim.team_script_vm.vm().teams[&team].advance_pending,
+            sim.team_script_vm().vm().teams[&team].advance_pending,
             flag(&row["complete"]),
             "{name}"
         );

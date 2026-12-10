@@ -31,10 +31,7 @@ use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::rng::SimRng;
-use crate::sim::team_script_vm::membership::destroy_team;
-use crate::sim::trigger_runtime::install_team_ai_registry;
 #[cfg(any(test, feature = "test-support"))]
-use crate::sim::world::install_fixture_path_grid;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::save_codec;
@@ -176,14 +173,15 @@ fn on_trans_only_retained_reader_matches_original_and_survives_save() {
 }
 
 fn waypoint(sim: &mut Simulation, index: u32, cell: (i16, i16)) {
-    sim.session.install_waypoints(&HashMap::from([(
-        index,
-        Waypoint {
+    sim.session_mut_for_test()
+        .install_waypoints(&HashMap::from([(
             index,
-            rx: cell.0 as u16,
-            ry: cell.1 as u16,
-        },
-    )]));
+            Waypoint {
+                index,
+                rx: cell.0 as u16,
+                ry: cell.1 as u16,
+            },
+        )]));
 }
 
 #[test]
@@ -191,10 +189,10 @@ fn shared_team_waypoint_predicate_matches_original_exits_and_dummy_writes() {
     for row in rows("waypoint", 14) {
         let input = &row["input"];
         let mut sim = Simulation::with_seed(31);
-        let owner = sim.interner.intern("OWNER");
-        let script = sim.interner.intern("SCRIPT");
+        let owner = sim.interner_mut_for_test().intern("OWNER");
+        let script = sim.interner_mut_for_test().intern("SCRIPT");
         let index = input["index"].as_u64().unwrap_or(7) as u32;
-        sim.team_script_vm
+        sim.team_script_vm_mut()
             .vm_mut()
             .register_script(TeamScriptDefinition {
                 id: script,
@@ -213,10 +211,15 @@ fn shared_team_waypoint_predicate_matches_original_exits_and_dummy_writes() {
         // Original execution supplies precisely this prior formed Team and
         // member→Team reference; the predicate never reads the member object.
         let team = sim
-            .team_script_vm
+            .team_script_vm_mut()
             .vm_mut()
             .create_team(owner, script, vec![99], 0);
-        let state = sim.team_script_vm.vm_mut().teams.get_mut(&team).unwrap();
+        let state = sim
+            .team_script_vm_mut()
+            .vm_mut()
+            .teams
+            .get_mut(&team)
+            .unwrap();
         state.formed = input["formed"].as_bool().unwrap_or(true);
         state.cursor = input["cursor"].as_i64().unwrap_or(0) as i32;
         let cell = (
@@ -240,20 +243,16 @@ fn shared_team_waypoint_predicate_matches_original_exits_and_dummy_writes() {
         assert_eq!(
             member_team_is_moving_outside_playfield(
                 sim.playfield_bounds(),
-                &sim.session,
-                sim.team_script_vm.vm(),
-                sim.map.resolved_terrain.as_ref(),
+                sim.session(),
+                sim.team_script_vm().vm(),
+                sim.resolved_terrain(),
                 99
             ),
             row["result"].as_bool().unwrap(),
             "{input}"
         );
         assert_eq!(
-            sim.map
-                .resolved_terrain
-                .as_ref()
-                .unwrap()
-                .dummy_cell_requested_coord(),
+            sim.resolved_terrain().unwrap().dummy_cell_requested_coord(),
             (int(&row["dummy"][0]), int(&row["dummy"][1])),
             "{input}"
         );
@@ -276,12 +275,15 @@ fn flash_team_type_matches_original_member_writes_across_houses() {
     {
         let input = &row["input"];
         let mut sim = Simulation::new();
-        let owners = [sim.interner.intern("OWNER0"), sim.interner.intern("OWNER1")];
-        let types = [
-            sim.interner.intern("088C1A4C"),
-            sim.interner.intern("OtherFlashTeam"),
+        let owners = [
+            sim.interner_mut_for_test().intern("OWNER0"),
+            sim.interner_mut_for_test().intern("OWNER1"),
         ];
-        let script = sim.interner.intern("SCRIPT");
+        let types = [
+            sim.interner_mut_for_test().intern("088C1A4C"),
+            sim.interner_mut_for_test().intern("OtherFlashTeam"),
+        ];
+        let script = sim.interner_mut_for_test().intern("SCRIPT");
         for (member, initial) in input["initial"].as_array().unwrap().iter().enumerate() {
             let mut entity = GameEntity::test_default(member as u64 + 1, "TANY", "OWNER0", 64, 64);
             entity.set_category_for_test(crate::map::entities::EntityCategory::Infantry);
@@ -291,9 +293,8 @@ fn flash_team_type_matches_original_member_writes_across_houses() {
             entity.lifecycle.set_in_limbo_for_test(true);
             entity.health.set_for_test(0);
             let id = entity.stable_id();
-            sim.substrate.entities.insert(entity);
-            sim.substrate
-                .entities
+            sim.entities_mut_for_test().insert(entity);
+            sim.entities_mut_for_test()
                 .flashing_mut_for_test(id)
                 .unwrap()
                 .start(int(initial));
@@ -307,28 +308,23 @@ fn flash_team_type_matches_original_member_writes_across_houses() {
                 .collect();
             let owner = owners[definition["owner"].as_u64().unwrap() as usize];
             let team = sim
-                .team_script_vm
+                .team_script_vm_mut()
                 .vm_mut()
                 .create_team(owner, script, members, 0);
-            sim.team_script_vm
+            sim.team_script_vm_mut()
                 .vm_mut()
                 .teams
                 .get_mut(&team)
                 .unwrap()
                 .team_type_id = Some(types[usize::from(definition["type"] == "other")]);
         }
-        let teams_before = serde_json::to_string(sim.team_script_vm.vm()).unwrap();
+        let teams_before = serde_json::to_string(sim.team_script_vm().vm()).unwrap();
         let rng_before = [
-            sim.scenario_rng.native_state_hex(),
-            sim.main_rng.native_state_hex(),
-            sim.mapgen_rng.native_state_hex(),
+            sim.scenario_rng().native_state_hex(),
+            sim.main_rng().native_state_hex(),
+            sim.mapgen_rng().native_state_hex(),
         ];
-        crate::sim::teams::flash_teams_of_type(
-            &mut sim.substrate.entities,
-            &*sim.team_script_vm,
-            types[0],
-            int(&row["read"]["value"]),
-        );
+        sim.flash_teams_of_type(types[0], int(&row["read"]["value"]));
         let actual: Vec<_> = (0..input["initial"].as_array().unwrap().len())
             .map(|member| sim.entities().flashing(member as u64 + 1).unwrap().frames())
             .collect();
@@ -343,14 +339,14 @@ fn flash_team_type_matches_original_member_writes_across_houses() {
             "{row}"
         );
         assert_eq!(
-            serde_json::to_string(sim.team_script_vm.vm()).unwrap(),
+            serde_json::to_string(sim.team_script_vm().vm()).unwrap(),
             teams_before
         );
         assert_eq!(
             [
-                sim.scenario_rng.native_state_hex(),
-                sim.main_rng.native_state_hex(),
-                sim.mapgen_rng.native_state_hex(),
+                sim.scenario_rng().native_state_hex(),
+                sim.main_rng().native_state_hex(),
+                sim.mapgen_rng().native_state_hex(),
             ],
             rng_before
         );
@@ -364,9 +360,9 @@ fn script50_uses_the_existing_signed_flash_owner_and_original_countdown() {
     for row in rows("elite_flash", 21) {
         let input = &row["input"];
         let mut sim = Simulation::new();
-        let owner = sim.interner.intern("OWNER");
-        let script = sim.interner.intern("SCRIPT");
-        sim.team_script_vm
+        let owner = sim.interner_mut_for_test().intern("OWNER");
+        let script = sim.interner_mut_for_test().intern("SCRIPT");
+        sim.team_script_vm_mut()
             .vm_mut()
             .register_script(TeamScriptDefinition {
                 id: script,
@@ -383,9 +379,8 @@ fn script50_uses_the_existing_signed_flash_owner_and_original_countdown() {
             .map(|(index, count)| {
                 let id = index as u64 + 1;
                 let entity = GameEntity::test_default(id, "MTNK", "OWNER", 64, 64);
-                sim.substrate.entities.insert(entity);
-                sim.substrate
-                    .entities
+                sim.entities_mut_for_test().insert(entity);
+                sim.entities_mut_for_test()
                     .flashing_mut_for_test(id)
                     .unwrap()
                     .start(int(count));
@@ -393,11 +388,16 @@ fn script50_uses_the_existing_signed_flash_owner_and_original_countdown() {
             })
             .collect();
         let team = sim
-            .team_script_vm
+            .team_script_vm_mut()
             .vm_mut()
             .create_team(owner, script, members.clone(), 0);
         if input["first"].as_bool().unwrap() {
-            let state = sim.team_script_vm.vm_mut().teams.get_mut(&team).unwrap();
+            let state = sim
+                .team_script_vm_mut()
+                .vm_mut()
+                .teams
+                .get_mut(&team)
+                .unwrap();
             state.cursor = -1;
             state.advance_pending = true;
         }
@@ -405,7 +405,7 @@ fn script50_uses_the_existing_signed_flash_owner_and_original_countdown() {
         let counters = |sim: &Simulation| {
             members
                 .iter()
-                .map(|&id| sim.substrate.entities.flashing(id).unwrap().frames())
+                .map(|&id| sim.entities().flashing(id).unwrap().frames())
                 .collect::<Vec<_>>()
         };
         assert_eq!(
@@ -419,7 +419,7 @@ fn script50_uses_the_existing_signed_flash_owner_and_original_countdown() {
             "{input}"
         );
         assert_eq!(
-            sim.team_script_vm.vm().teams[&team].advance_pending,
+            sim.team_script_vm().vm().teams[&team].advance_pending,
             row["advance"].as_bool().unwrap(),
             "{input}"
         );
@@ -427,11 +427,10 @@ fn script50_uses_the_existing_signed_flash_owner_and_original_countdown() {
             let active: Vec<_> = members
                 .iter()
                 .map(|&id| {
-                    sim.substrate
-                        .entities
+                    sim.entities_mut_for_test()
                         .flashing_mut_for_test(id)
                         .unwrap()
-                        .tick()
+                        .tick_for_test()
                 })
                 .collect();
             assert_eq!(
@@ -464,7 +463,7 @@ pub(crate) fn reinforcement_world(
     input: &Value,
 ) -> Simulation {
     let mut sim = Simulation::new();
-    intern_rule_type_ids(&mut sim.interner, rules);
+    intern_rule_type_ids(sim.interner_mut_for_test(), rules);
     sim.resolve_type_handles(rules);
     // Native crop's selected ordinary cells are level4/slope0/Road1.
     // Allocation/bounds are declared prior inputs, not a full map-load claim.
@@ -492,22 +491,22 @@ pub(crate) fn reinforcement_world(
         assert_eq!(terrain.shared_cell_dummy().snapshot().level, 0);
     }
     let path = crate::sim::pathfinding::PathGrid::from_resolved_terrain(&terrain);
-    install_fixture_path_grid(&mut sim.map.path_grid, Some(&path));
+    sim.install_fixture_path_grid(Some(&path));
     sim.install_resolved_terrain_for_new_map(terrain);
-    sim.session.set_map_width_for_test(80);
-    sim.session.set_map_height_for_test(85);
-    sim.session.set_binary_frame_for_test(1);
-    sim.session
+    sim.session_mut_for_test().set_map_width_for_test(80);
+    sim.session_mut_for_test().set_map_height_for_test(85);
+    sim.session_mut_for_test().set_binary_frame_for_test(1);
+    sim.session_mut_for_test()
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     sim.set_playfield_bounds_for_test(Some(PlayfieldBounds::from_normalized_local_size(
         80, 5, 5, 70, 73,
     )));
     sim.set_playfield_size_height_for_test(Some(85));
-    let country = sim.interner.intern("Americans");
-    let owner = sim.interner.intern("Americans");
-    let enemy = sim.interner.intern("ENEMY");
+    let country = sim.interner_mut_for_test().intern("Americans");
+    let owner = sim.interner_mut_for_test().intern("Americans");
+    let enemy = sim.interner_mut_for_test().intern("ENEMY");
     let mut house = HouseState::new(owner, 0, Some(country), true, 0, 10);
-    house.initialize_scenario_parameters(
+    house.initialize_scenario_parameters_for_test(
         crate::map::houses::ScenarioHouseParameters {
             tech_level: 10,
             credits: 0,
@@ -519,15 +518,16 @@ pub(crate) fn reinforcement_world(
         None,
         Some(&rules.general),
     );
-    sim.houses.register(house);
-    sim.houses
+    sim.houses_mut_for_test().register(house);
+    sim.houses_mut_for_test()
         .register(HouseState::new(enemy, 0, Some(country), true, 0, 10));
-    sim.session
-        .set_current_house_for_test(Some(if input["allied"].as_bool().unwrap_or(true) {
+    sim.session_mut_for_test().set_current_house_for_test(Some(
+        if input["allied"].as_bool().unwrap_or(true) {
             owner
         } else {
             enemy
-        }));
+        },
+    ));
     let definitions_inputs = input["definitions"]
         .as_array()
         .map(Vec::as_slice)
@@ -618,13 +618,7 @@ pub(crate) fn reinforcement_world(
         &IniFile::from_str(""),
         RulePolicy::stock_multiplayer(),
     );
-    install_team_ai_registry(
-        &mut sim.interner,
-        sim.team_script_vm.vm_mut(),
-        &mut sim.trigger_runtime,
-        &registry,
-        rules,
-    );
+    sim.install_team_ai_registry(&registry, rules);
     let mut waypoints = HashMap::from([(
         4,
         Waypoint {
@@ -655,9 +649,9 @@ pub(crate) fn reinforcement_world(
     }
     // Scenario installation replaces the whole waypoint table. The native
     // Droppod prior retains both requested and transport origins at once.
-    sim.session.install_waypoints(&waypoints);
+    sim.session_mut_for_test().install_waypoints(&waypoints);
     assert_eq!(
-        sim.session.waypoint_cell(4),
+        sim.session().waypoint_cell(4),
         Some((
             int(&input["origin"][0]) as i16,
             int(&input["origin"][1]) as i16
@@ -694,7 +688,7 @@ fn droppod_reinforcements_bypass_a_nearby_refinery() {
         );
         sim.spawn_object_at_height("GAREFN", "Americans", origin.0 + 1, origin.1, 4, 0, &rules)
             .unwrap();
-        let team_type = sim.interner.get("TT").unwrap();
+        let team_type = sim.interner().get("TT").unwrap();
         assert!(
             sim.spawn_team_reinforcements(
                 team_type,
@@ -750,7 +744,7 @@ fn ares_droppod_reinforcement_carrier_is_the_countrys_paradrop_plane() {
         .find(|row| row["case_kind"] == "droppod_transport")
         .unwrap();
     let mut sim = reinforcement_world(&rules, &terrain_rules, &row["input"]);
-    let team_type = sim.interner.get("TT").unwrap();
+    let team_type = sim.interner().get("TT").unwrap();
     assert!(
         sim.spawn_team_reinforcements(
             team_type,
@@ -765,7 +759,7 @@ fn ares_droppod_reinforcement_carrier_is_the_countrys_paradrop_plane() {
         .entities()
         .values()
         .filter(|entity| entity.category() == EntityCategory::Aircraft)
-        .map(|entity| sim.interner.resolve(entity.type_ref()).to_owned())
+        .map(|entity| sim.interner().resolve(entity.type_ref()).to_owned())
         .collect();
     assert_eq!(planes, ["CARGOPLANE"]);
 }
@@ -797,17 +791,16 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
     for row in rows {
         let input = &row["input"];
         let mut sim = reinforcement_world(&rules, &terrain_rules, input);
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
-            &row["id_before"],
-        )
-            as u32));
-        sim.scenario_rng =
+        *sim.native_unique_ids_mut_for_test() = Some(NativeUniqueIdCursor::test_at_current_value(
+            int(&row["id_before"]) as u32,
+        ));
+        *sim.scenario_rng_mut_for_test() =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-        sim.main_rng =
+        *sim.main_rng_mut_for_test() =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
-        sim.mapgen_rng =
+        *sim.mapgen_rng_mut_for_test() =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
-        let team_type = sim.interner.get("TT").unwrap();
+        let team_type = sim.interner().get("TT").unwrap();
         let (returned, review) = sim.spawn_team_reinforcements(
             team_type,
             -1,
@@ -839,10 +832,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
             .values()
             .find(|entity| entity.native_unique_id() == int(&row["plane"]["native_id"]))
             .unwrap();
-        let xyz = crate::sim::movement::ground_pose::object_location(
-            plane,
-            sim.map.resolved_terrain.as_ref(),
-        );
+        let xyz = crate::sim::movement::ground_pose::object_location(plane, sim.resolved_terrain());
         assert_eq!(
             vec![xyz.x, xyz.y, xyz.z],
             expected(&row["plane"]["xyz"]),
@@ -869,7 +859,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
             "{input}"
         );
         assert_eq!(
-            sim.team_script_vm
+            sim.team_script_vm()
                 .vm()
                 .team_for_member(plane.stable_id())
                 .is_some(),
@@ -903,7 +893,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
             expected(&row["plane"]["cargo"]),
             "{input}"
         );
-        let team = sim.team_script_vm.vm().teams.values().next().unwrap();
+        let team = sim.team_script_vm().vm().teams.values().next().unwrap();
         assert_eq!(
             team.members().map(native_id).collect::<Vec<_>>(),
             expected(&row["members"]),
@@ -935,15 +925,15 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
         );
         assert!(!sim.object_placement_scope_active(), "{input}");
         assert_eq!(
-            native_identity_cursor(sim.native_unique_ids.as_ref()),
+            native_identity_cursor(sim.native_unique_ids()),
             Some(int(&row["id_after"]) as u32),
             "{input}"
         );
         for stream in ["scenario", "main", "mapgen"] {
             let actual = match stream {
-                "scenario" => sim.scenario_rng.native_state_hex(),
-                "main" => sim.main_rng.native_state_hex(),
-                _ => sim.mapgen_rng.native_state_hex(),
+                "scenario" => sim.scenario_rng().native_state_hex(),
+                "main" => sim.main_rng().native_state_hex(),
+                _ => sim.mapgen_rng().native_state_hex(),
             };
             assert_eq!(
                 actual,
@@ -1066,17 +1056,16 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
     for row in rows {
         let input = &row["input"];
         let mut sim = reinforcement_world(&rules, &terrain_rules, input);
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
-            &row["id_before"],
-        )
-            as u32));
-        sim.scenario_rng =
+        *sim.native_unique_ids_mut_for_test() = Some(NativeUniqueIdCursor::test_at_current_value(
+            int(&row["id_before"]) as u32,
+        ));
+        *sim.scenario_rng_mut_for_test() =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-        sim.main_rng =
+        *sim.main_rng_mut_for_test() =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
-        sim.mapgen_rng =
+        *sim.mapgen_rng_mut_for_test() =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
-        let team_type = sim.interner.get("TT").unwrap();
+        let team_type = sim.interner().get("TT").unwrap();
         let placement_members = sim
             .create_reinforcement_members(team_type, &rules, &mut FrameEffects::default())
             .expect("original Full constructor result");
@@ -1125,8 +1114,8 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
             values(&row["cargo_before"]),
             "{input}"
         );
-        let team = *sim.team_script_vm.vm().teams.keys().next().unwrap();
-        let team_members: Vec<_> = sim.team_script_vm.vm().teams[&team].members().collect();
+        let team = *sim.team_script_vm().vm().teams.keys().next().unwrap();
+        let team_members: Vec<_> = sim.team_script_vm().vm().teams[&team].members().collect();
         assert_eq!(
             native_ids(&team_members),
             values(&row["members_before"]),
@@ -1134,9 +1123,9 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
         );
         for stream in ["scenario", "main", "mapgen"] {
             let actual = match stream {
-                "scenario" => sim.scenario_rng.native_state_hex(),
-                "main" => sim.main_rng.native_state_hex(),
-                _ => sim.mapgen_rng.native_state_hex(),
+                "scenario" => sim.scenario_rng().native_state_hex(),
+                "main" => sim.main_rng().native_state_hex(),
+                _ => sim.mapgen_rng().native_state_hex(),
             };
             assert_eq!(
                 actual,
@@ -1147,7 +1136,7 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
         match input["stage"].as_str().unwrap() {
             "members" => {}
             "null_placement" => {
-                let owner = sim.interner.get("Americans").unwrap();
+                let owner = sim.interner().get("Americans").unwrap();
                 let placed = sim.place_reinforcement_members(
                     &placement_members,
                     owner,
@@ -1191,7 +1180,7 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
             "{input} scalar ownership"
         );
         let remaining: Vec<_> = sim
-            .team_script_vm
+            .team_script_vm()
             .vm()
             .teams
             .get(&team)
@@ -1203,15 +1192,15 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
             "{input}"
         );
         assert_eq!(
-            native_identity_cursor(sim.native_unique_ids.as_ref()),
+            native_identity_cursor(sim.native_unique_ids()),
             Some(int(&row["id_after"]) as u32),
             "{input}"
         );
         for stream in ["scenario", "main", "mapgen"] {
             let actual = match stream {
-                "scenario" => sim.scenario_rng.native_state_hex(),
-                "main" => sim.main_rng.native_state_hex(),
-                _ => sim.mapgen_rng.native_state_hex(),
+                "scenario" => sim.scenario_rng().native_state_hex(),
+                "main" => sim.main_rng().native_state_hex(),
+                _ => sim.mapgen_rng().native_state_hex(),
             };
             assert_eq!(
                 actual,
@@ -1235,17 +1224,16 @@ fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
     for row in rows("reinforcement", 10) {
         let input = &row["input"];
         let mut sim = reinforcement_world(&rules, &terrain_rules, input);
-        sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(int(
-            &row["id_before"],
-        )
-            as u32));
-        sim.scenario_rng =
+        *sim.native_unique_ids_mut_for_test() = Some(NativeUniqueIdCursor::test_at_current_value(
+            int(&row["id_before"]) as u32,
+        ));
+        *sim.scenario_rng_mut_for_test() =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-        sim.main_rng =
+        *sim.main_rng_mut_for_test() =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
-        sim.mapgen_rng =
+        *sim.mapgen_rng_mut_for_test() =
             SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
-        let team_type = sim.interner.get("TT").unwrap();
+        let team_type = sim.interner().get("TT").unwrap();
         let (spawned, review) = sim.spawn_team_reinforcements(
             team_type,
             -1,
@@ -1261,18 +1249,18 @@ fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
             )
         });
         assert_eq!(review, expected_review, "{input}");
-        let team = sim.team_script_vm.vm().teams.values().next().unwrap();
+        let team = sim.team_script_vm().vm().teams.values().next().unwrap();
         let expected = row["members"].as_array().unwrap();
         assert_eq!(team.members.len(), expected.len(), "{input}");
         for (member, native) in team.members.iter().zip(expected) {
-            let entity = sim.substrate.entities.get(member.id).unwrap();
+            let entity = sim.entities().get(member.id).unwrap();
             assert_eq!(
                 entity.native_unique_id(),
                 int(&native["native_id"]),
                 "{input}"
             );
             assert_eq!(
-                sim.interner.resolve(entity.type_ref()),
+                sim.interner().resolve(entity.type_ref()),
                 native["type"].as_str().unwrap(),
                 "{input}"
             );
@@ -1341,22 +1329,22 @@ fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
             "{input}: no fake or retained rejected members"
         );
         assert_eq!(
-            native_identity_cursor(sim.native_unique_ids.as_ref()),
+            native_identity_cursor(sim.native_unique_ids()),
             Some(int(&row["id_after"]) as u32),
             "{input}"
         );
         assert_eq!(
-            sim.scenario_rng.native_state_hex(),
+            sim.scenario_rng().native_state_hex(),
             row["rng_after"]["scenario"].as_str().unwrap(),
             "{input}"
         );
         assert_eq!(
-            sim.main_rng.native_state_hex(),
+            sim.main_rng().native_state_hex(),
             row["rng_after"]["main"].as_str().unwrap(),
             "{input}"
         );
         assert_eq!(
-            sim.mapgen_rng.native_state_hex(),
+            sim.mapgen_rng().native_state_hex(),
             row["rng_after"]["mapgen"].as_str().unwrap(),
             "{input}"
         );
@@ -1389,11 +1377,11 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
             int(&prior[0]["rating"]),int(&prior[1]["rating"]),
         ))).unwrap();
         let mut sim = Simulation::new();
-        intern_rule_type_ids(&mut sim.interner, &rules);
+        intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
         sim.resolve_type_handles(&rules);
-        let owner = sim.interner.intern("OWNER");
-        let script = sim.interner.intern("SCRIPT");
-        sim.team_script_vm
+        let owner = sim.interner_mut_for_test().intern("OWNER");
+        let script = sim.interner_mut_for_test().intern("SCRIPT");
+        sim.team_script_vm_mut()
             .vm_mut()
             .register_script(TeamScriptDefinition {
                 id: script,
@@ -1420,7 +1408,7 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
                         &mut crate::sim::world::FrameEffects::default(),
                     )
                     .unwrap();
-                let entity = sim.substrate.entities.get_mut(id).unwrap();
+                let entity = sim.entities_mut_for_test().get_mut(id).unwrap();
                 entity.set_native_unique_id_for_test(int(&state["native_id"]));
                 entity
                     .lifecycle
@@ -1433,11 +1421,11 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
             })
             .collect();
         let team = sim
-            .team_script_vm
+            .team_script_vm_mut()
             .vm_mut()
             .create_team(owner, script, members.clone(), 0);
         for (member, state) in sim
-            .team_script_vm
+            .team_script_vm_mut()
             .vm_mut()
             .teams
             .get_mut(&team)
@@ -1452,9 +1440,9 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
             sim.with_object_placement_scope(|sim| {
                 team_leader(
                     sim.object_placement_scope_depth(),
-                    &sim.substrate.entities,
-                    &sim.interner,
-                    sim.team_script_vm.vm(),
+                    sim.entities(),
+                    sim.interner(),
+                    sim.team_script_vm().vm(),
                     team,
                     &rules,
                 )
@@ -1462,9 +1450,9 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
         } else {
             team_leader(
                 sim.object_placement_scope_depth(),
-                &sim.substrate.entities,
-                &sim.interner,
-                sim.team_script_vm.vm(),
+                sim.entities(),
+                sim.interner(),
+                sim.team_script_vm().vm(),
                 team,
                 &rules,
             )
@@ -1500,10 +1488,10 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
         .map(|member| int(&member["native_id"]))
         .min()
         .unwrap();
-    sim.native_unique_ids = Some(NativeUniqueIdCursor::test_at_current_value(
+    *sim.native_unique_ids_mut_for_test() = Some(NativeUniqueIdCursor::test_at_current_value(
         first_id.wrapping_sub(1) as u32,
     ));
-    let team_type = sim.interner.get("TT").unwrap();
+    let team_type = sim.interner().get("TT").unwrap();
     assert!(
         sim.spawn_team_reinforcements(
             team_type,
@@ -1514,8 +1502,8 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
         )
         .0
     );
-    let team = *sim.team_script_vm.vm().teams.keys().next().unwrap();
-    for (member, prior) in sim.team_script_vm.vm().teams[&team]
+    let team = *sim.team_script_vm().vm().teams.keys().next().unwrap();
+    for (member, prior) in sim.team_script_vm().vm().teams[&team]
         .members
         .iter()
         .zip(row["prior_members"].as_array().unwrap())
@@ -1536,7 +1524,7 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
     assert_eq!(row["constructor_entry"], true);
     assert!(row["preparation"].is_null());
     let native_prior = &row["caller_prior"];
-    let prior = &sim.team_script_vm.vm().teams[&team];
+    let prior = &sim.team_script_vm().vm().teams[&team];
     assert_eq!(prior.formed, native_prior["formed"].as_bool().unwrap());
     assert_eq!(prior.altered, native_prior["altered"].as_bool().unwrap());
     assert_eq!(
@@ -1545,37 +1533,37 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
     );
     assert_eq!(prior.cursor, int(&native_prior["cursor"]));
     waypoint(&mut sim, 4, (127, 127));
-    sim.scenario_rng =
+    *sim.scenario_rng_mut_for_test() =
         SimRng::from_native_state_hex_for_test(row["rng_before"]["scenario"].as_str().unwrap());
-    sim.main_rng =
+    *sim.main_rng_mut_for_test() =
         SimRng::from_native_state_hex_for_test(row["rng_before"]["main"].as_str().unwrap());
-    sim.mapgen_rng =
+    *sim.mapgen_rng_mut_for_test() =
         SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
     sim.run_team_ai_pass(&rules, Some(&overlay), &mut FrameEffects::default());
     assert_eq!(
-        sim.team_script_vm.vm().teams[&team].formed,
+        sim.team_script_vm().vm().teams[&team].formed,
         row["dispatch"]["formed"].as_bool().unwrap()
     );
     assert_eq!(
-        sim.team_script_vm.vm().teams[&team].altered,
+        sim.team_script_vm().vm().teams[&team].altered,
         row["dispatch"]["altered"].as_bool().unwrap()
     );
     assert_eq!(
-        sim.team_script_vm.vm().teams[&team].cursor,
+        sim.team_script_vm().vm().teams[&team].cursor,
         int(&row["dispatch"]["cursor"])
     );
     assert_eq!(
-        sim.team_script_vm.vm().teams[&team].mission_target,
+        sim.team_script_vm().vm().teams[&team].mission_target,
         Some(TeamTarget::Cell {
             x: int(&row["mission_target"][0]) as i16,
             y: int(&row["mission_target"][1]) as i16,
         })
     );
     assert_eq!(
-        sim.team_script_vm.vm().teams[&team].advance_pending,
+        sim.team_script_vm().vm().teams[&team].advance_pending,
         row["advance"].as_bool().unwrap()
     );
-    for (member, native) in sim.team_script_vm.vm().teams[&team]
+    for (member, native) in sim.team_script_vm().vm().teams[&team]
         .members
         .iter()
         .zip(row["members_after"].as_array().unwrap())
@@ -1593,15 +1581,15 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
         );
     }
     assert_eq!(
-        sim.scenario_rng.native_state_hex(),
+        sim.scenario_rng().native_state_hex(),
         row["rng_after"]["scenario"].as_str().unwrap()
     );
     assert_eq!(
-        sim.main_rng.native_state_hex(),
+        sim.main_rng().native_state_hex(),
         row["rng_after"]["main"].as_str().unwrap()
     );
     assert_eq!(
-        sim.mapgen_rng.native_state_hex(),
+        sim.mapgen_rng().native_state_hex(),
         row["rng_after"]["mapgen"].as_str().unwrap()
     );
 }
@@ -1626,7 +1614,7 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
     let input = serde_json::json!({"entries":[["MTNK",2]],"origin":[87,50],
         "max":0,"script":format!("50,{}",int(&native_flash["input"]["argument"]))});
     let mut sim = reinforcement_world(&rules, &terrain_rules, &input);
-    let team_type = sim.interner.get("TT").unwrap();
+    let team_type = sim.interner().get("TT").unwrap();
     assert!(
         sim.spawn_team_reinforcements(
             team_type,
@@ -1637,57 +1625,25 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
         )
         .0
     );
-    let reinforcement = *sim.team_script_vm.vm().teams.keys().next().unwrap();
-    let mut original_members: Vec<_> = sim.team_script_vm.vm().teams[&reinforcement]
+    let reinforcement = *sim.team_script_vm().vm().teams.keys().next().unwrap();
+    let mut original_members: Vec<_> = sim.team_script_vm().vm().teams[&reinforcement]
         .members()
         .collect();
     original_members.sort_unstable();
-    destroy_team(
-        &mut sim.substrate,
-        &sim.session,
-        &sim.object_placement_scope,
-        sim.team_script_vm.vm_mut(),
-        &sim.houses,
-        &mut sim.trigger_runtime,
-        reinforcement,
-        &rules,
-    );
+    sim.destroy_team(reinforcement, &rules);
     sim.apply_call_follow_ups_for_test(&rules);
     let rng_before = [
-        sim.scenario_rng.native_state_hex(),
-        sim.main_rng.native_state_hex(),
-        sim.mapgen_rng.native_state_hex(),
+        sim.scenario_rng().native_state_hex(),
+        sim.main_rng().native_state_hex(),
+        sim.mapgen_rng().native_state_hex(),
     ];
     assert!(
-        create_team(
-            sim.object_placement_scope_depth(),
-            &sim.interner,
-            &sim.session,
-            &mut sim.scenario_rng,
-            sim.team_script_vm.vm_mut(),
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &mut sim.trigger_runtime,
-            team_type,
-            None,
-            &rules
-        )
-        .is_none(),
+        sim.create_team(team_type, None, &rules).is_none(),
         "Max=0 rejects ordinary CreateTeam"
     );
-    let team = trigger_create_team(
-        &sim.interner,
-        &sim.session,
-        &mut sim.object_placement_scope,
-        &mut sim.scenario_rng,
-        sim.team_script_vm.vm_mut(),
-        &sim.houses,
-        &sim.map,
-        &mut sim.trigger_runtime,
-        team_type,
-        &rules,
-    )
-    .expect("original Trigger4 creation scope bypasses Max=0");
+    let team = sim
+        .trigger_create_team(team_type, &rules)
+        .expect("original Trigger4 creation scope bypasses Max=0");
     assert!(
         !sim.object_placement_scope_active(),
         "Trigger4 balances its shared scope"
@@ -1698,7 +1654,7 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
     for _ in 0..8 {
         sim.run_team_ai_pass(&rules, Some(&overlay), &mut FrameEffects::default());
         if sim
-            .team_script_vm
+            .team_script_vm()
             .vm()
             .teams
             .get(&team)
@@ -1708,7 +1664,7 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
         }
     }
     let state = sim
-        .team_script_vm
+        .team_script_vm()
         .vm()
         .teams
         .get(&team)
@@ -1733,18 +1689,18 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
     }
     sim.run_team_ai_pass(&rules, Some(&overlay), &mut FrameEffects::default());
     assert!(
-        sim.team_script_vm.vm().team(team).is_none(),
+        sim.team_script_vm().vm().team(team).is_none(),
         "the ordinary script-end destructor removes the Team"
     );
     for id in original_members {
-        assert_eq!(sim.team_script_vm.vm().team_for_member(id), None);
+        assert_eq!(sim.team_script_vm().vm().team_for_member(id), None);
         assert!(sim.entities().get(id).unwrap().lifecycle.object_alive());
     }
     assert_eq!(
         [
-            sim.scenario_rng.native_state_hex(),
-            sim.main_rng.native_state_hex(),
-            sim.mapgen_rng.native_state_hex()
+            sim.scenario_rng().native_state_hex(),
+            sim.main_rng().native_state_hex(),
+            sim.mapgen_rng().native_state_hex()
         ],
         rng_before
     );
@@ -1767,7 +1723,7 @@ fn chrono_reinforcement_places_a_zero_speed_jumpjet_unit() {
     let terrain_rules = TerrainRules::from_ini(&ini);
     let input = serde_json::json!({"entries": [["YANH", 1]], "origin": [40, 20]});
     let mut sim = reinforcement_world(&rules, &terrain_rules, &input);
-    let team_type = sim.interner.get("TT").unwrap();
+    let team_type = sim.interner().get("TT").unwrap();
     let (placed, _) = sim.spawn_chrono_team_reinforcements(
         team_type,
         4,
@@ -1779,11 +1735,11 @@ fn chrono_reinforcement_places_a_zero_speed_jumpjet_unit() {
     let member = sim
         .entities()
         .values()
-        .find(|entity| sim.interner.resolve(entity.type_ref()) == "YANH")
+        .find(|entity| sim.interner().resolve(entity.type_ref()) == "YANH")
         .map(|entity| entity.stable_id())
         .expect("the placed member");
     let (speed, kind) = {
-        let entity = sim.substrate.entities.get(member).unwrap();
+        let entity = sim.entities().get(member).unwrap();
         (
             sim.object_type(entity.type_ref(), &rules).unwrap().speed,
             entity

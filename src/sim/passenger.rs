@@ -304,13 +304,13 @@ impl PassengerCargo {
 
     /// Install a fixture's passenger list, sizes untouched.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_passengers_for_test(&mut self, passengers: Vec<u64>) {
+    pub fn set_passengers_for_test(&mut self, passengers: Vec<u64>) {
         self.passengers = passengers;
     }
 
     /// Install a fixture's admission-time sizes.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_passenger_sizes_for_test(&mut self, sizes: Vec<f64>) {
+    pub fn set_passenger_sizes_for_test(&mut self, sizes: Vec<f64>) {
         self.passenger_sizes = sizes;
         self.recompute_total_size();
     }

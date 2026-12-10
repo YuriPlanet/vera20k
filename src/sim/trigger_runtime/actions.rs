@@ -1370,12 +1370,7 @@ impl Simulation {
                     let team_id = self
                         .interner
                         .intern(&self.trigger_runtime.definitions.team_types[team]);
-                    crate::sim::teams::flash_teams_of_type(
-                        &mut self.substrate.entities,
-                        &*self.team_script_vm,
-                        team_id,
-                        value.unwrap_or(0),
-                    );
+                    self.flash_teams_of_type(team_id, value.unwrap_or(0));
                 }
             }
             4 | 7 | 80 | 107 => {
@@ -1386,20 +1381,7 @@ impl Simulation {
                     .interner
                     .intern(&self.trigger_runtime.definitions.team_types[team]);
                 if action.kind == 4 {
-                    return self
-                        .team_script_vm
-                        .trigger_create_team(
-                            &self.interner,
-                            &self.session,
-                            &mut self.object_placement_scope,
-                            &mut self.scenario_rng,
-                            &self.houses,
-                            &self.map,
-                            &mut self.trigger_runtime,
-                            team_id,
-                            rules,
-                        )
-                        .is_some();
+                    return self.trigger_create_team(team_id, rules).is_some();
                 }
                 // Action7@6DEBAE calls65D8E0 with the TeamType waypoint. Action80
                 //6DEBD0 passes its+44 override to the same65D8E0 owner;

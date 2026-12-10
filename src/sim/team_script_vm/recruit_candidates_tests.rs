@@ -30,21 +30,21 @@ fn forming_team(entries: &[(&str, i32)]) -> (Simulation, RuleSet, u64, [u64; 2],
     let e1 = [spawn("E1", 20, 20), spawn("E1", 12, 12)];
     let e3 = [spawn("E3", 24, 24), spawn("E3", 14, 14)];
     sim.resolve_type_handles(&rules);
-    let owner = sim.interner.get("Russians").unwrap();
-    let script = sim.interner.intern("SCRIPT");
-    let task_force = sim.interner.intern("TASKFORCE");
-    let team_type = sim.interner.intern("TEAMTYPE");
+    let owner = sim.interner().get("Russians").unwrap();
+    let script = sim.interner_mut_for_test().intern("SCRIPT");
+    let task_force = sim.interner_mut_for_test().intern("TASKFORCE");
+    let team_type = sim.interner_mut_for_test().intern("TEAMTYPE");
     let entries = entries
         .iter()
         .map(|&(kind, count)| TeamTaskForceEntry {
             member_type: TeamMemberTypeIdentity {
                 category: ObjectCategory::Infantry,
-                id: sim.interner.intern(kind),
+                id: sim.interner_mut_for_test().intern(kind),
             },
             count,
         })
         .collect();
-    let vm = sim.team_script_vm.vm_mut();
+    let vm = sim.team_script_vm_mut().vm_mut();
     vm.register_script(TeamScriptDefinition {
         id: script,
         source: TeamAiDefinitionSource::FixedAimd,
@@ -81,21 +81,21 @@ fn forming_team(entries: &[(&str, i32)]) -> (Simulation, RuleSet, u64, [u64; 2],
 fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
     let (mut sim, rules, team, [far, near], _) = forming_team(&[("E1", 2)]);
     let owned = 64;
-    let before = sim.substrate.entities.lookups().0;
+    let before = sim.entities().lookups().0;
 
     let mut walks = membership::RecruitWalks::default();
     assert!(
         sim.team_recruit(team, 0, &mut walks, None, &rules)
-        .is_some()
+            .is_some()
     );
 
-    let lookups = sim.substrate.entities.lookups().0 - before;
+    let lookups = sim.entities().lookups().0 - before;
     assert!(
         lookups < 2 * owned,
         "{lookups} lookups for {owned} owned infantry"
     );
     let members: Vec<u64> = sim
-        .team_script_vm
+        .team_script_vm()
         .vm()
         .team(team)
         .unwrap()
@@ -106,7 +106,7 @@ fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
         [near],
         "the centreless team takes the E1 nearest the origin"
     );
-    assert_eq!(sim.team_script_vm.vm().team_for_member(far), None);
+    assert_eq!(sim.team_script_vm().vm().team_for_member(far), None);
 }
 
 /// Two short entries of one class walk the house's infantry once: the second
@@ -116,18 +116,18 @@ fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
 fn short_entries_of_one_class_walk_the_house_once() {
     let (mut sim, rules, team, [_, near_e1], [_, near_e3]) = forming_team(&[("E1", 1), ("E3", 1)]);
     let owned = 64;
-    let before = sim.substrate.entities.lookups().0;
+    let before = sim.entities().lookups().0;
 
     let mut prep = super::parallel_team::TeamPassPrep::default();
     sim.team_recruit_short_entries(team, &rules, &mut FrameEffects::default(), &mut prep);
 
-    let lookups = sim.substrate.entities.lookups().0 - before;
+    let lookups = sim.entities().lookups().0 - before;
     assert!(
         lookups < 2 * owned,
         "{lookups} lookups for {owned} owned infantry"
     );
     let members: Vec<u64> = sim
-        .team_script_vm
+        .team_script_vm()
         .vm()
         .team(team)
         .unwrap()

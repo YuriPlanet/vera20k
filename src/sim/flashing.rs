@@ -237,3 +237,11 @@ pub fn flash_object_locally(
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "flashing_tests.rs"]
 mod tests;
+
+#[cfg(any(test, feature = "test-support"))]
+impl Flashing {
+    /// [`Self::tick`] for a fixture that steps the counter by hand.
+    pub fn tick_for_test(&mut self) -> bool {
+        self.tick()
+    }
+}

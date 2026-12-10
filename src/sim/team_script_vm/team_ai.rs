@@ -292,7 +292,7 @@ pub(crate) trait SimTeamAi {
         rules: &RuleSet,
     ) -> bool;
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     fn team_target_coord(&self, target: TeamTarget) -> Option<DriveCoord>;
 }
 
@@ -1021,7 +1021,7 @@ impl SimTeamAi for Simulation {
     /// height (`0x00486840`), else the object's GetCoords
     /// ([`object_get_coords`]): a building's foundation centre
     /// (`0x00447AC0`), any other object's Location.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     fn team_target_coord(&self, target: TeamTarget) -> Option<DriveCoord> {
         team_target_coord(
             self.entities(),
@@ -1790,61 +1790,60 @@ mod tests {
         let hornet = sim
             .spawn_object("HORNET", "Americans", 17, 15, 0, &rules)
             .expect("aircraft");
-        sim.substrate
-            .entities
+        sim.entities_mut_for_test()
             .get_mut(hornet)
             .expect("aircraft")
             .seldom
             .discovery
             .set_owned_by_current_house_for_test(true);
-        sim.fog = crate::sim::vision::FogState::new(33, 33);
+        *sim.fog_mut_for_test() = crate::sim::vision::FogState::new(33, 33);
         let centre = TeamTarget::Cell { x: 12, y: 12 };
         assert!(
             crate::sim::team_script_vm::team_ai::team_member_refuses_cell(
                 sim.playfield_bounds(),
                 sim.object_placement_scope_depth(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
-                &sim.substrate.slave_managers,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.fog,
-                &sim.house_alliances,
-                sim.team_script_vm.vm(),
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.ares_firestorm,
+                sim.occupancy(),
+                sim.raw_cell_occupation(),
+                sim.entities(),
+                sim.slave_managers(),
+                sim.interner(),
+                sim.terrain_objects(),
+                sim.session(),
+                sim.debug_tools(),
+                sim.fog(),
+                sim.house_alliances(),
+                sim.team_script_vm().vm(),
+                sim.houses(),
+                sim.resolved_terrain(),
+                sim.overlay_grid(),
+                sim.ares_firestorm(),
                 hornet,
                 centre,
                 &rules
             )
         );
 
-        let owner = sim.interner.intern("Americans");
-        crate::sim::vision::reveal_radius(&mut sim.fog, owner, 12, 12, 2);
+        let owner = sim.interner_mut_for_test().intern("Americans");
+        crate::sim::vision::reveal_radius(sim.fog_mut_for_test(), owner, 12, 12, 2);
         assert!(
             !crate::sim::team_script_vm::team_ai::team_member_refuses_cell(
                 sim.playfield_bounds(),
                 sim.object_placement_scope_depth(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
-                &sim.substrate.slave_managers,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.fog,
-                &sim.house_alliances,
-                sim.team_script_vm.vm(),
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.ares_firestorm,
+                sim.occupancy(),
+                sim.raw_cell_occupation(),
+                sim.entities(),
+                sim.slave_managers(),
+                sim.interner(),
+                sim.terrain_objects(),
+                sim.session(),
+                sim.debug_tools(),
+                sim.fog(),
+                sim.house_alliances(),
+                sim.team_script_vm().vm(),
+                sim.houses(),
+                sim.resolved_terrain(),
+                sim.overlay_grid(),
+                sim.ares_firestorm(),
                 hornet,
                 centre,
                 &rules
@@ -1870,7 +1869,7 @@ mod tests {
             ));
             let rules = crate::rules::ruleset::RuleSet::from_ini(&ini).expect("rules");
             let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 7);
-            crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+            crate::sim::world::intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
             sim.resolve_type_handles(&rules);
             let member = sim
                 .spawn_object("TANK", "Russians", 10, 10, 0, &rules)
@@ -1878,40 +1877,19 @@ mod tests {
             let attacker = sim
                 .spawn_object("TANK", "Americans", 14, 10, 0, &rules)
                 .expect("attacker");
-            let team = crate::sim::team_script_vm::join_team_for_test(
-                &sim.substrate.entities,
-                &mut sim.interner,
-                sim.team_script_vm.vm_mut(),
-                &[member],
-                false,
-                false,
-            );
+            let team =
+                crate::sim::team_script_vm::join_team_for_test(&mut sim, &[member], false, false);
             let state = sim
-                .team_script_vm
+                .team_script_vm_mut()
                 .vm_mut()
                 .teams
                 .get_mut(&team)
                 .expect("team");
             state.formed = true;
             state.focus = None;
-            crate::sim::team_script_vm::team_ai::team_took_damage(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.house_alliances,
-                sim.team_script_vm.vm_mut(),
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                sim.session.binary_frame(),
-                member,
-                Some(attacker),
-                &rules,
-                None,
-            );
+            sim.team_took_damage(member, Some(attacker), &rules, None);
             let focus = sim
-                .team_script_vm
+                .team_script_vm()
                 .vm()
                 .teams
                 .get(&team)

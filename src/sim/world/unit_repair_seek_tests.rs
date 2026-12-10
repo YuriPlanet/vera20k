@@ -210,14 +210,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
         None,
         &mut FrameEffects::default(),
     );
-    let _ = crate::sim::team_script_vm::join_team_for_test(
-        &sim.substrate.entities,
-        &mut sim.interner,
-        sim.team_script_vm.vm_mut(),
-        &[harvester],
-        false,
-        false,
-    );
+    let _ = crate::sim::team_script_vm::join_team_for_test(&mut sim, &[harvester], false, false);
     assert!(
         sim.assign_target_represented(
             targeter,

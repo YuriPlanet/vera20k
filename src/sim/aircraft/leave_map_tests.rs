@@ -5,7 +5,6 @@
 //! of the diamond, for plain, `FlyBy=` and `FlyBack=` types and each exit of
 //! the predicate.
 
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::map::entities::EntityCategory;
 use crate::map::playfield::PlayfieldBounds;
 use crate::rules::ini_parser::IniFile;
@@ -99,14 +98,7 @@ fn world(row: &Value) -> Simulation {
     sim.set_playfield_size_height_for_test(Some(int(&row["size_height"])));
     if !row["team"].is_null() {
         // A team with no script action: `0x006EC300` answers false.
-        crate::sim::team_script_vm::join_team_for_test(
-            &sim.substrate.entities,
-            &mut sim.interner,
-            sim.team_script_vm.vm_mut(),
-            &[1],
-            false,
-            false,
-        );
+        crate::sim::team_script_vm::join_team_for_test(&mut sim, &[1], false, false);
     }
     sim
 }

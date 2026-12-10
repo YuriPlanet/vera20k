@@ -173,7 +173,7 @@ impl AiFireArm {
 /// (observation only).
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AiFireEvent {
+pub enum AiFireEvent {
     /// AI_TryFireSW ran (the Strategy replay's gate).
     TryFire,
     /// AI_FindBestRallyTarget ran.
@@ -190,7 +190,7 @@ pub(crate) enum AiFireEvent {
 thread_local! {
     /// Observation only: what [`try_fire`] and Fire_SW did on this thread
     /// while a test holds `Some`.
-    pub(crate) static AI_FIRE_LOG: std::cell::RefCell<Option<Vec<AiFireEvent>>> =
+    pub static AI_FIRE_LOG: std::cell::RefCell<Option<Vec<AiFireEvent>>> =
         const { std::cell::RefCell::new(None) };
 }
 

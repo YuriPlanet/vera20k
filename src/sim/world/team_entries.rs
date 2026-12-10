@@ -2,11 +2,14 @@
 //! the owners the entry takes, so whole-world code names no owner.
 //!
 //! ## Dependency rules
-//! - Names the roster trait and world parts; never the team scripts.
+//! - Names the roster trait and world parts. The one team-script name is the
+//!   team pass ([`Simulation::run_team_ai_pass`]), which calls the scripts'
+//!   own whole-world update.
 //! - Lives beside the world so a delegate can read a value field while it
 //!   lends the roster.
 
 use crate::sim::team_script_vm::passes::SimTeamAi;
+use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::TargetKind;
 use crate::sim::intern::InternedId;
@@ -129,6 +132,48 @@ impl Simulation {
             &mut self.trigger_runtime,
             team_type,
             owner,
+        )
+    }
+
+    /// [`TeamRoster::trigger_create_team`] over this world.
+    pub fn trigger_create_team(&mut self, team_type: InternedId, rules: &RuleSet) -> Option<u64> {
+        TeamRoster::trigger_create_team(
+            &mut *self.team_script_vm,
+            &self.interner,
+            &self.session,
+            &mut self.object_placement_scope,
+            &mut self.scenario_rng,
+            &self.houses,
+            &self.map,
+            &mut self.trigger_runtime,
+            team_type,
+            rules,
+        )
+    }
+
+    /// [`TeamRoster::team_took_damage`] over this world.
+    pub fn team_took_damage(
+        &mut self,
+        member: u64,
+        source: Option<u64>,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) {
+        TeamRoster::team_took_damage(
+            &mut *self.team_script_vm,
+            &self.substrate.occupancy,
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.house_alliances,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            self.session.binary_frame(),
+            member,
+            source,
+            rules,
+            registry,
         )
     }
 

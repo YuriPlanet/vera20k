@@ -154,7 +154,7 @@ fn nav_target(nav: NavTargetRef) -> TeamTarget {
 
 /// The script line a team is on, and the actions that file's own code runs, over the world.
 pub(crate) trait SimTeamActions {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     fn team_step_script(
         &mut self,
         team_id: u64,
@@ -172,7 +172,7 @@ pub(crate) trait SimTeamActions {
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool;
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     fn team_run_action(
         &mut self,
         team_id: u64,
@@ -299,7 +299,7 @@ impl SimTeamActions for Simulation {
     /// Returns `true` when the script step destroyed the team or ran an action
     /// outside the pure-order allowlist so [`super::parallel_team::TeamPassPrep`]
     /// invalidates its precomputed centers and recruit buckets.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     fn team_step_script(
         &mut self,
         team_id: u64,
@@ -419,7 +419,7 @@ impl SimTeamActions for Simulation {
     }
 
     /// The jump table's cases.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     fn team_run_action(
         &mut self,
         team_id: u64,

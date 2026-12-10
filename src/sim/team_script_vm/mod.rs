@@ -1866,20 +1866,19 @@ fn script_action_at(
 /// TeamType has `Suicide=suicide` and `Aggressive=aggressive`, and returns it.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn join_team_for_test(
-    entities: &crate::sim::entity_store::EntityStore,
-    interner: &mut crate::sim::intern::StringInterner,
-    team_script_vm: &mut crate::sim::team_script_vm::TeamScriptVm,
+    sim: &mut crate::sim::world::Simulation,
     members: &[u64],
     suicide: bool,
     aggressive: bool,
 ) -> u64 {
-    let first = entities.get(members[0]).unwrap();
+    let first = sim.entities().get(members[0]).unwrap();
     let owner = first.owner();
     let member_type = member_type_identity(first);
+    let interner = sim.interner_mut_for_test();
     let script_id = interner.intern("TEST_SCRIPT");
     let task_force_id = interner.intern("TEST_TASK_FORCE");
     let team_type_id = interner.intern("TEST_TEAM");
-    let teams = &mut *team_script_vm;
+    let teams = roster::TeamRosterVm::vm_mut(sim.team_script_vm_mut());
     teams.register_script(TeamScriptDefinition {
         id: script_id,
         source: TeamAiDefinitionSource::FixedAimd,

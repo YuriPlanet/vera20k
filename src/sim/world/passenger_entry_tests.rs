@@ -2,7 +2,6 @@
 //! ([`Simulation::entry_click_action`]): the Foot target's team and
 //! locomotor gates (`0x0051EDC5..0x0051EE18`, `0x00740324..0x00740357`).
 
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::world::sim_construction::intern_rule_type_ids;
 use crate::sim::world::sim_construction::resolve_type_handles;
@@ -69,14 +68,7 @@ fn a_carrier_in_a_team_turns_infantry_away() {
     };
     assert_eq!(action(&sim, gi), Some(EntryClickAction::Enter));
     assert_eq!(action(&sim, tank), Some(EntryClickAction::NoEnter));
-    crate::sim::team_script_vm::join_team_for_test(
-        &sim.substrate.entities,
-        &mut sim.interner,
-        sim.team_script_vm.vm_mut(),
-        &[ifv],
-        false,
-        false,
-    );
+    crate::sim::team_script_vm::join_team_for_test(&mut sim, &[ifv], false, false);
     assert_eq!(action(&sim, gi), Some(EntryClickAction::NoEnter));
     assert_eq!(action(&sim, tank), Some(EntryClickAction::NoEnter));
 }

@@ -3,7 +3,6 @@
 //! and Gattling Tanks that fight and then stand, and twins with the switch
 //! off, stay in the same state and play the same sounds, frame by frame.
 
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::{FrameEffects, Simulation, TickLane};
 use crate::map::entities::{EntityCategory, MapEntity};
 use crate::rules::ini_parser::IniFile;
@@ -418,14 +417,7 @@ fn fighters(rules: &RuleSet, steady: bool) -> Simulation {
         Some(rules),
     );
     sleep_idle_objects(&mut sim.substrate.entities, &mut sim.idle_sleep, steady);
-    crate::sim::team_script_vm::join_team_for_test(
-        &sim.substrate.entities,
-        &mut sim.interner,
-        sim.team_script_vm.vm_mut(),
-        &[TANK],
-        false,
-        false,
-    );
+    crate::sim::team_script_vm::join_team_for_test(&mut sim, &[TANK], false, false);
     let americans = sim.interner.get("Americans").unwrap();
     sim.houses
         .get_mut(&americans)

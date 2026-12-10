@@ -2938,7 +2938,6 @@ impl Simulation {
 
 #[cfg(all(test, tests_sim_movement))]
 mod tests {
-    use crate::sim::team_script_vm::passes::TeamRosterVm;
     use super::*;
 
     /// A lookup that found a real cell is kept; one that missed is made
@@ -3246,14 +3245,7 @@ mod tests {
                 ai_counter: 0,
                 dispatch_timer: MissionDispatchTimer::at_frame(0),
             });
-        crate::sim::team_script_vm::join_team_for_test(
-            &sim.substrate.entities,
-            &mut sim.interner,
-            sim.team_script_vm.vm_mut(),
-            &[id],
-            false,
-            false,
-        );
+        crate::sim::team_script_vm::join_team_for_test(&mut sim, &[id], false, false);
         sim.finish_find_path_failure(
             id,
             DriveCoord::cell(28, 28, 0),

@@ -11,9 +11,6 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::campaign_carry_over::CampaignCarryOver;
 use crate::sim::snapshot::GameSnapshot;
-use crate::sim::team_script_vm::membership::destroy_team;
-use crate::sim::trigger_runtime::initialize_trigger_definitions;
-use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
@@ -41,9 +38,9 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(0x6EAA90);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    intern_rule_type_ids(&mut sim.interner, &rules);
+    intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
     sim.resolve_type_handles(&rules);
-    sim.session
+    sim.session_mut_for_test()
         .initialize_campaign_startup(1, 7, None, 0, CampaignCarryOver::CLEARED, None)
         .unwrap();
     crate::sim::scenario_bootstrap::initialize_map_roster_houses(
@@ -52,27 +49,9 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
         &rules,
         Some(&map.ini),
     );
-    crate::sim::scenario_bootstrap::initialize_campaign_current_house(
-        &mut sim.session,
-        &mut sim.houses,
-        &map.ini,
-    );
-    install_team_ai_registry(
-        &mut sim.interner,
-        sim.team_script_vm.vm_mut(),
-        &mut sim.trigger_runtime,
-        &teams,
-        &rules,
-    );
-    initialize_trigger_definitions(
-        &sim.session,
-        &mut sim.trigger_runtime,
-        &map,
-        &teams,
-        None,
-        None,
-        None,
-    );
+    sim.initialize_campaign_current_house_for_test(&map.ini);
+    sim.install_team_ai_registry(&teams, &rules);
+    sim.initialize_trigger_definitions(&map, &teams, None, None, None);
     // The arena exercises the attached discovery Tag. Its nine original
     // MapEntity records retain health, missions, recruitment bytes and Group;
     // only their coordinates are clustered to bound formation and movement.
@@ -101,11 +80,11 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
         .values()
         .map(|entity| entity.stable_id())
         .collect();
-    let owner = Simulation::scenario_house_named(&sim.houses, "BadGuy1 House").unwrap();
-    let player = sim.session.current_house().unwrap();
-    let team_type = sim.interner.get("0BC12B7C").unwrap();
+    let owner = Simulation::scenario_house_named(sim.houses(), "BadGuy1 House").unwrap();
+    let player = sim.session().current_house().unwrap();
+    let team_type = sim.interner().get("0BC12B7C").unwrap();
     assert_eq!(
-        sim.team_script_vm
+        sim.team_script_vm()
             .vm()
             .definitions
             .team_type_ini(team_type)
@@ -114,7 +93,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
         7
     );
     assert!(
-        !sim.team_script_vm
+        !sim.team_script_vm()
             .vm()
             .definitions
             .team_type_ini(team_type)
@@ -122,7 +101,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
             .recruiter()
     );
     assert!(
-        sim.team_script_vm
+        sim.team_script_vm()
             .vm()
             .first_team_of_type(team_type)
             .is_none()
@@ -136,7 +115,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
         UninitContext::new(&rules),
     ));
     let team = sim
-        .team_script_vm
+        .team_script_vm()
         .vm()
         .first_team_of_type(team_type)
         .unwrap();
@@ -147,7 +126,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
 
     // The unjoined authored groups must survive save/load before Recruit.
     let bytes = GameSnapshot::save_validated(&sim, 0, 0, "sov07_group_arena", 0);
-    let mut sim = GameSnapshot::load_validated(&bytes, 0, 0, sim.session.map_name())
+    let mut sim = GameSnapshot::load_validated(&bytes, 0, 0, sim.session().map_name())
         .unwrap()
         .sim;
     sim.restore_after_snapshot_load().unwrap();
@@ -156,7 +135,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
     for _ in 0..60 {
         sim.advance_tick(&[], Some(&rules), None, None, 67);
         let team = sim
-            .team_script_vm
+            .team_script_vm()
             .vm()
             .team(team_id)
             .expect("stock guard script stays live");
@@ -168,7 +147,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
     }
     // TeamAI6E9281 -> Recruit6EAA90 reads each Infantry's +214, populated
     // by ReadINI51FD89; Recruiter=no admits these matching Group7 members.
-    let team = sim.team_script_vm.vm().team(team_id).unwrap();
+    let team = sim.team_script_vm().vm().team(team_id).unwrap();
     assert_eq!(team.members().collect::<BTreeSet<_>>(), members);
     assert!(
         team.formed() && reached_attack,
@@ -176,27 +155,18 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
     );
     for &member in &members {
         assert_eq!(
-            sim.team_script_vm
+            sim.team_script_vm()
                 .vm()
                 .team_for_member(member)
                 .map(|(id, _)| id),
             Some(team_id)
         );
     }
-    destroy_team(
-        &mut sim.substrate,
-        &sim.session,
-        &sim.object_placement_scope,
-        sim.team_script_vm.vm_mut(),
-        &sim.houses,
-        &mut sim.trigger_runtime,
-        team_id,
-        &rules,
-    );
+    sim.destroy_team(team_id, &rules);
     sim.apply_call_follow_ups(&rules, &mut FrameEffects::default());
-    assert!(sim.team_script_vm.vm().team(team_id).is_none());
+    assert!(sim.team_script_vm().vm().team(team_id).is_none());
     for member in members {
-        assert_eq!(sim.team_script_vm.vm().team_for_member(member), None);
+        assert_eq!(sim.team_script_vm().vm().team_for_member(member), None);
         assert!(sim.entities().get(member).unwrap().lifecycle.object_alive());
         assert_eq!(sim.entities().get(member).unwrap().object_group(), 7);
     }

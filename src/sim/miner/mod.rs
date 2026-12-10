@@ -343,7 +343,7 @@ impl Miner {
 
     /// Install a fixture's hold.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_cargo_for_test(&mut self, cargo: Vec<CargoBale>) {
+    pub fn set_cargo_for_test(&mut self, cargo: Vec<CargoBale>) {
         self.cargo = cargo;
     }
 

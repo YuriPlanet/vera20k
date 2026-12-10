@@ -569,7 +569,7 @@ pub(crate) fn team_join_member(
 
 /// Recruiting over the world.
 pub(crate) trait SimTeamMembership {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     fn team_remove_member_for_test(
         &mut self,
         team_id: u64,
@@ -591,7 +591,7 @@ pub(crate) trait SimTeamMembership {
 impl SimTeamMembership for Simulation {
     /// [`Simulation::team_remove_member`] with what it leaves applied, as its world
     /// callers do.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     fn team_remove_member_for_test(
         &mut self,
         team_id: u64,

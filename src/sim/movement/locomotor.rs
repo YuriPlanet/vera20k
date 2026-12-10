@@ -928,3 +928,14 @@ impl LocomotorState {
 #[cfg(all(test, tests_sim_movement))]
 #[path = "locomotor_tests.rs"]
 mod locomotor_tests;
+
+#[cfg(any(test, feature = "test-support"))]
+impl LocomotorState {
+    /// [`Self::set_walk_destination`] for a fixture.
+    pub fn set_walk_destination_for_test(
+        &mut self,
+        coord: Option<crate::sim::components::DriveCoord>,
+    ) {
+        self.set_walk_destination(coord)
+    }
+}

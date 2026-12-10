@@ -143,7 +143,7 @@ impl DriveLocomotionRuntime {
         self.straight
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_destination_for_test(mut self, value: Option<DriveCoord>) -> Self {
+    pub fn with_destination_for_test(mut self, value: Option<DriveCoord>) -> Self {
         self.destination = value;
         self
     }
@@ -214,7 +214,7 @@ impl ShipLocomotionRuntime {
         SimFixed::from_num(f64::from_bits(self.target_speed_fraction.bits()))
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_destination_for_test(mut self, value: Option<DriveCoord>) -> Self {
+    pub fn with_destination_for_test(mut self, value: Option<DriveCoord>) -> Self {
         self.destination = value;
         self
     }
@@ -635,7 +635,7 @@ impl LocomotorState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn install_drive_state_for_test(
+    pub fn install_drive_state_for_test(
         &mut self,
         retained: Option<DriveLocomotionRuntime>,
     ) -> bool {
@@ -656,10 +656,7 @@ impl LocomotorState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn install_ship_state_for_test(
-        &mut self,
-        retained: Option<ShipLocomotionRuntime>,
-    ) -> bool {
+    pub fn install_ship_state_for_test(&mut self, retained: Option<ShipLocomotionRuntime>) -> bool {
         match self.track_storage_selection(TrackFamily::Ship) {
             TrackStorageSelection::Installed => match self.runtime_payload_mut() {
                 LocomotorRuntimePayload::Ship(state) => {
