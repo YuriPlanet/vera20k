@@ -119,6 +119,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::Simulation;
+use crate::sim::world::world_spawn::structure_start_facing_applies;
 
 #[path = "ares_prism_forwarding.rs"]
 mod ares_prism_forwarding;
@@ -583,13 +584,23 @@ fn mission_construction(
             ctx.overlay_registry,
             &mut ctx.effects,
         );
-        let facing = sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| sim.object_type(entity.type_ref(), rules))
-            .filter(|object| !object.laser_fence)
-            .map(|_| crate::rules::object_type::ObjectType::BUILDING_FACING);
+        let facing = sim.substrate.entities.get(id).and_then(|entity| {
+            let object = sim.object_type(entity.type_ref(), rules)?;
+            if object.laser_fence {
+                return None;
+            }
+            // Phobos `BuildingStartFacing` replaces this ready step's
+            // dormant `BuildingType+0xED8` write (`0x00449AFE`) with the
+            // ruled direction, which the constructor already put in the
+            // body facing; the three hooks keep it through the missions.
+            Some(
+                if structure_start_facing_applies(object, entity.category(), rules) {
+                    entity.body_facing_dir(now)
+                } else {
+                    crate::rules::object_type::ObjectType::BUILDING_FACING
+                },
+            )
+        });
         if let Some(entity) = sim.substrate.entities.get_mut(id) {
             crate::sim::mission::authority::queue_entity_mission_deferred(
                 entity,

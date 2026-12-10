@@ -374,6 +374,16 @@ impl ObjectType {
             } else {
                 None
             },
+            start_facing: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_int("StartFacing", None))
+            } else {
+                None
+            },
+            start_facing_random: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_bool("StartFacing.Random", None))
+            } else {
+                None
+            },
             speed: section.read_techno_speed("Speed", 0),
             // TechnoTypeClass ctor/read contract: raw signed ints, with no
             // clamp or conversion. A zero WalkRate is invalid content natively

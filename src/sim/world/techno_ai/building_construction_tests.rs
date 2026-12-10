@@ -17,9 +17,17 @@ fn corpus() -> &'static Value {
 }
 
 fn constructed(control: [i32; 3], origin: i32) -> (Simulation, RuleSet, u64) {
-    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-        "[BuildingTypes]\n0=B\n[B]\nStrength=100\n",
-    ))
+    constructed_with("", control, origin)
+}
+
+fn constructed_with(
+    extra_general: &str,
+    control: [i32; 3],
+    origin: i32,
+) -> (Simulation, RuleSet, u64) {
+    let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(&format!(
+        "{extra_general}[BuildingTypes]\n0=B\n[B]\nStrength=100\n"
+    )))
     .unwrap();
     rules.set_buildup_control_for_test("B", control);
     let mut sim = Simulation::new();
@@ -260,4 +268,43 @@ fn construction_matches_the_original_mission_visits() {
         compared += 1;
     }
     assert_eq!(compared, 5);
+}
+
+/// Phobos `BuildingStartFacing` replaces the byte the construction site writes
+/// at its ready step (`0x449AFE`); the port must keep the ruled direction after
+/// the buildup, not snap back to the dormant north.
+#[test]
+fn a_ruled_start_facing_survives_the_construction_mission() {
+    let corpus = corpus();
+    let row = corpus["route"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["input"]["route"] == "computer")
+        .expect("a computer construction route");
+    let control = serde_json::from_value(row["input"]["control"].clone()).unwrap();
+    for (extra_general, expected) in [("[General]\nBuildingStartFacing=64\n", 64u8), ("", 0)] {
+        let (mut sim, rules, id) = constructed_with(extra_general, control, 0);
+        sim.substrate.entities.install_building_up_for_test(
+            id,
+            BuildingUp::placed_by_computer(control, 0),
+            0,
+        );
+        for frame in row["frames"].as_array().unwrap() {
+            let now = frame["frame"].as_u64().unwrap() as u32;
+            sim.session.set_binary_frame_for_test(now);
+            sim.object_ai_visit_one(id, Some(&rules), &mut ObjectAiCtx::default());
+        }
+        let entity = sim.substrate.entities.get(id).expect("built");
+        assert_eq!(
+            i64::from(entity.mission.current().raw()),
+            5,
+            "{extra_general:?}: the ready step queued Guard"
+        );
+        assert_eq!(
+            entity.body_facing_dir(sim.session.binary_frame()),
+            expected,
+            "{extra_general:?}: the direction after the buildup"
+        );
+    }
 }
