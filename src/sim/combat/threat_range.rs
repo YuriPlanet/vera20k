@@ -14,10 +14,13 @@
 //!   falls through to the attacker's own can-fire-at-this-target query, i.e.
 //!   the range of the weapon picked against that specific candidate. That is
 //!   [`ScanRange::CanFireAt`].
-//! - **Area Guard** asks for `AreaGuardRange=` when it is set, otherwise
-//!   `GuardRange=` **or** the guard weapon range (the wider of slots 0 and 1,
-//!   or the current weapon slot of a non-gattling `TurretCount>0` type),
-//!   **doubled**, capped at the type's `MaxGuardRange=` (16 cells by default).
+//! - **Area Guard** asks for `AreaGuardRange=` when Phobos plays and it is set,
+//!   otherwise `GuardRange=` **or** the guard weapon range, **doubled**, capped
+//!   at the type's `MaxGuardRange=` (16 cells by default) when Phobos plays,
+//!   and at the native 0x1000 leptons otherwise. The original's weapon fallback
+//!   is the wider of slots 0 and 1; Phobos' `GetGuardRange` takes the current
+//!   turret's slot for a non-gattling `TurretCount>0` type instead
+//!   ([`guard_weapon_range`] picks by the switch).
 //!   A non-zero radius is a hard distance cutoff between the two objects'
 //!   GetCoords (`greatest_threat`'s `candidate_beyond_cutoff`) — the
 //!   can-fire-at query is not consulted at all. This is why a unit parked on
@@ -458,13 +461,15 @@ pub(crate) fn scan_mission_for(entity: &GameEntity) -> ScanMission {
 /// The object's own `Threat_Range` in mode 1, in whole leptons: the range
 /// the Foot missions measure against. Mode 1 doubles the effective guard
 /// range — `AreaGuardRange=` while on Area Guard, otherwise `GuardRange=` — or
-/// the guard weapon range from [`guard_weapon_range`]; that range is read only
-/// when the effective guard value is zero, matching the native caller and
-/// Phobos' `GetGuardRange`.
+/// the guard weapon range [`guard_weapon_range`] picks for this game; that
+/// range is read only when the effective guard value is zero, matching the
+/// native caller and Phobos' `GetGuardRange`.
 ///
 /// Callers: Mission_Rescue's admission gate (`0x004DE0ED`, whose strict
-/// comparison is distance < range * 1.5) and the Foot Area Guard's leash
-/// (`0x004D6E4B`).
+/// comparison is distance < range * 1.5), the Foot Area Guard's leash
+/// (`0x004D6E4B`) and, resolved once per scan, Phobos'
+/// `AreaThreats` target type (`Mission.Attack.cpp` asks the leader for
+/// `GetGuardRange(1)`).
 pub(crate) fn object_threat_range(
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
@@ -488,10 +493,10 @@ pub(crate) fn object_threat_range(
 }
 
 /// Acquisition radius for one scanning object. `weapon_range` is the live
-/// guard weapon range from [`guard_weapon_range`], read only when the
-/// effective guard value is zero. The native scalar owns only mode selection,
-/// doubling and clamps; it does not duplicate GetWeapon, veterancy or the
-/// cargo minimum reader.
+/// guard weapon range [`guard_weapon_range`] picks for this game, read only
+/// when the effective guard value is zero. The native scalar owns only mode
+/// selection, doubling and clamps; it does not duplicate GetWeapon, veterancy
+/// or the cargo minimum reader.
 /// `healer` is the scanner's `GetWeaponDamageValue(-1) < 0`. On mission
 /// Guard (`+0xAC == 5`) it replaces the mask's radius with
 /// [`HEALER_GUARD_RADIUS`] (`0x006F9024..0x006F903E`).
@@ -547,6 +552,10 @@ fn range_from_leptons(leptons: i32) -> ScanRange {
 /// that computes a range, including control 0, even though only the non-zero
 /// controls double and cap it. An explicit zero is a value, not an absence, and
 /// falls through to the weapon range in [`guard_weapon_range`].
+///
+/// Both `AreaGuardRange` and `MaxGuardRange` are Phobos keys: the switch owner
+/// clears them when Phobos does not play (`rules/ruleset/loading.rs`), so the
+/// field holds a value only in a game where Phobos plays.
 pub(crate) fn guard_range_leptons(obj: &ObjectType, on_area_guard: bool) -> i32 {
     if on_area_guard {
         if let Some(range) = obj.area_guard_range {
@@ -556,20 +565,37 @@ pub(crate) fn guard_range_leptons(obj: &ObjectType, on_area_guard: bool) -> i32 
     obj.guard_range.map_or(0, |range| range.to_bits() >> 8)
 }
 
-/// `TechnoClass::GetGuardRange`'s weapon fallback, in leptons: the range a zero
-/// effective guard value falls back to (`0x00707E63..0x00707F4B`, the body
-/// Phobos' `GetGuardRange` replaces and preserves, `Ext/Techno/Hooks.cpp`).
-/// A non-gattling type with multiple turrets takes
-/// `GetWeaponRange(CurrentWeaponNumber)` — the turret's own weapon, not the
-/// widest one it carries; every other type, gattling included, takes the wider
-/// of slots 0 and 1. The chosen slot's open-topped cargo minimum and
-/// attach-effect range come from [`super::combat_weapon::weapon_range`], the
-/// sole `GetWeaponRange @ 0x007012C0` owner.
+/// The wider of weapon slots 0 and 1, in leptons: the fallback the native
+/// `TechnoClass::GetGuardRange @ 0x00707E60` body takes when the type's guard
+/// value is zero. Its block at `0x00707ED0..0x00707F08` pushes the literals
+/// `1` and `0` into `vt+0x168` (`GetWeaponRange @ 0x007012C0`) and keeps the
+/// larger. It never calls `HasMultipleTurrets @ 0x717880`, so a turreted type
+/// answers the wider slot here too.
+pub(crate) fn stock_guard_weapon_range(
+    entity: &GameEntity,
+    obj: &ObjectType,
+    entities: &crate::sim::entity_store::EntityStore,
+    rules: &crate::rules::ruleset::RuleSet,
+    interner: &StringInterner,
+) -> i32 {
+    let slot = |index: i32| {
+        super::combat_weapon::weapon_range(entity, obj, index, entities, rules, interner)
+    };
+    slot(0).max(slot(1))
+}
+
+/// `GetWeaponRange(CurrentWeaponNumber)` for a non-gattling type with
+/// `TurretCount > 0`, else the wider of slots 0 and 1 — the turret's own
+/// weapon, not the widest one it carries. Two native readers take this shape:
+/// the zero-radius walk bound at `0x006F9068..0x006F908E` (it calls
+/// `HasMultipleTurrets @ 0x717880` and passes `[Techno+0x138]`) and Phobos'
+/// `GetGuardRange` replacement (`src/Ext/Techno/Hooks.cpp`). The chosen slot's
+/// open-topped cargo minimum and attach-effect range come from
+/// [`super::combat_weapon::weapon_range`], the sole `GetWeaponRange` owner.
 ///
 /// `HasMultipleTurrets()` is the native predicate that also gates
 /// `TechnoTypeClass::ReadINI`'s `Weapon2..N` reads at `0x00715B10` (the hook
-/// Phobos installs its `MultiWeapon` path on) and selects the walk bound's
-/// current slot at `0x006F9068..0x006F908E`; VERA ports that gate as
+/// Phobos installs its `MultiWeapon` path on); VERA ports that gate as
 /// `turret_count > 0`, so a `TurretCount=1` type counts as "multiple turrets"
 /// for every one of these readers.
 ///
@@ -577,7 +603,7 @@ pub(crate) fn guard_range_leptons(obj: &ObjectType, on_area_guard: bool) -> i32 
 /// *without* multiple turrets (`GetMultiWeaponRange`, reached through
 /// `0x6F90DE` in the walk bound) — has no VERA port; the key is unread, so that
 /// arm stays dormant rather than being approximated by the wider-of-two rule.
-pub(crate) fn guard_weapon_range(
+pub(crate) fn turret_guard_weapon_range(
     entity: &GameEntity,
     obj: &ObjectType,
     entities: &crate::sim::entity_store::EntityStore,
@@ -597,8 +623,29 @@ pub(crate) fn guard_weapon_range(
     }
 }
 
+/// `TechnoClass::GetGuardRange`'s weapon fallback for this game: Phobos'
+/// replacement takes the current turret's slot
+/// ([`turret_guard_weapon_range`]), the original body takes the wider of slots
+/// 0 and 1 ([`stock_guard_weapon_range`]). The same `rules.phobos()` that owns
+/// every other Phobos TechnoType value picks between them, so a game without
+/// Phobos keeps the native radius.
+pub(crate) fn guard_weapon_range(
+    entity: &GameEntity,
+    obj: &ObjectType,
+    entities: &crate::sim::entity_store::EntityStore,
+    rules: &crate::rules::ruleset::RuleSet,
+    interner: &StringInterner,
+) -> i32 {
+    if rules.phobos() {
+        turret_guard_weapon_range(entity, obj, entities, rules, interner)
+    } else {
+        stock_guard_weapon_range(entity, obj, entities, rules, interner)
+    }
+}
+
 /// Sole `TechnoClass::GetGuardRange @ 0x00707E60` port, in whole leptons.
-/// The scanner, Rescue4DE0ED and AreaGuard4D6E4B use this same owner.
+/// The scanner, Rescue4DE0ED, AreaGuard4D6E4B and Phobos' AreaThreats type use
+/// this same owner.
 /// Mode0 returns a nonzero guard range unchanged unless vt+330 identifies an
 /// Engineer. Mode1 doubles it or the guard weapon range, then applies the
 /// type's `MaxGuardRange` (`0x00707E63` Phobos hook, default 4096 leptons).
@@ -607,10 +654,10 @@ pub(crate) fn guard_weapon_range(
 /// threat_range_cargo and anytown_damage/foot_missions (ordinary MTNK/E1 mode1
 /// and leash rows).
 ///
-/// `weapon_range` is the caller's [`guard_weapon_range`], GetGuardRange's own
-/// weapon fallback. `current_mission` is the scanner's current mission, read
-/// the same way Phobos' `GetGuardRange` reads `pThis->CurrentMission`; only
-/// Area Guard selects `AreaGuardRange=`.
+/// `weapon_range` is the caller's [`guard_weapon_range`], the fallback this
+/// game's `GetGuardRange` takes. `current_mission` is the scanner's current
+/// mission, read the same way Phobos' `GetGuardRange` reads
+/// `pThis->CurrentMission`; only Area Guard selects `AreaGuardRange=`.
 pub(crate) fn threat_range_leptons(
     obj: &ObjectType,
     mode: i32,
@@ -693,6 +740,22 @@ WeaponCount=2\nWeapon1=ShortGun\nWeapon2=LongGun\n\n\
 [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
         RuleSet::from_ini(&IniFile::from_str(ini_str))
             .expect("threat-range test rules should parse")
+    }
+
+    /// The same turreted type and a type carrying both Phobos guard-range keys,
+    /// with `[General] Phobos=no`: the keys are parsed but must not bind.
+    fn phobos_off_rules() -> RuleSet {
+        let ini_str: &str = "\
+[General]\nPhobos=no\n\n\
+[VehicleTypes]\n0=TURRETED\n1=OFFAREA\n\n\
+[TURRETED]\nStrength=100\nArmor=heavy\nSpeed=6\nTurretCount=1\nWeaponCount=2\n\
+Weapon1=ShortGun\nWeapon2=LongGun\n\n\
+[OFFAREA]\nStrength=100\nArmor=heavy\nSpeed=6\nPrimary=ShortGun\nSecondary=LongGun\n\
+GuardRange=4\nAreaGuardRange=3\nMaxGuardRange=6\n\n\
+[ShortGun]\nDamage=50\nROF=20\nRange=4\nWarhead=AP\n\n\
+[LongGun]\nDamage=50\nROF=20\nRange=6\nWarhead=AP\n\n\
+[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n";
+        RuleSet::from_ini(&IniFile::from_str(ini_str)).expect("Phobos-off test rules should parse")
     }
 
     fn obj<'a>(rules: &'a RuleSet, id: &str) -> &'a ObjectType {
@@ -936,62 +999,79 @@ WeaponCount=2\nWeapon1=ShortGun\nWeapon2=LongGun\n\n\
         );
     }
 
-    /// The branch is native `GetGuardRange`, kept by Phobos' replacement: the
-    /// walk bound reads the same selection at `0x006F9068..0x006F908E`, so a
-    /// `TurretCount=1` type answers its current slot there too. Phobos only
-    /// adds `MultiWeapon` around it (`GetMultiWeaponRange`), which VERA has not
-    /// ported.
+    /// Native `GetGuardRange`'s own fallback, `0x00707ED0..0x00707F08`, takes
+    /// the wider of slots 0 and 1 for every type: it pushes the literals `1`
+    /// and `0` and never calls `HasMultipleTurrets @ 0x717880`. Phobos'
+    /// replacement takes the current turret's slot instead, and so does the
+    /// native walk bound (`0x006F9068..0x006F908E`). The switch picks between
+    /// the two shapes for `GetGuardRange`, so a stock game keeps 12 cells.
     #[test]
-    fn multiple_turrets_take_the_current_weapon_range() {
+    fn turreted_types_take_the_current_slot_only_under_phobos() {
         let rules = test_rules();
         let interner = crate::sim::intern::test_interner();
         let entities = crate::sim::entity_store::EntityStore::new();
         let mut actor =
             crate::sim::game_entity::GameEntity::test_default(1, "TURRETED", "Test", 0, 0);
         let object = obj(&rules, "TURRETED");
+        assert!(rules.phobos());
         assert_eq!(object.turret_count, 1, "multiple turrets");
         assert!(!object.is_gattling);
 
         actor.set_gunner_selection_for_test(0, -1);
         assert_eq!(
+            turret_guard_weapon_range(&actor, object, &entities, &rules, &interner),
+            4 * 256,
+            "the current-slot shape reads slot 0"
+        );
+        assert_eq!(
+            stock_guard_weapon_range(&actor, object, &entities, &rules, &interner),
+            6 * 256,
+            "native GetGuardRange takes the wider slot whatever the turret"
+        );
+        assert_eq!(
             guard_weapon_range(&actor, object, &entities, &rules, &interner),
             4 * 256,
-            "slot 0 is the short gun, not the wider slot 1"
+            "a Phobos game takes the current turret"
         );
         actor.set_gunner_selection_for_test(1, -1);
         assert_eq!(
-            guard_weapon_range(&actor, object, &entities, &rules, &interner),
+            stock_guard_weapon_range(&actor, object, &entities, &rules, &interner),
+            6 * 256
+        );
+        assert_eq!(
+            turret_guard_weapon_range(&actor, object, &entities, &rules, &interner),
             6 * 256,
             "slot 1 is the long gun"
         );
 
-        // Through the range scalar: mode1 doubles the current slot. The
-        // wider-of-two rule would answer 12 cells for both slots.
-        let current_range = |actor: &crate::sim::game_entity::GameEntity| {
-            guard_weapon_range(actor, object, &entities, &rules, &interner)
+        // Through the range scalar: mode1 doubles the shape the game selected.
+        // The stock shape answers 12 cells for both slots.
+        let scan = |range: i32| {
+            scan_range(
+                object,
+                ScanMission::AreaGuard.literal_mask(),
+                range,
+                false,
+                None,
+            )
         };
-        assert_eq!(
-            scan_range(
-                object,
-                ScanMission::AreaGuard.literal_mask(),
-                current_range(&actor),
-                false,
-                None,
-            ),
-            ScanRange::Hard(12 * 256),
-            "slot 1 doubled is 12 cells"
-        );
+        let stock = stock_guard_weapon_range(&actor, object, &entities, &rules, &interner);
+        assert_eq!(scan(stock), ScanRange::Hard(12 * 256));
         actor.set_gunner_selection_for_test(0, -1);
+        let stock = stock_guard_weapon_range(&actor, object, &entities, &rules, &interner);
+        assert_eq!(scan(stock), ScanRange::Hard(12 * 256));
+        let turret = turret_guard_weapon_range(&actor, object, &entities, &rules, &interner);
+        assert_eq!(scan(turret), ScanRange::Hard(8 * 256));
+
+        // A game where Phobos does not play keeps the native shape even with a
+        // turret selection: the switch, not the type, decides.
+        let stock_rules = phobos_off_rules();
+        assert!(!stock_rules.phobos());
+        let stock_object = obj(&stock_rules, "TURRETED");
         assert_eq!(
-            scan_range(
-                object,
-                ScanMission::AreaGuard.literal_mask(),
-                current_range(&actor),
-                false,
-                None,
-            ),
-            ScanRange::Hard(8 * 256),
-            "slot 0 doubled is 8 cells"
+            guard_weapon_range(&actor, stock_object, &entities, &stock_rules, &interner),
+            6 * 256,
+            "without Phobos GetGuardRange keeps the wider of slots 0 and 1"
         );
 
         // IsGattling keeps the native wider-of-two selection.
@@ -1000,8 +1080,42 @@ WeaponCount=2\nWeapon1=ShortGun\nWeapon2=LongGun\n\n\
         let gunner =
             crate::sim::game_entity::GameEntity::test_default(2, "GATTLETURRET", "Test", 0, 0);
         assert_eq!(
-            guard_weapon_range(&gunner, gattling, &entities, &rules, &interner),
+            turret_guard_weapon_range(&gunner, gattling, &entities, &rules, &interner),
             6 * 256
+        );
+    }
+
+    /// `[General] Phobos=no` keeps both keys from binding. Their readers parse
+    /// them so the switch can see them, but a game that does not play Phobos
+    /// clears them (`rules/ruleset/loading.rs`): `GetGuardRange` keeps
+    /// `GuardRange=` and the native 0x1000 cap.
+    #[test]
+    fn phobos_guard_range_keys_need_the_switch() {
+        let rules = phobos_off_rules();
+        assert!(!rules.phobos());
+        let object = obj(&rules, "OFFAREA");
+        assert_eq!(object.area_guard_range, None, "the override is cleared");
+        assert_eq!(
+            object.max_guard_range, 4096,
+            "the cap returns to the 16-cell constructor default"
+        );
+        assert_eq!(
+            guard_range_leptons(object, true),
+            4 * 256,
+            "Area Guard keeps GuardRange=4, not AreaGuardRange=3"
+        );
+        // GuardRange=4 doubled is 8 cells. AreaGuardRange=3 would give 6 and
+        // MaxGuardRange=6 would cap GuardRange at 6, so 8 proves both keys are
+        // inert.
+        assert_eq!(
+            scan_range(
+                object,
+                ScanMission::AreaGuard.literal_mask(),
+                0,
+                false,
+                Some(MissionType::AreaGuard),
+            ),
+            ScanRange::Hard(8 * 256)
         );
     }
 

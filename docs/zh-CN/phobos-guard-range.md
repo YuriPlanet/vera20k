@@ -16,7 +16,7 @@ MaxGuardRange=16  ; 浮点数，单位为格，默认 16
 AreaGuardRange=   ; 浮点数，单位为格；未设置时沿用 GuardRange
 ```
 
-`GuardRange=` 仍是原有的键。它缺省或为 0 时，原版回退到武器射程：非盖特林且 `TurretCount>0` 的类型取 `GetWeaponRange(CurrentWeaponNumber)`，即它当前开火的炮塔；其他类型取槽位 0 和 1 中较大的一个。因此 `AreaGuardRange=0` 不会保留非零的 `GuardRange`：它是显式的零值，同样走武器射程回退。覆盖只在物体当前任务为区域警戒时生效，所以同一类型在普通警戒、巡逻、移动或狩猎时仍使用原版值。
+`GuardRange=` 仍是原有的键。它缺省或为 0 时，原版回退到槽位 0 和 1 中较大的射程。开启 Phobos 后，它的替代实现改为对非盖特林且 `TurretCount>0` 的类型取 `GetWeaponRange(CurrentWeaponNumber)`，即当前开火的炮塔；没有 Phobos 的游戏保持原版形态。因此 `AreaGuardRange=0` 不会保留非零的 `GuardRange`：它是显式的零值，同样走武器射程回退。覆盖只在物体当前任务为区域警戒时生效，所以同一类型在普通警戒、巡逻、移动或狩猎时仍使用原版值。Phobos 未开启时两个键都不生效：开关决定之后它们会被清除，`GetGuardRange` 保留原版形态与 0x1000 lepton 上限。
 
 原版会先加倍生效的区域警戒范围，再应用上限。因此 8 格的 `AreaGuardRange` 已经达到默认的 `MaxGuardRange=16`；`GuardRange=9` 会变成 18 格，然后被限制为 16。`MaxGuardRange` 也作用于威胁扫描使用的模式 1 范围，以及巡逻：巡逻的 7 格下限（1792 leptons）先应用，随后再封顶。回答 `ThreatType=Range` 查询的未加倍模式 0 结果会原样返回，所以该上限并不是这个查询上的通用上限。两个键都和 Phobos 一样按有符号 lepton 值读取。
 
@@ -28,7 +28,7 @@ AreaGuardRange=   ; 浮点数，单位为格；未设置时沿用 GuardRange
 - `rules/object_type/reader.rs` — 两个 Phobos 读取，包括 `AreaGuardRange` 的 nullable 清除标记。
 - `rules/ini_value.rs` — `read_phobos_nullable_leptons`，即 `Nullable<Leptons>` 读取器及其 `ReadDouble`/F2I 转换。
 - `rules/ruleset/config_hash.rs` — Phobos 配置哈希中的非默认类型值。
-- `sim/combat/threat_range.rs` — `guard_range_leptons`（覆盖与零值决策）、`guard_weapon_range`（武器回退的槽位选择）和 `threat_range_leptons`（加倍、巡逻下限与封顶）。
+- `sim/combat/threat_range.rs` — `guard_range_leptons`（覆盖与零值决策）、`guard_weapon_range`（按开关选择武器回退形态）、`stock_guard_weapon_range`/`turret_guard_weapon_range`（原版的槽位 0/1 较大值与 Phobos 的当前炮塔）和 `threat_range_leptons`（加倍、巡逻下限与封顶）。
 - `sim/combat/greatest_threat.rs` — 用同一个生效警戒值决定是否需要读取实时武器射程；Phobos 的 `AreaThreats` 目标类型也向同一个所有者询问 `GetGuardRange(1)`。
 - `sim/world/techno_ai/foot_patrol.rs` — 巡逻把自身任务传给同一个范围归属者。
 

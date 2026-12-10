@@ -13,14 +13,16 @@ MaxGuardRange=16  ; floating point, distance in cells, default 16
 AreaGuardRange=   ; floating point, distance in cells, unset keeps GuardRange
 ```
 
-`GuardRange=` remains the original key. When it is absent or zero, the original
-falls back to a weapon range: a non-gattling type with `TurretCount>0` takes
-`GetWeaponRange(CurrentWeaponNumber)` — the turret it currently fires — and
-every other type takes the wider of slots 0 and 1. Setting
-`AreaGuardRange=0` therefore does not keep a nonzero `GuardRange`: it is an
-explicit zero and takes the same weapon-range fallback. The override applies
-only while the object's current mission is Area Guard, so the same type on
-plain Guard, Patrol, Move or Hunt keeps its native value.
+`GuardRange=` remains the original key. When it is absent or zero, the
+original falls back to the wider of weapon slots 0 and 1. Phobos' replacement
+takes `GetWeaponRange(CurrentWeaponNumber)` instead for a non-gattling type
+with `TurretCount>0` — the turret it currently fires — so that shape needs
+Phobos on. Setting `AreaGuardRange=0` therefore does not keep a nonzero
+`GuardRange`: it is an explicit zero and takes the same weapon-range fallback.
+The override applies only while the object's current mission is Area Guard, so
+the same type on plain Guard, Patrol, Move or Hunt keeps its native value.
+Without Phobos neither key binds: both are cleared once the switch is decided,
+and `GetGuardRange` keeps the original shape and its 0x1000-lepton cap.
 
 The original doubles the effective Area Guard range before it applies the cap.
 An eight-cell `AreaGuardRange` therefore already reaches the default
@@ -51,8 +53,10 @@ cells) in `src/Ext/TechnoType/Body.h`; both are read in
 - `rules/ruleset/config_hash.rs` — the non-default type values in the Phobos
   configuration hash.
 - `sim/combat/threat_range.rs` — `guard_range_leptons` (the override and zero
-  decision), `guard_weapon_range` (the weapon fallback's slot choice) and
-  `threat_range_leptons` (doubling, Patrol floor and cap).
+  decision), `guard_weapon_range` (the weapon fallback's shape, selected by the
+  switch), `stock_guard_weapon_range`/`turret_guard_weapon_range` (the original
+  wider of slots 0/1 and Phobos' current turret) and `threat_range_leptons`
+  (doubling, Patrol floor and cap).
 - `sim/combat/greatest_threat.rs` — decides whether the live weapon ranges are
   needed from the same effective guard value, and the Phobos `AreaThreats`
   target type asks the same owner for `GetGuardRange(1)`.

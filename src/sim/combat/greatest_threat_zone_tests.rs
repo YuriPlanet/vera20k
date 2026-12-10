@@ -666,13 +666,16 @@ fn phobos_attack_naval_targeting_skips_a_cloaked_submarine() {
 /// `AreaThreats` asks the leader's `GetGuardRange(1)`: on Area Guard the
 /// `AreaGuardRange=` override is doubled before it measures the candidate.
 /// The Rhino has no `GuardRange=` here, so without the override its doubled
-/// weapon range (10 cells) would reject the Destroyer at 11 cells.
+/// weapon range (5.75 cells, 11.5 after the doubling, 2944 leptons) stops
+/// short of a Destroyer at 12 cells (3072 leptons); `AreaGuardRange=8` doubles
+/// to 16 cells and clears it by four, so the assertion does not sit on the
+/// boundary the doubled value lands on.
 #[test]
 fn phobos_area_threats_uses_area_guard_range() {
     use crate::sim::mission::MissionId;
 
     let Some(phobos) =
-        phobos_rules_with_patch("[HTNK]\nTargetZoneScanType=any\nAreaGuardRange=6\n")
+        phobos_rules_with_patch("[HTNK]\nTargetZoneScanType=any\nAreaGuardRange=8\n")
     else {
         return;
     };
@@ -696,7 +699,7 @@ fn phobos_area_threats_uses_area_guard_range() {
         .mission
         .set_current_for_test(MissionId::from_known(MissionType::AreaGuard), 0);
     let candidate = sim
-        .spawn_object("DEST", "Americans", 31, 24, 64, rules)
+        .spawn_object("DEST", "Americans", 32, 24, 64, rules)
         .expect("destroyer on water");
     let picked = greatest_threat_represented(
         sim.playfield_bounds(),
