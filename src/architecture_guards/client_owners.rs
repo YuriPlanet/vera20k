@@ -54,8 +54,8 @@ use super::{
 
 /// The client's sources under `src/`: the client crate's (`vera20k`) and
 /// those of the crates split from it (`vera20k-i18n`, `vera20k-ui`,
-/// `vera20k-audio`, `vera20k-render`, `vera20k-asset-tools`), which keep its
-/// layering.
+/// `vera20k-audio`, `vera20k-render`, `vera20k-app-leaf`, `vera20k-app-match`,
+/// `vera20k-asset-tools`), which keep its layering.
 const CLIENT: &[&str] = &[
     "app/",
     "asset_tools/",
@@ -82,6 +82,7 @@ const CLIENT: &[&str] = &[
 /// core and of the crates split from it) and these guards.
 const OTHER_SOURCES: &[&str] = &[
     "app_leaf_build.rs",
+    "app_match_build.rs",
     "architecture_guards",
     "assets_build.rs",
     "bin/lan-fault-proxy.rs",
@@ -242,10 +243,10 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/loading/pump.rs", 11),
     ("app/loading/transitions.rs", 2),
     ("app/match_hold.rs", 1),
-    ("app/match_runtime/narrative_sync.rs", 3),
+    ("app/match_runtime/narrative_driver.rs", 3),
+    ("app/match_runtime/network_match_driver.rs", 1),
     ("app/match_runtime/restore.rs", 1),
-    ("app/match_runtime/scenario_pause.rs", 1),
-    ("app/match_runtime/sim_tick.rs", 14),
+    ("app/match_runtime/sim_tick_driver.rs", 15),
     ("app/match_runtime/stage_result.rs", 5),
     ("app/mobile_hud.rs", 23),
     ("app/mod.rs", 6),
@@ -485,8 +486,9 @@ const CELLS_TO_REMOVE: &[(&str, usize, Why)] = &[
     ("app/input/state.rs", 3, KEPT_ANSWER),
     ("app/input/tooltips.rs", 2, KEPT_ANSWER),
     ("app/match_diagnostics.rs", 1, SHARED_DRAW),
-    ("app/match_runtime/sim_host.rs", 2, SIM_HOST),
+    ("app/match_runtime/sim_host.rs", 1, SIM_HOST),
     ("app/mobile_hud.rs", 5, OWNERLESS),
+    ("app/presentation/frame_cache.rs", 1, SIM_HOST),
     ("app/presentation/instances/fogged.rs", 1, LENT_CELL),
     ("app/presentation/instances/model_art.rs", 5, LENT_CELL),
     ("app/presentation/instances/overlays.rs", 1, LENT_CELL),
@@ -674,12 +676,12 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/handler.rs", "Mutex", 1, LOG_ONCE),
     ("app/input/android_back.rs", "other", 1, NO_RECEIVER),
     ("app/input/android_mouse.rs", "Mutex", 1, NO_RECEIVER),
+    ("app/input/camera.rs", "Atomic*", 1, LOG_ONCE),
     ("app/input/chrome_input.rs", "Atomic*", 1, SERIAL),
     ("app/input/cursor.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/input/hotkeys/catalog.rs", "OnceLock", 1, BUILT_ONCE),
     ("app/match_hold.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/match_runtime/frame_pacer.rs", "OnceLock", 1, PROCESS_INPUT),
-    ("app/match_runtime/sim_tick.rs", "Atomic*", 1, LOG_ONCE),
     ("app/persistence/startup_backend.rs", "Atomic*", 1, PANIC_HOOK),
     ("app/persistence/startup_backend.rs", "OnceLock", 2, PANIC_HOOK),
     ("app/presentation/health_templates.rs", "LazyLock", 1, BUILT_ONCE),
@@ -951,7 +953,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("FrontendState", "wol_test_buddies"),
     ("FrontendState", "wol_test_credentials"),
     ("FrontendState", "wol_test_guest"),
-    ("MatchDiagnosticsState", "replay_log"),
     ("MatchInputState", "building_placement_preview"),
     ("MatchInputState", "camera_x"),
     ("MatchInputState", "camera_y"),
@@ -1070,7 +1071,6 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("MatchState", "map_basic"),
     ("MatchState", "map_ranking"),
     ("MatchState", "match_audio"),
-    ("MatchState", "match_diagnostics"),
     ("MatchState", "match_presentation"),
     ("MatchState", "sandbox_full_visibility"),
     ("MatchState", "scenario_restart_requested"),

@@ -220,9 +220,10 @@ pub(crate) fn handle_hotkey_pressed(
     resolution: HotkeyResolution,
     physical_code: winit::keyboard::KeyCode,
 ) {
-    if crate::app::match_runtime::network_failure::pending(
+    if crate::app::match_runtime::sim_tick::network_failure_pending(
         &state.frontend.screen,
-        &state.match_state,
+        state.match_state.frame_stopped,
+        &state.match_state.sim_runtime,
     ) {
         return;
     }
@@ -581,9 +582,8 @@ pub(super) fn centre_placement_on_factory(
     settings: &RetailOptionsProfile,
     factory: u64,
 ) {
-    use crate::app::match_runtime::sim_tick::{
-        FoundationCentre, update_building_placement_preview,
-    };
+    use crate::app::input::camera::update_building_placement_preview;
+    use crate::app::match_runtime::sim_tick::FoundationCentre;
     let Some(cell) = match_state.sim_runtime.runtime().and_then(|runtime| {
         let sim = &runtime.simulation;
         let location =
@@ -883,7 +883,7 @@ fn dispatch_retail_hotkey(
                 );
                 // With a building armed, its foundation follows the cursor's
                 // new Cell (`Center_View_On_Radar_Event`, `0x00734200`).
-                crate::app::match_runtime::sim_tick::update_building_placement_preview(
+                crate::app::input::camera::update_building_placement_preview(
                     platform,
                     renderer,
                     frontend,
@@ -1275,7 +1275,10 @@ fn dispatch_retail_hotkey(
             *help = !*help;
             let on = *help;
             settings.show_convenience_help(on);
-            match_state.sim_runtime.show_status_rows(on);
+            match_state
+                .match_presentation
+                .frame_cache
+                .show_status_rows(&match_state.sim_runtime, on);
             crate::app::persistence::options::persist_options_profile(config, settings);
             log::info!("Convenience help: {}", if on { "shown" } else { "hidden" });
         }

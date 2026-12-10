@@ -16,13 +16,7 @@ use crate::skirmish_launch::LaunchTeam;
 use crate::ui::lan_shell::LanChatLine;
 use crate::ui::wol_chat;
 
-/// One server user record of the game channel at OnGameStart. `flags` bit0
-/// marks the channel owner (`0x794F6F..`: the first such row decides).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolStartUser {
-    pub(crate) name: String,
-    pub(crate) flags: u32,
-}
+pub(crate) use crate::app::match_protocol::network_setup::WolStartUser;
 
 /// The WOL host publishes whatever `g_RngSeed` (`0xA8ED94`) holds: no WOL
 /// writer exists (C2 draws nothing, `0x797276` is unreferenced debug code).

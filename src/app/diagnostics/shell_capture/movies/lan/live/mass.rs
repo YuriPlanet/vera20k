@@ -242,8 +242,7 @@ impl MassInput {
         frame: u32,
     ) -> Result<()> {
         let log = match_diagnostics
-            .replay_log
-            .as_ref()
+            .replay_log()
             .context("mass capture requires production command recording")?;
         ensure!(
             log.ticks.len() >= self.replay_cursor,

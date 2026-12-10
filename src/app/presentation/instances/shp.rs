@@ -118,6 +118,7 @@ pub(crate) fn shp_inputs<'a>(
     renderer: &'a RendererState,
     frontend: &'a FrontendState,
     match_state: &'a MatchState,
+    frame: &'a crate::app::presentation::frame::PresentationFrame,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
     process_assets: &'a ProcessAssets,
     settings: &RetailOptionsProfile,
@@ -143,7 +144,7 @@ pub(crate) fn shp_inputs<'a>(
             .traces_actor_draws()
             .then_some(&match_state.match_diagnostics),
         runtime,
-        frame: match_state.sim_runtime.frame()?,
+        frame,
         atlas: presentation.sprite_atlas.as_ref(),
         overlay_atlas: presentation.overlay_atlas.as_ref(),
         unit_atlas: presentation.unit_atlas.as_ref(),
@@ -305,8 +306,8 @@ impl ShpInputs<'_> {
                 entity.pose.screen[1] - entity.pose.visual_lift,
             ];
             diagnostics.record_actor_draw(
-                &self.runtime.simulation,
-                entity,
+                entity.stable_id(),
+                || entity.actor_motion_observation(&self.runtime.simulation),
                 self.runtime.simulation.session().binary_frame(),
                 point,
                 native,
@@ -2462,7 +2463,10 @@ pub(crate) fn build_building_anim_instances(
         return;
     };
     let sim = &runtime.simulation;
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return;
     };
     let grid = match_state.match_presentation.lighting.grid();
@@ -2489,7 +2493,7 @@ pub(crate) fn build_building_anim_instances(
         renderer.render_width(&frontend.screen) as f32 / zoom,
         renderer.render_height(&frontend.screen) as f32 / zoom,
     ];
-    let admitted_slots = |building| admitted_slot_anims(sim, frame, building, admission);
+    let admitted_slots = |building| admitted_slot_anims(sim, &frame, building, admission);
     // A slot Anim stands on or beside its building, so a building far off
     // the view has none to admit: its cell passes it by before any slot is
     // projected. The window is the slot admission's box
@@ -2562,12 +2566,12 @@ pub(crate) fn build_building_anim_instances(
             grid,
             cell,
             sim,
-            frame,
+            &frame,
             local_owner_id,
             building,
             &slot_anims,
             &mut anim_types,
-            &|id| anim_colour_word(Some(rules), sim, frame, cells.as_ref(), &shrouded, id),
+            &|id| anim_colour_word(Some(rules), sim, &frame, cells.as_ref(), &shrouded, id),
             axis.origin_y,
             axis.world_height,
             viewport,

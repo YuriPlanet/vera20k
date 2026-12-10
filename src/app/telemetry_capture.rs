@@ -120,7 +120,11 @@ pub fn capture_snapshot(
             .map(|name| bounded_text(name, TELEMETRY_MAX_NAME_BYTES));
     }
     let mut timing = match_state.telemetry_timing.summarize(
-        crate::app::match_runtime::network_match::game_frame_ms(platform, match_state),
+        crate::app::match_runtime::network_match::game_frame_ms(
+            &platform.frame_pacer,
+            match_state.live_network.as_ref(),
+            &match_state.sim_runtime,
+        ),
     );
     // Each rate keeps its own owner: FPS is the render loop's, tick_hz is the
     // committed-tick meter's.
@@ -515,7 +519,7 @@ fn capture_debug(
     rules: Option<&crate::rules::ruleset::RuleSet>,
     sim: &Simulation,
 ) -> DebugPanel {
-    let (cursor_rx, cursor_ry) = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+    let (cursor_rx, cursor_ry) = crate::app::input::camera::screen_point_to_world_cell(
         match_state,
         match_state.input.cursor_x,
         match_state.input.cursor_y,

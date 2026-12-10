@@ -144,11 +144,10 @@ fn pointer(
             ),
             ConnectionButton::Player(row) => {
                 crate::app::match_runtime::network_match::propose_kick(
-                    platform,
-                    renderer,
-                    &frontend.screen,
-                    match_state,
-                    settings,
+                    &renderer.bit_font,
+                    layout.list,
+                    &mut match_state.session,
+                    &mut match_state.network_wait,
                     strings,
                     row,
                 )

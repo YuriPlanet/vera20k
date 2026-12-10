@@ -534,10 +534,18 @@ fn refresh_projection(
         .sidebar_projection
         .model
         .asked_types(&seed_additions);
-    match_state.sim_runtime.ask_sidebar_types(&asked);
-    match_state.sim_runtime.ensure_frame();
+    match_state
+        .match_presentation
+        .frame_cache
+        .ask_sidebar_types(&match_state.sim_runtime, &asked);
+    match_state
+        .match_presentation
+        .ensure_frame(&mut match_state.sim_runtime);
     let inputs = {
-        let Some(frame) = match_state.sim_runtime.frame() else {
+        let Some(frame) = match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+        else {
             match_state.match_presentation.sidebar_projection.clear();
             match_state.match_presentation.left_sw_bar.clear_plan();
             return;
@@ -713,11 +721,11 @@ fn refresh_projection(
         if left_sw_active
             && !reuse_sim_inputs
             && presentation.sidebar_gadget_state.tab_flashes[1].is_active()
-            && let Some(frame) = match_state.sim_runtime.frame()
+            && let Some(frame) = presentation.frame(&match_state.sim_runtime)
             && !presentation
                 .sidebar_projection
                 .model
-                .ready_building_tabs(sim, frame, owner)[1]
+                .ready_building_tabs(sim, &frame, owner)[1]
         {
             presentation.sidebar_gadget_state.tab_flashes[1].stop();
         }
@@ -1043,7 +1051,9 @@ fn build_view(
     // write as every later frame, so it is never built from other rules.
     if let (Some(runtime), Some(frame)) = (
         match_state.sim_runtime.presentation(),
-        match_state.sim_runtime.frame(),
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime),
     ) {
         let sim = &runtime.simulation;
         let armed_building = inputs
@@ -1058,7 +1068,7 @@ fn build_view(
             .apply_cameo_draw_state(
                 &mut view,
                 sim,
-                frame,
+                &frame,
                 &runtime.resources.rules,
                 owner,
                 armed_building,
@@ -1082,10 +1092,14 @@ pub(crate) fn refresh_sidebar_cameo_draw_state(match_state: &mut MatchState) {
         return;
     };
     // The entries' availability is the frame's (`presentation::frame`).
-    match_state.sim_runtime.ensure_frame();
+    match_state
+        .match_presentation
+        .ensure_frame(&mut match_state.sim_runtime);
     let (Some(runtime), Some(frame)) = (
         match_state.sim_runtime.presentation(),
-        match_state.sim_runtime.frame(),
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime),
     ) else {
         return;
     };
@@ -1100,7 +1114,7 @@ pub(crate) fn refresh_sidebar_cameo_draw_state(match_state: &mut MatchState) {
     match_state
         .match_presentation
         .sidebar_projection
-        .refresh_cameo_draw_state(sim, frame, &runtime.resources.rules, owner, armed_building);
+        .refresh_cameo_draw_state(sim, &frame, &runtime.resources.rules, owner, armed_building);
     if !match_state.match_presentation.left_sw_bar.is_empty() {
         crate::app::presentation::left_sw_bar::refresh_draw_state(
             &mut match_state.match_presentation.left_sw_bar,
@@ -1254,7 +1268,9 @@ pub(crate) fn minimap_camera_target(
         sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings);
     let minimap = match_state.match_presentation.minimap.as_ref()?;
     // Input may run before any render: the frame of the current world.
-    let frame = match_state.sim_runtime.frame()?;
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)?;
     let runtime = match_state.sim_runtime.presentation();
     let native_facts = runtime.and_then(|runtime| {
         let view = runtime.view();
@@ -1279,7 +1295,7 @@ pub(crate) fn minimap_camera_target(
             rect.y,
             rect.w,
             rect.h,
-            frame,
+            frame.as_ref(),
             terrain,
             map_size,
             (tactical_w as i32, tactical_h as i32),
@@ -1300,7 +1316,9 @@ pub(crate) fn minimap_input_target(
     let rect =
         active_minimap_screen_rect(platform, renderer, frontend, match_state, rules, settings);
     // Input may run before any render: the frame of the current world.
-    let frame = match_state.sim_runtime.frame()?;
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)?;
     match_state
         .match_presentation
         .minimap
@@ -1309,7 +1327,7 @@ pub(crate) fn minimap_input_target(
             sidebar_cursor(platform, renderer, &frontend.screen, match_state, settings),
             sidebar_cursor_centre(platform, renderer, &frontend.screen, match_state, settings),
             [rect.x, rect.y, rect.w, rect.h],
-            frame,
+            frame.as_ref(),
         )
 }
 

@@ -672,7 +672,7 @@ impl App {
             expected.rules_digest = None;
         }
         let checked = expected.mismatch(
-            &crate::app::shell_network_setup::agreement::version(),
+            &crate::app::network_build_version(),
             || {
                 let session = session.context("launch has no game mode")?;
                 process_assets

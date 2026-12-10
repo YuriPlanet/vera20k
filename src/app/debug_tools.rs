@@ -40,6 +40,11 @@ fn context(
 
 /// Runs outside tick admission so a paused game can answer a control request.
 pub(crate) fn service(state: &mut crate::app::AppState) {
+    if state.match_state.sim_runtime.is_lent()
+        || state.match_state.sim_runtime.has_pending_job_result()
+    {
+        return;
+    }
     let active = state.diag.telemetry_active()
         && state.frontend.screen == crate::ui::game_screen::GameScreen::InGame
         && state.match_state.scenario_exit.is_none()
@@ -66,6 +71,9 @@ pub(crate) fn service(state: &mut crate::app::AppState) {
     };
     for command in commands {
         apply(state, command);
+    }
+    if state.match_state.match_diagnostics.take_toggle_reveal() {
+        toggle_reveal(state);
     }
     if let Some(reveal) = state
         .match_state
@@ -97,7 +105,11 @@ fn close_unmodified_recording(state: &mut crate::app::AppState) {
         .runtime()
         .is_some_and(|runtime| !runtime.simulation.trainer_modified())
     {
-        crate::app::match_runtime::sim_tick::close_replay_segment_for_new_timeline(state);
+        crate::app::match_runtime::sim_tick::close_home_replay_segment_for_new_timeline(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.match_diagnostics,
+            state.match_state.frame_stopped,
+        );
     }
 }
 
@@ -127,6 +139,12 @@ fn set_flags(state: &mut crate::app::AppState, flags: CheatFlags) {
 }
 
 pub(crate) fn toggle_reveal(state: &mut crate::app::AppState) {
+    if state.match_state.sim_runtime.is_lent()
+        || state.match_state.sim_runtime.has_pending_job_result()
+    {
+        state.match_state.match_diagnostics.request_toggle_reveal();
+        return;
+    }
     let Some(runtime) = state.match_state.sim_runtime.runtime() else {
         return;
     };

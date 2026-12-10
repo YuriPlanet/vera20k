@@ -392,12 +392,7 @@ fn local_interned(sim_runtime: &SimHost, type_id: &str) -> Option<crate::sim::in
 /// Speak an app-local EVA line (`VoxClass::PlayEVA(name, -1)` inside a click
 /// handler): the entry's own `Type=`/`Priority=` route it.
 pub(crate) fn push_local_eva(match_audio: &mut MatchAudioState, event: &str) {
-    match_audio
-        .sound_events
-        .push(crate::audio::events::GameSoundEvent::Eva {
-            event: event.to_string(),
-            type_override: None,
-        });
+    match_audio.push_local_eva(event);
 }
 
 /// A press on a build cameo: `SelectClass::Action @ 0x006AAD00`'s decision

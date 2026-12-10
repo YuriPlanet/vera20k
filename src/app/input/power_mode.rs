@@ -110,7 +110,7 @@ pub(crate) fn building_under_cursor(
     match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Option<u64> {
-    let (world_x, world_y) = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let (world_x, world_y) = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
         match_state.input.cursor_x,
         match_state.input.cursor_y,

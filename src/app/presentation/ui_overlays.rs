@@ -1164,12 +1164,15 @@ pub(crate) fn build_control_group_status_instances(
     sw: f32,
     sh: f32,
 ) -> BTreeMap<u64, StatusTextOverlayInstances> {
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
     let (Some(sim), Some(frame), Some(rules)) = (
         match_state
             .sim_runtime
             .presentation()
             .map(|runtime| &runtime.simulation),
-        match_state.sim_runtime.frame(),
+        frame.as_deref(),
         rules,
     ) else {
         return BTreeMap::new();
@@ -1554,7 +1557,10 @@ pub(crate) fn build_building_status_instances(
         return BuildingStatusTextInstances::default();
     };
     let sim = &runtime.simulation;
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return BuildingStatusTextInstances::default();
     };
     // The local player comes from the world this frame draws, not from
@@ -1574,7 +1580,7 @@ pub(crate) fn build_building_status_instances(
     let zoom = match_state.input.zoom_level;
     build_building_status_render_instances(
         sim,
-        frame,
+        &frame,
         body_opportunities,
         current_house,
         &match_state.match_presentation.house_color_map,

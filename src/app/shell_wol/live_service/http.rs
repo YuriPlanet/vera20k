@@ -460,6 +460,17 @@ const MAX_UPGRADE_MESSAGE_CHARS: usize = 160;
 // match is told the lobby connection was lost: about a minute.
 const LOBBY_LOST_POLLS: u8 = 6;
 
+/// The build two games must share to play together (will be passed in from
+/// Entry when `Layer::Services` extracts into its own crate).
+pub(super) fn local_build_version() -> String {
+    concat!(
+        env!("CARGO_PKG_VERSION"),
+        ":",
+        env!("VERA20K_NETWORK_BUILD")
+    )
+    .to_owned()
+}
+
 /// What a game says about itself when it signs in, over either transport
 /// (docs/en/lobby-protocol.md "Sign-in headers"). It names its version here
 /// too, since a browser cannot set the User-Agent released games name it in.
@@ -468,10 +479,7 @@ const LOBBY_LOST_POLLS: u8 = 6;
 fn sign_in_headers(changes: &str) -> [(&'static str, String); 7] {
     [
         ("Vera-Version", env!("CARGO_PKG_VERSION").to_owned()),
-        (
-            "Vera-Build",
-            crate::app::shell_network_setup::agreement::version(),
-        ),
+        ("Vera-Build", local_build_version()),
         ("Vera-Quick-Match", "1".to_owned()),
         ("Vera-Host-Handover", "1".to_owned()),
         ("Vera-Watch-AI", "1".to_owned()),

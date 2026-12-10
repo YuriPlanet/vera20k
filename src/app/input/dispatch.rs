@@ -1152,7 +1152,7 @@ fn begin_formation_line(
     if selected < 2 {
         return false;
     }
-    let world = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let world = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -1240,7 +1240,7 @@ fn left_up_branches(
     // (`0x004ABA16..0x004ABC67`).
     if let Some(type_id) = match_state.input.armed_building_type().map(str::to_owned) {
         let cell = match click {
-            LeftUp::Tactical => crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+            LeftUp::Tactical => crate::app::input::camera::screen_point_to_world_cell(
                 match_state,
                 match_state.input.cursor_x,
                 match_state.input.cursor_y,
@@ -1461,7 +1461,7 @@ fn tactical_left_up(
     // beacon mode with nothing selected (0x006929AF); the release places
     // the beacon (0x004AC033).
     if selection_empty && crate::app::input::beacon::mode_active(&match_state.match_presentation) {
-        let cell = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+        let cell = crate::app::input::camera::screen_point_to_world_cell(
             match_state,
             match_state.input.cursor_x,
             match_state.input.cursor_y,
@@ -1568,7 +1568,7 @@ fn tactical_left_up(
         && selection_empty
     {
         let cell =
-            crate::app::match_runtime::sim_tick::screen_point_to_world_cell(match_state, sx, sy);
+            crate::app::input::camera::screen_point_to_world_cell(match_state, sx, sy);
         if crate::app::input::beacon::beacon_at_cell(match_state, cell) {
             crate::app::input::beacon::select_at_cell(
                 platform,
@@ -2593,7 +2593,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     // VERA formation line: the drag adds to the line, clamped to the
     // battlefield like the band box's corner.
     if state.match_state.input.formation_line.drawing() {
-        let world = crate::app::match_runtime::sim_tick::screen_point_to_world(
+        let world = crate::app::input::camera::screen_point_to_world(
             &state.match_state.input,
             clamped_endpoint.0,
             clamped_endpoint.1,

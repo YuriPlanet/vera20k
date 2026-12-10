@@ -194,7 +194,10 @@ pub(crate) fn render_game(
     );
     state.renderer.ensure_depth_target((sw as u32, sh as u32));
     // What this picture draws of the world (`presentation::frame`).
-    state.match_state.sim_runtime.ensure_frame();
+    state
+        .match_state
+        .match_presentation
+        .ensure_frame(&mut state.match_state.sim_runtime);
     // The sidebar chrome of the side the local player draws, built on the
     // frame that first needs it (`SidebarChromeSet::ensure_side`).
     let rules_source = crate::app::shell_rules::RulesSource::of(
@@ -317,7 +320,11 @@ pub(crate) fn render_game(
         crate::app::input::cursor::CursorTargets::read(&state.config, &state.match_state, rules);
     // A selected building is in the selection, so only its few members are
     // asked, not every record of the frame.
-    let selected_building = state.match_state.sim_runtime.frame().is_some_and(|frame| {
+    let selected_building = state
+        .match_state
+        .match_presentation
+        .frame(&state.match_state.sim_runtime)
+        .is_some_and(|frame| {
         let selected_structure = |entity: &crate::app::presentation::frame::ObjectRecord| {
             entity.category() == crate::map::entities::EntityCategory::Structure
                 && entity.selection.is_selected()
@@ -711,7 +718,7 @@ pub(crate) fn render_game(
         .armed_building_type()
         .map(str::to_owned);
     let cursor_cell = (armed_super_weapon.is_some() || armed_building.is_some()).then(|| {
-        crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+        crate::app::input::camera::screen_point_to_world_cell(
             &state.match_state,
             state.match_state.input.cursor_x,
             state.match_state.input.cursor_y,
@@ -731,9 +738,10 @@ pub(crate) fn render_game(
                 .show_power_plant_enhancer_range
     });
     let match_presentation = &mut state.match_state.match_presentation;
+    let radial_frame = match_presentation.frame(&state.match_state.sim_runtime);
     let radials = crate::app::presentation::radial_indicators::build(
         simulation,
-        state.match_state.sim_runtime.frame(),
+        radial_frame.as_deref(),
         rules,
         &cursor_targets.selected,
         armed_super_weapon.as_deref(),
@@ -797,6 +805,7 @@ pub(crate) fn render_game(
         .sim_runtime
         .presentation()
         .is_some_and(|runtime| runtime.resources.rules.phobos());
+    let trail_frame = presentation.frame(&state.match_state.sim_runtime);
     for _ in 0..steps {
         presentation.lasers.composite(&mut main);
         presentation
@@ -818,7 +827,7 @@ pub(crate) fn render_game(
                 };
                 if let (Some(bullet), Some(frame)) = (
                     owner.and_then(|id| sim.projectiles().get(id)),
-                    state.match_state.sim_runtime.frame(),
+                    trail_frame.as_deref(),
                 ) {
                     return !crate::app::presentation::instances::translucent_fog_conceals_bullet(
                         sim,

@@ -334,7 +334,10 @@ pub(crate) fn install_world_presentation(
     // Ctrl+Alt+H flips it from there and writes it back to the profile.
     let help = settings.convenience_help();
     match_state.match_presentation.convenience_help = help;
-    match_state.sim_runtime.show_status_rows(help);
+    match_state
+        .match_presentation
+        .frame_cache
+        .show_status_rows(&match_state.sim_runtime, help);
     match_state.match_presentation.house_roster = map.house_roster;
     strings.install_world(assets.csf);
     match_state.match_presentation.theater_name = map.theater_name;
@@ -644,10 +647,9 @@ pub(crate) fn finish_fresh_scenario_read(state: &mut AppState, mut result: init:
 pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadResult) {
     // Retiring Radar may record a service input after the outgoing frame.
     // Publish that frame before the retire/reset sequence.
-    crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
-    crate::app::match_runtime::scenario_pause::reset_clock(
-        &mut state.match_state.match_presentation,
-    );
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+    state.match_state.match_presentation.scenario_pause = Default::default();
+    state.match_state.match_presentation.narrative_sync = Default::default();
     let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -701,7 +703,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     );
 
     // Close the outgoing diagnostic timeline before replacing its runtime.
-    crate::app::match_runtime::sim_tick::close_replay_segment_for_new_timeline(state);
+    crate::app::match_runtime::sim_tick_driver::close_replay_segment_for_new_timeline(state);
     // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
     // and NPatch (#2931): clear residual screen shake on scenario transitions.
     let reset_screen_shake =
@@ -735,6 +737,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             .random_map_retention
             .discard_pending_mapgen_on_simulation_install();
     } else if let Some(outgoing) = state.match_state.sim_runtime.take_runtime() {
+        state.match_state.match_presentation.retire_frame();
         // The generic fallback drops its resident Simulation. MapGen is
         // process-global in gamemd, so retain its cursor before that drop.
         let continuation = outgoing.simulation.mapgen_continuation_for_fresh_load();
@@ -1199,7 +1202,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
                 (state.config.game_config()).map(|config| config.paths.settings_dir()),
             );
             if !initial_replay_effects.is_empty() {
-                crate::app::match_runtime::sim_tick::apply_trigger_effects(
+                crate::app::match_runtime::sim_tick_driver::apply_trigger_effects(
                     state,
                     &initial_replay_effects,
                 );

@@ -128,8 +128,7 @@ impl FailureCapture {
         self.sent_before = live.sent_commands();
         self.replay_cursor = match_state
             .match_diagnostics
-            .replay_log
-            .as_ref()
+            .replay_log()
             .context("failure capture requires production command recording")?
             .ticks
             .len();
@@ -331,7 +330,7 @@ impl FailureCapture {
     }
 
     fn observe_commands(&mut self, match_state: &mut MatchState) -> Result<()> {
-        if let Some(log) = match_state.match_diagnostics.replay_log.as_ref() {
+        if let Some(log) = match_state.match_diagnostics.replay_log() {
             ensure!(
                 log.ticks.len() >= self.replay_cursor,
                 "failure replay prefix moved backwards"

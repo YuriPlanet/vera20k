@@ -146,7 +146,10 @@ pub(crate) fn build_selection_bracket_lines(
     let Some(rules) = rules else {
         return BTreeMap::new();
     };
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return BTreeMap::new();
     };
     parents

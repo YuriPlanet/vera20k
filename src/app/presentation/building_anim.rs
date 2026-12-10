@@ -432,12 +432,17 @@ pub(crate) fn update_power_bar_anim(
         settings,
     );
     // The theoretical total walks the house's buildings: the frame's answer.
-    match_state.sim_runtime.ensure_frame();
+    match_state
+        .match_presentation
+        .ensure_frame(&mut match_state.sim_runtime);
 
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
     let anim = &mut match_state.match_presentation.power_bar_anim;
     match (
         match_state.sim_runtime.presentation(),
-        match_state.sim_runtime.frame(),
+        frame.as_deref(),
         owner_name.as_deref(),
     ) {
         (Some(runtime), Some(frame), Some(owner)) => {
@@ -651,13 +656,18 @@ fn drain_sound_events_inner(
     let local_owner = preferred_local_owner_name(match_state);
     // The bombs' and owners' coordinates are the frame's
     // (`presentation::frame`).
-    match_state.sim_runtime.ensure_frame();
+    match_state
+        .match_presentation
+        .ensure_frame(&mut match_state.sim_runtime);
     let runtime = match_state.sim_runtime.presentation();
     let sim = runtime.map(|rt| rt.simulation.client_world());
     // The queue's sounds name the match rules' table: every producer runs
     // in the match ([`crate::rules::ruleset::SoundNames`]).
     let names = runtime.map(|rt| rt.resources.rules.sound_names());
-    let frame = match_state.sim_runtime.frame();
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
+    let frame = frame.as_deref();
     let (Some(sfx), Some(assets), Some(catalog)) = (
         sfx_player,
         process_assets.manager(),

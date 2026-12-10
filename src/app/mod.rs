@@ -105,10 +105,11 @@ pub mod map_picture {
     pub use vera20k_app_leaf::app::map_picture::*;
 }
 pub(crate) use vera20k_app_leaf::app::maps;
-pub(crate) mod match_audio;
+pub(crate) use vera20k_app_match::app::match_audio;
 pub(crate) mod match_hold;
-pub mod match_bootstrap;
-pub(crate) mod match_diagnostics;
+pub use vera20k_app_match::app::match_bootstrap;
+pub(crate) use vera20k_app_match::app::match_diagnostics;
+pub(crate) use vera20k_app_match::app::match_protocol;
 pub(crate) mod match_runtime;
 pub(crate) use vera20k_app_leaf::app::mod_additions;
 pub(crate) use vera20k_app_leaf::app::mod_files;
@@ -221,6 +222,18 @@ pub const WINDOW_TITLE: &str = if crate::rules::PHOBOS_ENABLED {
 /// retail build string, and not the tactical view's version description —
 /// that one is Phobos's own text ([`phobos_version`]).
 pub(crate) const BUILD_STAMP: &str = concat!("VERA20K ", env!("CARGO_PKG_VERSION"));
+
+/// The build two games must share to play together: the package version and
+/// build.rs's hash of the sources and enabled Cargo features
+/// (docs/en/Networking.md, "Build check").
+pub(crate) fn network_build_version() -> String {
+    concat!(
+        env!("CARGO_PKG_VERSION"),
+        ":",
+        env!("VERA20K_NETWORK_BUILD")
+    )
+    .to_owned()
+}
 
 pub(crate) use shell_random_map::RandomMapGenerationRetention;
 pub(crate) use state::{
@@ -525,7 +538,7 @@ impl App {
     /// skips. The panic hook has already written the log and `except.txt`.
     pub fn save_replay_after_panic(&mut self) {
         if let Some(state) = self.state.as_mut() {
-            crate::app::match_runtime::sim_tick::preserve_replay_after_panic(
+            crate::app::match_runtime::sim_tick_driver::preserve_replay_after_panic(
                 &mut state.match_state,
             );
         }

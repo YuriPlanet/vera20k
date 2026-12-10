@@ -1281,12 +1281,14 @@ impl App {
                         live_network: None,
                         lan_service: None,
                         startup: Default::default(),
-                        sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(
-                            high_terrain_lift,
-                        ),
+                        sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(),
                         input: crate::app::input::state::MatchInputState::new(hotkey_bindings),
                         match_presentation:
                             crate::app::presentation::state::MatchPresentationState {
+                                frame_cache:
+                                    crate::app::presentation::frame_cache::PresentationFrameCache::new(
+                                        high_terrain_lift,
+                                    ),
                                 sinking_waterlines: Default::default(),
                                 voxel_images: Default::default(),
                                 zshape_skips: Default::default(),

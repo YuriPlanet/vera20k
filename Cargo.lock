@@ -3891,6 +3891,7 @@ dependencies = [
  "tungstenite",
  "ureq",
  "vera20k-app-leaf",
+ "vera20k-app-match",
  "vera20k-asset-tools",
  "vera20k-audio",
  "vera20k-core",
@@ -3968,6 +3969,25 @@ dependencies = [
  "windows-sys 0.61.2",
  "winit",
  "x11-dl",
+]
+
+[[package]]
+name = "vera20k-app-match"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "vera20k-app-leaf",
+ "vera20k-audio",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-render",
+ "vera20k-ui",
 ]
 
 [[package]]

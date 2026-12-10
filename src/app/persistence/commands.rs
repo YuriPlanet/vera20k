@@ -819,7 +819,6 @@ fn log_prepared_load_error(
         PreparedLoadError::MissingRules | PreparedLoadError::NetworkMatch => {
             log::warn!("Load: {error}")
         }
-        #[cfg(test)]
         PreparedLoadError::MissingCurrentSimulation
         | PreparedLoadError::MissingMapHash
         | PreparedLoadError::MissingTerrainTemplate => log::error!("Load: {error}"),

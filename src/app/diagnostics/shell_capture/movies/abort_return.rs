@@ -132,7 +132,7 @@ impl AbortReturnInput {
             && state.match_state.match_presentation.in_game_menu
                 != crate::ui::pause_menu::InGameMenuState::Menu
         {
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)?;
         }
         ensure!(
             !advance

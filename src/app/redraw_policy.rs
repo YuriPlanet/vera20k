@@ -274,7 +274,11 @@ pub(crate) fn draw_limits<R>(
         page,
         status_step,
         platform.hardware_cursor.on_cursor_plane(),
-        crate::app::match_runtime::network_match::game_frame_ms(platform, match_state),
+        crate::app::match_runtime::network_match::game_frame_ms(
+            &platform.frame_pacer,
+            match_state.live_network.as_ref(),
+            &match_state.sim_runtime,
+        ),
         picture_interval,
     )
 }
@@ -356,7 +360,7 @@ fn network_picture_moves(
         })
 }
 
-#[cfg(all(test, any(tests_app, tests_app_match)))]
+#[cfg(all(test, any(tests_app, tests_app_match_host)))]
 mod tests {
     use super::*;
 
