@@ -27,6 +27,14 @@ export const COMMANDER_AVATARS: readonly CommanderAvatar[] = [
   { id: 'k9-shepherd', labelEn: 'K9 Shepherd', labelZh: '战术警犬', labelDe: 'Kampfhund', labelTh: 'สุนัขจู่โจม K9', labelVi: 'Chó Nghiệp Vụ K9', src: '/assets/avatars/k9-shepherd.jpg' },
   { id: 'war-bear', labelEn: 'War Bear', labelZh: '装甲战熊', labelDe: 'Kriegsbär', labelTh: 'หมีสงครามหุ้มเกราะ', labelVi: 'Gấu Chiến Giáp Sắt', src: '/assets/avatars/war-bear.jpg' },
   { id: 'sonar-dolphin', labelEn: 'Sonar Dolphin', labelZh: '声呐海豚', labelDe: 'Sonardelfin', labelTh: 'โลมาโซนาร์', labelVi: 'Cá Heo Siêu Âm', src: '/assets/avatars/sonar-dolphin.jpg' },
+  // RA2 & Yuri's Revenge war-commander & specialist portraits
+  { id: 'tanya', labelEn: 'Tanya', labelZh: '谭雅', labelDe: 'Tanya', labelTh: 'ทันย่า', labelVi: 'Tanya', src: '/assets/avatars/tanya.jpg' },
+  { id: 'red-commissar', labelEn: 'Red Commissar', labelZh: '赤色政委', labelDe: 'Rote Kommissarin', labelTh: 'ผู้ตรวจการแดง', labelVi: 'Chính Ủy Đỏ', src: '/assets/avatars/red-commissar.jpg' },
+  { id: 'desolator', labelEn: 'Desolator', labelZh: '辐射工兵', labelDe: 'Verwüster', labelTh: 'พลกัมมันตรังสี', labelVi: 'Lính Phóng Xạ', src: '/assets/avatars/desolator.jpg' },
+  { id: 'psi-adept', labelEn: 'Psi Adept', labelZh: '心灵使徒', labelDe: 'Psi-Adept', labelTh: 'ผู้ฝึกพลังจิต', labelVi: 'Sứ Đồ Tâm Linh', src: '/assets/avatars/psi-adept.jpg' },
+  { id: 'psi-enforcer', labelEn: 'Psi Enforcer', labelZh: '心灵铁卫', labelDe: 'Psi-Vollstrecker', labelTh: 'ผู้พิทักษ์พลังจิต', labelVi: 'Thiết Vệ Tâm Linh', src: '/assets/avatars/psi-enforcer.jpg' },
+  { id: 'yuri-virus', labelEn: 'Virus', labelZh: '病毒狙击手', labelDe: 'Virus', labelTh: 'พลซุ่มยิงไวรัส', labelVi: 'Xạ Thủ Độc Tố', src: '/assets/avatars/yuri-virus.jpg' },
+  { id: 'yuri-prime', labelEn: 'Yuri Prime', labelZh: '尤里X', labelDe: 'Yuri Prime', labelTh: 'ยูริ ไพรม์', labelVi: 'Yuri Prime', src: '/assets/avatars/yuri-prime.jpg' },
 ] as const;
 
 const AVATAR_BY_ID = new Map<string, CommanderAvatar>(COMMANDER_AVATARS.map((a) => [a.id, a]));

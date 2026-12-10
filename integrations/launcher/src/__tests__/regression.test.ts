@@ -2188,22 +2188,63 @@ describe('Frontend regression suite', () => {
     mocks.isTauriRuntime.mockReturnValue(false);
   });
 
-  it('bundles all 14 commander avatars and updates header, leaderboard, and persisted config via the Settings portrait picker', async () => {
+  it('bundles all 21 commander avatars and updates header, leaderboard, and persisted config via the Profile portrait picker', async () => {
+    const readJpegDimensions = (filePath: string): { width: number; height: number } => {
+      const buf = fs.readFileSync(filePath);
+      expect(buf[0], `${filePath} JPEG SOI byte 0`).toBe(0xff);
+      expect(buf[1], `${filePath} JPEG SOI byte 1`).toBe(0xd8);
+      let offset = 2;
+      while (offset + 4 < buf.length) {
+        if (buf[offset] !== 0xff) break;
+        const marker = buf[offset + 1];
+        if (marker === 0xd9 || marker === 0xda) break;
+        const len = buf.readUInt16BE(offset + 2);
+        if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+          return {
+            height: buf.readUInt16BE(offset + 5),
+            width: buf.readUInt16BE(offset + 7),
+          };
+        }
+        offset += 2 + len;
+      }
+      throw new Error(`No JPEG SOF marker found in ${filePath}`);
+    };
+
     const publicDir = path.resolve(process.cwd(), 'public');
     const seenIds = new Set<string>();
-    expect(COMMANDER_AVATARS.length).toBe(14);
+    const referencedFiles = new Set<string>();
+    expect(COMMANDER_AVATARS.length).toBe(21);
     for (const av of COMMANDER_AVATARS) {
+      expect(av.id).toMatch(/^[a-z0-9-]{1,32}$/);
       expect(seenIds.has(av.id)).toBe(false);
       seenIds.add(av.id);
       const diskPath = path.join(publicDir, av.src.replace(/^\/+/, ''));
       expect(fs.existsSync(diskPath), `Missing avatar asset ${diskPath}`).toBe(true);
+      const dims = readJpegDimensions(diskPath);
+      expect(dims.width, `${av.id} must be square`).toBe(dims.height);
+      if (av.src.startsWith('/assets/avatars/')) {
+        expect(dims.width, `${av.id} must be 256x256`).toBe(256);
+        referencedFiles.add(path.basename(diskPath));
+      } else {
+        expect(dims.width, `${av.id} default portrait size`).toBeGreaterThanOrEqual(128);
+      }
     }
+    const diskAvatarFiles = fs
+      .readdirSync(path.join(publicDir, 'assets/avatars'))
+      .filter((f) => !f.startsWith('.'))
+      .sort();
+    expect(diskAvatarFiles).toEqual([...referencedFiles].sort());
 
     expect(normalizeAvatarId('WAR-BEAR')).toBe('war-bear');
     expect(normalizeAvatarId('  sonar-dolphin  ')).toBe('sonar-dolphin');
+    expect(normalizeAvatarId('  YURI-PRIME  ')).toBe('yuri-prime');
     expect(normalizeAvatarId('unknown-id')).toBe(DEFAULT_AVATAR_ID);
     expect(normalizeAvatarId(null)).toBe(DEFAULT_AVATAR_ID);
     expect(resolveAvatarUrl('tesla-coil')).toBe('/assets/avatars/tesla-coil.jpg');
+    expect(resolveAvatarUrl('tanya')).toBe('/assets/avatars/tanya.jpg');
+    expect(resolveAvatarUrl('red-commissar')).toBe('/assets/avatars/red-commissar.jpg');
+    expect(resolveAvatarUrl('desolator')).toBe('/assets/avatars/desolator.jpg');
+    expect(resolveAvatarUrl('yuri-prime')).toBe('/assets/avatars/yuri-prime.jpg');
     expect(resolveAvatarUrl('invalid')).toBe('/assets/avatar.jpg');
 
     app.state.user.avatarId = DEFAULT_AVATAR_ID;
@@ -2220,7 +2261,7 @@ describe('Frontend regression suite', () => {
     expect(app.state.subTab).toBe('profile');
 
     const tiles = document.querySelectorAll<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar]');
-    expect(tiles.length).toBe(14);
+    expect(tiles.length).toBe(21);
     assertNoDuplicateIds('profile avatar picker');
 
     const warBearBtn = document.querySelector<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar="war-bear"]')!;
@@ -2245,6 +2286,28 @@ describe('Frontend regression suite', () => {
     );
     expect(mocks.saveConfig).toHaveBeenCalledWith(
       expect.objectContaining({ avatarId: 'war-bear' })
+    );
+
+    // Selecting one of the new RA2/YR character portraits updates UI and persists cleanly
+    document.getElementById('lb-self-avatar-btn')!.click();
+    const yuriPrimeBtn = document.querySelector<HTMLButtonElement>('#prof-avatar-picker [data-profile-avatar="yuri-prime"]')!;
+    expect(yuriPrimeBtn).not.toBeNull();
+    yuriPrimeBtn.click();
+    await flushAsync();
+    expect(app.state.user.avatarId).toBe('yuri-prime');
+    expect(document.querySelector<HTMLImageElement>('#prof-avatar-toggle img')!.getAttribute('src')).toBe(
+      '/assets/avatars/yuri-prime.jpg'
+    );
+    expect(document.getElementById('prof-avatar-name')!.textContent).toBe('Yuri Prime');
+    expect(document.getElementById('account-top-avatar')!.getAttribute('src')).toBe(
+      '/assets/avatars/yuri-prime.jpg'
+    );
+    app.setTopSection('multiplayer', 'leaderboard');
+    expect(document.querySelector<HTMLImageElement>('#lb-self-avatar-btn img')!.getAttribute('src')).toBe(
+      '/assets/avatars/yuri-prime.jpg'
+    );
+    expect(mocks.saveConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ avatarId: 'yuri-prime' })
     );
 
     app.state.online.profileAvatarPickerOpen = false;
