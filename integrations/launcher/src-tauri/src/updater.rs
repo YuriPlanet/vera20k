@@ -1456,9 +1456,9 @@ mod tests {
             "published_at": "2026-12-05T12:00:00Z",
             "body": "## Changes\n- Added Ed25519 verified engine updater\n- Added GitHub launcher release checker\n",
             "assets": [
-              {"name": "VERA.20.000.LAUNCHER_0.2.0_aarch64.dmg", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/VERA.20.000.LAUNCHER_0.2.0_aarch64.dmg"},
-              {"name": "VERA 20 000 LAUNCHER_0.2.0_x64-setup.exe", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/VERA%2020%20000%20LAUNCHER_0.2.0_x64-setup.exe"},
-              {"name": "vera-20-000-launcher_0.2.0_amd64.deb", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/vera-20-000-launcher_0.2.0_amd64.deb"}
+              {"name": "VERA.20000.LAUNCHER_0.2.0_aarch64.dmg", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/VERA.20000.LAUNCHER_0.2.0_aarch64.dmg"},
+              {"name": "VERA 20000 LAUNCHER_0.2.0_x64-setup.exe", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/VERA%2020000%20LAUNCHER_0.2.0_x64-setup.exe"},
+              {"name": "vera-20000-launcher_0.2.0_amd64.deb", "browser_download_url": "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/vera-20000-launcher_0.2.0_amd64.deb"}
             ]
           }
         ]"###;
@@ -1468,7 +1468,7 @@ mod tests {
         assert_eq!(mac.latest_tag.as_deref(), Some("launcher-v0.2.0"));
         assert_eq!(
             mac.asset_name.as_deref(),
-            Some("VERA.20.000.LAUNCHER_0.2.0_aarch64.dmg")
+            Some("VERA.20000.LAUNCHER_0.2.0_aarch64.dmg")
         );
         assert_eq!(
             mac.notes,
@@ -1482,14 +1482,14 @@ mod tests {
         assert!(!up_to_date.update_available);
         assert_eq!(
             up_to_date.asset_name.as_deref(),
-            Some("VERA 20 000 LAUNCHER_0.2.0_x64-setup.exe")
+            Some("VERA 20000 LAUNCHER_0.2.0_x64-setup.exe")
         );
 
         let linux = parse_github_launcher_release(json.as_bytes(), "0.1.0", "linux").unwrap();
         assert!(linux.update_available);
         assert_eq!(
             linux.asset_name.as_deref(),
-            Some("vera-20-000-launcher_0.2.0_amd64.deb")
+            Some("vera-20000-launcher_0.2.0_amd64.deb")
         );
 
         // An engine-only releases array must never offer an engine release as a launcher update.
@@ -1594,21 +1594,21 @@ mod tests {
     fn pick_launcher_asset_prefers_arm64_over_x86_64_on_macos() {
         let assets = vec![
             GitHubAssetDoc {
-                name: "VERA 20 000 LAUNCHER_0.2.0_x86_64.dmg".to_string(),
+                name: "VERA 20000 LAUNCHER_0.2.0_x86_64.dmg".to_string(),
                 browser_download_url: "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/x86_64.dmg".to_string(),
             },
             GitHubAssetDoc {
-                name: "VERA 20 000 LAUNCHER_0.2.0_aarch64.dmg".to_string(),
+                name: "VERA 20000 LAUNCHER_0.2.0_aarch64.dmg".to_string(),
                 browser_download_url: "https://github.com/YuriPlanet/vera20k/releases/download/launcher-v0.2.0/aarch64.dmg".to_string(),
             },
         ];
         assert_eq!(
             pick_launcher_asset(&assets, "macos").map(|a| a.name.as_str()),
-            Some("VERA 20 000 LAUNCHER_0.2.0_aarch64.dmg")
+            Some("VERA 20000 LAUNCHER_0.2.0_aarch64.dmg")
         );
         assert_eq!(
             pick_launcher_asset(&assets, "macos-x64").map(|a| a.name.as_str()),
-            Some("VERA 20 000 LAUNCHER_0.2.0_x86_64.dmg")
+            Some("VERA 20000 LAUNCHER_0.2.0_x86_64.dmg")
         );
     }
 
