@@ -1481,6 +1481,13 @@ pub struct ObjectType {
     /// When true, this unit does NOT appear on enemy radar even when in line of sight.
     /// RadarInvisible= in rules.ini. Used by subs, Night Hawk, dolphins, giant squid.
     pub radar_invisible: bool,
+    /// Phobos `RadarInvisibleToHouse=` (`TechnoTypeExt::RadarInvisibleToHouse`,
+    /// `src/Ext/TechnoType/Body.cpp`): the houses a `RadarInvisible=` type's
+    /// live-radar pixels are hidden from, replacing the stock non-owner and
+    /// non-allied test in `RenderCellPixel` (`src/Ext/Techno/Hooks.cpp`, hook
+    /// `0x655DDD`).
+    /// `RadarInvisible=` gates it; an absent value means enemies.
+    pub radar_invisible_to_house: crate::rules::phobos_shields::AffectedHouse,
     /// `RadarVisible=`. In active `RenderCellPixel` this restores an otherwise
     /// skipped Insignificant/passive-owner entry. It does not override shroud
     /// or an earlier hostile `RadarInvisible` rejection.
