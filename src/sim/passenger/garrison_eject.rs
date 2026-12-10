@@ -795,7 +795,7 @@ pub(crate) mod tests {
             0,
             EntityCategory::Infantry,
         );
-        pax.set_sub_cell(sub_cell);
+        pax.set_sub_cell_for_test(sub_cell);
         pax.set_owner_for_test(interner.intern(owner));
         pax.set_type_ref_for_test(interner.intern("E1"));
         pax.passenger_role_mut_for_test()
@@ -989,7 +989,7 @@ pub(crate) mod tests {
             );
             pax.set_type_ref_for_test(sim.interner.intern("E1"));
             pax.set_owner_for_test(sim.interner.intern("Neutral"));
-            pax.set_sub_cell(Some(0));
+            pax.set_sub_cell_for_test(Some(0));
             pax.position = crate::sim::components::Position::new(
                 12,
                 12,

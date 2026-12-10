@@ -109,6 +109,8 @@ pub mod spy_infiltration; // BuildingClass::Infiltrate (a spy's effects on the b
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
 pub mod temporal;
+#[cfg(any(test, feature = "test-support"))] // the crates above
+pub mod test_hooks;
 pub mod tesla_charging;
 pub(crate) mod vehicle_theft;
 
@@ -230,6 +232,8 @@ pub mod ai_build_need;
 #[cfg(all(test, tests_sim_a_b))]
 mod ai_buildable_parent_tests;
 pub(crate) mod ai_team_creation;
+#[cfg(any(test, feature = "test-support"))] // the team scripts' tests above
+pub mod ai_team_oracle_fixture;
 pub mod ai_unit_choice;
 pub use vera20k_sim_base::sim::commander_state;
 pub mod commander_bridge;

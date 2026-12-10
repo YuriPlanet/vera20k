@@ -665,7 +665,7 @@ fn saveload_rebuild_is_deterministic() {
         entity.set_owner_for_test(owner);
         entity.set_category_for_test(category);
         if category == EntityCategory::Infantry {
-            entity.set_sub_cell(Some(2));
+            entity.set_sub_cell_for_test(Some(2));
         }
         sim.substrate.entities.insert(entity);
         sim.add_entity_occupancy(stable_id);

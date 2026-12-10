@@ -1884,8 +1884,8 @@ mod radio_contact_hash_tests {
             ));
         }
 
-        with_stale_contact.despawn_entity(1);
-        never_contacted.despawn_entity(1);
+        with_stale_contact.despawn_entity_for_test(1);
+        never_contacted.despawn_entity_for_test(1);
 
         assert_eq!(
             with_stale_contact.state_hash(),
@@ -2713,7 +2713,7 @@ mod bridge161_hash_projection_tests {
                     } else {
                         loco
                     };
-                    mutate(object.runtime_payload_mut(), field);
+                    mutate(object.runtime_payload_mut_for_test(), field);
                     assert_ne!(
                         before.state_hash(),
                         after.state_hash(),

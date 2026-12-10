@@ -214,7 +214,7 @@ fn near_native_rows_stop_through_the_continuation_null_setter() {
         // 0x4D4044 Unit +0x500 = 0x4D55C0 (locomotor Stop), then the
         // 0x4D404A tail, which returns for a Chebyshev-1 target.
         sim.foot_stop_driver(id, &rules).unwrap();
-        sim.finish_find_path_failure(
+        sim.finish_find_path_failure_for_test(
             id,
             DriveCoord::cell(11, 10, 0),
             &rules,

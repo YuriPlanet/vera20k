@@ -268,6 +268,29 @@ pub(crate) fn take_frame_step_trace(frame_step_trace: &mut FrameStepTrace) -> Ve
 }
 
 impl Simulation {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn advance_master_frame_for_test(
+        &mut self,
+        commands: &[CommandEnvelope],
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        tick_ms: u32,
+        lane: TickLane,
+        poll_triggers: bool,
+        effects: &mut FrameEffects<'_>,
+    ) -> Result<(), FrameAdvanceError> {
+        self.advance_master_frame(
+            commands,
+            rules,
+            overlay_registry,
+            tick_ms,
+            lane,
+            poll_triggers,
+            effects,
+        )
+        .map(|_| ())
+    }
+
     /// Advance exactly one authoritative simulation frame.
     ///
     /// This is the sole Main_Tick-shaped entry point, reached in production

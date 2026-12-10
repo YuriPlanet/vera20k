@@ -94,6 +94,12 @@ impl TechnoAmmo {
         self.current
     }
 
+    /// [`Self::add`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn add_for_test(&mut self, delta: i32) -> i32 {
+        self.add(delta)
+    }
+
     /// TechnoClass::DecreaseAmmo70D670, virtual+390: only positive counts
     /// debit. Aircraft overrides the slot with RET41B900 at the caller.
     /// Ares100441F0 calls the same DecreaseAmmo slot once per positive

@@ -93,11 +93,7 @@ pub(crate) use actions::{member_team_is_moving_outside_playfield, team_leader};
 #[cfg(test)]
 pub(crate) use membership::team_can_add;
 pub(crate) use membership::team_type_can_recruit;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use membership::team_add_member;
 pub use reinforcements::create_team;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use reinforcements::trigger_create_team;
 use team_array::TeamArray;
 
 /// An AI trigger's running track record: its weight (`+0xB8`, which the
@@ -1922,6 +1918,8 @@ pub(crate) fn join_team_for_test(
 
 #[cfg(all(test, tests_sim_t_z))]
 mod dormant_tests;
+#[cfg(all(test, tests_sim_t_z))]
+mod interplay_tests;
 #[cfg(all(test, tests_sim_t_z))]
 mod group_recruitment_tests;
 #[cfg(all(test, tests_sim_t_z))]

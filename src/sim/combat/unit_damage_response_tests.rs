@@ -4,7 +4,6 @@
 //! Rust regression tests of the response and the war-factory return through
 //! the production receiver on retail rules.
 
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::unit_damage_response::{CrushCharge, crush_distance};
 use crate::rules::retail_ini_fixture::retail_unlayered_rules;
 use crate::rules::ruleset::RuleSet;
@@ -157,123 +156,6 @@ fn nav_com(sim: &Simulation, id: u64) -> Option<NavTargetRef> {
 
 const MOVE: MissionId = MissionId::from_known(MissionType::Move);
 const ENTER: MissionId = MissionId::from_known(MissionType::Enter);
-
-/// A computer's Rhino shot by a GI a cell away drives at it
-/// (`SetDestination(source, 1)`, `Queue_Mission(Move)`), also when the hit
-/// does no damage (result 0). It does not for a human's Rhino, a team
-/// member, a tethered Rhino, an allied, distant or uncrushable source, an
-/// Easy house or one whose IQ is below `AutoCrush=`, nor for a hit with no
-/// source or a killing one.
-#[test]
-fn computer_crusher_charges_a_crushable_attacker() {
-    let Some(rules) = retail_unlayered_rules() else {
-        return;
-    };
-    let charge = |damage: i32, setup: &dyn Fn(&mut Simulation, u64, u64) -> u64| {
-        let mut sim = arena(&rules);
-        crate::sim::team_script_vm::attach(&mut sim);
-        let rhino = spawn(&mut sim, &rules, "HTNK", "Russians", (10, 10));
-        let gi = spawn(&mut sim, &rules, "E1", "Americans", (11, 10));
-        let source = setup(&mut sim, rhino, gi);
-        let health = |sim: &Simulation| sim.substrate.entities.get(rhino).unwrap().health.current();
-        let before = health(&sim);
-        hit(&mut sim, &rules, rhino, source, damage);
-        assert_eq!(damage == 0, health(&sim) == before);
-        nav_com(&sim, rhino) == Some(NavTargetRef::Object { id: source })
-            && queued(&sim, rhino) == MOVE
-    };
-    let unchanged = |_: &mut Simulation, _: u64, gi: u64| gi;
-    assert!(charge(10, &unchanged));
-    assert!(
-        charge(0, &unchanged),
-        "a hit that does no damage reaches it"
-    );
-    assert!(!charge(10, &|sim, _, gi| {
-        let owner = sim.interner.get("Russians").unwrap();
-        sim.houses
-            .get_mut(&owner)
-            .unwrap()
-            .set_is_human_for_test(true);
-        gi
-    }));
-    assert!(!charge(10, &|sim, rhino, gi| {
-        let owner = sim.interner.get("Russians").unwrap();
-        let script = sim.interner.intern("Script");
-        sim.team_script_vm
-            .vm_mut()
-            .create_team(owner, script, vec![rhino], 0);
-        gi
-    }));
-    assert!(!charge(10, &|sim, _, gi| {
-        *sim.house_alliances_mut_for_test() = crate::map::houses::HouseAllianceMap::from([(
-            "RUSSIANS".to_string(),
-            std::collections::BTreeSet::from(["AMERICANS".to_string()]),
-        )]);
-        gi
-    }));
-    assert!(!charge(10, &|sim, _, _| {
-        spawn(sim, &rules, "E1", "Americans", (12, 10))
-    }));
-    assert!(!charge(10, &|sim, _, _| {
-        spawn(sim, &rules, "MTNK", "Americans", (10, 11))
-    }));
-    assert!(!charge(10, &|sim, _, gi| {
-        let owner = sim.interner.get("Russians").unwrap();
-        sim.houses
-            .get_mut(&owner)
-            .unwrap()
-            .set_difficulty_for_test(HouseDifficulty::Easy);
-        gi
-    }));
-    assert!(!charge(10, &|sim, _, gi| {
-        let owner = sim.interner.get("Russians").unwrap();
-        sim.houses
-            .get_mut(&owner)
-            .unwrap()
-            .set_current_iq_for_test(1);
-        gi
-    }));
-    assert!(!charge(10, &|sim, rhino, gi| {
-        sim.substrate
-            .entities
-            .get_mut(rhino)
-            .unwrap()
-            .seldom
-            .tether
-            .set_for_test(Some(gi));
-        gi
-    }));
-
-    // A hit with no source (EBX null) and a killing hit (result 4, the death
-    // arm) never reach it.
-    let lone = |health: Option<i32>, source_present: bool| {
-        let mut sim = arena(&rules);
-        let rhino = spawn(&mut sim, &rules, "HTNK", "Russians", (10, 10));
-        let gi = spawn(&mut sim, &rules, "E1", "Americans", (11, 10));
-        if let Some(health) = health {
-            sim.substrate
-                .entities
-                .get_mut(rhino)
-                .unwrap()
-                .health
-                .set_for_test(health);
-        }
-        let source = if source_present {
-            gi
-        } else {
-            super::receiver_call::RAD_NO_ATTACKER
-        };
-        hit(&mut sim, &rules, rhino, source, 10);
-        sim.substrate
-            .entities
-            .get(rhino)
-            .map(|rhino| (rhino.health.current(), rhino.mission.queued()))
-    };
-    let (health, mission) = lone(None, false).unwrap();
-    assert!(health < rules.object("HTNK").unwrap().strength);
-    assert_ne!(mission, MOVE);
-    assert!(lone(Some(1), true).is_none_or(|(health, mission)| health == 0 && mission != MOVE));
-}
 
 /// A computer's Battle Fortress (`OmniCrusher=yes`, not
 /// `ImmuneToPsionics=`) gassed by a Chaos Drone a cell away: the Psychedelic

@@ -22,6 +22,11 @@ pub struct MoveSoundState {
 }
 
 impl MoveSoundState {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_for_test(active: bool, countdown: i32) -> Self {
+        Self { active, countdown }
+    }
+
     pub fn is_active(self) -> bool {
         self.active
     }

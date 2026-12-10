@@ -445,6 +445,11 @@ impl Simulation {
         &self.waves
     }
 
+    /// The Ares tunnels' shared passenger lists.
+    pub fn ares_tunnels(&self) -> &crate::sim::ares_tunnel::AresTunnels {
+        &self.ares_tunnels
+    }
+
     pub fn team_script_vm(&self) -> &dyn TeamRoster {
         &*self.team_script_vm
     }
