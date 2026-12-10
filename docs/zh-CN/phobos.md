@@ -64,6 +64,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [矿石阶段动画隐藏](phobos-hide-if-no-ore-threshold.md)
 - [矿场多运行动画](phobos-refinery-active-anims.md)（`Refinery.UseNormalActiveAnim` 改用普通建筑的动画槽）
 - [RevealToAll 半径](phobos-reveal-to-all-radius.md)（`RevealToAll.Radius` 指定揭示的半径）
+- [吊运拾起语音](phobos-voice-pickup.md)（`VoicePickup` 替换吊运载具时的 VoiceMove）
 - [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Digital display](phobos-digital-display.md)（健康栏附近的数字健康/弹药/货物/计时器值）
 - [Placement preview](phobos-placement-preview.md)（放置时构建艺术品和网格半透明）

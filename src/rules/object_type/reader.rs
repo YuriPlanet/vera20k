@@ -72,6 +72,12 @@ impl ObjectType {
         // its unset default only at use: `SelfHealGainType::NoHeal` must stay
         // distinct from an absent key.
         let self_heal_gain_type = phobos_read(|| SelfHealGainType::read_ini(section, None));
+        if category == ObjectCategory::Aircraft {
+            // Phobos `AircraftTypeExt::LoadFromINIFile` reads `VoicePickup`
+            // here; the probe makes the key itself select Phobos. The fixed
+            // SOUNDMD binder resolves the cue in `bind_order_voice_references`.
+            let _ = phobos_read(|| section.read_name("VoicePickup", 0x80));
+        }
         // BuildingType45FE50: Hospital, Armory460B03, then the three
         // barracks readers460B1D/37/51. Each starts at constructor0 and folds
         // reached layer values with the live byte as the next pass's default.
@@ -570,6 +576,7 @@ impl ObjectType {
             voice_enter: None,
             ares_voice_repair: None,
             voice_capture: None,
+            voice_pickup: None,
             prevent_attack_move: section.read_bool("PreventAttackMove", false),
             voice_die: section
                 .read_sound_list("VoiceDie")
