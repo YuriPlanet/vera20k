@@ -45,7 +45,9 @@
 //! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
 //! `DecloakDamagedTargets`), the building start direction (`[General]
 //! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
-//! `StartFacing`/`StartFacing.Random`), and the optional superweapon sidebar
+//! `StartFacing`/`StartFacing.Random`), the target-selection over-optimisation
+//! switch (`[General] DisableOveroptimizationInTargeting`), and the optional
+//! superweapon sidebar
 //! (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
 //! a SuperWeaponType's sidebar keys), and custom insignia (`[InsigniaTypes]`,
 //! the `[AudioVisual] DrawInsignia.*` and `[General]

@@ -1290,8 +1290,14 @@ impl ObjectType {
             // The constructor's value; ART supplies the key (`project_art_data`).
             can_be_hidden: true,
             silo_damage: false,
+            refinery_use_normal_active_anim: false,
             custom_palette: None,
             reveal_to_all: section.read_bool("RevealToAll", false),
+            reveal_to_all_radius: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_int("RevealToAll.Radius", None))
+            } else {
+                None
+            },
 
             // Naval flags
             water_bound: {

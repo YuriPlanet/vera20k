@@ -489,6 +489,13 @@ impl ObjectType {
         &self.infiltration
     }
 
+    /// Phobos `RevealToAll.Radius=`: the radius in cells a `RevealToAll=`
+    /// building's reveal passes to `UpdateSight` (`0x446816`, `0x4ADE55`), or
+    /// `None` for its `Sight=`. The caller gates it on `RuleSet::phobos()`.
+    pub fn reveal_to_all_radius(&self) -> Option<i32> {
+        self.reveal_to_all_radius
+    }
+
     /// Ares `SpyEffect.RevealProduction`, which the status text asks.
     pub fn spy_reveals_production(&self) -> bool {
         self.infiltration.reveal_production
@@ -1812,6 +1819,37 @@ impl ObjectType {
     fn art_silo_damage(&self, art: &crate::rules::art_data::ArtRegistry) -> bool {
         art.resolve_metadata_entry(&self.id, &self.image)
             .is_some_and(|entry| entry.silo_damage)
+    }
+
+    /// The ART `Refinery.UseNormalActiveAnim=` [`crate::rules::ruleset::RuleSet`]
+    /// projected; debug builds compare it with a fresh resolution against
+    /// `rules`' ART. A refinery with it opens with the ordinary active-anim
+    /// slots and keeps them as storage changes (`0x445FE4`, `0x450DAA`).
+    pub fn refinery_use_normal_active_anim(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        debug_assert!(
+            !crate::util::debug_checks::live_read_check_enabled()
+                || self.refinery_use_normal_active_anim
+                    == self.art_refinery_use_normal_active_anim(rules.art()),
+            "{}: Refinery.UseNormalActiveAnim projected from another ART",
+            self.id
+        );
+        self.refinery_use_normal_active_anim
+    }
+
+    /// Store the type's `Refinery.UseNormalActiveAnim=` resolved in `art`.
+    pub(crate) fn project_refinery_use_normal_active_anim(
+        &mut self,
+        art: &crate::rules::art_data::ArtRegistry,
+    ) {
+        self.refinery_use_normal_active_anim = self.art_refinery_use_normal_active_anim(art);
+    }
+
+    fn art_refinery_use_normal_active_anim(
+        &self,
+        art: &crate::rules::art_data::ArtRegistry,
+    ) -> bool {
+        art.resolve_metadata_entry(&self.id, &self.image)
+            .is_some_and(|entry| entry.refinery_use_normal_active_anim)
     }
 
     /// The AI base planning side filter: `AIBasePlanningSide=` (`+0x6D0`) is
