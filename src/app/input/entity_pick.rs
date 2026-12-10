@@ -400,16 +400,18 @@ pub(crate) fn cursor_hover_object(
 ) -> Option<HoverObject> {
     let host = &match_state.sim_runtime;
     let sim = &host.runtime()?.simulation;
-    let frame = (!host.is_lent()).then(|| host.frame()).flatten();
+    let frame = (!host.is_lent())
+        .then(|| match_state.match_presentation.frame(host))
+        .flatten();
     let owner = crate::app::input::commands::preferred_local_owner_name(match_state)?;
-    let (world_x, world_y) = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let (world_x, world_y) = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );
     tactical_hover_object_at_point(
         presented(config, match_state, rules, sim),
-        frame,
+        frame.as_deref(),
         world_x,
         world_y,
         &owner,

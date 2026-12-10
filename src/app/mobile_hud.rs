@@ -1073,7 +1073,7 @@ pub(crate) fn aim_touch(
                     );
                     state.match_state.input.cursor_x = vx as f32 + vw as f32 / 2.0;
                     state.match_state.input.cursor_y = vy as f32 + vh as f32 / 2.0;
-                    crate::app::match_runtime::sim_tick::update_building_placement_preview(
+                    crate::app::input::camera::update_building_placement_preview(
                         &state.platform,
                         &state.renderer,
                         &state.frontend,
@@ -1171,7 +1171,7 @@ pub(crate) fn aim_touch(
                 );
                 state.match_state.input.cursor_x = vx as f32 + vw as f32 / 2.0;
                 state.match_state.input.cursor_y = vy as f32 + vh as f32 / 2.0;
-                crate::app::match_runtime::sim_tick::update_building_placement_preview(
+                crate::app::input::camera::update_building_placement_preview(
                     &state.platform,
                     &state.renderer,
                     &state.frontend,
@@ -1799,10 +1799,14 @@ fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
     else {
         return Default::default();
     };
-    match_state.sim_runtime.ensure_frame();
+    match_state
+        .match_presentation
+        .ensure_frame(&mut match_state.sim_runtime);
     let (Some(runtime), Some(frame)) = (
         match_state.sim_runtime.presentation(),
-        match_state.sim_runtime.frame(),
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime),
     ) else {
         return Default::default();
     };

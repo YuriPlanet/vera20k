@@ -11,6 +11,7 @@ use super::input::precedence::{ModalPage, ScreenPage};
 use super::loading::transitions;
 use super::match_runtime::frame_pacer::{LocalFramePacer, MotionInterval};
 use super::match_runtime::redraw_gate::ProbeVerdict;
+use super::match_runtime::sim_tick_driver;
 use super::match_runtime::state::MatchState;
 use super::persistence::options_profile::RetailOptionsProfile;
 use super::presentation::state::MatchPresentationState;
@@ -180,7 +181,7 @@ impl App {
     /// to, and taking them here would wait for the tick.
     fn drain_radar_marks(match_state: &mut MatchState) {
         if !match_state.sim_runtime.is_lent() {
-            sim_tick::drain_radar_marks(match_state);
+            sim_tick_driver::drain_radar_marks(match_state);
         }
     }
 
@@ -197,7 +198,7 @@ impl App {
         if !state.match_state.sim_runtime.pass_may_run(false) {
             return;
         }
-        sim_tick::finish_threaded_frame(state);
+        sim_tick_driver::finish_threaded_frame(state);
         state.platform.release_window_events();
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         {
@@ -231,7 +232,11 @@ impl App {
         {
             return None;
         }
-        let (game_speed, network_fps) = sim_tick::local_pacing_inputs(match_state);
+        let (game_speed, network_fps) = sim_tick::local_pacing_inputs(
+            &match_state.sim_runtime,
+            match_state.live_network.as_ref(),
+            match_state.match_presentation.in_game_options.game_speed as i32,
+        );
         frame_pacer
             .until_next_frame(
                 crate::app::match_runtime::frame_pacer::wall_clock_ms(),
@@ -313,7 +318,7 @@ impl App {
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            sim_tick::service_beside_tick(
+            sim_tick_driver::service_beside_tick(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
@@ -429,7 +434,11 @@ impl App {
                 // waiting for a refresh: run every frame already due, so an
                 // interval shorter than one refresh keeps its native rate.
                 let (game_speed, network_fps) =
-                    crate::app::match_runtime::sim_tick::local_pacing_inputs(&state.match_state);
+                    crate::app::match_runtime::sim_tick::local_pacing_inputs(
+                        &state.match_state.sim_runtime,
+                        state.match_state.live_network.as_ref(),
+                        state.match_state.match_presentation.in_game_options.game_speed as i32,
+                    );
                 if state.platform.frame_pacer.should_admit(
                     crate::app::match_runtime::frame_pacer::wall_clock_ms(),
                     game_speed,
@@ -442,7 +451,7 @@ impl App {
             };
             if !live.has_terminal_network_error() {
                 let frame = session.binary_frame();
-                let inputs = crate::app::match_runtime::sim_tick::online_pacing_inputs(
+                let inputs = crate::app::match_runtime::sim_tick_driver::online_pacing_inputs(
                     &state.platform,
                     &state.diag.frame_step,
                     &state.match_state,
@@ -464,7 +473,9 @@ impl App {
         crate::app::match_runtime::network_quality::observe_pass(
             &state.platform,
             &state.frontend.screen,
-            &mut state.match_state,
+            &state.match_state.sim_runtime,
+            state.match_state.live_network.as_ref(),
+            &mut state.match_state.network_quality,
         );
         result
     }
@@ -479,7 +490,7 @@ impl App {
     ) -> RuntimeServiceResult {
         // A tick the simulation thread ran since the last pass ends here,
         // before anything in this pass reads or routes its result.
-        sim_tick::finish_threaded_frame(state);
+        sim_tick_driver::finish_threaded_frame(state);
         let mut main_tick_admitted = false;
         // GScreen Input reads the current native frame parity but does not
         // advance it. Hidden background service still owns Input while the
@@ -557,7 +568,7 @@ impl App {
                     }
                 }
             }
-            crate::app::match_runtime::sim_tick::pump_audio_service(
+            crate::app::match_runtime::sim_tick_driver::pump_audio_service(
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
@@ -574,7 +585,7 @@ impl App {
             let still_in_game = state.frontend.screen == GameScreen::InGame;
             if still_in_game && simulation_allowed {
                 main_tick_admitted =
-                    sim_tick::advance_in_game_runtime(state, scenario_now_ms, false);
+                    sim_tick_driver::advance_in_game_runtime(state, scenario_now_ms, false);
             }
             return RuntimeServiceResult {
                 main_tick_admitted,
@@ -583,7 +594,7 @@ impl App {
             };
         }
         crate::app::lan_service::poll(state, scenario_now_ms);
-        crate::app::match_runtime::narrative_sync::service(state, scenario_now_ms);
+        crate::app::match_runtime::narrative_driver::service(state, scenario_now_ms);
         crate::app::match_runtime::stage_result::poll(state, scenario_now_ms);
         Self::poll_external_launch_progress(
             &mut state.external_launch,
@@ -642,7 +653,7 @@ impl App {
                 &mut state.dialogs,
                 &mut state.match_state,
             );
-            crate::app::match_runtime::sim_tick::pump_audio_service(
+            crate::app::match_runtime::sim_tick_driver::pump_audio_service(
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
@@ -668,7 +679,7 @@ impl App {
                 // A stopped frame has no suspended native frame to finish and
                 // its world must not run again: Stop goes straight to the shell.
                 if !frame_stopped {
-                    main_tick_admitted = sim_tick::resume_interrupted_frame(
+                    main_tick_admitted = sim_tick_driver::resume_interrupted_frame(
                         state,
                         sim_tick::InterruptedFrame::ChecksumModal,
                     )
@@ -695,7 +706,7 @@ impl App {
                         &mut state.external_launch,
                         scenario_now_ms,
                     );
-                    crate::app::match_runtime::sim_tick::drive_local_player_outcome_exit(
+                    crate::app::match_runtime::sim_tick_driver::drive_local_player_outcome_exit(
                         state,
                         scenario_now_ms,
                     );
@@ -725,7 +736,7 @@ impl App {
             // The native House wait services Network_ServiceLoop/audio before
             // continuing this same House. Keep that service live while later
             // House callbacks and MainTick's termination router remain held.
-            crate::app::match_runtime::sim_tick::pump_audio_service(
+            crate::app::match_runtime::sim_tick_driver::pump_audio_service(
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
@@ -739,7 +750,7 @@ impl App {
                 scenario_now_ms,
                 None,
             );
-            main_tick_admitted = sim_tick::advance_in_game_runtime(state, scenario_now_ms, false);
+            main_tick_admitted = sim_tick_driver::advance_in_game_runtime(state, scenario_now_ms, false);
             if !Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                 && !crate::app::match_runtime::network_failure::pending(
                     &state.frontend.screen,
@@ -766,7 +777,7 @@ impl App {
                     &mut state.external_launch,
                     scenario_now_ms,
                 );
-                crate::app::match_runtime::sim_tick::drive_local_player_outcome_exit(
+                crate::app::match_runtime::sim_tick_driver::drive_local_player_outcome_exit(
                     state,
                     scenario_now_ms,
                 );
@@ -800,7 +811,7 @@ impl App {
             &mut state.external_launch,
             scenario_now_ms,
         );
-        crate::app::match_runtime::sim_tick::drive_local_player_outcome_exit(
+        crate::app::match_runtime::sim_tick_driver::drive_local_player_outcome_exit(
             state,
             scenario_now_ms,
         );
@@ -884,20 +895,20 @@ impl App {
         // carries its own `> 33 ms` rate limit. Offline, the running match
         // pumps inside Main_Tick instead, and a parked window not at all;
         // this pass then keeps only the outputs.
-        let main_tick_pumps_audio = crate::app::match_runtime::sim_tick::main_tick_owns_audio_pump(
+        let main_tick_pumps_audio = crate::app::match_runtime::sim_tick_driver::main_tick_owns_audio_pump(
             &state.frontend.screen,
             &state.match_state,
             simulation_allowed,
         );
         if main_tick_pumps_audio {
-            crate::app::match_runtime::sim_tick::service_audio_outputs(
+            crate::app::match_runtime::sim_tick_driver::service_audio_outputs(
                 &state.frontend.screen,
                 &state.match_state,
                 &mut state.audio,
                 scenario_now_ms,
             );
         } else {
-            crate::app::match_runtime::sim_tick::pump_audio_service(
+            crate::app::match_runtime::sim_tick_driver::pump_audio_service(
                 &state.platform,
                 &state.renderer,
                 &state.frontend,
@@ -981,7 +992,7 @@ impl App {
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            let pass = crate::app::match_runtime::network_match::service_wait(
+            let pass = crate::app::match_runtime::network_match_driver::service_wait(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
@@ -1017,7 +1028,7 @@ impl App {
                 };
             }
             main_tick_admitted =
-                sim_tick::advance_in_game_runtime(state, now_ms, main_tick_pumps_audio);
+                sim_tick_driver::advance_in_game_runtime(state, now_ms, main_tick_pumps_audio);
             if Self::house_outcome_wait_pending(&state.match_state.sim_runtime)
                 || crate::app::match_runtime::network_failure::pending(
                     &state.frontend.screen,
@@ -1053,7 +1064,7 @@ impl App {
             );
             // The House's own Vox wait has finished before its result request.
             // Route the retained request after all remaining frame callbacks.
-            crate::app::match_runtime::sim_tick::drive_local_player_outcome_exit(state, now_ms);
+            crate::app::match_runtime::sim_tick_driver::drive_local_player_outcome_exit(state, now_ms);
             Self::drive_scenario_exit(state, now_ms);
         }
         #[cfg(feature = "telemetry-dashboard")]
@@ -1121,7 +1132,7 @@ impl App {
         let frame = sim.session().binary_frame();
         let frontier = live.committed_frontier();
         if let Some((timing, recovering)) =
-            crate::app::match_runtime::sim_tick::online_pacing_inputs(
+            crate::app::match_runtime::sim_tick_driver::online_pacing_inputs(
                 platform,
                 frame_step,
                 match_state,
@@ -1160,7 +1171,7 @@ impl App {
         movie_player: &MoviePlayer<MovieReturn>,
         match_state: &MatchState,
     ) -> bool {
-        crate::app::match_runtime::narrative_sync::owns_fullscreen(
+        crate::app::match_runtime::narrative_driver::owns_fullscreen(
             movie_player,
             &match_state.match_presentation,
         ) || match_screen_runs_while_hidden(
@@ -1673,9 +1684,10 @@ impl App {
         };
         // Atlas growths publish before the picture is judged. Captures wait
         // for them, so their pictures never depend on worker timing.
-        crate::app::match_runtime::sim_tick::publish_entity_atlas_growth(
+        crate::app::presentation::entity_atlases::publish_entity_atlas_growth(
             &state.renderer,
-            &mut state.match_state,
+            &state.match_state.sim_runtime,
+            &mut state.match_state.match_presentation,
             &state.process_assets,
             shell_capture.is_some() || hidden_run.is_some(),
         );
@@ -2125,7 +2137,7 @@ impl App {
                 );
                 if let Some(step) = step {
                     Self::apply_step(state, step);
-                    let _ = sim_tick::resume_interrupted_frame(
+                    let _ = sim_tick_driver::resume_interrupted_frame(
                         state,
                         sim_tick::InterruptedFrame::TriggerMovie,
                     );
@@ -3164,7 +3176,10 @@ impl App {
                 .commit_presented();
             if state.external_launch.progress().frame_cost.is_some() {
                 let population = || {
-                    let frame = state.match_state.sim_runtime.frame()?;
+                    let frame = state
+                        .match_state
+                        .match_presentation
+                        .frame(&state.match_state.sim_runtime)?;
                     Some(
                         frame
                             .objects()
@@ -3539,9 +3554,10 @@ fn observe_performance_simulation(
 
 fn performance_match_sample(
     host: &crate::app::match_runtime::sim_host::SimHost,
+    frame_cache: &crate::app::presentation::frame_cache::PresentationFrameCache,
     loop_counts: crate::app::match_runtime::frame_pacer::LoopCounts,
 ) -> Option<crate::app::diagnostics::performance_overlay::MatchSample> {
-    let frame = host.frame()?;
+    let frame = frame_cache.frame(host)?;
     Some(crate::app::diagnostics::performance_overlay::MatchSample {
         units: frame.objects().len() - frame.structures().len(),
         profile: host.runtime()?.simulation.frame_profile().totals_ns(),
@@ -3596,6 +3612,7 @@ fn performance_match_panel(
             .then(|| {
                 performance_match_sample(
                     &match_state.sim_runtime,
+                    &match_state.match_presentation.frame_cache,
                     platform.frame_pacer.loop_counts(),
                 )
             })
@@ -3642,17 +3659,25 @@ mod tests {
                 ));
         }
         let mut host = SimHost::default();
+        let mut frame_cache =
+            crate::app::presentation::frame_cache::PresentationFrameCache::default();
         host.install(Some(SimRuntime::from_simulation(sim)));
-        let units = |host: &SimHost| {
-            performance_match_sample(host, Default::default()).map(|sample| sample.units)
+        let units = |host: &SimHost,
+                     cache: &crate::app::presentation::frame_cache::PresentationFrameCache| {
+            performance_match_sample(host, cache, Default::default()).map(|sample| sample.units)
         };
-        assert_eq!(units(&host), Some(2));
+        assert_eq!(units(&host, &frame_cache), Some(2));
         let (go, wait) = std::sync::mpsc::channel::<()>();
+        frame_cache.prepare_lend(&mut host);
         assert!(host.lend(Box::new(move |_| {
             wait.recv().unwrap();
             Box::new(())
         })));
-        assert_eq!(units(&host), Some(2), "counted beside the lent tick");
+        assert_eq!(
+            units(&host, &frame_cache),
+            Some(2),
+            "counted beside the lent tick"
+        );
         go.send(()).unwrap();
         assert!(host.take_job_result().is_some());
     }

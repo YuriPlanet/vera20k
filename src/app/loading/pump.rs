@@ -1458,7 +1458,7 @@ fn play_startup_personal_rules(
 
 pub(crate) fn begin_loading(state: &mut AppState, request: LoadingRequest) {
     // Retiring the Radar FIFO can record an outgoing scenario service.
-    crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
     // gamemd reaches Play_Movie only from the shell, whose own Bink loop ends
     // the clip before any caller can start a match, so a scenario load never
     // runs behind a playing movie. VERA's quickplay shortcut loads one while
@@ -3480,7 +3480,7 @@ fn advance_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::match_runtime::network_match::post_connection_line(
+                crate::app::match_runtime::network_match_driver::post_connection_line(
                     &state.platform,
                     &state.renderer,
                     &state.diag,

@@ -120,8 +120,13 @@ pub(crate) fn update_sidebar_gadget_state(
         .sidebar_gadget_state
         .command_pressed[9] = planning;
     // A ready tab's completed object is the frame's (`presentation::frame`).
-    match_state.sim_runtime.ensure_frame();
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    match_state
+        .match_presentation
+        .ensure_frame(&mut match_state.sim_runtime);
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return;
     };
     let Some(sim) = match_state
@@ -159,7 +164,7 @@ pub(crate) fn update_sidebar_gadget_state(
             .match_presentation
             .sidebar_projection
             .model
-            .ready_building_tabs(sim, frame, owner)
+            .ready_building_tabs(sim, &frame, owner)
     });
     let (tick, frame) = (sim.session().tick(), sim.session().binary_frame() as i32);
     let presentation = &mut match_state.match_presentation;

@@ -27,11 +27,7 @@ use winit::keyboard::KeyCode;
 
 /// The local house's PLANCOMMIT that leaving Planning Mode issues
 /// (Planning__EndMode ->637A10), stamped for the current tick.
-pub(crate) fn plan_commit_command(sim: ClientWorld<'_>) -> Option<CommandEnvelope> {
-    let owner = sim.control_projection().local_command_house()?;
-    let record = sim.encode_plan_commit_record(owner)?;
-    Some(CommandEnvelope::synchronized(record, sim.session().tick()))
-}
+pub(crate) use crate::app::match_runtime::deferred_effects::plan_commit_command;
 
 #[derive(Debug, Default)]
 pub(crate) struct PlanningInputState {

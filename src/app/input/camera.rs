@@ -1004,7 +1004,7 @@ pub(crate) fn recall_view_bookmark(
         rx,
         ry,
     );
-    crate::app::match_runtime::sim_tick::update_building_placement_preview(
+    update_building_placement_preview(
         platform,
         renderer,
         frontend,
@@ -2210,11 +2210,7 @@ pub(crate) fn spawn_pointer_world_point(
     if crate::app::input::chrome_input::control_at(&match_state.match_presentation, px, py) {
         return None;
     }
-    Some(crate::app::match_runtime::sim_tick::screen_point_to_world(
-        &match_state.input,
-        x,
-        y,
-    ))
+    Some(screen_point_to_world(&match_state.input, x, y))
 }
 
 /// Whether the frame-pixel point lies inside the battlefield's rectangle.
@@ -2613,7 +2609,7 @@ pub(crate) fn apply_home_camera(
             z,
         );
     }
-    crate::app::match_runtime::sim_tick::update_building_placement_preview(
+    update_building_placement_preview(
         platform,
         renderer,
         frontend,
@@ -3226,6 +3222,147 @@ pub(crate) fn edge_scroll_cursor_state(
         direction,
         !camera_scroll_direction_allowed(platform, match_state, settings, direction, sw, sh),
     ))
+}
+
+pub(crate) fn screen_point_to_world(
+    input: &MatchInputState,
+    screen_x: f32,
+    screen_y: f32,
+) -> (f32, f32) {
+    crate::app::match_runtime::sim_tick::screen_point_to_world_with_camera(
+        (screen_x, screen_y),
+        (input.camera_x, input.camera_y),
+        input.zoom_level,
+    )
+}
+
+/// Shared owner for screen-space cursor -> map-cell resolution in the app layer.
+///
+/// This is the entry point UI/input code should use when starting from screen
+/// coordinates and the current camera.
+pub(crate) fn screen_point_to_world_cell(
+    match_state: &MatchState,
+    screen_x: f32,
+    screen_y: f32,
+) -> (u16, u16) {
+    let (world_x, world_y) = screen_point_to_world(&match_state.input, screen_x, screen_y);
+    crate::app::match_runtime::sim_tick::world_point_to_cell(
+        world_x,
+        world_y,
+        match_state
+            .sim_view()
+            .and_then(|view| crate::app::match_runtime::sim_tick::tactical_cells(view.simulation())),
+    )
+}
+
+/// Re-centre the foundation ([`crate::app::match_runtime::sim_tick::FoundationCentre`])
+/// through its latch ([`crate::app::input::state::FoundationLatch`]) and refresh
+/// the armed building's preview there.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn update_building_placement_preview(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
+    centre: crate::app::match_runtime::sim_tick::FoundationCentre,
+) {
+    let cursor_cell = |match_state: &MatchState| {
+        screen_point_to_world_cell(
+            match_state,
+            match_state.input.cursor_x,
+            match_state.input.cursor_y,
+        )
+    };
+    let Some(type_id) = match_state.input.armed_building_type() else {
+        match_state.input.building_placement_preview = None;
+        // The world copy beside a lent tick has no Cell heights to pick with.
+        if !match_state.sim_runtime.is_lent()
+            && let Some(cell) = centre.cell(
+                match_state.input.foundation_latch.origin().is_some(),
+                cursor_over_battlefield(platform, renderer, &frontend.screen, match_state, settings),
+                || cursor_cell(match_state),
+            )
+        {
+            match_state.input.foundation_latch.follow(cell);
+        }
+        return;
+    };
+    if match_state.input.building_placement_issuer().is_none() {
+        // Product-only pointer expiry retains the current type/foundation;
+        // it is neither an abandon nor a permission to emit another PLACE.
+        // RESIDUAL: `0x004A91B0` reads only the foundation (+0x117C), not the
+        // product (+0x11A4), so natively the grid keeps following the cursor
+        // after the product expires; here it stays where it was.
+        return;
+    }
+    // The owner's buildings bound the build area (`is_within_build_area`),
+    // and the world copy beside a lent tick has no objects: the preview
+    // answered before the tick left stands until it is back.
+    if match_state.sim_runtime.is_lent() {
+        return;
+    }
+    let owner = crate::app::input::commands::preferred_local_owner(match_state);
+    let (Some(owner), Some(sim), Some(rules)) = (
+        owner,
+        match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
+    ) else {
+        match_state.input.building_placement_preview = None;
+        return;
+    };
+    let (fw, fh, foundation_str) = rules
+        .object(type_id)
+        .map(|obj| {
+            let (w, h) = obj.foundation.dimensions();
+            (w, h, obj.foundation.clone())
+        })
+        .unwrap_or((1, 1, crate::rules::foundation::Foundation::default()));
+    // Log at info level once per type_id change so it's visible in console.
+    // Process-wide, like the log it throttles.
+    static LAST_LOG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let hash: u64 = type_id
+        .as_bytes()
+        .iter()
+        .fold(0u64, |acc, &b| acc.wrapping_mul(31).wrapping_add(b as u64));
+    if LAST_LOG.swap(hash, std::sync::atomic::Ordering::Relaxed) != hash {
+        log::info!(
+            "Placement preview: type={} foundation=\"{}\" → {}x{}",
+            type_id,
+            foundation_str,
+            fw,
+            fh,
+        );
+    }
+    let mut latch = match_state.input.foundation_latch;
+    // UpdateFoundationCenter4A91B0 takes the cursor's Cell from
+    // `RadarClass::Click_Cell_Calc @ 0x00653760` (`0x004A9251`): the
+    // tactical ScreenPixelToCell answer this shared inverse ports.
+    // UpdateFoundationCenter4A91B0 uses center + the type's active offset.
+    // Resolve it before admission/ground/shroud, through the shared owner
+    // also used by a fresh LeftUp; rendering consumes the resulting Cells.
+    let origin = centre
+        .cell(
+            latch.origin().is_some(),
+            cursor_over_battlefield(platform, renderer, &frontend.screen, match_state, settings),
+            || cursor_cell(match_state),
+        )
+        .map(|cell| foundation_str.placement_origin_at_cursor(cell));
+    let overlays =
+        crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules());
+    let preview = latch.place(origin, |(rx, ry)| {
+        crate::sim::production::placement_preview_for_owner_with_overlays(
+            sim, rules, &owner, type_id, rx, ry, overlays,
+        )
+    });
+    match_state.input.foundation_latch = latch;
+    match_state.input.building_placement_preview = preview;
 }
 
 #[cfg(all(test, tests_app_input_a_c))]

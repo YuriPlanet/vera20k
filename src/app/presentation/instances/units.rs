@@ -695,7 +695,10 @@ pub(crate) fn build_unit_instances(
     objects: &mut PlannedObjects,
     display_order: &NativeDisplayOrder,
 ) {
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return;
     };
     let Some(mut visit) = unit_visitor(
@@ -710,7 +713,7 @@ pub(crate) fn build_unit_instances(
     ) else {
         return;
     };
-    for (entity, band) in super::helpers::drawn_display_entities(frame) {
+    for (entity, band) in super::helpers::drawn_display_entities(&frame) {
         visit(objects, entity, band, None);
     }
 }
@@ -739,7 +742,9 @@ pub(crate) fn unit_visitor<'a>(
     let runtime = match_state.sim_runtime.presentation()?;
     let sim = &runtime.simulation;
     let atlas = match_state.match_presentation.unit_atlas.as_ref()?;
-    let frame = match_state.sim_runtime.frame()?;
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)?;
     // Where the frame placed its buildings on high terrain: every sort row
     // and arm point below places them the same way.
     let high_terrain = frame.high_terrain_lift();
@@ -1380,6 +1385,7 @@ pub(crate) fn unit_visitor<'a>(
                         );
                         let voxel_adjust = super::foot_depth::unit_z_adjust(
                             &match_state.sim_runtime,
+                            Some(&frame),
                             entity,
                             true,
                             Some(geometry.depth_xyz),
@@ -1434,6 +1440,7 @@ pub(crate) fn unit_visitor<'a>(
                         let (composite_rect, split) =
                             bounds.depth_rect(super::foot_depth::unit_bridge_split(
                                 &match_state.sim_runtime,
+                                Some(&frame),
                                 entity,
                                 true,
                                 geometry.depth_xyz,
@@ -1632,8 +1639,8 @@ pub(crate) fn unit_visitor<'a>(
                     }
                     // Opt-in app measurement of an actually admitted draw-plan object.
                     match_state.match_diagnostics.record_actor_draw(
-                        sim,
-                        entity,
+                        entity.stable_id(),
+                        || entity.actor_motion_observation(sim),
                         sim.session().binary_frame(),
                         drawn.body_point,
                         drawn.committed_body_point,
@@ -2264,6 +2271,10 @@ fn emit_pose_sprite(
     );
     let voxel_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+            .as_deref(),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -2979,6 +2990,10 @@ fn emit_lifted_unit_shadow(
     );
     let z_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+            .as_deref(),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -3032,6 +3047,10 @@ fn model_shadow_draw(
             depth: ShadowDepth::Ground,
             z_adjust: super::foot_depth::unit_z_adjust(
                 &match_state.sim_runtime,
+                match_state
+                    .match_presentation
+                    .frame(&match_state.sim_runtime)
+                    .as_deref(),
                 entity,
                 false,
                 Some([geometry.xyz[0], geometry.xyz[1], pose.world_z]),
@@ -3043,6 +3062,10 @@ fn model_shadow_draw(
     }
     let z_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+            .as_deref(),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -3154,6 +3177,10 @@ fn emit_aircraft_shadow_sprite(
     );
     let z_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+            .as_deref(),
         entity,
         false,
         Some([xyz[0], xyz[1], pose.world_z]),
@@ -3383,6 +3410,10 @@ fn emit_turret_unit_sprites(
     let slope_type = stable_slope_for_key(slope_state);
     let voxel_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+            .as_deref(),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -3578,6 +3609,10 @@ fn emit_turret_unit_sprites(
     );
     let (composite_rect, split) = bounds.depth_rect(super::foot_depth::unit_bridge_split(
         &match_state.sim_runtime,
+        match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+            .as_deref(),
         entity,
         true,
         geometry.depth_xyz,
@@ -3870,6 +3905,10 @@ fn emit_harvest_overlay(
             draw_state,
             ..harvest_overlay_depth(super::foot_depth::unit_z_adjust(
                 &match_state.sim_runtime,
+                match_state
+                    .match_presentation
+                    .frame(&match_state.sim_runtime)
+                    .as_deref(),
                 entity,
                 false,
                 Some(depth_xyz),

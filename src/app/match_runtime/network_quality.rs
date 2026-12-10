@@ -431,16 +431,16 @@ impl NetworkQualityStats {
 pub(crate) fn observe_pass(
     platform: &crate::app::PlatformState,
     screen: &crate::ui::game_screen::GameScreen,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    sim_runtime: &super::sim_host::SimHost,
+    live_network: Option<&crate::net::live_commands::LiveCommandSession>,
+    stats: &mut NetworkQualityStats,
 ) {
     let now = Instant::now();
-    let in_game = *screen == crate::app::GameScreen::InGame;
-    let needs_desync = match_state.network_quality.needs_desync_parts();
-    let sample = match_state
-        .live_network
-        .as_ref()
+    let in_game = *screen == crate::ui::game_screen::GameScreen::InGame;
+    let needs_desync = stats.needs_desync_parts();
+    let sample = live_network
         .filter(|live| in_game && live.uses_sequenced_lockstep())
-        .zip(match_state.sim_runtime.runtime())
+        .zip(sim_runtime.runtime())
         .map(|(live, runtime)| {
             let frame = runtime.simulation.session().binary_frame();
             let reconnecting = live.recovery_status(
@@ -475,15 +475,13 @@ pub(crate) fn observe_pass(
         .as_ref()
         .filter(|(_, _, delivery, _, _)| needs_desync && delivery.desync_frame.is_some())
         .and_then(|_| {
-            match_state
-                .sim_runtime
+            sim_runtime
                 .home_runtime()
                 .map(|runtime| desync_parts_for(&runtime.simulation))
         });
     let pacing = platform.frame_pacer.online_pacing_status();
     let deferrals = platform.frame_pacer.total_render_deferrals();
     let focused = platform.focus.window_active();
-    let stats = &mut match_state.network_quality;
     let Some((backlog, slowed, delivery, reconnecting, game_speed)) = sample else {
         stats.last_pass = None;
         return;
@@ -537,16 +535,14 @@ pub(crate) fn observe_pass(
 /// Belt-and-suspenders capture on teardown if a desync arrived after the last
 /// `observe_pass` before the transport returned.
 pub(crate) fn capture_pending_desync(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    sim_runtime: &super::sim_host::SimHost,
+    live_network: Option<&crate::net::live_commands::LiveCommandSession>,
+    stats: &mut NetworkQualityStats,
 ) {
-    if !match_state.network_quality.active || match_state.network_quality.closed.is_some() {
+    if !stats.active || stats.closed.is_some() {
         return;
     }
-    let Some(live) = match_state
-        .live_network
-        .as_ref()
-        .filter(|live| live.uses_sequenced_lockstep())
-    else {
+    let Some(live) = live_network.filter(|live| live.uses_sequenced_lockstep()) else {
         return;
     };
     let Some(delivery) = live.delivery_counters() else {
@@ -556,22 +552,19 @@ pub(crate) fn capture_pending_desync(
         .match_speed()
         .map(|status| status.frames_per_second)
         .or_else(|| {
-            match_state
-                .sim_runtime
+            sim_runtime
                 .runtime()
                 .and_then(|runtime| runtime.simulation.session().network_command_timing())
                 .map(|timing| timing.frames_per_second())
         })
         .filter(|&speed| (1..=240).contains(&speed));
-    let parts = (delivery.desync_frame.is_some() && match_state.network_quality.needs_desync_parts())
+    let parts = (delivery.desync_frame.is_some() && stats.needs_desync_parts())
         .then(|| {
-            match_state
-                .sim_runtime
+            sim_runtime
                 .home_runtime()
                 .map(|runtime| desync_parts_for(&runtime.simulation))
         })
         .flatten();
-    let stats = &mut match_state.network_quality;
     stats.delivery = delivery;
     stats.platform.get_or_insert_with(current_platform);
     if let Some(speed) = speed {

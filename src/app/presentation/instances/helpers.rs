@@ -345,7 +345,10 @@ fn tactical_bounded_entity_encounter_order(
     };
     let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
     // Screen selection takes what the battlefield shows.
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return Vec::new();
     };
     let zoom = match_state.input.zoom_level.max(f32::EPSILON);
@@ -376,7 +379,7 @@ fn tactical_bounded_entity_encounter_order(
 
     compose_tactical_screen_entity_encounter_order(
         sim,
-        frame,
+        &frame,
         &match_state.match_presentation.unit_motion,
         (min_x, min_y, max_x, max_y),
         local_owner_id,

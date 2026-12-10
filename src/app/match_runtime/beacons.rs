@@ -20,10 +20,12 @@
 //! packet `0x22`. The label box under the beacon is
 //! [`crate::app::presentation::beacon_labels`].
 
-use crate::app::match_runtime::session::SessionMode;
-use crate::app::ui_sound::UiSounds;
+use crate::app::match_audio::MatchAudioState;
+use crate::app::match_runtime::hud_message::HudMessage;
+use crate::app::match_runtime::session::{MatchSession, SessionMode};
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::net::lan_messages::ingame::BeaconRecord;
-use crate::sim::radar::{RadarEventRequest, RadarEventType};
+use crate::rules::ruleset::RuleSet;
 
 /// Beacons per House (`CanPlaceBeacon 0x00430F30`).
 pub(crate) const BEACONS_PER_HOUSE: usize = 3;
@@ -352,16 +354,29 @@ pub(crate) fn visible_to_player(
             .is_some_and(|house| !house.is_defeated())
 }
 
+/// Client-side presentation/HUD/radar follow-up produced by a beacon
+/// transition (`place_beacon`, `delete_beacon`, `edit_beacon_message`,
+/// `receive`, `receive_text`).
+#[derive(Debug, Default)]
+pub(crate) struct BeaconEffects {
+    pub(crate) hud_messages: Vec<HudMessage>,
+    /// `(cell_x, cell_y)` for `CreateRadarEvent(0xB, cell)` plus an optional
+    /// local EVA line spoken when the radar admits the event.
+    pub(crate) radar_event: Option<((u16, u16), Option<&'static str>)>,
+    /// Beacon world coordinate to erase from the minimap, if visible.
+    pub(crate) erase_minimap_coord: Option<[i32; 3]>,
+}
+
 /// The records the tactical (`0x00430AC0`) and radar (`0x00431700`) loops
 /// draw: [`visible_to_player`]'s inline copies (`0x00430AF2..0x00430B43`,
 /// `0x0043174B..0x0043179C`), House-major.
 pub(crate) fn draws(
-    match_state: &crate::app::match_runtime::state::MatchState,
+    manager: &BeaconManager,
+    sim_runtime: &SimHost,
 ) -> Vec<crate::render::beacon_art::BeaconDraw> {
-    let manager = &match_state.match_presentation.beacons;
     manager
         .iter()
-        .filter(|(house, _, beacon)| visible_to_player(&match_state.sim_runtime, *house, beacon))
+        .filter(|(house, _, beacon)| visible_to_player(sim_runtime, *house, beacon))
         .map(|(house, _, beacon)| crate::render::beacon_art::BeaconDraw {
             house,
             coord: beacon.coord,
@@ -372,97 +387,61 @@ pub(crate) fn draws(
 
 /// `BeaconManagerClass::PlaceBeacon 0x00430BA0`, shared by the placement
 /// click (`0x004AC09D`, no slot) and a received record (`0x0048D7CB`).
-/// The local House's beacon posts `TXT_BEACON_HELP1`/`2`, speaks
+/// The local House's beacon queues `TXT_BEACON_HELP1`/`2`, speaks
 /// `EVA_BeaconPlaced`, plays `[AudioVisual] PlaceBeaconSound` and is sent to
-/// every other node (`0x00430D99..0x00430E4E`); a visible allied beacon raises
-/// radar event `0xB` and, once admitted, `EVA_BeaconDetected`.
+/// every other node (`0x00430D99..0x00430E4E`); a visible allied beacon
+/// requests radar event `0xB` and, once admitted, `EVA_BeaconDetected`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn place_beacon(
-    platform: &crate::app::state::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    diag: &crate::app::diagnostics::state::DiagnosticsState,
-    frontend: &crate::app::frontend::state::FrontendState,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &crate::app::strings::Strings,
-    sounds: &mut UiSounds,
-    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    beacons: &mut BeaconManager,
+    sim_runtime: &SimHost,
+    session: &mut MatchSession,
+    match_audio: &mut MatchAudioState,
+    mode: SessionMode,
+    rules: Option<&RuleSet>,
     house: usize,
     coord: [i32; 3],
     slot: Option<usize>,
-) {
+) -> BeaconEffects {
+    let mut effects = BeaconEffects::default();
     // The registry, rather than the native eight-row array, bounds VERA's
     // admitted House indices. Invalid received indices still create no row.
-    if !match_state
-        .sim_runtime
+    if !sim_runtime
         .runtime()
         .is_some_and(|runtime| runtime.simulation.houses().order().get(house).is_some())
     {
-        return;
+        return effects;
     }
     let received = slot.is_some();
-    let Some(slot) = match_state
-        .match_presentation
-        .beacons
-        .store(house, coord, slot)
-    else {
-        return;
+    let Some(slot) = beacons.store(house, coord, slot) else {
+        return effects;
     };
-    let visible = visible_to_player(&match_state.sim_runtime, house, &Beacon::placed(coord));
+    let visible = visible_to_player(sim_runtime, house, &Beacon::placed(coord));
     match placement_feedback(
-        match_state.session_mode(),
+        mode,
         house,
-        local_house_index(&match_state.sim_runtime),
+        local_house_index(sim_runtime),
         visible,
         received,
     ) {
         PlacementFeedback::None => {}
         PlacementFeedback::Local => {
-            use crate::app::input::messages::{HudMessage, post_hud_message};
-            post_hud_message(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
-                sounds,
-                settings,
-                HudMessage::BeaconHelp("TXT_BEACON_HELP1"),
-            );
-            post_hud_message(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
-                sounds,
-                settings,
-                HudMessage::BeaconHelp("TXT_BEACON_HELP2"),
-            );
-            crate::app::input::dispatch::push_local_eva(
-                &mut match_state.match_audio,
-                EVA_BEACON_PLACED,
-            );
-            if let Some(sound_id) = crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            )
-            .and_then(|rules| Some(rules.sound_name(rules.general.place_beacon_sound.as_deref()?)))
+            effects
+                .hud_messages
+                .push(HudMessage::BeaconHelp("TXT_BEACON_HELP1"));
+            effects
+                .hud_messages
+                .push(HudMessage::BeaconHelp("TXT_BEACON_HELP2"));
+            match_audio.push_local_eva(EVA_BEACON_PLACED);
+            if let Some(sound_id) =
+                rules.and_then(|rules| Some(rules.sound_name(rules.general.place_beacon_sound.as_deref()?)))
             {
-                match_state
-                    .match_audio
+                match_audio
                     .sound_events
                     .push(crate::audio::events::GameSoundEvent::UiSound { sound_id });
             }
             send(
-                &mut match_state.session,
+                session,
                 BeaconRecord::Placed {
                     house: house as i8,
                     slot: slot as i8,
@@ -471,40 +450,12 @@ pub(crate) fn place_beacon(
             );
         }
         PlacementFeedback::Detected => {
-            if admit_radar_event(match_state, coord) {
-                crate::app::input::dispatch::push_local_eva(
-                    &mut match_state.match_audio,
-                    EVA_BEACON_DETECTED,
-                );
+            if let Some(cell) = coord_cell(coord) {
+                effects.radar_event = Some((cell, Some(EVA_BEACON_DETECTED)));
             }
         }
     }
-}
-
-/// `CreateRadarEvent(0xB, cell)` on the client's radar-event array.
-fn admit_radar_event(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    coord: [i32; 3],
-) -> bool {
-    let Some((rx, ry)) = coord_cell(coord) else {
-        return false;
-    };
-    let Some(runtime) = match_state.sim_runtime.runtime() else {
-        return false;
-    };
-    let tick = runtime.simulation.session().tick();
-    let rules = &runtime.resources.rules;
-    match_state
-        .match_presentation
-        .minimap
-        .as_mut()
-        .is_some_and(|minimap| {
-            minimap.admit_radar_event(
-                RadarEventRequest::new(RadarEventType::BeaconPlaced, rx, ry),
-                tick,
-                Some(rules),
-            )
-        })
+    effects
 }
 
 /// `BeaconManagerClass::DeleteBeacon 0x004311C0`: the Delete command's
@@ -512,35 +463,38 @@ fn admit_radar_event(
 /// of DeleteAllBeacons'. Only the search's own beacon is sent
 /// (`0x00431331..0x004313F5`).
 pub(crate) fn delete_beacon(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    beacons: &mut BeaconManager,
+    sim_runtime: &SimHost,
+    session: &mut MatchSession,
+    mode: SessionMode,
     target: BeaconTarget,
-) {
-    let local = local_house_index(&match_state.sim_runtime);
+) -> BeaconEffects {
+    let mut effects = BeaconEffects::default();
+    let local = local_house_index(sim_runtime);
     let Deletion::Removed {
         active_coord,
         house,
         slot,
         searched,
-    } = match_state.match_presentation.beacons.delete(target, local)
+    } = beacons.delete(target, local)
     else {
-        return;
+        return effects;
     };
     if let Some(coord) = active_coord
-        && visible_to_player(&match_state.sim_runtime, house, &Beacon::placed(coord))
-        && let Some(art) = &match_state.match_presentation.beacon_art
-        && let Some(minimap) = &mut match_state.match_presentation.minimap
+        && visible_to_player(sim_runtime, house, &Beacon::placed(coord))
     {
-        minimap.erase_beacon(art, coord);
+        effects.erase_minimap_coord = Some(coord);
     }
-    if searched && Some(house) == local && feedback_mode(match_state.session_mode()) {
+    if searched && Some(house) == local && feedback_mode(mode) {
         send(
-            &mut match_state.session,
+            session,
             BeaconRecord::Deleted {
                 house: house as i8,
                 slot: slot as i8,
             },
         );
     }
+    effects
 }
 
 /// `BeaconManagerClass::EditBeaconMessage 0x00431450`: the chat pre-hook's
@@ -551,36 +505,38 @@ pub(crate) fn delete_beacon(
 /// undefeated beacon raises radar event `0xB` instead (`0x00431612..
 /// 0x004316E5`), with no announcement.
 pub(crate) fn edit_beacon_message(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    beacons: &mut BeaconManager,
+    sim_runtime: &SimHost,
+    session: &mut MatchSession,
+    mode: SessionMode,
     text: Option<&[u16]>,
     target: BeaconTarget,
     broadcast: bool,
-) {
-    let Some((house, slot, beacon)) = match_state
-        .match_presentation
-        .beacons
-        .set_text(target, text)
-    else {
-        return;
+) -> BeaconEffects {
+    let mut effects = BeaconEffects::default();
+    let Some((house, slot, beacon)) = beacons.set_text(target, text) else {
+        return effects;
     };
-    if !feedback_mode(match_state.session_mode()) {
-        return;
+    if !feedback_mode(mode) {
+        return effects;
     }
-    let local = local_house_index(&match_state.sim_runtime);
+    let local = local_house_index(sim_runtime);
     if target == BeaconTarget::Selected && Some(house) == local && broadcast {
         // `wcsncpy(.., 0x80)`; a null text sends the empty string `0x00889F64`.
         let units = text.unwrap_or_default();
-        let session = &match_state.session;
         if crate::app::match_runtime::network_match::nodes(session).len() > 1 {
-            match_state.session.request_beacon_text(
+            session.request_beacon_text(
                 house as i8,
                 slot as i8,
                 units.iter().copied().take(BEACON_TEXT_UNITS).collect(),
             );
         }
-    } else if Some(house) != local && visible_to_player(&match_state.sim_runtime, house, &beacon) {
-        admit_radar_event(match_state, beacon.coord);
+    } else if Some(house) != local && visible_to_player(sim_runtime, house, &beacon)
+        && let Some(cell) = coord_cell(beacon.coord)
+    {
+        effects.radar_event = Some((cell, None));
     }
+    effects
 }
 
 /// The receive arm `0x0048D7F4..0x0048D810`: EditBeaconMessage with the
@@ -588,117 +544,103 @@ pub(crate) fn edit_beacon_message(
 /// drops other indices outside the House's three slots, which native would
 /// read across rows.
 pub(crate) fn receive_text(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
+    beacons: &mut BeaconManager,
+    sim_runtime: &SimHost,
+    session: &mut MatchSession,
+    mode: SessionMode,
     house: i8,
     slot: i8,
     text: &[u16],
-) {
+) -> BeaconEffects {
     let target = match (house, slot) {
         (-1, -1) => BeaconTarget::Selected,
         (house, slot) => match (usize::try_from(house), usize::try_from(slot)) {
             (Ok(house), Ok(slot)) if slot < BEACONS_PER_HOUSE => BeaconTarget::Slot { house, slot },
-            _ => return,
+            _ => return BeaconEffects::default(),
         },
     };
-    edit_beacon_message(match_state, Some(text), target, false);
+    edit_beacon_message(beacons, sim_runtime, session, mode, Some(text), target, false)
 }
 
 /// `0x00431170(PlayerPtr)`, the pre-hook's test: PlayerPtr's House has a
 /// beacon selected.
-pub(crate) fn own_selected(match_state: &crate::app::match_runtime::state::MatchState) -> bool {
-    local_house_index(&match_state.sim_runtime).is_some_and(|house| {
-        match_state
-            .match_presentation
-            .beacons
-            .selected_of(house)
-            .is_some()
-    })
+pub(crate) fn own_selected(beacons: &BeaconManager, sim_runtime: &SimHost) -> bool {
+    local_house_index(sim_runtime).is_some_and(|house| beacons.selected_of(house).is_some())
 }
 
-/// `DeleteAllBeacons 0x00431410`: DeleteBeacon for each occupied slot.
-fn delete_all_beacons(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    house: usize,
-) {
-    for slot in match_state.match_presentation.beacons.occupied(house) {
-        delete_beacon(match_state, BeaconTarget::Slot { house, slot });
+/// `DeleteAllBeacons 0x00431410` for the local House (`MPlayer_Defeated`,
+/// `0x004FC1BD..0x004FC1C6`): returns the coordinates to erase from the
+/// minimap.
+pub(crate) fn delete_all_for_local(
+    beacons: &mut BeaconManager,
+    sim_runtime: &SimHost,
+    session: &mut MatchSession,
+    mode: SessionMode,
+) -> Vec<[i32; 3]> {
+    let Some(local) = local_house_index(sim_runtime) else {
+        return Vec::new();
+    };
+    let mut erased = Vec::new();
+    for slot in beacons.occupied(local) {
+        let effects = delete_beacon(
+            beacons,
+            sim_runtime,
+            session,
+            mode,
+            BeaconTarget::Slot { house: local, slot },
+        );
+        if let Some(coord) = effects.erase_minimap_coord {
+            erased.push(coord);
+        }
     }
-}
-
-/// MPlayer_Defeated's local branch: DeleteAllBeacons for PlayerPtr
-/// (`0x004FC1BD..0x004FC1C6`), then beacon mode off (`0x004FC1FA`).
-pub(crate) fn local_player_defeated(
-    platform: &crate::app::state::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    diag: &crate::app::diagnostics::state::DiagnosticsState,
-    frontend: &crate::app::frontend::state::FrontendState,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &crate::app::strings::Strings,
-    sounds: &mut UiSounds,
-    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
-) {
-    if let Some(local) = local_house_index(&match_state.sim_runtime) {
-        delete_all_beacons(match_state, local);
-    }
-    crate::app::input::beacon::set_place_beacon_mode(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        crate::app::input::beacon::BeaconModeRequest::Off,
-    );
+    erased
 }
 
 /// The receive arms `0x0048D798..0x0048D7EF`. The record's House and slot
 /// index the manager directly natively; a record outside the actual House
 /// registry is dropped by the shared placement owner.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn receive(
-    platform: &crate::app::state::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    diag: &crate::app::diagnostics::state::DiagnosticsState,
-    frontend: &crate::app::frontend::state::FrontendState,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &crate::app::strings::Strings,
-    sounds: &mut UiSounds,
-    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    beacons: &mut BeaconManager,
+    sim_runtime: &SimHost,
+    session: &mut MatchSession,
+    match_audio: &mut MatchAudioState,
+    mode: SessionMode,
+    rules: Option<&RuleSet>,
     record: BeaconRecord,
-) {
+) -> BeaconEffects {
     match record {
         BeaconRecord::Placed { house, slot, coord } => {
             let (Ok(house), Ok(slot)) = (usize::try_from(house), usize::try_from(slot)) else {
-                return;
+                return BeaconEffects::default();
             };
             if slot < BEACONS_PER_HOUSE {
                 place_beacon(
-                    platform,
-                    renderer,
-                    diag,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    strings,
-                    sounds,
-                    settings,
+                    beacons,
+                    sim_runtime,
+                    session,
+                    match_audio,
+                    mode,
+                    rules,
                     house,
                     coord,
                     Some(slot),
-                );
+                )
+            } else {
+                BeaconEffects::default()
             }
         }
         BeaconRecord::Deleted { house, slot } => {
             if let (Ok(house), Ok(slot)) = (usize::try_from(house), usize::try_from(slot)) {
-                delete_beacon(match_state, BeaconTarget::Slot { house, slot });
+                delete_beacon(
+                    beacons,
+                    sim_runtime,
+                    session,
+                    mode,
+                    BeaconTarget::Slot { house, slot },
+                )
+            } else {
+                BeaconEffects::default()
             }
         }
     }

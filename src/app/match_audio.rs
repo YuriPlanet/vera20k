@@ -28,6 +28,15 @@ impl MatchAudioState {
     pub(crate) fn reset_for_new_match(&mut self) {
         *self = Self::default();
     }
+
+    /// Queue a local client EVA announcement for this match.
+    pub(crate) fn push_local_eva(&mut self, event: &str) {
+        self.sound_events
+            .push(crate::audio::events::GameSoundEvent::Eva {
+                event: event.to_string(),
+                type_override: None,
+            });
+    }
 }
 
 /// One simulation sound fact this game expects and skips.

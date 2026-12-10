@@ -296,10 +296,13 @@ pub(super) fn build_world_instances(
     // The frame keeps the order for all its draws; without a frame it is
     // built for this one.
     let own_order;
+    let cached_frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
     let display_order = match match_state.sim_runtime.presentation() {
         Some(rt) => {
             let world = rt.view().simulation();
-            match match_state.sim_runtime.frame() {
+            match cached_frame.as_deref() {
                 Some(frame) => frame.display_order(),
                 None => {
                     own_order = super::draw_plan_lowering::NativeDisplayOrder::from_world(
@@ -378,7 +381,7 @@ pub(super) fn build_world_instances(
     // parent instead of an atlas-level tie.
     if let (Some(runtime), Some(frame)) = (
         match_state.sim_runtime.presentation(),
-        match_state.sim_runtime.frame(),
+        cached_frame.as_deref(),
     ) {
         let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
         let shp_inputs = instances::shp_inputs(
@@ -386,6 +389,7 @@ pub(super) fn build_world_instances(
             renderer,
             frontend,
             match_state,
+            frame,
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -509,7 +513,7 @@ pub(super) fn build_world_instances(
     let display_inputs = match_state
         .sim_runtime
         .presentation()
-        .zip(match_state.sim_runtime.frame())
+        .zip(cached_frame.as_deref())
         .map(|(runtime, frame)| {
             let presentation = &match_state.match_presentation;
             let (x, y, width, height) = crate::app::input::camera::tactical_viewport_px(
@@ -645,7 +649,7 @@ pub(super) fn build_world_instances(
             .sim_runtime
             .presentation()
             .map(|rt| &rt.simulation),
-        match_state.sim_runtime.frame(),
+        cached_frame.as_deref(),
         match_state.match_presentation.selection_overlay.as_ref(),
     ) {
         let speech_wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
@@ -818,7 +822,7 @@ pub(super) fn build_world_instances(
         }
     }
     instances::build_weapon_wave_instances(match_state, &mut planned_objects, display_order);
-    if let Some(frame) = match_state.sim_runtime.frame() {
+    if let Some(frame) = cached_frame.as_deref() {
         instances::assign_tether_redraws(frame, &mut planned_objects);
     }
     // VERA's translucent fog lifts the A buffer's near-black concealment, so
@@ -827,7 +831,7 @@ pub(super) fn build_world_instances(
     // the fog. Terrain, overlays and revealed map art stay visible.
     if let (Some(rt), Some(frame)) = (
         match_state.sim_runtime.presentation(),
-        match_state.sim_runtime.frame(),
+        cached_frame.as_deref(),
     ) {
         let sim = &rt.simulation;
         if let Some(viewer) = instances::translucent_fog_viewer(config, match_state, sim) {
@@ -997,7 +1001,7 @@ pub(super) fn build_world_instances(
     let module_field = match (
         match_state.ui_modules.as_ref(),
         match_state.sim_runtime.presentation(),
-        match_state.sim_runtime.frame(),
+        cached_frame.as_deref(),
     ) {
         (Some(ui), Some(runtime), Some(frame)) => {
             let sim = &runtime.simulation;
@@ -1346,12 +1350,18 @@ pub(super) fn update_minimap(
 ) {
     let full_visibility = match_state.sandbox_full_visibility;
     let translucent_fog = config.translucent_fog_enabled();
-    let beacon_draws = crate::app::match_runtime::beacons::draws(match_state);
+    let beacon_draws = crate::app::match_runtime::beacons::draws(
+        &match_state.match_presentation.beacons,
+        &match_state.sim_runtime,
+    );
+    let cached_frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
     let presentation = &mut match_state.match_presentation;
     if let (Some(minimap), Some(runtime), Some(frame)) = (
         presentation.minimap.as_mut(),
         match_state.sim_runtime.presentation(),
-        match_state.sim_runtime.frame(),
+        cached_frame.as_deref(),
     ) {
         let transaction = super::minimap_transaction::present_minimap_frame(minimap, |minimap| {
             // F10 cone: render-feed reads go through SimView getters. The
@@ -1480,11 +1490,14 @@ pub(super) fn build_ui_instances(
     // camera's zoom, `docs/en/zoom-one-pass.md`). Pre-scaling individual spans
     // here would quantize them twice, distorting dash spacing and node
     // borders at fractional zoom.
+    let cached_frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
     let mut designations = std::collections::HashMap::new();
     if !match_state.input.planning.active()
         && let (Some(runtime), Some(frame)) = (
             match_state.sim_runtime.presentation(),
-            match_state.sim_runtime.frame(),
+            cached_frame.as_deref(),
         )
     {
         // Health 0 skips only the CaptureManager links (`0x006D47A4` jumps
@@ -1537,7 +1550,7 @@ pub(super) fn build_ui_instances(
             .sim_runtime
             .presentation()
             .map(|rt| &rt.simulation),
-        match_state.sim_runtime.frame(),
+        cached_frame.as_deref(),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         match_state
             .match_presentation
@@ -1559,7 +1572,7 @@ pub(super) fn build_ui_instances(
                 .sim_runtime
                 .presentation()
                 .map(|rt| &rt.simulation),
-            match_state.sim_runtime.frame(),
+            cached_frame.as_deref(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -1654,7 +1667,10 @@ fn build_beacon_instances(match_state: &MatchState) -> Vec<Vec<SpriteInstance>> 
     };
     let mut rows = vec![Vec::new(); art.house_count()];
     let frame = runtime.simulation.session().binary_frame();
-    for beacon in crate::app::match_runtime::beacons::draws(match_state) {
+    for beacon in crate::app::match_runtime::beacons::draws(
+        &match_state.match_presentation.beacons,
+        &match_state.sim_runtime,
+    ) {
         if let (Some(row), Some(instance)) = (
             rows.get_mut(beacon.house),
             art.tactical_instance(&beacon, frame),
@@ -1946,7 +1962,10 @@ pub(super) fn build_sidebar_instances(
                 .sim_runtime
                 .presentation()
                 .map(|rt| &rt.simulation);
-            let frame = match_state.sim_runtime.frame();
+            let cached_frame = match_state
+                .match_presentation
+                .frame(&match_state.sim_runtime);
+            let frame = cached_frame.as_deref();
             let player = crate::app::input::commands::preferred_local_owner_name(match_state);
             let player =
                 sim.and_then(|sim| player.as_deref().and_then(|name| sim.interner().get(name)));

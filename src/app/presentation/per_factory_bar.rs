@@ -436,7 +436,7 @@ fn refresh_layout(renderer: &RendererState, parts: &mut BarParts<'_>) {
             .set_factory_scope(Vec::new());
         return;
     }
-    parts.sim.ensure_frame();
+    parts.presentation.ensure_frame(parts.sim);
     let selected_order = per_factory::selected_ids(parts.sim, parts.input);
     let six_tabs = parts.six_tabs;
     follow_selection_tab(parts.presentation, six_tabs, &slots, &selected_order);
@@ -1050,12 +1050,12 @@ pub(crate) fn build_instances(
         // bar, else the selected ones.
         let on_bar = layout.area.contains(cursor.0, cursor.1);
         let rules = presentation.map(|rt| &rt.resources.rules);
-        if let (Some(frame), Some(rules)) = (parts.sim.frame(), rules) {
+        if let (Some(frame), Some(rules)) = (parts.presentation.frame(parts.sim), rules) {
             for tile in layout.tiles.iter().filter(|tile| on_bar || tile.selected) {
                 draw_map_tag(
                     &mut huds,
                     &paint,
-                    frame,
+                    &frame,
                     rules,
                     parts.input,
                     tile,

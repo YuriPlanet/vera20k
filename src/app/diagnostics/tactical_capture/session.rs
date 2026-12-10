@@ -638,7 +638,7 @@ impl TacticalCaptureSession {
 
     fn advance_exact_step(&mut self, state: &mut AppState) -> Result<()> {
         let receipt =
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)
                 .context("advance hidden tactical production step")?;
         self.exact_step_receipts.push(receipt);
         Ok(())

@@ -30,7 +30,7 @@ use crate::sim::replay::ReplayLog;
 pub(crate) struct MatchDiagnosticsState {
     /// The active diagnostic segment; `None` between segments. Opened lazily
     /// by the frame loop, closed by the lifecycle flush points above.
-    pub(crate) replay_log: Option<ReplayLog>,
+    replay_log: Option<ReplayLog>,
     command_executions: Option<CommandExecutionLog>,
     /// Diagnostic probe the draw fills through `&AppState`, hence a `RefCell`.
     actor_presentation: std::cell::RefCell<Option<ActorPresentationProbe>>,
@@ -39,6 +39,9 @@ pub(crate) struct MatchDiagnosticsState {
     replay_artifact_sha256: Option<String>,
     /// The startup refusal the active segment already logged.
     replay_startup_refusal: Option<String>,
+    /// Deferred F10/V fog-toggle request when a threaded tick was in flight.
+    #[cfg(feature = "debug-tools")]
+    pending_toggle_reveal: bool,
 }
 
 enum ReplayPlaybackState {
@@ -79,15 +82,25 @@ impl ActorMotionObservation {
         sim: &crate::sim::world::Simulation,
         entity: &crate::sim::game_entity::GameEntity,
     ) -> Self {
-        Self::of_parts(
+        use crate::rules::locomotor_type::LocomotorKind;
+        use crate::sim::movement::track_process::TrackFamily;
+        let (locomotor_kind, drive_track) = match entity.locomotor.as_ref() {
+            Some(locomotor) => {
+                let kind = locomotor.active_kind();
+                let drive = (kind == LocomotorKind::Drive).then(|| {
+                    [
+                        locomotor.track_destination(TrackFamily::Drive),
+                        locomotor.track_head(TrackFamily::Drive),
+                    ]
+                });
+                (Some(kind), drive)
+            }
+            None => (None, None),
+        };
+        Self::from_parts(
             sim.interner().resolve(entity.type_ref()),
-            entity
-                .locomotor
-                .as_ref()
-                .map(|locomotor| {
-                    crate::app::presentation::frame::LocomotorView::of(locomotor, || None)
-                })
-                .as_ref(),
+            locomotor_kind,
+            drive_track,
             entity.foot_speed.native_applied_fraction().bits(),
             crate::sim::movement::motion_query::is_moving(entity),
             (
@@ -97,39 +110,22 @@ impl ActorMotionObservation {
         )
     }
 
-    /// [`Self::read`] of an object's presentation record.
-    pub(crate) fn of_record(
-        sim: &crate::sim::world::Simulation,
-        entity: &crate::app::presentation::frame::ObjectRecord,
-    ) -> Self {
-        Self::of_parts(
-            sim.interner().resolve(entity.type_ref()),
-            entity.locomotor.as_ref(),
-            entity.applied_fraction.bits(),
-            entity.place.moving,
-            (
-                entity.mission.current().raw(),
-                entity.mission.queued().raw(),
-            ),
-        )
-    }
-
-    fn of_parts(
+    pub(crate) fn from_parts(
         actor_type: &str,
-        locomotor: Option<&crate::app::presentation::frame::LocomotorView>,
+        locomotor_kind: Option<crate::rules::locomotor_type::LocomotorKind>,
+        drive_track: Option<[Option<crate::sim::components::DriveCoord>; 2]>,
         bits: u64,
         moving: Option<bool>,
         mission: (i32, i32),
     ) -> Self {
-        let drive = locomotor.and_then(|loco| loco.drive_track());
         Self {
             actor_type: actor_type.to_owned(),
-            locomotor: locomotor.map(|loco| format!("{:?}", loco.active_kind())),
+            locomotor: locomotor_kind.map(|kind| format!("{kind:?}")),
             applied_fraction: f64::from_bits(bits),
             applied_fraction_bits: bits,
             moving,
-            drive_destination: drive.and_then(|[destination, _]| destination),
-            drive_head: drive.and_then(|[_, head]| head),
+            drive_destination: drive_track.and_then(|[destination, _]| destination),
+            drive_head: drive_track.and_then(|[_, head]| head),
             mission,
         }
     }
@@ -275,10 +271,11 @@ impl MatchDiagnosticsState {
             probe.submitted = None;
         }
     }
+
     pub(crate) fn record_actor_draw(
         &self,
-        sim: &crate::sim::world::Simulation,
-        entity: &crate::app::presentation::frame::ObjectRecord,
+        actor: u64,
+        motion: impl FnOnce() -> ActorMotionObservation,
         frame: u32,
         screen: [f32; 2],
         committed_screen: [f32; 2],
@@ -286,16 +283,11 @@ impl MatchDiagnosticsState {
         shp_frame: Option<u16>,
     ) {
         if let Some(probe) = self.actor_presentation.borrow_mut().as_mut()
-            && probe.actor == entity.stable_id()
+            && probe.actor == actor
         {
             probe.committed_screen = committed_screen;
             probe.shp_frame = shp_frame;
-            probe.pending = Some((
-                frame,
-                screen,
-                body,
-                ActorMotionObservation::of_record(sim, entity),
-            ));
+            probe.pending = Some((frame, screen, body, motion()));
         }
     }
     /// A later visibility pass removed this actor from the candidate picture.
@@ -580,6 +572,26 @@ impl MatchDiagnosticsState {
     }
     pub(crate) fn end_command_observation(&mut self) {
         self.command_executions = None;
+    }
+
+    /// Active diagnostic replay log, when recording has started for this segment.
+    pub(crate) fn replay_log(&self) -> Option<&ReplayLog> {
+        self.replay_log.as_ref()
+    }
+
+    /// Mutable access to the active diagnostic replay log, when recording.
+    pub(crate) fn replay_log_mut(&mut self) -> Option<&mut ReplayLog> {
+        self.replay_log.as_mut()
+    }
+
+    #[cfg(feature = "debug-tools")]
+    pub(crate) fn request_toggle_reveal(&mut self) {
+        self.pending_toggle_reveal = true;
+    }
+
+    #[cfg(feature = "debug-tools")]
+    pub(crate) fn take_toggle_reveal(&mut self) -> bool {
+        std::mem::take(&mut self.pending_toggle_reveal)
     }
 
     /// Open before the first frame or scenario service input of this timeline.

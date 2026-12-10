@@ -2,6 +2,7 @@
 //! Native House4FC1EE calls the planner before the outcome sound boundary;
 //! both use the same queue, and no client borrow survives advance_frame.
 
+use super::deferred_effects::{DeferredClientEffects, DeferredEffect};
 use super::sound_dispatch::dispatch_sim_sound_events;
 use crate::app::input::messages::HudMessage;
 use crate::app::input::planning_mode::PlanningInputState;
@@ -15,6 +16,64 @@ use crate::sim::world::{
     ClientWorld, FrameClient, LocalPlanningBoundary, NetworkCommandBoundary, NetworkCommandError,
     OutcomeWaitBoundary, SimSoundEvent, Simulation, SoundBoundary, TacticalRadarBoundary,
 };
+
+/// Write the record a deferred tick collected to the client owners on the main
+/// thread, after the tick, in the order the tick asked.
+pub(crate) fn apply_deferred_effects(
+    deferred: DeferredClientEffects,
+    match_state: &mut crate::app::match_runtime::state::MatchState,
+    sfx_player: &mut Option<SfxPlayer>,
+) {
+    let (outcome_wait, recorded) = deferred.into_parts();
+    match_state.scenario_outcome = outcome_wait;
+    for effect in recorded {
+        match effect {
+            DeferredEffect::TacticalRadar(available) => {
+                crate::app::presentation::building_anim::set_local_tactical_radar(
+                    match_state,
+                    sfx_player,
+                    available,
+                );
+            }
+            DeferredEffect::PlanningLeft => {
+                let rules = match_state
+                    .sim_runtime
+                    .runtime()
+                    .map(|rt| &rt.resources.rules);
+                // The tick already issued the PLANCOMMIT; without a world
+                // this leaves the mode and queues EndPlanningModeSound only.
+                let input = &mut match_state.input;
+                let _ = input.planning.set_active(
+                    false,
+                    None,
+                    rules,
+                    &mut input.selection_state,
+                    &mut match_state.match_audio.sound_events,
+                );
+            }
+            DeferredEffect::ProductionRequestCleared(type_id) => match_state
+                .match_presentation
+                .sidebar_projection
+                .model
+                .clear_production_request(type_id),
+            // Recorded only when the sim emits Ares bounty text, so this runs in every game.
+            DeferredEffect::Bounty(text) => {
+                if let Some(rt) = match_state.sim_runtime.runtime() {
+                    match_state
+                        .match_presentation
+                        .flying_credits
+                        .borrow_mut()
+                        .admit(rt.simulation.client_world(), &rt.resources.rules, text);
+                }
+            }
+            DeferredEffect::FrameChecksum { frame, checksum } => {
+                if let Some((_, checksums)) = match_state.sim_runtime.tick_parts() {
+                    checksums.record_frame_checksum(frame, checksum);
+                }
+            }
+        }
+    }
+}
 
 #[cfg(all(test, tests_app_match))]
 #[path = "planning_defeat_tests.rs"]

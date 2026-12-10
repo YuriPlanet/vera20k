@@ -30,9 +30,6 @@
 use std::any::Any;
 use std::sync::{Arc, Condvar, PoisonError};
 
-use crate::app::presentation::frame::PresentationFrame;
-use crate::app::sidebar_projection::SidebarTypes;
-use crate::render::locomotor_visual::HighTerrainLift;
 use crate::sim::command_queue::{FrameChecksumState, MultiplayerChecksumHistory};
 use crate::sim::runtime::SimRuntime;
 use crate::util::sync::Mutex;
@@ -122,45 +119,63 @@ pub(crate) struct SimHost {
     /// Called by the simulation thread when a job ends, so the frame loop
     /// finishes it without waiting for its next redraw.
     wake: Option<SimWake>,
-    /// What drawing reads (`presentation::frame`), with what capturing it
-    /// cost: captured from the home world on its first read after a write,
-    /// and at [`Self::lend`] for the world the lent tick starts from. Every
-    /// write route empties it.
-    frame: std::cell::OnceCell<CapturedFrame>,
-    /// Every object type the local sidebar has asked of this scenario's
-    /// frames ([`Self::ask_sidebar_types`]), which each frame answers.
-    sidebar_types: SidebarTypes,
-    /// Whether frames capture VERA's Convenience Help status rows
-    /// ([`Self::show_status_rows`]); off, the capture skips them.
-    status_rows: bool,
-    /// The client modules' local looks of objects ([`Self::set_local_looks`]).
-    local_looks: crate::app::presentation::frame::LocalLooks,
-    /// Whether frames capture the status templates' amounts
-    /// ([`Self::capture_status_amounts`]).
-    status_amounts: bool,
-    /// Where frames place buildings on high terrain: the config's
-    /// `[graphics] high_terrain_building_lift`, given at start-up
-    /// ([`Self::new`]) and never changed after. Each frame keeps it for the
-    /// draws that read the frame ([`PresentationFrame::high_terrain_lift`]).
-    high_terrain_lift: HighTerrainLift,
+    /// Monotonic counter bumped on every write, reclaim, install, and removal
+    /// so presentation caches detect changes without sharing state with this
+    /// owner.
+    world_generation: u64,
+    /// Monotonic counter bumped when a scenario is installed or removed.
+    scenario_generation: u64,
+    /// Snapshot of per-factory slots and live entity IDs captured on `lend`
+    /// only when `PerFactoryQueues=yes`, so `input::per_factory` stays free of
+    /// presentation frame types while the world is on the simulation thread.
+    lent_per_factory: Option<LentPerFactorySnapshot>,
     /// Global B04474 and its comparison timer (`FrameChecksumState`):
     /// process state that launch and load retain, written and compared only
     /// inside a multiplayer tick.
     frame_checksums: FrameChecksumState,
 }
 
-/// A host whose frames place buildings as gamemd draws them.
-#[cfg(test)]
+struct LentPerFactorySnapshot {
+    factory_slots: Vec<crate::sim::production::PlayerFactorySlotView>,
+    live_ids: Vec<u64>,
+}
+
+impl LentPerFactorySnapshot {
+    fn capture(runtime: &SimRuntime) -> Option<Self> {
+        let rules = &runtime.resources.rules;
+        if !rules.general.per_factory_queues {
+            return None;
+        }
+        let world = &runtime.simulation;
+        let factory_slots = world
+            .session()
+            .current_house()
+            .map(|owner| world.interner().resolve(owner))
+            .map_or_else(Vec::new, |owner| {
+                crate::sim::production::player_factory_slots_for_owner(world, rules, owner)
+            });
+        let mut live_ids: Vec<u64> = world
+            .entities()
+            .values()
+            .map(crate::sim::game_entity::GameEntity::stable_id)
+            .collect();
+        live_ids.sort_unstable();
+        Some(Self {
+            factory_slots,
+            live_ids,
+        })
+    }
+}
+
 impl Default for SimHost {
     fn default() -> Self {
-        Self::new(HighTerrainLift::Native)
+        Self::new()
     }
 }
 
 impl SimHost {
-    /// The process's host, with nothing installed. Its frames place
-    /// buildings on high terrain as `high_terrain_lift` says.
-    pub(crate) fn new(high_terrain_lift: HighTerrainLift) -> Self {
+    /// The process's host, with nothing installed.
+    pub(crate) fn new() -> Self {
         Self {
             runtime: None,
             dominator_ripples: Default::default(),
@@ -177,14 +192,39 @@ impl SimHost {
             lend_cost: None,
             copy_cost: Duration::default(),
             wake: None,
-            frame: Default::default(),
-            sidebar_types: SidebarTypes::default(),
-            status_rows: false,
-            local_looks: Default::default(),
-            status_amounts: false,
-            high_terrain_lift,
+            world_generation: 1,
+            scenario_generation: 1,
+            lent_per_factory: None,
             frame_checksums: FrameChecksumState::default(),
         }
+    }
+
+    /// Monotonic generation bumped on every mutation or replacement of the
+    /// installed world.
+    pub(crate) fn world_generation(&self) -> u64 {
+        self.world_generation
+    }
+
+    /// Monotonic generation bumped whenever a scenario is installed or taken.
+    pub(crate) fn scenario_generation(&self) -> u64 {
+        self.scenario_generation
+    }
+
+    /// Cached local factory slots for a lent tick when `PerFactoryQueues=yes`.
+    pub(crate) fn lent_factory_slots(
+        &self,
+    ) -> Option<&[crate::sim::production::PlayerFactorySlotView]> {
+        self.lent_per_factory
+            .as_ref()
+            .map(|snapshot| snapshot.factory_slots.as_slice())
+    }
+
+    /// Whether `id` was alive at the start of the current lent tick (when
+    /// `PerFactoryQueues=yes` captured a snapshot).
+    pub(crate) fn lent_entity_alive(&self, id: u64) -> Option<bool> {
+        self.lent_per_factory
+            .as_ref()
+            .map(|snapshot| snapshot.live_ids.binary_search(&id).is_ok())
     }
 
     /// The installed scenario's runtime, for reading: the published frame
@@ -320,6 +360,12 @@ impl SimHost {
         self.ended.is_some()
     }
 
+    /// Reclaim any prior lent job so a caller can capture the home world's
+    /// presentation frame before [`Self::lend`].
+    pub(crate) fn reclaim_for_lend(&mut self) {
+        self.reclaim(true);
+    }
+
     /// Run `job` on the simulation thread with the runtime, publishing the
     /// world as it is now. Reads serve that frame until a write takes the
     /// runtime back. Returns false, running nothing, when no runtime is
@@ -335,9 +381,10 @@ impl SimHost {
         }
         // The frame drawn while the tick runs is the world as it finds it.
         let copy_started = Instant::now();
-        self.capture_frame(true);
+        self.ensure_presentation_copy();
         self.copy_cost = copy_started.elapsed();
         let runtime = self.runtime.take().expect("installed runtime");
+        self.lent_per_factory = LentPerFactorySnapshot::capture(&runtime);
         self.worker
             .get_or_insert_with(SimWorker::spawn)
             .jobs
@@ -351,17 +398,12 @@ impl SimHost {
     /// did not overlap; common ones are worth finding.
     fn report_early_returns(&mut self) {
         if self.lent_jobs > 0 {
-            if let Some(captured) = self.frame.get_mut() {
-                self.snapshot_costs.count_capture(captured.capture.take());
-            }
             let costs = std::mem::take(&mut self.snapshot_costs);
             log::info!(
                 "Simulation thread: {} of the last {} ticks were taken back early; \
-                 frame capture {:.3} ms mean over {}, world copy {:.3} ms mean over {}",
+                 world copy {:.3} ms mean over {}",
                 self.early_returns,
                 self.lent_jobs,
-                costs.capture_ms(),
-                costs.captures,
                 costs.copy_ms(),
                 costs.copies,
             );
@@ -377,6 +419,7 @@ impl SimHost {
             return;
         }
         self.lent = false;
+        self.lent_per_factory = None;
         self.early_returns += u32::from(early);
         let wait_started = Instant::now();
         let (runtime, result, cpu) = match self.ended.take() {
@@ -479,125 +522,28 @@ impl SimHost {
         self.runtime.as_mut()
     }
 
-    /// Drop the frame and the world copy: the world may change. The copy's
-    /// world is kept for the next copy to bring up to date
+    /// Drop the world copy and advance `world_generation`: the world may
+    /// change. The copy's world is kept for the next copy to bring up to date
     /// (`Simulation::presentation_copy`).
     fn forget_frame(&mut self) {
-        if let Some(captured) = self.frame.take() {
-            self.snapshot_costs.count_capture(captured.capture);
-            captured.frame.retire();
-        }
+        self.world_generation = self.world_generation.wrapping_add(1);
         if let Some(copy) = self.presentation.take() {
             self.spare = Some(copy.simulation);
         }
     }
 
-    /// Capture the frame of the home world before a draw, and in debug
-    /// builds the world copy too, so every draw reads a lent tick's view of
-    /// the world. A lent runtime keeps the frame its tick found.
-    pub(crate) fn ensure_frame(&mut self) {
-        if !self.lent {
-            self.capture_frame(cfg!(debug_assertions));
-        }
-    }
-
-    /// Capture the frame of the home runtime, and with `world` its Display
-    /// members and the copy of the world drawing reads beside it.
-    fn capture_frame(&mut self, world: bool) {
-        let _ = self.frame();
-        if world
-            && self.presentation.is_none()
-            && let (Some(captured), Some(runtime)) = (self.frame.get(), self.runtime.as_mut())
+    /// Ensure the presentation copy of the home world exists, reusing the
+    /// spare allocation when available.
+    pub(crate) fn ensure_presentation_copy(&mut self) {
+        if self.presentation.is_none()
+            && let Some(runtime) = self.runtime.as_mut()
         {
-            // The cursor's pick and every draw read the Display members. Filed
-            // now, while the pool is idle, no draw beside the lent tick files
-            // them on the pool the tick works on.
-            captured.frame.display_members(&runtime.simulation);
             let viewer = runtime.simulation.session().current_house();
             let reuse = self.spare.take();
             let started = Instant::now();
             self.presentation = Some(Box::new(runtime.presentation_copy(viewer, reuse)));
             self.snapshot_costs.copy += started.elapsed();
             self.snapshot_costs.copies += 1;
-        }
-    }
-
-    /// What drawing reads of the objects: the frame the lent tick started
-    /// from, else the home world's, captured on its first read since the
-    /// last write.
-    pub(crate) fn frame(&self) -> Option<&PresentationFrame> {
-        if self.lent {
-            return self.frame.get().map(|captured| captured.frame.as_ref());
-        }
-        let runtime = self.runtime.as_ref()?;
-        let captured = self.frame.get_or_init(|| {
-            let started = Instant::now();
-            let frame = Box::new(PresentationFrame::capture_with_looks(
-                runtime,
-                &self.sidebar_types,
-                self.status_rows,
-                &self.local_looks,
-                self.status_amounts,
-                self.high_terrain_lift,
-            ));
-            CapturedFrame {
-                frame,
-                capture: Some(started.elapsed()),
-            }
-        });
-        Some(captured.frame.as_ref())
-    }
-
-    /// Have every frame of this scenario answer the local sidebar's `types`
-    /// too (`SidebarModel::asked_types`). A home frame captured
-    /// without one of them is dropped, so the next read captures it; a lent
-    /// tick's frame stands, as the sidebar adds types only from a tick that
-    /// has come back.
-    pub(crate) fn ask_sidebar_types(&mut self, types: &SidebarTypes) {
-        if self.sidebar_types.covers(types) {
-            return;
-        }
-        self.sidebar_types = self.sidebar_types.union(types);
-        if !self.lent {
-            self.forget_frame();
-        }
-    }
-
-    /// Have frames capture VERA's Convenience Help status rows, or stop.
-    /// A home frame captured the other way is dropped, so the next read
-    /// captures it; a lent tick's frame stands until the tick comes back.
-    /// Have frames carry the client modules' local looks of objects
-    /// (`ui_modules`, `Decoration`). A home frame captured with others is
-    /// dropped; a lent tick's frame stands until the tick comes back.
-    pub(crate) fn set_local_looks(&mut self, looks: crate::app::presentation::frame::LocalLooks) {
-        if self.local_looks == looks {
-            return;
-        }
-        self.local_looks = looks;
-        if !self.lent {
-            self.forget_frame();
-        }
-    }
-
-    /// Have frames capture the amounts the client modules' status templates
-    /// read (`ui_modules::status`), or stop.
-    pub(crate) fn capture_status_amounts(&mut self, on: bool) {
-        if self.status_amounts == on {
-            return;
-        }
-        self.status_amounts = on;
-        if !self.lent {
-            self.forget_frame();
-        }
-    }
-
-    pub(crate) fn show_status_rows(&mut self, on: bool) {
-        if self.status_rows == on {
-            return;
-        }
-        self.status_rows = on;
-        if !self.lent {
-            self.forget_frame();
         }
     }
 
@@ -655,6 +601,8 @@ impl SimHost {
             self.dominator_ripples.resume_in(&mut incoming.simulation);
         }
         self.runtime = runtime;
+        self.world_generation = self.world_generation.wrapping_add(1);
+        self.scenario_generation = self.scenario_generation.wrapping_add(1);
         // The first copy of the world is a whole one, tens of milliseconds
         // at 20,000 objects. Taken while the scenario loads, the first lent
         // tick only brings it up to date.
@@ -673,7 +621,8 @@ impl SimHost {
         self.job_result = None;
         self.lend_cost = None;
         self.forget_frame();
-        self.sidebar_types = SidebarTypes::default();
+        self.scenario_generation = self.scenario_generation.wrapping_add(1);
+        self.lent_per_factory = None;
         self.spare = None;
         let mut runtime = self.runtime.take()?;
         self.dominator_ripples.take_from(&mut runtime.simulation);
@@ -701,40 +650,15 @@ pub(crate) fn home_answer<T: Clone>(
     answer
 }
 
-/// A captured presentation frame and what capturing it cost this thread.
-struct CapturedFrame {
-    frame: Box<PresentationFrame>,
-    /// The capture's time; `None` once [`SimHost::snapshot_costs`] counts
-    /// it, when the frame is dropped ([`SimHost::forget_frame`]) or the
-    /// costs are reported ([`SimHost::report_early_returns`]), whichever
-    /// comes first.
-    capture: Option<Duration>,
-}
-
-/// What the presentation snapshots cost this thread since the last report
+/// What the world presentation copies cost this thread since the last report
 /// ([`SimHost::report_early_returns`]).
 #[derive(Clone, Copy, Debug, Default)]
 struct SnapshotCosts {
-    capture: Duration,
-    captures: u32,
     copy: Duration,
     copies: u32,
 }
 
 impl SnapshotCosts {
-    /// Counts a frame's capture that took `took`; `None` for one counted
-    /// already.
-    fn count_capture(&mut self, took: Option<Duration>) {
-        if let Some(took) = took {
-            self.capture += took;
-            self.captures += 1;
-        }
-    }
-
-    fn capture_ms(self) -> f64 {
-        self.capture.as_secs_f64() * 1000.0 / f64::from(self.captures.max(1))
-    }
-
     fn copy_ms(self) -> f64 {
         self.copy.as_secs_f64() * 1000.0 / f64::from(self.copies.max(1))
     }

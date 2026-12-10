@@ -1110,7 +1110,7 @@ mod tests {
         // RGB565 presentation.
         let shared = include_str!("shell_pass.rs");
         let encoder = &shared[shared
-            .find("pub(crate) fn encode_shell_pass")
+            .find("pub fn encode_shell_pass")
             .expect("shared encoder")..];
         let source_view = encoder
             .find("shell_surface_presenter.source_render_view()")

@@ -65,6 +65,14 @@ pub(crate) struct DeferredClientEffects {
     recorded: Vec<DeferredEffect>,
 }
 
+/// `Planning__EndMode` commit command (`PLANCOMMIT`) for the local command
+/// house, when one exists.
+pub(crate) fn plan_commit_command(sim: ClientWorld<'_>) -> Option<CommandEnvelope> {
+    let owner = sim.control_projection().local_command_house()?;
+    let record = sim.encode_plan_commit_record(owner)?;
+    Some(CommandEnvelope::synchronized(record, sim.session().tick()))
+}
+
 impl DeferredClientEffects {
     /// Whether the next ordinary offline frame can run without the lent
     /// owners. The simulation thread ticks this way, and so does every such
@@ -72,18 +80,18 @@ impl DeferredClientEffects {
     /// needs its exchange, which only [`Self::hands_off_queue`] leaves to the
     /// main thread.
     pub(crate) fn applies(
-        match_state: &crate::app::match_runtime::state::MatchState,
+        sim_runtime: &super::sim_host::SimHost,
+        has_live_network: bool,
         replaying: bool,
         observing_commands: bool,
         initial_save: bool,
     ) -> bool {
-        match_state.sim_runtime.thread_enabled()
+        sim_runtime.thread_enabled()
             && !replaying
             && !observing_commands
             && !initial_save
-            && match_state.live_network.is_none()
-            && !match_state
-                .sim_runtime
+            && !has_live_network
+            && !sim_runtime
                 .runtime()
                 .is_some_and(|runtime| runtime.simulation.session().game_mode().is_network())
     }
@@ -130,61 +138,11 @@ impl DeferredClientEffects {
         &self.recorded
     }
 
-    /// Write the record to the client owners on the main thread, after the
-    /// tick, in the order the tick asked.
-    pub(crate) fn apply(
-        self,
-        match_state: &mut crate::app::match_runtime::state::MatchState,
-        sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
-    ) {
-        match_state.scenario_outcome = self.outcome_wait;
-        for effect in self.recorded {
-            match effect {
-                DeferredEffect::TacticalRadar(available) => {
-                    crate::app::presentation::building_anim::set_local_tactical_radar(
-                        match_state,
-                        sfx_player,
-                        available,
-                    );
-                }
-                DeferredEffect::PlanningLeft => {
-                    let rules = match_state
-                        .sim_runtime
-                        .runtime()
-                        .map(|rt| &rt.resources.rules);
-                    // The tick already issued the PLANCOMMIT; without a world
-                    // this leaves the mode and queues EndPlanningModeSound only.
-                    let input = &mut match_state.input;
-                    let _ = input.planning.set_active(
-                        false,
-                        None,
-                        rules,
-                        &mut input.selection_state,
-                        &mut match_state.match_audio.sound_events,
-                    );
-                }
-                DeferredEffect::ProductionRequestCleared(type_id) => match_state
-                    .match_presentation
-                    .sidebar_projection
-                    .model
-                    .clear_production_request(type_id),
-                // Recorded only when the sim emits Ares bounty text, so this runs in every game.
-                DeferredEffect::Bounty(text) => {
-                    if let Some(rt) = match_state.sim_runtime.runtime() {
-                        match_state
-                            .match_presentation
-                            .flying_credits
-                            .borrow_mut()
-                            .admit(rt.simulation.client_world(), &rt.resources.rules, text);
-                    }
-                }
-                DeferredEffect::FrameChecksum { frame, checksum } => {
-                    if let Some((_, checksums)) = match_state.sim_runtime.tick_parts() {
-                        checksums.record_frame_checksum(frame, checksum);
-                    }
-                }
-            }
-        }
+    /// Consume the recorded outcome wait and deferred client effects so the
+    /// main thread's entry driver (`frame_effects::apply_deferred_effects`)
+    /// can apply them in order.
+    pub(crate) fn into_parts(self) -> (Option<ScenarioOutcomeVoiceWait>, Vec<DeferredEffect>) {
+        (self.outcome_wait, self.recorded)
     }
 }
 
@@ -238,7 +196,7 @@ impl LocalPlanningBoundary for DeferredClientEffects {
             return None;
         }
         self.record(DeferredEffect::PlanningLeft);
-        crate::app::input::planning_mode::plan_commit_command(sim)
+        plan_commit_command(sim)
     }
 
     fn planning_active(&self) -> bool {
@@ -334,7 +292,7 @@ mod tests {
         let commit = effects.leave_planning(sim.client_world(), rules);
         assert_eq!(
             commit,
-            crate::app::input::planning_mode::plan_commit_command(sim.client_world()),
+            plan_commit_command(sim.client_world()),
             "the same PLANCOMMIT the lent planner issues"
         );
         assert!(!effects.planning_active());

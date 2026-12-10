@@ -382,115 +382,60 @@ pub(crate) fn post_selection_navigation_text(
 }
 
 /// Local message facts share one ordered projection with the Supers' lines.
-/// Admission/shortfall guard belongs to House, not to this presentation enum.
-/// Native caller arguments: tools/spatial_oracle/house_power_consumers.py;
-/// shared MessageDelay controls: trigger_action_values.json/localized_message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HudMessage {
-    LowPower,
-    SuperWeapon(&'static str),
-    /// The configured label/style is resolved from its type at presentation.
-    AresSuperWeaponRefused(crate::sim::intern::InternedId),
-    /// SWTypeExt::PrintMessage10033BD0 of one `Message.*` label, with the
-    /// House its Message.FirerColor would use (None: Gold).
-    AresSuperWeaponMessage {
-        sw_type: crate::sim::intern::InternedId,
-        message: crate::rules::superweapon_type::AresSuperWeaponMessage,
-        firer: Option<crate::sim::intern::InternedId>,
-    },
-    /// A captured tech building's `Message.Lost`/`Message.Capture` label
-    /// (Ares `BuildingClass_ChangeOwnership_Tech @ 10013E40`'s PrintMessage
-    /// lambda): PlayerPtr's colour, MessageDelay through the CRT `_ftol2`
-    /// (`100772B0`), silent 0.
-    AresTechCaptureLabel(crate::sim::intern::InternedId),
-    /// MPlayer_Defeated's line for a non-observer House (`0x004FC271`,
-    /// `0x004FC34F`).
-    PlayerDefeated(crate::sim::intern::InternedId),
-    /// GAMESPEED's `TXT_PLAYER_CHANGED_SPEED` for a House other than
-    /// PlayerPtr: its UI name in its scheme `+0x16054`, style 4046,
-    /// MessageDelay buckets (`0x004C79A1..0x004C79EF`).
-    PlayerChangedSpeed(crate::sim::intern::InternedId),
-    /// MakeAlly's `TXT_HAS_ALLIED` or MakeEnemy's `TXT_AT_WAR` (owner,
-    /// other) in the owner's HouseType colour (`0x004F9D4E..0x004F9DFC`,
-    /// `0x004FA0E4..0x004FA175`).
-    Alliance {
-        owner: crate::sim::intern::InternedId,
-        other: crate::sim::intern::InternedId,
-        formed: bool,
-    },
-    /// PlaceBeacon's `TXT_BEACON_HELP1`/`2` for the local House's beacon
-    /// (`0x00430CF9..0x00430D69`): PlayerPtr's scheme `+0x16054`, style
-    /// 4046, `0xE1` buckets, silent 0.
-    BeaconHelp(&'static str),
-    /// VERA's optional detailed EVA text (`[VERA] DetailedEvaText=`, default
-    /// off): one line naming the object an EVA voice spoke about without
-    /// naming it. The audio dispatch arm that admitted the voice collects it,
-    /// so text and voice share every gate. `label` selects the VERA template;
-    /// `type_id` is the sim's own type, never a lookup or a guess.
-    EvaObjectLine {
-        label: &'static str,
-        type_id: crate::sim::intern::InternedId,
-    },
-    /// VERA's optional detailed EVA text for an alert with no single subject
-    /// object (base/harvester under attack, infiltration, new construction).
-    /// Unlike [`Self::EvaObjectLine`] it names no type, so the sim event need
-    /// not carry an id. `label` selects the VERA template, resolved verbatim.
-    EvaTextLine {
-        label: &'static str,
-    },
+pub(crate) use crate::app::match_runtime::hud_message::HudMessage;
+
+fn hud_message_csf_key(message: HudMessage) -> Option<&'static str> {
+    Some(match message {
+        HudMessage::AresSuperWeaponRefused(_)
+        | HudMessage::AresSuperWeaponMessage { .. }
+        | HudMessage::AresTechCaptureLabel(_) => return None,
+        HudMessage::LowPower => "TXT_LOW_POWER", // original House4F8D4A
+        HudMessage::SuperWeapon(key) | HudMessage::BeaconHelp(key) => key,
+        HudMessage::PlayerDefeated(_) => "TXT_PLAYER_DEFEATED",
+        HudMessage::PlayerChangedSpeed(_) => "TXT_PLAYER_CHANGED_SPEED",
+        HudMessage::Alliance { formed: true, .. } => "TXT_HAS_ALLIED",
+        HudMessage::Alliance { formed: false, .. } => "TXT_AT_WAR",
+        HudMessage::EvaObjectLine { .. } | HudMessage::EvaTextLine { .. } => return None,
+    })
 }
 
-impl HudMessage {
-    fn csf_key(self) -> Option<&'static str> {
-        Some(match self {
-            Self::AresSuperWeaponRefused(_)
-            | Self::AresSuperWeaponMessage { .. }
-            | Self::AresTechCaptureLabel(_) => return None,
-            Self::LowPower => "TXT_LOW_POWER", // original House4F8D4A
-            Self::SuperWeapon(key) | Self::BeaconHelp(key) => key,
-            Self::PlayerDefeated(_) => "TXT_PLAYER_DEFEATED",
-            Self::PlayerChangedSpeed(_) => "TXT_PLAYER_CHANGED_SPEED",
-            Self::Alliance { formed: true, .. } => "TXT_HAS_ALLIED",
-            Self::Alliance { formed: false, .. } => "TXT_AT_WAR",
-            Self::EvaObjectLine { .. } | Self::EvaTextLine { .. } => return None,
-        })
-    }
-
-    fn timeout_ms(self, rules: &crate::rules::ruleset::RuleSet) -> Option<u64> {
-        match self {
-            // House4F8D20..31 uses the same MessageDelay*900/ftol as
-            // TAction11; these are 16 ms clock buckets, never speed normalized.
-            Self::LowPower
-            | Self::PlayerDefeated(_)
-            | Self::PlayerChangedSpeed(_)
-            | Self::Alliance { .. } => {
-                message_delay_timeout_ms(rules.general.message_delay_minutes)
-            }
-            Self::SuperWeapon(_) => Some(SUPER_WEAPON_MESSAGE_TIMEOUT_MS),
-            Self::AresSuperWeaponRefused(_)
-            | Self::AresSuperWeaponMessage { .. }
-            | Self::AresTechCaptureLabel(_) => {
-                ares_message_delay_timeout_ms(rules.general.message_delay_minutes)
-            }
-            Self::BeaconHelp(_) => Some(BEACON_HELP_TIMEOUT_MS),
-            // `post_hud_message` posts these through `post_eva_text`.
-            Self::EvaObjectLine { .. } | Self::EvaTextLine { .. } => None,
+fn hud_message_timeout_ms(
+    message: HudMessage,
+    rules: &crate::rules::ruleset::RuleSet,
+) -> Option<u64> {
+    match message {
+        // House4F8D20..31 uses the same MessageDelay*900/ftol as
+        // TAction11; these are 16 ms clock buckets, never speed normalized.
+        HudMessage::LowPower
+        | HudMessage::PlayerDefeated(_)
+        | HudMessage::PlayerChangedSpeed(_)
+        | HudMessage::Alliance { .. } => {
+            message_delay_timeout_ms(rules.general.message_delay_minutes)
         }
+        HudMessage::SuperWeapon(_) => Some(SUPER_WEAPON_MESSAGE_TIMEOUT_MS),
+        HudMessage::AresSuperWeaponRefused(_)
+        | HudMessage::AresSuperWeaponMessage { .. }
+        | HudMessage::AresTechCaptureLabel(_) => {
+            ares_message_delay_timeout_ms(rules.general.message_delay_minutes)
+        }
+        HudMessage::BeaconHelp(_) => Some(BEACON_HELP_TIMEOUT_MS),
+        // `post_hud_message` posts these through `post_eva_text`.
+        HudMessage::EvaObjectLine { .. } | HudMessage::EvaTextLine { .. } => None,
     }
+}
 
-    fn post(
-        self,
-        rules: &crate::rules::ruleset::RuleSet,
-        rgb: [f32; 3],
-    ) -> Option<crate::ui::messages::MessagePost<'static>> {
-        Some(crate::ui::messages::MessagePost {
-            prefix: None,
-            text: self.csf_key()?,
-            rgb,
-            timeout_ms: self.timeout_ms(rules),
-            silent: false,
-        })
-    }
+fn hud_message_post(
+    message: HudMessage,
+    rules: &crate::rules::ruleset::RuleSet,
+    rgb: [f32; 3],
+) -> Option<crate::ui::messages::MessagePost<'static>> {
+    Some(crate::ui::messages::MessagePost {
+        prefix: None,
+        text: hud_message_csf_key(message)?,
+        rgb,
+        timeout_ms: hud_message_timeout_ms(message, rules),
+        silent: false,
+    })
 }
 
 fn message_delay_timeout_ms(delay: crate::util::native_x87::NativeF64Bits) -> Option<u64> {
@@ -750,7 +695,7 @@ pub(crate) fn post_hud_message(
                 &match_state.match_presentation.house_color_map,
                 Some(&rules.color_schemes),
             ),
-            timeout_ms: message.timeout_ms(rules),
+            timeout_ms: hud_message_timeout_ms(message, rules),
             silent: false,
         };
         post_localized_message(
@@ -810,7 +755,7 @@ pub(crate) fn post_hud_message(
         );
         return;
     }
-    let Some(key) = message.csf_key() else {
+    let Some(key) = hud_message_csf_key(message) else {
         return;
     };
     if let HudMessage::PlayerDefeated(house) | HudMessage::PlayerChangedSpeed(house) = message {
@@ -859,7 +804,7 @@ pub(crate) fn post_hud_message(
         &match_state.match_presentation.house_color_map,
         Some(&rules.color_schemes),
     );
-    if let Some(post) = message.post(rules, rgb) {
+    if let Some(post) = hud_message_post(message, rules, rgb) {
         post_localized_message(
             platform,
             renderer,
@@ -1843,8 +1788,16 @@ pub(crate) fn show_status_notices(
     };
     let rgb = grey_rgb(rules);
     let delay_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
-    let network = crate::app::match_runtime::network_match::recovery_notice(frontend, match_state)
-        .map(crate::i18n::tr);
+    let now_u32 = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
+    let pass_lapsed =
+        crate::app::shell_wol::relay_pass_lapsed(frontend.wol.as_ref(), now_u32);
+    let network = crate::app::match_runtime::network_match::recovery_notice(
+        match_state.live_network.as_ref(),
+        &match_state.sim_runtime,
+        now_u32,
+        pass_lapsed,
+    )
+    .map(crate::i18n::tr);
     let pause = crate::app::input::pause_menu::multiplayer_control(match_state)
         .and_then(|control| control.status)
         .map(crate::i18n::tr);
@@ -2856,7 +2809,7 @@ mod tests {
             );
             let buckets = message["duration"].as_i64().unwrap();
             assert_eq!(
-                HudMessage::LowPower.timeout_ms(&rules),
+                hud_message_timeout_ms(HudMessage::LowPower, &rules),
                 (buckets != -1).then(|| u64::try_from(buckets).unwrap_or(0) * 16),
                 "House and Action11 share the native conversion"
             );
@@ -3046,7 +2999,7 @@ mod tests {
             &colors,
             Some(&retail.rules.color_schemes),
         );
-        let post = HudMessage::LowPower.post(&retail.rules, rgb).unwrap();
+        let post = hud_message_post(HudMessage::LowPower, &retail.rules, rgb).unwrap();
         assert!(post.prefix.is_none());
         assert_eq!(post.text, "TXT_LOW_POWER");
         assert_eq!(post.silent, args[6] != 0);

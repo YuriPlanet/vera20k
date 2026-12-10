@@ -554,7 +554,7 @@ impl OpeningCapture {
             self.target
         );
         let receipt =
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)
                 .context("advance exact ordinary campaign production frame")?;
         // A load installs another frame; the next step starts exactly there.
         let expected = self.loaded_frame.take().or_else(|| {
@@ -672,7 +672,7 @@ impl OpeningCapture {
         // availability. Freezing before it leaves the newly installed radar
         // housing offline, even though its live alert array loaded correctly.
         let receipt =
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)?;
         let mut expected = crate::render::radar::ClientRadarEvents::from_saved(before.clone())?;
         expected.advance_to_frame(
             receipt.tick_after,

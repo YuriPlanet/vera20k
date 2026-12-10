@@ -2299,7 +2299,7 @@ impl BattleOpening {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         frame: u32,
     ) -> Result<()> {
-        let Some(log) = &match_state.match_diagnostics.replay_log else {
+        let Some(log) = match_state.match_diagnostics.replay_log() else {
             return Ok(());
         };
         ensure!(

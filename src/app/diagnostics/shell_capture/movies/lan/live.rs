@@ -1466,7 +1466,7 @@ impl LiveLanCapture {
             if !state.match_state.sim_runtime.pass_may_run(true) {
                 return Ok(());
             }
-            crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+            crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
         }
         if self.battle.is_none() && self.mass.is_none() && self.latency.is_none() {
             let simulation = &state
@@ -1552,8 +1552,7 @@ impl LiveLanCapture {
             let replay = state
                 .match_state
                 .match_diagnostics
-                .replay_log
-                .as_ref()
+                .replay_log()
                 .context("running match diagnostic replay")?;
             self.simulation_hashes =
                 recorded_simulation_hashes(replay, Some(u64::from(required_frames)))?;
@@ -2051,7 +2050,7 @@ fn terminal_simulation_receipt(
         "multiplayer result has no terminal score snapshot"
     );
     let saved_replay;
-    let replay = if let Some(replay) = match_state.match_diagnostics.replay_log.as_ref() {
+    let replay = if let Some(replay) = match_state.match_diagnostics.replay_log() {
         replay
     } else {
         saved_replay = ReplayLog::load(replay_path.context("saved match diagnostic replay")?)?;

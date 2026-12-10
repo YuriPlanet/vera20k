@@ -1673,7 +1673,10 @@ pub(crate) fn build_weapon_wave_instances(
     // registers a wave's weapon (`Wave::with_ares_weapon`).
     let ares = rules.ares();
     let ares_frame = if ares {
-        let Some(frame) = match_state.sim_runtime.frame() else {
+        let Some(frame) = match_state
+            .match_presentation
+            .frame(&match_state.sim_runtime)
+        else {
             return;
         };
         Some(frame)
@@ -1681,7 +1684,7 @@ pub(crate) fn build_weapon_wave_instances(
         None
     };
     let colors = &match_state.match_presentation.house_color_map;
-    let blend = move |wave: &crate::sim::wave::Wave| match ares_frame {
+    let blend = move |wave: &crate::sim::wave::Wave| match &ares_frame {
         Some(frame) => {
             crate::app::presentation::fire_effects::ares_wave_blend(sim, frame, rules, colors, wave)
         }

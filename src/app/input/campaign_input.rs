@@ -94,6 +94,159 @@ fn lock_input(
     input.clear_command_latches();
 }
 
+pub(crate) fn enter_pause(
+    match_state: &mut MatchState,
+    audio: &mut AppAudioRuntime,
+    duration: i32,
+    outermost: bool,
+    wall_ms: u64,
+) {
+    let mode = match_state.session_mode();
+    crate::app::match_runtime::scenario_pause::enter_with_owners(
+        &mut match_state.match_presentation.scenario_pause,
+        &mut match_state.scenario_elapsed_clock,
+        mode,
+        audio.sfx_player.as_mut(),
+        duration,
+        outermost,
+        wall_ms,
+    );
+}
+
+pub(crate) fn resume_pause(
+    screen: &crate::ui::game_screen::GameScreen,
+    match_state: &mut MatchState,
+    audio: &mut AppAudioRuntime,
+    wall_ms: u64,
+) {
+    let elapsed_paused = match_state.elapsed_clock_paused(screen);
+    let audio_paused = match_state.presentation_paused(screen);
+    crate::app::match_runtime::scenario_pause::resume_with_owners(
+        &mut match_state.scenario_elapsed_clock,
+        audio.sfx_player.as_mut(),
+        elapsed_paused,
+        audio_paused,
+        wall_ms,
+    );
+}
+
+/// Main_Tick55D7C2..55D82E: only modes0/5 inspect620. Restored timers
+/// begin at zero (PostRead683571..68358E); a saved timed hold releases on
+/// the first live poll, while untimed holds remain with their existing owner.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn poll_pause(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    audio: &mut AppAudioRuntime,
+    settings: &RetailOptionsProfile,
+    wall_ms: u64,
+) {
+    if crate::app::match_runtime::scenario_pause::timed_pause_due(
+        match_state.session_mode(),
+        &match_state.match_presentation.scenario_pause,
+        &match_state.sim_runtime,
+        wall_ms,
+    ) {
+        apply_pause_service(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            process_assets,
+            strings,
+            audio,
+            settings,
+            crate::sim::replay::ScenarioPauseInput::ExpireTimedPause,
+        );
+    }
+}
+
+/// Ordered external pause ingress shared by timers, Radar and the narrative
+/// barrier. A pause service changes only ScenarioPause684060/684180, so its
+/// change goes to the handlers `sim_tick::apply_trigger_effects` runs for the
+/// same effects, in the same order.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_pause_service(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    audio: &mut AppAudioRuntime,
+    settings: &RetailOptionsProfile,
+    input: crate::sim::replay::ScenarioPauseInput,
+) {
+    use crate::sim::scenario_session::ScenarioPauseChange;
+    let change = crate::app::match_runtime::scenario_pause::apply_pause_transition(
+        &mut match_state.sim_runtime,
+        &mut match_state.match_diagnostics,
+        input,
+    );
+    match change {
+        ScenarioPauseChange::NoEffect => {}
+        ScenarioPauseChange::Pause {
+            duration,
+            outermost,
+            lock_input: should_lock,
+        } => {
+            let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+            enter_pause(match_state, audio, duration, outermost, now);
+            if should_lock {
+                apply_lock_effect(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    process_assets,
+                    strings,
+                    audio,
+                    settings,
+                    true,
+                    false,
+                );
+            }
+        }
+        ScenarioPauseChange::Resume { unlock_input } => {
+            if let Some(was_locked) = unlock_input {
+                apply_lock_effect(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    process_assets,
+                    strings,
+                    audio,
+                    settings,
+                    false,
+                    was_locked,
+                );
+            }
+            let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
+            resume_pause(&frontend.screen, match_state, audio, now);
+        }
+    }
+}
+
 #[cfg(all(test, tests_app_input_a_c))]
 mod tests {
     use crate::app::input::cursor::CursorVisibility;

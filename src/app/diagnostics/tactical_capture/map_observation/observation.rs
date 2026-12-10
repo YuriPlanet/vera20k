@@ -134,7 +134,7 @@ pub(super) fn capture_tooltip(match_state: &MatchState) -> Result<Value> {
         .current_house()
         .context("tooltip observation lost current House")?;
     let input = &match_state.input;
-    let world = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let world = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
         input.cursor_x,
         input.cursor_y,

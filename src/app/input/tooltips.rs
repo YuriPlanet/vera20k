@@ -579,20 +579,23 @@ fn tactical_tip_at_cursor(
     view: crate::sim::runtime::SimView<'_>,
 ) -> String {
     let input = &match_state.input;
-    let world = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let world = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
         input.cursor_x,
         input.cursor_y,
     );
     let source =
         crate::app::input::entity_pick::presented(config, match_state, rules, view.simulation());
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
     tactical_world_tip_text_for_viewer(
         view,
         source,
         strings.table(),
         world,
         input.cursor_coordinates,
-        match_state.sim_runtime.frame(),
+        frame.as_deref(),
     )
 }
 

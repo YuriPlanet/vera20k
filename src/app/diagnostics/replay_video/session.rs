@@ -197,7 +197,7 @@ impl ReplayVideoSession {
             // on its recorded tick clock instead; publish it before the pump
             // so event admission and PCM capture share one timeline.
             state.renderer.video.run_audio_at(self.clock_ms);
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime(
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime(
                 state,
                 self.clock_ms,
                 false,

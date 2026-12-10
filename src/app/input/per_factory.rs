@@ -47,12 +47,8 @@ pub(crate) fn factory_slots(sim: &SimHost) -> Vec<PlayerFactorySlotView> {
     let Some(rules) = rules(sim) else {
         return Vec::new();
     };
-    if let Some(slots) = sim
-        .frame()
-        .and_then(|frame| frame.scene.ui.sidebar())
-        .map(|sidebar| sidebar.factory_slots.clone())
-    {
-        return slots;
+    if let Some(slots) = sim.lent_factory_slots() {
+        return slots.to_vec();
     }
     if sim.is_lent() {
         return Vec::new();
@@ -71,7 +67,7 @@ pub(crate) fn factory_slots(sim: &SimHost) -> Vec<PlayerFactorySlotView> {
 }
 
 /// The selection in its order: the live world's, or while the world is lent
-/// the selection ledger filtered by the frame's live objects.
+/// the selection ledger filtered by the lent snapshot's live objects.
 pub(crate) fn selected_ids(sim: &SimHost, input: &MatchInputState) -> Vec<u64> {
     if !sim.is_lent()
         && let Some(runtime) = sim.runtime()
@@ -83,15 +79,12 @@ pub(crate) fn selected_ids(sim: &SimHost, input: &MatchInputState) -> Vec<u64> {
             input.selection_order_pending,
         );
     }
-    match sim.frame() {
-        Some(frame) => input
-            .selection_order
-            .iter()
-            .copied()
-            .filter(|&id| frame.object(id).is_some())
-            .collect(),
-        None => input.selection_order.clone(),
-    }
+    input
+        .selection_order
+        .iter()
+        .copied()
+        .filter(|&id| sim.lent_entity_alive(id).unwrap_or(true))
+        .collect()
 }
 
 /// The selected factories of every kind among `slots`, sorted; empty when

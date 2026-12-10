@@ -349,7 +349,7 @@ pub(crate) fn super_weapon_pointer_target_at_cursor_is_valid(
     else {
         return false;
     };
-    let world = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let world = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -481,7 +481,7 @@ pub(crate) fn sell_wall_under_cursor_is_eligible(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> bool {
-    let (world_x, world_y) = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let (world_x, world_y) = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -489,7 +489,7 @@ pub(crate) fn sell_wall_under_cursor_is_eligible(
     if visible_object_under_point(config, match_state, rules, world_x, world_y).is_some() {
         return false;
     }
-    let (rx, ry) = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+    let (rx, ry) = crate::app::input::camera::screen_point_to_world_cell(
         match_state,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -590,7 +590,7 @@ pub(crate) fn try_repair_sell_mode_click(
     if !repair && !sell {
         return false;
     }
-    let (world_x, world_y) = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let (world_x, world_y) = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -664,7 +664,7 @@ pub(crate) fn try_repair_sell_mode_click(
             payload,
         );
     } else if sell && object_under_cursor.is_none() {
-        let (rx, ry) = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+        let (rx, ry) = crate::app::input::camera::screen_point_to_world_cell(
             match_state,
             match_state.input.cursor_x,
             match_state.input.cursor_y,
@@ -912,7 +912,7 @@ pub(crate) fn launch_super_weapon_at_cursor(
         return;
     }
 
-    let cell = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+    let cell = crate::app::input::camera::screen_point_to_world_cell(
         match_state,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
