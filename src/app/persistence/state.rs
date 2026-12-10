@@ -9,22 +9,22 @@ use crate::sim::snapshot::storage as save_storage;
 use crate::sim::snapshot::{SnapshotError, SnapshotRestoreError};
 
 /// Process-lifetime save-game state owned by the app persistence domain.
-pub(crate) struct PersistenceState {
+pub struct PersistenceState {
     /// MainTick55DBCD's process-global ABCE08. It is deliberately outside
     /// the saved Scenario and survives a same-mission restart.
     initial_campaign_save_attempted: bool,
     /// The one UI load awaiting its loading frame and subsequent redraw.
-    pub(crate) pending_load: Option<PendingSavedGameLoad>,
-    pub(crate) repository: SaveRepository,
+    pub pending_load: Option<PendingSavedGameLoad>,
+    pub repository: SaveRepository,
     /// The opt-in autosave's schedule (`[VERA] AutosaveMinutes=`).
-    pub(crate) autosave: Autosave,
+    pub autosave: Autosave,
 }
 
 impl PersistenceState {
     /// `save_compression` is the player's `[VERA] SaveCompression=`
     /// (`RetailOptionsProfile::save_compression`): retail saves stay
     /// byte-for-byte unless the player opts in.
-    pub(crate) fn new(save_compression: bool) -> Self {
+    pub fn new(save_compression: bool) -> Self {
         let storage = if save_compression {
             save_storage::StorageMode::Zlib
         } else {
@@ -39,17 +39,17 @@ impl PersistenceState {
     }
 
     /// CampaignDialog52F28B and successful MapSelect5AE126 arm one attempt.
-    pub(crate) fn arm_initial_campaign_save(&mut self) {
+    pub fn arm_initial_campaign_save(&mut self) {
         self.initial_campaign_save_attempted = false;
     }
 
     /// Successful campaign content load67F7C1 suppresses a new initial save.
-    pub(crate) fn loaded_campaign(&mut self) {
+    pub fn loaded_campaign(&mut self) {
         self.initial_campaign_save_attempted = true;
     }
 
     /// 55DBCD..55DC92 stores the latch before IO; failure must not retry each frame.
-    pub(crate) fn take_initial_campaign_save(&mut self, campaign: bool) -> bool {
+    pub fn take_initial_campaign_save(&mut self, campaign: bool) -> bool {
         if !campaign || self.initial_campaign_save_attempted {
             return false;
         }
@@ -57,13 +57,23 @@ impl PersistenceState {
         true
     }
 
-    pub(crate) fn initial_campaign_save_pending(&self, campaign: bool) -> bool {
+    pub fn initial_campaign_save_pending(&self, campaign: bool) -> bool {
         campaign && !self.initial_campaign_save_attempted
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_initial_campaign_save_attempted_for_test(&mut self, attempted: bool) {
+        self.initial_campaign_save_attempted = attempted;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn initial_campaign_save_attempted_for_test(&self) -> bool {
+        self.initial_campaign_save_attempted
     }
 
     /// A one-shot production capture uses its own new directory, so the
     /// ordinary save command cannot replace a player's existing saves.
-    pub(crate) fn isolate_capture_saves(&mut self, directory: &Path) -> std::io::Result<()> {
+    pub fn isolate_capture_saves(&mut self, directory: &Path) -> std::io::Result<()> {
         if self.repository.directory() == directory {
             return Ok(());
         }
@@ -75,24 +85,24 @@ impl PersistenceState {
     }
 }
 
-pub(crate) struct PendingSavedGameLoad {
+pub struct PendingSavedGameLoad {
     path: PathBuf,
     presented: bool,
 }
 
 impl PendingSavedGameLoad {
-    pub(crate) fn new(path: PathBuf) -> Self {
+    pub fn new(path: PathBuf) -> Self {
         Self {
             path,
             presented: false,
         }
     }
 
-    pub(crate) fn is_presented(&self) -> bool {
+    pub fn is_presented(&self) -> bool {
         self.presented
     }
 
-    pub(crate) fn advance(&mut self, present: impl FnOnce() -> bool) -> Option<&Path> {
+    pub fn advance(&mut self, present: impl FnOnce() -> bool) -> Option<&Path> {
         if !self.presented {
             self.presented = present();
             return None;
@@ -102,7 +112,7 @@ impl PendingSavedGameLoad {
 }
 
 #[cfg(feature = "dev-overlays")]
-pub(crate) fn quickload(
+pub fn quickload(
     platform: &crate::app::PlatformState,
     persistence: &mut PersistenceState,
 ) {
@@ -121,7 +131,7 @@ pub(crate) fn quickload(
 
 /// LoadOptions559D60 shows F0 before LoadGame67E440. Returning after that
 /// frame gives the browser a paint opportunity before synchronous restoration.
-pub(crate) fn request_saved_game_load(
+pub fn request_saved_game_load(
     platform: &crate::app::PlatformState,
     persistence: &mut PersistenceState,
     path: PathBuf,
@@ -134,22 +144,22 @@ pub(crate) fn request_saved_game_load(
 
 /// Every failure that can prevent an in-scenario snapshot from being committed.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum PreparedLoadError {
+pub enum PreparedLoadError {
     #[error("could not read save file: {0}")]
     ReadFile(#[source] std::io::Error),
     #[error("a network match cannot load a saved game")]
     NetworkMatch,
-    // The three `#[cfg(test)]` variants belong to the headless same-content
+    // The three test-support variants belong to the headless same-content
     // fixture route; saved-resource preparation rebuilds those inputs.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[error("no active simulation to restore")]
     MissingCurrentSimulation,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[error("active world has no authoritative source-map digest")]
     MissingMapHash,
     #[error("active rules are unavailable")]
     MissingRules,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[error("no resolved_terrain available")]
     MissingTerrainTemplate,
     #[error(transparent)]

@@ -8,8 +8,8 @@ use crate::ui::shell::in_game_options_state::{
     InGameOptionsState, OPTIONS_DETAIL_MAX, OPTIONS_SPEED_MAX,
 };
 
-pub(crate) mod audio;
-pub(crate) mod launcher;
+pub mod audio;
+pub mod launcher;
 
 fn project_speed_control(value: i32) -> u32 {
     value.clamp(0, OPTIONS_SPEED_MAX as i32) as u32
@@ -18,7 +18,7 @@ fn project_speed_control(value: i32) -> u32 {
 /// Build the bounded dialog/live-consumer projection from the retained signed
 /// profile fields. The profile keeps hand-edited out-of-range values until an
 /// accepted bounded dialog selection replaces them.
-pub(crate) fn in_game_options_from_profile(profile: &RetailOptionsProfile) -> InGameOptionsState {
+pub fn in_game_options_from_profile(profile: &RetailOptionsProfile) -> InGameOptionsState {
     InGameOptionsState {
         game_speed: u32::from(crate::sim::game_options::clamp_game_speed(
             profile.game_speed(),
@@ -32,7 +32,7 @@ pub(crate) fn in_game_options_from_profile(profile: &RetailOptionsProfile) -> In
     }
 }
 
-pub(crate) fn in_game_speed_command(
+pub fn in_game_speed_command(
     sim: &crate::sim::world::Simulation,
     speed: u8,
 ) -> Option<crate::sim::command::Command> {
@@ -56,7 +56,7 @@ pub(crate) fn in_game_speed_command(
 
 /// Commit the retained complete profile. A settings error is non-fatal for both
 /// dialog close and quit.
-pub(crate) fn persist_options_profile(
+pub fn persist_options_profile(
     config: &crate::app::config::Config,
     profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) {
@@ -68,7 +68,7 @@ pub(crate) fn persist_options_profile(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::sim::command::{Command, CommandEnvelope};
@@ -94,7 +94,7 @@ mod tests {
     fn queue_local(sim: &mut Simulation, command: Command) {
         let owner = sim.interner().get("Local").unwrap();
         let due_frame = sim.session().binary_frame();
-        sim.queue_command(CommandEnvelope::new(owner, due_frame, command));
+        sim.queue_command(CommandEnvelope::new(owner, u64::from(due_frame), command));
     }
 
     #[test]

@@ -34,7 +34,7 @@ const LEAST_MATCH: f64 = 0.25;
 
 /// The rectangles each kind of preview `preview` pixels in size shows on the
 /// map of `header`, whose camera can show `view` (`tactical_view_area`).
-pub(crate) fn candidates(header: &MapHeader, view: WorldRect, preview: (u32, u32)) -> Vec<Place> {
+pub fn candidates(header: &MapHeader, view: WorldRect, preview: (u32, u32)) -> Vec<Place> {
     let (width, height) = (f64::from(preview.0), f64::from(preview.1));
     if width < 1.0 || height < 1.0 {
         return Vec::new();
@@ -102,7 +102,7 @@ pub(crate) fn candidates(header: &MapHeader, view: WorldRect, preview: (u32, u32
 
 /// The world rectangle a match draws: every candidate with the reach of its
 /// refinement.
-pub(crate) fn search_area(candidates: &[Place]) -> Option<WorldRect> {
+pub fn search_area(candidates: &[Place]) -> Option<WorldRect> {
     candidates
         .iter()
         .filter_map(|place| {
@@ -118,7 +118,7 @@ pub(crate) fn search_area(candidates: &[Place]) -> Option<WorldRect> {
 
 /// Where `preview` sits in `drawn`, refined from each of `candidates`, or
 /// None when no place matches well enough.
-pub(crate) fn locate(
+pub fn locate(
     preview: &DecodedPreview,
     drawn: &Picture,
     candidates: &[Place],
@@ -415,7 +415,7 @@ impl Matcher {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

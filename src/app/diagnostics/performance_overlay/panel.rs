@@ -80,12 +80,12 @@ const RENDER_AREAS: [&str; RenderPhases::COUNT] = [
 
 /// A running match's figures, read when a window closes.
 #[derive(Clone, Copy)]
-pub(crate) struct MatchSample {
-    pub(crate) units: usize,
+pub struct MatchSample {
+    pub units: usize,
     /// `FrameProfile::totals_ns`: frames and nanoseconds per phase.
-    pub(crate) profile: (u64, [u128; PHASE_COUNT]),
+    pub profile: (u64, [u128; PHASE_COUNT]),
     /// The frame pacer's running counts.
-    pub(crate) loop_counts: LoopCounts,
+    pub loop_counts: LoopCounts,
 }
 
 /// A match's rates over the last window, per second: the simulation frames
@@ -385,7 +385,7 @@ fn thousands(value: usize) -> String {
     grouped
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

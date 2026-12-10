@@ -12,22 +12,22 @@ use crate::util::time::Instant;
 
 /// What the startup error card says about the player's own files.
 #[derive(Debug, Default)]
-pub(crate) struct StartupFiles {
+pub struct StartupFiles {
     /// The config.toml this launch read, or where a new one belongs.
-    pub(crate) config_file: Option<std::path::PathBuf>,
+    pub config_file: Option<std::path::PathBuf>,
     /// Why the launch has no game configuration, when it has none.
-    pub(crate) problem: Option<StartupProblem>,
+    pub problem: Option<StartupProblem>,
     /// The own game folder of a launch from the app bundle or the AppImage
     /// (`app_bundle::own_game_folder`), when the game folder it uses lacks
     /// the game or is in the own game folder.
-    pub(crate) own_game_folder: Option<std::path::PathBuf>,
+    pub own_game_folder: Option<std::path::PathBuf>,
 }
 
 impl StartupFiles {
     /// Where the error card asks the player to copy the game, offering to
     /// open the folder and start again: the own game folder, unless the
     /// player's own files stopped the launch first.
-    pub(crate) fn copy_game_to(&self) -> Option<&std::path::Path> {
+    pub fn copy_game_to(&self) -> Option<&std::path::Path> {
         match self.problem {
             None => self.own_game_folder.as_deref(),
             Some(_) => None,
@@ -38,7 +38,7 @@ impl StartupFiles {
 /// Which of the player's own files stopped startup, so the error card does
 /// not send them looking for game files that are fine.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum StartupProblem {
+pub enum StartupProblem {
     /// config.toml could not be read or parsed.
     ConfigFile,
     /// The settings folder or VERA.INI could not be prepared;
@@ -49,7 +49,7 @@ pub(crate) enum StartupProblem {
 impl StartupProblem {
     /// Where a failed `GameConfig::load` stopped: the file itself, or the
     /// settings folder it names or defaults to.
-    pub(crate) fn of_config_load(error: &anyhow::Error) -> Self {
+    pub fn of_config_load(error: &anyhow::Error) -> Self {
         if error
             .downcast_ref::<crate::util::config::ConfigFileError>()
             .is_some()
@@ -63,7 +63,7 @@ impl StartupProblem {
 
 /// An action button shown on an asset-independent status card.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Action {
+pub enum Action {
     Quit,
     BackToMenu,
     WatchReplay,
@@ -87,7 +87,7 @@ pub(crate) enum Action {
 
 impl Action {
     /// Escape's button: the one that backs out of the card.
-    pub(crate) fn cancels(self) -> bool {
+    pub fn cancels(self) -> bool {
         matches!(
             self,
             Self::Resume | Self::Quit | Self::BackToMenu | Self::CancelImport | Self::CloseImport
@@ -98,7 +98,7 @@ impl Action {
 /// The card's buttons as gui nodes, in click order: the gui runs hover, press
 /// capture and Enter (the first button) / Escape (the first that backs out);
 /// the card only paints them.
-pub(crate) struct CardUi {
+pub struct CardUi {
     gui: Gui,
     dialog: Option<DialogId>,
     /// The actions and rects the nodes were built from.
@@ -122,7 +122,7 @@ impl CardUi {
     /// Rebuilds the nodes when the card's buttons or size changed, and moves
     /// the gui's pointer to `cursor`: a card that appears under a still
     /// pointer shows its hover at once.
-    pub(crate) fn sync_rects(&mut self, wanted: Vec<(Action, RectPx)>, cursor: (i32, i32)) {
+    pub fn sync_rects(&mut self, wanted: Vec<(Action, RectPx)>, cursor: (i32, i32)) {
         if self.dialog.is_none() || wanted != self.built {
             if let Some(dialog) = self.dialog.take() {
                 let _ = self.gui.pop_dialog(dialog);
@@ -176,12 +176,12 @@ impl CardUi {
     }
 
     /// The button under the pointer, by click order.
-    pub(crate) fn hovered(&self) -> Option<usize> {
+    pub fn hovered(&self) -> Option<usize> {
         self.index_of(self.gui.hovered()?)
     }
 
     /// Feeds one input; the actions its buttons activated.
-    pub(crate) fn input(&mut self, event: InputEvent) -> Vec<Action> {
+    pub fn input(&mut self, event: InputEvent) -> Vec<Action> {
         self.gui.input(event, 0);
         self.gui
             .drain_events()
@@ -196,7 +196,7 @@ impl CardUi {
 }
 
 /// The process's start-up presentation and the status card.
-pub(crate) struct Startup {
+pub struct Startup {
     /// The config and settings files the error screen names (`initialize`).
     files: StartupFiles,
     /// Retail process-start splash, held until its post-present deadline.
@@ -219,7 +219,7 @@ pub(crate) struct Startup {
 }
 
 impl Startup {
-    pub(crate) fn new(files: StartupFiles, splash: Option<StartupSplashPresentation>) -> Self {
+    pub fn new(files: StartupFiles, splash: Option<StartupSplashPresentation>) -> Self {
         Self {
             files,
             splash,
@@ -232,23 +232,23 @@ impl Startup {
     }
 
     /// The config and settings files the error screen names.
-    pub(crate) fn files(&self) -> &StartupFiles {
+    pub fn files(&self) -> &StartupFiles {
         &self.files
     }
 
     /// The splash, while it still holds the display at `now`.
-    pub(crate) fn active_splash(&self, now: Instant) -> Option<&StartupSplashPresentation> {
+    pub fn active_splash(&self, now: Instant) -> Option<&StartupSplashPresentation> {
         self.splash.as_ref().filter(|splash| splash.is_active(now))
     }
 
     /// The splash has not ended yet, held or waiting behind the logo movie.
-    pub(crate) fn shows_splash(&self) -> bool {
+    pub fn shows_splash(&self) -> bool {
         self.splash.is_some()
     }
 
     /// The active splash reached the screen at `now`; its hold counts from
     /// here.
-    pub(crate) fn mark_splash_presented(&mut self, now: Instant) {
+    pub fn mark_splash_presented(&mut self, now: Instant) {
         self.splash
             .as_mut()
             .expect("active startup splash exists")
@@ -256,52 +256,52 @@ impl Startup {
     }
 
     /// The splash hold is over.
-    pub(crate) fn end_splash(&mut self) {
+    pub fn end_splash(&mut self) {
         self.splash = None;
     }
 
     /// Whether the first-run intro plays once the splash ends (`[Intro]
     /// Play=`).
-    pub(crate) fn queue_intro(&mut self, play: bool) {
+    pub fn queue_intro(&mut self, play: bool) {
         self.intro_pending = play;
     }
 
     /// The first-run intro is due: true once, after it was queued.
-    pub(crate) fn take_intro(&mut self) -> bool {
+    pub fn take_intro(&mut self) -> bool {
         std::mem::take(&mut self.intro_pending)
     }
 
     /// A status card was drawn this frame.
-    pub(crate) fn mark_status_drawn(&mut self) {
+    pub fn mark_status_drawn(&mut self) {
         self.status_drawn = true;
     }
 
     /// Whether a status card was drawn since the last take.
-    pub(crate) fn take_status_drawn(&mut self) -> bool {
+    pub fn take_status_drawn(&mut self) -> bool {
         std::mem::take(&mut self.status_drawn)
     }
 
-    pub(crate) fn status_card_mut(&mut self) -> &mut CardUi {
+    pub fn status_card_mut(&mut self) -> &mut CardUi {
         &mut self.status_card
     }
 
-    pub(crate) fn asset_import(&self) -> &AssetImport {
+    pub fn asset_import(&self) -> &AssetImport {
         &self.asset_import
     }
 
     /// The import dialog, for the status card that steps it.
-    pub(crate) fn asset_import_mut(&mut self) -> &mut AssetImport {
+    pub fn asset_import_mut(&mut self) -> &mut AssetImport {
         &mut self.asset_import
     }
 
     /// The folder Open Folder could not show, for the card to name.
-    pub(crate) fn unopened_folder(&self) -> Option<&std::path::Path> {
+    pub fn unopened_folder(&self) -> Option<&std::path::Path> {
         self.unopened_folder.as_deref()
     }
 
     /// Open Folder could not show `folder`: a button that only writes to the
     /// log looks broken.
-    pub(crate) fn set_unopened_folder(&mut self, folder: std::path::PathBuf) {
+    pub fn set_unopened_folder(&mut self, folder: std::path::PathBuf) {
         self.unopened_folder = Some(folder);
     }
 }

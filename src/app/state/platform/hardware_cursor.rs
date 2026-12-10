@@ -11,7 +11,7 @@ use crate::app::types::CursorId;
 use crate::render::cursor_atlas::OsCursorImage;
 
 /// Android and the browser have no cursor plane this reaches.
-pub(crate) const WINDOW_SYSTEM_DRAWS_CURSORS: bool =
+pub const WINDOW_SYSTEM_DRAWS_CURSORS: bool =
     cfg!(not(any(target_os = "android", target_arch = "wasm32")));
 
 #[cfg(target_os = "macos")]
@@ -21,15 +21,15 @@ type Image = winit::window::CustomCursor;
 
 /// One cursor frame at one size, as the window system holds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct Shape {
-    pub(crate) id: CursorId,
-    pub(crate) frame: usize,
+pub struct Shape {
+    pub id: CursorId,
+    pub frame: usize,
     /// The mouse.sha load it came from (`SoftwareCursor::art_id`).
-    pub(crate) art: u64,
+    pub art: u64,
     /// Bits of the window pixels per mouse.sha pixel.
-    pub(crate) scale: u32,
+    pub scale: u32,
     /// Bits of the screen's physical pixels per logical one.
-    pub(crate) backing: u64,
+    pub backing: u64,
 }
 
 impl Shape {
@@ -40,7 +40,7 @@ impl Shape {
 
 /// What the window system shows at the pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum Shown {
+pub enum Shown {
     #[default]
     Hidden,
     /// The system arrow, where VERA draws no cursor of its own.
@@ -51,20 +51,20 @@ pub(crate) enum Shown {
 /// The draw supplies the source of the frame. Both a shell and the battlefield
 /// can show the default arrow during a match.
 #[derive(Clone, Copy)]
-pub(crate) enum CursorFrame {
+pub enum CursorFrame {
     Shell,
     Battlefield(CursorId, usize),
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct CursorOffer {
-    pub(crate) frame: CursorFrame,
-    pub(crate) on_plane: bool,
+pub struct CursorOffer {
+    pub frame: CursorFrame,
+    pub on_plane: bool,
 }
 
 /// The owner of what the window system shows at the pointer.
 #[derive(Default)]
-pub(crate) struct HardwareCursor {
+pub struct HardwareCursor {
     /// This run reads its frames back, and they must hold the cursor.
     frames_read_back: bool,
     /// The shape this draw offered, until `show` takes it. A `Cell`: the
@@ -82,29 +82,29 @@ pub(crate) struct HardwareCursor {
 impl HardwareCursor {
     /// Set before each pass: a capture, a hidden run or a replay capture
     /// keeps the cursor in the frames it reads back.
-    pub(crate) fn set_frames_read_back(&mut self, read_back: bool) {
+    pub fn set_frames_read_back(&mut self, read_back: bool) {
         self.frames_read_back = read_back;
         self.offered.set(None);
     }
 
-    pub(crate) fn can_use_plane(&self) -> bool {
+    pub fn can_use_plane(&self) -> bool {
         WINDOW_SYSTEM_DRAWS_CURSORS && !self.frames_read_back && !self.failed
     }
 
-    pub(crate) fn offer(&self, frame: CursorFrame, on_plane: bool) -> bool {
+    pub fn offer(&self, frame: CursorFrame, on_plane: bool) -> bool {
         self.offered.set(Some(CursorOffer { frame, on_plane }));
         on_plane
     }
 
-    pub(crate) fn take_offer(&mut self) -> Option<CursorOffer> {
+    pub fn take_offer(&mut self) -> Option<CursorOffer> {
         self.offered.take()
     }
 
-    pub(crate) fn has_image(&self, shape: Shape) -> bool {
+    pub fn has_image(&self, shape: Shape) -> bool {
         self.images.contains_key(&shape)
     }
 
-    pub(crate) fn register_image(
+    pub fn register_image(
         &mut self,
         event_loop: Option<&ActiveEventLoop>,
         shape: Shape,
@@ -124,13 +124,13 @@ impl HardwareCursor {
         Some(shape)
     }
 
-    pub(crate) fn showing_game(&self) -> bool {
+    pub fn showing_game(&self) -> bool {
         matches!(self.shown, Shown::Game(_))
     }
 
     /// A shell dialog can draw over a match with no battlefield cursor art.
     /// Its own draw settles the pointer for that frame on either cursor plane.
-    pub(crate) fn wants_system_arrow(
+    pub fn wants_system_arrow(
         &self,
         owns_pointer: bool,
         status_screen: bool,
@@ -145,12 +145,12 @@ impl HardwareCursor {
 
     /// Whether the window system draws what stands at the pointer, so moving
     /// it changes no pixel of the frame.
-    pub(crate) fn on_cursor_plane(&self) -> bool {
+    pub fn on_cursor_plane(&self) -> bool {
         self.shown != Shown::Hidden
     }
 
     /// Apply `next` to the window and OS pointer state.
-    pub(crate) fn apply(platform: &mut super::PlatformState, next: Shown) {
+    pub fn apply(platform: &mut super::PlatformState, next: Shown) {
         let cursor = &mut platform.hardware_cursor;
         let previous = std::mem::replace(&mut cursor.shown, next);
         #[cfg(target_os = "macos")]

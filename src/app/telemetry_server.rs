@@ -28,14 +28,14 @@ use std::time::{Duration, Instant};
 
 use crate::util::base64::base64_encode;
 
-pub(crate) const MAX_REQUEST_BYTES: usize = 1024;
+pub const MAX_REQUEST_BYTES: usize = 1024;
 #[cfg(feature = "debug-tools")]
 const MAX_PENDING_COMMANDS: usize = 32;
 
 #[cfg(feature = "debug-tools")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum DebugCommand {
+pub enum DebugCommand {
     Toggle { switch: DebugSwitch },
     CycleSpeedType { forward: bool },
     FrameStep {},
@@ -46,7 +46,7 @@ pub(crate) enum DebugCommand {
 #[cfg(feature = "debug-tools")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum DebugSwitch {
+pub enum DebugSwitch {
     TerrainCosts,
     Heightmap,
     CellGrid,
@@ -65,25 +65,25 @@ struct DebugRequest {
 
 #[cfg(feature = "debug-tools")]
 #[derive(Default)]
-pub(crate) struct CommandInbox {
+pub struct CommandInbox {
     session: Option<u64>,
     pending: VecDeque<DebugCommand>,
 }
 
 #[cfg(feature = "debug-tools")]
 impl CommandInbox {
-    pub(crate) fn set_session(&mut self, session: Option<u64>) {
+    pub fn set_session(&mut self, session: Option<u64>) {
         if session != self.session {
             self.pending.clear();
             self.session = session;
         }
     }
 
-    pub(crate) fn enabled(&self) -> bool {
+    pub fn enabled(&self) -> bool {
         self.session.is_some()
     }
 
-    pub(crate) fn push(&mut self, bytes: &[u8]) -> Result<(), ()> {
+    pub fn push(&mut self, bytes: &[u8]) -> Result<(), ()> {
         if bytes.len() > MAX_REQUEST_BYTES || self.pending.len() == MAX_PENDING_COMMANDS {
             return Err(());
         }
@@ -100,7 +100,7 @@ impl CommandInbox {
         Ok(())
     }
 
-    pub(crate) fn drain(&mut self, session: u64) -> Vec<DebugCommand> {
+    pub fn drain(&mut self, session: u64) -> Vec<DebugCommand> {
         if self.session != Some(session) {
             self.pending.clear();
             return Vec::new();
@@ -557,12 +557,12 @@ impl TelemetryServer {
     }
 
     #[cfg(feature = "debug-tools")]
-    pub(crate) fn set_debug_session(&self, session: Option<u64>) {
+    pub fn set_debug_session(&self, session: Option<u64>) {
         self.shared.commands().set_session(session);
     }
 
     #[cfg(feature = "debug-tools")]
-    pub(crate) fn drain_debug_commands(&self, session: u64) -> Vec<DebugCommand> {
+    pub fn drain_debug_commands(&self, session: u64) -> Vec<DebugCommand> {
         self.shared.commands().drain(session)
     }
 
@@ -1352,6 +1352,6 @@ pub fn start_from_env() -> Option<Result<TelemetryServer, String>> {
     Some(TelemetryServer::start(addr, root).map_err(|error| format!("telemetry server: {error}")))
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 #[path = "telemetry_server_tests.rs"]
 mod tests;

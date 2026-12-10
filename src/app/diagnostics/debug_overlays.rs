@@ -915,6 +915,7 @@ mod tests {
     #[cfg(feature = "dev-overlays")]
     #[test]
     fn closing_the_cost_wash_forgets_its_speed_type_and_leaves_the_other_overlays() {
+        use super::super::state::DebugOverlay;
         let mut overlays = DebugOverlays::default();
         assert_eq!(
             overlays.cycle_terrain_cost_speed_type(true, || SpeedType::Track),

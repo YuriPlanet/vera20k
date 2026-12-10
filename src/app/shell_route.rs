@@ -5,7 +5,7 @@
 //! rendering and input without creating an alternate gameplay route.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum ShellRoute {
+pub enum ShellRoute {
     /// The stock main menu (or its degraded fallback).
     #[default]
     MainMenu,
@@ -41,7 +41,7 @@ pub(crate) enum ShellRoute {
 
 /// A page drawn over the current screen, top first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ModalPage {
+pub enum ModalPage {
     /// The main-menu shell error card.
     ShellError,
     NetworkFailure,
@@ -55,7 +55,7 @@ pub(crate) enum ModalPage {
 
 /// The page that owns the current screen when no modal page is open.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScreenPage {
+pub enum ScreenPage {
     FullscreenMovie,
     CreditsRoll,
     MovieList,
@@ -91,7 +91,7 @@ pub(crate) enum ScreenPage {
 
 /// The layer that takes a window input event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum InputLayer {
+pub enum InputLayer {
     /// Takes every event; a release still drops held input state.
     HouseOutcomeWait,
     /// A shell slide or the quit cascade: no page takes input.

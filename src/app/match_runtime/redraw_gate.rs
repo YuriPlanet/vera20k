@@ -46,13 +46,13 @@ use crate::ui::pause_menu::InGameMenuState;
 use crate::util::time::{Duration, Instant};
 
 /// Default interval between draws of a changing battlefield, about 62 per second.
-pub(crate) const PICTURE_INTERVAL: Duration = FRAME_BUCKET;
+pub const PICTURE_INTERVAL: Duration = FRAME_BUCKET;
 
 /// With high refresh enabled, a changing battlefield can use each monitor
 /// refresh. The default also allows this while scrolling with VSync. Recent
 /// draw work excludes the wait for the screen and must fit in half a refresh
 /// to leave time for the match. Ask the window for its rate only when needed.
-pub(crate) fn screen_picture_interval(
+pub fn screen_picture_interval(
     profile: &RetailOptionsProfile,
     scrolling: bool,
     draw_work: Duration,
@@ -87,44 +87,44 @@ pub(crate) fn screen_picture_interval(
 /// timers step every 30 ms (`ui::shell::slide::WAVE_TICK_MS`,
 /// `ui::shell::static_reveal::KIND1_TIMER_INTERVAL`), so every step still gets
 /// its draw.
-pub(crate) const MENU_INTERVAL: Duration = Duration::from_millis(30);
+pub const MENU_INTERVAL: Duration = Duration::from_millis(30);
 
 /// The wall clock a pass's picture is judged by. It is read once, before the
 /// probe check and the draw: a deadline that passes during the draw then
 /// costs one extra draw instead of leaving a stale picture.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct PictureClock {
-    pub(crate) at: Instant,
+pub struct PictureClock {
+    pub at: Instant,
     wall_ms: u64,
 }
 
 impl PictureClock {
-    pub(crate) fn now() -> Self {
+    pub fn now() -> Self {
         Self {
             at: Instant::now(),
             wall_ms: super::frame_pacer::wall_clock_ms(),
         }
     }
 
-    pub(crate) fn wall_ms(self) -> u64 {
+    pub fn wall_ms(self) -> u64 {
         self.wall_ms
     }
 }
 
 /// How soon the draws after a present may follow it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DrawLimits {
+pub struct DrawLimits {
     /// The shortest time from this draw to the next one of a changed picture.
-    pub(crate) picture: Duration,
+    pub picture: Duration,
     /// How long pointer motion alone may wait for a draw. `None` while the
     /// frame itself holds the cursor, so motion changes the picture.
-    pub(crate) pointer: Option<Duration>,
+    pub pointer: Option<Duration>,
 }
 
 /// The inputs a still picture is drawn from: two passes with equal values
 /// draw the same pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StillFrame {
+pub enum StillFrame {
     /// An offline in-game menu page.
     Menu {
         menu: InGameMenuState,
@@ -192,7 +192,7 @@ pub(crate) enum StillFrame {
 
 /// What `about_to_wait` should run next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NextPass {
+pub enum NextPass {
     /// Draw and present.
     Draw,
     /// Service the match; draw in the same pass only if the picture changed
@@ -202,7 +202,7 @@ pub(crate) enum NextPass {
 
 /// What a probe does about the picture it would draw, after its service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProbeVerdict {
+pub enum ProbeVerdict {
     Draw,
     /// Only a visible unit's position or facing changed between ticks. Show
     /// it with the same tactical effects the previous picture showed.
@@ -245,7 +245,7 @@ fn next_picture_due(previous: Option<LastDraw>, started: Instant, limits: DrawLi
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct RedrawGate {
+pub struct RedrawGate {
     /// A window event other than pointer motion arrived since the last
     /// present.
     input_since_present: bool,
@@ -277,7 +277,7 @@ struct GateAudit {
 
 impl RedrawGate {
     /// The gate, with its audit when `VERA20K_REDRAW_GATE_AUDIT=1`.
-    pub(crate) fn from_environment() -> Self {
+    pub fn from_environment() -> Self {
         let audit = std::env::var("VERA20K_REDRAW_GATE_AUDIT").is_ok_and(|value| value == "1");
         Self {
             audit: audit.then(GateAudit::default),
@@ -286,13 +286,13 @@ impl RedrawGate {
     }
 
     /// Whether skipped passes are drawn and every present read back.
-    pub(crate) fn auditing(&self) -> bool {
+    pub fn auditing(&self) -> bool {
         self.audit.is_some()
     }
 
     /// Check a present's pixels. `skipped` marks a pass the gate would have
     /// skipped: its picture must equal the last present's.
-    pub(crate) fn audit_presented(&mut self, pixels: Vec<u8>, skipped: bool) {
+    pub fn audit_presented(&mut self, pixels: Vec<u8>, skipped: bool) {
         let Some(audit) = self.audit.as_mut() else {
             return;
         };
@@ -322,19 +322,19 @@ impl RedrawGate {
     }
 
     /// Any window event may change the next picture, and draws at once.
-    pub(crate) fn note_input(&mut self) {
+    pub fn note_input(&mut self) {
         self.input_since_present = true;
     }
 
     /// The pointer moved: the next picture may change, within its limit.
-    pub(crate) fn note_pointer_motion(&mut self) {
+    pub fn note_pointer_motion(&mut self) {
         self.pointer_since_present = true;
     }
 
     /// Record a present whose draw began at `started`. `still` is `None` while
     /// the picture may change without input, which keeps it drawing within
     /// `limits`.
-    pub(crate) fn record_presented(
+    pub fn record_presented(
         &mut self,
         still: Option<StillFrame>,
         started: Instant,
@@ -367,12 +367,12 @@ impl RedrawGate {
         self.last_draw.is_some_and(|last| now < last.picture_due)
     }
 
-    pub(crate) fn picture_interval(&self) -> Duration {
+    pub fn picture_interval(&self) -> Duration {
         self.last_draw
             .map_or(PICTURE_INTERVAL, |draw| draw.limits.picture)
     }
 
-    pub(crate) fn next_pass(&self, now: Instant) -> NextPass {
+    pub fn next_pass(&self, now: Instant) -> NextPass {
         if self.input_draw_due(now) {
             NextPass::Draw
         } else if self.inside_picture_limit(now) || (self.presented.is_some() && !self.redraw_held)
@@ -385,7 +385,7 @@ impl RedrawGate {
 
     /// A redraw was asked for. Returns whether it must wait for the limits;
     /// the wait is remembered, so the picture draws once they pass.
-    pub(crate) fn hold_requested_draw(&mut self, now: Instant) -> bool {
+    pub fn hold_requested_draw(&mut self, now: Instant) -> bool {
         let hold = !self.input_draw_due(now) && self.inside_picture_limit(now);
         self.redraw_held |= hold;
         hold
@@ -393,7 +393,7 @@ impl RedrawGate {
 
     /// After a probe's service: what happens to `current`, the picture it
     /// would draw.
-    pub(crate) fn probe_verdict(
+    pub fn probe_verdict(
         &self,
         current: Option<StillFrame>,
         now: Instant,
@@ -414,7 +414,7 @@ impl RedrawGate {
     }
 
     /// Whether a probe may run now.
-    pub(crate) fn probe_due(&self, now: Instant) -> bool {
+    pub fn probe_due(&self, now: Instant) -> bool {
         self.next_probe.is_none_or(|at| now >= at)
     }
 
@@ -425,7 +425,7 @@ impl RedrawGate {
     /// it, so the frame ticks and draws on time instead of up to a
     /// [`SERVICE_WAKE`] late. One already due moves nothing: the pass that
     /// just ran did not admit it, and waking for it again would spin.
-    pub(crate) fn probe_wake(&mut self, now: Instant, frame_due: Option<Instant>) -> Instant {
+    pub fn probe_wake(&mut self, now: Instant, frame_due: Option<Instant>) -> Instant {
         let mut service = match self.next_probe {
             Some(at) if at > now => at,
             _ => *self.next_probe.insert(now + SERVICE_WAKE),
@@ -449,7 +449,7 @@ impl RedrawGate {
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::ui::main_menu_dialogs::options::LauncherCheckboxId;

@@ -81,6 +81,7 @@ const CLIENT: &[&str] = &[
 /// fixtures and the rules' and the maps' tests that need the engine), the build scripts (of
 /// core and of the crates split from it) and these guards.
 const OTHER_SOURCES: &[&str] = &[
+    "app_leaf_build.rs",
     "architecture_guards",
     "assets_build.rs",
     "bin/lan-fault-proxy.rs",

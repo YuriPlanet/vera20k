@@ -19,7 +19,7 @@ use crate::ui::main_menu_dialogs::options::{
 /// request and leaves the fresh position at zero; it does not clamp. VERA's
 /// Full Screen and FPS boxes start unticked; the opener sets them from the
 /// window and the readout.
-pub(crate) fn launcher_values_from_profile(
+pub fn launcher_values_from_profile(
     profile: &RetailOptionsProfile,
 ) -> LauncherOptionsValues {
     let mut values = LauncherOptionsValues {
@@ -68,7 +68,7 @@ pub(crate) fn launcher_values_from_profile(
 /// The Full Screen box shows `full_screen`, the window's own state: the
 /// player can also change it with the window's title-bar button. The FPS
 /// Counter box shows `performance_stats`, the readout's live state.
-pub(crate) fn launcher_dialog_from_profile(
+pub fn launcher_dialog_from_profile(
     profile: &RetailOptionsProfile,
     labels: LauncherOptionsLabels,
     full_screen: bool,
@@ -90,11 +90,11 @@ pub(crate) fn launcher_dialog_from_profile(
 }
 
 /// The value to write: `now`, unless the in-game page opened with it (`opened`).
-pub(crate) fn moved<T: PartialEq>(opened: Option<T>, now: T) -> Option<T> {
+pub fn moved<T: PartialEq>(opened: Option<T>, now: T) -> Option<T> {
     (opened.as_ref() != Some(&now)).then_some(now)
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

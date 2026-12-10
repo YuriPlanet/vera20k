@@ -161,3 +161,22 @@ fn saved_timed_hold_rearms_zero_without_losing_an_untimed_hold() {
     assert!(Vec::from(restored.resume_scenario()).contains(&TriggerEffect::ScenarioResume));
     assert!(!restored.session().scenario_paused());
 }
+
+#[test]
+fn multiplayer_clock_preserves_native_pause_and_resume_intent() {
+    use crate::app::match_runtime::frame_pacer::ScenarioElapsedClock;
+
+    let mut clock = ScenarioElapsedClock::new();
+    clock.start(0);
+    clock.set_multiplayer_paused(true, 10 << 4);
+    clock.pause(20 << 4); // A native hold enters while the relay is paused.
+    clock.set_multiplayer_paused(false, 30 << 4);
+    assert_eq!(clock.elapsed_buckets(40 << 4), 10);
+    clock.set_multiplayer_paused(true, 40 << 4);
+    // A native hold ends during the shared pause. Audio remains paused,
+    // while this production owner must remember the elapsed resume.
+    resume_with_owners(&mut clock, None, false, true, 50 << 4);
+    assert_eq!(clock.elapsed_buckets(60 << 4), 10);
+    clock.set_multiplayer_paused(false, 70 << 4);
+    assert_eq!(clock.elapsed_buckets(80 << 4), 20);
+}

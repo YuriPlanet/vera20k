@@ -81,7 +81,7 @@ const MOD_ID_FILE: &str = ".vera20k-mod-id";
 
 /// Android: `dir`'s stable id, or `None` when it has none.
 #[cfg(any(target_os = "android", test))]
-pub(crate) fn mod_id(dir: &Path) -> Option<String> {
+pub fn mod_id(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(dir.join(MOD_ID_FILE)).ok()?;
     let id = text.trim();
     (!id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit())).then(|| id.to_owned())
@@ -89,7 +89,7 @@ pub(crate) fn mod_id(dir: &Path) -> Option<String> {
 
 /// Android: writes a stable id into `dir` when it has none, and returns it.
 #[cfg(any(target_os = "android", test))]
-pub(crate) fn ensure_mod_id(dir: &Path) -> Option<String> {
+pub fn ensure_mod_id(dir: &Path) -> Option<String> {
     if let Some(id) = mod_id(dir) {
         return Some(id);
     }
@@ -150,20 +150,20 @@ pub fn take_switch(args: Vec<OsString>) -> Result<(Option<ModSwitch>, Vec<OsStri
 
 /// The mod a launch reads on top of the game folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ActiveMod {
+pub struct ActiveMod {
     /// Its folder's name in `Mods`, as the file system spells it.
-    pub(crate) folder: String,
-    pub(crate) dir: ModFolder,
+    pub folder: String,
+    pub dir: ModFolder,
     /// What the player is shown: `mod.ini`'s `Name=` and `Version=`, else the
     /// folder's name.
-    pub(crate) title: String,
+    pub title: String,
     definition: ModDefinition,
 }
 
 /// How a launch's mod choice came out; the app keeps it for the run.
 #[derive(Default)]
-pub(crate) struct Mods {
-    pub(crate) active: Option<ActiveMod>,
+pub struct Mods {
+    pub active: Option<ActiveMod>,
     /// Why the mod asked for is not in use, or did not load: shown once the
     /// main menu is at rest.
     notice: Option<String>,
@@ -182,32 +182,32 @@ pub(crate) struct Mods {
     kept: Option<String>,
     /// The Mods page's rows while it is open (`App::open_mods_page`): what
     /// `Mods` held when it opened. Its list holds the row picked.
-    pub(crate) page: Option<Vec<Listed>>,
+    pub page: Option<Vec<Listed>>,
     /// The page's Check Files, from its button to its last box.
-    pub(crate) files_check: Option<crate::app::mod_files::PageCheck>,
+    pub files_check: Option<crate::app::mod_files::PageCheck>,
     /// Android: the page's name dialog while it is up (`App::open_name_dialog`).
     #[cfg(target_os = "android")]
-    pub(crate) name_dialog: Option<NameDialog>,
+    pub name_dialog: Option<NameDialog>,
 }
 
 /// Android: what the Mods page's name dialog names: a new mod, or this folder
 /// under a new name.
 #[cfg(target_os = "android")]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum NameDialog {
+pub enum NameDialog {
     New,
     Rename(String),
 }
 
 impl Mods {
     /// The folder the game files and the maps are read from first.
-    pub(crate) fn dir(&self) -> Option<&Path> {
+    pub fn dir(&self) -> Option<&Path> {
         self.active.as_ref().map(|active| active.dir.path())
     }
 
     /// Apply only the mod this launch actually accepted, after crash fallback.
     /// A refused requirement leaves the original available from the menu.
-    pub(crate) fn select_resources(
+    pub fn select_resources(
         &mut self,
         base: &IniRootConfig,
         media_mode: MediaArchiveMode,
@@ -232,13 +232,13 @@ impl Mods {
     }
 
     /// The mod in use's title, as the player is shown it.
-    pub(crate) fn title(&self) -> Option<&str> {
+    pub fn title(&self) -> Option<&str> {
         self.active.as_ref().map(|active| active.title.as_str())
     }
 
     /// The switch that gives a run this program starts the same mod, or none:
     /// such a run must not choose for itself from config.toml.
-    pub(crate) fn child_args(&self) -> Vec<OsString> {
+    pub fn child_args(&self) -> Vec<OsString> {
         self.active
             .as_ref()
             .map_or(ModSwitch::NoMod, |active| {
@@ -249,19 +249,19 @@ impl Mods {
 
     /// What the main menu says of the retired VERARULES.INI once it is at
     /// rest, after the mod's own notice (`persistence::rules_profile`).
-    pub(crate) fn add_rules_file_notice(&mut self, text: String) {
+    pub fn add_rules_file_notice(&mut self, text: String) {
         self.rules_file_notice = Some(text);
     }
 
     /// Why the mod this launch asked for is not in use, while the player has
     /// not been told. A launch by another program has no menu to say it in
     /// and ends on it (`App::start_spawn_session`).
-    pub(crate) fn refusal(&self) -> Option<&str> {
+    pub fn refusal(&self) -> Option<&str> {
         self.notice.as_deref()
     }
 
     /// Whether `row` is what this run plays: its mod, or the original game.
-    pub(crate) fn in_use(&self, row: &Listed) -> bool {
+    pub fn in_use(&self, row: &Listed) -> bool {
         row.folder.as_deref() == self.active.as_ref().map(|active| active.folder.as_str())
     }
 
@@ -279,7 +279,7 @@ impl Mods {
     /// plays and the next start would pick anyway. The row in use still
     /// counts while config.toml asks for another, so No mod takes back a
     /// choice that could not be loaded.
-    pub(crate) fn switch_to(&self, selected: Option<usize>) -> Option<&Listed> {
+    pub fn switch_to(&self, selected: Option<usize>) -> Option<&Listed> {
         let row = self.page.as_ref()?.get(selected?)?;
         let settled = self.in_use(row) && self.kept_is(row);
         (row.needs.is_none() && !settled).then_some(row)
@@ -287,7 +287,7 @@ impl Mods {
 
     /// Whether the Mods page's `selected` row is a mod, which has files for
     /// Check Files to read; the original game's row has none.
-    pub(crate) fn picked_is_mod(&self, selected: Option<usize>) -> bool {
+    pub fn picked_is_mod(&self, selected: Option<usize>) -> bool {
         self.page
             .as_ref()
             .and_then(|page| page.get(selected?))
@@ -296,7 +296,7 @@ impl Mods {
 
     /// That mod: the name its row shows, and its folder while it is still
     /// in `Mods`.
-    pub(crate) fn picked_mod(
+    pub fn picked_mod(
         &self,
         paths: &PathsConfig,
         selected: Option<usize>,
@@ -309,7 +309,7 @@ impl Mods {
 
 /// The mod in `dir` as its `mod.ini` names it: `Name=`, else `folder`, its
 /// folder's name in `Mods`, and `Version=`, empty when it has none.
-pub(crate) fn name_and_version(dir: &Path, folder: &str) -> (String, String) {
+pub fn name_and_version(dir: &Path, folder: &str) -> (String, String) {
     let info = ModDefinition::read(dir).unwrap_or_default();
     (
         info.name.unwrap_or_else(|| folder.to_owned()),
@@ -370,7 +370,7 @@ fn resolve(
     };
     let info = ModDefinition::read(&dir)?;
     let title = info.title(&folder);
-    let version = env!("CARGO_PKG_VERSION");
+    let version = env!("VERA20K_VERSION");
     if let Some(needs) = info
         .needs
         .as_deref()
@@ -407,7 +407,7 @@ fn wanted<'a>(
 
 /// Resolve the same selected mod as game startup without claiming its start
 /// record. Probes return a bad selection as an error, never a stock report.
-pub(crate) fn launch_mod(
+pub fn launch_mod(
     paths: &PathsConfig,
     switch: Option<&ModSwitch>,
 ) -> Result<Option<ActiveMod>, String> {
@@ -417,7 +417,7 @@ pub(crate) fn launch_mod(
 }
 
 /// One resource decision for startup, the probe and map generation.
-pub(crate) fn resources_for(
+pub fn resources_for(
     active: Option<&ActiveMod>,
     base: &IniRootConfig,
     media_mode: MediaArchiveMode,
@@ -458,23 +458,23 @@ pub(crate) fn resources_for(
 
 /// One line of the Mods screen: a folder in `Mods`, or the original game.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Listed {
+pub struct Listed {
     /// The folder's name in `Mods`; `None` is the original game.
-    pub(crate) folder: Option<String>,
+    pub folder: Option<String>,
     /// `mod.ini`'s `Name=` and `Version=`, else the folder's name. Empty for
     /// the original game: [`Listed::title`] names it in the language in use.
     title: String,
-    pub(crate) author: Option<String>,
+    pub author: Option<String>,
     about: Option<String>,
-    pub(crate) terms: Option<String>,
+    pub terms: Option<String>,
     /// The VERA20K version the mod needs, when this one is older and so
     /// cannot play it.
-    pub(crate) needs: Option<String>,
+    pub needs: Option<String>,
 }
 
 impl Listed {
     /// The name the row shows.
-    pub(crate) fn title(&self) -> std::borrow::Cow<'_, str> {
+    pub fn title(&self) -> std::borrow::Cow<'_, str> {
         match self.folder {
             Some(_) => self.title.as_str().into(),
             None => crate::i18n::tr("VERA:NoMod").into(),
@@ -482,7 +482,7 @@ impl Listed {
     }
 
     /// What the mod is, in its maker's words, or the game's for the original.
-    pub(crate) fn about(&self) -> Option<std::borrow::Cow<'_, str>> {
+    pub fn about(&self) -> Option<std::borrow::Cow<'_, str>> {
         match self.folder {
             Some(_) => self.about.as_deref().map(Into::into),
             None => Some(crate::i18n::tr("VERA:NoModAbout").into()),
@@ -492,7 +492,7 @@ impl Listed {
 
 /// What the Mods screen lists: the original game, then every folder in `Mods`
 /// by the name it shows. A packaged mod can supply more metadata at launch.
-pub(crate) fn installed(paths: &PathsConfig) -> Vec<Listed> {
+pub fn installed(paths: &PathsConfig) -> Vec<Listed> {
     let folders = crate::util::case_insensitive_path::native_listing(&paths.mods_dir());
     let mut mods: Vec<Listed> = folders
         .unwrap_or_default()
@@ -513,7 +513,7 @@ pub(crate) fn installed(paths: &PathsConfig) -> Vec<Listed> {
                 terms: info.terms,
                 needs: info
                     .needs
-                    .filter(|needs| !version_serves(env!("CARGO_PKG_VERSION"), needs)),
+                    .filter(|needs| !version_serves(env!("VERA20K_VERSION"), needs)),
             })
         })
         .collect();
@@ -532,7 +532,7 @@ pub(crate) fn installed(paths: &PathsConfig) -> Vec<Listed> {
 
 /// What the Mods page says under its one row while `Mods` holds no mod: where
 /// a mod goes, or how to import one in the desktop game.
-pub(crate) fn none_installed_hint(rows: &[Listed]) -> Option<String> {
+pub fn none_installed_hint(rows: &[Listed]) -> Option<String> {
     if rows.iter().any(|row| row.folder.is_some()) {
         return None;
     }
@@ -547,7 +547,7 @@ pub(crate) fn none_installed_hint(rows: &[Listed]) -> Option<String> {
 /// Show the `Mods` folder in the system's file manager, made first if it has
 /// gone. Where no file manager could be started, the folder's path, for the
 /// player to find it by hand.
-pub(crate) fn open_folder(paths: &PathsConfig) -> Result<(), PathBuf> {
+pub fn open_folder(paths: &PathsConfig) -> Result<(), PathBuf> {
     let mods_dir = paths.mods_dir();
     prepare_folder(&mods_dir);
     if crate::app::web_link::open_folder(&mods_dir) {
@@ -558,7 +558,7 @@ pub(crate) fn open_folder(paths: &PathsConfig) -> Result<(), PathBuf> {
 }
 
 /// A name that file managers and tools leave in folders, never a mod's own.
-pub(crate) fn left_by_a_system(name: &str) -> bool {
+pub fn left_by_a_system(name: &str) -> bool {
     name.starts_with('.')
         // `__MACOSX`: what a zip made on a Mac leaves when Windows unpacks it.
         || ["Thumbs.db", "desktop.ini", "__MACOSX"]
@@ -570,7 +570,7 @@ impl Mods {
     /// Keep the Mods screen's choice for the next start: `folder`, or the
     /// original game, as `[paths] mod` in the config.toml this process reads
     /// ([`write_choice`]).
-    pub(crate) fn keep_choice(
+    pub fn keep_choice(
         &mut self,
         paths: &PathsConfig,
         folder: Option<&str>,
@@ -681,7 +681,7 @@ fn claim(path: &Path, folder: &str) -> std::io::Result<Claim> {
 /// `hidden` is a run with a sealed set-up (a capture, a map picture): it
 /// reads no choice from config.toml, as it reads no VERA.INI, and uses a mod
 /// only when a switch names one.
-pub(crate) fn begin(paths: &PathsConfig, switch: Option<&ModSwitch>, hidden: bool) -> Mods {
+pub fn begin(paths: &PathsConfig, switch: Option<&ModSwitch>, hidden: bool) -> Mods {
     let mut mods = Mods {
         kept: paths.mod_name().map(str::to_owned),
         ..Mods::default()
@@ -767,7 +767,7 @@ fn on_leaving(error_card: bool) -> Verdict {
 }
 
 /// What [`Mods::poll`] asks the frame loop to do next.
-pub(crate) enum ModPoll {
+pub enum ModPoll {
     Idle,
     RetryAt(Instant),
     OpenNotice(String),
@@ -778,7 +778,7 @@ impl Mods {
     /// `-SPAWN`, a replay, or a launch that leaves the main menu directly. A
     /// mod that did not load stays on record, and the player is told what to
     /// do.
-    pub(crate) fn finish_start(
+    pub fn finish_start(
         &mut self,
         error_card: bool,
         rules_loaded: bool,
@@ -813,7 +813,7 @@ impl Mods {
     }
 
     /// The game is left in the ordinary way ([`on_leaving`]).
-    pub(crate) fn left(&mut self, error_card: bool) {
+    pub fn left(&mut self, error_card: bool) {
         if on_leaving(error_card) == Verdict::Passed {
             self.mark_started();
         }
@@ -822,7 +822,7 @@ impl Mods {
     /// Once the main menu has been at rest for [`MENU_SETTLE`]: a start with a
     /// mod has passed, and a mod that is not in use, or a VERARULES.INI that
     /// is no longer read, is explained.
-    pub(crate) fn poll(&mut self, main_menu_at_rest: bool) -> ModPoll {
+    pub fn poll(&mut self, main_menu_at_rest: bool) -> ModPoll {
         if self.record.is_none() && self.notice.is_none() && self.rules_file_notice.is_none() {
             return ModPoll::Idle;
         }
@@ -848,13 +848,13 @@ impl Mods {
 }
 
 /// What a start that failed with the mod `title` tells the player to do.
-pub(crate) fn start_failed_text(title: &str) -> String {
+pub fn start_failed_text(title: &str) -> String {
     crate::i18n::tr_fill("VERA:ModStartFailed", &[("mod", &title)])
 }
 
 /// Make `Mods` and its README. The folder is the player's: nothing else in
 /// it is touched, and a failure only goes to the log.
-pub(crate) fn prepare_folder(mods_dir: &Path) {
+pub fn prepare_folder(mods_dir: &Path) {
     let mut text = crate::i18n::tr("VERA:ModsFolderReadme");
     if cfg!(windows) {
         // Notepad before Windows 10 1809 needs both to show the text.
@@ -873,7 +873,7 @@ pub(crate) fn prepare_folder(mods_dir: &Path) {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

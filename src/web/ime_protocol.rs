@@ -14,18 +14,18 @@ const PROCESS_KEY_CODE: u32 = 229;
 /// `isComposing` alone misses the key that opens a composition and, in Safari,
 /// the Enter that closes one.
 /// <https://developer.mozilla.org/en-US/docs/Web/API/Element/keydown_event#keydown_events_with_ime>
-pub(crate) fn input_method_owns_key(is_composing: bool, key_code: u32, key: &str) -> bool {
+pub fn input_method_owns_key(is_composing: bool, key_code: u32, key: &str) -> bool {
     is_composing || key_code == PROCESS_KEY_CODE || key == "Process"
 }
 
 /// The open composition of one edit.
 #[derive(Debug, Default)]
-pub(crate) struct Composition {
+pub struct Composition {
     open: bool,
 }
 
 impl Composition {
-    pub(crate) fn start(&mut self) {
+    pub fn start(&mut self) {
         self.open = true;
     }
 
@@ -34,7 +34,7 @@ impl Composition {
     /// Text arriving with no composition open, from an emoji panel or Safari's
     /// direct insertion, is already finished. Returns the event and whether the
     /// edit must now be emptied.
-    pub(crate) fn input(&mut self, value: &str, caret: Option<u32>) -> Option<(Ime, bool)> {
+    pub fn input(&mut self, value: &str, caret: Option<u32>) -> Option<(Ime, bool)> {
         if self.open {
             let byte = caret.map(|caret| byte_offset(value, caret));
             return Some((
@@ -46,7 +46,7 @@ impl Composition {
     }
 
     /// `compositionend`. Cancelling an input method leaves no text.
-    pub(crate) fn end(&mut self, data: &str) -> Ime {
+    pub fn end(&mut self, data: &str) -> Ime {
         self.open = false;
         if data.is_empty() {
             Ime::Preedit(String::new(), None)
@@ -68,7 +68,7 @@ fn byte_offset(text: &str, utf16: u32) -> usize {
     text.len()
 }
 
-#[cfg(all(test, tests_root))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

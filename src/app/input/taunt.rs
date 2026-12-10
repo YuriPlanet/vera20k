@@ -129,6 +129,7 @@ fn play(
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
+    use crate::app::types::TauntClock;
 
     #[test]
     fn the_clock_admits_the_first_taunt_then_one_per_five_seconds() {

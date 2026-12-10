@@ -24,7 +24,7 @@ use crate::render::tactical_draw_plan::{DrawId, RenderZPolicy};
 
 /// The atlas a body samples. Every body draws through the same SHP pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CellBodyAtlas {
+pub enum CellBodyAtlas {
     /// Ordinary overlays (`OverlayAtlas`).
     Overlay,
     /// High-bridge bodies (`BridgeAtlas`).
@@ -33,14 +33,14 @@ pub(crate) enum CellBodyAtlas {
 
 /// How one uploaded body instance draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CellBodyDraw {
+pub struct CellBodyDraw {
     pub atlas: CellBodyAtlas,
     pub render_z: RenderZPolicy,
 }
 
 /// Texture/pipeline identity retained after native object ordering is decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ObjectTexture {
+pub enum ObjectTexture {
     /// Ordered DSurface calls, fenced into this parent's native draw slot.
     SurfaceLines(usize),
     /// Temporary System62E280 Spotlight, in this parent's body slot.
@@ -57,7 +57,7 @@ pub(crate) enum ObjectTexture {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ObjectDrawRun {
+pub struct ObjectDrawRun {
     pub target: ObjectTexture,
     pub render_z: RenderZPolicy,
     /// Destination-dependent material is composed once per retained parent.
@@ -68,7 +68,7 @@ pub(crate) struct ObjectDrawRun {
 }
 
 /// Every instance stream the terrain layer draws.
-pub(crate) const TERRAIN_STREAMS: [&str; 4] = ["terrain", "smudge", "cell_body", "fogged_objects"];
+pub const TERRAIN_STREAMS: [&str; 4] = ["terrain", "smudge", "cell_body", "fogged_objects"];
 
 const COPIES: wgpu::TextureUsages =
     wgpu::TextureUsages::COPY_SRC.union(wgpu::TextureUsages::COPY_DST);
@@ -79,32 +79,32 @@ const GROUND_KEEP_INTERVAL: u32 = 4;
 
 /// What the terrain layer's pixels are drawn from, with its [`TerrainDraws`].
 #[derive(PartialEq)]
-pub(crate) struct TerrainInputs {
+pub struct TerrainInputs {
     /// The generation of each of [`TERRAIN_STREAMS`].
-    pub(crate) streams: [u64; 4],
-    pub(crate) camera: CameraUniform,
+    pub streams: [u64; 4],
+    pub camera: CameraUniform,
     /// Group 0 of the world pipelines, and the generation of the A plane it
     /// samples.
-    pub(crate) camera_group: wgpu::BindGroup,
-    pub(crate) a_plane: u64,
-    pub(crate) tactical: [u32; 4],
+    pub camera_group: wgpu::BindGroup,
+    pub a_plane: u64,
+    pub tactical: [u32; 4],
     /// The z-shape and atlas pages the remembered buildings' runs draw
     /// through.
-    pub(crate) fogged_sources: Vec<wgpu::BindGroup>,
-    pub(crate) atlases: [Option<wgpu::BindGroup>; 4],
+    pub fogged_sources: Vec<wgpu::BindGroup>,
+    pub atlases: [Option<wgpu::BindGroup>; 4],
     /// The generation of the tile and overlay atlases' HD art twins, whose
     /// art lands under the bindings in `atlases` (`RgbaTwin::generation`).
-    pub(crate) twin_art: [u64; 2],
+    pub twin_art: [u64; 2],
     /// The colour and depth targets it is drawn into.
-    pub(crate) targets: [wgpu::Texture; 2],
+    pub targets: [wgpu::Texture; 2],
 }
 
 /// This frame's cell bodies and remembered buildings' runs in the terrain
 /// layer, borrowed from the frame: a frame equal to the last copies nothing.
 #[derive(Clone, Copy)]
-pub(crate) struct TerrainDraws<'a> {
-    pub(crate) cell_bodies: &'a [CellBodyDraw],
-    pub(crate) fogged_runs: &'a [ObjectDrawRun],
+pub struct TerrainDraws<'a> {
+    pub cell_bodies: &'a [CellBodyDraw],
+    pub fogged_runs: &'a [ObjectDrawRun],
 }
 
 /// The [`TerrainDraws`] of the last frame's layer, refilled in place when a
@@ -130,15 +130,15 @@ impl DrawnDraws {
 
 /// This frame's instances and A plane under the ground.
 #[derive(Clone, Copy)]
-pub(crate) struct GroundFrame<'a> {
-    pub(crate) terrain: &'a [SpriteInstance],
-    pub(crate) smudge: &'a [SpriteInstance],
-    pub(crate) a_plane: Option<&'a ShroudBuffer>,
+pub struct GroundFrame<'a> {
+    pub terrain: &'a [SpriteInstance],
+    pub smudge: &'a [SpriteInstance],
+    pub a_plane: Option<&'a ShroudBuffer>,
 }
 
 /// How a frame gets its terrain layer.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TerrainStep {
+pub enum TerrainStep {
     /// Draw it, keeping a copy of the ground and of the whole layer.
     Draw { keep_ground: bool, keep_whole: bool },
     /// [`TerrainPicture::shift`] the kept ground in, then draw its
@@ -150,7 +150,7 @@ pub(crate) enum TerrainStep {
 
 impl TerrainStep {
     /// The target rects, some possibly empty, this step draws ground into.
-    pub(crate) fn ground_areas(self, tactical: [u32; 4]) -> [[u32; 4]; 2] {
+    pub fn ground_areas(self, tactical: [u32; 4]) -> [[u32; 4]; 2] {
         match self {
             Self::Draw { .. } => [tactical, [0; 4]],
             Self::Shift(shift) => shift.strips,
@@ -162,7 +162,7 @@ impl TerrainStep {
 /// How the kept ground lands in the targets under a moved camera. Rects are
 /// x, y, width, height in target pixels.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct GroundShift {
+pub struct GroundShift {
     /// The target pixels the kept ground still shows.
     overlap: [u32; 4],
     /// The target pixel `p` shows the kept pixel `p + offset`: the camera's
@@ -396,7 +396,7 @@ impl KeptGround {
 }
 
 #[derive(Default)]
-pub(crate) struct TerrainPicture {
+pub struct TerrainPicture {
     /// The inputs of the last frame's layer.
     drawn: Option<TerrainInputs>,
     /// The draws of that layer; they describe it only while `drawn` is set.
@@ -414,7 +414,7 @@ pub(crate) struct TerrainPicture {
 impl TerrainPicture {
     /// Drop cached terrain textures and atlas bind groups when leaving or
     /// replacing a match, while keeping the compiled depth-shift pipeline.
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.drawn = None;
         self.drawn_draws = DrawnDraws::default();
         self.kept = None;
@@ -425,7 +425,7 @@ impl TerrainPicture {
 
     /// How this frame gets its layer. The WebGL fallback and a target that
     /// cannot be copied always draw it.
-    pub(crate) fn step(
+    pub fn step(
         &mut self,
         device: &wgpu::Device,
         inputs: TerrainInputs,
@@ -473,7 +473,7 @@ impl TerrainPicture {
     }
 
     /// Copy the ground just drawn out of its targets. No pass may be open.
-    pub(crate) fn keep_ground(
+    pub fn keep_ground(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -531,7 +531,7 @@ impl TerrainPicture {
 
     /// Bring the kept ground into the cleared targets under the moved
     /// camera. No pass may be open.
-    pub(crate) fn shift(
+    pub fn shift(
         &self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
@@ -575,7 +575,7 @@ impl TerrainPicture {
     }
 
     /// Copy the layer just drawn out of its targets. No pass may be open.
-    pub(crate) fn keep(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
+    pub fn keep(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
         let targets = &self
             .drawn
             .as_ref()
@@ -604,7 +604,7 @@ impl TerrainPicture {
     }
 
     /// Copy the kept layer into its targets. No pass may be open.
-    pub(crate) fn restore(&self, encoder: &mut wgpu::CommandEncoder) {
+    pub fn restore(&self, encoder: &mut wgpu::CommandEncoder) {
         let targets = &self
             .drawn
             .as_ref()
@@ -621,7 +621,7 @@ impl TerrainPicture {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::render::gpu::block_on;

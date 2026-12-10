@@ -196,7 +196,7 @@ fn encode_block(sample_rate: u32, frames: u16, sequence: u32, samples: &[i16]) -
     block
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

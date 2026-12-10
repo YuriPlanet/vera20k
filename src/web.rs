@@ -1,13 +1,10 @@
 //! Browser host boundary. App remains the owner of the frontend and match lifecycle.
 pub(crate) use crate::render::graphics_loss;
-pub(crate) mod host;
-pub(crate) mod ime;
 pub(crate) mod loop_wake;
-pub(crate) mod mobile_hud;
-pub(crate) mod pointer_lock;
 pub(crate) mod retail_reader;
 #[cfg(feature = "wasm-threads")]
 pub(crate) mod sim_worker;
+pub(crate) use vera20k_app_leaf::web::{host, ime};
 
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -48,7 +45,7 @@ pub fn set_lock_cursor_override(on: Option<bool>) {
     host::set_lock_cursor_override(on);
 }
 
-pub(crate) use host::{hand_over_replay, has_replay_callback, lock_cursor_override, status, wake};
+pub(crate) use host::{status, wake};
 pub(crate) use crate::render::web_host::canvas;
 
 #[wasm_bindgen(module = "/src/web/screenshot.js")]

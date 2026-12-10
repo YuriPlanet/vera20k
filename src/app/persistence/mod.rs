@@ -6,27 +6,21 @@
 //! F12 owner tree: the player's options (`options_profile`, which
 //! `AppState::settings` holds) load and save here beside the save repository.
 
-pub(crate) mod account;
-pub(crate) mod autosave;
-#[cfg(any(target_os = "android", test))]
-pub(crate) mod chat_hint;
 pub(crate) mod commands;
-pub(crate) mod intro_play;
 pub(crate) mod launcher_apply;
-pub(crate) mod options;
-pub(crate) mod options_profile;
-pub(crate) mod phobos_settings;
-pub(crate) mod profile_file;
 mod resource_load;
-pub(crate) mod rules_profile;
 #[cfg(all(test, tests_app))]
 pub(crate) mod save_migration {
     pub(crate) use crate::sim::snapshot::repository::SaveMigrationError;
 }
+#[cfg(any(target_os = "android", test))]
+pub(crate) use vera20k_app_leaf::app::persistence::chat_hint;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) mod startup_backend;
-pub(crate) mod state;
-pub(crate) mod wol_profile;
+pub(crate) use vera20k_app_leaf::app::persistence::startup_backend;
+pub(crate) use vera20k_app_leaf::app::persistence::{
+    account, intro_play, keyboard, options, options_profile, phobos_settings, profile_file,
+    rules_profile, state, wol_profile,
+};
 pub(crate) use crate::sim::snapshot::repository::{SaveEntry, SaveRepository, SaveWriteError};
 #[cfg(any(feature = "dev-overlays", test))]
 pub(crate) use crate::sim::snapshot::repository::SaveWriteStage;
@@ -822,7 +816,7 @@ mod tests {
             .write_named("plain.bin", &bytes)
             .expect("write plain slot");
         let compressed = SaveRepository::at(&directory)
-            .with_storage(save_storage::StorageMode::Zlib)
+            .with_storage(crate::sim::snapshot::storage::StorageMode::Zlib)
             .write_named("compressed.bin", &bytes)
             .expect("write compressed slot");
         let plain_disk = std::fs::read(&plain).unwrap();
@@ -898,5 +892,3 @@ mod save_write_tests;
 #[cfg(all(test, tests_app))]
 #[path = "tests/save_browser_tests.rs"]
 mod save_browser_tests;
-
-pub(crate) mod keyboard;

@@ -6,12 +6,12 @@
 
 /// Immutable projection of the process owner's Rules/ART for one generation.
 /// Dropping the job retires only this view, not the live Rules registry.
-pub(crate) struct RandomMapPreviewRules {
-    pub(crate) rules: crate::rules::ruleset::RuleSet,
+pub struct RandomMapPreviewRules {
+    pub rules: crate::rules::ruleset::RuleSet,
 }
 
 impl RandomMapPreviewRules {
-    pub(crate) fn from_processed(
+    pub fn from_processed(
         owner: &crate::rules::process_owner::NativeRulesProcessOwner,
         processed: &crate::rules::native_processing::ProcessedRulesLayers,
         assets: &crate::assets::asset_manager::AssetManager,
@@ -37,33 +37,33 @@ impl RandomMapPreviewRules {
 
 /// What colouring a generated map's preview reads besides the map: the
 /// generation's theater, terrain rules and Rules projection.
-pub(crate) struct RandomMapPreviewInputs<'a> {
-    pub(crate) theater: &'a crate::map::theater::TheaterData,
-    pub(crate) terrain_rules: &'a crate::rules::terrain_rules::TerrainRules,
-    pub(crate) preview_rules: Option<&'a RandomMapPreviewRules>,
+pub struct RandomMapPreviewInputs<'a> {
+    pub theater: &'a crate::map::theater::TheaterData,
+    pub terrain_rules: &'a crate::rules::terrain_rules::TerrainRules,
+    pub preview_rules: Option<&'a RandomMapPreviewRules>,
 }
 
 /// Plain generation inputs resolved on the app thread before the worker is
 /// spawned. This is the production preparation boundary used by both live UI
 /// generation and the retail lifecycle proof.
-pub(crate) struct PreparedRandomMapGeneration {
-    pub(crate) theater: crate::map::theater::TheaterData,
-    pub(crate) terrain_rules: crate::rules::terrain_rules::TerrainRules,
-    pub(crate) preview_rules: Option<RandomMapPreviewRules>,
-    pub(crate) settings: crate::map::rmg::RmgSettings,
-    pub(crate) resolved_inputs: crate::map::rmg::build::ResolvedTheaterInputs,
-    pub(crate) blocks: crate::map::rmg::theater_blocks::TheaterTileBlocks,
-    pub(crate) tech_types: Vec<crate::map::rmg::phases::tech_buildings::TechType>,
+pub struct PreparedRandomMapGeneration {
+    pub theater: crate::map::theater::TheaterData,
+    pub terrain_rules: crate::rules::terrain_rules::TerrainRules,
+    pub preview_rules: Option<RandomMapPreviewRules>,
+    pub settings: crate::map::rmg::RmgSettings,
+    pub resolved_inputs: crate::map::rmg::build::ResolvedTheaterInputs,
+    pub blocks: crate::map::rmg::theater_blocks::TheaterTileBlocks,
+    pub tech_types: Vec<crate::map::rmg::phases::tech_buildings::TechType>,
     /// Ares.dll is loaded for this generation: the game is read the Ares way
     /// (the Rules owner's `reads_ares_way`).
-    pub(crate) ares: bool,
+    pub ares: bool,
     /// The resolved Ares `[Urban]` lists; empty unless [`Self::ares`].
-    pub(crate) urban_catalog: crate::map::rmg::phases::urban_areas::UrbanCatalog,
+    pub urban_catalog: crate::map::rmg::phases::urban_areas::UrbanCatalog,
 }
 
 impl PreparedRandomMapGeneration {
     /// What `rasterise_random_map` reads from this generation.
-    pub(crate) fn preview_inputs(&self) -> RandomMapPreviewInputs<'_> {
+    pub fn preview_inputs(&self) -> RandomMapPreviewInputs<'_> {
         RandomMapPreviewInputs {
             theater: &self.theater,
             terrain_rules: &self.terrain_rules,
@@ -71,18 +71,18 @@ impl PreparedRandomMapGeneration {
         }
     }
 
-    pub(crate) fn into_preview_rules(self) -> Option<RandomMapPreviewRules> {
+    pub fn into_preview_rules(self) -> Option<RandomMapPreviewRules> {
         self.preview_rules
     }
 
-    pub(crate) fn take_preview_rules(&mut self) -> Option<RandomMapPreviewRules> {
+    pub fn take_preview_rules(&mut self) -> Option<RandomMapPreviewRules> {
         self.preview_rules.take()
     }
 
     /// These are the same resolved generation inputs, including the process
     /// Powerups table that the generated scenario inherits. Projection consumes
     /// no RNG and never mutates the live Rules owner.
-    pub(crate) fn multiplayer_digest(&self) -> String {
+    pub fn multiplayer_digest(&self) -> String {
         let mut bytes = b"VERA20k RMG dependencies v2\0".to_vec();
         bytes.extend_from_slice(self.settings.multiplayer_digest(self.ares).as_bytes());
         // Retained rows may differ despite identical current source text.
@@ -122,8 +122,8 @@ impl PreparedRandomMapGeneration {
 
 /// Actual dialog generation mutates the one Rules owner at the native cache
 /// boundary. Network agreement only inspects prospective generation inputs.
-pub(crate) enum RandomMapRulesPreparation<'a> {
-    #[cfg(test)]
+pub enum RandomMapRulesPreparation<'a> {
+    #[cfg(any(test, feature = "test-support"))]
     ReadOnly(Option<&'a crate::rules::process_owner::NativeRulesProcessOwner>),
     NetworkAgreement(Option<&'a crate::rules::process_owner::NativeRulesProcessOwner>),
     NetworkGeneration(Option<&'a mut crate::rules::process_owner::NativeRulesProcessOwner>),
@@ -133,7 +133,7 @@ pub(crate) enum RandomMapRulesPreparation<'a> {
     },
 }
 
-pub(crate) fn prepare_random_map_generation(
+pub fn prepare_random_map_generation(
     asset_manager: &mut crate::assets::asset_manager::AssetManager,
     options: &crate::map::rmg::RmgOptions,
     preparation: RandomMapRulesPreparation<'_>,
@@ -155,7 +155,7 @@ pub(crate) fn prepare_random_map_generation(
         return None;
     };
     let prospective_rules = match &preparation {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         RandomMapRulesPreparation::ReadOnly(Some(owner)) => Some(
             owner
                 .random_map_preview_projection(mode_rules_override, theater_name)
@@ -169,7 +169,7 @@ pub(crate) fn prepare_random_map_generation(
         _ => None,
     };
     let native_rules = match preparation {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         RandomMapRulesPreparation::ReadOnly(owner) => owner,
         RandomMapRulesPreparation::NetworkAgreement(owner) => owner,
         RandomMapRulesPreparation::NetworkGeneration(owner) => {

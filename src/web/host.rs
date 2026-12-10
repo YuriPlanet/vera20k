@@ -13,16 +13,16 @@ thread_local! {
     static LOCK_CURSOR_OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
-pub(crate) fn set_wake_proxy(proxy: winit::event_loop::EventLoopProxy<()>) {
+pub fn set_wake_proxy(proxy: winit::event_loop::EventLoopProxy<()>) {
     WAKE.with(|slot| *slot.borrow_mut() = Some(proxy));
 }
 
-pub(crate) fn clear_wake_proxy() {
+pub fn clear_wake_proxy() {
     WAKE.with(|slot| slot.borrow_mut().take());
 }
 
 /// Run the event loop's next pass now, even while it waits.
-pub(crate) fn wake() {
+pub fn wake() {
     WAKE.with(|slot| {
         if let Some(proxy) = slot.borrow().as_ref() {
             let _ = proxy.send_event(());
@@ -30,34 +30,34 @@ pub(crate) fn wake() {
     });
 }
 
-pub(crate) fn set_status_callback(callback: js_sys::Function) {
+pub fn set_status_callback(callback: js_sys::Function) {
     STATUS.with(|slot| *slot.borrow_mut() = Some(callback));
 }
 
-pub(crate) fn status(message: &str) {
+pub fn status(message: &str) {
     let callback = STATUS.with(|slot| slot.borrow().clone());
     if let Some(callback) = callback {
         let _ = callback.call1(&JsValue::NULL, &message.into());
     }
 }
 
-pub(crate) fn set_lock_cursor_override(on: Option<bool>) {
+pub fn set_lock_cursor_override(on: Option<bool>) {
     LOCK_CURSOR_OVERRIDE.with(|slot| slot.set(on));
 }
 
-pub(crate) fn lock_cursor_override() -> Option<bool> {
+pub fn lock_cursor_override() -> Option<bool> {
     LOCK_CURSOR_OVERRIDE.with(Cell::get)
 }
 
-pub(crate) fn set_replay_callback(callback: js_sys::Function) {
+pub fn set_replay_callback(callback: js_sys::Function) {
     REPLAY.with(|slot| *slot.borrow_mut() = Some(callback));
 }
 
-pub(crate) fn has_replay_callback() -> bool {
+pub fn has_replay_callback() -> bool {
     REPLAY.with(|slot| slot.borrow().is_some())
 }
 
-pub(crate) fn hand_over_replay(name: &str, bytes: &[u8]) -> anyhow::Result<()> {
+pub fn hand_over_replay(name: &str, bytes: &[u8]) -> anyhow::Result<()> {
     // Release the slot before calling user JS, which may register a callback.
     let Some(callback) = REPLAY.with(|slot| slot.borrow().clone()) else {
         return Ok(());

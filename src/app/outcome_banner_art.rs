@@ -13,7 +13,7 @@ struct Frame {
 }
 
 /// Process-lifetime GRFXTXT art. The frames retain SHP header coordinates.
-pub(crate) struct OutcomeBannerArt {
+pub struct OutcomeBannerArt {
     texture: BatchTexture,
     canvas: [i32; 2],
     atlas: [u32; 2],
@@ -25,7 +25,7 @@ const STOCK_IMAGE: &str = "GRFXTXT.SHP";
 const STOCK_PALETTE: &str = "GRFXTXT.PAL";
 
 impl OutcomeBannerArt {
-    pub(crate) fn build(
+    pub fn build(
         gpu: &GpuContext,
         batch: &BatchRenderer,
         assets: &AssetManager,
@@ -38,7 +38,7 @@ impl OutcomeBannerArt {
     /// and the draw resolves each slot through `0x1002DF10` / `0x1002DF00`,
     /// which answer InitGame's literal surface whenever that slot is unset or
     /// never loaded. Each slot therefore falls back on its own.
-    pub(crate) fn build_for_side(
+    pub fn build_for_side(
         gpu: &GpuContext,
         batch: &BatchRenderer,
         assets: &AssetManager,
@@ -63,7 +63,7 @@ impl OutcomeBannerArt {
 
     /// One named SHP/PAL pair, no fallback: the country cards
     /// (`[EndGameScreens]`) must never quietly show the retail banner instead.
-    pub(crate) fn build_exact(
+    pub fn build_exact(
         gpu: &GpuContext,
         batch: &BatchRenderer,
         assets: &AssetManager,
@@ -143,11 +143,11 @@ impl OutcomeBannerArt {
         })
     }
 
-    pub(crate) fn texture(&self) -> &BatchTexture {
+    pub fn texture(&self) -> &BatchTexture {
         &self.texture
     }
 
-    pub(crate) fn quad(
+    pub fn quad(
         &self,
         index: usize,
         view: [i32; 2],
@@ -173,7 +173,7 @@ impl OutcomeBannerArt {
         })
     }
 
-    pub(crate) fn has_usable_art(&self) -> bool {
+    pub fn has_usable_art(&self) -> bool {
         !self.frames.is_empty() && self.canvas[0] > 0 && self.canvas[1] > 0
     }
 
@@ -181,7 +181,7 @@ impl OutcomeBannerArt {
     /// Retail's frames are already the size of their slot and keep
     /// [`Self::quad`]'s native crop; a country card is a full-screen
     /// composition and must not lose its edges to the sidebar.
-    pub(crate) fn fit_quad(&self, view: [i32; 2], camera: [f32; 2]) -> Option<SpriteInstance> {
+    pub fn fit_quad(&self, view: [i32; 2], camera: [f32; 2]) -> Option<SpriteInstance> {
         let frame = self.frames.first()?;
         if self.canvas[0] <= 0 || self.canvas[1] <= 0 || view[0] <= 0 || view[1] <= 0 {
             return None;
@@ -212,7 +212,7 @@ impl OutcomeBannerArt {
     }
 }
 
-pub(crate) fn centered_origin(view: [i32; 2], canvas: [i32; 2]) -> [i32; 2] {
+pub fn centered_origin(view: [i32; 2], canvas: [i32; 2]) -> [i32; 2] {
     // 6D4E99..6D4EB7 uses signed subtraction/division toward zero. Negative
     // origins crop against the tactical rectangle, never fit/scale the shape.
     std::array::from_fn(|axis| view[axis].wrapping_sub(canvas[axis]) / 2)

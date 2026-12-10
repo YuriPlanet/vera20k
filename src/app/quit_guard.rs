@@ -27,7 +27,7 @@ struct Flags {
 /// monitor's block from its own event dispatch, where no owner can be
 /// reached, so the block holds its own handle to the flags it reads and
 /// writes: a callback on the OS's side, shared with this owner.
-pub(crate) struct QuitGuard {
+pub struct QuitGuard {
     flags: Arc<Flags>,
 }
 
@@ -42,7 +42,7 @@ fn is_quit_shortcut(text: Option<&str>, command: bool, control: bool, option: bo
 
 impl QuitGuard {
     /// Install the monitor. It lives for the process.
-    pub(crate) fn install() -> Self {
+    pub fn install() -> Self {
         use block2::RcBlock;
         use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
         use std::ptr::NonNull;
@@ -81,17 +81,17 @@ impl QuitGuard {
     }
 
     /// Lets the monitor know whether a match is running.
-    pub(crate) fn set_in_match(&mut self, in_match: bool) {
+    pub fn set_in_match(&mut self, in_match: bool) {
         self.flags.in_match.store(in_match, Ordering::Release);
     }
 
     /// Takes the pending request, if any.
-    pub(crate) fn take_quit_request(&mut self) -> bool {
+    pub fn take_quit_request(&mut self) -> bool {
         self.flags.quit_requested.swap(false, Ordering::AcqRel)
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::is_quit_shortcut;
 

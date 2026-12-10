@@ -47,7 +47,7 @@ pub fn enter_data_folder() -> bool {
 /// screen asks the player to copy the game there when nothing could ask for
 /// its folder. Only for a launch that entered the data folder
 /// ([`enter_data_folder`]); None where this process runs from neither.
-pub(crate) fn own_game_folder() -> Option<PathBuf> {
+pub fn own_game_folder() -> Option<PathBuf> {
     data_folder().map(|folder| folder.join(OWN_GAME_FOLDER))
 }
 
@@ -71,7 +71,7 @@ fn data_folder() -> Option<PathBuf> {
 
 /// The app bundle (macOS) or AppImage file (Linux) this process runs from:
 /// what the updater replaces with a newer release.
-pub(crate) fn package_path() -> Option<PathBuf> {
+pub fn package_path() -> Option<PathBuf> {
     let executable = std::env::current_exe().ok()?;
     if cfg!(target_os = "macos") {
         in_app_bundle(&executable)
@@ -89,7 +89,7 @@ pub(crate) fn package_path() -> Option<PathBuf> {
 /// What starts the AppImage `image` again from a process it is running: the
 /// new image's runtime names its own mount, and inherited values would point
 /// at this process's. For the updater and the Mods page's restart.
-pub(crate) fn app_image_start(image: &Path) -> std::process::Command {
+pub fn app_image_start(image: &Path) -> std::process::Command {
     let mut start = std::process::Command::new(image);
     for variable in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
         start.env_remove(variable);
@@ -835,7 +835,7 @@ mod first_launch {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

@@ -22,7 +22,7 @@ use crate::ui::game_screen::GameScreen;
 
 /// The rules the shell's pages read while no world answers for them, and
 /// the overlay types the last world loaded.
-pub(crate) struct ShellRules {
+pub struct ShellRules {
     /// Game data from rules.ini: the startup-shell rules loaded at boot for
     /// menu presentation; match paths read the runtime-bound copy
     /// ([`active_rules`]).
@@ -37,7 +37,7 @@ pub(crate) struct ShellRules {
 impl ShellRules {
     /// The rules startup loaded, if it did; no overlay types until a world
     /// loads.
-    pub(crate) fn new(startup: Option<RuleSet>) -> Self {
+    pub fn new(startup: Option<RuleSet>) -> Self {
         Self {
             rules: startup,
             preview_overlays: None,
@@ -45,14 +45,14 @@ impl ShellRules {
     }
 
     /// The shell's rules, whatever world is installed.
-    pub(crate) fn rules(&self) -> Option<&RuleSet> {
+    pub fn rules(&self) -> Option<&RuleSet> {
         self.rules.as_ref()
     }
 
     /// Project the process registry's multiplayer Countries into the shell's
     /// rules (`ProcessAssets::project_multiplayer_countries`), as a network
     /// room's setup starts from them.
-    pub(crate) fn project_network_countries(&mut self, process_assets: &ProcessAssets) {
+    pub fn project_network_countries(&mut self, process_assets: &ProcessAssets) {
         if let Some(rules) = self.rules.as_mut() {
             process_assets.project_multiplayer_countries(rules);
         }
@@ -60,14 +60,14 @@ impl ShellRules {
 
     /// Keep the overlay types an installed world loaded, for the random-map
     /// preview after the world goes.
-    pub(crate) fn retain_preview_overlays(&mut self, registry: Option<Arc<OverlayTypeRegistry>>) {
+    pub fn retain_preview_overlays(&mut self, registry: Option<Arc<OverlayTypeRegistry>>) {
         self.preview_overlays = registry;
     }
 }
 
 /// Where the active rules come from, by the page shown.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum RulesSource {
+pub enum RulesSource {
     /// The shell's rules, even while a finished world is retained.
     Shell,
     /// The installed world's rules (the published copy while lent,
@@ -79,7 +79,7 @@ impl RulesSource {
     /// The source for `route` on `screen`: the shell's on the main menu's
     /// network pages (WOL, a WOL or LAN lobby, network setup), the world's
     /// otherwise.
-    pub(crate) fn of(route: ShellRoute, screen: &GameScreen) -> Self {
+    pub fn of(route: ShellRoute, screen: &GameScreen) -> Self {
         if *screen == GameScreen::MainMenu
             && (matches!(route, ShellRoute::Wol | ShellRoute::WolLobby)
                 || route == ShellRoute::LanLobby
@@ -97,7 +97,7 @@ impl RulesSource {
 
 /// The active rules: runtime-bound during a match, startup-shell rules
 /// otherwise, and the shell's on the network pages ([`RulesSource::of`]).
-pub(crate) fn active_rules<'a>(
+pub fn active_rules<'a>(
     source: RulesSource,
     shell: &'a ShellRules,
     live_rules: Option<&'a RuleSet>,
@@ -110,7 +110,7 @@ pub(crate) fn active_rules<'a>(
 
 /// The overlay registry: runtime-bound during a match, shell-retained
 /// (last loaded) otherwise — exactly the old field's lifecycle.
-pub(crate) fn active_overlays<'a>(
+pub fn active_overlays<'a>(
     shell: &'a ShellRules,
     live_rules: Option<&'a RuleSet>,
 ) -> Option<&'a OverlayTypeRegistry> {
@@ -121,11 +121,11 @@ pub(crate) fn active_overlays<'a>(
 
 /// The colours a lobby lists under `rules`; YR's eight before any rules
 /// load.
-pub(crate) fn lobby_colors(rules: Option<&RuleSet>) -> SkirmishColorMode {
+pub fn lobby_colors(rules: Option<&RuleSet>) -> SkirmishColorMode {
     rules.map(RuleSet::skirmish_colors).unwrap_or_default()
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;

@@ -12,30 +12,30 @@ use crate::app::match_runtime::frame_pacer::LocalFramePacer;
 use crate::ui::main_menu_dialogs::options::DisplayTarget;
 
 mod focus;
-pub(crate) mod hardware_cursor;
-pub(crate) mod ime;
+pub mod hardware_cursor;
+pub mod ime;
 mod pointer;
 
-pub(crate) use focus::WindowFocus;
-pub(crate) use hardware_cursor::HardwareCursor;
-pub(crate) use ime::ImeState;
-pub(crate) use pointer::OsPointer;
+pub use focus::WindowFocus;
+pub use hardware_cursor::HardwareCursor;
+pub use ime::ImeState;
+pub use pointer::OsPointer;
 
 /// Window lifecycle and wall-clock pacing owned by the platform layer.
 ///
 /// This state is process-local: it is never serialized, hashed, or read by the
 /// deterministic simulation.
-pub(crate) struct PlatformState {
-    pub(crate) window: PlatformWindow,
+pub struct PlatformState {
+    pub window: PlatformWindow,
     /// The OS pointer over the window: the player's cursor lock, whether the
     /// pointer is over the client area, and the system arrow.
-    pub(crate) pointer: OsPointer,
+    pub pointer: OsPointer,
     /// What the window system shows at the pointer.
-    pub(crate) hardware_cursor: HardwareCursor,
+    pub hardware_cursor: HardwareCursor,
     /// The modifier keys held, and the live set shell controls read.
-    pub(crate) modifiers: KeyboardModifiers,
+    pub modifiers: KeyboardModifiers,
     /// The input method's state for the chat edits (`app::input::ime`).
-    pub(crate) ime: ImeState,
+    pub ime: ImeState,
     /// Whether the shell shows the LAN chat's send key and the narrower chat
     /// edit beside it. On everywhere by default: a desktop player can also
     /// send with the key, and the LAN room's layout already asks for it. A
@@ -43,29 +43,29 @@ pub(crate) struct PlatformState {
     touch_send: bool,
     /// Whether the window is in front and visible, and the attention asked
     /// for while it is not.
-    pub(crate) focus: WindowFocus,
+    pub focus: WindowFocus,
     /// Local wall-clock admission state. Never serialized or read by the sim.
-    pub(crate) frame_pacer: LocalFramePacer,
+    pub frame_pacer: LocalFramePacer,
     /// Whether the next visible pass must draw, or may only service the
     /// match because the presented picture still stands. Presentation-only.
-    pub(crate) redraw_gate: crate::app::match_runtime::redraw_gate::RedrawGate,
+    pub redraw_gate: crate::app::match_runtime::redraw_gate::RedrawGate,
     /// Window events wait for a tick still on the simulation thread
     /// (`App::release_held_events`). While they do, the keys they would
     /// release still read as held, so passes beside the tick queue no
     /// keyboard scroll. Presentation-only.
     window_events_held: bool,
     /// A sealed capture's surface and its presentation choices.
-    pub(crate) capture: CaptureRun,
+    pub capture: CaptureRun,
     /// The window as a launch opens it, and the windowed placement leaving
     /// full screen still owes.
-    pub(crate) launch_window: LaunchWindow,
+    pub launch_window: LaunchWindow,
     /// The OS clipboard, for the random-map share codes.
-    pub(crate) clipboard: crate::app::os_clipboard::OsClipboard,
+    pub clipboard: crate::app::os_clipboard::OsClipboard,
     /// The Cmd+Q monitor, which swallows the shortcut during a match. AppKit
     /// calls it from its own event dispatch, so it shares its flags with the
     /// block it hands AppKit (`app::quit_guard`).
     #[cfg(target_os = "macos")]
-    pub(crate) quit_guard: crate::app::quit_guard::QuitGuard,
+    pub quit_guard: crate::app::quit_guard::QuitGuard,
 }
 
 /// The Options presentation choices a capture runs its battle at. A sealed
@@ -73,15 +73,15 @@ pub(crate) struct PlatformState {
 /// keeps zoom 100%, the Normal sidebar, the native radar and the sidebar's
 /// own pixels, whatever its size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CapturePresentation {
-    pub(crate) zoom: crate::ui::main_menu_dialogs::options::Zoom,
-    pub(crate) sidebar: crate::ui::main_menu_dialogs::options::SidebarSize,
-    pub(crate) hd_radar: bool,
-    pub(crate) smooth_sidebar: bool,
+pub struct CapturePresentation {
+    pub zoom: crate::ui::main_menu_dialogs::options::Zoom,
+    pub sidebar: crate::ui::main_menu_dialogs::options::SidebarSize,
+    pub hd_radar: bool,
+    pub smooth_sidebar: bool,
     /// A map picture (`app::map_picture`) draws the battlefield alone,
     /// without the build description over it, and its camera goes past the
     /// playable area's edges.
-    pub(crate) map_picture: bool,
+    pub map_picture: bool,
 }
 
 impl Default for CapturePresentation {
@@ -98,7 +98,7 @@ impl Default for CapturePresentation {
 
 /// A sealed capture's surface and the presentation choices its battle runs
 /// at.
-pub(crate) struct CaptureRun {
+pub struct CaptureRun {
     /// A sealed capture's exact surface. Present only in capture runs, which
     /// keep it through match launch and never go full screen.
     client_size: Option<PhysicalSize<u32>>,
@@ -109,36 +109,36 @@ pub(crate) struct CaptureRun {
 
 impl CaptureRun {
     /// Whether this run is a sealed capture.
-    pub(crate) fn running(&self) -> bool {
+    pub fn running(&self) -> bool {
         self.client_size.is_some()
     }
 
     /// A capture's own presentation choices, which stand in for the Options
     /// ones; `None` outside captures.
-    pub(crate) fn choices(&self) -> Option<&CapturePresentation> {
+    pub fn choices(&self) -> Option<&CapturePresentation> {
         self.client_size.is_some().then_some(&self.presentation)
     }
 
     /// Whether the battle is drawn as a map picture
     /// (`CapturePresentation::map_picture`).
-    pub(crate) fn map_picture(&self) -> bool {
+    pub fn map_picture(&self) -> bool {
         self.presentation.map_picture
     }
 
     /// A sealed map profile's presentation choices
     /// (`MapPresentationProfile`).
-    pub(crate) fn choose_presentation(&mut self, presentation: CapturePresentation) {
+    pub fn choose_presentation(&mut self, presentation: CapturePresentation) {
         self.presentation = presentation;
     }
 
     /// A map picture (`app::map_picture`) is about to load its battle.
-    pub(crate) fn start_map_picture(&mut self) {
+    pub fn start_map_picture(&mut self) {
         self.presentation.map_picture = true;
     }
 }
 
 /// The modifier keys held, and the modifier set shell controls read.
-pub(crate) struct KeyboardModifiers {
+pub struct KeyboardModifiers {
     /// Live message-pump modifiers for focused shell controls. Gameplay keeps
     /// its separate paused-input admission snapshot.
     live: ModifiersState,
@@ -149,7 +149,7 @@ pub(crate) struct KeyboardModifiers {
 
 impl KeyboardModifiers {
     /// Live message-pump modifiers for focused shell controls.
-    pub(crate) fn live(&self) -> ModifiersState {
+    pub fn live(&self) -> ModifiersState {
         self.live
     }
 
@@ -159,7 +159,7 @@ impl KeyboardModifiers {
     /// logical key, which is how a layout-remapped modifier is seen; a
     /// synthetic edge passes `None`. False, changing nothing, when the edge is
     /// not a modifier.
-    pub(crate) fn record_key(
+    pub fn record_key(
         &mut self,
         gameplay: &mut ModifiersState,
         code: KeyCode,
@@ -181,7 +181,7 @@ impl KeyboardModifiers {
     /// Record the platform's keyboard event through the same owner as
     /// [`Self::record_key`]. The handler passes the event's physical and logical
     /// keys here, so a layout-remapped modifier reaches the game.
-    pub(crate) fn record_key_event(
+    pub fn record_key_event(
         &mut self,
         gameplay: &mut ModifiersState,
         physical: PhysicalKey,
@@ -197,7 +197,7 @@ impl KeyboardModifiers {
 
     /// A focus edge: every held key goes up, since the modifier that
     /// performed an Alt+Tab never delivers its release to this window.
-    pub(crate) fn release_all(&mut self) {
+    pub fn release_all(&mut self) {
         self.live = ModifiersState::empty();
         self.held.clear();
     }
@@ -205,7 +205,7 @@ impl KeyboardModifiers {
 
 /// The window as a launch opens it, and the windowed placement leaving full
 /// screen still owes. Presentation-only, never serialized.
-pub(crate) struct LaunchWindow {
+pub struct LaunchWindow {
     /// Whether the windowed window still has to be put on the Display choice's
     /// screen. Set when the window comes back from full screen, because winit
     /// restores the placement it saved on entry and does that on its own
@@ -225,7 +225,7 @@ pub(crate) struct LaunchWindow {
 
 impl LaunchWindow {
     /// The size a launch opens the player's window at.
-    pub(crate) fn size(&self) -> ScreenSize {
+    pub fn size(&self) -> ScreenSize {
         self.size
     }
 }
@@ -233,7 +233,7 @@ impl LaunchWindow {
 impl PlatformState {
     /// `pause_on_focus_loss` is config.toml's choice
     /// (`Config::pauses_on_focus_loss`).
-    pub(crate) fn new(
+    pub fn new(
         window: PlatformWindow,
         pause_on_focus_loss: bool,
         capture_client_size: Option<PhysicalSize<u32>>,
@@ -272,23 +272,23 @@ impl PlatformState {
 
     /// Whether the shell shows the LAN chat's send key and the narrower chat
     /// edit beside it.
-    pub(crate) fn touch_send(&self) -> bool {
+    pub fn touch_send(&self) -> bool {
         self.touch_send
     }
 
     /// Window events wait for a tick on the simulation thread.
-    pub(crate) fn hold_window_events(&mut self) {
+    pub fn hold_window_events(&mut self) {
         self.window_events_held = true;
     }
 
     /// The tick is back and the held window events replay.
-    pub(crate) fn release_window_events(&mut self) {
+    pub fn release_window_events(&mut self) {
         self.window_events_held = false;
     }
 
     /// Whether window events wait for a tick on the simulation thread, so
     /// the keys they would release still read as held.
-    pub(crate) fn window_events_held(&self) -> bool {
+    pub fn window_events_held(&self) -> bool {
         self.window_events_held
     }
 
@@ -296,7 +296,7 @@ impl PlatformState {
     /// switch going off: the window as a launch opens it.
     /// A full-screen window leaves full screen first and macOS animates that,
     /// so `follow_window_placement` does the rest once the window is out.
-    pub(crate) fn restore_launch_window(&mut self) {
+    pub fn restore_launch_window(&mut self) {
         if !self.capture.running() {
             self.launch_window.owed = true;
             self.window.set_fullscreen(None);
@@ -312,7 +312,7 @@ impl PlatformState {
     /// re-asserted every pass until the window really is on that screen. A
     /// launch window owed by [`Self::restore_launch_window`] follows once the
     /// window is out of full screen.
-    pub(crate) fn follow_window_placement(
+    pub fn follow_window_placement(
         &mut self,
         full_screen: bool,
         leaving_full_screen: bool,
@@ -347,7 +347,7 @@ impl PlatformState {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod modifier_event_tests {
     use super::KeyboardModifiers;
     use winit::event::ElementState;

@@ -10,7 +10,7 @@ use crate::ui::shell::geom::RectPx;
 
 /// Native owner-draw button label clip: unpressed `(x, y+1, w-2, h-1)`,
 /// pressed `(x+2, y+5, w-4, h-5)`.
-pub(crate) fn owner_draw_button_label_rect(rect: RectPx, pressed: bool) -> RectPx {
+pub fn owner_draw_button_label_rect(rect: RectPx, pressed: bool) -> RectPx {
     let (dx, dy) = if pressed { (2, 5) } else { (0, 1) };
     RectPx::new(
         rect.x + dx,
@@ -21,28 +21,28 @@ pub(crate) fn owner_draw_button_label_rect(rect: RectPx, pressed: bool) -> RectP
 }
 
 /// Sprites that share one texture.
-pub(crate) struct TexturedDraw<'a> {
-    pub(crate) texture: &'a BatchTexture,
-    pub(crate) instances: Vec<SpriteInstance>,
+pub struct TexturedDraw<'a> {
+    pub texture: &'a BatchTexture,
+    pub instances: Vec<SpriteInstance>,
 }
 
 /// One shell composition: textured sprite batches in order, then clipped
 /// text, then the optional cursor, presented through the RGB565 presenter
 /// with the optional 16-bit surface effects.
 #[derive(Default)]
-pub(crate) struct ShellComposition<'a> {
-    pub(crate) draws: &'a [TexturedDraw<'a>],
-    pub(crate) text: &'a [ShellTextDraw],
-    pub(crate) cursor: Option<(&'a BatchTexture, SpriteInstance)>,
-    pub(crate) effects: Option<SurfaceEffects>,
+pub struct ShellComposition<'a> {
+    pub draws: &'a [TexturedDraw<'a>],
+    pub text: &'a [ShellTextDraw],
+    pub cursor: Option<(&'a BatchTexture, SpriteInstance)>,
+    pub effects: Option<SurfaceEffects>,
     /// `draws` go through VERA's online client's smoothing
     /// ([`crate::render::batch::BatchRenderer::draw_chrome`]).
-    pub(crate) smooth_art: bool,
+    pub smooth_art: bool,
 }
 
 /// Encode `composition` into the shell source surface and present it to
 /// `destination`.
-pub(crate) fn encode_shell_pass(
+pub fn encode_shell_pass(
     renderer: &RendererState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -61,7 +61,7 @@ pub(crate) fn encode_shell_pass(
 
 /// Encode `composition` over what the shell source surface already holds and
 /// present the result to `destination`.
-pub(crate) fn encode_shell_pass_over_page(
+pub fn encode_shell_pass_over_page(
     renderer: &RendererState,
     encoder: &mut wgpu::CommandEncoder,
     destination: &wgpu::Texture,
@@ -199,7 +199,7 @@ fn encode_composition(
 /// passthrough pipeline at the window's pixel camera, with no shell surface:
 /// the status card and the startup splash, which must draw without the
 /// shell's chrome or the app state.
-pub(crate) fn encode_sprite_pass(
+pub fn encode_sprite_pass(
     gpu: &crate::render::gpu::GpuContext,
     batch: &crate::render::batch::BatchRenderer,
     encoder: &mut wgpu::CommandEncoder,
@@ -247,7 +247,7 @@ pub(crate) fn encode_sprite_pass(
     }
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

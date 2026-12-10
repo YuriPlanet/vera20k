@@ -7,18 +7,18 @@ use anyhow::{Context, ensure};
 use anyhow::Result;
 
 // The deployment sets this at build time; a runtime override supports staging.
-pub(crate) const PUBLIC_LOBBY_URL: &str = "https://lobby.vera20k.org";
-pub(crate) const DEFAULT_LOBBY_URL: &str = match option_env!("VERA20K_LOBBY_URL") {
+pub const PUBLIC_LOBBY_URL: &str = "https://lobby.vera20k.org";
+pub const DEFAULT_LOBBY_URL: &str = match option_env!("VERA20K_LOBBY_URL") {
     Some(value) => value,
     None => PUBLIC_LOBBY_URL,
 };
-pub(crate) const USER_AGENT: &str =
-    concat!("VERA20k/", env!("CARGO_PKG_VERSION"), " multiplayer-client");
+pub const USER_AGENT: &str =
+    concat!("VERA20k/", env!("VERA20K_VERSION"), " multiplayer-client");
 
 /// The configured lobby's HTTPS origin: the build's, or `VERA20K_LOBBY_URL`
 /// for staging.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) fn lobby_base_url() -> Result<String> {
+pub fn lobby_base_url() -> Result<String> {
     let base = std::env::var("VERA20K_LOBBY_URL").unwrap_or_else(|_| DEFAULT_LOBBY_URL.to_owned());
     ensure!(
         base.starts_with("https://") && !base[8..].chars().any(|ch| matches!(ch, '@' | '?' | '#')),
@@ -28,10 +28,10 @@ pub(crate) fn lobby_base_url() -> Result<String> {
 }
 
 /// The configured lobby's answer to a public read ([`lobby_get`]).
-pub(crate) struct LobbyAnswer {
-    pub(crate) status: u16,
-    pub(crate) etag: Option<String>,
-    pub(crate) body: Box<dyn std::io::Read>,
+pub struct LobbyAnswer {
+    pub status: u16,
+    pub etag: Option<String>,
+    pub body: Box<dyn std::io::Read>,
 }
 
 /// `GET <path>` from the configured lobby, for the reads that need no
@@ -40,7 +40,7 @@ pub(crate) struct LobbyAnswer {
 /// per read, not the session agent's 12 s in all, so a library map still
 /// arrives on a slow line.
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) fn lobby_get(path: &str, if_none_match: Option<&str>) -> Result<LobbyAnswer> {
+pub fn lobby_get(path: &str, if_none_match: Option<&str>) -> Result<LobbyAnswer> {
     let url = format!("{}{path}", lobby_base_url()?.trim_end_matches('/'));
     public_get(&url, if_none_match)
 }
@@ -77,13 +77,13 @@ fn public_get(url: &str, if_none_match: Option<&str>) -> Result<LobbyAnswer> {
 /// The browser build starts no worker thread for these reads
 /// ([`crate::app::worker::THREADS`]).
 #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) fn lobby_get(_path: &str, _if_none_match: Option<&str>) -> Result<LobbyAnswer> {
+pub fn lobby_get(_path: &str, _if_none_match: Option<&str>) -> Result<LobbyAnswer> {
     anyhow::bail!("the browser build reads the lobby only through its session")
 }
 
 /// Optional gallery metadata for the official lobby. A custom lobby owns its
 /// own catalog and never contacts the production website for these categories.
-pub(crate) fn gallery_categories_get() -> Result<Option<LobbyAnswer>> {
+pub fn gallery_categories_get() -> Result<Option<LobbyAnswer>> {
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     if lobby_base_url()?.trim_end_matches('/') == PUBLIC_LOBBY_URL {
         return public_get("https://vera20k.org/maps/categories.json", None).map(Some);

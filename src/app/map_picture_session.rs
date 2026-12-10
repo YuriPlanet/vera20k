@@ -12,8 +12,10 @@
 
 use anyhow::{Context, Result, bail, ensure};
 
-use super::canvas::{Canvas, Field, Picture, Place, Resource, Tile, WorldRect, tiles};
-use super::{MapPictureRequest, PictureArea, placement};
+use crate::app::map_picture::canvas::{
+    Canvas, Field, Picture, Place, Resource, Tile, WorldRect, tiles,
+};
+use crate::app::map_picture::{MapPictureRequest, PictureArea, placement};
 use crate::app::loading::pump::LoadingRequest;
 use crate::app::presentation::render::GameRenderOutput;
 use crate::map::map_file::MapHeader;
@@ -93,7 +95,7 @@ impl MapPictureSession {
             .context("the game's archives are not loaded")?;
         let loaded = crate::map::source::load_map_ini_by_name_or_path_with_assets(
             &config.paths.ra2_dir,
-            &self.request.map,
+            self.request.map(),
             assets,
         )?;
         let (_, sha256) = loaded
@@ -101,17 +103,17 @@ impl MapPictureSession {
             .physical_identity()
             .context("the map is not a file")?;
         ensure!(
-            sha256.eq_ignore_ascii_case(&self.request.sha256),
+            sha256.eq_ignore_ascii_case(self.request.sha256()),
             "{} changed since its picture was asked for",
-            self.request.map
+            self.request.map()
         );
         self.header =
             crate::map::scenario_menu::preview_source_bounds_from_verified_source(&loaded.ini)
                 .as_ref()
                 .and_then(WorldRect::of_preview_bounds);
-        if self.request.area == PictureArea::Preview {
+        if self.request.area() == PictureArea::Preview {
             let preview = crate::map::preview::decode_preview_image_from_ini(&loaded.ini)
-                .inspect_err(|error| log::warn!("{}'s own preview: {error}", self.request.map))
+                .inspect_err(|error| log::warn!("{}'s own preview: {error}", self.request.map()))
                 .ok()
                 .flatten();
             self.own = crate::map::map_file::parse_header(&loaded.ini)
@@ -120,7 +122,7 @@ impl MapPictureSession {
         }
 
         let mut session = crate::app::initialize::quickplay_launch_session(
-            self.request.map.clone(),
+            self.request.map().to_owned(),
             maps.modes(),
         )
         .context("the game has no Battle mode")?;
@@ -159,7 +161,7 @@ impl MapPictureSession {
             GameScreen::Loading => return Ok(()),
             GameScreen::InGame => {}
             GameScreen::MissionResult { title, detail } => bail!("{title}: {detail}"),
-            _ => bail!("{} did not load", self.request.map),
+            _ => bail!("{} did not load", self.request.map()),
         }
         if self.plan.is_none() {
             self.plan = Some(self.plan(platform, renderer, screen, match_state, settings)?);
@@ -206,7 +208,7 @@ impl MapPictureSession {
         let view = crate::app::input::camera::tactical_view_area(&match_state.sim_runtime)
             .and_then(WorldRect::of_view_area)
             .context("the loaded map has no visible area")?;
-        let (fallback, candidates) = match (self.request.area, &self.own) {
+        let (fallback, candidates) = match (self.request.area(), &self.own) {
             (PictureArea::View, _) => (view, Vec::new()),
             (PictureArea::Preview, None) => (self.header.unwrap_or(view), Vec::new()),
             (PictureArea::Preview, Some((map, preview))) => (
@@ -214,13 +216,13 @@ impl MapPictureSession {
                 placement::candidates(map, view, (preview.width, preview.height)),
             ),
         };
-        let (largest_w, largest_h) = self.request.max_size;
+        let (largest_w, largest_h) = self.request.max_size();
         let (area, largest) = match placement::search_area(&candidates) {
             Some(search) => (
                 search.union(fallback),
                 (largest_w.saturating_mul(2), largest_h.saturating_mul(2)),
             ),
-            None => (fallback, self.request.max_size),
+            None => (fallback, self.request.max_size()),
         };
         let battlefield = crate::app::input::camera::tactical_viewport_size(
             platform,
@@ -233,7 +235,7 @@ impl MapPictureSession {
         let canvas = Canvas::new(area, largest).context("the picture's area is empty")?;
         log::info!(
             "Drawing {} in {} frames: {area:?}, visible {view:?}, {} places for its own preview",
-            self.request.map,
+            self.request.map(),
             tiles.len(),
             candidates.len()
         );
@@ -263,14 +265,14 @@ impl MapPictureSession {
             Some((place, score, shape)) => {
                 log::info!(
                     "{}'s own preview shows {place:?} (match {score:.2})",
-                    self.request.map
+                    self.request.map()
                 );
                 (place, Some(shape))
             }
             None => {
                 log::info!(
                     "{}'s own preview matches no place; showing {fallback:?}",
-                    self.request.map
+                    self.request.map()
                 );
                 (Place::from(fallback), None)
             }
@@ -358,7 +360,7 @@ impl MapPictureSession {
         } = self.plan.take().expect("planned");
         let mut picture = canvas.finish();
         let (area, factor) = (picture.area, picture.factor);
-        let (width, height, rgb) = match self.request.area {
+        let (width, height, rgb) = match self.request.area() {
             PictureArea::View => (picture.width, picture.height, picture.rgb),
             PictureArea::Preview => {
                 let (place, shape) = self.preview_place(&picture, &candidates, fallback);
@@ -366,17 +368,17 @@ impl MapPictureSession {
                 // preview with the battlefield as drawn.
                 picture.mark_fields(&resource_fields(match_state, overlay_registry));
                 picture
-                    .part(place, shape, self.request.max_size)
+                    .part(place, shape, self.request.max_size())
                     .context("the picture shows nothing of its place")?
             }
         };
-        super::write_png(&self.request.output, width, height, &rgb)?;
-        if let Some(path) = &self.request.markers {
+        crate::app::map_picture::write_png(self.request.output(), width, height, &rgb)?;
+        if let Some(path) = self.request.markers() {
             write_markers(path, match_state, process_assets, area, factor)?;
         }
         log::info!(
             "Wrote the {width}x{height} picture of {} in {:.1}s",
-            self.request.map,
+            self.request.map(),
             self.started_at.elapsed().as_secs_f32()
         );
         self.outcome = Some(Ok(()));
@@ -394,7 +396,7 @@ impl MapPictureSession {
     pub(crate) fn fail(&mut self, error: impl std::fmt::Display) {
         if self.outcome.is_none() {
             let error = error.to_string();
-            log::error!("Map picture of {} failed: {error}", self.request.map);
+            log::error!("Map picture of {} failed: {error}", self.request.map());
             self.outcome = Some(Err(error));
         }
     }

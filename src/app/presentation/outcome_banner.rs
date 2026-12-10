@@ -455,6 +455,7 @@ mod tests {
 
     #[test]
     fn retail_result_art_is_bound_as_native_ui_shp_and_palette() {
+        use crate::assets::{pal_file::Palette, shp_file::ShpFile};
         let Some((_directory, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
             return;
         };

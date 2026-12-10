@@ -18,8 +18,8 @@ const HEADER_BYTES: usize = 28;
 /// Fixed 1080p output canvas. The whole map is fitted into it without
 /// distorting the isometric projection; any leftover band is centred and shows
 /// the empty world beyond the map edge.
-pub(crate) const OUTPUT_WIDTH: u32 = 1920;
-pub(crate) const OUTPUT_HEIGHT: u32 = 1080;
+pub const OUTPUT_WIDTH: u32 = 1920;
+pub const OUTPUT_HEIGHT: u32 = 1080;
 /// Must match `telemetry_server::MAX_SCREEN_FRAME`. 1920x1080 RGBA plus the
 /// header is 8,294,428 bytes, just inside this 8 MiB ceiling.
 const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
@@ -48,15 +48,15 @@ fn capture_limit() -> u32 {
 
 /// The map's visible area in one rendered frame, in picture pixels.
 #[derive(Clone, Copy)]
-pub(crate) struct Crop {
-    pub(crate) left: u32,
-    pub(crate) top: u32,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
+pub struct Crop {
+    pub left: u32,
+    pub top: u32,
+    pub width: u32,
+    pub height: u32,
 }
 
 impl Crop {
-    pub(crate) fn whole(width: u32, height: u32) -> Self {
+    pub fn whole(width: u32, height: u32) -> Self {
         Self {
             left: 0,
             top: 0,
@@ -68,25 +68,25 @@ impl Crop {
 
 /// Player camera/visibility state saved when spectator mode starts.
 #[derive(Clone, Copy)]
-pub(crate) struct SavedView {
-    pub(crate) camera_x: f32,
-    pub(crate) camera_y: f32,
-    pub(crate) zoom_level: f32,
-    pub(crate) zoom_target: f32,
-    pub(crate) full_visibility: bool,
+pub struct SavedView {
+    pub camera_x: f32,
+    pub camera_y: f32,
+    pub zoom_level: f32,
+    pub zoom_target: f32,
+    pub full_visibility: bool,
 }
 
 /// Fitted whole-map view geometry.
 #[derive(Clone, Copy)]
-pub(crate) struct MapViewFraming {
-    pub(crate) size: (u32, u32),
-    pub(crate) camera: (f32, f32),
-    pub(crate) zoom: f32,
-    pub(crate) crop: Crop,
+pub struct MapViewFraming {
+    pub size: (u32, u32),
+    pub camera: (f32, f32),
+    pub zoom: f32,
+    pub crop: Crop,
 }
 
 #[derive(Default)]
-pub(crate) struct MapViewSession {
+pub struct MapViewSession {
     active: bool,
     saved: Option<SavedView>,
     camera: (f32, f32),
@@ -99,15 +99,15 @@ pub(crate) struct MapViewSession {
 }
 
 impl MapViewSession {
-    pub(crate) fn is_active(&self) -> bool {
+    pub fn is_active(&self) -> bool {
         self.active
     }
 
-    pub(crate) fn camera_and_zoom(&self) -> ((f32, f32), f32) {
+    pub fn camera_and_zoom(&self) -> ((f32, f32), f32) {
         (self.camera, self.zoom)
     }
 
-    pub(crate) fn start(
+    pub fn start(
         &mut self,
         saved: SavedView,
         framing: Option<MapViewFraming>,
@@ -128,7 +128,7 @@ impl MapViewSession {
         self.worker = sink.map(PictureWorker::spawn);
     }
 
-    pub(crate) fn stop(&mut self) -> Option<SavedView> {
+    pub fn stop(&mut self) -> Option<SavedView> {
         let saved = self.saved.take();
         self.active = false;
         self.staged = None;
@@ -139,7 +139,7 @@ impl MapViewSession {
         saved
     }
 
-    pub(crate) fn capture_from_texture(
+    pub fn capture_from_texture(
         &mut self,
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
@@ -183,7 +183,7 @@ impl MapViewSession {
         Ok(true)
     }
 
-    pub(crate) fn poll_and_publish(
+    pub fn poll_and_publish(
         &mut self,
         device: &wgpu::Device,
         spectator_view_size: Option<(u32, u32)>,
@@ -312,7 +312,7 @@ fn encode_frame(source_width: u32, crop: Crop, bgra: &[u8]) -> Vec<u8> {
     frame
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

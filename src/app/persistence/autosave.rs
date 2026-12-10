@@ -7,11 +7,11 @@
 
 use crate::util::time::{Duration, Instant};
 
-pub(crate) const FILE_NAME: &str = crate::sim::snapshot::repository::AUTOSAVE_FILE_NAME;
+pub const FILE_NAME: &str = crate::sim::snapshot::repository::AUTOSAVE_FILE_NAME;
 
 /// The autosave schedule, held by `PersistenceState`.
 #[derive(Debug, Default)]
-pub(crate) struct Autosave {
+pub struct Autosave {
     /// When the running match was first seen or last saved.
     since: Option<Instant>,
     /// The frame of the last save: a match that stands still is not saved again.
@@ -19,11 +19,11 @@ pub(crate) struct Autosave {
 }
 
 impl Autosave {
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         *self = Self::default();
     }
 
-    pub(crate) fn should_save(
+    pub fn should_save(
         &mut self,
         now: Instant,
         minutes: u8,
@@ -34,7 +34,7 @@ impl Autosave {
         is_due(minutes, now.duration_since(since), single_player, frame, self.frame)
     }
 
-    pub(crate) fn mark_saved(&mut self, now: Instant, frame: Option<u32>) {
+    pub fn mark_saved(&mut self, now: Instant, frame: Option<u32>) {
         self.since = Some(now);
         self.frame = frame;
     }
@@ -56,7 +56,7 @@ fn is_due(
         && frame != saved_frame
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

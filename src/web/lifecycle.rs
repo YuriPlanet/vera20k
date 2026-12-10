@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 #[derive(Default)]
-pub(crate) struct Lifecycle {
+pub struct Lifecycle {
     started: bool,
     external: bool,
     match_running: bool,
@@ -19,7 +19,7 @@ pub(crate) struct Lifecycle {
 
 impl Lifecycle {
     /// Launch files and user data may change: nothing runs and nothing panicked.
-    pub(crate) fn idle(&self) -> bool {
+    pub fn idle(&self) -> bool {
         !self.fatal && (!self.started || self.terminal)
     }
 
@@ -29,11 +29,11 @@ impl Lifecycle {
         external && self.external && self.terminal && !self.fatal
     }
 
-    pub(crate) fn may_start(&self, external: bool) -> bool {
+    pub fn may_start(&self, external: bool) -> bool {
         self.may_restart(external) || (!self.started && !self.terminal)
     }
 
-    pub(crate) fn start(&mut self, external: bool) -> Result<(), String> {
+    pub fn start(&mut self, external: bool) -> Result<(), String> {
         if !self.may_start(external) {
             return Err(crate::i18n::tr("VERA:GameAlreadyStarted"));
         }
@@ -43,21 +43,21 @@ impl Lifecycle {
         Ok(())
     }
 
-    pub(crate) fn spawn_running(&self) -> bool {
+    pub fn spawn_running(&self) -> bool {
         self.started && self.external && self.exit_reason.is_none() && !self.terminal
     }
 
-    pub(crate) fn match_started(&mut self) {
+    pub fn match_started(&mut self) {
         if !self.terminal && self.exit_reason.is_none() {
             self.match_running = true;
         }
     }
 
-    pub(crate) fn match_running(&self) -> bool {
+    pub fn match_running(&self) -> bool {
         self.match_running && !self.terminal
     }
 
-    pub(crate) fn match_ended(&mut self, report: Value) -> Option<Value> {
+    pub fn match_ended(&mut self, report: Value) -> Option<Value> {
         if !self.match_running() {
             return None;
         }
@@ -73,7 +73,7 @@ impl Lifecycle {
         }
     }
 
-    pub(crate) fn request_exit(&mut self, error: Option<&str>) {
+    pub fn request_exit(&mut self, error: Option<&str>) {
         if let Some(error) = error {
             self.error.get_or_insert_with(|| error.to_owned());
             self.exit_reason = Some("error");
@@ -82,11 +82,11 @@ impl Lifecycle {
         }
     }
 
-    pub(crate) fn external_finished(&self) -> bool {
+    pub fn external_finished(&self) -> bool {
         self.external_finished
     }
 
-    pub(crate) fn finish_external(&mut self, report: Value) -> Option<Value> {
+    pub fn finish_external(&mut self, report: Value) -> Option<Value> {
         self.external_finished = true;
         self.request_exit(report["reason"].as_str());
         let mut saved = self.pending_match.take()?;
@@ -96,7 +96,7 @@ impl Lifecycle {
         Some(json!({ "type": "match-ended", "match": saved }))
     }
 
-    pub(crate) fn exited(&mut self) -> Option<Value> {
+    pub fn exited(&mut self) -> Option<Value> {
         if self.terminal {
             return None;
         }
@@ -108,7 +108,7 @@ impl Lifecycle {
         }))
     }
 
-    pub(crate) fn fatal(&mut self, error: &str) -> Option<Value> {
+    pub fn fatal(&mut self, error: &str) -> Option<Value> {
         if self.terminal {
             return None;
         }
@@ -119,7 +119,7 @@ impl Lifecycle {
     }
 }
 
-#[cfg(all(test, tests_root))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

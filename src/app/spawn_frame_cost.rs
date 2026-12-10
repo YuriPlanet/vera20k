@@ -24,7 +24,7 @@ use crate::util::time::{Duration, Instant};
 
 /// A launch's record. Empty until the match reaches its first frame to count.
 #[derive(Debug, Default)]
-pub(crate) struct FrameCost {
+pub struct FrameCost {
     /// The first simulation frame to count from.
     from_frame: u32,
     /// The simulation frame the last service pass saw, once counting.
@@ -56,7 +56,7 @@ pub(crate) struct FrameCost {
 /// The calling thread's CPU time at the start of a counted span; `None`
 /// while nothing counts, so an ordinary launch reads no clock.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Span(Option<Duration>);
+pub struct Span(Option<Duration>);
 
 impl Span {
     fn elapsed(self) -> Option<Duration> {
@@ -66,7 +66,7 @@ impl Span {
 
 impl FrameCost {
     /// The record a launch keeps, from `VERA20K_SPAWN_FRAME_COST`.
-    pub(crate) fn requested() -> Option<Self> {
+    pub fn requested() -> Option<Self> {
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
             Self::from_value(std::env::var("VERA20K_SPAWN_FRAME_COST").ok().as_deref())
@@ -92,7 +92,7 @@ impl FrameCost {
     }
 
     /// The match is at simulation frame `frame`.
-    pub(crate) fn observe_frame(&mut self, frame: u32) {
+    pub fn observe_frame(&mut self, frame: u32) {
         if frame >= self.from_frame {
             let first = self.frames.map_or(frame, |(first, _)| first);
             self.frames = Some((first, frame));
@@ -100,7 +100,7 @@ impl FrameCost {
     }
 
     /// What a frame pass measured, once the record counts.
-    pub(crate) fn count(&mut self, sample: Sample<'_>) {
+    pub fn count(&mut self, sample: Sample<'_>) {
         if !self.counting() {
             return;
         }
@@ -176,7 +176,7 @@ impl FrameCost {
 
     /// What `spawn_result.json` carries; `None` before the first counted
     /// picture and simulation frame.
-    pub(crate) fn report(&self) -> Option<FrameCostReport> {
+    pub fn report(&self) -> Option<FrameCostReport> {
         let (first_frame, last_frame) = self.frames?;
         if self.pictures.is_empty() || self.ticks.is_empty() {
             return None;
@@ -227,58 +227,58 @@ impl FrameCost {
 /// `spawn_result.json`'s `frame_cost` (tools/spawn/README.md): milliseconds
 /// of the main thread's CPU time, but for the ticks' own wall time.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub(crate) struct FrameCostReport {
+pub struct FrameCostReport {
     /// The simulation frames the record spans.
-    pub(crate) first_frame: u32,
-    pub(crate) last_frame: u32,
+    pub first_frame: u32,
+    pub last_frame: u32,
     /// One picture and one simulation frame's service: `draw_ms + service_ms`.
-    pub(crate) frame_ms: f64,
+    pub frame_ms: f64,
     /// The mean picture, its median and its 99th percentile.
-    pub(crate) draw_ms: f64,
-    pub(crate) draw_p50_ms: f64,
-    pub(crate) draw_p99_ms: f64,
+    pub draw_ms: f64,
+    pub draw_p50_ms: f64,
+    pub draw_p99_ms: f64,
     /// The mean simulation frame's service, without the frame's own tick.
-    pub(crate) service_ms: f64,
-    pub(crate) pictures: usize,
+    pub service_ms: f64,
+    pub pictures: usize,
     /// Wall time between battlefield hand-offs. This ends before display scanout.
-    pub(crate) present_p99_ms: Option<f64>,
+    pub present_p99_ms: Option<f64>,
     /// Battlefield pictures with a moving unit sampled between adjacent ticks.
-    pub(crate) intermediate_pictures: usize,
+    pub intermediate_pictures: usize,
     /// Hand-offs with a submitted infantry body origin strictly between its endpoints.
-    pub(crate) infantry_pictures: usize,
+    pub infantry_pictures: usize,
     /// Intermediate pictures containing motion from each flight locomotor.
-    pub(crate) jumpjet_pictures: usize,
-    pub(crate) fly_pictures: usize,
+    pub jumpjet_pictures: usize,
+    pub fly_pictures: usize,
     /// Intermediate translations of vessels, hover units and non-voxel Drive units.
-    pub(crate) ship_pictures: usize,
+    pub ship_pictures: usize,
     /// Uncached stable voxel draws with live native byte depth, by colour source.
-    pub(crate) buffered_voxels: crate::render::unit_pose_cache::BufferedDraws,
-    pub(crate) hover_pictures: usize,
-    pub(crate) shp_drive_pictures: usize,
+    pub buffered_voxels: crate::render::unit_pose_cache::BufferedDraws,
+    pub hover_pictures: usize,
+    pub shp_drive_pictures: usize,
     /// Lowest live, on-map mobile population among the sampled pictures.
-    pub(crate) fewest_mobile: Option<usize>,
+    pub fewest_mobile: Option<usize>,
     /// The mean simulation frame's own wall time and its 99th percentile.
-    pub(crate) tick_ms: f64,
-    pub(crate) tick_p99_ms: f64,
-    pub(crate) ticks: usize,
+    pub tick_ms: f64,
+    pub tick_p99_ms: f64,
+    pub ticks: usize,
     /// The simulation frames that ran on the simulation thread.
-    pub(crate) lent_ticks: u32,
+    pub lent_ticks: u32,
 }
 
 /// Plain snapshot of intermediate-picture motion kinds from the presented frame.
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct IntermediateMotion {
-    pub(crate) any: bool,
-    pub(crate) jumpjet: bool,
-    pub(crate) fly: bool,
-    pub(crate) infantry: bool,
-    pub(crate) shp_drive: bool,
-    pub(crate) hover: bool,
-    pub(crate) ship: bool,
+pub struct IntermediateMotion {
+    pub any: bool,
+    pub jumpjet: bool,
+    pub fly: bool,
+    pub infantry: bool,
+    pub shp_drive: bool,
+    pub hover: bool,
+    pub ship: bool,
 }
 
 /// What a frame pass measured, for [`FrameCost::count`].
-pub(crate) enum Sample<'a> {
+pub enum Sample<'a> {
     /// A `service_match_runtime` pass ended.
     Service(Span),
     /// A tick run inline by the service ended.
@@ -299,12 +299,12 @@ pub(crate) enum Sample<'a> {
 }
 
 /// Start a span on the calling thread; it counts only while `cost` does.
-pub(crate) fn begin(cost: Option<&FrameCost>) -> Span {
+pub fn begin(cost: Option<&FrameCost>) -> Span {
     let counting = cost.is_some_and(FrameCost::counting);
     Span(counting.then(calling_thread_cpu).flatten())
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

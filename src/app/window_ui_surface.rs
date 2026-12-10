@@ -6,7 +6,7 @@ use crate::render::batch::{BatchRenderer, BatchTexture, CameraUniform};
 use crate::render::shell_text::ScissorRect;
 
 /// The window passes' camera and this frame's draws there.
-pub(crate) struct WindowUi {
+pub struct WindowUi {
     camera_buffer: wgpu::Buffer,
     camera: wgpu::BindGroup,
     /// The Surrender box's text, laid out for the window.
@@ -17,7 +17,7 @@ pub(crate) struct WindowUi {
 }
 
 /// The Surrender box's text for the window: each run's clip and buffer.
-pub(crate) type SurrenderTexts = Vec<(ScissorRect, Option<(wgpu::Buffer, u32)>)>;
+pub type SurrenderTexts = Vec<(ScissorRect, Option<(wgpu::Buffer, u32)>)>;
 
 /// A draw in the window, kept for the screenshot key's copy.
 struct WindowDraw {
@@ -28,7 +28,7 @@ struct WindowDraw {
 }
 
 impl WindowUi {
-    pub(crate) fn new(device: &wgpu::Device, batch: &BatchRenderer) -> Self {
+    pub fn new(device: &wgpu::Device, batch: &BatchRenderer) -> Self {
         let (camera_buffer, camera) = batch.create_ui_camera(device);
         Self {
             camera_buffer,
@@ -39,30 +39,30 @@ impl WindowUi {
     }
 
     /// Forget the previous frame's draws.
-    pub(crate) fn begin_frame(&mut self) {
+    pub fn begin_frame(&mut self) {
         self.surrender_texts.clear();
         self.drawn.clear();
     }
 
     /// The Surrender box's text, laid out for the window, to draw after the
     /// zoom (`presentation::window_ui::draw_battlefield`).
-    pub(crate) fn set_surrender_texts(&mut self, texts: SurrenderTexts) {
+    pub fn set_surrender_texts(&mut self, texts: SurrenderTexts) {
         self.surrender_texts = texts;
     }
 
-    pub(crate) fn surrender_texts(&self) -> &SurrenderTexts {
+    pub fn surrender_texts(&self) -> &SurrenderTexts {
         &self.surrender_texts
     }
 
     /// Whether this frame drew here what a screenshot's copy of the frame
     /// lacks.
-    pub(crate) fn drew_text(&self) -> bool {
+    pub fn drew_text(&self) -> bool {
         !self.drawn.is_empty()
     }
 
     /// A pass over the window `view`, after everything drawn there, its
     /// camera at the window's pixels.
-    pub(crate) fn begin_pass<'a>(
+    pub fn begin_pass<'a>(
         &'a self,
         renderer: &'a RendererState,
         encoder: &'a mut wgpu::CommandEncoder,
@@ -115,14 +115,14 @@ impl WindowUi {
     }
 
     /// Keep an ended pass's draws for the screenshot key's copy.
-    pub(crate) fn keep(&mut self, draws: WindowDraws) {
+    pub fn keep(&mut self, draws: WindowDraws) {
         self.drawn.extend(draws.0);
     }
 
     /// This frame's draws but the cursor's, over `target`, a screenshot's
     /// window-sized copy of the previous frame: the frame the player saw,
     /// this frame's text on it.
-    pub(crate) fn draw_screenshot_text(
+    pub fn draw_screenshot_text(
         &self,
         renderer: &RendererState,
         encoder: &mut wgpu::CommandEncoder,
@@ -137,7 +137,7 @@ impl WindowUi {
 }
 
 /// A render pass over the window ([`WindowUi::begin_pass`]).
-pub(crate) struct WindowPass<'a> {
+pub struct WindowPass<'a> {
     pass: wgpu::RenderPass<'a>,
     camera: &'a wgpu::BindGroup,
     batch: &'a BatchRenderer,
@@ -147,12 +147,12 @@ pub(crate) struct WindowPass<'a> {
 }
 
 /// An ended window pass's draws, for [`WindowUi::keep`].
-pub(crate) struct WindowDraws(Vec<WindowDraw>);
+pub struct WindowDraws(Vec<WindowDraw>);
 
 impl WindowPass<'_> {
     /// `count` sprites of `buffer`, from `texture`, within `scissor` in
     /// window pixels; a screenshot takes them too.
-    pub(crate) fn draw(
+    pub fn draw(
         &mut self,
         texture: &BatchTexture,
         buffer: &wgpu::Buffer,
@@ -173,7 +173,7 @@ impl WindowPass<'_> {
 
     /// The software cursor within `scissor`, the frame it points in, which
     /// a screenshot leaves out.
-    pub(crate) fn draw_cursor(
+    pub fn draw_cursor(
         &mut self,
         texture: &BatchTexture,
         buffer: &wgpu::Buffer,
@@ -186,7 +186,7 @@ impl WindowPass<'_> {
     }
 
     /// End the pass, handing back the draws a screenshot takes.
-    pub(crate) fn end(self) -> WindowDraws {
+    pub fn end(self) -> WindowDraws {
         WindowDraws(self.drawn)
     }
 

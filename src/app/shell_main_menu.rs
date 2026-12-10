@@ -1771,16 +1771,7 @@ impl App {
         events: Vec<crate::ui::shell::page::PageEvent>,
         list_click: bool,
     ) -> Vec<crate::ui::shell::page::PageEvent> {
-        use crate::ui::shell::page::PageEvent;
-        let mut rest = Vec::with_capacity(events.len());
-        for event in events {
-            match event {
-                PageEvent::Cue(PageCue::ListClick) if !list_click => {}
-                PageEvent::Cue(cue) => sounds.push(cue.into()),
-                event => rest.push(event),
-            }
-        }
-        rest
+        crate::app::ui_sound::take_page_cues(sounds, events, list_click)
     }
 
     /// A pointer message on the main menu or a menu page, and the dialog

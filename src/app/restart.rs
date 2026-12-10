@@ -33,7 +33,7 @@ pub enum Restart {
 /// The last act of a copy that shut down in the ordinary way and asked for
 /// `restart`: start the next one. A failure only goes to the log; the choice
 /// that asked for the restart is kept, and the next start by hand uses it.
-pub(crate) fn start_again(restart: Restart) {
+pub fn start_again(restart: Restart) {
     // Android starts and ends an app by its own rules.
     if cfg!(target_os = "android") {
         return;
@@ -91,7 +91,7 @@ fn command(
     command
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

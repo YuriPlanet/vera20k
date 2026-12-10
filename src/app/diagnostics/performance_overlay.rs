@@ -27,12 +27,12 @@ use crate::render::hud_paint::Material;
 
 use super::state::FrameTimer;
 use panel::{DOT, GREEN, HOT, PanelStats, Part, TRACK, WARM};
-pub(crate) use panel::MatchSample;
+pub use panel::MatchSample;
 use view::PanelView;
 
 /// The gap between the panel and the battlefield's or window's top and left
 /// edges, and below it to the match's messages, in font pixels.
-pub(crate) const EDGE: f32 = 4.0;
+pub const EDGE: f32 = 4.0;
 /// A core bar, in font pixels: its width, the gap to the next, its height and
 /// its drop below the row's text top.
 const BAR_WIDTH: f32 = 6.0;
@@ -42,7 +42,7 @@ const BAR_DROP: f32 = 2.0;
 const ELLIPSIS: &str = "...";
 const POOL_KEY: &str = "window_fps";
 
-pub(crate) struct PerformanceOverlay {
+pub struct PerformanceOverlay {
     visible: bool,
     /// The frame owner keeps the GPU timer running while it probes the first
     /// match frames of a GPU that draws from the system's memory
@@ -120,21 +120,21 @@ impl SimulationRate {
 
 /// Where the panel draws, in window pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct PanelPlacement {
+pub struct PanelPlacement {
     /// The left edge of every row's box.
-    pub(crate) left: f32,
+    pub left: f32,
     /// The top edge of the first row's box.
-    pub(crate) top: f32,
+    pub top: f32,
     /// Window pixels per font pixel: the match zoom, as the game's messages.
-    pub(crate) scale: f32,
+    pub scale: f32,
     /// The widest a row may draw; a longer row loses its end.
-    pub(crate) max_width: f32,
+    pub max_width: f32,
 }
 
 impl PanelPlacement {
     /// `EDGE` in from the top left of an area `width` wide at (`left`,
     /// `top`), at `scale` window pixels per font pixel.
-    pub(crate) fn top_left(left: f32, top: f32, width: f32, scale: f32) -> Self {
+    pub fn top_left(left: f32, top: f32, width: f32, scale: f32) -> Self {
         Self {
             left: left + EDGE * scale,
             top: top + EDGE * scale,
@@ -153,13 +153,13 @@ impl PanelPlacement {
 
 /// A match the panel reads its unit count, Most CPU areas and tick counts
 /// from.
-pub(crate) struct MatchPanel {
-    pub(crate) placement: PanelPlacement,
-    pub(crate) sample: Option<MatchSample>,
+pub struct MatchPanel {
+    pub placement: PanelPlacement,
+    pub sample: Option<MatchSample>,
 }
 
 impl PerformanceOverlay {
-    pub(crate) fn new(gpu: &GpuContext, batch: &BatchRenderer) -> Self {
+    pub fn new(gpu: &GpuContext, batch: &BatchRenderer) -> Self {
         let (camera_buffer, camera_group) = batch.create_ui_camera(gpu.device());
         Self {
             visible: false,
@@ -183,7 +183,7 @@ impl PerformanceOverlay {
     }
 
     /// Count a presented frame's Logic frames. `held` zeroes the rate.
-    pub(crate) fn observe_simulation_frame(&self, binary_frame: u32, now_ms: u32, held: bool) {
+    pub fn observe_simulation_frame(&self, binary_frame: u32, now_ms: u32, held: bool) {
         self.frame
             .borrow_mut()
             .simulation_rate
@@ -191,12 +191,12 @@ impl PerformanceOverlay {
     }
 
     /// Forget the rate: a match ended or a new one is loading.
-    pub(crate) fn clear_simulation_rate(&self) {
+    pub fn clear_simulation_rate(&self) {
         self.frame.borrow_mut().simulation_rate = SimulationRate::default();
     }
 
     /// One finished in-game render's phase spans, for the Most CPU row.
-    pub(crate) fn record_render_phases(
+    pub fn record_render_phases(
         &self,
         phases: crate::app::diagnostics::state::RenderPhases,
     ) {
@@ -206,26 +206,26 @@ impl PerformanceOverlay {
     }
 
     /// Keep the GPU timer running for the frame owner's startup probe.
-    pub(crate) fn set_startup_probe(&mut self, on: bool) {
+    pub fn set_startup_probe(&mut self, on: bool) {
         self.startup_probe = on;
     }
 
-    pub(crate) fn is_visible(&self) -> bool {
+    pub fn is_visible(&self) -> bool {
         self.visible
     }
 
     /// Whether the shown panel has new figures for the next draw.
-    pub(crate) fn readings_due(&self, now: Instant) -> bool {
+    pub fn readings_due(&self, now: Instant) -> bool {
         self.visible && self.frame.borrow_mut().stats.due(now)
     }
 
     /// The Options page's Performance Stats box.
-    pub(crate) fn set_visible(&mut self, visible: bool) {
+    pub fn set_visible(&mut self, visible: bool) {
         self.visible = visible;
     }
 
     /// Ctrl+Alt+F: show or hide the panel; returns whether it is now shown.
-    pub(crate) fn toggle(&mut self) -> bool {
+    pub fn toggle(&mut self) -> bool {
         self.visible = !self.visible;
         self.visible
     }
@@ -233,7 +233,7 @@ impl PerformanceOverlay {
     /// Ctrl+Alt+G: show or hide the panel's Threads and Ticks rows; returns
     /// whether they are now shown. They draw with the panel, and like it
     /// start hidden at every launch.
-    pub(crate) fn toggle_thread_rows(&mut self) -> bool {
+    pub fn toggle_thread_rows(&mut self) -> bool {
         self.thread_rows = !self.thread_rows;
         self.thread_rows
     }
@@ -241,7 +241,7 @@ impl PerformanceOverlay {
     /// Where the match's message list starts, in frame pixels from the
     /// battlefield's top: below the shown panel, from its last drawn frame,
     /// and 0 while it is hidden.
-    pub(crate) fn message_top(&self) -> i32 {
+    pub fn message_top(&self) -> i32 {
         if !self.visible {
             return 0;
         }
@@ -255,7 +255,7 @@ impl PerformanceOverlay {
     /// time as its host last heard it (`SimHost::simulation_thread_cpu`),
     /// zero before the host exists. The dedicated camera avoids rewriting
     /// uniforms used by earlier passes.
-    pub(crate) fn encode(
+    pub fn encode(
         &self,
         gpu: &GpuContext,
         batch: &BatchRenderer,
@@ -526,7 +526,7 @@ fn fit_row(font: &BitFont, row: &mut [Part], max_width: f32) {
     *text = font.truncate_with_ellipsis(text, (max_width - others).max(0.0) as u32, ELLIPSIS);
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::render::batch::SpriteInstance;
