@@ -1937,9 +1937,10 @@ impl RuleSet {
             }
             // Phobos' `AlternateFLHs` of an open-topped type, whose riders
             // fire from them, where they answer apart from the stock five and
-            // `AlternateFLH5`: a later rules pass appended its ports again, or
-            // a key after `AlternateFLH5` added one. A game whose types read
-            // their ports once, with none after the sixth, keeps its identity.
+            // `AlternateFLH5`: a later rules pass appended its ports again, a
+            // key after `AlternateFLH5` added one, or Phobos' parser read one
+            // of the first five apart from the stock reader. A game without
+            // any of these keeps its identity.
             let alternate_flhs = Self::by_upper_id(
                 self.object_list
                     .iter()

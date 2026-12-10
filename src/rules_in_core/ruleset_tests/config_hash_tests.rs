@@ -800,8 +800,9 @@ fn simulation_config_hash_covers_phobos_sixth_port_and_multi_turret() {
 
 /// Phobos' `AlternateFLHs` join the identity where an open-topped type's
 /// riders would fire from a port that the stock five and `AlternateFLH5` do
-/// not give: one after `AlternateFLH5`, or a later rules pass that reads the
-/// type again and appends its ports. Only riders fire from them.
+/// not give: one after `AlternateFLH5`, a later rules pass that reads the
+/// type again and appends its ports, or one of the first five that only
+/// Phobos' parser reads. Only riders fire from them.
 #[test]
 fn simulation_config_hash_covers_open_topped_phobos_alternate_flhs() {
     let make = |phobos: &str, open_topped: &str, art: &str, read_again: bool| {
@@ -851,6 +852,20 @@ fn simulation_config_hash_covers_open_topped_phobos_alternate_flhs() {
         identity(make("yes", "yes", "", true)),
         base.simulation_config_hash(),
         "a game mode that reads an open-topped type again appends its ports"
+    );
+    // `$20,1Ah,0` is Phobos' number syntax, which the stock reader rejects:
+    // under Phobos the second rider fires from it, with Phobos off from the
+    // Weapon[0] default either way.
+    let parsed = "AlternateFLH1=$20,1Ah,0\n";
+    assert_ne!(
+        identity(make("yes", "yes", parsed, false)),
+        base.simulation_config_hash(),
+        "a stock port only Phobos' parser reads is part of the Phobos identity"
+    );
+    assert_eq!(
+        identity(make("no", "yes", parsed, false)),
+        identity(make("no", "yes", "", false)),
+        "with Phobos off the stock reader's default stands"
     );
     // No rider fires from a closed type's ports, nor from Phobos' with the
     // extension off.

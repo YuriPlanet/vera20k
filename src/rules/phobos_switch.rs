@@ -27,8 +27,9 @@
 //! TechnoType's `LaserTargetColor` and `AirstrikeLineColor`), and airstrike
 //! target eligibility (a TechnoType's
 //! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), and the
-//! alternate fire FLH space/carrier gates (`[General]` and a TechnoType's
-//! `AlternateFLH.OnTurret` and `AlternateFLH.ApplyVehicle`), and the live
+//! alternate fire FLH space/carrier gates and ports (`[General]` and a
+//! TechnoType's `AlternateFLH.OnTurret`, `AlternateFLH.ApplyVehicle` and
+//! ports from `AlternateFLH5` on), and the live
 //! radar invisibility by house (a TechnoType's `RadarInvisibleToHouse` when
 //! `RadarInvisible` is set), and the building-provided self-heal caps, sharing
 //! switches, pip frames/offsets and a TechnoType's `SelfHealGainType`, and

@@ -96,7 +96,8 @@ impl ObjectType {
         self.weapon_offsets.alternate(port, phobos)
     }
 
-    /// Phobos `AlternateFLH5=`, the sixth port; `None` keeps the stock five.
+    /// The latest read's Phobos `AlternateFLH5=`, for the config digest. Shots
+    /// take the sixth port from [`Self::alternate_fire_flh`].
     pub(crate) fn alternate_fire_flh_five(&self) -> Option<crate::rules::flh::Flh> {
         self.weapon_offsets.alternate5()
     }

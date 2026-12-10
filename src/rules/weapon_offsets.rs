@@ -166,7 +166,7 @@ impl WeaponOffsets {
             }
         }
         // Phobos `TechnoTypeExt::LoadFromINIFile`, `Ext/TechnoType/Body.cpp:
-        // 1365-1366`: two ART `Nullable<bool>` reads. `phobos_read` records a
+        // 1343-1344`: two ART `Nullable<bool>` reads. `phobos_read` records a
         // present key as the extension's, so the key alone turns Phobos on.
         self.alternate_flh_on_turret = crate::rules::phobos_switch::phobos_read(|| {
             art.read_phobos_nullable_bool("AlternateFLH.OnTurret", self.alternate_flh_on_turret)
@@ -355,7 +355,10 @@ impl WeaponOffsets {
         offset.copied().unwrap_or_default().into()
     }
 
-    /// The Phobos sixth port, when ART supplied it.
+    /// The latest ART read's Phobos `AlternateFLH5=`, for the config digest
+    /// and for a world converted from an older save, which has no Phobos list.
+    /// Shots take the sixth port from [`Self::alternate`]: under Phobos that
+    /// answers from the list, which keeps the first read's value.
     pub fn alternate5(&self) -> Option<Flh> {
         self.alternate5.map(Flh::from)
     }
@@ -655,6 +658,33 @@ mod tests {
         assert_eq!(offsets_c.phobos_alternate_flhs[14..], [W; 5]);
         assert_eq!(port(offsets_c, 19, true), [0; 3]);
         assert_eq!(offsets_c.alternate5, None);
+    }
+
+    /// An unset one of the first five takes the Weapon[0] FLH that the weapon
+    /// block left, `Weapon1FLH` on a type with turrets. A later pass without
+    /// the type's own section does not read it again, so it appends nothing.
+    #[test]
+    fn phobos_alternate_flhs_default_to_weapon1_and_skip_passes_without_the_type() {
+        const W1: [i32; 3] = [4, 5, 6];
+        let mut layers = RulesLayerStack::new(IniFile::from_str(
+            "[VehicleTypes]\n0=T\n[T]\nImage=A\nTurretCount=1\nWeaponCount=1\n",
+        ));
+        let art = IniFile::from_str(
+            "[A]\nPrimaryFireFLH=9,9,9\nWeapon1FLH=4,5,6\nAlternateFLH1=7,0,0\n\
+             AlternateFLH5=50,0,0\n",
+        );
+        let expected = [W1, [7, 0, 0], W1, W1, W1, [50, 0, 0]];
+        let first = layers.process_with_fixed_art(&art).unwrap();
+        assert_eq!(offsets(&first, "T").phobos_alternate_flhs, expected);
+        for kind in [RulesLayerKind::GameMode, RulesLayerKind::Scenario] {
+            layers.push(kind, IniFile::from_str("[OTHER]\nStrength=1\n"));
+            let later = layers.process_with_fixed_art(&art).unwrap();
+            assert_eq!(
+                offsets(&later, "T").phobos_alternate_flhs,
+                expected,
+                "{kind:?}"
+            );
+        }
     }
 
     /// The first key after the stock five that sets nothing ends the run,

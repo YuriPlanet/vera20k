@@ -76,11 +76,14 @@ controls it. With Phobos off, VERA keeps the stock transform.
 ## `AlternateFLH0` and up, Phobos' port list
 
 The stock reader fills `AlternateFLH0` through `AlternateFLH4` for every type;
-each missing entry defaults to the first weapon's FLH, not zero. Phobos reads
-those five keys again into a list of its own, with its own number parser,
-which also accepts `$`-prefixed and `h`-suffixed numbers and a space before a
-comma. It then keeps reading `AlternateFLH5`, `AlternateFLH6` and up, and the
-first of these that sets nothing ends the list: an absent key, an empty value,
+each missing entry defaults to the first weapon's FLH, not zero: `Weapon1FLH`
+when `TurretCount` is above zero, else `PrimaryFireFLH`. Phobos'
+`MultiWeapon=yes` makes it `Weapon1FLH` for any type; VERA has not ported
+`MultiWeapon` yet ([guard range](phobos-guard-range.md)). Phobos reads those
+five keys again into a list of its own, with its own number parser, which also
+accepts `$`-prefixed and `h`-suffixed numbers and a space before a comma. It
+then keeps reading `AlternateFLH5`, `AlternateFLH6` and up, and the first of
+these that sets nothing ends the list: an absent key, an empty value,
 `<default>`, `none`, `<none>`, or text that is not three numbers. So
 `AlternateFLH6` is read only after a set `AlternateFLH5`, and a key after a
 gap is never read. A set `0,0,0` is a real port at the origin.
@@ -88,12 +91,14 @@ gap is never read. A set `0,0,0` is a real port at the origin.
 Every read of a type appends to the list. `ReadTypeData @ 0x00679A10` reads a
 type again on each later rules pass with the type's own section, such as a
 game mode or map that changes the type, and Phobos then reads its Art again.
-Phobos means its loop to overwrite a port it already holds, but its test,
-`AlternateFLHs.size() < i`, is never true, so the second read's ports follow
-the first read's, and so on. VERA does the same: a five-port carrier read
-twice gives its sixth passenger `AlternateFLH0` again. When the later pass
-also changes `Image=`, the first five ports keep the earlier Art section's
-values.
+VERA processes a module's rules writes as one more such pass
+([extension modules](wasm-modules/status.md)), so a module that writes to the
+type's section appends too. Phobos means its loop to overwrite a port it
+already holds, but its test, `AlternateFLHs.size() < i`, is never true, so the
+second read's ports follow the first read's, and so on. VERA does the same: a
+five-port carrier read twice gives its sixth passenger `AlternateFLH0` again.
+When the later pass also changes `Image=`, the first five ports keep the
+earlier Art section's values.
 
 With Phobos on, every port answers from this list, the first five included,
 and a port after its last entry is the zero FLH. An open-topped carrier maps

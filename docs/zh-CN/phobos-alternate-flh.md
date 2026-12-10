@@ -68,7 +68,10 @@ Phobos 开启时，普通（非负索引）武器在其类型既不是建筑也�
 ## `AlternateFLH0` 及以后，Phobos 的端口列表
 
 原版读取器为每个类型填充 `AlternateFLH0` 到 `AlternateFLH4`；缺失项默认使用
-第一武器的 FLH，而不是零。Phobos 会把这五个键再读入自己的列表，并使用自己的
+第一武器的 FLH，而不是零：`TurretCount` 大于零时为 `Weapon1FLH`，否则为
+`PrimaryFireFLH`。Phobos 的 `MultiWeapon=yes` 会让任何类型都使用
+`Weapon1FLH`；VERA 尚未移植 `MultiWeapon`（见[警戒范围](phobos-guard-range.md)）。
+Phobos 会把这五个键再读入自己的列表，并使用自己的
 数字解析器，它还接受带 `$` 前缀或 `h` 后缀的数字以及逗号前的空格。随后它继续
 读取 `AlternateFLH5`、`AlternateFLH6` 等，其中第一个没有设置值的键结束列表：
 键缺失、值为空、`<default>`、`none`、`<none>`，或不是三个数字的文本。因此只有
@@ -77,7 +80,9 @@ Phobos 开启时，普通（非负索引）武器在其类型既不是建筑也�
 
 每次读取类型都会向列表追加。`ReadTypeData @ 0x00679A10` 会在之后每个带有该
 类型自身段的规则阶段再次读取该类型（例如修改该类型的游戏模式或地图），Phobos
-随后也会再次读取其 Art。Phobos 的循环本意是覆盖已有端口，但它的判断
+随后也会再次读取其 Art。VERA 还会把模块写入的规则当作又一个这样的阶段处理
+（见[扩展模块](wasm-modules/status.md)），因此向该类型段写入的模块同样会追加。
+Phobos 的循环本意是覆盖已有端口，但它的判断
 `AlternateFLHs.size() < i` 永远不成立，因此第二次读取的端口接在第一次之后，
 依此类推。VERA 也这样做：读取两次的五端口载具会让第六名乘客再次使用
 `AlternateFLH0`。若之后的阶段还修改了 `Image=`，前五个端口仍保留先前 Art 段

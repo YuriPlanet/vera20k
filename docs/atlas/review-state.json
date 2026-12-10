@@ -542,24 +542,24 @@
     "en/phobos-alternate-flh.md": {
       "status": "ok",
       "note": "AI review: Phobos AlternateFLH loop and its append on every type read, GetFLH hook, FLH transforms and fire_coord tests checked; no residual",
-      "hash": "4eefcb219b9e520515fb65ea97a77cf8fc7111875b96db96b36fe86f838a872a",
-      "updated": "2026-12-10T22:45:09Z",
+      "hash": "6c750ac78afa1f26e19997d320ec33ec08257708c447223df5456ff6444f127b",
+      "updated": "2026-12-10T23:17:00Z",
       "ai": true,
       "human": false
     },
     "de/phobos-alternate-flh.md": {
       "status": "ok",
       "note": "AI review: Phobos AlternateFLH loop and its append on every type read, GetFLH hook, FLH transforms and fire_coord tests checked; no residual",
-      "hash": "c83d9e7b204aa0cf72bd811c0c13dc0191d4eeee13b1fb33ec81f78bc52c06ce",
-      "updated": "2026-12-10T22:45:09Z",
+      "hash": "88d3ab6c81ff82609c083030cc1d94806af1713fdecd725ac4b773a1320460a9",
+      "updated": "2026-12-10T23:17:00Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-alternate-flh.md": {
       "status": "ok",
       "note": "AI review: Phobos AlternateFLH loop and its append on every type read, GetFLH hook, FLH transforms and fire_coord tests checked; no residual",
-      "hash": "d5157f421af7aec9832e4b04324bd832fe3b7419f4f053c6c51e07ac7a0a0279",
-      "updated": "2026-12-10T22:45:09Z",
+      "hash": "82c74c2a7b9698dd34268e319bb3496f597bdbab8ea2a6d255b6e217093e563a",
+      "updated": "2026-12-10T23:17:00Z",
       "ai": true,
       "human": false
     }

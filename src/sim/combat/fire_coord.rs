@@ -1676,8 +1676,9 @@ mod tests {
     }
 
     /// Phobos reads `AlternateFLH5` and up as optional ports after the stock
-    /// five, until the first missing key. Past the last one, and past the
-    /// stock five with Phobos off, a negative port is the zero coordinate.
+    /// five, until the first key that sets nothing. Past the last one, and
+    /// past the stock five with Phobos off, a negative port is the zero
+    /// coordinate.
     #[test]
     fn alternate_flh5_and_up_are_optional_ports() {
         let rules = extended_flh_rules("[General]\n");
