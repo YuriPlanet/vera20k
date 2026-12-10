@@ -2658,6 +2658,13 @@ pub struct ObjectType {
     /// `RuleSet` projects it whenever it installs one; no ART answers false.
     silo_damage: bool,
 
+    /// Phobos ART `Refinery.UseNormalActiveAnim=`: a refinery opens with the
+    /// ordinary active-anim slots and keeps them as storage changes, instead
+    /// of the storage-tier slot the original picks (`0x445FE4`, `0x450DAA`).
+    /// Derived from the installed ART like [`Self::silo_damage`]; the caller
+    /// gates it on `RuleSet::phobos()`.
+    refinery_use_normal_active_anim: bool,
+
     /// Last nonempty Palette request from the reached TechnoType ReadINI
     /// passes. This is binding metadata, not proof that its asset loaded:
     /// native717820 stores null if6263D0 cannot load the named group.

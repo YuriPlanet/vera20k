@@ -511,7 +511,11 @@ impl Simulation {
         let first_opening = !entity.building_art.actually_placed;
         let owner = entity.owner();
         let cell = (entity.position.rx(), entity.position.ry());
-        let refinery = object.refinery;
+        // Phobos `Refinery.UseNormalActiveAnim=`: its `Place` hook 0x445FE4
+        // jumps to 0x446183, the ordinary opening fill, so a refinery with the
+        // key takes no storage-tier slot here.
+        let refinery =
+            object.refinery && !(rules.phobos() && object.refinery_use_normal_active_anim(rules));
         let powered = Self::anim_power_policy(object, entity, rules);
         let damaged = requested_damage_state(
             entity.health,

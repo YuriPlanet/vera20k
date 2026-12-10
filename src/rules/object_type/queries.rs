@@ -1804,6 +1804,37 @@ impl ObjectType {
             .is_some_and(|entry| entry.silo_damage)
     }
 
+    /// The ART `Refinery.UseNormalActiveAnim=` [`crate::rules::ruleset::RuleSet`]
+    /// projected; debug builds compare it with a fresh resolution against
+    /// `rules`' ART. A refinery with it opens with the ordinary active-anim
+    /// slots and keeps them as storage changes (`0x445FE4`, `0x450DAA`).
+    pub fn refinery_use_normal_active_anim(&self, rules: &crate::rules::ruleset::RuleSet) -> bool {
+        debug_assert!(
+            !crate::util::debug_checks::live_read_check_enabled()
+                || self.refinery_use_normal_active_anim
+                    == self.art_refinery_use_normal_active_anim(rules.art()),
+            "{}: Refinery.UseNormalActiveAnim projected from another ART",
+            self.id
+        );
+        self.refinery_use_normal_active_anim
+    }
+
+    /// Store the type's `Refinery.UseNormalActiveAnim=` resolved in `art`.
+    pub(crate) fn project_refinery_use_normal_active_anim(
+        &mut self,
+        art: &crate::rules::art_data::ArtRegistry,
+    ) {
+        self.refinery_use_normal_active_anim = self.art_refinery_use_normal_active_anim(art);
+    }
+
+    fn art_refinery_use_normal_active_anim(
+        &self,
+        art: &crate::rules::art_data::ArtRegistry,
+    ) -> bool {
+        art.resolve_metadata_entry(&self.id, &self.image)
+            .is_some_and(|entry| entry.refinery_use_normal_active_anim)
+    }
+
     /// The AI base planning side filter: `AIBasePlanningSide=` (`+0x6D0`) is
     /// -1 or the house's side (`HouseTypeClass+0xBC`), as
     /// `FirstBuildableFromArray @ 0x005051E0` and `AI_BuildWalls @ 0x0050C340`
