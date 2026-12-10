@@ -443,6 +443,30 @@
       "ai": true,
       "human": false
     },
+    "en/phobos-custom-insignia.md": {
+      "status": "ok",
+      "note": "AI review after Phobos nullable/None resets, country visibility and test-map alignment",
+      "hash": "56dad76f44325538ec9139e09b14e750ae89790614ccf2114e15b2d808d073c6",
+      "updated": "2026-12-09T23:15:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-custom-insignia.md": {
+      "status": "ok",
+      "note": "AI translation review against the updated English source; machine translation note kept",
+      "hash": "89840c2ecf8be7844224ecebd0e5707ba3be65dd3323d0bc95f04c6784e13634",
+      "updated": "2026-12-09T23:15:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-custom-insignia.md": {
+      "status": "ok",
+      "note": "AI translation review against the updated English source; machine-first note kept",
+      "hash": "5129748ed8f4a8787f03884587b06b156d0411e0ad55c658beef81e26d86df06",
+      "updated": "2026-12-09T23:15:00Z",
+      "ai": true,
+      "human": false
+    },
     "en/phobos-pip-scale.md": {
       "status": "ok",
       "note": "AI review after the runtime custom PipScale port, the Weeder house store, Ares admission and support tags",

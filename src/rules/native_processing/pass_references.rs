@@ -691,8 +691,8 @@ impl RulesPassProcessor {
     }
 
     /// Phobos `InsigniaTypeClass::LoadFromINIList` + each type's
-    /// `LoadFromINI`, reached on every Rules pass.
-    #[cfg(feature = "phobos")]
+    /// `LoadFromINI`, reached on every Rules pass. The readers open the
+    /// per-game switch; a retail pass adds no entry.
     pub(super) fn allocate_insignia_types(&mut self, pass: &IniFile) {
         if let Some(catalog) = self.phobos_insignia_types.as_mut() {
             catalog.apply_pass(pass);

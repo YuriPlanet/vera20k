@@ -537,6 +537,11 @@
       "sourceHash": "9294db1d89c6150a36cd4a9e7e9b3106e22a375cad672261df1ffda043e68347",
       "translationHash": "b0b707b03cc4a493c033fdaf0083bc017b173d94e49e19defcf7a0b686617f26"
     },
+    "de/phobos-custom-insignia.md": {
+      "source": "en/phobos-custom-insignia.md",
+      "sourceHash": "56dad76f44325538ec9139e09b14e750ae89790614ccf2114e15b2d808d073c6",
+      "translationHash": "5129748ed8f4a8787f03884587b06b156d0411e0ad55c658beef81e26d86df06"
+    },
     "de/phobos-custom-radiation.md": {
       "source": "en/phobos-custom-radiation.md",
       "sourceHash": "c31c0868b488a11091c9a98294a892d1384e8b3f30fecb576dbd0901743bd62c",
@@ -699,8 +704,8 @@
     },
     "de/save-compatibility.md": {
       "source": "en/save-compatibility.md",
-      "sourceHash": "3c6966753aa5ac7d179a3d31e12d59271f5cb432d80489a82909c65403e2c73a",
-      "translationHash": "ed53bcf47cf19123ebfe6680e6e7c67182aea3d9ce3b0406d63b3345af60afab"
+      "sourceHash": "fa2a77f648aaac971c87de6ed48a2bb2c0e80c598c7ab3304104e897f8cf499b",
+      "translationHash": "1d0b7ed4fd6b8cdd2b65959995ee9cc352cbfa6b505c0980cfacb6f5af3ac3a5"
     },
     "de/scale-benchmark.md": {
       "source": "en/scale-benchmark.md",
@@ -1407,6 +1412,11 @@
       "sourceHash": "9294db1d89c6150a36cd4a9e7e9b3106e22a375cad672261df1ffda043e68347",
       "translationHash": "6b7901df75794ba76c9969964ff725ace8757a61a4f9bf67e5d659282d05bf97"
     },
+    "zh-CN/phobos-custom-insignia.md": {
+      "source": "en/phobos-custom-insignia.md",
+      "sourceHash": "56dad76f44325538ec9139e09b14e750ae89790614ccf2114e15b2d808d073c6",
+      "translationHash": "89840c2ecf8be7844224ecebd0e5707ba3be65dd3323d0bc95f04c6784e13634"
+    },
     "zh-CN/phobos-custom-radiation.md": {
       "source": "en/phobos-custom-radiation.md",
       "sourceHash": "c31c0868b488a11091c9a98294a892d1384e8b3f30fecb576dbd0901743bd62c",
@@ -1574,8 +1584,8 @@
     },
     "zh-CN/save-compatibility.md": {
       "source": "en/save-compatibility.md",
-      "sourceHash": "3c6966753aa5ac7d179a3d31e12d59271f5cb432d80489a82909c65403e2c73a",
-      "translationHash": "59c15d079f67d98ae458bbef7bebc1fcdb233ee7727a3ec378e560d625cab6f9"
+      "sourceHash": "fa2a77f648aaac971c87de6ed48a2bb2c0e80c598c7ab3304104e897f8cf499b",
+      "translationHash": "68b341031b658b5846078b3179045ab51102ea4bbb38e425d54941eb217300b1"
     },
     "zh-CN/save-compression.md": {
       "source": "en/save-compression.md",

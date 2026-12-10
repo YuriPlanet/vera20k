@@ -481,6 +481,7 @@ impl RuleSet {
                             &country.attach_effect_initial_delays,
                             &country.attach_effect_recreation_delays,
                             country.attach_effect_attach_on_owner_change,
+                            country.disguise_blinking_visibility,
                         ),
                     )
                 })

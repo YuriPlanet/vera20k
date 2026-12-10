@@ -219,13 +219,11 @@ impl RuleSet {
 
 impl RuleSet {
     /// Phobos `[InsigniaTypes]` catalog.
-    #[cfg(feature = "phobos")]
     pub fn insignia_types(&self) -> &crate::rules::insignia_type::InsigniaTypeCatalog {
         &self.insignia_types
     }
 
     /// Phobos `[General]`/`[AudioVisual]` insignia settings.
-    #[cfg(feature = "phobos")]
     pub fn phobos_draw_globals(&self) -> &crate::rules::insignia_type::PhobosDrawGlobals {
         &self.phobos_draw_globals
     }

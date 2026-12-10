@@ -822,25 +822,24 @@ impl SelectionOverlay {
         rules: &crate::rules::ruleset::RuleSet,
     ) {
         let mut names = std::collections::BTreeSet::new();
-        #[cfg(feature = "phobos")]
-        for object in rules.all_objects() {
-            let insignia = &object.phobos_insignia;
-            for variant in std::iter::once(&insignia.base)
-                .chain(insignia.weapons.iter())
-                .chain(insignia.passengers.iter())
-            {
-                names.extend(variant.images.iter().flatten().cloned());
+        if rules.phobos() {
+            for object in rules.all_objects() {
+                let insignia = &object.phobos_insignia;
+                for variant in std::iter::once(&insignia.base)
+                    .chain(insignia.weapons.iter())
+                    .chain(insignia.passengers.iter())
+                {
+                    names.extend(variant.images.iter().flatten().cloned());
+                }
             }
-        }
-        #[cfg(feature = "phobos")]
-        for entry in rules.insignia_types().entries() {
-            names.extend(entry.images.iter().flatten().cloned());
-        }
-        // Ares's own draw runs only without Phobos's DrawInsignia, and its
-        // keys are read only the Ares way.
-        #[cfg(not(feature = "phobos"))]
-        for object in rules.all_objects().filter(|_| rules.ares_form()) {
-            names.extend(object.ares_insignia.images.iter().flatten().cloned());
+            for entry in rules.insignia_types().entries() {
+                names.extend(entry.images.iter().flatten().cloned());
+            }
+        } else if rules.ares_form() {
+            // Ares's own draw runs only without Phobos's DrawInsignia.
+            for object in rules.all_objects() {
+                names.extend(object.ares_insignia.images.iter().flatten().cloned());
+            }
         }
         for name in names {
             let strip = CenteredShapeStrip::from_assets_on_device(

@@ -40,7 +40,15 @@
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
 //! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), and the optional
 //! superweapon sidebar (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
-//! a SuperWeaponType's sidebar keys), the custom ore spawners (a
+//! a SuperWeaponType's sidebar keys), and custom insignia (`[InsigniaTypes]`,
+//! the `[AudioVisual] DrawInsignia.*` and `[General]
+//! DisguiseBlinkingVisibility` globals, a country/house type's
+//! `DisguiseBlinkingVisibility`, and a TechnoType's `InsigniaFrames`,
+//! `Insignia.WeaponN`/`InsigniaFrame.WeaponN`/`InsigniaFrames.WeaponN`,
+//! `Insignia.PassengersN`/`InsigniaFrame.PassengersN`/`InsigniaFrames.PassengersN`
+//! and `InsigniaType`/`InsigniaType.WeaponN`/`InsigniaType.PassengersN`; the
+//! Ares-compatible base `Insignia`/`InsigniaFrame` keys and
+//! `Insignia.ShowEnemy` turn neither switch on), the custom ore spawners (a
 //! TerrainType's `SpawnsTiberium.*` keys), and the power plant enhancers (a
 //! BuildingType's `PowerPlantEnhancer.*` keys and `PowerPlant.DamageFactor`,
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and

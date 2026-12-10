@@ -67,7 +67,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-shields-c6e403ccd.sav` | `c6e403ccd` (Phobos shields, PR #5984) | `skirmish` |
 | `phobos-ore-spawners-0e5acfe8e.sav` | `0e5acfe8e` (Phobos ore spawners, PR #6010) | `skirmish` |
 | `phobos-pip-scale-b6e9c163d.sav` | `b6e9c163db` (Phobos PipScale and Weeder pips, PR #6023) | `skirmish` |
-| `phobos-jumpjet-climb.sav` | `2346dfb5b2` (Phobos jumpjet climb and crash rotation) | `skirmish` |
+| `main-2eb13ccd5f.sav` | `2eb13ccd5f` (Phobos custom insignia on the PipScale writer, PR #6022) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm

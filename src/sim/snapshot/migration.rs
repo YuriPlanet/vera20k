@@ -246,15 +246,20 @@ const PHOBOS_ORE_SPAWNERS: u32 = 0xCD11_912E;
 // `Economy::weed_storage`. Every earlier world has no weed store, so it
 // converts with four zero bales, which is how a Weeder house started.
 const PHOBOS_PIP_SCALE: u32 = 0xB79B_9874;
-// The next writer combines the house weed store with the per-type Phobos
-// `CrashROT=` on the jumpjet's saved flight parameters. It is the current
-// writer; the PipScale writer and every older world read the crash rotation as
-// `-1`, keeping the stock spin.
-const PHOBOS_JUMPJET_CLIMB: u32 = 0x973C_000F;
 const WEED_STORAGE: (&str, &[&str]) = ("Economy", &["weed_storage"]);
 const EMPTY_WEED_STORAGE: &[u8] = &[0; 32];
-const CRASH_ROT: (&str, &[&str]) = ("JumpjetFlightParams", &["crash_rot"]);
 const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns_tiberium_ext"]);
+// This writer stores Phobos insignia in every build and also includes the
+// PipScale writer's weed store. `ProcessedType.phobos_insignia` is all-zero in
+// its constructor, so the historical decoder's absent-field bytes already read
+// as the value an older world needs.
+const PHOBOS_INSIGNIA: u32 = 0xF14A_5A5B;
+const PROCESSED_TYPE_INSIGNIA: (&str, &[&str]) = ("ProcessedType", &["phobos_insignia"]);
+/// This writer also stores `JumpjetFlightParams.crash_rot`; a crash rotation
+/// of `-1` keeps the stock `0x2D00` per-frame spin.
+const PHOBOS_JUMPJET_CLIMB: u32 = 0xF7DB_4561;
+const CRASH_ROT: (&str, &[&str]) = ("JumpjetFlightParams", &["crash_rot"]);
+const NEG_ONE_I32: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF];
 /// `PhobosSpawnsTiberium::ctor()` as the codec writes it: type 0, range 1,
 /// growth stage `{3}`, one cell per animation and no particle. An old stock
 /// save restored with the launch setting On must get these Phobos defaults,
@@ -275,10 +280,6 @@ const EMPTY_ATTACH_EFFECT_LIST: &[u8] = &[0; 8];
 /// bytes would read as a countdown started at frame 0 and already over, so an
 /// older object's clocks convert unstarted, as a new object's do.
 const UNSTARTED_TIMER: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
-
-/// A bare `-1` as the codec writes an `i32`: an absent `CrashROT=` keeps the
-/// stock crash spin rather than a zero-degree rotation.
-const NEG_ONE_I32: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF];
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -2316,17 +2317,24 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
-        PHOBOS_SHIELDS => &[],
-        PHOBOS_ORE_SPAWNERS => &[],
-        PHOBOS_PIP_SCALE => &[],
+        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE | PHOBOS_INSIGNIA => &[],
         _ => return None,
     };
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_ORE_SPAWNERS {
-        &[CRASH_ROT, WEED_STORAGE]
-    } else if source == PHOBOS_PIP_SCALE {
+    // The PipScale writer already has the spawner and weed-storage fields;
+    // only the custom-insignia extension is newer.
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_INSIGNIA {
         &[CRASH_ROT]
+    } else if source == PHOBOS_PIP_SCALE {
+        &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
+    } else if source == PHOBOS_ORE_SPAWNERS {
+        &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
     } else {
-        &[TERRAIN_READ_SPAWNER, CRASH_ROT, WEED_STORAGE]
+        &[
+            TERRAIN_READ_SPAWNER,
+            WEED_STORAGE,
+            PROCESSED_TYPE_INSIGNIA,
+            CRASH_ROT,
+        ]
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
@@ -2360,7 +2368,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ATTACH_EFFECT
             | BOT_SEATS
             | PHOBOS_ORE_SPAWNERS
-            | PHOBOS_PIP_SCALE => &[],
+            | PHOBOS_PIP_SCALE
+            | PHOBOS_INSIGNIA => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2399,7 +2408,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_ATTACH_EFFECT
             | BOT_SEATS
             | PHOBOS_ORE_SPAWNERS
-            | PHOBOS_PIP_SCALE => &[],
+            | PHOBOS_PIP_SCALE
+            | PHOBOS_INSIGNIA => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2745,12 +2755,17 @@ mod tests {
     }
 
     #[test]
-    fn the_shields_writer_lacks_only_the_later_extension_stores() {
+    fn the_shields_writer_lacks_the_later_extensions() {
         let previous = previous_layout(PHOBOS_SHIELDS).unwrap();
         assert!(previous.absent_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[TERRAIN_READ_SPAWNER, CRASH_ROT, WEED_STORAGE]
+            &[
+                TERRAIN_READ_SPAWNER,
+                WEED_STORAGE,
+                PROCESSED_TYPE_INSIGNIA,
+                CRASH_ROT,
+            ]
         );
 
         let state = crate::rules::terrain_object_type::TerrainTypeReadState::new();
@@ -2772,19 +2787,15 @@ mod tests {
     }
 
     #[test]
-    fn the_pip_scale_writer_lacks_only_the_jumpjet_crash_rotation() {
-        let previous = previous_layout(PHOBOS_PIP_SCALE).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[CRASH_ROT]);
-    }
-
-    #[test]
-    fn the_ore_spawner_writer_lacks_only_the_house_weed_store() {
+    fn the_ore_spawner_writer_lacks_the_later_house_insignia_and_crash_rotation() {
         let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
         assert!(previous.absent_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
         assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[CRASH_ROT, WEED_STORAGE]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
+        );
 
         let state = crate::sim::economy::Economy::default();
         let old = save_codec::serialize_previous(&state, &previous).unwrap();
@@ -2795,6 +2806,25 @@ mod tests {
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].1, EMPTY_WEED_STORAGE);
         assert_eq!(decoded.weed_storage_total(), 0);
+    }
+
+    #[test]
+    fn the_pip_scale_writer_lacks_the_later_insignia_and_crash_rotation() {
+        let previous = previous_layout(PHOBOS_PIP_SCALE).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
+        );
+    }
+
+    #[test]
+    fn the_insignia_writer_lacks_only_the_jumpjet_crash_rotation() {
+        let previous = previous_layout(PHOBOS_INSIGNIA).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[CRASH_ROT]);
     }
 
     #[test]
