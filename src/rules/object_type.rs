@@ -1822,8 +1822,8 @@ pub struct ObjectType {
     /// Phobos `JumpjetAllowLayerDeviation=`, defaulting to
     /// `[JumpjetControls] AllowLayerDeviation=`.
     pub jumpjet_allow_layer_deviation: bool,
-    /// Phobos `CrashROT=`: the per-frame crash spin in facing units. `-1`
-    /// keeps the stock `0x2D00` spin.
+    /// Phobos `CrashROT=`: the crash fall's `FacingClass::SetROT` turn rate.
+    /// `-1` keeps the stock `0x2D00` spin.
     pub jumpjet_crash_rot: i32,
     /// Phobos `NoTurret.TrackTarget=`: an `OmniFire=yes` weapon's `REARM`
     /// answer may turn the hull too, instead of only `OK`. `None` inherits

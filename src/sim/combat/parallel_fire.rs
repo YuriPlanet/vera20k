@@ -440,10 +440,10 @@ pub(crate) enum PostTurnPlan {
 }
 
 /// Phobos `UnitClass_UpdateFiring_OmniFireTurnToTarget @ 0x00736E6E`:
-/// `GetFireError` must answer OK or REARM, the selected weapon must be
-/// `OmniFire=yes`, the type or global `OmniFire.TurnToTarget=` must allow it,
-/// and the unit must not be moving. `true` selects the Jumpjet locomotor aim;
-/// `false` the body's PrimaryFacing.
+/// `GetFireError` must answer OK or REARM, the unit must be turretless,
+/// the selected weapon must be `OmniFire=yes`, the type or global
+/// `OmniFire.TurnToTarget=` must allow it, and the unit must not be moving.
+/// `true` selects the Jumpjet locomotor aim; `false` the body's PrimaryFacing.
 pub(crate) fn omni_fire_turn(
     entity: &GameEntity,
     obj: &crate::rules::object_type::ObjectType,
@@ -473,6 +473,7 @@ pub(crate) fn omni_fire_turn(
         || is_moving_now(entity, speed_rules, binary_frame)
         || entity.is_warping_in()
         || obj.turret_spins
+        || obj.has_turret
     {
         return None;
     }
@@ -1182,13 +1183,18 @@ fn compute_pure_unit(
                     );
                     if jumpjet_loco {
                         // Phobos `UnitClass_UpdateFiring_FireErrorIsFACING
-                        // @ 0x00736F78`: `Turret && !HasTurret` writes only
-                        // SecondaryFacing and returns; otherwise off
-                        // Cruising the locomotor turns, Grounded also turns
-                        // the body, and the secondary turns with that same
-                        // non-Cruising branch.
-                        let secondary_only = obj.has_turret && entity.barrel_facing.is_none();
-                        if !secondary_only {
+                        // @ 0x00736F78`: the `Turret && !HasTurret` arm is the
+                        // turreted arm because `UnitTypeClass::ReadINI
+                        // @ 0x00747759` writes `HasTurret = !Turret`. It writes
+                        // only SecondaryFacing. The turretless jumpjet arm turns
+                        // off Cruising, Grounded also turns the body, and the
+                        // turretless ordinary arm writes body and secondary
+                        // only while stationary with no destination.
+                        if obj.has_turret {
+                            if entity.barrel_facing.is_some() {
+                                pre_barrel_dest = Some(dir);
+                            }
+                        } else {
                             let phase = entity
                                 .locomotor
                                 .as_ref()
@@ -1204,12 +1210,13 @@ fn compute_pure_unit(
                                 }
                             }
                         }
-                    } else if entity.navigation.nav_com().is_none()
+                    } else if !obj.has_turret
+                        && entity.navigation.nav_com().is_none()
                         && is_moving(entity) != Some(true)
                     {
                         // The non-locomotor arm of the same hook writes the
                         // body and the secondary only while stationary with
-                        // no destination; it applies to ordinary turrets too.
+                        // no destination; it applies to turretless units.
                         fire_hull = Some(dir);
                         if entity.barrel_facing.is_some() {
                             pre_barrel_dest = Some(dir);
@@ -2026,7 +2033,7 @@ mod tests {
         assert!(rules.phobos(), "OmniFire.TurnToTarget turns Phobos on");
         let mut sim = rival_arena(&rules, 0x42);
         let shooter = sim
-            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .spawn_object("NO_TURR", "Americans", 10, 10, 0, &rules)
             .expect("spawn shooter");
         let victim = sim
             .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
@@ -2034,7 +2041,7 @@ mod tests {
         let entity = sim.substrate.entities.get(shooter).expect("shooter entity");
         let target = sim.substrate.entities.get(victim).expect("victim entity");
         let weapon = rules.weapon("105mm").expect("105mm");
-        let obj = rules.object("MTNK").expect("MTNK");
+        let obj = rules.object("NO_TURR").expect("NO_TURR");
         let selected = SelectedWeapon {
             weapon_id: "105mm",
             weapon,
@@ -2137,6 +2144,51 @@ mod tests {
                 to
             ),
             Some((false, dir))
+        );
+    }
+
+    #[test]
+    fn omni_fire_turn_skips_a_turreted_unit() {
+        let rules = combat_rules_with("[105mm]\nOmniFire=yes\nOmniFire.TurnToTarget=yes\n");
+        let mut sim = rival_arena(&rules, 0x43);
+        let shooter = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("spawn shooter");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn victim");
+        let entity = sim.substrate.entities.get(shooter).expect("shooter entity");
+        let target_entity = sim.substrate.entities.get(victim).expect("victim entity");
+        let weapon = rules.weapon("105mm").expect("105mm");
+        let obj = rules.object("MTNK").expect("MTNK");
+        let selected = SelectedWeapon {
+            weapon_id: "105mm",
+            weapon,
+            warhead: rules.weapon_warhead(weapon).expect("105mm warhead"),
+            slot: combat_weapon::WeaponSlot::Primary,
+            index: 0,
+            air_garrison: None,
+        };
+        let to = (
+            target_entity.position.rx(),
+            target_entity.position.ry(),
+            target_entity.position.sub_x(),
+            target_entity.position.sub_y(),
+        );
+        let speed_rules = crate::sim::movement::SpeedRules::new(&rules, &sim.interner, &sim.houses);
+        assert_eq!(
+            omni_fire_turn(
+                entity,
+                obj,
+                Some(&selected),
+                &rules,
+                speed_rules,
+                sim.session.binary_frame(),
+                FireError::Ok,
+                to
+            ),
+            None,
+            "native OmniFireTurnToTarget returns for a Turret=yes unit"
         );
     }
 
@@ -3097,10 +3149,10 @@ mod tests {
         );
     }
 
-    /// The same non-`Cruising` arm writes `SecondaryFacing` for a jumpjet that
-    /// carries a turret, through the same B36 hook.
+    /// The same B36 turreted arm writes only `SecondaryFacing`; it must not
+    /// turn the jumpjet locomotor or body.
     #[test]
-    fn holding_turreted_jumpjet_on_facing_aims_both_locomotor_and_barrel() {
+    fn holding_turreted_jumpjet_on_facing_aims_only_its_barrel() {
         let rules = combat_rules();
         let mut sim = rival_arena(&rules, 0x4F);
         let shooter = sim
@@ -3162,12 +3214,11 @@ mod tests {
         else {
             panic!("expected PureUnit, got {:?}", plans[0]);
         };
-        assert_eq!(
-            jumpjet_facing,
-            Some(dir),
-            "a holding turreted jumpjet must aim its locomotor"
+        assert!(
+            jumpjet_facing.is_none(),
+            "a turreted jumpjet must aim only its secondary, not the locomotor"
         );
-        let write = facing_write.expect("the same branch must write the secondary");
+        let write = facing_write.expect("the turreted branch must write the secondary");
         assert_eq!(
             write.barrel().map(|barrel| barrel.destination()),
             Some(dir),
@@ -3176,7 +3227,7 @@ mod tests {
         assert_eq!(
             write.hull().destination(),
             0,
-            "the body only turns in Grounded, not while holding"
+            "the turreted branch must not turn the body"
         );
     }
 
@@ -3243,10 +3294,10 @@ mod tests {
         );
     }
 
-    /// The normal-unit arm of B36 also turns a stationary turret's body, not
-    /// just its barrel, when there is no destination.
+    /// B36's turreted arm writes only the barrel; the body remains still even
+    /// when there is no destination.
     #[test]
-    fn normal_turret_on_facing_turns_hull_and_barrel() {
+    fn normal_turret_on_facing_turns_only_its_barrel() {
         let rules = combat_rules();
         let mut sim = rival_arena(&rules, 0x50);
         let shooter = sim
@@ -3292,15 +3343,15 @@ mod tests {
         );
         assert!(deferred.is_empty());
         let body = sim.substrate.entities.get(shooter).unwrap();
-        assert_ne!(
+        assert_eq!(
             body.body_facing.destination(),
             0,
-            "a stationary ordinary turret must turn its hull"
+            "a turreted unit must not turn its hull on FireError::Facing"
         );
         assert!(
             body.barrel_facing
                 .is_some_and(|barrel| barrel.destination() != 0),
-            "the same branch must turn the secondary"
+            "the turreted branch must turn the secondary"
         );
     }
 

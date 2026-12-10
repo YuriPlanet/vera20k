@@ -152,8 +152,8 @@ pub struct JumpjetFlightParams {
     /// Top by height. False locks an airborne jumpjet to Air.
     #[serde(default = "serde_true")]
     allow_layer_deviation: bool,
-    /// Phobos `CrashROT=`: per-frame facing rotation during the crash fall.
-    /// `-1` keeps the stock `0x2D00` spin.
+    /// Phobos `CrashROT=`: the `FacingClass::SetROT` turn rate used during the
+    /// crash fall. `-1` keeps the stock `0x2D00` spin.
     #[serde(default = "serde_neg_one")]
     crash_rot: i32,
 }
@@ -791,6 +791,14 @@ fn phobos_cell_height(host: &impl JumpjetFlightHost, xy: [i32; 2], ignore_buildi
     }
 }
 
+/// Phobos `JumpjetClimbIgnoreBuilding=`. `GetFloorZ_SetContext @ 0x0054D820`
+/// clears the ignore flag whenever `Foot+0x2B0 LocomotorSource` is non-null;
+/// a held jumpjet therefore samples the building top even when its type sets
+/// the key.
+fn climb_ignore_building(params: &JumpjetFlightParams, host: &impl JumpjetFlightHost) -> bool {
+    params.climb_ignore_building() && host.phobos() && !host.locomotor_source()
+}
+
 /// Phobos `JumpjetLocomotionClass_54D820_PredictHeight`: the maximum height
 /// over up to five cells of the current heading. Returns the height and the
 /// `Skip` byte that suppresses the too-low horizontal-speed cutout.
@@ -833,7 +841,7 @@ fn predicted_reference_height(
     let step_x = check_x / check_steps;
     let step_y = check_y / check_steps;
 
-    let ignore = params.climb_ignore_building() && host.phobos() && !host.locomotor_source();
+    let ignore = climb_ignore_building(params, host);
     let mut coord = [location[0], location[1]];
     let mut cell = host.cell_of(coord);
     let mut max_height = phobos_cell_height(host, coord, ignore);
@@ -1019,7 +1027,7 @@ pub(crate) fn update_coordinates_and_altitude(
                     flight,
                     host,
                     location,
-                    params.climb_ignore_building() && host.phobos(),
+                    climb_ignore_building(params, host),
                 ),
                 false,
             )
@@ -3625,17 +3633,18 @@ mod tests {
     }
 
     /// `0x0054D820`: a held jumpjet has a `LocomotorSource`, so even with
-    /// `JumpjetClimbIgnoreBuilding=yes` the predictor must use the building
-    /// top, not the bare floor.
+    /// `JumpjetClimbIgnoreBuilding=yes` both the predictor and the stock
+    /// reference path must use the building top, not the bare floor.
     #[test]
-    fn lifting_disables_the_building_ignore() {
+    fn lifting_disables_the_building_ignore_on_both_reference_paths() {
         let trig = TrigTable::embedded();
-        let mut host = edge_host(trig, vec![((3, 3), 300)], Vec::new());
+        let mut host = edge_host(trig, vec![((4, 3), 300)], Vec::new());
         host.location[2] = 500;
         host.phobos = true;
         host.locomotor_source = true;
         let mut params = JumpjetFlightParams::default();
         params.climb_ignore_building = true;
+        assert!(!climb_ignore_building(&params, &host));
         let predicted = predicted_reference_height(
             &params,
             &eastbound_flight(4.0),
@@ -3644,6 +3653,21 @@ mod tests {
             host.location,
         );
         assert_eq!(predicted.0, 300);
+        let flight = eastbound_flight(4.0);
+        assert_eq!(
+            reference_height_with_ignore(
+                &flight,
+                &host,
+                host.location,
+                climb_ignore_building(&params, &host),
+            ),
+            300
+        );
+        assert_eq!(
+            reference_height_with_ignore(&flight, &host, host.location, true),
+            0,
+            "the floor-only path proves the building is what the ignore flag skips"
+        );
     }
 
     /// `0x0054D820`: both bridge tests add the deck to the *current* cell's

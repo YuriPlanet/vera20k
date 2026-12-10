@@ -107,22 +107,23 @@ threshold, as the original does.
 
 ## OmniFire
 
-`OmniFire.TurnToTarget=yes` lets a stationary unit whose selected weapon has
-`OmniFire=yes` turn its hull toward the target when `GetFireError` answers
-`OK`, or `REARM` when `NoTurret.TrackTarget=yes`. The weapon key wins over
-`[General]`; both default to `no`. The type key `NoTurret.TrackTarget=` wins
-over `[General]`; its default `no` keeps a reloading OmniFire unit's hull still,
-while an `OK` answer always turns. A Jumpjet turn is written to the locomotor
-facing, so the normal facing update carries the body with it; a non-Jumpjet
-body is written directly, and an already matching `GetRealFacing` is left
-alone.
+`OmniFire.TurnToTarget=yes` lets a stationary **turretless** unit whose
+selected weapon has `OmniFire=yes` turn its hull toward the target when
+`GetFireError` answers `OK`, or `REARM` when `NoTurret.TrackTarget=yes`.
+The weapon key wins over `[General]`; both default to `no`. The type key
+`NoTurret.TrackTarget=` wins over `[General]`; its default `no` keeps a
+reloading OmniFire unit's hull still, while an `OK` answer always turns.
+A Jumpjet turn is written to the locomotor facing, so the normal facing update
+carries the body with it; a non-Jumpjet body is written directly, and an
+already matching `GetRealFacing` is left alone. A `Turret=yes` unit is outside
+this hook entirely.
 
-A non-`OmniFire` Jumpjet is separate: when `GetFireError` answers
-`Facing`, it turns its locomotor toward the target, as Phobos's removed B36 fix
-did, without any key. That happens only while it is not `Cruising`; when it is
-`Ground` it also turns `PrimaryFacing`, and a unit with a turret turns
-`SecondaryFacing` in the same non-Cruising branch. A `Cruising` Jumpjet is left
-alone.
+When `GetFireError` answers `Facing`, B36's first arm handles a `Turret=yes`
+unit by writing only `SecondaryFacing`, even while it is `Cruising`. The
+turretless Jumpjet arm turns its locomotor only while it is not `Cruising`;
+when it is `Ground` it also turns `PrimaryFacing`. The turretless ordinary arm
+writes `PrimaryFacing` and `SecondaryFacing` only while stationary with no
+destination. A `Cruising` turretless Jumpjet is left alone.
 
 ## Where VERA20K owns it
 

@@ -116,23 +116,24 @@ geändertes `[JumpjetControls]` ändert nur den separat gelesenen
 
 ## OmniFire
 
-`OmniFire.TurnToTarget=yes` lässt eine stehende Einheit mit `OmniFire=yes` in
-der gewählten Waffe den Rumpf zum Ziel drehen, wenn `GetFireError` `OK`
-antwortet, oder `REARM`, wenn `NoTurret.TrackTarget=yes` gilt. Der
-Waffenschlüssel gewinnt gegen `[General]`; beide standardmäßig `no`. Der
-Typschlüssel `NoTurret.TrackTarget=` gewinnt gegen `[General]`; sein
-Standardwert `no` hält den Rumpf einer nachladenden OmniFire-Einheit still,
-während `OK` immer dreht. Bei einem Jumpjet wird die Drehung in die
-Locomotor-Ausrichtung geschrieben, sodass die normale Ausrichtungsaktualisierung
-den Rumpf mitnimmt; ein Nicht-Jumpjet-Rumpf wird direkt geschrieben, und ein
-bereits passendes `GetRealFacing` bleibt unangetastet.
+`OmniFire.TurnToTarget=yes` lässt eine stehende Einheit ohne Turm mit
+`OmniFire=yes` in der gewählten Waffe den Rumpf zum Ziel drehen, wenn
+`GetFireError` `OK` antwortet, oder `REARM`, wenn
+`NoTurret.TrackTarget=yes` gilt. Der Waffenschlüssel gewinnt gegen `[General]`;
+beide standardmäßig `no`. Der Typschlüssel `NoTurret.TrackTarget=` gewinnt gegen
+`[General]`; sein Standardwert `no` hält den Rumpf einer nachladenden
+OmniFire-Einheit still, während `OK` immer dreht. Bei einem Jumpjet wird die
+Drehung in die Locomotor-Ausrichtung geschrieben, sodass die normale
+Ausrichtungsaktualisierung den Rumpf mitnimmt; ein Nicht-Jumpjet-Rumpf wird
+direkt geschrieben, und ein bereits passendes `GetRealFacing` bleibt
+unangetastet. Eine Einheit mit `Turret=yes` erreicht diesen Hook nicht.
 
-Ein Jumpjet ohne `OmniFire` ist getrennt: Wenn `GetFireError` `Facing` antwortet,
-dreht er seinen Locomotor zum Ziel, wie Phobos' entfernte B36-Korrektur, ohne
-einen Schlüssel. Das geschieht nur außerhalb von `Cruising`; im Zustand `Ground`
-setzt er außerdem `PrimaryFacing`, und eine Einheit mit Turm setzt
-`SecondaryFacing` im selben Nicht-`Cruising`-Zweig. Ein `Cruising`-Jumpjet
-bleibt unverändert.
+Wenn `GetFireError` `Facing` antwortet, schreibt B36s erster Zweig für eine
+Einheit mit `Turret=yes` nur `SecondaryFacing`, auch während `Cruising`. Der
+Jumpjet-Zweig ohne Turm dreht seinen Locomotor nur außerhalb von `Cruising`; im
+Zustand `Ground` setzt er außerdem `PrimaryFacing`. Der normale Zweig ohne Turm
+schreibt `PrimaryFacing` und `SecondaryFacing` nur stehend ohne Ziel. Ein
+`Cruising`-Jumpjet ohne Turm bleibt unverändert.
 
 ## Wo VERA20K es besitzt
 

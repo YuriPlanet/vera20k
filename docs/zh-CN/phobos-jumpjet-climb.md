@@ -98,19 +98,19 @@ Phobos 重新启用这个废弃配置段，并把其中的值作为 `TechnoTypeC
 
 ## OmniFire
 
-`OmniFire.TurnToTarget=yes` 让静止单位在所选武器带 `OmniFire=yes` 且
-`GetFireError` 返回 `OK` 时把车身转向目标；返回 `REARM` 时，只有
-`NoTurret.TrackTarget=yes` 才转向。武器键优先于 `[General]`，两者默认均为
-`no`。类型键 `NoTurret.TrackTarget=` 优先于 `[General]`；其默认 `no` 让装填
-中的 OmniFire 单位车身保持不动，而 `OK` 总会转向。Jumpjet 的转向写入
-locomotor 朝向，正常朝向更新会带着车身一起转；非 Jumpjet 直接写车身，且
-`GetRealFacing` 已与目标一致时不再写入。
+`OmniFire.TurnToTarget=yes` 让静止的**无炮塔**单位在所选武器带
+`OmniFire=yes` 且 `GetFireError` 返回 `OK` 时把车身转向目标；返回 `REARM`
+时，只有 `NoTurret.TrackTarget=yes` 才转向。武器键优先于 `[General]`，两者
+默认均为 `no`。类型键 `NoTurret.TrackTarget=` 优先于 `[General]`；其默认
+`no` 让装填中的 OmniFire 单位车身保持不动，而 `OK` 总会转向。Jumpjet 的转向
+写入 locomotor 朝向，正常朝向更新会带着车身一起转；非 Jumpjet 直接写车身，
+且 `GetRealFacing` 已与目标一致时不再写入。`Turret=yes` 的单位不进入该钩子。
 
-非 `OmniFire` 的 Jumpjet 是另一条路径：当 `GetFireError` 返回 `Facing` 时，
-它会把 locomotor 转向目标，相当于 Phobos 已移除的 B36 修复，且无需任何键。
-该转向只在 `State != Cruising` 时发生；处于 `Ground` 时还会同时设置
-`PrimaryFacing`，有炮塔的单位也在同一个非 `Cruising` 分支设置
-`SecondaryFacing`；`Cruising` 中不写任何朝向。
+`GetFireError` 返回 `Facing` 时，B36 的第一分支处理 `Turret=yes` 单位：只写
+`SecondaryFacing`，即使处于 `Cruising` 也如此。无炮塔 Jumpjet 分支只在
+`State != Cruising` 时转 locomotor；处于 `Ground` 时还会设置 `PrimaryFacing`。
+无炮塔普通单位分支只在静止且无目的地时写 `PrimaryFacing` 和
+`SecondaryFacing`。处于 `Cruising` 的无炮塔 Jumpjet 不写任何朝向。
 
 ## VERA20K 中的归属
 

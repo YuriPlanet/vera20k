@@ -256,7 +256,7 @@ const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns
 const PHOBOS_INSIGNIA: u32 = 0xF14A_5A5B;
 const PROCESSED_TYPE_INSIGNIA: (&str, &[&str]) = ("ProcessedType", &["phobos_insignia"]);
 /// This writer also stores `JumpjetFlightParams.crash_rot`; a crash rotation
-/// of `-1` keeps the stock `0x2D00` per-frame spin.
+/// of `-1` keeps the stock `0x2D00` spin.
 const PHOBOS_JUMPJET_CLIMB: u32 = 0xF7DB_4561;
 const CRASH_ROT: (&str, &[&str]) = ("JumpjetFlightParams", &["crash_rot"]);
 const NEG_ONE_I32: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF];
