@@ -42,8 +42,6 @@ pub(crate) struct HudFacts {
     pub(crate) location: DriveCoord,
     /// A Structure's part.
     structure: Option<StructureHud>,
-    /// An empty transport or a magazine keeps its final scale row inline.
-    uniform_pips: UniformPips,
     /// What few objects have; `None` for an object with none of it.
     more: Option<Box<HudMore>>,
 }
@@ -68,6 +66,9 @@ struct HudMore {
     rally_target: Option<DriveCoord>,
     /// Scale pips that depend on individual passengers, occupants or other slot contents.
     scale_pips: Vec<ScalePipDraw>,
+    /// The final scale row shared by a magazine or an empty transport. It is
+    /// boxed with the other extras, so an object without pips pays none of it.
+    uniform_pips: UniformPips,
     /// `MindControlLink::controller`.
     controller: Option<u64>,
     /// `ObjectType::ares_techno_radial_radius` of an online non-Building
@@ -94,6 +95,7 @@ impl HudMore {
     fn is_empty(&self) -> bool {
         self.rally_target.is_none()
             && self.scale_pips.is_empty()
+            && self.uniform_pips.count == 0
             && self.controller.is_none()
             && self.radial_radius == 0
             && self.capture_links.is_empty()
@@ -168,6 +170,7 @@ impl HudFacts {
         });
         let pips = scale_pip_rows(sim, entity, object, rules);
         let more = HudMore {
+            uniform_pips: pips.uniform,
             rally_target: at.cells.as_ref().and_then(|cells| {
                 crate::app::presentation::target_lines::rally_target(entity, sim, cells)
             }),
@@ -259,7 +262,6 @@ impl HudFacts {
             get_coords: crate::sim::movement::ground_pose::object_get_coords(entity, terrain),
             location,
             structure,
-            uniform_pips: pips.uniform,
             // Boxed so a record without extras, most of them, stays small;
             // only one with extras allocates.
             more: (!more.is_empty()).then(|| Box::new(more)),
@@ -272,10 +274,13 @@ impl HudFacts {
 
     /// Its pip-scale rows ([`scale_pip_rows`]).
     pub(crate) fn scale_pips(&self) -> impl Iterator<Item = ScalePipDraw> + '_ {
+        let uniform = self
+            .more()
+            .map_or_else(UniformPips::default, |more| more.uniform_pips);
         self.more()
             .into_iter()
             .flat_map(|more| more.scale_pips.iter().copied())
-            .chain(self.uniform_pips.draws())
+            .chain(uniform.draws())
     }
 
     pub(crate) fn rally_target(&self) -> Option<DriveCoord> {
@@ -813,16 +818,11 @@ fn entity_status_pips_drawable(
         // with Storage= unless Refinery.UseStorage is set; Phobos' Weeder
         // row uses that Ares-enabled tail. A VERA game without Ares keeps
         // the stock skip.
-        let storage_gated =
-            (object.refinery || object.resource_destination) && object.storage > 0;
+        let storage_gated = (object.refinery || object.resource_destination) && object.storage > 0;
         let ares_weeder = rules.is_some_and(RuleSet::ares)
             && object.weeder
             && rules.is_some_and(RuleSet::phobos)
-            && (!storage_gated
-                || object
-                    .techno_combat()
-                    .tiberium()
-                    .refinery_use_storage());
+            && (!storage_gated || object.techno_combat().tiberium().refinery_use_storage());
         if !ares_weeder {
             return false;
         }
@@ -4547,9 +4547,8 @@ mod tests {
         .expect("Ares-off weeder rules");
         assert!(!no_ares.ares(), "Ares=no must leave Ares off");
         let _ares = crate::rules::ares_switch::read_ares_way(true);
-        let rules =
-            RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(ini_text))
-                .expect("Ares Phobos weeder rules");
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(ini_text))
+            .expect("Ares Phobos weeder rules");
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xBEEF);
         let building = sim
             .spawn_object("WEEDBLD", "Americans", 8, 8, 0, &rules)
@@ -4572,10 +4571,7 @@ mod tests {
             Some(&no_ares),
         ));
 
-        for replacement in [
-            ("Phobos=yes", "Phobos=no"),
-            ("Weeder=yes", "Weeder=no"),
-        ] {
+        for replacement in [("Phobos=yes", "Phobos=no"), ("Weeder=yes", "Weeder=no")] {
             let disabled = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
                 &ini_text.replace(replacement.0, replacement.1),
             ))
@@ -4608,11 +4604,10 @@ mod tests {
             Some(owner),
             Some(&gated),
         ));
-        let use_storage =
-            RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
-                &gated_text.replace("Storage=200", "Storage=200\nRefinery.UseStorage=yes"),
-            ))
-            .expect("UseStorage weeder rules");
+        let use_storage = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            &gated_text.replace("Storage=200", "Storage=200\nRefinery.UseStorage=yes"),
+        ))
+        .expect("UseStorage weeder rules");
         assert!(super::entity_status_pips_drawable(
             &sim,
             record,
