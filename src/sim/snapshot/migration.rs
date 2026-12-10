@@ -2315,7 +2315,11 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE => &[],
         _ => return None,
     };
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_ORE_SPAWNERS {
+    // The PipScale writer already has the spawner and weed-storage fields;
+    // only the custom-insignia extension is newer.
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_PIP_SCALE {
+        &[PROCESSED_TYPE_INSIGNIA]
+    } else if source == PHOBOS_ORE_SPAWNERS {
         &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
     } else {
         &[TERRAIN_READ_SPAWNER, WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
@@ -2761,12 +2765,15 @@ mod tests {
     }
 
     #[test]
-    fn the_ore_spawner_writer_lacks_only_the_house_weed_store() {
+    fn the_ore_spawner_writer_lacks_the_later_house_and_insignia() {
         let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
         assert!(previous.absent_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
         assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[WEED_STORAGE]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
+        );
 
         let state = crate::sim::economy::Economy::default();
         let old = save_codec::serialize_previous(&state, &previous).unwrap();
@@ -2777,6 +2784,13 @@ mod tests {
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].1, EMPTY_WEED_STORAGE);
         assert_eq!(decoded.weed_storage_total(), 0);
+    }
+
+    #[test]
+    fn the_pip_scale_writer_lacks_the_custom_insignia() {
+        let previous = previous_layout(PHOBOS_PIP_SCALE).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[PROCESSED_TYPE_INSIGNIA]);
     }
 
     #[test]
