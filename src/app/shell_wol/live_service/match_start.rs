@@ -343,6 +343,7 @@ pub(super) fn poll_watch(state: &mut AppState, service: &mut LiveService) -> Res
     let start = watching.start.take().expect("checked start");
     let match_id = watching.match_id.clone();
     let agreement = crate::app::shell_network_setup::agreement::local(
+        &super::http::local_build_version(),
         state.config.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
@@ -656,8 +657,12 @@ fn play_room_rules(
         "this computer lacks the room's official rules {}: the probe fetches them (--room with --service-url)",
         pin.version
     );
-    let agreement =
-        crate::app::shell_network_setup::agreement::local(config, session, process_assets)?;
+    let agreement = crate::app::shell_network_setup::agreement::local(
+        &super::http::local_build_version(),
+        config,
+        session,
+        process_assets,
+    )?;
     log::info!(
         "Room rules: official {} {}, rules digest {}",
         pin.version,

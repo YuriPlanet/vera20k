@@ -5,17 +5,17 @@
 
 /// VERA20k's website: the download page, the online login page's news, and
 /// the players' profiles.
-pub(crate) const WEBSITE: &str = "https://vera20k.org/";
+pub const WEBSITE: &str = "https://vera20k.org/";
 
 /// Where every text sends a player for a newer VERA20k: the website, which
 /// links the stable releases. The texts that name it in their own words say
 /// vera20k.org.
-pub(crate) const DOWNLOAD_PAGE: &str = WEBSITE;
+pub const DOWNLOAD_PAGE: &str = WEBSITE;
 
 /// The player's ranked profile on the website, for a lobby player name
 /// ([`crate::ui::wol_account::valid_name`], so the path needs no escapes),
 /// in the game's language ([`crate::i18n::selected_language`]).
-pub(crate) fn profile_url(name: &str) -> Option<String> {
+pub fn profile_url(name: &str) -> Option<String> {
     profile_url_in(&crate::i18n::selected_language(), name)
 }
 
@@ -45,7 +45,7 @@ fn profile_url_in(language: &str, name: &str) -> Option<String> {
 
 /// Show `folder` in the system's file manager. False where none could be
 /// started: the browser build has none.
-pub(crate) fn open_folder(folder: &std::path::Path) -> bool {
+pub fn open_folder(folder: &std::path::Path) -> bool {
     let folder = folder.to_string_lossy();
     // Explorer takes a path with `/` in it for no path and shows Documents.
     #[cfg(target_os = "windows")]
@@ -95,7 +95,7 @@ fn open_with_system(target: &str) -> bool {
 
 /// Open `url` in the player's browser: the system's opener on the desktop, a
 /// new tab in the browser build.
-pub(crate) fn open_in_browser(url: &str) {
+pub fn open_in_browser(url: &str) {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     open_with_system(url);
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
@@ -109,7 +109,7 @@ pub(crate) fn open_in_browser(url: &str) {
     log::warn!("Cannot open {url}");
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

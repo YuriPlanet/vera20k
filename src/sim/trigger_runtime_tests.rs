@@ -3,7 +3,6 @@ use std::collections::HashMap;
 
 use crate::map::entities::EntityCategory;
 use crate::map::waypoints::Waypoint;
-use crate::rules::rule_policy::RulePolicy;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::projectile::{
     ProjectileCollisionPolicy, ProjectileCoord, ProjectilePayload, ProjectileSpawn,
@@ -19,6 +18,11 @@ use crate::sim::trigger_runtime::lifecycle::shared_trigger_tag;
 use crate::sim::world::rebuild_zone_grid;
 use crate::sim::world::rng_state;
 use crate::sim::world::{FrameEffects, Simulation, TickLane};
+pub(super) use super::ingress_fixture::{
+    event_ingress_fixture, event_ingress_fixture_with_rules, install_event_ingress_map,
+    spawn_event_ingress_unit, trigger_fixture_map,
+};
+use super::ingress_fixture::{install_map_triggers, trigger_type_index};
 
 #[test]
 fn local_reload_matches_original_reader_histories() {
@@ -125,8 +129,6 @@ fn local_retention_reaches_incoming_trigger_and_saved_world() {
 
 #[path = "trigger_runtime_mind_control_callback_tests.rs"]
 mod mind_control_callbacks;
-#[path = "trigger_runtime_mind_control_tests.rs"]
-mod mind_control_campaign;
 #[path = "trigger_runtime_mind_control_native_tests.rs"]
 mod mind_control_native;
 #[path = "trigger_runtime_visible_map_area_tests.rs"]
@@ -460,117 +462,6 @@ fn action128_skips_only_passengers_with_a_transporter() {
     assert!(soldier.position.rx().abs_diff(75) <= 2 && soldier.position.ry().abs_diff(50) <= 2);
 }
 
-/// The registry index of TriggerType `id`, without registering a missing one.
-fn trigger_type_index(sim: &Simulation, id: &str) -> usize {
-    sim.trigger_runtime
-        .definitions
-        .trigger_types
-        .iter()
-        .position(|typ| typ.id == id)
-        .unwrap()
-}
-
-/// The first live Trigger instance of TriggerType `type_index`.
-fn live_trigger_of_type(sim: &Simulation, type_index: usize) -> usize {
-    sim.trigger_runtime
-        .triggers
-        .iter()
-        .position(|trigger| {
-            trigger
-                .as_ref()
-                .is_some_and(|trigger| trigger.type_index == type_index)
-        })
-        .unwrap()
-}
-
-/// Shared native-shaped arena for synchronous Object and cell-entry consumers.
-/// Rules, object construction and owner tracking use production ingress; the
-/// three Houses deliberately include two different instances of Country0.
-pub(super) fn event_ingress_fixture() -> (
-    Simulation,
-    crate::rules::ruleset::RuleSet,
-    crate::rules::overlay_types::OverlayTypeRegistry,
-    [crate::sim::intern::InternedId; 3],
-) {
-    event_ingress_fixture_with_rules("")
-}
-
-pub(super) fn event_ingress_fixture_with_rules(
-    extra_rules: &str,
-) -> (
-    Simulation,
-    crate::rules::ruleset::RuleSet,
-    crate::rules::overlay_types::OverlayTypeRegistry,
-    [crate::sim::intern::InternedId; 3],
-) {
-    let mut countries = String::from("[Countries]\n");
-    for index in 0..8 {
-        countries.push_str(&format!("{index}=Country{index}\n"));
-    }
-    for index in 0..8 {
-        countries.push_str(&format!("[Country{index}]\n"));
-    }
-    countries.push_str(
-        "[VehicleTypes]\n0=TAGUNIT\n[TAGUNIT]\nStrength=100\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n",
-    );
-    countries.push_str(extra_rules);
-    let (mut sim, rules, overlays) =
-        crate::sim::world::entry_test_fixture::fixture_with_rules(&countries);
-    let houses = std::array::from_fn(|index| {
-        let house = sim.interner.intern(&format!("House{index}"));
-        let country = sim
-            .interner
-            .intern(if index == 1 { "Country7" } else { "Country0" });
-        sim.houses
-            .register(crate::sim::house_state::HouseState::new(
-                house,
-                index as u8,
-                Some(country),
-                false,
-                0,
-                10,
-            ));
-        house
-    });
-    (sim, rules, overlays, houses)
-}
-
-pub(super) fn install_event_ingress_map(
-    sim: &mut Simulation,
-    rules: &crate::rules::ruleset::RuleSet,
-    body: &str,
-) -> crate::map::map_file::MapFile {
-    let map = trigger_fixture_map(body);
-    install_map_triggers(sim, &map);
-    install_authored_cell_trigger_tags(
-        &sim.session,
-        &mut sim.scenario_rng,
-        &sim.map.resolved_terrain,
-        &mut sim.trigger_runtime,
-        &map,
-    );
-    classify_map_triggers(
-        &sim.interner,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.houses,
-        &mut sim.trigger_runtime,
-        rules,
-    );
-    map
-}
-
-pub(super) fn spawn_event_ingress_unit(
-    sim: &mut Simulation,
-    rules: &crate::rules::ruleset::RuleSet,
-    house: crate::sim::intern::InternedId,
-    cell: (u16, u16),
-) -> u64 {
-    let owner = sim.interner.resolve(house).to_owned();
-    sim.spawn_object_at_height("TAGUNIT", &owner, cell.0, cell.1, 0, 0, rules)
-        .expect("fixture cell admits the normal production Unit constructor")
-}
-
 /// Native line controls supply a sparse 4x4 cell table and an actor at 3,4.
 /// Construct a real active Unit first, then set its declared coordinate through
 /// the shared Foot owner before restricting the native cell-array rectangle.
@@ -854,36 +745,6 @@ fn flat_trigger_playfield_terrain(
         height,
         crate::map::resolved_terrain::test_clear_cell,
     )
-}
-
-/// One fixture INI body behind a minimal map header, read by the production
-/// map reader.
-pub(super) fn trigger_fixture_map(body: &str) -> crate::map::map_file::MapFile {
-    let text = format!(
-        "[Map]\nTheater=TEMPERATE\nSize=0,0,2,1\nLocalSize=0,0,2,1\n\
-         [IsoMapPack5]\n1=DwALABwBAAIA/////wAAABEAAA==\n\
-         [Basic]\nNewINIFormat=4\n{body}"
-    );
-    crate::map::map_file::MapFile::from_bytes(text.as_bytes()).unwrap()
-}
-
-/// Install the map's trigger definitions through the production scenario-init
-/// reader, including authored Teams but no fixed AIMD, EVA or sound tables.
-/// Fill (`classify_map_triggers`) stays the caller's next step.
-fn install_map_triggers(sim: &mut Simulation, map: &crate::map::map_file::MapFile) {
-    initialize_trigger_definitions(
-        &sim.session,
-        &mut sim.trigger_runtime,
-        map,
-        &crate::rules::team_ai_ini::TeamAiIniRegistry::from_sources(
-            &crate::rules::ini_parser::IniFile::empty(),
-            &map.ini,
-            RulePolicy::stock_multiplayer(),
-        ),
-        None,
-        None,
-        None,
-    );
 }
 
 /// One ordinary production master frame: no commands, the 67 ms tick and

@@ -1018,7 +1018,7 @@ pub(crate) fn render_shell_message_box_over_page<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 &parts,
@@ -1047,7 +1047,7 @@ pub(crate) fn render_shell_message_box_over_page<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime
+                    match_state.sim_runtime.rules()
                 ),
                 settings,
                 saved_games,
@@ -1064,7 +1064,7 @@ pub(crate) fn render_shell_message_box_over_page<R>(
         crate::app::frontend::shell_pass::ShellComposition {
             draws: &draws,
             text: &overlay.text,
-            cursor: crate::app::frontend::shell_pass::top_software_cursor(
+            cursor: crate::app::frontend::shell_cursor::top_software_cursor(
                 platform,
                 renderer,
                 shell_art,

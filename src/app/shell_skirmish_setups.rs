@@ -55,7 +55,12 @@ impl App {
         let map = entries.get(frontend.skirmish_shell_state.selected_map_idx);
         let map_name = map.map(|map| map.display_name.trim()).unwrap_or_default();
         let empty = strings.label("TXT_EMPTY_SLOT", "[EMPTY SLOT]");
-        let visible_rows = saved_browser_rows(&setups_layout(renderer, frontend));
+        let visible_rows = saved_browser_rows(&setups_layout(
+            renderer,
+            &frontend.screen,
+            frontend.shell_route,
+            &frontend.skirmish_shell_state,
+        ));
         let mut browser = SavedSeedBrowserState::open_rows(
             SavedSeedMode::Save,
             rows,
@@ -233,7 +238,12 @@ impl App {
                 Self::save_skirmish_setup(frontend, maps, strings, &file_name);
             }
             SetupPurpose::Delete { file_name } if affirmative => {
-                let rows = saved_browser_rows(&setups_layout(renderer, frontend));
+                let rows = saved_browser_rows(&setups_layout(
+            renderer,
+            &frontend.screen,
+            frontend.shell_route,
+            &frontend.skirmish_shell_state,
+        ));
                 (frontend.multiplayer_shell_runtime).delete_named_setup(&file_name);
                 if let Some(browser) = frontend.skirmish_shell_state.setups_browser.as_mut() {
                     browser.remove_entry(&file_name, rows);
@@ -326,7 +336,12 @@ impl App {
                 None,
             );
         }
-        let layout = setups_layout(renderer, frontend);
+        let layout = setups_layout(
+            renderer,
+            &frontend.screen,
+            frontend.shell_route,
+            &frontend.skirmish_shell_state,
+        );
         let extent = (
             renderer.render_width(&frontend.screen),
             renderer.render_height(&frontend.screen),
@@ -348,7 +363,12 @@ impl App {
         sounds: &mut UiSounds,
         down: Option<bool>,
     ) {
-        let layout = setups_layout(renderer, frontend);
+        let layout = setups_layout(
+            renderer,
+            &frontend.screen,
+            frontend.shell_route,
+            &frontend.skirmish_shell_state,
+        );
         let extent = (
             renderer.render_width(&frontend.screen),
             renderer.render_height(&frontend.screen),

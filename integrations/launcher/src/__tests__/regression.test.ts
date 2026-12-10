@@ -4668,7 +4668,7 @@ describe('Frontend regression suite', () => {
     );
 
     // A game that cannot play the room leaves its player unready.
-    const tooOld = 'This VERA20k build cannot play VERA 20 000 Online rooms: update the game.';
+    const tooOld = 'This VERA20k build cannot play VERA 20000 Online rooms: update the game.';
     mocks.probeRoomMap.mockRejectedValueOnce(new Error(tooOld));
     mocks.sendLobbyCommand.mockClear();
     const richer = { ...options, launch: { ...launch, options: { starting_credits: 5000 } } };
@@ -6016,7 +6016,7 @@ describe('Frontend regression suite', () => {
     expect(authCoverDe).not.toBeNull();
     expect(authCoverDe?.getAttribute('src')).toBe('/assets/vera-online-cover.webp');
     expect(authCoverDe?.getAttribute('draggable')).toBe('false');
-    expect(authCoverDe?.getAttribute('alt')).toBe('Spezialagentin Tanya — Titelbild für VERA 20 000 Online');
+    expect(authCoverDe?.getAttribute('alt')).toBe('Spezialagentin Tanya — Titelbild für VERA 20000 Online');
     expect(document.getElementById('auth-cover-caption')?.textContent?.trim()).toBe(
       'Rangliste · Globale Lobbys · Live-Relay'
     );
@@ -7720,7 +7720,7 @@ describe('Frontend regression suite', () => {
     mocks.isTauriRuntime.mockReturnValue(false);
   });
 
-  it('uses VERA 20 000 LAUNCHER across window config, HTML title, document.title, and Updates Center while preserving bundle identifier', () => {
+  it('uses VERA 20000 LAUNCHER across window config, HTML title, document.title, and Updates Center while preserving bundle identifier', () => {
     const tauriConf = JSON.parse(
       fs.readFileSync(path.join(repoRoot, 'src-tauri/tauri.conf.json'), 'utf8')
     ) as {
@@ -7729,20 +7729,20 @@ describe('Frontend regression suite', () => {
       app: { windows: Array<{ title: string }> };
       plugins?: { 'deep-link'?: { desktop?: { schemes?: string[] } } };
     };
-    expect(tauriConf.productName).toBe('VERA 20 000 LAUNCHER');
-    expect(tauriConf.app.windows[0]?.title).toBe('VERA 20 000 LAUNCHER');
+    expect(tauriConf.productName).toBe('VERA 20000 LAUNCHER');
+    expect(tauriConf.app.windows[0]?.title).toBe('VERA 20000 LAUNCHER');
     expect(tauriConf.identifier).toBe('org.yuriplanet.vera20k.desktop-launcher');
     expect(tauriConf.plugins?.['deep-link']?.desktop?.schemes).toEqual(['vera20k']);
 
     const titleMatch = indexHtml.match(/<title>([^<]+)<\/title>/i);
-    expect(titleMatch?.[1]).toBe('VERA 20 000 LAUNCHER');
+    expect(titleMatch?.[1]).toBe('VERA 20000 LAUNCHER');
 
     for (const lang of ['en', 'de'] as const) {
       app.setUiLang(lang);
-      expect(document.title).toBe('VERA 20 000 LAUNCHER');
+      expect(document.title).toBe('VERA 20000 LAUNCHER');
       app.openUpdatesCenter();
       const modalText = document.getElementById('modal-root')?.textContent ?? '';
-      expect(modalText).toContain('VERA 20 000 LAUNCHER');
+      expect(modalText).toContain('VERA 20000 LAUNCHER');
       app.closeModal();
     }
     app.setUiLang('en');
@@ -8165,7 +8165,7 @@ describe('Frontend regression suite', () => {
     app.closeModal();
   });
 
-  it('renders clean VERA 20 000 Online signed-out login screen with Tanya cover art and hides it once signed in', () => {
+  it('renders clean VERA 20000 Online signed-out login screen with Tanya cover art and hides it once signed in', () => {
     const prevTauri = mocks.isTauriRuntime();
     try {
       mocks.isTauriRuntime.mockReturnValue(true);
@@ -8194,11 +8194,11 @@ describe('Frontend regression suite', () => {
       expect(loginCoverEn).not.toBeNull();
       expect(loginCoverEn?.getAttribute('src')).toBe('/assets/vera-online-cover.webp');
       expect(loginCoverEn?.getAttribute('draggable')).toBe('false');
-      expect(loginCoverEn?.getAttribute('alt')).toBe('Special Agent Tanya — VERA 20 000 Online cover art');
+      expect(loginCoverEn?.getAttribute('alt')).toBe('Special Agent Tanya — VERA 20000 Online cover art');
       expect(document.getElementById('online-login-cover-caption')?.textContent?.trim()).toBe(
         'Ranked Ladder · Global Lobbies · Live Relay'
       );
-      expect(loginScreen?.querySelector('h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
+      expect(loginScreen?.querySelector('h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       expect(document.getElementById('online-login-cover-status-dot')).toBeNull();
       expect(loginScreen?.textContent).not.toContain('VERA ONLINE');
       expect(document.getElementById('empty-lobby-refresh')).toBeNull();
@@ -8211,7 +8211,7 @@ describe('Frontend regression suite', () => {
       document.getElementById('empty-lobby-signin')!.click();
       expect(document.querySelectorAll('#online-login-cover-art')).toHaveLength(1);
       expect(document.querySelectorAll('#auth-cover-art')).toHaveLength(1);
-      expect(document.getElementById('modal-root')?.textContent).toContain('VERA 20 000 Online');
+      expect(document.getElementById('modal-root')?.textContent).toContain('VERA 20000 Online');
       app.closeModal();
 
       // Connecting state (no public stats yet) renders maintenance alert cleanly,
@@ -8236,27 +8236,27 @@ describe('Frontend regression suite', () => {
       app.state.online.liveChannels = [];
       app.state.online.liveMatches = [];
 
-      // Localizes cover alt cleanly across de, zh-CN, th, vi while keeping "VERA 20 000 Online" heading without "Join"
+      // Localizes cover alt cleanly across de, zh-CN, th, vi while keeping "VERA 20000 Online" heading without "Join"
       app.setUiLang('de');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
-        'Spezialagentin Tanya — Titelbild für VERA 20 000 Online'
+        'Spezialagentin Tanya — Titelbild für VERA 20000 Online'
       );
-      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
+      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('zh-CN');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
-        '谭雅特工 — VERA 20 000 Online 封面插画'
+        '谭雅特工 — VERA 20000 Online 封面插画'
       );
-      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
+      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('th');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
-        'สายลับพิเศษทันย่า — ภาพปก VERA 20 000 Online'
+        'สายลับพิเศษทันย่า — ภาพปก VERA 20000 Online'
       );
-      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
+      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('vi');
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
-        'Đặc vụ Tanya — Ảnh bìa VERA 20 000 Online'
+        'Đặc vụ Tanya — Ảnh bìa VERA 20000 Online'
       );
-      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20 000 Online');
+      expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('en');
 
       // Once signed in with 0 real open lobbies, the signed-out login cover disappears and 1 standing VeraBOT lobby appears

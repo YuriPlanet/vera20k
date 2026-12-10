@@ -148,6 +148,17 @@ struct KeptOut {
     until: u32,
 }
 
+/// The build two games must share to play together (will be passed in from
+/// Entry when `Layer::Services` extracts into its own crate).
+pub(super) fn local_build_version() -> String {
+    concat!(
+        env!("CARGO_PKG_VERSION"),
+        ":",
+        env!("VERA20K_NETWORK_BUILD")
+    )
+    .to_owned()
+}
+
 pub(crate) struct LanService {
     setup_generation: u64,
     setup_scope: Option<SessionScope>,
@@ -367,7 +378,7 @@ impl LanService {
                 .ok_or_else(|| anyhow::anyhow!("LAN setup has no admitted scope"))?,
             join_nonce: self.join_nonce.unwrap_or([0; 16]),
             admission_nonce: self.admission_nonce.unwrap_or([0; 16]),
-            version: super::shell_network_setup::agreement::version(),
+            version: local_build_version(),
             rules_digest: String::new(),
         })
     }
@@ -408,7 +419,7 @@ impl LanService {
     fn in_room(&self, proof: &LanSessionProof) -> bool {
         self.setup_scope
             .is_some_and(|scope| scope.epoch == proof.scope.epoch)
-            && proof.version == super::shell_network_setup::agreement::version()
+            && proof.version == local_build_version()
     }
 
     pub(super) fn queued_setup_count(&self) -> usize {
@@ -691,7 +702,7 @@ impl LanService {
                     .join_nonce
                     .ok_or_else(|| anyhow::anyhow!("canceled join has no attempt"))?,
                 admission_nonce: self.admission_nonce.unwrap_or([0; 16]),
-                version: super::shell_network_setup::agreement::version(),
+                version: local_build_version(),
                 rules_digest: String::new(),
             };
             let message =
@@ -953,7 +964,7 @@ impl LanService {
         // the launch alone, so one of another build or other rules files
         // gets here. It could never start; name it rather than let its
         // lease run out. A LAN room refused another build at its join.
-        if proof.version != super::shell_network_setup::agreement::version() {
+        if proof.version != local_build_version() {
             return Ok(if self.preadmitted {
                 SetupKeepalive::OtherBuild(record.name.clone())
             } else {
@@ -1080,7 +1091,7 @@ impl LanService {
 
     fn accept_cancel_receipt(&mut self, endpoint: SocketAddrV4, proof: &LanSessionProof) -> bool {
         if !self.correlates_join_reply(endpoint, proof)
-            || proof.version != super::shell_network_setup::agreement::version()
+            || proof.version != local_build_version()
             || proof.admission_nonce != self.admission_nonce.unwrap_or([0; 16])
         {
             return false;
@@ -1258,6 +1269,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
         .and_then(|service| service.setup_agreement.clone())
         .ok_or_else(|| anyhow::anyhow!("LAN host agreement is not admitted"))?;
     let actual = match super::shell_network_setup::agreement::local(
+        &local_build_version(),
         state.config.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
@@ -1270,7 +1282,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             let step = reject_setup_compatibility(
                 &state.renderer,
@@ -1301,7 +1313,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let step = reject_setup_compatibility(
             &state.renderer,
@@ -1483,7 +1495,7 @@ pub(crate) fn open(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -1512,7 +1524,7 @@ pub(crate) fn open(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -1619,7 +1631,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -1667,9 +1679,15 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
                     &state.loading,
                 ),
             ) {
-                if let Err(error) = receive(state, incoming, now) {
+                let mut effects = LanReceiveEffects::default();
+                if let Err(error) = receive(state, incoming, now, &mut effects) {
                     log::debug!("Ignored online match packet: {error:#}");
                 }
+                super::match_runtime::network_match_driver::apply_lan_receive_effects(
+                    state,
+                    effects.beacon,
+                    effects.destroyed,
+                );
             }
             service_transport(&state.platform, &mut state.match_state, now);
         }
@@ -1707,7 +1725,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -1743,7 +1761,7 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -1790,8 +1808,16 @@ pub(crate) fn poll(state: &mut AppState, now_ms: u64) {
                 .payload
                 .get(..4)
                 .is_some_and(|kind| kind == LanMessageKind::ReadyToGo.raw().to_le_bytes());
-        if accepted_kind && let Err(error) = receive(state, incoming, now) {
-            log::debug!("Ignored LAN application packet: {error:#}");
+        if accepted_kind {
+            let mut effects = LanReceiveEffects::default();
+            if let Err(error) = receive(state, incoming, now, &mut effects) {
+                log::debug!("Ignored LAN application packet: {error:#}");
+            }
+            super::match_runtime::network_match_driver::apply_lan_receive_effects(
+                state,
+                effects.beacon,
+                effects.destroyed,
+            );
         }
         //53FF10 marks only the head consumed;541820/5400D0 retires it.
         let service_ok = service_transport(&state.platform, &mut state.match_state, now);
@@ -2006,6 +2032,12 @@ pub(crate) fn request_setup_back(
     Ok(())
 }
 
+#[derive(Default)]
+struct LanReceiveEffects {
+    beacon: Option<super::match_runtime::beacons::BeaconEffects>,
+    destroyed: Option<super::match_runtime::network_match::ConnectionDestroyed>,
+}
+
 fn accepts_online_application_packet(payload: &[u8], live: bool, loading: bool) -> bool {
     live || loading::is_progress(payload)
         || (loading
@@ -2014,7 +2046,12 @@ fn accepts_online_application_packet(payload: &[u8], live: bool, loading: bool) 
                 .is_some_and(|kind| kind == LanMessageKind::Departure.raw().to_le_bytes()))
 }
 
-fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::Result<()> {
+fn receive(
+    state: &mut AppState,
+    incoming: GlobalMessage,
+    now: u32,
+    out: &mut LanReceiveEffects,
+) -> anyhow::Result<()> {
     anyhow::ensure!(
         incoming.product_id == LAN_PRODUCT_ID,
         "different LAN product"
@@ -2085,37 +2122,25 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
         let message = crate::net::lan_messages::ingame::BeaconMessage::decode(&incoming.payload)?;
         if state.match_state.live_network.is_some() && state.match_state.sim_runtime.is_installed()
         {
-            let mut sounds = UiSounds::default();
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            super::match_runtime::beacons::receive(
-                &state.platform,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                &mut state.match_state,
+            let mode = state.match_state.session_mode();
+            let rules = crate::app::shell_rules::active_rules(
                 rules_source,
                 &state.shell_rules,
-                &state.strings,
-                &mut sounds,
-                &state.settings,
+                state.match_state.sim_runtime.rules(),
+            );
+            out.beacon = Some(super::match_runtime::beacons::receive(
+                &mut state.match_state.match_presentation.beacons,
+                &state.match_state.sim_runtime,
+                &mut state.match_state.session,
+                &mut state.match_state.match_audio,
+                mode,
+                rules,
                 message.record(),
-            );
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
-                    &state.shell_rules,
-                    &state.match_state.sim_runtime,
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                sounds,
-            );
+            ));
         }
         return Ok(());
     }
@@ -2169,39 +2194,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
             } else {
                 None
             };
-            if let Some(destroyed) = destroyed {
-                let mut sounds = UiSounds::default();
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
-                );
-                super::match_runtime::network_match::post_connection_line(
-                    &state.platform,
-                    &state.renderer,
-                    &state.diag,
-                    &state.frontend,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.strings,
-                    &mut sounds,
-                    &state.settings,
-                    destroyed,
-                );
-                play_ui_sounds(
-                    crate::app::shell_rules::active_rules(
-                        crate::app::shell_rules::RulesSource::of(
-                            state.frontend.shell_route,
-                            &state.frontend.screen,
-                        ),
-                        &state.shell_rules,
-                        &state.match_state.sim_runtime,
-                    ),
-                    state.process_assets.audio_catalog(),
-                    &mut state.audio.sfx_player,
-                    sounds,
-                );
-            }
+            out.destroyed = destroyed;
             return Ok(());
         }
         if let Some(chat) = message.in_game_chat_fields() {
@@ -2238,7 +2231,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -2259,12 +2252,16 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
         if let Some(text) = message.beacon_text_fields() {
             //48D7F4..48D810: like 0x20/0x21, no source or session check.
             if state.match_state.sim_runtime.is_installed() {
-                super::match_runtime::beacons::receive_text(
-                    &mut state.match_state,
+                let mode = state.match_state.session_mode();
+                out.beacon = Some(super::match_runtime::beacons::receive_text(
+                    &mut state.match_state.match_presentation.beacons,
+                    &state.match_state.sim_runtime,
+                    &mut state.match_state.session,
+                    mode,
                     text.house,
                     text.slot,
                     &text.text_units(),
-                );
+                ));
             }
             return Ok(());
         }
@@ -2319,7 +2316,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::shell_lan::append_chat(
                 &state.renderer,
@@ -2340,7 +2337,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -2626,7 +2623,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -2687,7 +2684,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 return Ok(());
             }
             anyhow::ensure!(
-                proof.version == super::shell_network_setup::agreement::version()
+                proof.version == local_build_version()
                     && proof.admission_nonce != [0; 16],
                 "invalid LAN admission challenge"
             );
@@ -2724,7 +2721,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                 return Ok(());
             }
             anyhow::ensure!(
-                proof.version == super::shell_network_setup::agreement::version(),
+                proof.version == local_build_version(),
                 "LAN host build mismatch"
             );
             anyhow::ensure!(
@@ -2803,7 +2800,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -2840,7 +2837,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -2974,7 +2971,7 @@ fn receive(state: &mut AppState, incoming: GlobalMessage, now: u32) -> anyhow::R
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -3200,7 +3197,19 @@ fn receive_campaign_control(
         Signal::NarrativeReady { .. }
         | Signal::NarrativeRelease { .. }
         | Signal::NarrativeAbort { .. } => {
-            super::match_runtime::narrative_sync::receive(match_state, source, record.signal);
+            if super::match_runtime::narrative_sync::enabled(
+                &match_state.session,
+                match_state.live_network.is_some(),
+                match_state.match_diagnostics.is_replay_playback(),
+            ) {
+                let from_host = campaign_host_source(match_state) == Some(source);
+                let is_host = match_state.session.host();
+                let playing = match_state.session.network_connected_source_indices();
+                match_state
+                    .match_presentation
+                    .narrative_sync
+                    .receive_signal(is_host, from_host, playing, source, record.signal);
+            }
         }
         Signal::StageVote(_)
         | Signal::StagePrepare { .. }

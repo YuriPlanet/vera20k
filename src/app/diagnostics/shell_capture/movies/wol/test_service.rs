@@ -26,7 +26,7 @@ impl WolCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let view = setup_view(
             &state.renderer,
@@ -137,7 +137,7 @@ impl WolCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 ensure!(
                     open_observer == Some(7),
@@ -217,7 +217,7 @@ impl WolCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let listed: Vec<_> = setup_view(
                     &state.renderer,
@@ -259,7 +259,7 @@ impl WolCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let control = row_combo(
                     &setup_view(
@@ -314,7 +314,7 @@ impl WolCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let labelled = row_combo(
                     &setup_view(
@@ -409,7 +409,7 @@ impl WolCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let view = setup_view(
                     &state.renderer,
@@ -435,7 +435,7 @@ impl WolCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let rect = crate::app::input::multiplayer_setup::layout(
                     &state.renderer,
@@ -556,7 +556,7 @@ impl WolCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let view = setup_view(
             &state.renderer,
@@ -594,7 +594,7 @@ impl WolCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let view = setup_view(
             &state.renderer,
@@ -723,7 +723,7 @@ impl WolCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let view = setup_view(
             &state.renderer,

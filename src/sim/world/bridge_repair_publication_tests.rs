@@ -178,11 +178,11 @@ fn production_fresh_head_and_raw_history_match_original_walk_producer() {
             .clear_ground_infantry(9, 10, 0x1f);
         sim.substrate
             .raw_cell_occupation
-            .mark_ground_infantry(9, 10, 4, owner);
+            .mark_ground_infantry_for_test(9, 10, 4, owner);
         let ground = case["input"]["ground"].as_u64().unwrap() as u8;
         sim.substrate
             .raw_cell_occupation
-            .mark_ground_infantry(10, 10, ground, owner);
+            .mark_ground_infantry_for_test(10, 10, ground, owner);
         let grid = path_grid_snapshot(&sim.map.path_grid);
         assert!(sim.apply_command(
             "Americans",

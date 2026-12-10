@@ -9,7 +9,7 @@ use winit::window::UserAttentionType;
 use super::PlatformState;
 
 /// The window's foreground activation and visibility.
-pub(crate) struct WindowFocus {
+pub struct WindowFocus {
     /// Whether this application currently owns the foreground.
     ///
     /// gamemd tracks the same edge-triggered byte from `WM_ACTIVATEAPP` and
@@ -53,24 +53,24 @@ impl WindowFocus {
     }
 
     /// Whether this application owns the foreground.
-    pub(crate) fn window_active(&self) -> bool {
+    pub fn window_active(&self) -> bool {
         self.window_active
     }
 
     /// Whether the window has no visible surface.
-    pub(crate) fn window_hidden(&self) -> bool {
+    pub fn window_hidden(&self) -> bool {
         self.window_hidden
     }
 
     /// `[gameplay] pause_on_focus_loss`.
-    pub(crate) fn pauses_on_focus_loss(&self) -> bool {
+    pub fn pauses_on_focus_loss(&self) -> bool {
         self.pause_on_focus_loss
     }
 
     /// Take one foreground-activation edge: true when it changes the stored
     /// flag. gamemd handles `WM_ACTIVATEAPP` edge-triggered: it compares the
     /// new value against the stored one and does nothing when it is unchanged.
-    pub(crate) fn activation_edge(&mut self, active: bool) -> bool {
+    pub fn activation_edge(&mut self, active: bool) -> bool {
         if self.window_active == active {
             return false;
         }
@@ -79,7 +79,7 @@ impl WindowFocus {
     }
 
     /// Take one visibility edge: true when it changes the stored flag.
-    pub(crate) fn visibility_edge(&mut self, hidden: bool) -> bool {
+    pub fn visibility_edge(&mut self, hidden: bool) -> bool {
         if self.window_hidden == hidden {
             return false;
         }
@@ -87,9 +87,9 @@ impl WindowFocus {
         true
     }
 
-    pub(crate) fn movie_activity(
+    pub fn movie_activity(
         &self,
-        session: Option<crate::app::match_runtime::session::SessionMode>,
+        session: Option<crate::app::session_types::SessionMode>,
     ) -> crate::app::movie_playback::MovieActivity {
         crate::app::movie_playback::MovieActivity::for_window(
             self.window_active,
@@ -102,14 +102,14 @@ impl WindowFocus {
     /// When a focus loss that an X11 keyboard grab may have masked is
     /// checked again ([`PlatformState::defer_x11_focus_loss`]).
     #[cfg(target_os = "linux")]
-    pub(crate) fn x11_focus_recheck(&self) -> Option<crate::util::time::Instant> {
+    pub fn x11_focus_recheck(&self) -> Option<crate::util::time::Instant> {
         self.x11_focus_recheck
     }
 
     /// Whether the deferred focus loss is due: a due one is taken, and the
     /// caller runs the ordinary focus handler for it.
     #[cfg(target_os = "linux")]
-    pub(crate) fn take_due_x11_focus_recheck(&mut self) -> bool {
+    pub fn take_due_x11_focus_recheck(&mut self) -> bool {
         let due = self
             .x11_focus_recheck
             .is_some_and(|deadline| deadline <= crate::util::time::Instant::now());
@@ -127,7 +127,7 @@ impl PlatformState {
     /// player waiting in the background sees that their game needs them.
     /// `until_back` keeps the Dock icon bouncing until the player returns;
     /// otherwise it bounces once. Presentation-only.
-    pub(crate) fn request_attention(&mut self, until_back: bool) {
+    pub fn request_attention(&mut self, until_back: bool) {
         if self.focus.window_active {
             return;
         }
@@ -142,7 +142,7 @@ impl PlatformState {
     }
 
     /// The window is active again: drop a request the window system keeps.
-    pub(crate) fn clear_attention(&mut self) {
+    pub fn clear_attention(&mut self) {
         if std::mem::take(&mut self.focus.attention_requested) {
             self.window.request_user_attention(None);
         }
@@ -155,7 +155,7 @@ impl PlatformState {
     /// the window input focus is checked again 100 ms on. Every edge drops a
     /// recheck still pending.
     #[cfg(target_os = "linux")]
-    pub(crate) fn defer_x11_focus_loss(&mut self, active: bool) -> bool {
+    pub fn defer_x11_focus_loss(&mut self, active: bool) -> bool {
         self.focus.x11_focus_recheck = None;
         if !active && self.focus.window_active && self.window.has_x11_input_focus() {
             self.focus.x11_focus_recheck =

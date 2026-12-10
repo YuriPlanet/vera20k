@@ -184,7 +184,7 @@ pub(super) fn apply_response(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 notice(
                     &mut state.frontend,
@@ -219,7 +219,7 @@ pub(super) fn apply_response(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 notice(
                     &mut state.frontend,
@@ -245,7 +245,7 @@ pub(super) fn apply_response(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 notice(
                     &mut state.frontend,
@@ -277,7 +277,7 @@ pub(super) fn apply_response(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::lobby::watch_list_refresh(
                 &mut state.frontend,
@@ -339,7 +339,7 @@ pub(super) fn apply_response(
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     notice(
                         &mut state.frontend,
@@ -366,7 +366,7 @@ pub(super) fn apply_response(
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     notice(
                         &mut state.frontend,
@@ -409,7 +409,7 @@ pub(super) fn apply_response(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 super::lobby::watch_list_refresh(
                     &mut state.frontend,
@@ -467,7 +467,7 @@ pub(super) fn apply_response(
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     let step = super::lobby::online_request_failed(
                         &mut state.frontend,
@@ -496,7 +496,7 @@ pub(super) fn apply_response(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let step = super::lobby::online_request_failed(
                     &mut state.frontend,
@@ -524,7 +524,7 @@ pub(super) fn apply_response(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let step = super::lobby::online_request_failed(
                     &mut state.frontend,
@@ -569,7 +569,7 @@ pub(super) fn apply_response(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 notice(
                     &mut state.frontend,
@@ -600,7 +600,7 @@ pub(super) fn apply_response(
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     notice(
                         &mut state.frontend,
@@ -622,7 +622,7 @@ pub(super) fn apply_response(
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     notice(
                         &mut state.frontend,
@@ -658,7 +658,7 @@ pub(super) fn apply_response(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 notice(
                     &mut state.frontend,
@@ -735,7 +735,7 @@ pub(super) fn apply_response(
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     notice(
                         &mut state.frontend,
@@ -770,7 +770,7 @@ pub(super) fn apply_response(
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     notice(
                         &mut state.frontend,
@@ -794,7 +794,7 @@ pub(super) fn apply_response(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 notice(
                     &mut state.frontend,
@@ -846,7 +846,7 @@ pub(super) fn apply_response(
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -881,7 +881,7 @@ pub(super) fn apply_response(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             notice(
                 &mut state.frontend,
@@ -904,7 +904,7 @@ pub(super) fn apply_response(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             notice(
                 &mut state.frontend,
@@ -927,7 +927,7 @@ pub(super) fn apply_response(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             notice(
                 &mut state.frontend,
@@ -991,7 +991,7 @@ pub(super) fn apply_response(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 notice(
                     &mut state.frontend,
@@ -1052,7 +1052,7 @@ pub(super) fn apply_response(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             notice(
                 &mut state.frontend,

@@ -228,6 +228,8 @@ Dies ist Ihr Ordner „Red Alert 2: Yuri's Revenge“, der die `.mix`-Dateien en
 ra2_dir = "C:/Games/Red Alert 2"
 ```
 
+Die macOS-App und das Linux-AppImage tragen `ra2_dir` beim Start selbst ein, solange dort kein Spiel ist. Ein Spiel, das Sie in den Ordner `ra2` im VERA20k-Ordner kopieren oder in einen Ordner darin, wird ohne Rückfrage verwendet (unter Linux ist das `~/.local/share/VERA20k/ra2`). Sonst suchen sie das Spiel und bieten den ersten gefundenen Ordner an oder öffnen eine Ordnerauswahl. Unter Linux brauchen diese Fragen Zenity oder KDialog. Ohne beide nimmt das AppImage den ersten gefundenen Ordner, außer `ra2_dir` nennt schon einen anderen Ordner; den behält es. Hat es kein Spiel, bittet der Fehlerbildschirm, das Spiel in diesen Ordner `ra2` zu kopieren, mit Knöpfen, die VERA20k neu starten und den Ordner öffnen.
+
 Sie müssen nichts in diesen Ordner einfügen. Eine Datei, die Sie dort ablegen, wie Sie es für das Originalspiel tun würden, wird mit jedem Mod und ohne einen verwendet.
 
 ## Die Grundlagen

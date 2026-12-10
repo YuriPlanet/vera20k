@@ -5,6 +5,11 @@ import { DEFAULT_UI_LANG, I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang } fro
 import { UI_CLICK_SOUND_URL } from '../features/uiClickSound';
 import { MENU_MUSIC_PLAYLIST } from '../features/menuMusic';
 import {
+  CAMPAIGN_FACTION_BANNERS,
+  CAMPAIGN_MISSION_ART,
+  CAMPAIGN_THEATER_BACKDROPS,
+} from '../features/campaignMeta';
+import {
   applyAtmoVioletDom,
   ATMO_PULSE_DURATION_SEC,
   ATMO_PULSE_LEAD_IN_SEC,
@@ -97,6 +102,35 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(onlineCoverDims.width, 'vera-online-cover.webp width').toBeGreaterThanOrEqual(800);
     expect(onlineCoverDims.height, 'vera-online-cover.webp height').toBeGreaterThanOrEqual(1200);
 
+    const referencedCampaignAssets = new Set<string>();
+    for (const [key, src] of [
+      ...Object.entries(CAMPAIGN_FACTION_BANNERS),
+      ...Object.entries(CAMPAIGN_THEATER_BACKDROPS),
+      ...Object.entries(CAMPAIGN_MISSION_ART),
+    ]) {
+      referencedCampaignAssets.add(src);
+      const p = path.join(repoRoot, 'public', src.replace(/^\/+/, ''));
+      expect(fs.existsSync(p), `${key} (${src}) must exist`).toBe(true);
+      const dims = readWebpDimensions(p);
+      expect(dims.width, `${key} width`).toBeGreaterThanOrEqual(1280);
+      expect(dims.height, `${key} height`).toBeGreaterThanOrEqual(720);
+    }
+
+    // Ensure no unreferenced orphan WebP files accumulate under public/assets/campaign/
+    const campaignAssetRoot = path.join(repoRoot, 'public/assets/campaign');
+    const diskCampaignWebps: string[] = [];
+    const walkCampaign = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walkCampaign(full);
+        else if (entry.name.endsWith('.webp')) {
+          diskCampaignWebps.push('/' + path.relative(path.join(repoRoot, 'public'), full).replace(/\\/g, '/'));
+        }
+      }
+    };
+    walkCampaign(campaignAssetRoot);
+    expect(diskCampaignWebps.sort()).toEqual([...referencedCampaignAssets].sort());
+
     expect(MENU_MUSIC_PLAYLIST.map((t) => t.id)).toEqual([
       'claimed-by-the-void',
       'target-position',
@@ -123,6 +157,9 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
     expect(noticesText).toContain('Alexander Nakarada');
     expect(noticesText).toContain('CC BY 4.0');
     expect(noticesText).toContain('Modifications:');
+    expect(noticesText).toContain('public/assets/campaign/factions/');
+    expect(noticesText).toContain('public/assets/campaign/theaters/');
+    expect(noticesText).toContain('public/assets/campaign/missions/');
 
     const wavPath = path.join(repoRoot, 'public', UI_CLICK_SOUND_URL.replace(/^\/+/, ''));
     expect(fs.existsSync(wavPath), `${UI_CLICK_SOUND_URL} must exist`).toBe(true);

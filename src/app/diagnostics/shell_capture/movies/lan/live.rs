@@ -24,7 +24,7 @@ fn setup_control_at_row(
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         if setup::view(
             &state.renderer,
@@ -52,7 +52,7 @@ fn setup_control_at_row(
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let view = setup::view(
             &state.renderer,
@@ -602,7 +602,7 @@ impl LiveLanCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             let view = setup::view(
                 &state.renderer,
@@ -621,7 +621,7 @@ impl LiveLanCapture {
                 "countries":choices.iter().filter(|choice| choice.value >= 0)
                     .map(|choice| json!({"value":choice.value,"text":choice.text}))
                     .collect::<Vec<_>>(),
-                "colors":crate::app::shell_rules::lobby_colors(crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen), &state.shell_rules, &state.match_state.sim_runtime)),
+                "colors":crate::app::shell_rules::lobby_colors(crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.shell_route, &state.frontend.screen), &state.shell_rules, state.match_state.sim_runtime.rules())),
             }));
         }
         setup::apply_action(
@@ -730,7 +730,7 @@ impl LiveLanCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let view = setup::view(
             &state.renderer,
@@ -840,7 +840,7 @@ impl LiveLanCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let view = setup::view(
             &state.renderer,
@@ -1034,7 +1034,7 @@ impl LiveLanCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             &state.settings,
                         ),
@@ -1410,7 +1410,7 @@ impl LiveLanCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 &state.process_assets,
                 &state.strings,
@@ -1466,7 +1466,7 @@ impl LiveLanCapture {
             if !state.match_state.sim_runtime.pass_may_run(true) {
                 return Ok(());
             }
-            crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+            crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
         }
         if self.battle.is_none() && self.mass.is_none() && self.latency.is_none() {
             let simulation = &state
@@ -1552,8 +1552,7 @@ impl LiveLanCapture {
             let replay = state
                 .match_state
                 .match_diagnostics
-                .replay_log
-                .as_ref()
+                .replay_log()
                 .context("running match diagnostic replay")?;
             self.simulation_hashes =
                 recorded_simulation_hashes(replay, Some(u64::from(required_frames)))?;
@@ -1735,7 +1734,7 @@ impl LiveLanCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 failure.arm(&state.match_state, rules, &state.strings)?;
                 self.event(
@@ -2051,7 +2050,7 @@ fn terminal_simulation_receipt(
         "multiplayer result has no terminal score snapshot"
     );
     let saved_replay;
-    let replay = if let Some(replay) = match_state.match_diagnostics.replay_log.as_ref() {
+    let replay = if let Some(replay) = match_state.match_diagnostics.replay_log() {
         replay
     } else {
         saved_replay = ReplayLog::load(replay_path.context("saved match diagnostic replay")?)?;

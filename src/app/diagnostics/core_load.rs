@@ -16,7 +16,7 @@ struct CoreTicks {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct CoreLoadSampler {
+pub struct CoreLoadSampler {
     previous: Vec<CoreTicks>,
 }
 
@@ -24,7 +24,7 @@ impl CoreLoadSampler {
     /// Busy percent per core since the previous call, in the platform's core
     /// order. `None` on the first call, when the core count changed, and where
     /// the platform has no per-core counters.
-    pub(crate) fn sample(&mut self) -> Option<Vec<f32>> {
+    pub fn sample(&mut self) -> Option<Vec<f32>> {
         let now = platform::core_ticks()?;
         let loads = core_loads(&self.previous, &now);
         self.previous = now;
@@ -35,7 +35,7 @@ impl CoreLoadSampler {
 /// The logical cores this process may run on, then the system's, from the
 /// process affinity mask: a launcher, a tool or a compatibility setting can
 /// leave a game fewer than the PC has. Windows only; `None` elsewhere.
-pub(crate) fn allowed_cores() -> Option<(u32, u32)> {
+pub fn allowed_cores() -> Option<(u32, u32)> {
     #[cfg(windows)]
     return platform::allowed_cores();
     #[cfg(not(windows))]
@@ -254,7 +254,7 @@ mod platform {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::{CoreTicks, core_loads, core_ticks_from_proc_stat};
 

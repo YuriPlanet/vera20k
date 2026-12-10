@@ -753,14 +753,14 @@ mod tests {
         guest.select_official_ruleset(pin.clone()).unwrap();
         let local = process.local_official_pack(&pin, &mode).unwrap().unwrap();
         guest.accept_room_inis(Arc::new(local)).unwrap();
-        let in_game = agreement::local(None, &guest, &mut process)
+        let in_game = agreement::local("spawn-room-test", None, &guest, &mut process)
             .unwrap()
             .rules_digest;
 
         let mut spawned_digest = |apply: bool| {
             let mut session = spawned_session(&room, apply);
             assert!(take_official_rules(&mut session, &process, None, pin.clone()).unwrap());
-            agreement::local(None, &session, &mut process)
+            agreement::local("spawn-room-test", None, &session, &mut process)
                 .unwrap()
                 .rules_digest
         };

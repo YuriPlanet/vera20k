@@ -128,7 +128,7 @@ pub(crate) fn sync(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
         restate::restate_layout,
     )?;
@@ -180,7 +180,7 @@ pub(super) fn pointer(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
         restate::restate_layout,
     ) else {
@@ -201,7 +201,7 @@ pub(super) fn pointer(
         super::dialog_page::no_sync,
     );
     play_ui_sounds(
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,

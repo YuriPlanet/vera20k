@@ -87,7 +87,7 @@ pub(crate) fn render_network_failure<R>(
         &renderer.bit_font,
         shell_art,
         dialogs,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         atlas,
         tree,

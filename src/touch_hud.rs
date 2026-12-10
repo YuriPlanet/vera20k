@@ -67,7 +67,7 @@ pub fn set_active(active: bool) {
 /// attached overlay plays it. A change drops what the overlay was sent and
 /// shown, so it hides.
 #[cfg(any(test, target_os = "android"))]
-pub(crate) fn set_enabled(enabled: bool) {
+pub fn set_enabled(enabled: bool) {
     bridge(|bridge| {
         if bridge.off == !enabled {
             return;
@@ -81,7 +81,7 @@ pub(crate) fn set_enabled(enabled: bool) {
 }
 
 /// Whether an overlay plays: attached, and not turned off.
-pub(crate) fn active() -> bool {
+pub fn active() -> bool {
     bridge(|bridge| bridge.on())
 }
 
@@ -99,11 +99,11 @@ pub fn queue(command: String) -> bool {
     })
 }
 
-pub(crate) fn take_command() -> Option<String> {
+pub fn take_command() -> Option<String> {
     bridge(|bridge| bridge.commands.pop_front())
 }
 
-pub(crate) fn publish(state: String) {
+pub fn publish(state: String) {
     bridge(|bridge| {
         if bridge.on() {
             bridge.state = state;
@@ -135,25 +135,25 @@ pub fn picture<T>(id: String, read: impl FnOnce(u32, u32, &[u8]) -> T) -> Pictur
     })
 }
 
-pub(crate) fn take_wanted_pictures() -> Vec<String> {
+pub fn take_wanted_pictures() -> Vec<String> {
     bridge(|bridge| std::mem::take(&mut bridge.wanted))
 }
 
-pub(crate) fn keep_picture(id: String, picture: Option<Rgba>) {
+pub fn keep_picture(id: String, picture: Option<Rgba>) {
     bridge(|bridge| {
         bridge.pictures.insert(id, picture);
     });
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn clear_match_pictures() {
+pub fn clear_match_pictures() {
     bridge(|bridge| {
         bridge.pictures.clear();
         bridge.wanted.clear();
     });
 }
 
-#[cfg(all(test, tests_root))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

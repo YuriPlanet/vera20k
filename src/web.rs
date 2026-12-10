@@ -1,12 +1,10 @@
 //! Browser host boundary. App remains the owner of the frontend and match lifecycle.
 pub(crate) use crate::render::graphics_loss;
-pub(crate) mod ime;
 pub(crate) mod loop_wake;
-pub(crate) mod mobile_hud;
-pub(crate) mod pointer_lock;
 pub(crate) mod retail_reader;
 #[cfg(feature = "wasm-threads")]
-pub(crate) mod sim_worker;
+pub(crate) use vera20k_render::sim_worker;
+pub(crate) use vera20k_app_leaf::web::{host, ime};
 
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -23,13 +21,10 @@ pub use wasm_bindgen_rayon::init_thread_pool;
 // browser's main thread, the only thread that runs these exports and `App`.
 // `App` and the audio code take them from here; nothing else holds them.
 thread_local! {
-    static STATUS: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
     static WRITE: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
     static REMOVE: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
-    static REPLAY: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
     static LIFECYCLE: RefCell<crate::browser_lifecycle::Lifecycle> = RefCell::new(Default::default());
     static ON_LIFECYCLE: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
-    static WAKE: RefCell<Option<winit::event_loop::EventLoopProxy<()>>> = const { RefCell::new(None) };
     /// `spawn_leave()` / `spawn_resign()` requests for the running launch.
     static SPAWN_ACTIONS: RefCell<std::collections::VecDeque<crate::app::SpawnAction>> =
         const { RefCell::new(std::collections::VecDeque::new()) };
@@ -39,8 +34,6 @@ thread_local! {
     /// A file arriving in parts (`import_begin`, `import_part`).
     static PENDING: RefCell<Option<PendingImport>> = const { RefCell::new(None) };
     static SFX: RefCell<Option<crate::audio::sfx::SfxPlayer>> = const { RefCell::new(None) };
-    /// The Lock Cursor option the page sets (`set_lock_cursor_override`).
-    static LOCK_CURSOR_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 /// Set the Lock Cursor option (`[VERA] LockCursorInMatch=`) on or off over
@@ -49,12 +42,10 @@ thread_local! {
 /// starting.
 #[wasm_bindgen]
 pub fn set_lock_cursor_override(on: Option<bool>) {
-    LOCK_CURSOR_OVERRIDE.with(|slot| slot.set(on));
+    host::set_lock_cursor_override(on);
 }
 
-pub(crate) fn lock_cursor_override() -> Option<bool> {
-    LOCK_CURSOR_OVERRIDE.with(std::cell::Cell::get)
-}
+pub(crate) use host::{status, wake};
 pub(crate) use crate::render::web_host::canvas;
 
 #[wasm_bindgen(module = "/src/web/screenshot.js")]
@@ -67,13 +58,6 @@ extern "C" {
 /// composed canvas as PNG; the desktop's synchronous PCX readback is separate.
 pub(crate) fn download_screenshot() {
     download_canvas_screenshot(&canvas());
-}
-
-pub(crate) fn status(message: &str) {
-    let callback = STATUS.with(|slot| slot.borrow().clone());
-    if let Some(callback) = callback {
-        let _ = callback.call1(&JsValue::NULL, &message.into());
-    }
 }
 
 /// Install before starting. Receives structured match-ended, engine-exited,
@@ -142,7 +126,7 @@ pub(crate) fn engine_exited() {
     ime::remove();
     MUSIC.with(|slot| slot.borrow_mut().take());
     SFX.with(|slot| slot.borrow_mut().take());
-    WAKE.with(|slot| slot.borrow_mut().take());
+    host::clear_wake_proxy();
     crate::render::web_host::set_canvas(None);
     emit_lifecycle(LIFECYCLE.with(|slot| slot.borrow_mut().exited()));
 }
@@ -157,17 +141,8 @@ fn request_spawn_action(action: crate::app::SpawnAction) -> Result<(), JsValue> 
         return Err(JsValue::from_str("No start_spawn launch is running"));
     }
     SPAWN_ACTIONS.with(|actions| actions.borrow_mut().push_back(action));
-    wake();
+    host::wake();
     Ok(())
-}
-
-/// Run the event loop's next pass now, even while it waits.
-fn wake() {
-    WAKE.with(|slot| {
-        if let Some(proxy) = slot.borrow().as_ref() {
-            let _ = proxy.send_event(());
-        }
-    });
 }
 
 /// docs/en/spawn.md "Scripted leave and resign": leave the running multiplayer
@@ -538,26 +513,7 @@ pub fn set_persistence_callbacks(write: js_sys::Function, remove: js_sys::Functi
 /// Persistence is separate: whatever its callbacks report must be restorable.
 #[wasm_bindgen]
 pub fn set_replay_callback(callback: js_sys::Function) {
-    REPLAY.with(|slot| *slot.borrow_mut() = Some(callback));
-}
-
-pub(crate) fn has_replay_callback() -> bool {
-    REPLAY.with(|slot| slot.borrow().is_some())
-}
-
-pub(crate) fn hand_over_replay(name: &str, bytes: &[u8]) -> anyhow::Result<()> {
-    // Release the slot before calling user JS, which may register a callback.
-    let Some(callback) = REPLAY.with(|slot| slot.borrow().clone()) else {
-        return Ok(());
-    };
-    callback
-        .call2(
-            &JsValue::NULL,
-            &name.into(),
-            &js_sys::Uint8Array::from(bytes),
-        )
-        .map_err(|error| anyhow::anyhow!("Host replay callback failed: {error:?}"))?;
-    Ok(())
+    host::set_replay_callback(callback);
 }
 
 #[wasm_bindgen]
@@ -830,9 +786,9 @@ fn run(
         .with(|slot| slot.borrow_mut().start(external))
         .map_err(|error| JsValue::from_str(&error))?;
     install_config();
-    WAKE.with(|slot| *slot.borrow_mut() = Some(event_loop.create_proxy()));
+    host::set_wake_proxy(event_loop.create_proxy());
     crate::render::web_host::set_canvas(Some(canvas));
-    STATUS.with(|slot| *slot.borrow_mut() = Some(on_status));
+    host::set_status_callback(on_status);
     status(&crate::i18n::tr("VERA:StartingEngine"));
     event_loop.spawn_app(loop_wake::PacedApp::new(app));
     Ok(())

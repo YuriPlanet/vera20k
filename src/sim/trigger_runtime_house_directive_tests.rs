@@ -1,5 +1,4 @@
 //! House directives through production readers, retained state and consumers.
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
@@ -597,110 +596,6 @@ fn house_directive_self_control_and_retained_selector_keep_native_state_writes()
         "-1",
         true
     ));
-    assert_eq!(
-        rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
-        rng
-    );
-}
-
-#[test]
-fn house_directive_target_kind_reaches_first_own_team_threat_scan_and_real_super_launch() {
-    let (mut sim, rules, registry, houses) = scene();
-    crate::sim::team_script_vm::attach(&mut sim);
-    let leader = sim.spawn_object("TANK", "H0", 15, 15, 0, &rules).unwrap();
-    let enemy = sim.spawn_object("TANK", "H1", 17, 15, 0, &rules).unwrap();
-    let other = sim.spawn_object("TANK", "H2", 16, 15, 0, &rules).unwrap();
-    let script = sim.interner.intern("EMPTY");
-    sim.team_script_vm
-        .vm_mut()
-        .register_script(crate::sim::team_script_vm::TeamScriptDefinition {
-            id: script,
-            actions: Vec::new(),
-            source: crate::rules::team_ai_ini::TeamAiDefinitionSource::FixedAimd,
-        });
-    sim.team_script_vm
-        .vm_mut()
-        .create_team(houses[2], script, vec![other], 0);
-    let team = sim
-        .team_script_vm
-        .vm_mut()
-        .create_team(houses[0], script, vec![leader], 0);
-    sim.houses
-        .get_mut(&houses[0])
-        .unwrap()
-        .set_enemy_house_for_test(Some(houses[1]));
-    assert!(run(
-        &mut sim,
-        &rules,
-        &registry,
-        Some(houses[0]),
-        35,
-        "5",
-        false
-    ));
-    let sw =
-        crate::sim::superweapon::chronosphere_tests::charge_super(&mut sim, houses[0], "REVEAL");
-    crate::sim::superweapon::ai_fire::try_fire(
-        &mut sim,
-        &rules,
-        houses[0],
-        Some(&registry),
-        &mut FrameEffects::default(),
-    );
-    assert!(sim.sound_events.iter().any(|e| matches!(e,crate::sim::world::SimSoundEvent::SuperWeaponLaunched { owner,sw_type,world } if *owner==houses[0] && *sw_type==sw && world.to_cell_sub_z().0==17 && world.to_cell_sub_z().1==15)), "the closer third House is excluded by native arg3=true");
-    assert!(
-        !crate::sim::superweapon::superweapon_views_for_owner(&sim, &rules, &houses[0])
-            .iter()
-            .any(|view| view.type_id == sw && view.is_ready)
-    );
-    assert_eq!(
-        sim.substrate.entities.get(enemy).unwrap().owner(),
-        houses[1]
-    );
-    // A scripted cell wins over the quarry and bypasses the ground +2 offset.
-    sim.sound_events.clear_for_test();
-    sim.houses
-        .get_mut(&houses[0])
-        .unwrap()
-        .set_preferred_super_weapon_target((16, 15));
-    crate::sim::superweapon::chronosphere_tests::charge_super(&mut sim, houses[0], "REVEAL");
-    crate::sim::superweapon::ai_fire::try_fire(
-        &mut sim,
-        &rules,
-        houses[0],
-        Some(&registry),
-        &mut FrameEffects::default(),
-    );
-    assert!(sim.sound_events.iter().any(|e| matches!(
-        e,
-        crate::sim::world::SimSoundEvent::SuperWeaponLaunched { world, .. }
-            if world.to_cell_sub_z().0 == 16 && world.to_cell_sub_z().1 == 15
-    )));
-    sim.houses
-        .get_mut(&houses[0])
-        .unwrap()
-        .clear_preferred_super_weapon_target();
-    sim.destroy_team(team, &rules);
-    sim.apply_call_follow_ups_for_test(&rules);
-    sim.sound_events.clear_for_test();
-    crate::sim::superweapon::chronosphere_tests::charge_super(&mut sim, houses[0], "REVEAL");
-    let rng = rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng);
-    crate::sim::superweapon::ai_fire::try_fire(
-        &mut sim,
-        &rules,
-        houses[0],
-        Some(&registry),
-        &mut FrameEffects::default(),
-    );
-    assert!(
-        crate::sim::superweapon::superweapon_views_for_owner(&sim, &rules, &houses[0])
-            .iter()
-            .any(|view| view.type_id == sw && view.is_ready)
-    );
-    assert!(!sim.sound_events.iter().any(|e| matches!(
-        e,
-        crate::sim::world::SimSoundEvent::SuperWeaponLaunched { .. }
-    )));
     assert_eq!(
         rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng

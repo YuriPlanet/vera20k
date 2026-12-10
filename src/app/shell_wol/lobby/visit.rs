@@ -128,7 +128,7 @@ pub(super) fn visit_joined(
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
             shell_rules,
-            &match_state.sim_runtime,
+            match_state.sim_runtime.rules(),
         );
         message_line(
             frontend,
@@ -166,7 +166,7 @@ fn show_visit(
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
         shell_rules,
-        &match_state.sim_runtime,
+        match_state.sim_runtime.rules(),
     );
     let join = selected_admits(
         frontend,
@@ -441,7 +441,7 @@ pub(super) fn visit_settles(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
         renderer,
@@ -458,7 +458,7 @@ pub(super) fn visit_settles(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
         renderer,

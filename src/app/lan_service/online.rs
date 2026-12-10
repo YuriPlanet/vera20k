@@ -277,6 +277,7 @@ pub(crate) fn begin_direct_spawn(
     // The agreement reads the installed setup, not the service, so it is
     // made first and installed with the service.
     service.setup_agreement = Some(super::shell_network_setup::agreement::local(
+        &super::local_build_version(),
         game_config,
         &match_state.session,
         process_assets,

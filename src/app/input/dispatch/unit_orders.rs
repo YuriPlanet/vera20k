@@ -35,13 +35,13 @@ pub(super) fn queue_stop_for_selected(
     let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation);
     let selected_ids = selected_stable_ids_in_order(
         sim,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
     let qualifies = match (
         sim,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     ) {
         (Some(sim), Some(rules)) => {
             let control = sim.control_projection();
@@ -194,7 +194,7 @@ pub(super) fn queue_guard_for_selected(
     }
     let selected = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -245,7 +245,7 @@ pub(super) fn queue_scatter_for_selected(
 ) {
     let selected = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -407,7 +407,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
 ) {
     let selected_ids = selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -439,7 +439,7 @@ pub(super) fn queue_deploy_undeploy_for_selected(
     let local_owner = sim.interner().get(&owner);
     let commands = deploy_key_commands(
         sim,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &selected_ids,
         local_owner,
     );

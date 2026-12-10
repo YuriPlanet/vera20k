@@ -246,7 +246,7 @@ impl CampaignScoreCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.settings,
                     )
@@ -359,7 +359,7 @@ impl CampaignScoreCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 if rendered == PresentedShell::MainMenu
                     && steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
@@ -1008,7 +1008,7 @@ impl ScoreCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.settings,
                     )
@@ -1021,7 +1021,7 @@ impl ScoreCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let mut model = comparison_model(rules, &state.strings)?;
                 model.side = self.fixture.side;

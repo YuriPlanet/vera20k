@@ -488,7 +488,7 @@ impl MoviesCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             App::handle_campaign_mouse_move(
                 &state.renderer.gpu,
@@ -506,7 +506,7 @@ impl MoviesCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             App::handle_campaign_mouse_down(
                 &state.renderer.gpu,
@@ -624,13 +624,13 @@ impl MoviesCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
                 sounds,
             );
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)?;
             self.route.push(
                 json!({"frame": frame, "action": "initial campaign Logic step",
                 "input": "ordinary Options SetGameSpeed producer", "speed": 2}),
@@ -642,7 +642,7 @@ impl MoviesCapture {
             let modified = std::fs::metadata(&path)?.modified()?;
             crate::app::persistence::commands::try_load_save_file(state, &path)
                 .context("load the initial automatic save through the ordinary loader")?;
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)?;
             ensure!(
                 state.persistence.repository.read(&path)? == bytes
                     && std::fs::metadata(&path)?.modified()? == modified,
@@ -824,7 +824,7 @@ impl MoviesCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let snapshot = MainMenuCaptureSnapshot::from_state(
                     &state.platform,
@@ -1324,7 +1324,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_move(
                             &state.renderer.gpu,
@@ -1342,7 +1342,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_down(
                             &state.renderer.gpu,
@@ -1388,7 +1388,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_move(
                             &state.renderer.gpu,
@@ -1406,7 +1406,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_down(
                             &state.renderer.gpu,
@@ -1462,7 +1462,7 @@ impl MoviesCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             );
                             App::handle_campaign_mouse_move(
                                 &state.renderer.gpu,
@@ -1480,7 +1480,7 @@ impl MoviesCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             );
                             App::handle_campaign_mouse_down(
                                 &state.renderer.gpu,
@@ -1500,7 +1500,7 @@ impl MoviesCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             );
                             App::handle_campaign_mouse_move(
                                 &state.renderer.gpu,
@@ -1525,7 +1525,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_down(
                             &state.renderer.gpu,
@@ -1551,7 +1551,7 @@ impl MoviesCapture {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     App::handle_campaign_mouse_move(
                         &state.renderer.gpu,
@@ -1662,7 +1662,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         let rect = crate::app::input::keyboard::layout(
                             &state.platform,
@@ -1742,7 +1742,7 @@ impl MoviesCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
@@ -1985,7 +1985,7 @@ impl MoviesCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 if steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                     &state.platform,
@@ -2118,7 +2118,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.settings,
                     ))? {
@@ -2864,7 +2864,7 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
         }
         // Options opens when the simulation consumes the queued request.
         if index == 1 && !state.match_state.paused() {
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)?;
         }
         *dialog = state.match_state.match_presentation.in_game_menu;
         let rules_source = crate::app::shell_rules::RulesSource::of(

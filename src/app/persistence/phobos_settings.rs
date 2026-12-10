@@ -11,20 +11,20 @@ use crate::rules::ini_parser::IniFile;
 
 /// The `[Phobos]` client switches this build reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PhobosClientSettings {
+pub struct PhobosClientSettings {
     /// `[Phobos] ShowPlacementPreview=`, source default `yes` (b36 key; the
     /// old `ShowBuildingPlacementPreview` is not read).
-    pub(crate) show_placement_preview: bool,
+    pub show_placement_preview: bool,
     /// `[Phobos] DigitalDisplay.Enable=`, default `no`.
-    pub(crate) digital_display_enabled: bool,
+    pub digital_display_enabled: bool,
     /// `[Phobos] SuperWeaponSidebar.RequiredSignificance=`, default `0`.
-    pub(crate) superweapon_sidebar_required_significance: i32,
+    pub superweapon_sidebar_required_significance: i32,
     /// `[Phobos] ShowFlashOnSelecting=`, default `no`: the client switch for
     /// `[AudioVisual] SelectionFlashDuration`.
-    pub(crate) show_flash_on_selecting: bool,
+    pub show_flash_on_selecting: bool,
     /// `[Phobos] ShowPowerPlantEnhancerRange=`, default `no`: the client switch
     /// for the placement-time enhancer rings; the rules switch must also be on.
-    pub(crate) show_power_plant_enhancer_range: bool,
+    pub show_power_plant_enhancer_range: bool,
 }
 
 impl Default for PhobosClientSettings {
@@ -42,7 +42,7 @@ impl Default for PhobosClientSettings {
 }
 
 /// Read the switches from the profile in `settings_dir`.
-pub(crate) fn read(settings_dir: &Path) -> PhobosClientSettings {
+pub fn read(settings_dir: &Path) -> PhobosClientSettings {
     let defaults = PhobosClientSettings::default();
     let path = super::profile_file::path(settings_dir);
     let Ok(bytes) = std::fs::read(&path) else {
@@ -73,7 +73,7 @@ pub(crate) fn read(settings_dir: &Path) -> PhobosClientSettings {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

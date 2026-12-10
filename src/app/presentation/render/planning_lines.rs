@@ -45,7 +45,10 @@ pub(super) fn build(
     let Some(viewer) = sim.session().current_house() else {
         return (out, highlights);
     };
-    let Some(frame) = match_state.sim_runtime.frame() else {
+    let Some(frame) = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime)
+    else {
         return (out, highlights);
     };
     // The captured graph has no hovered or highlighted node: those are

@@ -1426,7 +1426,7 @@ pub(crate) fn zone_click(match_state: &mut MatchState) -> bool {
     if candidates.is_empty() {
         return false;
     }
-    let clicked = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+    let clicked = crate::app::input::camera::screen_point_to_world_cell(
         match_state,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -1659,7 +1659,7 @@ fn find_armed_preview(match_state: &MatchState) -> Option<(Cell, GuardRingKind, 
     }
     let runtime = match_state.sim_runtime.runtime()?;
     let sim = &runtime.simulation;
-    let clicked = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+    let clicked = crate::app::input::camera::screen_point_to_world_cell(
         match_state,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -1710,10 +1710,13 @@ pub(crate) struct GuardZoneRing {
 pub(crate) fn marks(match_state: &MatchState) -> Vec<GuardZoneRing> {
     use crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS;
 
-    let frame = match_state.sim_runtime.frame();
+    let frame = match_state
+        .match_presentation
+        .frame(&match_state.sim_runtime);
     let mut shown: Vec<(Cell, GuardRingKind)> = Vec::new();
     for assignment in &match_state.input.guard_zone.assignments {
         let selected = frame
+            .as_deref()
             .and_then(|frame| frame.object(assignment.entity_id()))
             .is_some_and(|entity| entity.selection.is_selected());
         if !selected {
@@ -1730,6 +1733,7 @@ pub(crate) fn marks(match_state: &MatchState) -> Vec<GuardZoneRing> {
     }
     for factory in &match_state.input.guard_zone.factories {
         let selected = frame
+            .as_deref()
             .and_then(|frame| frame.object(factory.building_id))
             .is_some_and(|entity| entity.selection.is_selected());
         if !selected {
@@ -1746,6 +1750,7 @@ pub(crate) fn marks(match_state: &MatchState) -> Vec<GuardZoneRing> {
     }
     for support in &match_state.input.guard_zone.supports {
         let selected = frame
+            .as_deref()
             .and_then(|frame| frame.object(support.building_id))
             .is_some_and(|entity| entity.selection.is_selected());
         if !selected {

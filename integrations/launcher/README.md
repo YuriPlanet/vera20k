@@ -1,4 +1,4 @@
-# VERA 20 000 LAUNCHER
+# VERA 20000 LAUNCHER
 
 Native desktop multiplayer launcher for **VERA20k** (*Command & Conquer: Red Alert 2 — Yuri's Revenge*), built with **Tauri v2 (Rust)** + **Vite / TypeScript / Tailwind CSS** + a real-time **8K WebGL2 spinning Planet Earth** backdrop.
 

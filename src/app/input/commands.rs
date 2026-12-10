@@ -349,7 +349,7 @@ pub(crate) fn super_weapon_pointer_target_at_cursor_is_valid(
     else {
         return false;
     };
-    let world = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let world = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -481,7 +481,7 @@ pub(crate) fn sell_wall_under_cursor_is_eligible(
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> bool {
-    let (world_x, world_y) = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let (world_x, world_y) = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -489,7 +489,7 @@ pub(crate) fn sell_wall_under_cursor_is_eligible(
     if visible_object_under_point(config, match_state, rules, world_x, world_y).is_some() {
         return false;
     }
-    let (rx, ry) = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+    let (rx, ry) = crate::app::input::camera::screen_point_to_world_cell(
         match_state,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -590,7 +590,7 @@ pub(crate) fn try_repair_sell_mode_click(
     if !repair && !sell {
         return false;
     }
-    let (world_x, world_y) = crate::app::match_runtime::sim_tick::screen_point_to_world(
+    let (world_x, world_y) = crate::app::input::camera::screen_point_to_world(
         &match_state.input,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
@@ -598,7 +598,7 @@ pub(crate) fn try_repair_sell_mode_click(
     let object_under_cursor = visible_object_under_point(
         config,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         world_x,
         world_y,
     );
@@ -609,7 +609,7 @@ pub(crate) fn try_repair_sell_mode_click(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 id,
             )
@@ -619,7 +619,7 @@ pub(crate) fn try_repair_sell_mode_click(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 id,
             )
@@ -634,7 +634,7 @@ pub(crate) fn try_repair_sell_mode_click(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 id,
             )
@@ -664,7 +664,7 @@ pub(crate) fn try_repair_sell_mode_click(
             payload,
         );
     } else if sell && object_under_cursor.is_none() {
-        let (rx, ry) = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+        let (rx, ry) = crate::app::input::camera::screen_point_to_world_cell(
             match_state,
             match_state.input.cursor_x,
             match_state.input.cursor_y,
@@ -674,7 +674,7 @@ pub(crate) fn try_repair_sell_mode_click(
         };
         let payload = match (
             match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-            crate::app::shell_rules::active_overlays(shell_rules, &match_state.sim_runtime),
+            crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
         ) {
             (Some(sim), Some(overlays)) => sell_wall_command_for_cell(
                 sim,
@@ -887,7 +887,7 @@ pub(crate) fn launch_super_weapon_at_cursor(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     ) || crate::app::input::cursor::current_sidebar_view_hit(
         platform,
@@ -906,19 +906,19 @@ pub(crate) fn launch_super_weapon_at_cursor(
     if !super_weapon_pointer_target_at_cursor_is_valid(
         config,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         section,
     ) {
         return;
     }
 
-    let cell = crate::app::match_runtime::sim_tick::screen_point_to_world_cell(
+    let cell = crate::app::input::camera::screen_point_to_world_cell(
         match_state,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );
     let Some(action) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| rules.super_weapon(section))
             .map(|super_weapon| super_weapon.action.as_deref().unwrap_or("None").to_owned())
     else {
@@ -987,7 +987,7 @@ pub(crate) fn launch_super_weapon_at_cell(
     (rx, ry): (u16, u16),
 ) {
     let Some(section) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| special_place_type(rules, armed, action))
             .map(str::to_owned)
     else {

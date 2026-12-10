@@ -44,8 +44,9 @@ pub type TeamReinforcementFn = fn(
 
 /// The drivers of the crates above `vera20k-sim` that run a match: VERA AI's
 /// commander think (`vera20k-sim-commander`), the simulation module host
-/// (`vera20k-sim-ext`) and the team scripts. A world without them runs its
-/// VERA AI commanders idle, cannot restore saved modules and runs no team.
+/// (`vera20k-sim-ext`) and the team scripts (`vera20k-sim-teams`). A world
+/// without them runs its VERA AI commanders idle, cannot restore saved
+/// modules and runs no team.
 ///
 /// `vera20k_core::sim_drivers()` gives them all. Every way a match starts or
 /// loads passes them on: the headless scenario loader, the client's

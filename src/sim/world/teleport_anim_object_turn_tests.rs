@@ -142,7 +142,7 @@ fn relocating_owner(category: EntityCategory, type_name: &str, target: (u16, u16
         entity
             .position
             .set_sub_y_for_test(crate::util::lepton::CELL_CENTER_LEPTON);
-        entity.set_sub_cell(Some(0));
+        entity.set_sub_cell_for_test(Some(0));
     }
     entity.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Teleport));
     entity.install_teleport_state_for_test(Some(TeleportState::for_test(

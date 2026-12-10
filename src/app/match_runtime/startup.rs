@@ -13,7 +13,7 @@ use crate::sim::world::Simulation;
 use crate::skirmish_launch::SkirmishLaunchSession;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct MatchStartup {
+pub struct MatchStartup {
     phase: StartupPhase,
 }
 
@@ -40,24 +40,24 @@ enum StartupPhase {
 
 impl MatchStartup {
     /// Replacing an attempt retires all prior admission evidence together.
-    pub(crate) fn begin(&mut self, correlation: Option<MatchCorrelationId>) {
+    pub fn begin(&mut self, correlation: Option<MatchCorrelationId>) {
         self.phase = correlation.map_or(StartupPhase::Noncertifying, StartupPhase::Loading);
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.phase = StartupPhase::Noncertifying;
     }
 
     /// The launch of an installed offline skirmish outside the accepted
     /// route. Loading has resolved its random countries and colours.
-    pub(crate) fn install_legacy(&mut self, launch: SkirmishLaunchSession) {
+    pub fn install_legacy(&mut self, launch: SkirmishLaunchSession) {
         self.phase = StartupPhase::Legacy(Box::new(launch));
     }
 
     /// The launch the installed offline skirmish was loaded from, either
     /// route's. `None` for a campaign, a saved world and a network match,
     /// whose session owns its launch.
-    pub(crate) fn offline_launch(&self) -> Option<&SkirmishLaunchSession> {
+    pub fn offline_launch(&self) -> Option<&SkirmishLaunchSession> {
         match &self.phase {
             StartupPhase::Accepted { startup, .. } => Some(startup.session.launch_session()),
             StartupPhase::Legacy(launch) => Some(launch),
@@ -69,14 +69,14 @@ impl MatchStartup {
     /// snapshot validation. A restored timeline is admitted without claiming
     /// the outgoing world's fresh-start receipt. Rejected preparation never
     /// reaches this transition, so it preserves the current admission.
-    pub(crate) fn acknowledge_saved_load(&mut self, campaign: Option<PreparedCampaignStartup>) {
+    pub fn acknowledge_saved_load(&mut self, campaign: Option<PreparedCampaignStartup>) {
         self.phase = StartupPhase::Restored(campaign.map(Box::new));
     }
 
     /// Publish the startup and its receipt together, only after the existing L0
     /// observation validates. A rejected observation leaves the attempt intact;
     /// the orchestrator chooses its error screen and clears the attempt.
-    pub(crate) fn acknowledge(
+    pub fn acknowledge(
         &mut self,
         startup: PreparedMatchStartup,
         simulation: Option<&Simulation>,
@@ -103,7 +103,7 @@ impl MatchStartup {
         Ok(())
     }
 
-    pub(crate) fn acknowledge_campaign(
+    pub fn acknowledge_campaign(
         &mut self,
         startup: &PreparedCampaignStartup,
         simulation: Option<&Simulation>,
@@ -145,11 +145,11 @@ impl MatchStartup {
         Ok(())
     }
 
-    pub(crate) fn campaign_installed(&self) -> bool {
+    pub fn campaign_installed(&self) -> bool {
         matches!(self.phase, StartupPhase::CampaignInstalled(_))
     }
 
-    pub(crate) fn installed_campaign(&self) -> Option<&PreparedCampaignStartup> {
+    pub fn installed_campaign(&self) -> Option<&PreparedCampaignStartup> {
         match &self.phase {
             StartupPhase::CampaignInstalled(startup) | StartupPhase::Restored(Some(startup)) => {
                 Some(startup)
@@ -158,11 +158,11 @@ impl MatchStartup {
         }
     }
 
-    pub(crate) fn restored(&self) -> bool {
+    pub fn restored(&self) -> bool {
         matches!(self.phase, StartupPhase::Restored(_))
     }
 
-    pub(crate) fn accepted(&self) -> Option<(&PreparedMatchStartup, &RustL0Receipt)> {
+    pub fn accepted(&self) -> Option<(&PreparedMatchStartup, &RustL0Receipt)> {
         match &self.phase {
             StartupPhase::Accepted { startup, receipt } => {
                 Some((startup.as_ref(), receipt.as_ref()))
@@ -171,21 +171,21 @@ impl MatchStartup {
         }
     }
 
-    pub(crate) fn startup(&self) -> Option<&PreparedMatchStartup> {
+    pub fn startup(&self) -> Option<&PreparedMatchStartup> {
         self.accepted().map(|(startup, _)| startup)
     }
 
-    pub(crate) fn receipt(&self) -> Option<&RustL0Receipt> {
+    pub fn receipt(&self) -> Option<&RustL0Receipt> {
         self.accepted().map(|(_, receipt)| receipt)
     }
 
-    pub(crate) fn admits_ordinary_tick(&self) -> bool {
+    pub fn admits_ordinary_tick(&self) -> bool {
         // Preserve the previous None/None policy, including during loading.
         // The app frame's InGame screen gate prevents loading from advancing.
         crate::app::match_bootstrap::accepted_tick_is_admitted(self.startup(), self.receipt())
     }
 
-    pub(crate) fn admits_exact_step(&self) -> bool {
+    pub fn admits_exact_step(&self) -> bool {
         self.restored()
             || ((self.accepted().is_some() || self.campaign_installed())
                 && self.admits_ordinary_tick())
@@ -200,9 +200,9 @@ mod tests {
     /// match's replay and certifies nothing; the next world drops it.
     #[test]
     fn a_legacy_skirmish_keeps_its_launch_until_the_next_world() {
-        let launch = crate::app::initialize::quickplay_launch_session(
-            "XMP03T4.MAP".to_string(),
-            &crate::skirmish_modes::stock_skirmish_modes(),
+        let launch: SkirmishLaunchSession = serde_json::from_value(
+            crate::test_fixture::json("tools/map_observation.command-bar.example.json")["launch"]
+                .clone(),
         )
         .unwrap();
         let mut startup = MatchStartup::default();

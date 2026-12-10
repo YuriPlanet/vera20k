@@ -7,7 +7,7 @@
 use super::PlatformState;
 
 /// The OS pointer's state over the game window.
-pub(crate) struct OsPointer {
+pub struct OsPointer {
     /// Whether the player's cursor lock is on: during a match (`in_match`) the
     /// OS cursor is clipped to the window rectangle (the browser locks the
     /// pointer instead), so it cannot leave the game while the player scrolls
@@ -76,47 +76,47 @@ impl Default for OsPointer {
 
 impl OsPointer {
     /// Whether the player's cursor lock is on.
-    pub(crate) fn confined(&self) -> bool {
+    pub fn confined(&self) -> bool {
         self.confined
     }
 
     /// Whether the last confinement call holds the OS pointer in the client
     /// area.
-    pub(crate) fn held(&self) -> bool {
+    pub fn held(&self) -> bool {
         self.held
     }
 
     /// Whether the OS pointer is over the window's client area.
-    pub(crate) fn in_client(&self) -> bool {
+    pub fn in_client(&self) -> bool {
         self.in_client
     }
 
     /// The last visibility handed to `Window::set_cursor_visible`; `None`
     /// before the first.
-    pub(crate) fn os_cursor_visible(&self) -> Option<bool> {
+    pub fn os_cursor_visible(&self) -> Option<bool> {
         self.os_cursor_visible
     }
 
     /// Startup's copy of the player's saved cursor-lock choice; the first
     /// focus applies it.
-    pub(crate) fn restore_lock(&mut self, on: bool) {
+    pub fn restore_lock(&mut self, on: bool) {
         self.confined = on;
     }
 
     /// winit's enter edge: the pointer is over the drawable region again.
-    pub(crate) fn enter_client(&mut self) {
+    pub fn enter_client(&mut self) {
         self.in_client = true;
     }
 
     /// winit's leave edge: the pointer is on the title bar, the resize
     /// border or off the window.
-    pub(crate) fn leave_client(&mut self) {
+    pub fn leave_client(&mut self) {
         self.in_client = false;
     }
 
     /// Hide or show the system arrow for the whole app (macOS).
     #[cfg(target_os = "macos")]
-    pub(crate) fn set_arrow_hidden(&mut self, hidden: bool) {
+    pub fn set_arrow_hidden(&mut self, hidden: bool) {
         crate::app::input::mac_pointer::set_arrow_hidden(&mut self.arrow_hidden, hidden);
     }
 }
@@ -127,20 +127,20 @@ impl PlatformState {
     /// window the system draws its own arrow there (macOS applies a window's
     /// cursor only while it is key), so mouse.shp beside it would be a second
     /// cursor. Presentation-only.
-    pub(crate) fn owns_pointer(&self) -> bool {
+    pub fn owns_pointer(&self) -> bool {
         self.pointer.in_client && self.focus.window_active()
     }
 
     /// Whether the OS pointer is held in the client area of the active
     /// window, so a zoomed match clamps each movement to the frame
     /// (`MatchInputState::set_cursor_from_window`).
-    pub(crate) fn confines_pointer(&self) -> bool {
+    pub fn confines_pointer(&self) -> bool {
         self.pointer.held && self.focus.window_active()
     }
 
     /// The Options page's Lock Cursor box: take the player's choice and
     /// apply it now.
-    pub(crate) fn choose_cursor_lock(&mut self, on: bool) {
+    pub fn choose_cursor_lock(&mut self, on: bool) {
         self.pointer.confined = on;
         self.apply_cursor_confinement();
     }
@@ -153,7 +153,7 @@ impl PlatformState {
     /// The OS drops the clip on focus loss (alt-tab), so callers re-apply this on
     /// every focus regain. A platform that cannot confine (some Wayland setups)
     /// logs and leaves the cursor free rather than failing the frame.
-    pub(crate) fn apply_cursor_confinement(&mut self) {
+    pub fn apply_cursor_confinement(&mut self) {
         self.apply_cursor_confinement_impl(true);
     }
 
@@ -165,7 +165,7 @@ impl PlatformState {
     /// we never trap it inside another application. A cleared lock always releases.
     /// Silent (no per-frame log spam), and a no-op once the OS clip already matches
     /// what the player chose, so re-asserting per frame issues no `ClipCursor` call.
-    pub(crate) fn reassert_cursor_confinement(&mut self) {
+    pub fn reassert_cursor_confinement(&mut self) {
         if !self.focus.window_active() && self.pointer.confined {
             // Backgrounded: don't fight other apps; Focused(false) already released.
             return;
@@ -376,7 +376,7 @@ impl PlatformState {
     /// full-screen switch or a visit to the title bar the arrow can stand next to
     /// mouse.shp; the app-wide `NSCursor` hide holds it hidden regardless.
     /// Presentation-only.
-    pub(crate) fn set_os_cursor_visible(&mut self, visible: bool) {
+    pub fn set_os_cursor_visible(&mut self, visible: bool) {
         self.pointer.os_cursor_visible = Some(visible);
         self.window.set_cursor_visible(visible);
         #[cfg(target_os = "macos")]
@@ -387,7 +387,7 @@ impl PlatformState {
     /// becomes active. macOS reports leaving and entering only on movement, so a
     /// window activated with the pointer elsewhere (a Dock click, Cmd-Tab) would
     /// otherwise keep the last answer and hide the arrow away from the game.
-    pub(crate) fn refresh_pointer_in_client(&mut self) {
+    pub fn refresh_pointer_in_client(&mut self) {
         #[cfg(target_os = "macos")]
         if let Some(pointer) = crate::app::input::mac_pointer::pointer_in_view(&self.window) {
             self.pointer.in_client = pointer.inside();
@@ -397,7 +397,7 @@ impl PlatformState {
     /// Drop the OS cursor clip entirely. Called on focus loss so alt-tab releases
     /// the pointer instead of leaving it trapped over the game window (
     /// behaviour). Presentation-only.
-    pub(crate) fn release_cursor_confinement(&mut self) {
+    pub fn release_cursor_confinement(&mut self) {
         self.pointer.held = false;
         #[cfg(target_os = "windows")]
         {
@@ -426,7 +426,7 @@ impl PlatformState {
     /// Lock the cursor again on a click over the active window's client area,
     /// when the player's Lock Cursor choice is on but the lock key freed it.
     /// Presentation-only.
-    pub(crate) fn relock_cursor_on_click(&mut self, lock_cursor: bool) {
+    pub fn relock_cursor_on_click(&mut self, lock_cursor: bool) {
         if lock_cursor && !self.pointer.confined && self.owns_pointer() {
             self.pointer.confined = true;
             self.apply_cursor_confinement();
@@ -450,7 +450,7 @@ impl PlatformState {
     /// coming on screen applies the lock (a browser grants it only close after
     /// a click or key press; otherwise the first click in the match asks,
     /// `relock_cursor_on_click`). Leaving the match lets go.
-    pub(crate) fn follow_match_screen(&mut self, in_match: bool) {
+    pub fn follow_match_screen(&mut self, in_match: bool) {
         if self.pointer.in_match == in_match {
             return;
         }
@@ -463,7 +463,7 @@ impl PlatformState {
     /// the game's cursor stays where the mouse's motion took it
     /// (`move_locked_cursor`); unlocked, the position is the pointer's own.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) fn browser_cursor_position(
+    pub fn browser_cursor_position(
         &mut self,
         position: winit::dpi::PhysicalPosition<f64>,
     ) -> winit::dpi::PhysicalPosition<f64> {
@@ -484,7 +484,7 @@ impl PlatformState {
     /// pixels: move the game's cursor, kept inside the window as a confined
     /// pointer is. `None` while the page does not hold it.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) fn move_locked_cursor(
+    pub fn move_locked_cursor(
         &mut self,
         (dx, dy): (f64, f64),
     ) -> Option<winit::dpi::PhysicalPosition<f64>> {
@@ -506,7 +506,7 @@ impl PlatformState {
 
     /// Flip the window cursor lock  and re-apply it immediately.
     /// Bound to the runtime cursor-lock hotkey; never part of the sim or replay.
-    pub(crate) fn toggle_cursor_confinement(&mut self) {
+    pub fn toggle_cursor_confinement(&mut self) {
         self.pointer.confined = !self.pointer.confined;
         self.apply_cursor_confinement();
         log::info!(
@@ -564,7 +564,7 @@ fn cursor_clip_wanted(cursor_confined: bool, window_foreground: bool) -> bool {
     cursor_confined && window_foreground
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     /// A window launched behind its caller never sees a focus edge; the lock
     /// must not hold the system pointer inside that non-foreground window.

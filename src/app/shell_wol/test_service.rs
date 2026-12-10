@@ -819,7 +819,7 @@ fn match_requested(state: &mut AppState) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let options = match matchbot_options(
         &state.frontend,

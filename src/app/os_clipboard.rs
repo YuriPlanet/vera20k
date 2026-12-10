@@ -12,7 +12,7 @@
 /// The system clipboard (`PlatformState::clipboard`). Only the event-loop
 /// thread, which holds the platform owner, copies and pastes.
 #[derive(Default)]
-pub(crate) struct OsClipboard {
+pub struct OsClipboard {
     /// Opened on first use and kept, so a selection outlives the call.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     handle: Option<arboard::Clipboard>,
@@ -20,7 +20,7 @@ pub(crate) struct OsClipboard {
 
 impl OsClipboard {
     /// Put `text` on the clipboard; false when the clipboard refused it.
-    pub(crate) fn copy_text(&mut self, text: &str) -> bool {
+    pub fn copy_text(&mut self, text: &str) -> bool {
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         {
             self.with_handle(|clipboard| clipboard.set_text(text).ok())
@@ -34,7 +34,7 @@ impl OsClipboard {
     }
 
     /// The clipboard's text, trimmed; `None` when it holds none.
-    pub(crate) fn text(&mut self) -> Option<String> {
+    pub fn text(&mut self) -> Option<String> {
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         let text = self.with_handle(|clipboard| clipboard.get_text().ok());
         #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]

@@ -17,14 +17,13 @@ use std::path::PathBuf;
 use vera20k_core::sim::frame_profile::{FramePhases, PHASE_KEYS};
 use vera20k_core::sim::movement::PathBatchStats;
 
-use crate::app::presentation::render::RENDER_PHASE_KEYS;
-use crate::app::presentation::render::RenderPhases;
+use crate::app::diagnostics::state::{RENDER_PHASE_KEYS, RenderPhases};
 use crate::app::process_stats::ProcessStatsSampler;
 use crate::util::time::Duration;
 
 /// Per-frame particle and render-pass counters recorded by the `perf` build.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct RenderPerfStats {
+pub struct RenderPerfStats {
     pub render_particles: Duration,
     pub particles_drawn: usize,
     pub translucent_particles_drawn: usize,
@@ -78,7 +77,7 @@ struct PerfRow {
     pub gpu_ms: Option<f32>,
 }
 
-pub(crate) struct PerfRecorder {
+pub struct PerfRecorder {
     writer: Option<BufWriter<File>>,
     /// The CSV is created at the first recorded frame, not at construction, so
     /// a state that never presents a match frame (a unit test, a menu-only
@@ -100,7 +99,7 @@ impl Default for PerfRecorder {
 }
 
 impl PerfRecorder {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             writer: None,
             opened: false,
@@ -112,7 +111,7 @@ impl PerfRecorder {
 
     /// Capture the committed tick's SIM snapshot. Called at the tick's tail,
     /// where the runtime is home; the rows of the draws that follow read it.
-    pub(crate) fn note_committed_tick(&mut self, simulation: &crate::sim::world::Simulation) {
+    pub fn note_committed_tick(&mut self, simulation: &crate::sim::world::Simulation) {
         let particle_counts = simulation.particle_systems().counts();
         self.last_tick = Some(PerfTickSnapshot {
             tick: simulation.session().tick(),
@@ -137,7 +136,7 @@ impl PerfRecorder {
     /// instead. It is the most recent tick, not a sum of the ticks this
     /// picture spans: a "where the frame went" diagnostic, not a billing
     /// ledger.
-    pub(crate) fn record_frame(
+    pub fn record_frame(
         &mut self,
         wall_ms: f64,
         render: RenderPhases,
@@ -367,7 +366,7 @@ impl PerfRecorder {
         }
     }
 
-    pub(crate) fn flush(&mut self) {
+    pub fn flush(&mut self) {
         if let Some(writer) = self.writer.as_mut()
             && let Err(error) = writer.flush()
         {
@@ -382,7 +381,7 @@ impl Drop for PerfRecorder {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

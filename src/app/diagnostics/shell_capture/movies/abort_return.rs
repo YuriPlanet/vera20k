@@ -132,7 +132,7 @@ impl AbortReturnInput {
             && state.match_state.match_presentation.in_game_menu
                 != crate::ui::pause_menu::InGameMenuState::Menu
         {
-            crate::app::match_runtime::sim_tick::advance_in_game_runtime_exact_step(state)?;
+            crate::app::match_runtime::sim_tick_driver::advance_in_game_runtime_exact_step(state)?;
         }
         ensure!(
             !advance
@@ -173,7 +173,7 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 ensure!(
                     state.match_state.match_presentation.in_game_menu == InGameMenuState::Menu
@@ -216,7 +216,7 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let mut layout = crate::app::input::pause_menu::current_layout(
                     &state.platform,
@@ -251,7 +251,7 @@ impl AbortReturnInput {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             );
                             layout = crate::app::input::pause_menu::current_layout(
                                 &state.platform,
@@ -353,7 +353,7 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 ensure!(
                     state.match_state.match_presentation.in_game_menu
@@ -375,7 +375,7 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let layout = crate::app::input::abort::current_abort_layout(
                     &state.platform,
@@ -503,7 +503,7 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let secondary = crate::app::input::abort::current_abort_layout(
                     &state.platform,
@@ -597,7 +597,7 @@ impl AbortReturnInput {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let destructs = crate::app::input::abort::current_abort_layout(
                     &state.platform,

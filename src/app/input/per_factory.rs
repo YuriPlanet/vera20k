@@ -47,12 +47,8 @@ pub(crate) fn factory_slots(sim: &SimHost) -> Vec<PlayerFactorySlotView> {
     let Some(rules) = rules(sim) else {
         return Vec::new();
     };
-    if let Some(slots) = sim
-        .frame()
-        .and_then(|frame| frame.scene.ui.sidebar())
-        .map(|sidebar| sidebar.factory_slots.clone())
-    {
-        return slots;
+    if let Some(slots) = sim.lent_factory_slots() {
+        return slots.to_vec();
     }
     if sim.is_lent() {
         return Vec::new();
@@ -71,8 +67,14 @@ pub(crate) fn factory_slots(sim: &SimHost) -> Vec<PlayerFactorySlotView> {
 }
 
 /// The selection in its order: the live world's, or while the world is lent
-/// the selection ledger filtered by the frame's live objects.
-pub(crate) fn selected_ids(sim: &SimHost, input: &MatchInputState) -> Vec<u64> {
+/// the selection ledger filtered by `is_live` (supplied by callers that hold a
+/// presentation frame, or unconditionally true when intersected with live
+/// factory slots).
+pub(crate) fn selected_ids_with_live(
+    sim: &SimHost,
+    input: &MatchInputState,
+    is_live: impl Fn(u64) -> bool,
+) -> Vec<u64> {
     if !sim.is_lent()
         && let Some(runtime) = sim.runtime()
     {
@@ -83,15 +85,12 @@ pub(crate) fn selected_ids(sim: &SimHost, input: &MatchInputState) -> Vec<u64> {
             input.selection_order_pending,
         );
     }
-    match sim.frame() {
-        Some(frame) => input
-            .selection_order
-            .iter()
-            .copied()
-            .filter(|&id| frame.object(id).is_some())
-            .collect(),
-        None => input.selection_order.clone(),
-    }
+    input
+        .selection_order
+        .iter()
+        .copied()
+        .filter(|&id| is_live(id))
+        .collect()
 }
 
 /// The selected factories of every kind among `slots`, sorted; empty when
@@ -105,7 +104,7 @@ pub(crate) fn selected_factories(
         return Vec::new();
     }
     let refs: Vec<&PlayerFactorySlotView> = slots.iter().collect();
-    selected_scope(&refs, &selected_ids(sim, input))
+    selected_scope(&refs, &selected_ids_with_live(sim, input, |_| true))
 }
 
 /// The factories an order of `category` goes to: the selected factories of

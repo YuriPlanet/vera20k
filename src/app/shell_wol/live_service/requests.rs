@@ -372,8 +372,12 @@ pub(super) fn local_agreement(
             (map, effective, staging)
         };
     let effective_map_digest = effective_map_digest.unwrap_or_else(|| "0".repeat(64));
-    let agreement =
-        crate::app::shell_network_setup::agreement::local(game_config, session, process_assets)?;
+    let agreement = crate::app::shell_network_setup::agreement::local(
+        &super::http::local_build_version(),
+        game_config,
+        session,
+        process_assets,
+    )?;
     let mut report = json!({"revision":revision,"version":agreement.version,"rules_digest":agreement.rules_digest,"map_digest":map_digest,"effective_map_digest":effective_map_digest,"staging_digest":staging_digest});
     if let (Some(pin), Some(pack)) = (session.official_ruleset(), session.verified_room_inis()) {
         report["official_rules_version"] = json!(pin.version);
@@ -606,7 +610,7 @@ pub(super) fn restore_accepted_options(state: &mut AppState, service: &LiveServi
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         notice(
             &mut state.frontend,
@@ -870,7 +874,7 @@ pub(super) fn request_setup(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 notice(
                     &mut state.frontend,
@@ -928,7 +932,7 @@ pub(super) fn request_setup(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             notice(
                 &mut state.frontend,

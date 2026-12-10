@@ -1,8 +1,8 @@
 //! Headless app-boundary transport checks. These exercise the production
 //! dispatcher and its local/radar gates; they do not establish device parity.
 
-use super::dispatch_sim_sound_events;
 use crate::app::match_runtime::frame_effects::FrameClientBoundary;
+use crate::app::match_runtime::sound_dispatch::dispatch_sim_sound_events;
 use crate::audio::events::SoundEventQueue;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;

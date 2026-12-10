@@ -876,6 +876,50 @@ mod tests {
     }
 
     #[test]
+    fn header_rectangle_puts_each_waypoint_in_its_own_world_cell() {
+        use crate::app::map_picture::canvas::WorldRect;
+        use crate::map::preview::{PreviewSourceBounds, PreviewStartPoint};
+        // Normandy's [Header]: StartX=208, StartY=55, Width=95, Height=95.
+        let bounds = PreviewSourceBounds {
+            origin_x: 208,
+            origin_y: 55,
+            width: 95,
+            height: 95,
+            start_points: vec![PreviewStartPoint { x: 0, y: 0 }],
+        };
+        let area = WorldRect::of_preview_bounds(&bounds).unwrap();
+        assert_eq!(
+            area,
+            WorldRect {
+                x: -2880,
+                y: 1665,
+                w: 5700,
+                h: 2850,
+            }
+        );
+        for (rx, ry) in [(30, 70), (55, 41), (90, 12)] {
+            let header = project_waypoint(crate::map::waypoints::Waypoint { index: 0, rx, ry });
+            let world = crate::util::lepton::absolute_leptons_to_screen(
+                i32::from(rx) * 256 + 128,
+                i32::from(ry) * 256 + 128,
+                0,
+            );
+            // The marker's per-mille place over the header rectangle is the
+            // waypoint's own header unit, 60 x 30 world pixels.
+            assert_eq!(
+                (world.0 as i32 - area.x).div_euclid(60),
+                header.x - bounds.origin_x,
+                "cell {rx},{ry}"
+            );
+            assert_eq!(
+                (world.1 as i32 - area.y).div_euclid(30),
+                header.y - bounds.origin_y,
+                "cell {rx},{ry}"
+            );
+        }
+    }
+
+    #[test]
     fn aspect_fit_and_two_stage_marker_fixture_match_verified_values() {
         let region = mmpb_region_rect(800);
         let fit = aspect_fit_preview(region, 200, 80).expect("valid fit");

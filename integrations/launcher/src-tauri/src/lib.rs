@@ -1214,7 +1214,7 @@ pub fn run() {
             lobby_resume_online_match,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building VERA 20 000 LAUNCHER")
+        .expect("error while building VERA 20000 LAUNCHER")
         .run(|app_handle, event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {

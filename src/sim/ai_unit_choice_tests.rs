@@ -7,10 +7,8 @@
 //! the original asked for their needs (`Get_Needed_Types`); which teams
 //! qualify (`TeamScriptState::wants_members`) rests on instruction reading.
 
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
-use crate::sim::ai_team_creation::tests::{Draws, events, index};
-use crate::sim::ai_team_creation::tests::{dword, flag, native_draws, rows};
+use crate::sim::ai_team_oracle_fixture::{Draws, dword, events, flag, index, native_draws, rows};
 use crate::sim::house_state::HouseState;
 use serde_json::Value;
 
@@ -80,7 +78,7 @@ fn the_choosers_match_the_original() {
         let fill = dword(&row["fill"][index(&row["difficulty"])]);
         let mut draws = Draws::new(row);
         let choice = pick(&candidates, fill, false, |low, high| draws.draw(low, high));
-        assert_eq!(draws.asked, native_draws(row), "{context}: draws");
+        assert_eq!(draws.asked(), native_draws(row), "{context}: draws");
         assert_eq!(choice.unwrap_or(-1), dword(&row["choice"]), "{context}");
     }
 }
