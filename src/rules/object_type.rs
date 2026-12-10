@@ -773,6 +773,13 @@ pub struct ObjectType {
     placement_preview_palette: Option<String>,
     /// `PlacementPreview.Translucency=`, unset inherits the rules global.
     placement_preview_translucency: Option<crate::rules::phobos_placement_preview::Translucency>,
+    /// Phobos `StartFacing=` (BuildingType): the direction the building
+    /// starts in, in 256ths of a circle. `None` inherits
+    /// `[General] BuildingStartFacing=`.
+    start_facing: Option<i32>,
+    /// Phobos `StartFacing.Random=` (BuildingType). `None` inherits
+    /// `[General] BuildingStartFacing.Random=`.
+    start_facing_random: Option<bool>,
     /// Canonical Speed percent,0..100 (0 is immobile). TechnoType
     /// ReadINI71464A retains the prior value for -1 across rules passes.
     /// Whole-lepton Type+678 conversion belongs to util::fixed_math.

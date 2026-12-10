@@ -1,7 +1,8 @@
 name: Desktop Launcher
 
 # Runs frontend + Rust tests on pull requests touching `integrations/launcher/`,
-# and lets maintainers build cross-platform desktop installers via workflow_dispatch.
+# and lets maintainers build the installers a release ships, unsigned, from any
+# branch via workflow_dispatch (launcher-installers.yml).
 on:
   pull_request:
     paths:
@@ -10,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       bundle:
-        description: 'Build native desktop installers (NSIS/MSI, DMG, AppImage/DEB/RPM)'
+        description: "Build the release's installers, unsigned (NSIS setup, universal DMG, x64 .deb)"
         type: boolean
         default: false
 
@@ -58,70 +59,9 @@ jobs:
         working-directory: integrations/launcher/src-tauri
         run: cargo test --locked
 
+  # The installers Release (release.yml) builds with the game, without the
+  # signing that follows there: the Mac disk image stays unsigned.
   bundle:
-    name: Bundle (${{ matrix.platform }})
+    name: Bundle
     if: github.event_name == 'workflow_dispatch' && inputs.bundle == true
-    runs-on: ${{ matrix.platform }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        # ubuntu-22.04 keeps AppImage glibc compatibility broad and avoids
-        # Ubuntu 24.04 linuxdeploy strip issues.
-        include:
-          - platform: windows-latest
-            bundles: nsis,msi
-          - platform: macos-latest
-            bundles: app,dmg
-          - platform: ubuntu-22.04
-            bundles: deb,rpm,appimage
-    defaults:
-      run:
-        working-directory: integrations/launcher
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: integrations/launcher/package-lock.json
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: 'integrations/launcher/src-tauri -> target'
-      - name: Install Linux Tauri dependencies
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev file xdg-utils
-      - name: Install frontend dependencies
-        run: npm ci
-      - name: Typecheck & build frontend
-        run: npm run build
-      - name: Run frontend unit tests
-        run: npm test
-      - name: Run Rust unit tests
-        working-directory: integrations/launcher/src-tauri
-        run: cargo test --locked
-      - name: Build Tauri bundle
-        shell: bash
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: '1'
-        # tauri.conf.json's beforeBuildCommand runs `npm run build` automatically.
-        run: npx --no-install tauri build --ci --bundles "${{ matrix.bundles }}" -- --locked
-      - name: Upload installer artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: vera20k-desktop-launcher-${{ matrix.platform }}
-          path: |
-            integrations/launcher/src-tauri/target/release/bundle/nsis/*.exe
-            integrations/launcher/src-tauri/target/release/bundle/msi/*.msi
-            integrations/launcher/src-tauri/target/release/bundle/dmg/*.dmg
-            integrations/launcher/src-tauri/target/release/bundle/appimage/*.AppImage
-            integrations/launcher/src-tauri/target/release/bundle/deb/*.deb
-            integrations/launcher/src-tauri/target/release/bundle/rpm/*.rpm
-          if-no-files-found: error
+    uses: ./.github/workflows/launcher-installers.yml
