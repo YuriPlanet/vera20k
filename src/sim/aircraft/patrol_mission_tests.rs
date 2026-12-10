@@ -1,5 +1,6 @@
 //! Replay executed417300 controls with the same substituted virtuals and
 //! production search/landing/coordinate/Rate/RNG owners as the native fixture.
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::team_script_vm::team_assign_mission_target;

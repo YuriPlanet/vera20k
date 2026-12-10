@@ -4,6 +4,8 @@
 //! under this repository's GPLv3. See docs/en/script-action-10.md for the source
 //! mapping and deliberate differences from the C# implementation.
 
+use crate::sim::team_script_vm::passes::SimTeamCoordinateMove;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::TeamTarget;
 use super::team_ai::{member_is_live, member_is_live_joined};
 use crate::map::entities::EntityCategory;
@@ -100,14 +102,25 @@ pub(super) fn team_follow_friendly_center(
     (Some(zone), Some(head))
 }
 
-impl Simulation {
+/// The follow-friendlies action over the world.
+pub(crate) trait SimTeamFollowFriendlies {
+    fn team_action_follow_friendlies(
+        &mut self,
+        team_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+}
+
+impl SimTeamFollowFriendlies for Simulation {
     /// Team6EDB50..6EDC6B (dispatch6E9832): refresh the centre, store it in
     /// focus directly, Coordinate_Move, then mirror the followed Techno's
     /// target for live joined, stationary, armed Guard members. A tube exit
     /// is a Cell, so it cannot supply a target. The argument is unused.
     /// Evidence: the author's saved instruction-level action-10 dump from
     /// gamemd.exe; addresses and evidence boundary in docs/en/script-action-10.md.
-    pub(super) fn team_action_follow_friendlies(
+    fn team_action_follow_friendlies(
         &mut self,
         team_id: u64,
         rules: &RuleSet,

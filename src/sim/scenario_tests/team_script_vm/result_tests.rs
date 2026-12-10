@@ -1,5 +1,6 @@
 //! Script7/23 reach the existing House result, timer and ordinary-frame exit.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::house_state::HouseOutcomeKind;
 use super::packed_cell_tests::{frame, reload, scene};

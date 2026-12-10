@@ -65,6 +65,8 @@ pub mod foot_path;
 pub(crate) use foot_path::foot_can_reach_navigation_cell;
 #[cfg(all(test, tests_sim_movement))]
 mod foot_path_window_tests;
+#[cfg(all(test, tests_sim_movement))]
+mod navcom_threat_tests;
 pub(crate) use drive_locomotion::drive_do_turn;
 #[cfg(test)] // shared by test groups
 pub(crate) mod approach_oracle_seam;
@@ -87,6 +89,8 @@ pub(crate) mod locomotor_owner;
 pub(crate) mod locomotor_ready;
 mod locomotor_turn;
 pub(crate) use locomotor_turn::locomotor_do_turn;
+#[cfg(any(test, feature = "test-support"))]
+pub use locomotor_turn::locomotor_do_turn_for_test;
 mod mech;
 pub(crate) use mech::MechHead;
 pub mod motion_query;

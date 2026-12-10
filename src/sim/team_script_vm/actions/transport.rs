@@ -1,15 +1,38 @@
 //! Transport actions 8, 9 and 43: unload, deploy and wait until loaded.
 
+use crate::sim::team_script_vm::passes::SimTeamAi;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 
-impl Simulation {
+/// The transport actions over the world.
+pub(crate) trait SimTeamTransport {
+    fn team_action_wait_until_loaded(&mut self, team_id: u64, rules: &RuleSet);
+
+    fn team_action_unload(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_deploy(
+        &mut self,
+        team_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+}
+
+impl SimTeamTransport for Simulation {
     /// Script action 43 (`0x006E9C22..0x006E9C5C`, inline), wait until
     /// fully loaded: the action is finished once no member's type has
     /// `Passengers=` above its passenger count (`+0x114`), also with no
     /// member (`0x006E953E`); it reads no other member state. The two retail
     /// Ivan teams (an HTK and three Crazy Ivans) never fill its five seats,
     /// so they wait here for good.
-    pub(super) fn team_action_wait_until_loaded(&mut self, team_id: u64, rules: &RuleSet) {
+    fn team_action_wait_until_loaded(&mut self, team_id: u64, rules: &RuleSet) {
         let Some(team) = self.team_script_vm().vm().teams.get(&team_id) else {
             return;
         };
@@ -49,7 +72,7 @@ impl Simulation {
     ///   other value none.
     ///
     /// The action is then finished.
-    pub(super) fn team_action_unload(
+    fn team_action_unload(
         &mut self,
         team_id: u64,
         argument: i32,
@@ -177,7 +200,7 @@ impl Simulation {
     /// With no unit left waiting, the action is finished (`0x006ED74E`); a
     /// team with no members finishes it at once (`0x006ED4E1`). A deployed
     /// unit leaves the team as it becomes the building.
-    pub fn team_action_deploy(
+    fn team_action_deploy(
         &mut self,
         team_id: u64,
         rules: &RuleSet,

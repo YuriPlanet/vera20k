@@ -1,6 +1,8 @@
 //! Executed original histories, not a second trigger interpreter. Inputs set
 //! up the supplied native storage; every operation calls the production owner.
 
+use crate::sim::team_script_vm::passes::SimTeamMembership;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 
 use crate::rules::rule_policy::RulePolicy;

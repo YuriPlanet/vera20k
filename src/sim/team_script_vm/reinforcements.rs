@@ -9,6 +9,7 @@
 //! the existing miner hold; other four-slot float storage refuses explicitly. Team
 //! retention of an off-map Dummy Cell identity remains a TeamTarget residual.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::{TeamTarget, TeamTypeHouse};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -199,12 +200,73 @@ pub(crate) fn trigger_create_team(
     })
 }
 
-impl Simulation {
+/// Team reinforcements over the world.
+pub(crate) trait SimTeamReinforcements {
+    fn spawn_team_reinforcements(
+        &mut self,
+        team_type: InternedId,
+        waypoint_override: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> (bool, Option<(i16, i16)>);
+
+    fn spawn_chrono_team_reinforcements(
+        &mut self,
+        team_type: InternedId,
+        waypoint_override: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> (bool, Option<(i16, i16)>);
+
+    fn place_paradrop_reinforcement_members(
+        &mut self,
+        team_type: InternedId,
+        members: &[u64],
+        target: (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool;
+
+    fn create_reinforcement_members(
+        &mut self,
+        team_type: InternedId,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) -> Option<Vec<u64>>;
+
+    fn place_reinforcement_members(
+        &mut self,
+        members: &[u64],
+        owner: InternedId,
+        cell: (i16, i16),
+        nearby: bool,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool;
+
+    fn place_tunnel_reinforcement(
+        &mut self,
+        member: u64,
+        cell: (i16, i16),
+        target: TeamTarget,
+        coord: DriveCoord,
+        facing: u8,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool;
+}
+
+impl SimTeamReinforcements for Simulation {
     /// Normal SpawnReinforcements65D8E0. The action's native override is -1;
     /// a valid explicit override inside the playfield asks shared FNPC first.
     /// All members are constructed before any placement, preserving concrete
     /// constructor RNG→Create_ID order. Team/Script themselves spend no ID.
-    pub(crate) fn spawn_team_reinforcements(
+    fn spawn_team_reinforcements(
         &mut self,
         team_type: InternedId,
         waypoint_override: i32,
@@ -406,7 +468,7 @@ impl Simulation {
     /// Techno+284=ChronoReinfDelay, then Process state3's ChronoDelay and
     /// state5's countdown. No success-path detach; a refused Unlimbo uses the
     /// existing scalar-cleanup owner after the placement scope ends.
-    pub(crate) fn spawn_chrono_team_reinforcements(
+    fn spawn_chrono_team_reinforcements(
         &mut self,
         team_type: InternedId,
         waypoint_override: i32,
@@ -790,7 +852,7 @@ impl Simulation {
     /// Original CreateMembers65DD30: concrete constructor/AddMember order,
     /// separate reverse-construction chains and the one Full cargo attach.
     /// The normal, Full and Droppod placement callers share this owner.
-    pub(super) fn create_reinforcement_members(
+    fn create_reinforcement_members(
         &mut self,
         team_type: InternedId,
         rules: &RuleSet,
@@ -1031,7 +1093,7 @@ impl Simulation {
     /// gate65E554: only OUTSIDE Size candidates reach class admission. Original
     /// execution on an already placed Unit pins all8 XY candidates and scalar
     /// cleanup; that control is not a fresh-reinforcement refusal claim.
-    pub(super) fn place_reinforcement_members(
+    fn place_reinforcement_members(
         &mut self,
         members: &[u64],
         owner: InternedId,

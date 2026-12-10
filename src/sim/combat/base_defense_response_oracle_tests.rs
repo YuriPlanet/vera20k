@@ -1,6 +1,7 @@
 //! Original executable values, replayed through the shared production owners.
 //! Scope/provenance: tools/spatial_oracle/base_defense_response.md.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};

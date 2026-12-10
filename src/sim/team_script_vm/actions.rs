@@ -47,6 +47,10 @@
 //!   Trigger: a member of a modded type deploying when its team attacks.
 //!   Effect: it stops deploying and attacks.
 
+use crate::sim::team_script_vm::passes::SimTeamSuperActions;
+use crate::sim::team_script_vm::passes::SimTeamAi;
+use crate::sim::team_script_vm::passes::SimTeamFollowFriendlies;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::object_type::ObjectCategory;
@@ -74,6 +78,10 @@ mod phobos_move;
 mod transport;
 #[path = "actions/attack.rs"]
 mod attack;
+pub(crate) use attack::SimTeamAttack;
+pub(crate) use phobos_attack::SimTeamPhobosAttack;
+pub(crate) use phobos_move::SimTeamPhobosMove;
+pub(crate) use transport::SimTeamTransport;
 
 use super::team_ai::{member_awaits_join_up, member_is_live_joined};
 use super::{TeamScriptAction, TeamScriptRefusal, TeamScriptState, TeamTarget, script_action_at};
@@ -115,10 +123,12 @@ use crate::sim::world::selected_weapon_fire_error;
 mod mission_target;
 #[path = "scout_houses.rs"]
 mod scout_houses;
+pub(crate) use scout_houses::SimTeamScoutHouses;
 pub use mission_target::team_assign_mission_target;
 pub(crate) use mission_target::{team_fire_once_complete, team_scan_limit};
 #[path = "coordinate_move.rs"]
 mod coordinate_move;
+pub(crate) use coordinate_move::SimTeamCoordinateMove;
 pub use coordinate_move::team_phobos_attack_mission;
 pub(super) use coordinate_move::team_phobos_move_mission;
 #[cfg(all(test, tests_sim_t_z))]
@@ -142,7 +152,140 @@ fn nav_target(nav: NavTargetRef) -> TeamTarget {
     }
 }
 
-impl Simulation {
+/// The script line a team is on, and the actions that file's own code runs, over the world.
+pub(crate) trait SimTeamActions {
+    #[cfg(test)]
+    fn team_step_script(
+        &mut self,
+        team_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool;
+
+    fn team_step_script_in(
+        &mut self,
+        team_id: u64,
+        patrol_period: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool;
+
+    #[cfg(test)]
+    fn team_run_action(
+        &mut self,
+        team_id: u64,
+        action: TeamScriptAction,
+        first: bool,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_run_action_in(
+        &mut self,
+        team_id: u64,
+        action: TeamScriptAction,
+        first: bool,
+        patrol_period: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_change_team(&mut self, team_id: u64, argument: i32);
+
+    fn team_action_play_animation(
+        &mut self,
+        team_id: u64,
+        first: bool,
+        argument: i32,
+        rules: &crate::rules::ruleset::RuleSet,
+    );
+
+    fn team_action_talk_bubble(
+        &mut self,
+        team_id: u64,
+        first: bool,
+        argument: i32,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_move_to_waypoint(
+        &mut self,
+        team_id: u64,
+        waypoint: i32,
+        first: bool,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_force_facing(&mut self, team_id: u64, argument: i32);
+
+    fn team_action_patrol_waypoint(
+        &mut self,
+        team_id: u64,
+        waypoint: i32,
+        first: bool,
+        patrol_period: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_do_mission(
+        &mut self,
+        team_id: u64,
+        mission: i32,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_load_onto_transport(&mut self, team_id: u64, rules: &RuleSet);
+
+    fn team_action_regroup_at_base(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        first: bool,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_gather_at_enemy_base(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        first: bool,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_assign_gather_cell(
+        &mut self,
+        team_id: u64,
+        seed: (i32, i32),
+        speed_type: Option<crate::rules::locomotor_type::SpeedType>,
+        rules: &RuleSet,
+    );
+
+    fn team_action_move_to_own_building(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        first: bool,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+}
+
+impl SimTeamActions for Simulation {
     /// `0x006E9364..0x006E9455`: a finished action (`+0x80`) steps the script
     /// and runs the next one at once with `first` set: each member drops its
     /// archive target, unless the TeamType is `TransportsReturnOnUnload=`
@@ -156,8 +299,8 @@ impl Simulation {
     /// Returns `true` when the script step destroyed the team or ran an action
     /// outside the pure-order allowlist so [`super::parallel_team::TeamPassPrep`]
     /// invalidates its precomputed centers and recruit buckets.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn team_step_script(
+    #[cfg(test)]
+    fn team_step_script(
         &mut self,
         team_id: u64,
         rules: &RuleSet,
@@ -175,7 +318,7 @@ impl Simulation {
 
     /// [`Self::team_step_script`] with Script16's period
     /// (`ftol([AI] PatrolScan= * 900)`) found once for the team pass.
-    pub(super) fn team_step_script_in(
+    fn team_step_script_in(
         &mut self,
         team_id: u64,
         patrol_period: i32,
@@ -276,8 +419,8 @@ impl Simulation {
     }
 
     /// The jump table's cases.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn team_run_action(
+    #[cfg(test)]
+    fn team_run_action(
         &mut self,
         team_id: u64,
         action: TeamScriptAction,
@@ -1177,9 +1320,7 @@ impl Simulation {
             }
         }
     }
-}
 
-impl Simulation {
     /// Team script action 18, Change Team: case 18 of `TeamClass::AI`
     /// (`0x006E96BD..0x006E972B`). It constructs a team
     /// (`TeamClass::TeamClass @ 0x006E8A90`, no `Max=` gate) of
@@ -1205,7 +1346,7 @@ impl Simulation {
     /// removal) with the same outcome: a removal reads only this team and
     /// its own object, and `Can_Add` still reads the mission the idle entry
     /// queued and the members joined before it.
-    pub(super) fn team_action_change_team(&mut self, team_id: u64, argument: i32) {
+    fn team_action_change_team(&mut self, team_id: u64, argument: i32) {
         let Some(owner) = self
             .team_script_vm()
             .vm()
@@ -1255,9 +1396,7 @@ impl Simulation {
         }
         self.queue_destroy_team(team_id);
     }
-}
 
-impl Simulation {
     /// Team script action 51: play an animation at every team member.
     ///
     /// gamemd `TeamClass` action 51 at `0x006EF610`, reached from the action
@@ -1268,7 +1407,7 @@ impl Simulation {
     /// high 16 bits as its loop count, draw flags `0x600`) at the member's
     /// GetCoords (vtable `+0x48`), attached to the member (`0x00424B50`), and
     /// the action finishes on the same visit. A non-first visit only finishes.
-    pub(super) fn team_action_play_animation(
+    fn team_action_play_animation(
         &mut self,
         team_id: u64,
         first: bool,
@@ -1308,9 +1447,7 @@ impl Simulation {
             team.advance_pending = true;
         }
     }
-}
 
-impl Simulation {
     /// Team script action 52: a talk bubble over the team's first member.
     ///
     /// gamemd `TeamClass::AI`'s action chain at `0x006E9D42..0x006E9D5B`: on
@@ -1318,7 +1455,7 @@ impl Simulation {
     /// 0x0070F120` with the team's first member (`+0x54`) and the argument as
     /// the frame, then finishes the step (`+0x80 = 1`). A later visit returns
     /// at `0x006E95AB` without finishing.
-    pub(super) fn team_action_talk_bubble(
+    fn team_action_talk_bubble(
         &mut self,
         team_id: u64,
         first: bool,
@@ -1344,60 +1481,7 @@ impl Simulation {
             team.advance_pending = true;
         }
     }
-}
 
-/// Keep the existing first-refusal diagnostic for unported action paths.
-fn refuse_team_script_action(teams: &mut TeamScriptVm, team_id: u64, action_id: i32) {
-    if let Some(team) = teams.teams.get_mut(&team_id)
-        && team.refusal.is_none()
-    {
-        team.refusal = Some(TeamScriptRefusal::UnsupportedAction { action_id });
-        log::warn!("TeamClass::AI: team {team_id} stays on unported script action {action_id}");
-    }
-}
-
-/// Sole IsMovingToWaypointOutsidePlayfield6EC300 port. All Foot and
-/// Aircraft consumers use the same Team cursor, Scenario waypoint owner
-/// and height-aware Map578460(mode1) lookup, including shared Dummy writes.
-fn team_is_moving_outside_playfield(
-    playfield_bounds: Option<PlayfieldBounds>,
-    session: &ScenarioSession,
-    teams: &TeamScriptVm,
-    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    team_id: u64,
-) -> bool {
-    teams
-        .team_step_waypoint(team_id)
-        .and_then(|index| session.waypoint_cell(index))
-        .is_some_and(|(x, y)| {
-            !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-                (i32::from(x), i32::from(y)),
-                playfield_bounds,
-                terrain,
-            )
-        })
-}
-
-pub(crate) fn member_team_is_moving_outside_playfield(
-    playfield_bounds: Option<PlayfieldBounds>,
-    session: &ScenarioSession,
-    teams: &TeamScriptVm,
-    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    member: u64,
-) -> bool {
-    teams
-        .member_action3_waypoint(member)
-        .and_then(|index| session.waypoint_cell(index))
-        .is_some_and(|(x, y)| {
-            !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
-                (i32::from(x), i32::from(y)),
-                playfield_bounds,
-                terrain,
-            )
-        })
-}
-
-impl Simulation {
     /// Script3 / original6EC7D0. The established leader and CoordinateMove
     /// owners are shared with the other move actions. FNPC uses native MZ0
     /// and no zone constraint, a1x1 footprint and the frame-counter pick.
@@ -1485,23 +1569,7 @@ impl Simulation {
         }
         self.team_coordinate_move(team_id, rules, registry, effects);
     }
-}
 
-/// Map5657A0 before a Team retains its Cell pointer. Real cells use the
-/// selected allocation's coordinates; a miss retains its invalid request
-/// as the Dummy token. Later virtual queries read that allocation's live
-/// state through the shared target-coordinate owner.
-pub fn canonical_team_cell(
-    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    (x, y): (i16, i16),
-) -> TeamTarget {
-    let (x, y) = resolved_terrain.map_or((x, y), |terrain| {
-        terrain.native_cell_coord(terrain.native_cell_identity((x, y)))
-    });
-    TeamTarget::Cell { x, y }
-}
-
-impl Simulation {
     /// Script42 / Team6EDCA0, dispatched at6E9C15. Every member is read
     /// head first without alive/limbo/initiated filtering. A moving locomotor
     /// keeps the action pending; otherwise low16(argument<<13) is compared
@@ -1672,53 +1740,7 @@ impl Simulation {
             self.team_coordinate_move(team_id, rules, registry, effects);
         }
     }
-}
 
-/// Whether `team_id`'s Script16 scans in this update
-/// (`0x006ECD40..0x006ECD63`): the signed global frame (`0x00A8ED84`)
-/// modulo `ftol([AI] PatrolScan= * 900)` is zero; `None` for a period
-/// whose IDIV faults. With batched target scans (sim-scale deviations,
-/// see [`Self::team_action_patrol_waypoint`]) the frame first gains the
-/// team's phase, its id modulo the period's size: team ids rise with
-/// construction and are saved, so the phase keeps no state of its own.
-/// The scan then runs on the team's own turn ([`Self::team_own_turn`])
-/// when such a frame fell since its last one: the remainder is below the
-/// frames between the turns. A period shorter than that scans on every
-/// own turn. The team pass finds `period` once for every team.
-pub(super) fn patrol_scan_due(
-    period: i32,
-    scans_batched: bool,
-    binary_frame: u32,
-    team_id: u64,
-) -> Option<bool> {
-    let frame = binary_frame as i32;
-    let Some(turns) = team_update_period(scans_batched) else {
-        return frame.checked_rem(period).map(|remainder| remainder == 0);
-    };
-    // Below the period's size, at most 2^31, so it fits.
-    let phase = (team_id % u64::from(period.unsigned_abs().max(1))) as i32;
-    let remainder = frame.wrapping_add(phase).checked_rem(period)?;
-    Some(
-        team_own_turn(scans_batched, binary_frame, team_id)
-            && (0..turns as i32).contains(&remainder),
-    )
-}
-
-/// Whether `Coordinate_Attack`'s leader check runs in `team_id`'s update:
-/// on frames where the signed `Frame % 8` is 4 (`0x006EB59A..0x006EB5AE`,
-/// [`attack_check_frame`]). A team that updates on its own turn (a
-/// sim-scale deviation, [`Simulation::team_ai_pass`]) checks on its own
-/// turn when such a frame fell since its last one.
-fn team_attack_check_due(scans_batched: bool, binary_frame: u32, team_id: u64) -> bool {
-    let frame = binary_frame as i32;
-    let Some(turns) = team_update_period(scans_batched) else {
-        return attack_check_frame(frame);
-    };
-    team_own_turn(scans_batched, binary_frame, team_id)
-        && frame.wrapping_sub(4).rem_euclid(8) < turns as i32
-}
-
-impl Simulation {
     /// Script action 11 (`0x006ED7E0`, `first` unread): each live member
     /// joins up as in `Regroup`; each live joined member not fighting takes
     /// mission `mission` (clearing its archive target, target and
@@ -1820,35 +1842,7 @@ impl Simulation {
             .vm_mut()
             .restore_member_ids(members);
     }
-}
 
-/// Whether team `team_id`'s TaskForce has an entry of an aircraft type
-/// with `Passengers=` above 0 (6EF470), which makes actions 14 and 8 take only
-/// aircraft as transports (`0x006ED203..0x006ED258`,
-/// `0x006EF2BD..0x006EF323`); otherwise only vehicles. No retail
-/// AircraftType has `Passengers=`. Reinforcement65DDAB uses this same
-/// decision before separating its Full transport/member chains.
-pub(super) fn team_air_transports(
-    interner: &StringInterner,
-    teams: &TeamScriptVm,
-    team_id: u64,
-    rules: &RuleSet,
-) -> bool {
-    let vm = teams;
-    vm.teams.get(&team_id).is_some_and(|team| {
-        vm.task_force_entries(team).iter().any(|entry| {
-            entry.member_type.category == ObjectCategory::Aircraft
-                && rules
-                    .object_in_category(
-                        entry.member_type.category,
-                        interner.resolve(entry.member_type.id),
-                    )
-                    .is_some_and(|object| object.passengers > 0)
-        })
-    })
-}
-
-impl Simulation {
     /// Script action 14 (`0x006ED200`, `first` unread), load onto transport.
     /// The transport is the first member, in list order, whose type's
     /// `Passengers=` is above its passenger count (`+0x114`) and that is a
@@ -1879,7 +1873,7 @@ impl Simulation {
     /// sent to a member centre breaks contact with an infantryman walking
     /// aboard it (`0x00741AD1..0x00741B22`, which clears the contact and
     /// changes no mission) after the walk's Enter order instead of before.
-    pub(super) fn team_action_load_onto_transport(&mut self, team_id: u64, rules: &RuleSet) {
+    fn team_action_load_onto_transport(&mut self, team_id: u64, rules: &RuleSet) {
         let transport_class =
             if team_air_transports(self.interner(), self.team_script_vm().vm(), team_id, rules) {
                 EntityCategory::Aircraft
@@ -1991,44 +1985,7 @@ impl Simulation {
             .vm_mut()
             .restore_member_ids(members);
     }
-}
 
-/// The member with the highest `LeadershipRating=` (signed, the first in
-/// list order on a tie) among the live joined members, else the head
-/// (`0x006EE621..0x006EE683`, `0x006EFA2B..0x006EFA81`), also the
-/// shared GetLeader6EC3D0 called by House50D170.
-pub(crate) fn team_leader(
-    object_placement_scope_depth: u32,
-    entities: &EntityStore,
-    interner: &StringInterner,
-    teams: &TeamScriptVm,
-    team_id: u64,
-    rules: &RuleSet,
-) -> Option<u64> {
-    let team = teams.teams.get(&team_id)?;
-    let mut leader = team.members.first()?.id;
-    let mut best = -1i32;
-    for member in &team.members {
-        let Some(entity) = entities.get(member.id) else {
-            continue;
-        };
-        let rating = interner
-            .object_type(entity.type_ref(), rules)
-            .map_or(0, |object| object.leadership_rating);
-        if member_is_live_joined(
-            entity,
-            member.initiated,
-            object_placement_scope_active(object_placement_scope_depth),
-        ) && rating > best
-        {
-            leader = member.id;
-            best = rating;
-        }
-    }
-    Some(leader)
-}
-
-impl Simulation {
     /// Script action 54 (`0x006EFA10`), regroup at base: on its first frame
     /// the team's mission target becomes the cell `AISafeDistance=` cells
     /// from the leader's base centre towards its enemy's (a facing drawn
@@ -2165,14 +2122,12 @@ impl Simulation {
         self.apply_call_follow_ups(rules, frame_effects);
         self.team_coordinate_move(team_id, rules, registry, frame_effects);
     }
-}
 
-impl Simulation {
     /// Actions 53 and 54's mission target (`0x006EF947..0x006EF9AB`,
     /// `0x006EFBEE..0x006EFC59`, the same FNPC arguments): the passable 3x3
     /// area nearest `seed` for the leader's `speed_type`, or the cell
     /// `(0, 0)` without one.
-    pub(super) fn team_assign_gather_cell(
+    fn team_assign_gather_cell(
         &mut self,
         team_id: u64,
         seed: (i32, i32),
@@ -2212,9 +2167,7 @@ impl Simulation {
         let target = canonical_team_cell(self.resolved_terrain(), (cell.0 as i16, cell.1 as i16));
         self.team_assign_mission_target(team_id, Some(target.target_kind()), rules);
     }
-}
 
-impl Simulation {
     /// Script action 58 (`0x006EE5C0`), move to own building: on its first
     /// frame the team's mission target becomes a passable cell (FNPC, in the
     /// leader's zone) nearest the top-left cell of the leader's house's
@@ -2285,6 +2238,176 @@ impl Simulation {
             team.advance_pending = true;
         }
     }
+}
+
+/// Keep the existing first-refusal diagnostic for unported action paths.
+fn refuse_team_script_action(teams: &mut TeamScriptVm, team_id: u64, action_id: i32) {
+    if let Some(team) = teams.teams.get_mut(&team_id)
+        && team.refusal.is_none()
+    {
+        team.refusal = Some(TeamScriptRefusal::UnsupportedAction { action_id });
+        log::warn!("TeamClass::AI: team {team_id} stays on unported script action {action_id}");
+    }
+}
+
+/// Sole IsMovingToWaypointOutsidePlayfield6EC300 port. All Foot and
+/// Aircraft consumers use the same Team cursor, Scenario waypoint owner
+/// and height-aware Map578460(mode1) lookup, including shared Dummy writes.
+fn team_is_moving_outside_playfield(
+    playfield_bounds: Option<PlayfieldBounds>,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    team_id: u64,
+) -> bool {
+    teams
+        .team_step_waypoint(team_id)
+        .and_then(|index| session.waypoint_cell(index))
+        .is_some_and(|(x, y)| {
+            !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                (i32::from(x), i32::from(y)),
+                playfield_bounds,
+                terrain,
+            )
+        })
+}
+
+pub(crate) fn member_team_is_moving_outside_playfield(
+    playfield_bounds: Option<PlayfieldBounds>,
+    session: &ScenarioSession,
+    teams: &TeamScriptVm,
+    terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    member: u64,
+) -> bool {
+    teams
+        .member_action3_waypoint(member)
+        .and_then(|index| session.waypoint_cell(index))
+        .is_some_and(|(x, y)| {
+            !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
+                (i32::from(x), i32::from(y)),
+                playfield_bounds,
+                terrain,
+            )
+        })
+}
+
+/// Map5657A0 before a Team retains its Cell pointer. Real cells use the
+/// selected allocation's coordinates; a miss retains its invalid request
+/// as the Dummy token. Later virtual queries read that allocation's live
+/// state through the shared target-coordinate owner.
+pub fn canonical_team_cell(
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    (x, y): (i16, i16),
+) -> TeamTarget {
+    let (x, y) = resolved_terrain.map_or((x, y), |terrain| {
+        terrain.native_cell_coord(terrain.native_cell_identity((x, y)))
+    });
+    TeamTarget::Cell { x, y }
+}
+
+/// Whether `team_id`'s Script16 scans in this update
+/// (`0x006ECD40..0x006ECD63`): the signed global frame (`0x00A8ED84`)
+/// modulo `ftol([AI] PatrolScan= * 900)` is zero; `None` for a period
+/// whose IDIV faults. With batched target scans (sim-scale deviations,
+/// see [`Self::team_action_patrol_waypoint`]) the frame first gains the
+/// team's phase, its id modulo the period's size: team ids rise with
+/// construction and are saved, so the phase keeps no state of its own.
+/// The scan then runs on the team's own turn ([`Self::team_own_turn`])
+/// when such a frame fell since its last one: the remainder is below the
+/// frames between the turns. A period shorter than that scans on every
+/// own turn. The team pass finds `period` once for every team.
+pub(super) fn patrol_scan_due(
+    period: i32,
+    scans_batched: bool,
+    binary_frame: u32,
+    team_id: u64,
+) -> Option<bool> {
+    let frame = binary_frame as i32;
+    let Some(turns) = team_update_period(scans_batched) else {
+        return frame.checked_rem(period).map(|remainder| remainder == 0);
+    };
+    // Below the period's size, at most 2^31, so it fits.
+    let phase = (team_id % u64::from(period.unsigned_abs().max(1))) as i32;
+    let remainder = frame.wrapping_add(phase).checked_rem(period)?;
+    Some(
+        team_own_turn(scans_batched, binary_frame, team_id)
+            && (0..turns as i32).contains(&remainder),
+    )
+}
+
+/// Whether `Coordinate_Attack`'s leader check runs in `team_id`'s update:
+/// on frames where the signed `Frame % 8` is 4 (`0x006EB59A..0x006EB5AE`,
+/// [`attack_check_frame`]). A team that updates on its own turn (a
+/// sim-scale deviation, [`Simulation::team_ai_pass`]) checks on its own
+/// turn when such a frame fell since its last one.
+fn team_attack_check_due(scans_batched: bool, binary_frame: u32, team_id: u64) -> bool {
+    let frame = binary_frame as i32;
+    let Some(turns) = team_update_period(scans_batched) else {
+        return attack_check_frame(frame);
+    };
+    team_own_turn(scans_batched, binary_frame, team_id)
+        && frame.wrapping_sub(4).rem_euclid(8) < turns as i32
+}
+
+/// Whether team `team_id`'s TaskForce has an entry of an aircraft type
+/// with `Passengers=` above 0 (6EF470), which makes actions 14 and 8 take only
+/// aircraft as transports (`0x006ED203..0x006ED258`,
+/// `0x006EF2BD..0x006EF323`); otherwise only vehicles. No retail
+/// AircraftType has `Passengers=`. Reinforcement65DDAB uses this same
+/// decision before separating its Full transport/member chains.
+pub(super) fn team_air_transports(
+    interner: &StringInterner,
+    teams: &TeamScriptVm,
+    team_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    let vm = teams;
+    vm.teams.get(&team_id).is_some_and(|team| {
+        vm.task_force_entries(team).iter().any(|entry| {
+            entry.member_type.category == ObjectCategory::Aircraft
+                && rules
+                    .object_in_category(
+                        entry.member_type.category,
+                        interner.resolve(entry.member_type.id),
+                    )
+                    .is_some_and(|object| object.passengers > 0)
+        })
+    })
+}
+
+/// The member with the highest `LeadershipRating=` (signed, the first in
+/// list order on a tie) among the live joined members, else the head
+/// (`0x006EE621..0x006EE683`, `0x006EFA2B..0x006EFA81`), also the
+/// shared GetLeader6EC3D0 called by House50D170.
+pub(crate) fn team_leader(
+    object_placement_scope_depth: u32,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    teams: &TeamScriptVm,
+    team_id: u64,
+    rules: &RuleSet,
+) -> Option<u64> {
+    let team = teams.teams.get(&team_id)?;
+    let mut leader = team.members.first()?.id;
+    let mut best = -1i32;
+    for member in &team.members {
+        let Some(entity) = entities.get(member.id) else {
+            continue;
+        };
+        let rating = interner
+            .object_type(entity.type_ref(), rules)
+            .map_or(0, |object| object.leadership_rating);
+        if member_is_live_joined(
+            entity,
+            member.initiated,
+            object_placement_scope_active(object_placement_scope_depth),
+        ) && rating > best
+        {
+            leader = member.id;
+            best = rating;
+        }
+    }
+    Some(leader)
 }
 
 /// `FindOwnBuilding @ 0x006EEEA0` over the leader's house's buildings

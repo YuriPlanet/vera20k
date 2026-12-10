@@ -11,6 +11,8 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 pub(crate) mod ai_fire;
+#[cfg(any(test, feature = "test-support"))]
+pub use ai_fire::ai_fires_during_for_test;
 pub mod cell_grid;
 pub mod chrono_screen;
 pub mod chronosphere;
@@ -491,7 +493,7 @@ impl SuperWeapons {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn map_mut_for_test(
+    pub fn map_mut_for_test(
         &mut self,
     ) -> &mut std::collections::BTreeMap<InternedId, HouseSuperWeapons> {
         &mut self.by_house
@@ -3553,4 +3555,18 @@ pub fn trigger_grant_super(
             .can_lose = false;
     }
     true
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl SuperWeaponInstance {
+    /// [`Self::set_recharge_time`] for a fixture's instance.
+    pub fn set_recharge_time_for_test(&mut self, frames: i32) {
+        self.set_recharge_time(frames)
+    }
+}
+
+/// [`charge_nearly_full`] for the AI's charge rows.
+#[cfg(any(test, feature = "test-support"))]
+pub fn charge_nearly_full_for_test(remaining: i32, recharge: i32, percent: NativeF32Bits) -> bool {
+    charge_nearly_full(remaining, recharge, percent)
 }

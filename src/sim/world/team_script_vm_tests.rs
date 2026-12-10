@@ -1,3 +1,4 @@
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;

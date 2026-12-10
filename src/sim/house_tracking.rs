@@ -1348,7 +1348,7 @@ impl HouseTracking {
     }
 
     /// Set one type's on-map count (`+0x5550..`).
-    pub(crate) fn set_active_for_test(
+    pub fn set_active_for_test(
         &mut self,
         category: EntityCategory,
         type_id: InternedId,
@@ -1393,3 +1393,11 @@ mod storage_capacity_tests;
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "ares_house_survival_tests.rs"]
 mod ares_survival_tests;
+
+#[cfg(any(test, feature = "test-support"))]
+impl HouseTracking {
+    /// [`Self::owned_count`] for a fixture's assertion.
+    pub fn owned_count_for_test(&self, category: EntityCategory, type_id: InternedId) -> i32 {
+        self.owned_count(category, type_id)
+    }
+}

@@ -337,7 +337,7 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn hash_owner_diagnostics_for_test(&self) -> [(&'static str, u64); 17] {
+    pub fn hash_owner_diagnostics_for_test(&self) -> [(&'static str, u64); 17] {
         // Preserve the existing snapshot tests' owner selection, houses
         // through projectiles; the new production prefix additionally
         // includes clocks and Scenario RNG.
