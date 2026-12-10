@@ -655,3 +655,49 @@ fn health_bar_switches_bind_and_open_the_phobos_switch() {
     assert!(object.health_bar_hide_pips());
     assert!(object.health_bar_permanent_pip_scale());
 }
+
+#[test]
+fn phobos_custom_pip_frames_and_offsets_bind_and_open_the_switch() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let stock = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n",
+    ))
+    .expect("stock object");
+    let stock = stock.object("TEST").expect("stock TEST");
+    assert_eq!(stock.ammo_pip_frame(), 13);
+    assert_eq!(stock.empty_ammo_pip_frame(), -1);
+    assert_eq!(stock.ammo_pip_wrap_start_frame(), 14);
+    assert_eq!(stock.ammo_pip_size(), None);
+    assert_eq!(stock.ammo_pip_offset(), [0, 0]);
+    assert!(stock.show_spawns_pips());
+    assert_eq!(stock.spawns_pip_frame(), 1);
+    assert_eq!(stock.empty_spawns_pip_frame(), 0);
+    assert_eq!(stock.spawns_pip_size(), None);
+    assert_eq!(stock.spawns_pip_offset(), [0, 0]);
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n\
+         AmmoPipFrame=21\nEmptyAmmoPipFrame=22\nAmmoPipWrapStartFrame=23\n\
+         AmmoPipSize=2,1\nAmmoPipOffset=-3,4\nShowSpawnsPips=no\n\
+         SpawnsPipFrame=5\nEmptySpawnsPipFrame=6\nSpawnsPipSize=1,-2\n\
+         SpawnsPipOffset=7,-8\n",
+    ))
+    .expect("custom pip object");
+    assert!(
+        rules.phobos(),
+        "an AmmoPip or SpawnsPip key opens the runtime switch"
+    );
+    let object = rules.object("TEST").expect("TEST");
+    assert_eq!(object.ammo_pip_frame(), 21);
+    assert_eq!(object.empty_ammo_pip_frame(), 22);
+    assert_eq!(object.ammo_pip_wrap_start_frame(), 23);
+    assert_eq!(object.ammo_pip_size(), Some([2, 1]));
+    assert_eq!(object.ammo_pip_offset(), [-3, 4]);
+    assert!(!object.show_spawns_pips());
+    assert_eq!(object.spawns_pip_frame(), 5);
+    assert_eq!(object.empty_spawns_pip_frame(), 6);
+    assert_eq!(object.spawns_pip_size(), Some([1, -2]));
+    assert_eq!(object.spawns_pip_offset(), [7, -8]);
+}

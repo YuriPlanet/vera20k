@@ -1091,6 +1091,57 @@ impl ObjectType {
         self.pip_wrap
     }
 
+    /// Phobos `TechnoTypeExt::AmmoPipFrame=` (PIPS2 frame, default 13).
+    pub const fn ammo_pip_frame(&self) -> i32 {
+        self.ammo_pip_frame
+    }
+
+    /// Phobos `TechnoTypeExt::EmptyAmmoPipFrame=` (PIPS2 frame, default -1;
+    /// negative draws no empty slot).
+    pub const fn empty_ammo_pip_frame(&self) -> i32 {
+        self.empty_ammo_pip_frame
+    }
+
+    /// Phobos `TechnoTypeExt::AmmoPipWrapStartFrame=` (default 14).
+    pub const fn ammo_pip_wrap_start_frame(&self) -> i32 {
+        self.ammo_pip_wrap_start_frame
+    }
+
+    /// Phobos `TechnoTypeExt::AmmoPipSize=`, `None` for the global size.
+    pub const fn ammo_pip_size(&self) -> Option<[i32; 2]> {
+        self.ammo_pip_size
+    }
+
+    /// Phobos `TechnoTypeExt::AmmoPipOffset=` in pixels (default `0,0`).
+    pub const fn ammo_pip_offset(&self) -> [i32; 2] {
+        self.ammo_pip_offset
+    }
+
+    /// Phobos `TechnoTypeExt::ShowSpawnsPips=` (default true).
+    pub const fn show_spawns_pips(&self) -> bool {
+        self.show_spawns_pips
+    }
+
+    /// Phobos `TechnoTypeExt::SpawnsPipFrame=` (default 1).
+    pub const fn spawns_pip_frame(&self) -> i32 {
+        self.spawns_pip_frame
+    }
+
+    /// Phobos `TechnoTypeExt::EmptySpawnsPipFrame=` (default 0).
+    pub const fn empty_spawns_pip_frame(&self) -> i32 {
+        self.empty_spawns_pip_frame
+    }
+
+    /// Phobos `TechnoTypeExt::SpawnsPipSize=`, `None` for the global size.
+    pub const fn spawns_pip_size(&self) -> Option<[i32; 2]> {
+        self.spawns_pip_size
+    }
+
+    /// Phobos `TechnoTypeExt::SpawnsPipOffset=` in pixels (default `0,0`).
+    pub const fn spawns_pip_offset(&self) -> [i32; 2] {
+        self.spawns_pip_offset
+    }
+
     /// Building4598A0's current-type query: UnitAbsorb OR InfantryAbsorb.
     /// Class-specific entry and lifecycle admission remain with each caller.
     /// Original instructions/readers: procedural_drawing_oracle/absorber_pips.

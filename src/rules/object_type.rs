@@ -2273,6 +2273,37 @@ pub struct ObjectType {
     /// ReadInt714179..714198 uses the retained field as its default.
     pip_wrap: i32,
 
+    /// Phobos `TechnoTypeExt::AmmoPipFrame=` — PIPS2 frame for a filled
+    /// ammo slot (default 13).
+    ammo_pip_frame: i32,
+    /// Phobos `TechnoTypeExt::EmptyAmmoPipFrame=` — PIPS2 frame for an
+    /// empty ammo slot; negative draws no empty slots (default -1).
+    empty_ammo_pip_frame: i32,
+    /// Phobos `TechnoTypeExt::AmmoPipWrapStartFrame=` — the first wrapped
+    /// ammo frame (default 14).
+    ammo_pip_wrap_start_frame: i32,
+    /// Phobos `TechnoTypeExt::AmmoPipSize=` — a per-slot `(X, Y)` step
+    /// override for ammo pips; `None` uses `[AudioVisual] Pips.Ammo.*Size`.
+    ammo_pip_size: Option<[i32; 2]>,
+    /// Phobos `TechnoTypeExt::AmmoPipOffset=` — the ammo row's `(X, Y)`
+    /// shift from its native anchor (default `0,0`).
+    ammo_pip_offset: [i32; 2],
+    /// Phobos `TechnoTypeExt::ShowSpawnsPips=` — whether the spawn row draws
+    /// independently of PipScale (default true).
+    show_spawns_pips: bool,
+    /// Phobos `TechnoTypeExt::SpawnsPipFrame=` — PIPS frame for a filled
+    /// spawn slot (default 1).
+    spawns_pip_frame: i32,
+    /// Phobos `TechnoTypeExt::EmptySpawnsPipFrame=` — PIPS frame for an
+    /// empty spawn slot (default 0).
+    empty_spawns_pip_frame: i32,
+    /// Phobos `TechnoTypeExt::SpawnsPipSize=` — per-slot step override for
+    /// the spawn row; `None` uses `[AudioVisual] Pips.Generic.*Size`.
+    spawns_pip_size: Option<[i32; 2]>,
+    /// Phobos `TechnoTypeExt::SpawnsPipOffset=` — the spawn row's `(X, Y)`
+    /// shift from its native anchor (default `0,0`).
+    spawns_pip_offset: [i32; 2],
+
     /// Whether this building absorbs infantry (Yuri Bio Reactor).
     /// Parsed from `InfantryAbsorb=yes` in rules.ini.
     pub infantry_absorb: bool,

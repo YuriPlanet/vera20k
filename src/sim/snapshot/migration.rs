@@ -242,13 +242,19 @@ const PHOBOS_SHIELDS: u32 = 0xDCC4_2271;
 // extension in every build, where earlier writers compiled it out. It is the
 // last field of `TerrainTypeReadState`, so every earlier layout lacks it.
 const PHOBOS_ORE_SPAWNERS: u32 = 0xCD11_912E;
-// The jumpjet climb writer stores the per-type Phobos `CrashROT=` on the
-// jumpjet's saved flight parameters; it follows the ore-spawner extension and
-// is the last `JumpjetFlightParams` field. Older worlds read it as no
-// per-type rotation and keep the stock crash spin.
-const PHOBOS_JUMPJET_CLIMB: u32 = 0x8645_3A26;
-const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns_tiberium_ext"]);
+// The Phobos PipScale writer stores each House's four weed-storage slots in
+// `Economy::weed_storage`. Every earlier world has no weed store, so it
+// converts with four zero bales, which is how a Weeder house started.
+const PHOBOS_PIP_SCALE: u32 = 0xB79B_9874;
+// The next writer combines the house weed store with the per-type Phobos
+// `CrashROT=` on the jumpjet's saved flight parameters. It is the current
+// writer; the PipScale writer and every older world read the crash rotation as
+// `-1`, keeping the stock spin.
+const PHOBOS_JUMPJET_CLIMB: u32 = 0x973C_000F;
+const WEED_STORAGE: (&str, &[&str]) = ("Economy", &["weed_storage"]);
+const EMPTY_WEED_STORAGE: &[u8] = &[0; 32];
 const CRASH_ROT: (&str, &[&str]) = ("JumpjetFlightParams", &["crash_rot"]);
+const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns_tiberium_ext"]);
 /// `PhobosSpawnsTiberium::ctor()` as the codec writes it: type 0, range 1,
 /// growth stage `{3}`, one cell per animation and no particle. An old stock
 /// save restored with the launch setting On must get these Phobos defaults,
@@ -2312,15 +2318,15 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
         PHOBOS_SHIELDS => &[],
         PHOBOS_ORE_SPAWNERS => &[],
+        PHOBOS_PIP_SCALE => &[],
         _ => return None,
     };
-    // The ore-spawner writer already stored its terrain extension; every
-    // older source also lacks it. Both old writers lack the jumpjet crash
-    // rotation, which the current writer appended last.
-    let common_absent_fields: &'static [_] = if source == PHOBOS_ORE_SPAWNERS {
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_ORE_SPAWNERS {
+        &[CRASH_ROT, WEED_STORAGE]
+    } else if source == PHOBOS_PIP_SCALE {
         &[CRASH_ROT]
     } else {
-        &[TERRAIN_READ_SPAWNER, CRASH_ROT]
+        &[TERRAIN_READ_SPAWNER, CRASH_ROT, WEED_STORAGE]
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
@@ -2335,6 +2341,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 "spawns_tiberium_ext",
                 PHOBOS_SPAWNER_CTOR,
             ),
+            ("Economy", "weed_storage", EMPTY_WEED_STORAGE),
             ("JumpjetFlightParams", "crash_rot", NEG_ONE_I32),
         ],
         // Six manager caches lived on GameEntity until the manager-store
@@ -2351,7 +2358,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | UPGRADE_CRATE_LIMIT
             | EXTRA_UPGRADE_CRATES
             | PHOBOS_ATTACH_EFFECT
-            | BOT_SEATS => &[],
+            | BOT_SEATS
+            | PHOBOS_ORE_SPAWNERS
+            | PHOBOS_PIP_SCALE => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2388,7 +2397,9 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | UPGRADE_CRATE_LIMIT
             | EXTRA_UPGRADE_CRATES
             | PHOBOS_ATTACH_EFFECT
-            | BOT_SEATS => &[],
+            | BOT_SEATS
+            | PHOBOS_ORE_SPAWNERS
+            | PHOBOS_PIP_SCALE => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2734,17 +2745,13 @@ mod tests {
     }
 
     #[test]
-    fn the_ore_spawner_writer_lacks_only_the_jumpjet_crash_rotation() {
-        let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
-        assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[CRASH_ROT]);
-    }
-
-    #[test]
-    fn the_shields_writer_lacks_the_ore_spawner_and_crash_rotation() {
+    fn the_shields_writer_lacks_only_the_later_extension_stores() {
         let previous = previous_layout(PHOBOS_SHIELDS).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[TERRAIN_READ_SPAWNER, CRASH_ROT]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[TERRAIN_READ_SPAWNER, CRASH_ROT, WEED_STORAGE]
+        );
 
         let state = crate::rules::terrain_object_type::TerrainTypeReadState::new();
         let old = save_codec::serialize_previous(&state, &previous).unwrap();
@@ -2762,6 +2769,32 @@ mod tests {
             save_codec::serialize(&crate::rules::terrain_object_type::PhobosSpawnsTiberium::ctor())
                 .unwrap();
         assert_eq!(encoded, PHOBOS_SPAWNER_CTOR);
+    }
+
+    #[test]
+    fn the_pip_scale_writer_lacks_only_the_jumpjet_crash_rotation() {
+        let previous = previous_layout(PHOBOS_PIP_SCALE).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[CRASH_ROT]);
+    }
+
+    #[test]
+    fn the_ore_spawner_writer_lacks_only_the_house_weed_store() {
+        let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[CRASH_ROT, WEED_STORAGE]);
+
+        let state = crate::sim::economy::Economy::default();
+        let old = save_codec::serialize_previous(&state, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (crate::sim::economy::Economy, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].1, EMPTY_WEED_STORAGE);
+        assert_eq!(decoded.weed_storage_total(), 0);
     }
 
     #[test]
@@ -3529,8 +3562,8 @@ mod tests {
         )
         .unwrap();
         // The AI profile, then the commander and the bench handicap, sit
-        // before the policy; the House's limbo counters and the two Phobos
-        // force fields sit after it.
+        // before the policy; the House's two 32-byte stores, its limbo counters
+        // and the two Phobos force fields sit after it.
         let widths: Vec<(usize, usize)> = added
             .iter()
             .map(|&(offset, fill)| (offset, fill.len()))
@@ -3541,12 +3574,13 @@ mod tests {
             (_, 3),
             (policy_offset, 4),
             (_, 32),
+            (_, 32),
             (_, 1),
             (_, 1),
         ] = widths.as_slice()
         else {
             panic!(
-                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters and the two Phobos force fields: {widths:?}"
+                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, two stores, limbo counters and the two Phobos force fields: {widths:?}"
             );
         };
         // The preceding byte was the external controller's ownership flag.

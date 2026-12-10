@@ -42,8 +42,6 @@ pub(crate) struct HudFacts {
     pub(crate) location: DriveCoord,
     /// A Structure's part.
     structure: Option<StructureHud>,
-    /// An empty transport or a magazine keeps its final scale row inline.
-    uniform_pips: UniformPips,
     /// What few objects have; `None` for an object with none of it.
     more: Option<Box<HudMore>>,
 }
@@ -68,6 +66,9 @@ struct HudMore {
     rally_target: Option<DriveCoord>,
     /// Scale pips that depend on individual passengers, occupants or other slot contents.
     scale_pips: Vec<ScalePipDraw>,
+    /// The final scale row shared by a magazine or an empty transport. It is
+    /// boxed with the other extras, so an object without pips pays none of it.
+    uniform_pips: UniformPips,
     /// `MindControlLink::controller`.
     controller: Option<u64>,
     /// `ObjectType::ares_techno_radial_radius` of an online non-Building
@@ -94,6 +95,7 @@ impl HudMore {
     fn is_empty(&self) -> bool {
         self.rally_target.is_none()
             && self.scale_pips.is_empty()
+            && self.uniform_pips.count == 0
             && self.controller.is_none()
             && self.radial_radius == 0
             && self.capture_links.is_empty()
@@ -168,6 +170,7 @@ impl HudFacts {
         });
         let pips = scale_pip_rows(sim, entity, object, rules);
         let more = HudMore {
+            uniform_pips: pips.uniform,
             rally_target: at.cells.as_ref().and_then(|cells| {
                 crate::app::presentation::target_lines::rally_target(entity, sim, cells)
             }),
@@ -259,7 +262,6 @@ impl HudFacts {
             get_coords: crate::sim::movement::ground_pose::object_get_coords(entity, terrain),
             location,
             structure,
-            uniform_pips: pips.uniform,
             // Boxed so a record without extras, most of them, stays small;
             // only one with extras allocates.
             more: (!more.is_empty()).then(|| Box::new(more)),
@@ -272,10 +274,13 @@ impl HudFacts {
 
     /// Its pip-scale rows ([`scale_pip_rows`]).
     pub(crate) fn scale_pips(&self) -> impl Iterator<Item = ScalePipDraw> + '_ {
+        let uniform = self
+            .more()
+            .map_or_else(UniformPips::default, |more| more.uniform_pips);
         self.more()
             .into_iter()
             .flat_map(|more| more.scale_pips.iter().copied())
-            .chain(self.uniform_pips.draws())
+            .chain(uniform.draws())
     }
 
     pub(crate) fn rally_target(&self) -> Option<DriveCoord> {
@@ -805,10 +810,22 @@ fn entity_status_pips_drawable(
     let building_type = (entity.category() == EntityCategory::Structure)
         .then(|| rules.and_then(|rules| sim.interner().object_type(entity.type_ref(), rules)))
         .flatten();
-    if building_type
-        .is_some_and(|object| object.pip_scale == crate::rules::object_type::PipScale::Tiberium)
+    if let Some(object) = building_type
+        && object.pip_scale == crate::rules::object_type::PipScale::Tiberium
     {
-        return false;
+        // 709B61 skips the whole Building Tiberium tail. Ares' 709B4E hook
+        // re-admits it (0x709B6E), except for a Refinery/ResourceDestination
+        // with Storage= unless Refinery.UseStorage is set; Phobos' Weeder
+        // row uses that Ares-enabled tail. A VERA game without Ares keeps
+        // the stock skip.
+        let storage_gated = (object.refinery || object.resource_destination) && object.storage > 0;
+        let ares_weeder = rules.is_some_and(RuleSet::ares)
+            && object.weeder
+            && rules.is_some_and(RuleSet::phobos)
+            && (!storage_gated || object.techno_combat().tiberium().refinery_use_storage());
+        if !ares_weeder {
+            return false;
+        }
     }
     // House4F9A50 reads the ASKING owner's ally bits (6F6A58..8C).
     building_type.is_some_and(|object| object.can_be_occupied || object.pips_draw_for_all())
@@ -1720,11 +1737,9 @@ fn phobos_self_heal_marker(
 // handle from `DAT_00AC147C` (PIPS.SHP) to `DAT_00AC1480` (PIPS2.SHP) at
 // 0x00709AEF for every non-building.
 //
-// * **Wrapped ammo pips**,70A421..4E6: PipWrap!=0 selects signed-division
-//   stacks and other frames. Stock ORCA retains PipWrap0 and uses the common
-//   strip below. The wrapped configuration is dormant in the stock Ammo types,
-//   not proven unreachable. Passenger fractional/mixed sizes and other
-//   transport lifecycle paths retain their explicit owner residuals.
+// Passenger fractional/mixed sizes and other transport lifecycle paths retain
+// their explicit owner residuals. Wrapped ammo (`70A421..4E6`) is implemented
+// by `scale_pip_rows` above.
 //
 /// The repair wrench's WRENCH.SHP frame at `frame`
 /// (`TechnoClass::DrawExtras 0x006F52D8..0x006F532B`): a cycle of
@@ -3028,6 +3043,10 @@ pub(crate) struct ScalePipDraw {
     /// Pixels the pip sits below its row's line: -3 for the Ammo arm
     /// (`70A3B7`), 0 for every other.
     pub lift: i16,
+    /// The row's `(X, Y)` shift from the class anchor, in pixels.
+    pub offset: [i32; 2],
+    /// The row's `(X, Y)` step per slot, in pixels.
+    pub step: [i32; 2],
 }
 
 /// A magazine or an empty passenger row draws one frame in consecutive slots.
@@ -3038,6 +3057,8 @@ struct UniformPips {
     lift: i8,
     /// Stock Gunner vehicles leave two places between their first and second pips.
     gap_after_first: u8,
+    offset: [i32; 2],
+    step: [i32; 2],
 }
 
 impl UniformPips {
@@ -3050,6 +3071,8 @@ impl UniformPips {
             },
             frame: usize::from(self.frame),
             lift: i16::from(self.lift),
+            offset: self.offset,
+            step: self.step,
         })
     }
 }
@@ -3197,11 +3220,51 @@ fn scale_pip_rows(
         return rows;
     };
     let building = entity.category() == EntityCategory::Structure;
-    let pip = |slot: usize, frame: usize| ScalePipDraw {
+    // Phobos `Pips.Generic.*Size` and `Pips.Ammo.*Size` replace the stock
+    // per-slot step; the switch Off path keeps the native (4,0)/(4,2).
+    let stock_step = if building { [4, 2] } else { [4, 0] };
+    let phobos = rules.phobos();
+    let generic_step = if phobos {
+        if building {
+            rules.general.pip_generic_buildings_size
+        } else {
+            rules.general.pip_generic_size
+        }
+    } else {
+        stock_step
+    };
+    let ammo_step = if phobos {
+        let global = if building {
+            rules.general.pip_ammo_buildings_size
+        } else {
+            rules.general.pip_ammo_size
+        };
+        object.ammo_pip_size().unwrap_or(global)
+    } else {
+        stock_step
+    };
+    // A negative TechnoType frame is refused by the draw owner (Phobos
+    // itself would index past the SHP); `usize::MAX` is skipped by
+    // `health_templates::scale_pips`.
+    let frame = |value: i32| usize::try_from(value).unwrap_or(usize::MAX);
+    let pip = |slot: usize, frame: usize, offset: [i32; 2], step: [i32; 2]| ScalePipDraw {
         slot,
         frame,
         lift: 0,
+        offset,
+        step,
     };
+    let ammo_offset = if phobos {
+        object.ammo_pip_offset()
+    } else {
+        [0, 0]
+    };
+    let ammo_pip = |slot: usize, frame: usize| {
+        let mut draw = pip(slot, frame, ammo_offset, ammo_step);
+        draw.lift = -3;
+        draw
+    };
+    let generic_pip = |slot: usize, frame: usize| pip(slot, frame, [0, 0], generic_step);
     let pips = &mut rows.individual;
     //709B73..C25 is independent of Passengers/PipScale. Current type+D5C
     //sets capacity; canonical6B7D50 counts retained states0 OR6, including
@@ -3210,11 +3273,33 @@ fn scale_pip_rows(
     //Valid InitManagers creates the owner. An absent/broken manager is not
     //inferred to be an empty pool; suppress that invalid-state row safely.
     if object.spawns_number > 0
+        && (!phobos || object.show_spawns_pips())
         && let Some(manager) = entity.spawn_manager()
     {
         let docked = manager.count_docked_spawns();
+        let full = if phobos {
+            frame(object.spawns_pip_frame())
+        } else {
+            1
+        };
+        let empty = if phobos {
+            frame(object.empty_spawns_pip_frame())
+        } else {
+            0
+        };
+        let step = if phobos {
+            object.spawns_pip_size().unwrap_or(generic_step)
+        } else {
+            generic_step
+        };
+        let offset = if phobos {
+            object.spawns_pip_offset()
+        } else {
+            [0, 0]
+        };
         pips.extend(
-            (0..object.spawns_number as usize).map(|slot| pip(slot, usize::from(slot < docked))),
+            (0..object.spawns_number as usize)
+                .map(|slot| pip(slot, if slot < docked { full } else { empty }, offset, step)),
         );
     }
     //709C27..D17 precedes passengers and uses raw OccupyPip, including
@@ -3231,7 +3316,7 @@ fn scale_pip_rows(
                 .and_then(|id| sim.entities().get(*id))
                 .and_then(|passenger| sim.interner().object_type(passenger.type_ref(), rules))
                 .map_or(6, |passenger| passenger.occupy_pip() as usize);
-            pip(slot, frame)
+            generic_pip(slot, frame)
         }));
     }
     //709D1D tests positive Passengers before the non-passenger PipScale arms.
@@ -3247,7 +3332,7 @@ fn scale_pip_rows(
     {
         let (frames, gap_after) = ares_passenger_pip_frames(sim, entity, object, rules);
         pips.extend(frames.into_iter().enumerate().map(|(slot, frame)| {
-            pip(
+            generic_pip(
                 slot + usize::from(gap_after != 0 && slot >= gap_after),
                 frame,
             )
@@ -3262,6 +3347,8 @@ fn scale_pip_rows(
             count: slots as u16,
             //709F50..A06F: later Gunner slots advance two extra steps.
             gap_after_first: if object.gunner { 2 } else { 0 },
+            offset: [0, 0],
+            step: generic_step,
             ..UniformPips::default()
         };
         let cargo = entity.passenger_role().cargo();
@@ -3343,28 +3430,48 @@ fn scale_pip_rows(
     }
     if object.pip_scale == crate::rules::object_type::PipScale::Ammo {
         //709A90/70A345..41C: ordinary stock ORCA reaches the unwrapped
-        //PIPS2 frame13 arm. Iterate GetPipMax slots but draw only positive
-        //fill; depleted Ammo emits no empty outline. Draw flags600/noA/Z
-        //are owned by the existing per-parent scale replay.
-        //Nonzero PipWrap70A421..4E6 remains a separate dormant configuration.
+        //PIPS2 frame13 arm. Nonzero PipWrap70A421..4E6 selects the wrapped
+        //frames; Phobos replaces the start frame and both unwrapped frames.
+        // Draw flags600/noA/Z are owned by the existing per-parent scale replay.
         // RESIDUAL (dormant, no retail building has PipScale=Ammo): 0x0070A3E3
         // draws frame 13 from PIPS2 for buildings too; VERA's building row
         // draws it from PIPS.
-        if object.pip_wrap() != 0 {
-            return rows;
-        }
+        let maximum = usize::try_from(object.pip_max(rules).max(0))
+            .unwrap_or(0)
+            .min(PIP_ROW_LIMIT);
         let filled = entity
             .techno_pip_fill_level(sim.miner(entity.stable_id()), object, rules, None)
             .clamp(0, object.pip_max(rules).max(0))
             .min(PIP_ROW_LIMIT as i32);
-        //70A3B7 resets this arm three pixels above the ordinary Y anchor,
-        //even after a preceding spawn row. No empty Ammo outlines are drawn.
-        rows.uniform = UniformPips {
-            count: filled as u16,
-            frame: stock_ammo_pip_frame(),
-            lift: -3,
-            gap_after_first: 0,
+        let ammo_frame = if phobos {
+            object.ammo_pip_frame()
+        } else {
+            i32::from(stock_ammo_pip_frame())
         };
+        let empty_frame = if phobos {
+            object.empty_ammo_pip_frame()
+        } else {
+            -1
+        };
+        let start = if phobos {
+            object.ammo_pip_wrap_start_frame()
+        } else {
+            14
+        };
+        let frames = phobos_ammo_pip_frames(
+            maximum as i32,
+            filled,
+            object.pip_wrap(),
+            start,
+            ammo_frame,
+            empty_frame,
+        );
+        pips.extend(
+            frames
+                .into_iter()
+                .enumerate()
+                .map(|(slot, pip_frame)| ammo_pip(slot, frame(pip_frame))),
+        );
         return rows;
     }
     if object.pip_scale == crate::rules::object_type::PipScale::MindControl {
@@ -3381,14 +3488,14 @@ fn scale_pip_rows(
         //Canonical708C30 owns count/max rounding, including signed numeric
         //boundaries. Draw70A0B5 uses frame1 below fill, frame0 afterward.
         pips.extend(
-            (0..slots).map(|slot| pip(slot, usize::from((slot as i64) < i64::from(count)))),
+            (0..slots).map(|slot| generic_pip(slot, usize::from((slot as i64) < i64::from(count)))),
         );
         // IsOverloading4726C0 owns infinite/capacity/counter policy;
         //70A17F..1C2 adds exactly one frame3 (positive) or4 (idle).
         if let Some(manager) = manager {
             let effective = effective.unwrap_or_else(|| manager.count());
             if let Some(active) = manager.overload_pip_state(effective) {
-                pips.push(pip(slots, if active { 3 } else { 4 }));
+                pips.push(generic_pip(slots, if active { 3 } else { 4 }));
             }
         }
         return rows;
@@ -3400,11 +3507,6 @@ fn scale_pip_rows(
     //PipScale=Tiberium type, with no harvester or slave test: a Yuri Slave
     //shows the load it digs as a War Miner does.
     let bales = entity.storage_bales(sim.miner(entity.stable_id()));
-    let gems = bales
-        .iter()
-        .filter(|bale| bale.resource_type == crate::sim::miner::ResourceType::Gem)
-        .count();
-    let ore = bales.len() - gems;
     let maximum = object.pip_max(rules);
     let slots = usize::try_from(maximum).unwrap_or(0).min(PIP_ROW_LIMIT);
     //70A230..29C independently rounds Storage slot1 (gems) and (slot3+2)+0
@@ -3417,19 +3519,185 @@ fn scale_pip_rows(
             crate::sim::game_entity::rounded_pip_quantity(amount as i32, object.storage, maximum);
         usize::try_from(rounded).unwrap_or(0).min(slots)
     };
-    let gem_pips = count(gems);
-    let ore_pips = count(ore).min(slots - gem_pips);
-    pips.extend((0..slots).map(|slot| {
-        let frame = if slot < gem_pips {
-            5
-        } else if slot < gem_pips + ore_pips {
-            2
+    if !phobos {
+        let gems = bales
+            .iter()
+            .filter(|bale| bale.resource_type == crate::sim::miner::ResourceType::Gem)
+            .count();
+        let ore = bales.len() - gems;
+        let gem_pips = count(gems);
+        let ore_pips = count(ore).min(slots - gem_pips);
+        pips.extend((0..slots).map(|slot| {
+            let frame = if slot < gem_pips {
+                5
+            } else if slot < gem_pips + ore_pips {
+                2
+            } else {
+                0
+            };
+            generic_pip(slot, frame)
+        }));
+        return rows;
+    }
+    // Phobos `TechnoClass_DrawPips_Tiberium` (Hooks.Pips.cpp): a Weeder
+    // alternates `WeedFrame`/`WeedEmptyFrame`; every other type walks a
+    // per-Tiberium-type fill through `DisplayOrder`, using `Frames` for each
+    // type and `EmptyFrame` for the rest. `Pips.Tiberiums.Frames` shorter
+    // than the registry falls back to 5 for type 1 and 2 for the others,
+    // exactly the documented 2,5,2,2 stock set.
+    if object.weeder {
+        // A Weeder building reads its owner House's `+0x314` store through
+        // `GetWeedStoragePercentage` (0x004F9750), then Phobos multiplies by
+        // `maxPips` and adds 0.5 before truncating. A Weeder unit still reads
+        // its own cargo (`Tiberium.GetTotalAmount()`).
+        let full = if building {
+            let percentage = sim.houses().get(&entity.owner()).map_or(0.0, |house| {
+                house
+                    .economy()
+                    .weed_storage_percentage(rules.general.weed_capacity)
+            });
+            let rounded = (percentage * f64::from(maximum) + 0.5) as i32;
+            usize::try_from(rounded).unwrap_or(0).min(slots)
         } else {
-            0
+            count(bales.len())
         };
-        pip(slot, frame)
-    }));
+        let full_frame = frame(rules.general.pip_tiberiums_weed_frame);
+        let empty_frame = frame(rules.general.pip_tiberiums_weed_empty_frame);
+        pips.extend(
+            (0..slots)
+                .map(|slot| generic_pip(slot, if slot < full { full_frame } else { empty_frame })),
+        );
+        return rows;
+    }
+    let type_count = rules.tiberium_types.len();
+    let mut amounts = vec![0usize; type_count];
+    for bale in bales {
+        let index = usize::from(bale.tiberium_type.0);
+        if index < type_count {
+            amounts[index] += 1;
+        }
+    }
+    let counts: Vec<usize> = amounts.into_iter().map(count).collect();
+    let frames = phobos_tiberium_pip_frames(
+        &counts,
+        &rules.general.pip_tiberiums_frames,
+        rules.general.pip_tiberiums_empty_frame,
+        &rules.general.pip_tiberiums_display_order,
+        slots,
+    );
+    pips.extend(
+        frames
+            .into_iter()
+            .enumerate()
+            .map(|(slot, pip_frame)| generic_pip(slot, frame(pip_frame))),
+    );
     rows
+}
+
+/// Phobos `TechnoClass_DrawPips_Ammo` (Hooks.Pips.cpp:228..305): a nonzero
+/// `PipWrap` walks the levels backwards from `start`; otherwise the filled
+/// slots use `AmmoPipFrame` until `EmptyAmmoPipFrame` either paints the rest
+/// or, when negative, ends the row. Returns the native frames; negative
+/// frames are refused at the draw owner.
+fn phobos_ammo_pip_frames(
+    maximum: i32,
+    filled: i32,
+    pip_wrap: i32,
+    start: i32,
+    ammo_frame: i32,
+    empty_frame: i32,
+) -> Vec<i32> {
+    let maximum = maximum.max(0).min(PIP_ROW_LIMIT as i32);
+    if pip_wrap > 0 {
+        let pip_wrap = pip_wrap.min(PIP_ROW_LIMIT as i32);
+        let levels = maximum / pip_wrap - 1;
+        let mut frames = Vec::with_capacity(pip_wrap as usize);
+        for i in 0..pip_wrap {
+            let mut frame = start;
+            if levels >= 0 {
+                let mut counter = i + pip_wrap * levels;
+                let mut frame_counter = levels;
+                let mut calculate = true;
+                while counter >= filled {
+                    frame_counter -= 1;
+                    counter -= pip_wrap;
+                    if frame_counter < 0 {
+                        calculate = false;
+                        break;
+                    }
+                }
+                if calculate {
+                    frame = frame_counter + start + 1;
+                }
+            }
+            frames.push(frame);
+        }
+        return frames;
+    }
+    let mut frames = Vec::new();
+    for slot in 0..maximum {
+        if slot >= filled && empty_frame < 0 {
+            break;
+        }
+        frames.push(if slot >= filled {
+            empty_frame
+        } else {
+            ammo_frame
+        });
+    }
+    frames
+}
+
+/// Phobos `TechnoClass_DrawPips_Tiberium` (Hooks.Pips.cpp:307..424): the
+/// requested type order is cleaned of duplicates and out-of-range indices,
+/// then completed with every missing type; each slot takes one remaining
+/// bale of the first matching type, or `empty_frame`. A `frames` entry that
+/// is missing or negative falls back to 5 for type 1 and 2 otherwise.
+fn phobos_tiberium_pip_frames(
+    counts: &[usize],
+    frames: &[i32],
+    empty_frame: i32,
+    requested: &[i32],
+    slots: usize,
+) -> Vec<i32> {
+    let type_count = counts.len();
+    let requested = if requested.is_empty() {
+        &[0, 2, 3, 1][..]
+    } else {
+        requested
+    };
+    let mut order = Vec::with_capacity(type_count);
+    for &index in requested {
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        if index < type_count && !order.contains(&index) {
+            order.push(index);
+        }
+    }
+    for index in 0..type_count {
+        if !order.contains(&index) {
+            order.push(index);
+        }
+    }
+    let mut counts = counts.to_vec();
+    let mut out = Vec::with_capacity(slots);
+    for _ in 0..slots {
+        let mut chosen = None;
+        for &index in &order {
+            if counts[index] > 0 {
+                counts[index] -= 1;
+                chosen = Some(
+                    frames
+                        .get(index)
+                        .copied()
+                        .filter(|value| *value >= 0)
+                        .unwrap_or(if index == 1 { 5 } else { 2 }),
+                );
+                break;
+            }
+        }
+        out.push(chosen.unwrap_or(empty_frame));
+    }
+    out
 }
 
 /// Resolve the active cursor id for the current game state, noting it as the
@@ -4116,5 +4384,236 @@ mod tests {
         // The other arm's counter never substitutes for the object's own.
         assert_eq!(self_heal_pip(Unit, false, 1, 0), None);
         assert_eq!(self_heal_pip(Unit, false, 0, 1), Some(SelfHealPip::Units));
+    }
+
+    /// Phobos `TechnoClass_DrawPips_Ammo` (Hooks.Pips.cpp:228..305): a nonzero
+    /// `PipWrap` walks the levels backwards from `start`; otherwise the filled
+    /// slots use `AmmoPipFrame` until `EmptyAmmoPipFrame` either paints the rest
+    /// or, when negative, ends the row.
+    #[test]
+    fn phobos_ammo_pips_follow_the_wrap_level_and_empty_frame() {
+        assert_eq!(
+            super::phobos_ammo_pip_frames(3, 2, 0, 14, 13, -1),
+            [13, 13],
+            "the stock row ends at the filled slots when empty is -1"
+        );
+        assert_eq!(
+            super::phobos_ammo_pip_frames(3, 1, 0, 14, 13, 0),
+            [13, 0, 0],
+            "a zero empty frame paints every remaining slot"
+        );
+        // maximum 6 / pip_wrap 2 holds three levels: the start frame plus two.
+        assert_eq!(
+            super::phobos_ammo_pip_frames(6, 3, 2, 14, 13, -1),
+            [16, 15],
+            "the first slot has the higher level and the walk steps back"
+        );
+        assert_eq!(
+            super::phobos_ammo_pip_frames(6, 6, 2, 14, 13, -1),
+            [17, 17],
+            "a full magazine reaches the top level of the ladder"
+        );
+    }
+
+    /// Phobos `TechnoClass_DrawPips_Tiberium` (Hooks.Pips.cpp:307..424): the
+    /// requested order loses duplicate and out-of-range indices before every
+    /// missing type is appended, and a missing or negative frame falls back to
+    /// 5 for type 1 and 2 otherwise.
+    #[test]
+    fn phobos_tiberium_pips_follow_order_and_frame_fallbacks() {
+        assert_eq!(
+            super::phobos_tiberium_pip_frames(&[1, 1, 1, 1], &[3, 4, 5, 6], 0, &[1, 0, 1, 4], 8),
+            [4, 3, 5, 6, 0, 0, 0, 0],
+            "duplicate 1 and out-of-range 4 are dropped, then 2 and 3 appended"
+        );
+        assert_eq!(
+            super::phobos_tiberium_pip_frames(&[1, 1, 1, 1], &[-1, -1, -1, -1], 0, &[], 6),
+            [2, 2, 2, 5, 0, 0],
+            "the default order and the per-type fallback frames"
+        );
+        assert_eq!(
+            super::phobos_tiberium_pip_frames(&[0, 1, 1, 0], &[], 9, &[], 4),
+            [2, 5, 9, 9],
+            "an absent frame list leaves types 1 and 2 to the fallbacks"
+        );
+    }
+
+    /// The live `PipScale=Ammo` row consumes `AmmoPipSize` and
+    /// `AmmoPipOffset`; the master switch Off ignores both and keeps the
+    /// stock symbols and step.
+    #[test]
+    fn phobos_ammo_layout_consumes_the_type_size_and_offset_only_when_on() {
+        use crate::rules::ruleset::RuleSet;
+
+        let rows = |master: &str| {
+            let ini = crate::sim::arena_fixture::clear_ground_ini(&format!(
+                "[General]\nPhobos={master}\n\
+                 [AudioVisual]\nPips.Ammo.Size=7,2\n\
+                 [VehicleTypes]\n0=TEST\n[TEST]\nStrength=100\n\
+                 PipScale=Ammo\nAmmo=6\nInitialAmmo=2\n\
+                 AmmoPipFrame=21\nEmptyAmmoPipFrame=0\n\
+                 AmmoPipSize=2,1\nAmmoPipOffset=-3,4\n"
+            ));
+            let rules = RuleSet::from_ini(&ini).expect("custom ammo rules");
+            let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xA11CE);
+            let id = sim
+                .spawn_object("TEST", "Americans", 8, 8, 0, &rules)
+                .expect("ammo unit placement");
+            let entity = sim.entities().get(id).expect("placed entity");
+            super::scale_pip_rows(&sim, entity, rules.object("TEST"), &rules)
+        };
+
+        let on = rows("yes");
+        assert_eq!(on.individual.len(), 6, "six GetPipMax slots");
+        assert!(
+            on.individual
+                .iter()
+                .all(|pip| { pip.step == [2, 1] && pip.offset == [-3, 4] && pip.lift == -3 })
+        );
+        assert_eq!(
+            on.individual
+                .iter()
+                .map(|pip| pip.frame)
+                .collect::<Vec<_>>(),
+            [21, 21, 0, 0, 0, 0],
+            "two loaded rounds, then the custom empty frame"
+        );
+
+        let off = rows("no");
+        assert_eq!(
+            off.individual.len(),
+            2,
+            "the stock empty sentinel ends the row"
+        );
+        assert!(
+            off.individual
+                .iter()
+                .all(|pip| { pip.step == [4, 0] && pip.offset == [0, 0] && pip.lift == -3 })
+        );
+        assert!(
+            off.individual
+                .iter()
+                .all(|pip| pip.frame == usize::from(super::stock_ammo_pip_frame()))
+        );
+    }
+
+    /// A Weeder building's `PipScale=Tiberium` row reads its House's
+    /// `+0x314` weed store, not the building's own cargo.
+    #[test]
+    fn phobos_building_weeder_pips_read_the_house_weed_store() {
+        use crate::rules::ruleset::RuleSet;
+
+        let ini = crate::sim::arena_fixture::clear_ground_ini(
+            "[General]\nAres=yes\nPhobos=yes\nWeedCapacity=56\n\
+             [BuildingTypes]\n0=WEEDBLD\n\
+             [WEEDBLD]\nStrength=100\nWeeder=yes\nPipScale=Tiberium\nStorage=200\n",
+        );
+        let rules = RuleSet::from_ini(&ini).expect("custom weeder rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xBEEF);
+        let building = sim
+            .spawn_object("WEEDBLD", "Americans", 8, 8, 0, &rules)
+            .expect("weeder building placement");
+        let owner = sim.interner().get("Americans").expect("arena house");
+        sim.houses_mut_for_test()
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut()
+            .give_weed(28, 0, 56);
+        let entity = sim.entities().get(building).expect("placed building");
+        let rows = super::scale_pip_rows(&sim, entity, rules.object("WEEDBLD"), &rules);
+        assert_eq!(rows.individual.len(), 7, "1x1 foundation cap");
+        assert_eq!(
+            rows.individual
+                .iter()
+                .map(|pip| pip.frame)
+                .collect::<Vec<_>>(),
+            [1, 1, 1, 1, 0, 0, 0]
+        );
+    }
+
+    /// Stock 709B61 hides every Building Tiberium tail; only Ares' 709B4E
+    /// re-admits it, and Phobos' Weeder row rides that admitted tail.
+    #[test]
+    fn phobos_building_weeder_pips_need_the_ares_admission() {
+        use crate::app::presentation::frame::PresentationFrame;
+        use crate::rules::ruleset::RuleSet;
+
+        let ini_text = "[General]\nAres=yes\nPhobos=yes\nWeedCapacity=56\n\
+             [BuildingTypes]\n0=WEEDBLD\n\
+             [WEEDBLD]\nStrength=100\nWeeder=yes\nPipScale=Tiberium\nStorage=0\n";
+        let no_ares = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            &ini_text.replace("Ares=yes", "Ares=no"),
+        ))
+        .expect("Ares-off weeder rules");
+        assert!(!no_ares.ares(), "Ares=no must leave Ares off");
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(ini_text))
+            .expect("Ares Phobos weeder rules");
+        let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0xBEEF);
+        let building = sim
+            .spawn_object("WEEDBLD", "Americans", 8, 8, 0, &rules)
+            .expect("weeder building placement");
+        let owner = sim.interner().get("Americans").expect("arena house");
+        let frame = PresentationFrame::of_test(&sim, &rules);
+        let record = frame.object(building).expect("building record");
+        assert!(super::entity_status_pips_drawable(
+            &sim,
+            record,
+            Some(building),
+            Some(owner),
+            Some(&rules),
+        ));
+        assert!(!super::entity_status_pips_drawable(
+            &sim,
+            record,
+            Some(building),
+            Some(owner),
+            Some(&no_ares),
+        ));
+
+        for replacement in [("Phobos=yes", "Phobos=no"), ("Weeder=yes", "Weeder=no")] {
+            let disabled = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+                &ini_text.replace(replacement.0, replacement.1),
+            ))
+            .expect("disabled weeder rules");
+            assert!(
+                !super::entity_status_pips_drawable(
+                    &sim,
+                    record,
+                    Some(building),
+                    Some(owner),
+                    Some(&disabled),
+                ),
+                "{} must remove the Weeder row",
+                replacement.0
+            );
+        }
+
+        // Ares' 709B4E hook also gates a Refinery/ResourceDestination with
+        // Storage= on Refinery.UseStorage=.
+        let gated_text = "[General]\nAres=yes\nPhobos=yes\nWeedCapacity=56\n\
+             [BuildingTypes]\n0=WEEDBLD\n\
+             [WEEDBLD]\nStrength=100\nWeeder=yes\nPipScale=Tiberium\n\
+             Refinery=yes\nStorage=200\n";
+        let gated = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(gated_text))
+            .expect("gated weeder rules");
+        assert!(!super::entity_status_pips_drawable(
+            &sim,
+            record,
+            Some(building),
+            Some(owner),
+            Some(&gated),
+        ));
+        let use_storage = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
+            &gated_text.replace("Storage=200", "Storage=200\nRefinery.UseStorage=yes"),
+        ))
+        .expect("UseStorage weeder rules");
+        assert!(super::entity_status_pips_drawable(
+            &sim,
+            record,
+            Some(building),
+            Some(owner),
+            Some(&use_storage),
+        ));
     }
 }

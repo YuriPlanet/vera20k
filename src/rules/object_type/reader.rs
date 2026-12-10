@@ -1130,6 +1130,26 @@ impl ObjectType {
                 .unwrap_or_default(),
             pips_draw_for_all: section.read_bool("PipsDrawForAll", false),
             pip_wrap: section.read_int("PipWrap", 0),
+            ammo_pip_frame: phobos_read(|| section.read_phobos_int("AmmoPipFrame", 13)),
+            empty_ammo_pip_frame: phobos_read(|| section.read_phobos_int("EmptyAmmoPipFrame", -1)),
+            ammo_pip_wrap_start_frame: phobos_read(|| {
+                section.read_phobos_int("AmmoPipWrapStartFrame", 14)
+            }),
+            ammo_pip_size: phobos_read(|| {
+                section.read_phobos_nullable_int_pair("AmmoPipSize", None)
+            }),
+            ammo_pip_offset: phobos_read(|| section.read_phobos_int_pair("AmmoPipOffset", [0, 0])),
+            show_spawns_pips: phobos_read(|| section.read_bool("ShowSpawnsPips", true)),
+            spawns_pip_frame: phobos_read(|| section.read_phobos_int("SpawnsPipFrame", 1)),
+            empty_spawns_pip_frame: phobos_read(|| {
+                section.read_phobos_int("EmptySpawnsPipFrame", 0)
+            }),
+            spawns_pip_size: phobos_read(|| {
+                section.read_phobos_nullable_int_pair("SpawnsPipSize", None)
+            }),
+            spawns_pip_offset: phobos_read(|| {
+                section.read_phobos_int_pair("SpawnsPipOffset", [0, 0])
+            }),
             unit_absorb: section.read_bool("UnitAbsorb", false),
             infantry_absorb: section.read_bool("InfantryAbsorb", false),
             grinding: section.read_bool("Grinding", false),

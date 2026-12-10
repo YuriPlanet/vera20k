@@ -317,6 +317,7 @@ fn virtual_purifier_wrap_and_saved_payment_use_native_inputs() {
             scene.refinery,
             slot,
             bales,
+            None,
         );
         let owner = sim.interner.get("Americans").unwrap();
         assert_eq!(
