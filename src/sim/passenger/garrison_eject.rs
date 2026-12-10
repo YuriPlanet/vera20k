@@ -318,11 +318,12 @@ fn place_garrison_passenger_at_cell(
         // 45811B..45813E: Scatter completes first, then Remove(-1,0)
         // and QueueMission(Hunt,0). Do not replace Scatter with Hunt.
         let placement_scope_depth = sim.object_placement_scope_depth();
-        sim.team_script_vm.leave_team(
+        crate::sim::teams::leave_team(
             placement_scope_depth,
             &mut sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.session,
+            &mut *sim.team_script_vm,
             &sim.houses,
             &mut sim.trigger_runtime,
             passenger_id,

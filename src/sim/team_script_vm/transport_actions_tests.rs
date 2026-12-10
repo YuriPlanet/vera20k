@@ -941,23 +941,8 @@ impl OracleTeam {
 fn load_onto_transport_matches_the_original() {
     for (case, row) in oracle_rows("load").iter().enumerate() {
         let mut team = OracleTeam::new(row, 14);
-        team_action_load_onto_transport(
-            &team.sim.substrate.occupancy,
-            &mut team.sim.substrate.entities,
-            &team.sim.substrate.miners,
-            &mut team.sim.substrate.call_follow_ups,
-            &team.sim.substrate.voxel_anims,
-            &team.sim.interner,
-            &team.sim.terrain_objects,
-            &team.sim.session,
-            &team.sim.object_placement_scope,
-            &team.sim.house_alliances,
-            team.sim.team_script_vm.vm_mut(),
-            &team.sim.houses,
-            &team.sim.map,
-            team.team,
-            &team.rules,
-        );
+        team.sim
+            .team_action_load_onto_transport(team.team, &team.rules);
         // `team_run_action` applies the action's notes right after it.
         team.sim
             .apply_call_follow_ups(&team.rules, &mut FrameEffects::default());

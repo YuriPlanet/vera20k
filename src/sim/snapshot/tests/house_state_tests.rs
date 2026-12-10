@@ -3,7 +3,7 @@
 //! difficulty and extra registered Houses.
 
 use super::*;
-use crate::sim::team_script_vm::suspend_teams_for_base_defense;
+use crate::sim::teams::suspend_teams_for_base_defense;
 use crate::sim::world::flag_house_to_die;
 
 #[test]
@@ -346,11 +346,11 @@ fn gsi_04_05_house_and_techno_base_defense_state_roundtrip_with_hash() {
     );
     let resources = crate::sim::runtime::SimResources::empty();
     suspend_teams_for_base_defense(
-        &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
+        &mut sim.substrate.entities,
         &mut sim.substrate.call_follow_ups,
         &sim.session,
         &sim.object_placement_scope,
-        sim.team_script_vm.vm_mut(),
+        &mut *sim.team_script_vm,
         &sim.houses,
         &mut sim.trigger_runtime,
         owner,

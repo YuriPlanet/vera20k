@@ -123,11 +123,12 @@ pub(crate) fn begin_megamission_retask(
     // Native4C735D..4C7380: Foot membership removal without an idle
     // order, except Unload. The existing Team owner checks membership.
     if foot && mission != MissionType::Unload {
-        teams.leave_team(
+        crate::sim::teams::leave_team(
             object_placement_scope.depth(),
             &mut substrate.entities,
             &mut substrate.call_follow_ups,
             session,
+            &mut *teams,
             houses,
             &mut *triggers,
             id,

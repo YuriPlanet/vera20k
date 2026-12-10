@@ -534,11 +534,12 @@ impl IdleHost for WorldIdle<'_> {
 
     fn leave_team(&mut self) {
         let placement_scope_depth = self.sim.object_placement_scope_depth();
-        self.sim.team_script_vm.leave_team(
+        crate::sim::teams::leave_team(
             placement_scope_depth,
             &mut self.sim.substrate.entities,
             &mut self.sim.substrate.call_follow_ups,
             &self.sim.session,
+            &mut *self.sim.team_script_vm,
             &self.sim.houses,
             &mut self.sim.trigger_runtime,
             self.id,

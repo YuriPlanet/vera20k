@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::sim::components::DriveCoord;
-use crate::sim::team_script_vm::team_ai::team_member_join_up;
 
 impl Simulation {
     /// `Coordinate_Move @ 0x006EBAD0`: moves the team to its move target
@@ -87,25 +86,7 @@ impl Simulation {
                 let mut initiated = team.member_initiated(position, member);
                 let mut stray = base_stray;
                 if member_awaits_join_up(entity, initiated, self.object_placement_scope_active()) {
-                    let sent = team_member_join_up(
-                        &self.substrate.occupancy,
-                        &mut self.substrate.entities,
-                        &self.substrate.miners,
-                        &mut self.substrate.call_follow_ups,
-                        &self.substrate.voxel_anims,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.object_placement_scope,
-                        &self.house_alliances,
-                        self.team_script_vm.vm_mut(),
-                        &self.houses,
-                        &self.map,
-                        team_id,
-                        position,
-                        member,
-                        rules,
-                    );
+                    let sent = self.team_member_join_up(team_id, position, member, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                     cached_focus = None;
                     if sent {
@@ -216,21 +197,7 @@ impl Simulation {
                                     == Some(true)
                         });
                         if !still_moving && entity.attack_target.target().is_none() {
-                            team_member_set_destination(
-                                &self.substrate.entities,
-                                &mut self.substrate.call_follow_ups,
-                                &self.substrate.voxel_anims,
-                                &self.interner,
-                                &self.terrain_objects,
-                                &self.session,
-                                &self.house_alliances,
-                                &self.houses,
-                                self.map.resolved_terrain.as_ref(),
-                                self.map.overlay_grid.as_ref(),
-                                member,
-                                None,
-                                rules,
-                            );
+                            self.team_member_set_destination(member, None, rules);
                             self.apply_call_follow_ups(rules, frame_effects);
                             crate::sim::world::enter_idle_mode(
                                 self,
@@ -253,20 +220,7 @@ impl Simulation {
                         }
                         //6EBDF3..6EBE0D recalls an automatic coil charger: the
                         //class setter clears its target before Move/Commence.
-                        team_member_clear_target(
-                            &self.substrate.entities,
-                            &mut self.substrate.call_follow_ups,
-                            &self.substrate.voxel_anims,
-                            &self.interner,
-                            &self.terrain_objects,
-                            &self.session,
-                            &self.house_alliances,
-                            &self.houses,
-                            self.map.resolved_terrain.as_ref(),
-                            self.map.overlay_grid.as_ref(),
-                            member,
-                            rules,
-                        );
+                        self.team_member_clear_target(member, rules);
                         self.apply_call_follow_ups(rules, frame_effects);
                         cached_focus = None;
                         let Some(recalled) = self.substrate.entities.get(member) else {
@@ -275,27 +229,8 @@ impl Simulation {
                         entity = recalled;
                     }
                     if entity.mission.effective() != MissionId::from_known(MissionType::Move) {
-                        team_member_queue_mission(
-                            &self.substrate.occupancy,
-                            &mut self.substrate.entities,
-                            &self.substrate.miners,
-                            &self.interner,
-                            &self.houses,
-                            self.map.resolved_terrain.as_ref(),
-                            self.session.binary_frame(),
-                            member,
-                            MissionType::Move,
-                            rules,
-                        );
-                        team_member_commence(
-                            &mut self.substrate,
-                            &self.interner,
-                            &self.houses,
-                            self.map.resolved_terrain.as_ref(),
-                            self.session.binary_frame(),
-                            member,
-                            rules,
-                        );
+                        self.team_member_queue_mission(member, MissionType::Move, rules);
+                        self.team_member_commence(member, rules);
                         cached_focus = None;
                         let Some(moving) = self.substrate.entities.get(member) else {
                             continue;
@@ -303,21 +238,7 @@ impl Simulation {
                         entity = moving;
                     }
                     if entity.navigation.nav_com().is_none() {
-                        team_member_set_destination(
-                            &self.substrate.entities,
-                            &mut self.substrate.call_follow_ups,
-                            &self.substrate.voxel_anims,
-                            &self.interner,
-                            &self.terrain_objects,
-                            &self.session,
-                            &self.house_alliances,
-                            &self.houses,
-                            self.map.resolved_terrain.as_ref(),
-                            self.map.overlay_grid.as_ref(),
-                            member,
-                            Some(focus),
-                            rules,
-                        );
+                        self.team_member_set_destination(member, Some(focus), rules);
                         self.apply_call_follow_ups(rules, frame_effects);
                         cached_focus = None;
                         let Some(sent) = self.substrate.entities.get(member) else {
@@ -360,21 +281,7 @@ impl Simulation {
                     }) || (entity.navigation.nav_com().is_none() && balloon_hover);
                     finished = false;
                     if resend {
-                        team_member_set_destination(
-                            &self.substrate.entities,
-                            &mut self.substrate.call_follow_ups,
-                            &self.substrate.voxel_anims,
-                            &self.interner,
-                            &self.terrain_objects,
-                            &self.session,
-                            &self.house_alliances,
-                            &self.houses,
-                            self.map.resolved_terrain.as_ref(),
-                            self.map.overlay_grid.as_ref(),
-                            member,
-                            Some(focus),
-                            rules,
-                        );
+                        self.team_member_set_destination(member, Some(focus), rules);
                         self.apply_call_follow_ups(rules, frame_effects);
                         cached_focus = None;
                         let Some(resent) = self.substrate.entities.get(member) else {

@@ -209,11 +209,12 @@ impl Simulation {
         // `0x004DE604`: then the object leaves its team.
         if foot {
             let placement_scope_depth = self.object_placement_scope_depth();
-            self.team_script_vm.leave_team(
+            crate::sim::teams::leave_team(
                 placement_scope_depth,
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 &self.session,
+                &mut *self.team_script_vm,
                 &self.houses,
                 &mut self.trigger_runtime,
                 stable_id,
@@ -800,11 +801,12 @@ fn entity_destructor_leave_team(
     {
         houses.request_house_tech_tree_recheck(owner);
     }
-    teams.leave_team(
+    crate::sim::teams::leave_team(
         object_placement_scope.depth(),
         entities,
         call_follow_ups,
         session,
+        &mut *teams,
         houses,
         triggers,
         stable_id,

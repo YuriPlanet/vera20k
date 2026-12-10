@@ -3950,11 +3950,12 @@ fn commit_fire_bookkeeping(
                 rules,
             );
             let placement_scope_depth = world.object_placement_scope_depth();
-            world.team_script_vm.leave_team(
+            crate::sim::teams::leave_team(
                 placement_scope_depth,
                 &mut world.substrate.entities,
                 &mut world.substrate.call_follow_ups,
                 &world.session,
+                &mut *world.team_script_vm,
                 &world.houses,
                 &mut world.trigger_runtime,
                 drainer_id,

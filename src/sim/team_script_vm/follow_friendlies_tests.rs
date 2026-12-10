@@ -78,28 +78,7 @@ impl Fixture {
     }
 
     fn center(&mut self) -> Option<TeamTarget> {
-        team_calc_center(
-            self.sim.playfield_bounds(),
-            self.sim.object_placement_scope_depth(),
-            &self.sim.substrate.occupancy,
-            &self.sim.substrate.raw_cell_occupation,
-            &self.sim.substrate.entities, &self.sim.substrate.slave_managers,
-            &self.sim.substrate.voxel_anims,
-            &self.sim.interner,
-            &self.sim.type_tech_levels,
-            &self.sim.terrain_objects,
-            &self.sim.session,
-            &self.sim.debug_tools,
-            &self.sim.fog,
-            &self.sim.house_alliances,
-            self.sim.team_script_vm.vm_mut(),
-            &self.sim.houses,
-            self.sim.map.resolved_terrain.as_ref(),
-            self.sim.map.overlay_grid.as_ref(),
-            &self.sim.ares_firestorm,
-            self.team,
-            &self.rules,
-        );
+        self.sim.team_calc_center(self.team, &self.rules);
         self.sim.team_script_vm.vm().team(self.team).unwrap().zone
     }
 

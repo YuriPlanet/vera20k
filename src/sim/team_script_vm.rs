@@ -10,8 +10,8 @@
 //! running weights. It owns each team's member list (`+0x54`) and, derived
 //! from those, each member's team (`FootClass+0x5D4`).
 //!
-//! - `membership`: `Can_Add`, `Add_Member`, `Remove_Member` and `Recruit`,
-//!   with the destructor's member release and the base-defense suspension.
+//! - `membership`: `Can_Add`, `Add_Member` and `Recruit`, with the
+//!   destructor; the roster's side of `Remove_Member` is in `roster`.
 //! - `team_ai`: each team's update (`TeamClass::AI @ 0x006E9140`) up to its
 //!   script step, with `Recalc`, `Calc_Center`, `Regroup`, the
 //!   under-strength retreat and a member's damage report.
@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(any(test, feature = "test-support"))]
 use crate::rules::locomotor_type::MovementZone;
+#[cfg(test)]
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::rule_policy::TeamLimitScope;
 use crate::rules::ruleset::GeneralRules;
@@ -56,6 +57,7 @@ mod super_actions;
 pub mod team_ai;
 mod team_array;
 
+pub use crate::sim::teams::member_type_identity;
 pub(crate) use crate::sim::teams::{
     SavedTeams, TASK_FORCE_SLOTS, TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamDefinitions,
     TeamMemberTypeIdentity, TeamScriptAction, TeamScriptDefinition, TeamTaskForceDefinition,
@@ -73,7 +75,7 @@ pub(crate) use membership::destroy_team;
 pub(crate) use membership::team_can_add;
 pub(crate) use membership::team_type_can_recruit;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use membership::{suspend_teams_for_base_defense, team_add_member};
+pub(crate) use membership::team_add_member;
 pub use reinforcements::create_team;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use reinforcements::trigger_create_team;
@@ -1868,24 +1870,6 @@ impl TeamScriptVm {
         team.members = members;
         self.teams.insert(id, team);
         id
-    }
-}
-
-/// An object's TechnoType identity (`vt+0x88`), as TaskForce entries name
-/// types.
-pub fn member_type_identity(
-    entity: &crate::sim::game_entity::GameEntity,
-) -> TeamMemberTypeIdentity {
-    use crate::map::entities::EntityCategory;
-    let category = match entity.category() {
-        EntityCategory::Infantry => ObjectCategory::Infantry,
-        EntityCategory::Unit => ObjectCategory::Vehicle,
-        EntityCategory::Aircraft => ObjectCategory::Aircraft,
-        EntityCategory::Structure => ObjectCategory::Building,
-    };
-    TeamMemberTypeIdentity {
-        category,
-        id: entity.type_ref(),
     }
 }
 
