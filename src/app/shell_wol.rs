@@ -25,7 +25,7 @@ pub(super) use live_service::match_returned;
 pub(crate) use live_service::LauncherSignIn;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
-pub(crate) use live_service::{gallery_categories_get, lobby_get};
+pub(crate) use live_service::lobby_get;
 pub(crate) mod lobby;
 mod lobby_phrases;
 mod login;
@@ -889,7 +889,7 @@ impl App {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -930,7 +930,7 @@ impl App {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -954,7 +954,7 @@ impl App {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -1043,7 +1043,7 @@ impl App {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -1069,7 +1069,7 @@ impl App {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -1097,7 +1097,7 @@ impl App {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
@@ -1125,7 +1125,7 @@ impl App {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -1152,7 +1152,7 @@ impl App {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -1179,7 +1179,7 @@ impl App {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -1194,7 +1194,7 @@ impl App {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     let step = quick_match::mouse(
                         &mut state.frontend,
@@ -1220,7 +1220,7 @@ impl App {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -1250,7 +1250,7 @@ impl App {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -1276,7 +1276,7 @@ impl App {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -1365,7 +1365,7 @@ impl App {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let step = quick_match::cancel(
                     &mut state.frontend,

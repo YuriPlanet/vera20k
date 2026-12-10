@@ -2299,7 +2299,7 @@ const LOCK_CURSOR_KEY: &str = "LockCursorInMatch";
 /// `VERA20K_LOCK_CURSOR=on|off` elsewhere. `None` leaves the profile's.
 fn lock_cursor_override() -> Option<bool> {
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    return crate::web::lock_cursor_override();
+    return crate::web::host::lock_cursor_override();
     #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
     match std::env::var("VERA20K_LOCK_CURSOR")
         .unwrap_or_default()

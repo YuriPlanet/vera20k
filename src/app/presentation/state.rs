@@ -66,8 +66,7 @@ pub(crate) struct MatchPresentationState {
     /// This match's Ares `GraphicalText.Image/Palette` overlay art, rebuilt
     /// with the incoming world like the sidebar chrome. `None` keeps the
     /// process InitGame GRFXTXT art.
-    pub(crate) outcome_banner_side_art:
-        Option<crate::app::presentation::outcome_banner::OutcomeBannerArt>,
+    pub(crate) outcome_banner_side_art: Option<crate::app::outcome_banner_art::OutcomeBannerArt>,
     /// This match's Ares `Text.*` superweapon status labels (hook 6CC2B0),
     /// resolved once with the incoming world: its Rules and the process
     /// string table stay fixed for the match. `None` unless Ares plays in

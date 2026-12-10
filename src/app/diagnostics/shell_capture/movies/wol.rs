@@ -1729,7 +1729,7 @@ fn press_header(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let view = setup_view(
         &state.renderer,
@@ -1753,7 +1753,7 @@ fn press_header(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,
@@ -1779,7 +1779,7 @@ fn setup_button(state: &mut AppState, id: u16) -> Result<()> {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let rect = crate::app::input::multiplayer_setup::layout(
         &state.renderer,

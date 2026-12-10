@@ -81,7 +81,7 @@ impl App {
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             settings,
             mode,
@@ -195,7 +195,7 @@ impl App {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let rows = Self::saved_game_browser_rows(
             &state.platform,
@@ -421,7 +421,7 @@ impl App {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 // The box may be the main-menu page's, so the rows follow that
                 // browser's own mode rather than the in-game layout's.
@@ -546,7 +546,7 @@ impl App {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let rows = Self::saved_game_browser_rows(
                     &state.platform,
@@ -712,7 +712,7 @@ impl App {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -755,7 +755,7 @@ impl App {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let Some(layout) = Self::saved_game_layout(
             &state.platform,
@@ -816,7 +816,7 @@ impl App {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let Some(layout) = Self::saved_game_layout(
             &state.platform,

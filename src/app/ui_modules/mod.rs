@@ -836,7 +836,7 @@ pub(crate) fn render_frame(state: &mut AppState) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let selected = crate::app::input::dispatch::selected_in_order(&state.match_state, rules);
     let playback = state.match_state.match_diagnostics.is_replay_playback();
@@ -979,7 +979,7 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1013,7 +1013,7 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,

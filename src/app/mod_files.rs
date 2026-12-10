@@ -18,6 +18,18 @@ use std::sync::mpsc::{Receiver, channel};
 
 use crate::util::file_system;
 
+/// `{files}` in a box naming the changed game files: the body is a few
+/// lines, so it names the first three files and counts the rest, which the
+/// startup log lists, as `(+2)`, which needs no translation.
+pub(crate) fn changed_files_text(files: &[String]) -> String {
+    const NAMED: usize = 3;
+    let named = files[..files.len().min(NAMED)].join(", ");
+    match files.len().saturating_sub(NAMED) {
+        0 => named,
+        more => format!("{named} (+{more})"),
+    }
+}
+
 /// The list's file in a mod's folder.
 pub(crate) const LIST_NAME: &str = "mod-files.txt";
 /// The list's first line. A later form of the list gets another number, and

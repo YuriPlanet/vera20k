@@ -177,7 +177,7 @@ pub(crate) fn user_joined(state: &mut AppState, name: String) -> anyhow::Result<
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -226,7 +226,7 @@ fn departed(state: &mut AppState, name: &str, operator: bool, tell: bool) -> any
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -257,7 +257,7 @@ fn departed(state: &mut AppState, name: &str, operator: bool, tell: bool) -> any
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         service::tell_room(
             &state.renderer,
@@ -564,7 +564,7 @@ pub(crate) fn user_kicked(state: &mut AppState, name: &str, line: String) -> any
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         crate::app::shell_lan::append_room_chat(
             &state.renderer,
@@ -606,7 +606,7 @@ pub(crate) fn local_left(state: &mut AppState) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -907,7 +907,7 @@ pub(crate) fn verify_pointer(state: &mut AppState, down: Option<bool>) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,

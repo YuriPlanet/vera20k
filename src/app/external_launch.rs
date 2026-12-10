@@ -316,7 +316,7 @@ impl ExternalLaunch {
             progress.match_started = Some(now);
             progress.frame_cost = FrameCost::requested();
             #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-            crate::web::status("spawn:match_started");
+            crate::web::host::status("spawn:match_started");
         }
         progress.match_last = Some(now);
         // A line every 900 frames, so a hidden launch's log shows it plays

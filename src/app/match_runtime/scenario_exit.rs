@@ -260,6 +260,20 @@ pub(crate) struct ScenarioExitTick {
     pub finished: bool,
 }
 
+impl ScenarioExitTick {
+    pub(crate) fn audio_step(&self) -> crate::app::audio_runtime::ExitAudioStep {
+        let play_theme = match &self.after_cleanup {
+            Some(ScenarioExitAudioAction::PlayTheme(theme)) => Some(theme.clone()),
+            None => None,
+        };
+        crate::app::audio_runtime::ExitAudioStep {
+            fade_sound_master: self.fade_sound_master,
+            clear_sounds: self.clear_sounds,
+            play_theme,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ScenarioExitAudioAction {
     /// The theme the score dialog starts: the side's own name under Ares,

@@ -2,16 +2,7 @@
 //! lookup, the owner-draw button label clip, the software cursor sprite and
 //! one RGB565-presented composition pass.
 
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
-use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::shell_layout::ShellLayout;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
-use crate::app::state::PlatformState;
 use crate::render::batch::{BatchTexture, SpriteInstance};
 use crate::render::shell_surface_present::SurfaceEffects;
 use crate::render::shell_text::ShellTextDraw;
@@ -27,129 +18,6 @@ pub(crate) fn owner_draw_button_label_rect(rect: RectPx, pressed: bool) -> RectP
         (rect.w - 2 - dx).max(0),
         (rect.h - dy).max(0),
     )
-}
-
-/// The cursor a page draws. A message box over the page draws it above itself
-/// instead ([`top_software_cursor`]).
-pub(crate) fn software_cursor<'a, R>(
-    platform: &mut PlatformState,
-    renderer: &RendererState,
-    shell_art: &ShellArt,
-    frontend: &FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
-    shell_layout: &ShellLayout,
-    match_state: &'a mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &'a crate::app::shell_rules::ShellRules,
-    settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
-    depth: f32,
-) -> Option<(&'a BatchTexture, SpriteInstance)> {
-    use crate::app::input::precedence::{ModalPage, modal_page};
-    if modal_page(
-        platform,
-        renderer,
-        shell_art,
-        frontend,
-        movie_player,
-        movies,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-        settings,
-        saved_games,
-    ) == Some(ModalPage::ShellMessageBox)
-    {
-        return None;
-    }
-    top_software_cursor(
-        platform,
-        renderer,
-        shell_art,
-        frontend,
-        movie_player,
-        movies,
-        shell_layout,
-        match_state,
-        rules_source,
-        shell_rules,
-        settings,
-        saved_games,
-        depth,
-    )
-}
-
-/// Default software cursor in screen space (camera at the origin): the raw
-/// pointer minus the hotspot, sized to the current animation frame and grown
-/// with a fitted menu's art, drawn from the sequence's frame-0 texture. `None`
-/// without a software cursor.
-pub(crate) fn top_software_cursor<'a, R>(
-    platform: &mut PlatformState,
-    renderer: &RendererState,
-    shell_art: &ShellArt,
-    frontend: &FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
-    shell_layout: &ShellLayout,
-    match_state: &'a mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &'a crate::app::shell_rules::ShellRules,
-    settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
-    depth: f32,
-) -> Option<(&'a BatchTexture, SpriteInstance)> {
-    // Outside the client area, or over an inactive window, the system arrow
-    // owns the pointer; mouse.shp would otherwise stay painted next to it.
-    if !platform.owns_pointer() {
-        return None;
-    }
-    let cursor = match_state.match_presentation.shell_cursor()?;
-    // Shell screens (menu, skirmish setup, score) only ever show the default
-    // arrow, which is a single static frame.
-    let sequence = cursor.get(crate::app::types::CursorId::Default)?;
-    let frame = sequence.frames.get(
-        match_state
-            .input
-            .software_cursor_frame_index(crate::app::types::CursorId::Default, sequence)?,
-    )?;
-    if crate::app::input::hardware_cursor::takes_shell_cursor(
-        platform,
-        renderer,
-        &frontend.screen,
-        &match_state.input,
-    ) {
-        return None;
-    }
-    let texture = &sequence.frames.first()?.texture;
-    let scale = crate::app::frontend::shell_layout::menu_cursor_scale(
-        platform,
-        renderer,
-        shell_art,
-        frontend,
-        movie_player,
-        movies,
-        shell_layout,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-        settings,
-        saved_games,
-    );
-    Some((
-        texture,
-        SpriteInstance {
-            position: [
-                match_state.input.cursor_x - sequence.hotspot[0] * scale,
-                match_state.input.cursor_y - sequence.hotspot[1] * scale,
-            ],
-            size: [frame.width * scale, frame.height * scale],
-            uv_origin: [0.0, 0.0],
-            uv_size: [1.0, 1.0],
-            depth,
-            tint: [1.0, 1.0, 1.0],
-            alpha: 1.0,
-            ..Default::default()
-        },
-    ))
 }
 
 /// Sprites that share one texture.

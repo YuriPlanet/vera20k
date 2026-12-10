@@ -180,7 +180,7 @@ impl AppAudioRuntime {
         &mut self,
         channels: std::num::NonZero<u16>,
         rate: std::num::NonZero<u32>,
-    ) -> Option<crate::app::diagnostics::replay_video::audio::ReplayAudioCapture> {
+    ) -> Option<crate::app::replay_audio::ReplayAudioCapture> {
         let sfx = self
             .sfx_player
             .as_mut()
@@ -192,14 +192,12 @@ impl AppAudioRuntime {
         if sfx.is_none() && music.is_none() {
             return None;
         }
-        Some(
-            crate::app::diagnostics::replay_video::audio::ReplayAudioCapture::new(
-                sfx,
-                music,
-                channels.get(),
-                rate.get(),
-            ),
-        )
+        Some(crate::app::replay_audio::ReplayAudioCapture::new(
+            sfx,
+            music,
+            channels.get(),
+            rate.get(),
+        ))
     }
 
     pub(crate) fn movie_mixer(&self) -> Option<&rodio::mixer::Mixer> {
@@ -623,15 +621,15 @@ impl AppAudioRuntime {
     /// select SCORE, INTRO or the next scenario. Source: original instructions.
     pub(crate) fn apply_scenario_exit_tick(
         &mut self,
-        tick: &crate::app::match_runtime::scenario_exit::ScenarioExitTick,
+        step: &ExitAudioStep,
         assets: Option<&AssetManager>,
         wall_ms: u64,
     ) {
-        if tick.fade_sound_master {
+        if step.fade_sound_master {
             self.master_groups.sound_master.set_target(0, wall_ms);
             self.service_master_groups(wall_ms);
         }
-        if tick.clear_sounds {
+        if step.clear_sounds {
             if let Some(player) = self.sfx_player.as_mut() {
                 player.stop_all();
             }
@@ -641,12 +639,10 @@ impl AppAudioRuntime {
         // restored: 5C9B10 (multiplayer), original gamemd.exe, or the side's
         // name under the hook at 0x5C9B75. Campaign WM_INIT selects its theme
         // after the Win movie in open_campaign_score_page.
-        if let Some(crate::app::match_runtime::scenario_exit::ScenarioExitAudioAction::PlayTheme(
-            theme,
-        )) = &tick.after_cleanup
+        if let Some(theme) = step.play_theme.as_deref()
             && let Some(assets) = assets
         {
-            let _ = self.play_theme(&theme, assets, wall_ms);
+            let _ = self.play_theme(theme, assets, wall_ms);
         }
     }
 
@@ -709,14 +705,22 @@ impl AppAudioRuntime {
     }
 }
 
+/// Audio teardown instructions emitted by a scenario exit tick.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ExitAudioStep {
+    pub(crate) fade_sound_master: bool,
+    pub(crate) clear_sounds: bool,
+    pub(crate) play_theme: Option<String>,
+}
+
 /// InitSideMixFiles534FAC / LoadContent67E761 bind saved Scenario.Side,
 /// not the separately restored current House. Only successful adoption calls
 /// here; reset retains the outgoing cache until this explicit replacement.
 pub(crate) fn bind_match_eva_context(
-    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    runtime: Option<&crate::sim::runtime::SimRuntime>,
     audio: &mut AppAudioRuntime,
 ) {
-    if let (Some(runtime), Some(sfx)) = (sim_runtime.runtime(), audio.sfx_player.as_mut()) {
+    if let (Some(runtime), Some(sfx)) = (runtime, audio.sfx_player.as_mut()) {
         sfx.set_eva_side(
             runtime.simulation.session().scenario_side(),
             &runtime.resources.rules,
@@ -728,18 +732,19 @@ pub(crate) fn bind_match_eva_context(
 /// start or saved load. Native reads live House/Side state; the Rust projection
 /// must not keep the previous map's local side or registry indices.
 pub(crate) fn bind_match_theme_context(
-    match_state: &crate::app::match_runtime::state::MatchState,
+    runtime: Option<&crate::sim::runtime::SimRuntime>,
+    local_player_owner: Option<&str>,
     process_assets: &crate::app::process_assets::ProcessAssets,
     audio: &mut AppAudioRuntime,
 ) {
     if let Some(assets) = process_assets.manager() {
         audio.initialize_theme(assets);
     }
-    let Some(runtime) = match_state.sim_runtime.runtime() else {
+    let Some(runtime) = runtime else {
         return;
     };
     let simulation = &runtime.simulation;
-    let local_side = match_state.local_player_owner().and_then(|owner| {
+    let local_side = local_player_owner.and_then(|owner| {
         crate::sim::house_state::house_state_for_owner(
             simulation.houses(),
             owner,
@@ -1013,15 +1018,27 @@ mod tests {
         let before = runtime.theme.saved_slots();
         assert_eq!(before, [0, -1]);
         let mut exit = ScenarioExitCascade::start(0, ScenarioExitDestination::CampaignDefeat);
-        runtime.apply_scenario_exit_tick(&exit.tick(0, false, false), Some(&assets), 0);
+        runtime.apply_scenario_exit_tick(
+            &exit.tick(0, false, false).audio_step(),
+            Some(&assets),
+            0,
+        );
         let moving = runtime.sound_master_moving();
-        runtime.apply_scenario_exit_tick(&exit.tick(500, moving, false), Some(&assets), 500);
+        runtime.apply_scenario_exit_tick(
+            &exit.tick(500, moving, false).audio_step(),
+            Some(&assets),
+            500,
+        );
         // GameExit__Defeat glides only the effects master (0x00685715); the
         // Theme stream keeps playing at full.
         assert_eq!(runtime.master_groups.sound_master.value(), 0x2000);
         assert_eq!(runtime.theme.saved_slots(), before);
         let moving = runtime.sound_master_moving();
-        runtime.apply_scenario_exit_tick(&exit.tick(1_000, moving, false), Some(&assets), 1_000);
+        runtime.apply_scenario_exit_tick(
+            &exit.tick(1_000, moving, false).audio_step(),
+            Some(&assets),
+            1_000,
+        );
         assert_eq!(runtime.master_groups.sound_master.value(), 0x4000);
         assert_eq!(
             runtime.theme.saved_slots(),
@@ -1042,8 +1059,16 @@ mod tests {
                 model: crate::ui::score_shell::ScoreScreenModel::default(),
             },
         );
-        runtime.apply_scenario_exit_tick(&score.tick(3_000, false, false), Some(&assets), 3_000);
-        runtime.apply_scenario_exit_tick(&score.tick(3_000, false, false), Some(&assets), 3_000);
+        runtime.apply_scenario_exit_tick(
+            &score.tick(3_000, false, false).audio_step(),
+            Some(&assets),
+            3_000,
+        );
+        runtime.apply_scenario_exit_tick(
+            &score.tick(3_000, false, false).audio_step(),
+            Some(&assets),
+            3_000,
+        );
         assert_eq!(
             runtime.theme.current_song(),
             2,

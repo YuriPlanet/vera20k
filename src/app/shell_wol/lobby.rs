@@ -1402,7 +1402,7 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             message_line(
                 &mut state.frontend,
@@ -1431,7 +1431,7 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         crate::app::shell_lan::append_chat(
             &state.renderer,
@@ -1583,7 +1583,7 @@ fn room_not_returned(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -1659,7 +1659,7 @@ fn room_reopened(state: &mut AppState, joined: WolJoined) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         message_line(
             &mut state.frontend,
@@ -1836,7 +1836,7 @@ fn host_changed(state: &mut AppState, name: String, channel: Option<WolChannel>)
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let join = selected_admits(
             &mut state.frontend,
@@ -1864,7 +1864,7 @@ fn host_changed(state: &mut AppState, name: String, channel: Option<WolChannel>)
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         room_line(
             &mut state.frontend,
@@ -1885,7 +1885,7 @@ fn host_changed(state: &mut AppState, name: String, channel: Option<WolChannel>)
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     room_line(
         &mut state.frontend,
@@ -2548,7 +2548,7 @@ fn leave_finished(state: &mut AppState, left: bool) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         left_channel(
             &mut state.frontend,
@@ -2569,7 +2569,7 @@ fn leave_finished(state: &mut AppState, left: bool) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             state.process_assets.audio_catalog(),
             &mut state.audio.sfx_player,
@@ -2708,7 +2708,7 @@ fn join_failed_locally(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -2853,7 +2853,7 @@ fn begin_join(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
         renderer,
@@ -2881,7 +2881,7 @@ fn begin_join(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -3013,7 +3013,7 @@ fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         message_line(
             &mut state.frontend,
@@ -3034,7 +3034,7 @@ fn join_next_room(state: &mut AppState) -> Option<ClientStep> {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             admission_refused(
                 &mut state.frontend,
@@ -3954,7 +3954,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             let admitted = admit_row(
                 &mut state.frontend,
@@ -4018,7 +4018,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             send_chat(
                 &mut state.frontend,
@@ -4040,7 +4040,7 @@ pub(super) fn dispatch(state: &mut AppState, action: WolLobbyAction) -> Option<C
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             send_emote(
                 &mut state.frontend,
@@ -4254,7 +4254,7 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 left_channel(
                     &mut state.frontend,
@@ -4275,7 +4275,7 @@ pub(super) fn box_command(state: &mut AppState, answer: usize) -> Option<ClientS
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -4404,7 +4404,7 @@ pub(super) fn poll(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,

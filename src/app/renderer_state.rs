@@ -20,7 +20,7 @@ pub(crate) struct RendererState {
     pub(crate) terrain_draw_renderer: crate::render::terrain_draw::TerrainDrawRenderer,
     /// Logs each frame's render pass and submission counts while they are
     /// new or growing, for a player's log of a GPU that cannot keep up.
-    pub(crate) pass_log: crate::app::presentation::render::FramePassLog,
+    pub(crate) pass_log: FramePassLog,
     pub(crate) combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
     /// Process GPU resources for the native final client-pixel shake copy.
     pub(crate) screen_presentation: crate::render::screen_presentation::ScreenPresentationPass,
@@ -49,17 +49,16 @@ pub(crate) struct RendererState {
     /// in its style and the bundled fonts behind them, drawn in whole pixels.
     pub(crate) bit_font: BitFont,
     /// A zoomed match's text and cursor at the window's own pixels.
-    pub(crate) window_ui: crate::app::presentation::window_ui::WindowUi,
+    pub(crate) window_ui: crate::app::window_ui_surface::WindowUi,
     /// InitGame52C1EF..52C302's immutable GRFXTXT.SHP/PAL result surface.
-    pub(crate) outcome_banner_art:
-        Option<crate::app::presentation::outcome_banner::OutcomeBannerArt>,
+    pub(crate) outcome_banner_art: Option<crate::app::outcome_banner_art::OutcomeBannerArt>,
     /// This frame's posed bodies and declared models.
     pub(crate) unit_frame: UnitFrameCaches,
     /// Previous presented pre-cursor composition, retained for input-time
     /// screenshot parity.
     pub(crate) retail_screenshot_frame_cache: crate::render::screenshot::PresentedFrameCache,
     /// The finished terrain layer, kept while its inputs hold still.
-    pub(crate) terrain_picture: crate::app::presentation::render::terrain_picture::TerrainPicture,
+    pub(crate) terrain_picture: crate::app::terrain_picture::TerrainPicture,
     /// gamemd's Z-buffer row seed, which lives as long as its Z buffer: one
     /// per process, until the view's size changes.
     pub(crate) native_z_seed: crate::render::native_z::ZSeed,
@@ -73,7 +72,7 @@ pub(crate) struct RendererState {
     /// a window-sized battlefield. Only a match frame reads it; frontend layout
     /// keeps the window.
     #[cfg(feature = "telemetry-dashboard")]
-    pub(crate) spectator_view_size: Option<(u32, u32)>,
+    spectator_view_size: Option<(u32, u32)>,
 }
 
 /// The depth target the frame's draws test against: the composition's, or while
@@ -268,7 +267,7 @@ pub(crate) struct RendererParts {
     pub(crate) combat_light_renderer: crate::render::combat_light::CombatLightRenderer,
     pub(crate) performance_overlay:
         crate::app::diagnostics::performance_overlay::PerformanceOverlay,
-    pub(crate) window_ui: crate::app::presentation::window_ui::WindowUi,
+    pub(crate) window_ui: crate::app::window_ui_surface::WindowUi,
     pub(crate) depth_view: wgpu::TextureView,
     pub(crate) shell_surface_presenter: crate::render::shell_surface_present::ShellSurfacePresenter,
 }
@@ -277,8 +276,7 @@ impl RendererParts {
     pub(crate) fn new(gpu: &GpuContext) -> anyhow::Result<Self> {
         let batch_renderer: BatchRenderer = BatchRenderer::new(gpu);
         let status_screen_fill = batch_renderer.create_texture(gpu, &[255; 4], 1, 1);
-        let status_card_glow =
-            crate::app::frontend::status_screen::build_button_glow(gpu, &batch_renderer);
+        let status_card_glow = build_button_glow(gpu, &batch_renderer);
         let mut terrain_draw_renderer = crate::render::terrain_draw::TerrainDrawRenderer::new(
             gpu.device(),
             gpu.queue(),
@@ -299,7 +297,7 @@ impl RendererParts {
                 &batch_renderer,
             );
         let window_ui =
-            crate::app::presentation::window_ui::WindowUi::new(gpu.device(), &batch_renderer);
+            crate::app::window_ui_surface::WindowUi::new(gpu.device(), &batch_renderer);
         let depth_view: wgpu::TextureView = gpu.create_depth_texture();
         let shell_surface_presenter =
             crate::render::shell_surface_present::ShellSurfacePresenter::new(gpu)?;
@@ -323,7 +321,7 @@ impl RendererState {
         gpu: GpuContext,
         parts: RendererParts,
         bit_font: BitFont,
-        outcome_banner_art: Option<crate::app::presentation::outcome_banner::OutcomeBannerArt>,
+        outcome_banner_art: Option<crate::app::outcome_banner_art::OutcomeBannerArt>,
     ) -> Self {
         let RendererParts {
             batch_renderer,
@@ -420,6 +418,16 @@ impl RendererState {
     /// The status cards' button glow.
     pub(crate) fn status_card_glow(&self) -> &BatchTexture {
         &self.status_card_glow
+    }
+
+    #[cfg(feature = "telemetry-dashboard")]
+    pub(crate) fn spectator_view_size(&self) -> Option<(u32, u32)> {
+        self.spectator_view_size
+    }
+
+    #[cfg(feature = "telemetry-dashboard")]
+    pub(crate) fn set_spectator_view_size(&mut self, size: Option<(u32, u32)>) {
+        self.spectator_view_size = size;
     }
 
     /// Current projection on `screen`: frontend/result use physical window
@@ -560,6 +568,142 @@ impl RendererState {
             source.size(),
         );
     }
+}
+
+/// The frame's render pass and bounded submission counts, in the log while
+/// they are news: the first frames of the process, every frame that sets a
+/// new maximum, and one line a minute. A render pass is what an integrated
+/// GPU pays for most, loading and storing its attachments through shared
+/// memory each time; a frame of hundreds is slow there and invisible on a
+/// desktop card, and an Intel HD 620 whose frames took a second each lost
+/// its device to Windows' timeout seconds into every match.
+#[derive(Default)]
+pub(crate) struct FramePassLog {
+    frames: u64,
+    max_passes: usize,
+    /// The slowest GPU frame the startup probe has seen, in milliseconds.
+    slowest_gpu_ms: f32,
+    last_logged: Option<crate::util::time::Instant>,
+}
+
+impl FramePassLog {
+    const FIRST_FRAMES: u64 = 3;
+    /// On a GPU that draws from the system's memory, the GPU timer runs for
+    /// this many frames of the process (half a minute at the native rate) and
+    /// the log carries each frame's GPU time, so a slow start says whether
+    /// the GPU or the processor is the slow one.
+    const PROBE_FRAMES: u64 = 450;
+    const SUMMARY_EVERY: crate::util::time::Duration = crate::util::time::Duration::from_secs(60);
+
+    pub(crate) fn note(
+        &mut self,
+        gpu: &GpuContext,
+        overlay: &mut crate::app::diagnostics::performance_overlay::PerformanceOverlay,
+        passes: usize,
+        submissions: usize,
+        recording: Option<crate::util::time::Duration>,
+    ) {
+        use crate::util::time::{Duration, Instant};
+        self.frames += 1;
+        let probing = gpu.shared_memory_graphics() && self.frames <= Self::PROBE_FRAMES;
+        overlay.set_startup_probe(probing);
+        // The panel takes its own sample while it shows.
+        let gpu_ms = (probing && !overlay.is_visible())
+            .then(|| gpu.timer().take_frame_ms())
+            .flatten();
+        let slower = gpu_ms.is_some_and(|ms| ms > self.slowest_gpu_ms);
+        let now = Instant::now();
+        let since = self.last_logged.map(|last| now.duration_since(last));
+        let rested = since.is_none_or(|since| since >= Duration::from_secs(1));
+        let first = self.frames <= Self::FIRST_FRAMES;
+        let grew = (passes > self.max_passes || slower) && rested;
+        let due = since.is_some_and(|since| since >= Self::SUMMARY_EVERY);
+        if let Some(ms) = gpu_ms {
+            self.slowest_gpu_ms = self.slowest_gpu_ms.max(ms);
+        }
+        if !(first || grew || due) {
+            return;
+        }
+        self.max_passes = self.max_passes.max(passes);
+        self.last_logged = Some(now);
+        let recorded = recording.map_or(String::new(), |recording| {
+            format!(", recorded in {:.1} ms", recording.as_secs_f64() * 1e3)
+        });
+        let timed = gpu_ms.map_or(String::new(), |ms| {
+            format!(", GPU {ms:.0} ms (slowest {:.0})", self.slowest_gpu_ms)
+        });
+        log::info!(
+            "Frame {}: {passes} render passes in {} submissions (most so far {}){recorded}{timed}",
+            self.frames,
+            submissions + 1,
+            self.max_passes
+        );
+    }
+}
+
+/// Build the button face: a radial ramp from #CE0000 at the centre to black at
+/// the rim, which is what gives the Red Alert 2 button its inward glow.
+pub(crate) fn build_button_glow(gpu: &GpuContext, batch: &BatchRenderer) -> BatchTexture {
+    const FIELD_RED: [u8; 3] = [0xCE, 0x00, 0x00];
+    const GRADIENT_TEXELS: u32 = 256;
+    let size = GRADIENT_TEXELS;
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+    let half = size as f32 / 2.0;
+    for y in 0..size {
+        for x in 0..size {
+            let dx = (x as f32 + 0.5 - half) / half;
+            let dy = (y as f32 + 0.5 - half) / half;
+            let radius = (dx * dx + dy * dy).sqrt().min(1.0);
+            // Bright core, black rim: smooth falloff, so no banding shows.
+            let glow = (1.0 - radius).powf(1.6);
+            let index = ((y * size + x) * 4) as usize;
+            rgba[index] = (FIELD_RED[0] as f32 * glow).round() as u8;
+            rgba[index + 1] = (FIELD_RED[1] as f32 * glow).round() as u8;
+            rgba[index + 2] = (FIELD_RED[2] as f32 * glow).round() as u8;
+            rgba[index + 3] = 255;
+        }
+    }
+    batch.create_texture(gpu, &rgba, size, size)
+}
+
+/// Where a match frame sits in the window at the Options choices: the
+/// geometry the zoom pass takes, and the battle frame the Options page
+/// offers sidebar sizes for.
+pub(crate) fn match_zoom_geometry(
+    platform: &crate::app::state::PlatformState,
+    gpu: &GpuContext,
+    profile: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) -> crate::ui::main_menu_dialogs::options::ZoomGeometry {
+    use crate::ui::main_menu_dialogs::options::{FrameShape, Zoom, ZoomGeometry};
+    let (width, height) = (gpu.config().width, gpu.config().height);
+    let density = Zoom::screen_density_percent(platform.window.scale_factor());
+    // The touch HUD lays its overlay over the whole window, so
+    // its battlefield fills the window too: never the 4:3 frame's bars.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    let original_shape = profile.original_shape() && !crate::touch_hud::active();
+    #[cfg(not(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
+    let original_shape = profile.original_shape();
+    let (percent, shape) = if let Some(capture) = platform.capture.choices() {
+        let zoom = capture.zoom;
+        (zoom.percent(width, height), FrameShape::Window)
+    } else if original_shape {
+        (
+            profile.zoom().percent_at_density(width, height, density),
+            FrameShape::Original,
+        )
+    } else {
+        (
+            profile.zoom().percent_at_density(width, height, density),
+            FrameShape::Window,
+        )
+    };
+    ZoomGeometry::new(width, height, percent, shape)
 }
 
 pub(crate) use crate::render::upscale_pass::scale_frame_rect;

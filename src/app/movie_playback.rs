@@ -183,10 +183,10 @@ impl MovieActivity {
         window_active: bool,
         window_hidden: bool,
         pause_on_focus_loss: bool,
-        session: Option<crate::app::match_runtime::session::SessionMode>,
+        session: Option<crate::app::session_types::SessionMode>,
     ) -> Self {
         if window_hidden
-            || crate::app::state::focus_freeze_from_flags(
+            || crate::app::session_types::focus_freeze_from_flags(
                 pause_on_focus_loss,
                 window_active,
                 session,

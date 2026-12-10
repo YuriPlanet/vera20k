@@ -205,7 +205,7 @@ pub(super) fn pointer(
     let mut sounds = UiSounds::default();
     let events = super::dialog_page::take_cues(&mut sounds, events);
     play_ui_sounds(
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,

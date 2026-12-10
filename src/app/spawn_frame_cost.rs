@@ -138,7 +138,7 @@ impl FrameCost {
     fn battlefield_presented(
         &mut self,
         at: Instant,
-        motion: &crate::app::presentation::unit_motion::UnitMotion,
+        motion: IntermediateMotion,
         buffered: crate::render::unit_pose_cache::BufferedDraws,
         population: impl FnOnce() -> Option<usize>,
     ) {
@@ -152,15 +152,14 @@ impl FrameCost {
             self.present_intervals
                 .push(at.saturating_duration_since(last));
         }
-        if motion.intermediate_units() > 0 {
+        if motion.any {
             self.intermediate_pictures += 1;
-            let kinds = motion.intermediate_kinds();
-            self.jumpjet_pictures += usize::from(kinds.jumpjet);
-            self.fly_pictures += usize::from(kinds.fly);
-            self.infantry_pictures += usize::from(kinds.infantry);
-            self.shp_drive_pictures += usize::from(kinds.shp_drive);
-            self.hover_pictures += usize::from(kinds.hover);
-            self.ship_pictures += usize::from(kinds.ship);
+            self.jumpjet_pictures += usize::from(motion.jumpjet);
+            self.fly_pictures += usize::from(motion.fly);
+            self.infantry_pictures += usize::from(motion.infantry);
+            self.shp_drive_pictures += usize::from(motion.shp_drive);
+            self.hover_pictures += usize::from(motion.hover);
+            self.ship_pictures += usize::from(motion.ship);
         }
         let bucket = frame / 100;
         if self.last_population_bucket != Some(bucket)
@@ -266,6 +265,18 @@ pub(crate) struct FrameCostReport {
     pub(crate) lent_ticks: u32,
 }
 
+/// Plain snapshot of intermediate-picture motion kinds from the presented frame.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct IntermediateMotion {
+    pub(crate) any: bool,
+    pub(crate) jumpjet: bool,
+    pub(crate) fly: bool,
+    pub(crate) infantry: bool,
+    pub(crate) shp_drive: bool,
+    pub(crate) hover: bool,
+    pub(crate) ship: bool,
+}
+
 /// What a frame pass measured, for [`FrameCost::count`].
 pub(crate) enum Sample<'a> {
     /// A `service_match_runtime` pass ended.
@@ -281,7 +292,7 @@ pub(crate) enum Sample<'a> {
     /// drew, its buffered voxel draws and the live mobile population.
     Battlefield {
         at: Instant,
-        motion: &'a crate::app::presentation::unit_motion::UnitMotion,
+        motion: IntermediateMotion,
         buffered: crate::render::unit_pose_cache::BufferedDraws,
         population: &'a dyn Fn() -> Option<usize>,
     },

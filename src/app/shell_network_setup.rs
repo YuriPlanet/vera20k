@@ -1394,7 +1394,7 @@ pub(crate) fn show_room(
     let rules = crate::app::shell_rules::active_rules(
         crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
         shell_rules,
-        &match_state.sim_runtime,
+        match_state.sim_runtime.rules(),
     );
     crate::app::input::multiplayer_setup::unpark_chat(
         renderer,

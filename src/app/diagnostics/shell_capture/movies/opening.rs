@@ -328,7 +328,7 @@ impl OpeningCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         self.observe(
             &state.platform,
@@ -429,7 +429,7 @@ impl OpeningCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             self.observe(
                 &state.platform,
@@ -531,7 +531,7 @@ impl OpeningCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             self.observe(
                 &state.platform,
@@ -589,7 +589,7 @@ impl OpeningCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         self.observe(
             &state.platform,
@@ -682,7 +682,7 @@ impl OpeningCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             )
             .context("restored radar rules")?
             .radar_event_config,
@@ -789,7 +789,7 @@ impl OpeningCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 self.observe(
                     &state.platform,
@@ -862,7 +862,7 @@ impl OpeningCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let cursor_targets_after = crate::app::input::cursor::CursorTargets::read(
             &state.config,
@@ -904,7 +904,7 @@ impl OpeningCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         self.observe(
             &state.platform,
@@ -1132,7 +1132,7 @@ impl OpeningCapture {
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         )?;
         if tick < 300 || ids.is_empty() {
@@ -1206,7 +1206,7 @@ impl OpeningCapture {
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         )?;
         if ids.is_empty()

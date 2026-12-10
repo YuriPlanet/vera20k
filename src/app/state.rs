@@ -11,7 +11,7 @@ use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::movies_page::MoviesPage;
 use crate::app::shell_route::ShellRoute;
 
-mod platform;
+pub(crate) mod platform;
 mod platform_window;
 
 pub(crate) use platform::{CapturePresentation, PlatformState};
@@ -142,15 +142,7 @@ pub(crate) fn reset_scenario_exit_runtime(
     }
 }
 
-/// The shell and offline matches honor the focus-pause setting. Network matches
-/// keep running when another window takes focus.
-pub(crate) fn focus_freeze_from_flags(
-    pause_on_focus_loss: bool,
-    window_active: bool,
-    session: Option<crate::app::match_runtime::session::SessionMode>,
-) -> bool {
-    pause_on_focus_loss && !window_active && session.is_none_or(|mode| mode.is_single_player())
-}
+pub(crate) use crate::app::session_types::focus_freeze_from_flags;
 
 /// Is the match frozen because the window is not the foreground? Only the
 /// configured freeze, and only offline: `Main_Tick` (`0x0055D38D`) sleeps
@@ -287,17 +279,7 @@ pub(crate) fn use_software_cursor(
                 .draws_over_battlefield())
 }
 
-/// The game folder map lookups start from: the configured one, else the
-/// asset manager's.
-pub(crate) fn ra2_dir<'a>(
-    config: &'a crate::app::config::Config,
-    process_assets: &'a crate::app::process_assets::ProcessAssets,
-) -> Option<&'a std::path::Path> {
-    config
-        .game_config()
-        .map(|config| config.paths.ra2_dir.as_path())
-        .or_else(|| process_assets.manager().map(|assets| assets.ra2_dir()))
-}
+pub(crate) use crate::app::config::ra2_dir;
 
 /// The sidebar's place and size in the match frame (`ui::sidebar::frame`),
 /// drawn at the window's pixels when the match zooms. `spec` is the side's

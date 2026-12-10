@@ -12,170 +12,40 @@ pub(crate) mod autosave;
 pub(crate) mod chat_hint;
 pub(crate) mod commands;
 pub(crate) mod intro_play;
+pub(crate) mod launcher_apply;
 pub(crate) mod options;
 pub(crate) mod options_profile;
 pub(crate) mod phobos_settings;
 pub(crate) mod profile_file;
 mod resource_load;
 pub(crate) mod rules_profile;
+#[cfg(all(test, tests_app))]
 pub(crate) mod save_migration {
     pub(crate) use crate::sim::snapshot::repository::SaveMigrationError;
 }
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
 pub(crate) mod startup_backend;
+pub(crate) mod state;
 pub(crate) mod wol_profile;
 pub(crate) use crate::sim::snapshot::repository::{SaveEntry, SaveRepository, SaveWriteError};
 #[cfg(any(feature = "dev-overlays", test))]
 pub(crate) use crate::sim::snapshot::repository::SaveWriteStage;
 pub(crate) use resource_load::{PreparedSavedGame, SavedGamePreparationView};
+pub(crate) use state::{PersistenceState, PreparedLoadError};
 
 #[cfg(test)]
 use crate::util::time::SystemTime;
-use std::path::Path;
 #[cfg(test)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 #[cfg(test)]
 use crate::rules::ruleset::RuleSet;
 #[cfg(test)]
-use crate::sim::snapshot::{GameSnapshot, GameSnapshotHeader};
-use crate::sim::snapshot::{SnapshotError, SnapshotMapRestoreOutput, SnapshotRestoreError};
+use crate::sim::snapshot::{GameSnapshot, GameSnapshotHeader, SnapshotError, SnapshotRestoreError};
+use crate::sim::snapshot::SnapshotMapRestoreOutput;
 use crate::sim::world::Simulation;
-use crate::sim::snapshot::storage as save_storage;
-
-/// Process-lifetime save-game state owned by the app persistence domain.
-pub(crate) struct PersistenceState {
-    /// MainTick55DBCD's process-global ABCE08. It is deliberately outside
-    /// the saved Scenario and survives a same-mission restart.
-    initial_campaign_save_attempted: bool,
-    /// The one UI load awaiting its loading frame and subsequent redraw.
-    pub(crate) pending_load: Option<commands::PendingSavedGameLoad>,
-    pub(crate) repository: SaveRepository,
-    /// The opt-in autosave's schedule (`[VERA] AutosaveMinutes=`).
-    pub(crate) autosave: autosave::Autosave,
-}
-
-impl PersistenceState {
-    /// `save_compression` is the player's `[VERA] SaveCompression=`
-    /// (`RetailOptionsProfile::save_compression`): retail saves stay
-    /// byte-for-byte unless the player opts in.
-    pub(crate) fn new(save_compression: bool) -> Self {
-        let storage = if save_compression {
-            save_storage::StorageMode::Zlib
-        } else {
-            save_storage::StorageMode::Plain
-        };
-        Self {
-            initial_campaign_save_attempted: false,
-            pending_load: None,
-            repository: SaveRepository::new().with_storage(storage),
-            autosave: autosave::Autosave::default(),
-        }
-    }
-
-    /// CampaignDialog52F28B and successful MapSelect5AE126 arm one attempt.
-    pub(crate) fn arm_initial_campaign_save(&mut self) {
-        self.initial_campaign_save_attempted = false;
-    }
-
-    /// Successful campaign content load67F7C1 suppresses a new initial save.
-    pub(crate) fn loaded_campaign(&mut self) {
-        self.initial_campaign_save_attempted = true;
-    }
-
-    /// 55DBCD..55DC92 stores the latch before IO; failure must not retry each frame.
-    fn take_initial_campaign_save(&mut self, campaign: bool) -> bool {
-        if !campaign || self.initial_campaign_save_attempted {
-            return false;
-        }
-        self.initial_campaign_save_attempted = true;
-        true
-    }
-
-    pub(crate) fn initial_campaign_save_pending(&self, campaign: bool) -> bool {
-        campaign && !self.initial_campaign_save_attempted
-    }
-
-    /// A one-shot production capture uses its own new directory, so the
-    /// ordinary save command cannot replace a player's existing saves.
-    pub(crate) fn isolate_capture_saves(&mut self, directory: &Path) -> std::io::Result<()> {
-        if self.repository.directory() == directory {
-            return Ok(());
-        }
-        std::fs::create_dir(directory)?;
-        // A capture keeps the player's chosen storage form, as it keeps the
-        // rest of the retained profile.
-        self.repository = SaveRepository::at(directory).with_storage(self.repository.storage());
-        Ok(())
-    }
-}
-
-/// Every failure that can prevent an in-scenario snapshot from being committed.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum PreparedLoadError {
-    #[error("could not read save file: {0}")]
-    ReadFile(#[source] std::io::Error),
-    #[error("a network match cannot load a saved game")]
-    NetworkMatch,
-    // The three `#[cfg(test)]` variants belong to the headless same-content
-    // fixture route; saved-resource preparation rebuilds those inputs.
-    #[cfg(test)]
-    #[error("no active simulation to restore")]
-    MissingCurrentSimulation,
-    #[cfg(test)]
-    #[error("active world has no authoritative source-map digest")]
-    MissingMapHash,
-    #[error("active rules are unavailable")]
-    MissingRules,
-    #[cfg(test)]
-    #[error("no resolved_terrain available")]
-    MissingTerrainTemplate,
-    #[error(transparent)]
-    Snapshot(#[from] SnapshotError),
-    #[error(transparent)]
-    Restore(SnapshotRestoreError),
-    #[error(transparent)]
-    FactoryState(#[from] crate::sim::production::FactoryRestoreError),
-    #[error("invalid saved sidebar order: {0}")]
-    SidebarOrder(String),
-    #[error("invalid saved tactical view: {0}")]
-    TacticalView(String),
-    #[error("saved game resources are unavailable: {0}")]
-    Resources(String),
-    #[error(transparent)]
-    Rules(#[from] crate::rules::error::RulesError),
-    #[error(transparent)]
-    Terrain(#[from] crate::map::resolved_terrain::SavedTerrainError),
-    #[error(transparent)]
-    LocalView(#[from] crate::sim::snapshot::saved_local_view::SavedLocalViewError),
-    #[error(transparent)]
-    RadarEvents(#[from] crate::render::radar::SavedRadarEventsError),
-}
-
-impl From<SnapshotRestoreError> for PreparedLoadError {
-    fn from(error: SnapshotRestoreError) -> Self {
-        match error {
-            SnapshotRestoreError::Factory(source) => Self::FactoryState(source),
-            other => Self::Restore(other),
-        }
-    }
-}
-
-impl From<crate::sim::snapshot::player_restore::PlayerSavePrepareError> for PreparedLoadError {
-    fn from(error: crate::sim::snapshot::player_restore::PlayerSavePrepareError) -> Self {
-        use crate::sim::snapshot::player_restore::PlayerSavePrepareError;
-        match error {
-            PlayerSavePrepareError::Snapshot(source) => Self::Snapshot(source),
-            PlayerSavePrepareError::Restore(source) => Self::Restore(source),
-            PlayerSavePrepareError::FactoryState(source) => Self::FactoryState(source),
-            PlayerSavePrepareError::Resources(message) => Self::Resources(message),
-            PlayerSavePrepareError::Rules(source) => Self::Rules(source),
-            PlayerSavePrepareError::Terrain(source) => Self::Terrain(source),
-        }
-    }
-}
 
 /// Fully validated, cache-rebuilt replacement state ready for one infallible commit.
 pub(crate) struct PreparedLoad {

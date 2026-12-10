@@ -12,9 +12,13 @@ use crate::app::match_runtime::frame_pacer::LocalFramePacer;
 use crate::ui::main_menu_dialogs::options::DisplayTarget;
 
 mod focus;
+pub(crate) mod hardware_cursor;
+pub(crate) mod ime;
 mod pointer;
 
 pub(crate) use focus::WindowFocus;
+pub(crate) use hardware_cursor::HardwareCursor;
+pub(crate) use ime::ImeState;
 pub(crate) use pointer::OsPointer;
 
 /// Window lifecycle and wall-clock pacing owned by the platform layer.
@@ -27,11 +31,11 @@ pub(crate) struct PlatformState {
     /// pointer is over the client area, and the system arrow.
     pub(crate) pointer: OsPointer,
     /// What the window system shows at the pointer.
-    pub(crate) hardware_cursor: crate::app::input::hardware_cursor::HardwareCursor,
+    pub(crate) hardware_cursor: HardwareCursor,
     /// The modifier keys held, and the live set shell controls read.
     pub(crate) modifiers: KeyboardModifiers,
     /// The input method's state for the chat edits (`app::input::ime`).
-    pub(crate) ime: crate::app::input::ime::ImeState,
+    pub(crate) ime: ImeState,
     /// Whether the shell shows the LAN chat's send key and the narrower chat
     /// edit beside it. On everywhere by default: a desktop player can also
     /// send with the key, and the LAN room's layout already asks for it. A

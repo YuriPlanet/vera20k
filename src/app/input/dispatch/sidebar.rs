@@ -206,7 +206,7 @@ pub(crate) fn sidebar_cameo_wheel(
             let rules = crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             )?;
             hovered_unit_cameo(view, rules, x, y)
         })
@@ -220,7 +220,7 @@ pub(crate) fn sidebar_cameo_wheel(
     };
     let queue = local_queue_view(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     let type_iid = local_interned(&match_state.sim_runtime, &type_id);
     let own = preferred_command_owner(&match_state.sim_runtime).and_then(|owner| {
@@ -355,7 +355,7 @@ pub(crate) fn sidebar_cameo_wheel(
         _ => {}
     }
     play_ui_sounds(
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,
@@ -428,7 +428,7 @@ fn sidebar_cameo_press(
     shift: bool,
 ) {
     let Some(category) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| rules.object(type_id))
             .map(crate::sim::production::category_for_object)
     else {
@@ -436,7 +436,7 @@ fn sidebar_cameo_press(
     };
     let queue = local_queue_view(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     let type_iid = local_interned(&match_state.sim_runtime, type_id);
     let per_factory_queues = crate::app::input::per_factory::is_enabled(&match_state.sim_runtime);
@@ -506,7 +506,7 @@ fn sidebar_cameo_press(
     // The scenario's rules, as the simulation reads them, not the Options
     // box: a change there waits for the next scenario.
     let building_production_queue =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .is_some_and(|rules| rules.general.building_production_queue);
     // VERA `PerFactoryQueues=yes`: a structure click stays allowed while a
     // Construction Yard in the order's scope is idle.
@@ -660,7 +660,7 @@ fn sidebar_cameo_press(
             let ares = crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             )
             .is_some_and(|rules| rules.ares());
             let repeat = sidebar_eva::produce_copies(
@@ -697,7 +697,7 @@ fn sidebar_cameo_press(
                         crate::app::shell_rules::active_rules(
                             rules_source,
                             shell_rules,
-                            &match_state.sim_runtime,
+                            match_state.sim_runtime.rules(),
                         )?
                         .general
                         .maximum_queued_objects,
@@ -1067,7 +1067,7 @@ fn apply_sidebar_action_inner(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets.audio_catalog(),
                 &mut audio.sfx_player,
@@ -1095,7 +1095,7 @@ fn apply_sidebar_action_inner(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets.audio_catalog(),
                 &mut audio.sfx_player,
@@ -1124,7 +1124,7 @@ fn apply_sidebar_action_inner(
                 if crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 )
                 .is_some_and(|rules| rules.npatch_fixes())
                     && match_state.input.armed_super_weapon_type().is_some()
@@ -1151,7 +1151,7 @@ fn apply_sidebar_action_inner(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets.audio_catalog(),
                     &mut audio.sfx_player,
@@ -1177,7 +1177,7 @@ fn apply_sidebar_action_inner(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets.audio_catalog(),
                 &mut audio.sfx_player,

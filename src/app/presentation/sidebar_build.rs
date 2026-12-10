@@ -56,7 +56,7 @@ pub(crate) fn build_sidebar_chrome_instances(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         )
         .is_none()
@@ -81,7 +81,7 @@ pub(crate) fn build_sidebar_chrome_instances(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         ),
     ) {
@@ -145,7 +145,7 @@ pub(crate) fn build_command_bar_instances(
 ) -> Vec<SpriteInstance> {
     if current_sidebar_chrome(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .is_none()
     {
@@ -156,7 +156,7 @@ pub(crate) fn build_command_bar_instances(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     );
     let Some(nodes) =
@@ -181,7 +181,7 @@ pub(crate) fn build_command_bar_instances(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         ),
     ) {

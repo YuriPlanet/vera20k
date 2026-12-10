@@ -97,6 +97,7 @@ pub use input::android_mouse;
 pub use input::android_stylus;
 pub(crate) mod lan_service;
 pub(crate) mod loading;
+pub(crate) mod lobby_http;
 #[cfg(target_os = "macos")]
 mod mac_title_bar;
 pub(crate) mod map_library;
@@ -124,9 +125,13 @@ mod network_goodbye;
 pub(crate) mod new_mod;
 /// The build description's native version metadata (`Phobos.version.h`).
 pub(crate) mod os_clipboard;
+pub(crate) mod outcome_banner_art;
 pub(crate) mod persistence;
 pub(crate) mod phobos_version;
 pub(crate) mod presentation;
+mod redraw_policy;
+pub(crate) mod rmg_prep;
+pub(crate) mod session_types;
 pub(crate) mod process_assets;
 mod process_exit;
 mod process_random;
@@ -138,6 +143,8 @@ pub(crate) mod random_map_file;
 mod random_map_lifecycle_tests;
 mod recent_replays;
 pub(crate) mod renderer_state;
+#[cfg(feature = "video")]
+pub(crate) mod replay_audio;
 pub(crate) mod restart;
 pub(crate) mod rules_parts;
 mod saved_games_page;
@@ -188,6 +195,7 @@ pub(crate) mod telemetry_capture;
 pub(crate) mod telemetry_map_view;
 #[cfg(feature = "telemetry-dashboard")]
 pub(crate) mod telemetry_server;
+pub(crate) mod terrain_picture;
 pub(crate) mod types;
 pub(crate) mod ui_modules;
 pub(crate) mod ui_sound;
@@ -195,6 +203,7 @@ pub(crate) mod ui_sound;
 pub(crate) mod updater;
 pub(crate) mod web_link;
 mod window_icon;
+pub(crate) mod window_ui_surface;
 pub(crate) mod worker;
 
 /// Main window title. The single-instance gate finds a running copy's window by

@@ -215,6 +215,32 @@ impl TypeSelectOutcome {
     }
 }
 
+/// The rate limit `[0x00825C88]`: a taunt is sent at most once per 5000 ms
+/// of `timeGetTime`.
+const TAUNT_INTERVAL_MS: i32 = 5000;
+
+/// The process-static `timeGetTime` of the last sent taunt, `[0x00825C88]`.
+/// It starts at -1 (`None`) and nothing resets it between games; its only
+/// writer runs once every gate has passed (`0x005363C6`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct TauntClock {
+    last_ms: Option<u32>,
+}
+
+impl TauntClock {
+    /// `last == -1 || now - last > 5000`: a 32-bit subtraction and a signed
+    /// compare (`0x0053638C..0x00536394`), so the gap survives the
+    /// `timeGetTime` wrap.
+    pub(crate) fn admits(self, now_ms: u64) -> bool {
+        self.last_ms
+            .is_none_or(|last| (now_ms as u32).wrapping_sub(last) as i32 > TAUNT_INTERVAL_MS)
+    }
+
+    pub(crate) fn sent(&mut self, now_ms: u64) {
+        self.last_ms = Some(now_ms as u32);
+    }
+}
+
 // Cursor identity and software-cursor DTOs are render-owned (F06);
 // re-exported so app consumers keep their paths.
 pub(crate) use crate::render::cursor_atlas::{CursorId, SoftwareCursor, SoftwareCursorSequence};
@@ -395,6 +421,48 @@ pub(crate) enum HoverTargetKind {
     HiddenEnemy,
 }
 
+/// Client-side handles installed by ManualPlace4FB840. The House factory
+/// remains the owner of the completed object; these are cursor references,
+/// not a second ready-object registry. Type is independent of product pointer
+/// lifetime in DispatchPointerExpired7258D0.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BuildingPlacementTarget {
+    type_id: String,
+    product_id: Option<u64>,
+    /// House+30 at4FB8C4 is captured as the existing command House identity.
+    owner: crate::sim::intern::InternedId,
+}
+
+impl BuildingPlacementTarget {
+    pub(crate) fn new(
+        type_id: String,
+        product_id: Option<u64>,
+        owner: crate::sim::intern::InternedId,
+    ) -> Self {
+        Self {
+            type_id,
+            product_id,
+            owner,
+        }
+    }
+
+    pub(crate) fn type_id(&self) -> &str {
+        &self.type_id
+    }
+
+    pub(crate) fn product_id(&self) -> Option<u64> {
+        self.product_id
+    }
+
+    pub(crate) fn clear_product_id(&mut self) {
+        self.product_id = None;
+    }
+
+    pub(crate) fn owner(&self) -> crate::sim::intern::InternedId {
+        self.owner
+    }
+}
+
 /// Mutually-exclusive cursor-on-tactical-map targeting modes.
 ///
 /// Building placement and superweapon targeting cannot both be active at
@@ -406,7 +474,7 @@ pub(crate) enum HoverTargetKind {
 pub(crate) enum TargetingMode {
     /// Ready building waiting to be placed on the tactical map.
     /// Type and cursor handles owned by the match input machine.
-    BuildingPlacement(crate::app::input::state::BuildingPlacementTarget),
+    BuildingPlacement(BuildingPlacementTarget),
     /// Charged superweapon waiting for a target cell.
     /// Payload: SW INI section name (e.g., "LightningStormSpecial").
     SuperWeapon(String),

@@ -1327,7 +1327,7 @@ impl ProcessAssets {
                 if let Some(additions) = additions.as_ref() {
                     files.push(RulesFile {
                         id: "map_additions".to_owned(),
-                        name: crate::app::shell_network_setup::agreement::changed_files_text(
+                        name: crate::app::mod_files::changed_files_text(
                             additions.names(),
                         ),
                         digest: short_digest(Some(&additions.digest())),
@@ -1417,10 +1417,10 @@ impl ProcessAssets {
         // loaded keeps the ones it read: its start agreement asks for them
         // after this (`Self::match_terrain_digest`).
         let pinned = assets.pin_names(None);
-        let prepared = crate::app::shell_random_map::prepare_random_map_generation(
+        let prepared = crate::app::rmg_prep::prepare_random_map_generation(
             assets,
             options,
-            crate::app::shell_random_map::RandomMapRulesPreparation::NetworkAgreement(
+            crate::app::rmg_prep::RandomMapRulesPreparation::NetworkAgreement(
                 self.native_rules.as_ref(),
             ),
             mode_rules.as_ref(),

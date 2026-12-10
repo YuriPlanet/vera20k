@@ -137,7 +137,7 @@ pub(crate) fn advance_sidebar_credits(
     // only (the observer branch draws elapsed time instead). Draw plays it
     // once per picture and clears the latch, so a pass plays at most one.
     let Some(sound_id) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| {
                 crate::app::sidebar_projection::credit_tick_sound(&rules.general.credit_ticks, tick)
                     .map(|name| rules.sound_name(name))
@@ -409,7 +409,7 @@ pub(crate) fn refresh_added_parts(
     let map_picture = platform.capture.map_picture();
     let added = side_layout(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .filter(|_| !map_picture)
     .map(|layout| layout.added().clone());
@@ -424,16 +424,16 @@ pub(crate) fn refresh_added_parts(
     use crate::app::presentation::layout_parts::StockParts;
     let theme = current_sidebar_theme(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     let original = crate::ui::match_layout::MatchLayout::original(gdi_positions(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     ));
     let kept = &match_state.match_presentation.stock_parts;
     let stock = match side_layout(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     )
     .filter(|_| !map_picture)
     {
@@ -477,7 +477,7 @@ fn refresh_projection(
     let spec = sidebar_layout_spec(
         platform,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     );
     match_state.match_presentation.sidebar_layout_spec = spec;
@@ -594,7 +594,7 @@ fn refresh_projection(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         settings,
         owner,
@@ -744,7 +744,7 @@ fn refresh_projection(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets.audio_catalog(),
             &mut audio.sfx_player,
@@ -770,7 +770,7 @@ fn refresh_projection(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         );
         let size = |part| {
@@ -981,7 +981,7 @@ fn build_view(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
             sim,
@@ -1012,7 +1012,7 @@ fn build_view(
         let rules = crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,
-            &match_state.sim_runtime,
+            match_state.sim_runtime.rules(),
         );
         for item in &mut view.items {
             item.alt_cameo = !item.is_superweapon
@@ -1356,7 +1356,7 @@ pub(crate) fn update_camera_from_minimap_cursor(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     );
     if let Some(target) = native_target {
@@ -1381,7 +1381,7 @@ pub(crate) fn update_camera_from_minimap_cursor(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     );
     let Some(minimap) = match_state.match_presentation.minimap.as_ref() else {
@@ -1524,7 +1524,7 @@ pub(crate) fn ensure_current_sidebar_chrome(
 ) {
     let side = current_sidebar_side(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     let Some(assets) = process_assets.manager() else {
         return;
@@ -1563,7 +1563,7 @@ pub(crate) fn prepare_smooth_sidebar(
         .map(|scale| scale as u32);
     let side = current_sidebar_side(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     let (gpu, batch) = (&renderer.gpu, &renderer.batch_renderer);
     let presentation = &mut match_state.match_presentation;
@@ -1667,7 +1667,7 @@ fn refresh_radar_animation_source(
 ) {
     let Some(resolved) = current_sidebar_resolution(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     ) else {
         let wall_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         crate::app::radar_movie::retire(

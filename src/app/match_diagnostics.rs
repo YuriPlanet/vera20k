@@ -692,7 +692,7 @@ impl MatchDiagnosticsState {
                 return Ok(None);
             };
             if (log.ticks.is_empty() && log.initial_scenario_services.is_empty())
-                || !crate::web::has_replay_callback()
+                || !crate::web::host::has_replay_callback()
             {
                 return Ok(None);
             }
@@ -700,7 +700,7 @@ impl MatchDiagnosticsState {
             let mut bytes = Vec::new();
             let written = log
                 .write_json(&mut bytes)
-                .and_then(|()| crate::web::hand_over_replay(&name, &bytes));
+                .and_then(|()| crate::web::host::hand_over_replay(&name, &bytes));
             if let Err(error) = written {
                 self.replay_log = Some(log);
                 return Err(error);

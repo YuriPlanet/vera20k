@@ -17,8 +17,7 @@ use std::path::PathBuf;
 use vera20k_core::sim::frame_profile::{FramePhases, PHASE_KEYS};
 use vera20k_core::sim::movement::PathBatchStats;
 
-use crate::app::presentation::render::RENDER_PHASE_KEYS;
-use crate::app::presentation::render::RenderPhases;
+use crate::app::diagnostics::state::{RENDER_PHASE_KEYS, RenderPhases};
 use crate::app::process_stats::ProcessStatsSampler;
 use crate::util::time::Duration;
 

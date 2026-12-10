@@ -2,11 +2,198 @@
 //! retail splash and the first-run intro after it, the status card with its
 //! import dialog and the files it names.
 
+use vera20k_gui::{DialogId, DialogKind, Gui, InputEvent, NodeKind, Prop, UiEvent, Value};
+
 use crate::app::frontend::startup_splash::StartupSplashPresentation;
-use crate::app::frontend::status_screen::CardUi;
-use crate::app::initialize::StartupFiles;
 use crate::ui::asset_import::AssetImport;
+use crate::ui::shell::geom::RectPx;
+use crate::util::folder_picker::Pick;
 use crate::util::time::Instant;
+
+/// What the startup error card says about the player's own files.
+#[derive(Debug, Default)]
+pub(crate) struct StartupFiles {
+    /// The config.toml this launch read, or where a new one belongs.
+    pub(crate) config_file: Option<std::path::PathBuf>,
+    /// Why the launch has no game configuration, when it has none.
+    pub(crate) problem: Option<StartupProblem>,
+    /// The own game folder of a launch from the app bundle or the AppImage
+    /// (`app_bundle::own_game_folder`), when the game folder it uses lacks
+    /// the game or is in the own game folder.
+    pub(crate) own_game_folder: Option<std::path::PathBuf>,
+}
+
+impl StartupFiles {
+    /// Where the error card asks the player to copy the game, offering to
+    /// open the folder and start again: the own game folder, unless the
+    /// player's own files stopped the launch first.
+    pub(crate) fn copy_game_to(&self) -> Option<&std::path::Path> {
+        match self.problem {
+            None => self.own_game_folder.as_deref(),
+            Some(_) => None,
+        }
+    }
+}
+
+/// Which of the player's own files stopped startup, so the error card does
+/// not send them looking for game files that are fine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StartupProblem {
+    /// config.toml could not be read or parsed.
+    ConfigFile,
+    /// The settings folder or VERA.INI could not be prepared;
+    /// the folder, when it is known.
+    Settings(Option<std::path::PathBuf>),
+}
+
+impl StartupProblem {
+    /// Where a failed `GameConfig::load` stopped: the file itself, or the
+    /// settings folder it names or defaults to.
+    pub(crate) fn of_config_load(error: &anyhow::Error) -> Self {
+        if error
+            .downcast_ref::<crate::util::config::ConfigFileError>()
+            .is_some()
+        {
+            Self::ConfigFile
+        } else {
+            Self::Settings(None)
+        }
+    }
+}
+
+/// An action button shown on an asset-independent status card.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Action {
+    Quit,
+    BackToMenu,
+    WatchReplay,
+    Resume,
+    Abort,
+    Leave,
+    /// Open the import dialog on the startup-failure card.
+    ImportAssets,
+    /// Ask the platform for the retail installation's folder, or a ZIP of it.
+    Choose(Pick),
+    /// Leave the import dialog.
+    CancelImport,
+    /// Dismiss the finished import dialog.
+    CloseImport,
+    /// Show the own game folder the startup-failure card asks the player to
+    /// copy the game into (`StartupFiles::copy_game_to`).
+    OpenGameFolder,
+    /// Start again, which looks for the game anew (`app_bundle`).
+    TryAgain,
+}
+
+impl Action {
+    /// Escape's button: the one that backs out of the card.
+    pub(crate) fn cancels(self) -> bool {
+        matches!(
+            self,
+            Self::Resume | Self::Quit | Self::BackToMenu | Self::CancelImport | Self::CloseImport
+        )
+    }
+}
+
+/// The card's buttons as gui nodes, in click order: the gui runs hover, press
+/// capture and Enter (the first button) / Escape (the first that backs out);
+/// the card only paints them.
+pub(crate) struct CardUi {
+    gui: Gui,
+    dialog: Option<DialogId>,
+    /// The actions and rects the nodes were built from.
+    built: Vec<(Action, RectPx)>,
+    /// The window-pixel pointer the gui last saw.
+    pointer: Option<(i32, i32)>,
+}
+
+impl Default for CardUi {
+    fn default() -> Self {
+        Self {
+            gui: Gui::new(4),
+            dialog: None,
+            built: Vec::new(),
+            pointer: None,
+        }
+    }
+}
+
+impl CardUi {
+    /// Rebuilds the nodes when the card's buttons or size changed, and moves
+    /// the gui's pointer to `cursor`: a card that appears under a still
+    /// pointer shows its hover at once.
+    pub(crate) fn sync_rects(&mut self, wanted: Vec<(Action, RectPx)>, cursor: (i32, i32)) {
+        if self.dialog.is_none() || wanted != self.built {
+            if let Some(dialog) = self.dialog.take() {
+                let _ = self.gui.pop_dialog(dialog);
+            }
+            self.dialog = self.build(&wanted);
+            self.built = wanted;
+            self.pointer = None;
+        }
+        if self.pointer != Some(cursor) {
+            self.pointer = Some(cursor);
+            let (x, y) = cursor;
+            self.gui.input(InputEvent::PointerMove { x, y }, 0);
+        }
+    }
+
+    fn build(&mut self, buttons: &[(Action, RectPx)]) -> Option<DialogId> {
+        let root = self.gui.create(NodeKind::Dialog, None).ok()?;
+        let mut nodes = Vec::new();
+        for (_, rect) in buttons {
+            let node = self.gui.create(NodeKind::Button, Some(root)).ok()?;
+            let _ = self.gui.set(node, Prop::Rect, Value::Rect(*rect));
+            // The card acts on a left release over a button alone: a press
+            // dragged onto it, or one held since before the card showed.
+            let _ = self
+                .gui
+                .set(node, Prop::ReleaseActivates, Value::Bool(true));
+            nodes.push(node);
+        }
+        let cancel = buttons
+            .iter()
+            .zip(&nodes)
+            .find(|((action, _), _)| action.cancels())
+            .map(|(_, node)| *node);
+        for (node, prop) in [
+            (nodes.first().copied(), Prop::Default),
+            (cancel, Prop::Cancel),
+        ] {
+            let _ = node.map(|n| self.gui.set(n, prop, Value::Bool(true)));
+        }
+        self.gui.push_dialog(root, DialogKind::Page).ok()
+    }
+
+    fn index_of(&self, node: vera20k_gui::NodeId) -> Option<usize> {
+        let root = self.gui.dialog_root(self.dialog?)?;
+        self.gui
+            .tree()
+            .children(root)
+            .ok()?
+            .iter()
+            .position(|n| *n == node)
+    }
+
+    /// The button under the pointer, by click order.
+    pub(crate) fn hovered(&self) -> Option<usize> {
+        self.index_of(self.gui.hovered()?)
+    }
+
+    /// Feeds one input; the actions its buttons activated.
+    pub(crate) fn input(&mut self, event: InputEvent) -> Vec<Action> {
+        self.gui.input(event, 0);
+        self.gui
+            .drain_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                UiEvent::Activated { node } => self.index_of(node),
+                _ => None,
+            })
+            .filter_map(|index| self.built.get(index).map(|(action, _)| *action))
+            .collect()
+    }
+}
 
 /// The process's start-up presentation and the status card.
 pub(crate) struct Startup {

@@ -4,6 +4,8 @@
 
 pub(crate) mod core_load;
 pub(crate) mod debug_overlays;
+#[cfg(feature = "telemetry-dashboard")]
+pub(crate) mod map_view;
 #[cfg(feature = "perf")]
 pub(crate) mod perf_recorder;
 pub(crate) mod performance_overlay;

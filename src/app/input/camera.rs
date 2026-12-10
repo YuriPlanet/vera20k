@@ -1720,7 +1720,7 @@ fn mouse_scroll_step(
         let scroll_multiplier = crate::app::shell_rules::active_rules(
             rules_source,
             shell_rules,
-            &match_state.sim_runtime,
+            match_state.sim_runtime.rules(),
         )
         .map_or(DEFAULT_SCROLL_MULTIPLIER, |rules| {
             rules.general.scroll_multiplier
@@ -2328,7 +2328,7 @@ pub(crate) fn tactical_viewport_px(
     // undrawn and squeeze the map's visible area into the rest.
     #[cfg(feature = "telemetry-dashboard")]
     if *screen == GameScreen::InGame
-        && let Some((width, height)) = renderer.spectator_view_size
+        && let Some((width, height)) = renderer.spectator_view_size()
     {
         return (0, 0, width, height);
     }
@@ -2376,7 +2376,7 @@ pub(crate) fn tactical_viewport_size(
     // is the entire dedicated render target, so the scissor covers the map.
     #[cfg(feature = "telemetry-dashboard")]
     if *screen == GameScreen::InGame
-        && let Some(size) = renderer.spectator_view_size
+        && let Some(size) = renderer.spectator_view_size()
     {
         return size;
     }
@@ -2641,7 +2641,7 @@ pub(crate) fn center_view_on_selection(
 ) {
     let ordered = crate::app::input::dispatch::selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     );
@@ -2688,7 +2688,7 @@ pub(crate) fn toggle_follow_target(
     let already_following = match_state.input.follow_target.is_some();
     let first_selected = crate::app::input::dispatch::selected_stable_ids_in_order(
         match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         &match_state.input.selection_order,
         match_state.input.selection_order_pending,
     )
@@ -2811,7 +2811,7 @@ pub(crate) fn clamp_camera_to_playable_area(
     // oversized view on the playable area, moving the picture off the rectangle
     // the stream crops to.
     #[cfg(feature = "telemetry-dashboard")]
-    if renderer.spectator_view_size.is_some() {
+    if renderer.spectator_view_size().is_some() {
         return;
     }
     constrain_zoom_to_texture(renderer, &mut match_state.input, sw, sh);
@@ -2850,7 +2850,7 @@ fn constrain_zoom_to_texture(
     // the player-facing floor. A too-small zoom only reduces coverage; it never
     // leaves a target or a camera uniform at an invalid size.
     #[cfg(feature = "telemetry-dashboard")]
-    let minimum_zoom = if renderer.spectator_view_size.is_some() {
+    let minimum_zoom = if renderer.spectator_view_size().is_some() {
         (sw.max(sh) / texture_limit as f32).max(0.02)
     } else {
         player_floor

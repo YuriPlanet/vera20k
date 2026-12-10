@@ -11,9 +11,9 @@ mod saved_setups;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::app::loading::init::MapMenuEntry;
 use crate::app::scenario_catalog::ScenarioCatalog;
 use crate::assets::asset_manager::AssetManager;
+use crate::map::scenario_menu::MapMenuEntry;
 use crate::map::skirmish_scenarios::{
     SkirmishScenarioRecord, SkirmishScenarioSource, record_matches_mode,
 };
@@ -222,7 +222,7 @@ pub(crate) struct MultiplayerShellRuntime {
     /// ([`Self::open_lan_name_box`]). Not saved.
     lan_name_opened: Vec<u8>,
     /// The taunt command's process-static rate clock `[0x00825C88]`.
-    taunt_clock: crate::app::input::taunt::TauntClock,
+    taunt_clock: crate::app::types::TauntClock,
     scenario_start_header: crate::map::preview::ScenarioStartHeader,
     /// Scenario `+0x112C..+0x11DF`, the start staging a LAN `'W'` carries.
     scenario_start_staging: crate::map::preview::ScenarioStartStaging,
@@ -518,13 +518,13 @@ impl MultiplayerShellRuntime {
         mut options: crate::skirmish_launch::SkirmishLaunchOptions,
         bounds: crate::ui::skirmish_shell::SkirmishTrackbarBounds,
         observe: bool,
-        room: crate::app::match_runtime::session::NetworkRoom,
+        room: crate::app::session_types::NetworkRoom,
     ) -> anyhow::Result<(
         SkirmishLaunchSession,
-        [crate::app::match_runtime::session::NetworkVacancy;
+        [crate::app::session_types::NetworkVacancy;
             crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT],
     )> {
-        use crate::app::match_runtime::session::NetworkVacancy;
+        use crate::app::session_types::NetworkVacancy;
         use crate::skirmish_launch::{
             AiDifficulty, LaunchStartPosition, LaunchTeam, SkirmishAiSlot, SkirmishLaunchMode,
         };
@@ -680,13 +680,13 @@ impl MultiplayerShellRuntime {
         &mut self,
         profile: SetupProfile,
         launch: &SkirmishLaunchSession,
-        vacancies: [Option<crate::app::match_runtime::session::NetworkVacancy>;
+        vacancies: [Option<crate::app::session_types::NetworkVacancy>;
             crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT],
         row_choices: [Option<crate::skirmish_launch::SkirmishLocalSlot>;
             crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT],
         catalog: &crate::app::scenario_catalog::ScenarioCatalog,
     ) {
-        use crate::app::match_runtime::session::NetworkVacancy;
+        use crate::app::session_types::NetworkVacancy;
         use crate::skirmish_launch::AiDifficulty;
         let snapshot = match profile {
             SetupProfile::Lan => &mut self.lan_snapshot,

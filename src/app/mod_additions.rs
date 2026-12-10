@@ -66,9 +66,8 @@ const NOTES: [&str; 10] = [
 /// A match plays a mod's map additions unless it is a campaign mission, a
 /// cooperative one too, or on a random map, which reads its rules while it is
 /// made.
-pub(crate) fn reach(startup: &crate::app::match_bootstrap::LoadingStartup) -> bool {
-    startup.match_spec().rules().mod_map_additions()
-        && !crate::map::rmg::is_seed_selection(startup.physical_map_file())
+pub(crate) fn reach(mod_map_additions: bool, physical_map_file: &str) -> bool {
+    mod_map_additions && !crate::map::rmg::is_seed_selection(physical_map_file)
 }
 
 /// What a mod's folder adds to each map, in the order the game lists the

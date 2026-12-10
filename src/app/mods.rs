@@ -31,20 +31,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::app::PlatformState;
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
-use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::process_assets::ProcessAssets;
-use crate::app::renderer_state::RendererState;
-use crate::app::saved_games_page::SavedGamesPage;
-use crate::app::strings::Strings;
 use crate::assets::asset_manager::MediaArchiveMode;
 use crate::assets::mod_definition::{ModDefinition, ResourceConfig};
-use crate::ui::shell::controller::DialogController;
 use crate::util::ares_launch::AresSetting;
 use crate::util::config::PathsConfig;
 use crate::util::file_system;
@@ -778,126 +766,90 @@ fn on_leaving(error_card: bool) -> Verdict {
     }
 }
 
-/// Loading is over ([`after_loading`]); `external_launch` is `-SPAWN` or a
-/// replay. A mod that did not load stays on record, and the player is told
-/// what to do.
-pub(crate) fn finish_start(
-    frontend: &mut crate::app::frontend::state::FrontendState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-    external_launch: bool,
-) {
-    let mods = &frontend.mods;
-    let Some(active) = mods.active.as_ref().filter(|_| mods.record.is_some()) else {
-        return;
-    };
-    let error_card = frontend.main_menu_shell_error.is_some();
-    let straight_to_match =
-        external_launch || frontend.screen != crate::ui::game_screen::GameScreen::MainMenu;
-    let rules_loaded = process_assets.has_native_rules();
-    match after_loading(error_card, rules_loaded, straight_to_match) {
-        Verdict::Passed => started(frontend),
-        Verdict::Open => {}
-        Verdict::Failed => {
-            log::warn!(
-                "Mod {} did not load; the next start is without it",
-                active.folder
-            );
-            // The error card says it for itself (`App::render_shell_error`).
-            if !error_card {
-                frontend.mods.notice = Some(start_failed_text(&active.title));
+/// What [`Mods::poll`] asks the frame loop to do next.
+pub(crate) enum ModPoll {
+    Idle,
+    RetryAt(Instant),
+    OpenNotice(String),
+}
+
+impl Mods {
+    /// Loading is over ([`after_loading`]); `straight_to_match` is true for
+    /// `-SPAWN`, a replay, or a launch that leaves the main menu directly. A
+    /// mod that did not load stays on record, and the player is told what to
+    /// do.
+    pub(crate) fn finish_start(
+        &mut self,
+        error_card: bool,
+        rules_loaded: bool,
+        straight_to_match: bool,
+    ) {
+        let Some(active) = self.active.as_ref().filter(|_| self.record.is_some()) else {
+            return;
+        };
+        match after_loading(error_card, rules_loaded, straight_to_match) {
+            Verdict::Passed => self.mark_started(),
+            Verdict::Open => {}
+            Verdict::Failed => {
+                log::warn!(
+                    "Mod {} did not load; the next start is without it",
+                    active.folder
+                );
+                // The error card says it for itself (`App::render_shell_error`).
+                if !error_card {
+                    self.notice = Some(start_failed_text(&active.title));
+                }
+                // Let go of the file and leave its name in it.
+                self.record = None;
             }
-            // Let go of the file and leave its name in it.
-            frontend.mods.record = None;
         }
     }
-}
 
-/// The start with a mod has passed: its record goes.
-fn started(frontend: &mut crate::app::frontend::state::FrontendState) {
-    if let Some(record) = frontend.mods.record.take() {
-        record.clear();
+    /// The start with a mod has passed: its record goes.
+    fn mark_started(&mut self) {
+        if let Some(record) = self.record.take() {
+            record.clear();
+        }
     }
-}
 
-/// The game is left in the ordinary way ([`on_leaving`]).
-pub(crate) fn left(frontend: &mut crate::app::frontend::state::FrontendState) {
-    if on_leaving(frontend.main_menu_shell_error.is_some()) == Verdict::Passed {
-        started(frontend);
+    /// The game is left in the ordinary way ([`on_leaving`]).
+    pub(crate) fn left(&mut self, error_card: bool) {
+        if on_leaving(error_card) == Verdict::Passed {
+            self.mark_started();
+        }
+    }
+
+    /// Once the main menu has been at rest for [`MENU_SETTLE`]: a start with a
+    /// mod has passed, and a mod that is not in use, or a VERARULES.INI that
+    /// is no longer read, is explained.
+    pub(crate) fn poll(&mut self, main_menu_at_rest: bool) -> ModPoll {
+        if self.record.is_none() && self.notice.is_none() && self.rules_file_notice.is_none() {
+            return ModPoll::Idle;
+        }
+        if !main_menu_at_rest {
+            self.menu_rest_since = None;
+            return ModPoll::Idle;
+        }
+        let now = Instant::now();
+        let due = *self.menu_rest_since.get_or_insert(now) + MENU_SETTLE;
+        if now < due {
+            return ModPoll::RetryAt(due);
+        }
+        self.mark_started();
+        let text = match (self.notice.take(), self.rules_file_notice.take()) {
+            (Some(first), Some(second)) => Some(format!("{first}\n\n{second}")),
+            (first, second) => first.or(second),
+        };
+        match text {
+            Some(text) => ModPoll::OpenNotice(text),
+            None => ModPoll::Idle,
+        }
     }
 }
 
 /// What a start that failed with the mod `title` tells the player to do.
 pub(crate) fn start_failed_text(title: &str) -> String {
     crate::i18n::tr_fill("VERA:ModStartFailed", &[("mod", &title)])
-}
-
-/// Once the main menu has been at rest for [`MENU_SETTLE`]: a start with a
-/// mod has passed, and a mod that is not in use, or a VERARULES.INI that is
-/// no longer read, is explained. Returns when to
-/// look again while that is still to come.
-pub(crate) fn poll<R>(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
-    dialogs: &mut DialogController,
-    match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
-    startup: &crate::app::startup::Startup,
-    exit: &crate::app::process_exit::ProcessExit,
-) -> Option<Instant> {
-    let mods = &frontend.mods;
-    if mods.record.is_none() && mods.notice.is_none() && mods.rules_file_notice.is_none() {
-        return None;
-    }
-    if !crate::app::state::main_menu_at_rest(
-        platform,
-        renderer,
-        shell_art,
-        frontend,
-        movie_player,
-        movies,
-        match_state,
-        rules,
-        settings,
-        saved_games,
-        startup,
-        exit,
-    ) {
-        frontend.mods.menu_rest_since = None;
-        return None;
-    }
-    let now = Instant::now();
-    let due = *frontend.mods.menu_rest_since.get_or_insert(now) + MENU_SETTLE;
-    if now < due {
-        return Some(due);
-    }
-    started(frontend);
-    let mods = &mut frontend.mods;
-    let text = match (mods.notice.take(), mods.rules_file_notice.take()) {
-        (Some(first), Some(second)) => Some(format!("{first}\n\n{second}")),
-        (first, second) => first.or(second),
-    };
-    if let Some(text) = text {
-        crate::app::App::open_shell_notice(
-            &platform.window,
-            renderer,
-            shell_art,
-            frontend,
-            dialogs,
-            process_assets,
-            strings,
-            settings,
-            text,
-        );
-    }
-    None
 }
 
 /// Make `Mods` and its README. The folder is the player's: nothing else in

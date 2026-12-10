@@ -72,7 +72,7 @@ fn same(target: Option<EventTarget>, element: &JsValue) -> bool {
 
 fn push(event: Ime) {
     EVENTS.with(|events| events.borrow_mut().push_back(event));
-    super::wake();
+    super::host::wake();
 }
 
 /// Copy a key the game owns to the canvas, unbubbled: winit reads this one, and

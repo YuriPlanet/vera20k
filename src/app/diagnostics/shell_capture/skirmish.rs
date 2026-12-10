@@ -632,7 +632,12 @@ impl SkirmishCapture {
         if self.window.is_none() {
             return CREATE_RANDOM_MAP_POINT;
         }
-        let layout = crate::app::frontend::shell_layout::choose_map_layout(renderer, frontend);
+        let layout = crate::app::frontend::shell_layout::choose_map_layout(
+            renderer,
+            &frontend.screen,
+            frontend.shell_route,
+            &frontend.skirmish_shell_state,
+        );
         let button = layout.rect(0x583);
         (button.x + button.w / 2, button.y + button.h / 2)
     }
@@ -696,7 +701,9 @@ impl SkirmishCapture {
     fn press_use_map_on_first_map(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let layout = crate::app::frontend::shell_layout::choose_map_layout(
             &state.renderer,
-            &state.frontend,
+            &state.frontend.screen,
+            state.frontend.shell_route,
+            &state.frontend.skirmish_shell_state,
         );
         // The track press is 800x600's, grown with the page.
         let grown = |offset: i32| (offset as f32 * layout.scale.factor()).round() as i32;
@@ -905,7 +912,7 @@ impl SkirmishCapture {
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 |object| object.deploys_into.is_some(),
             )
@@ -933,7 +940,7 @@ impl SkirmishCapture {
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 |object| object.construction_yard,
             )
@@ -1067,7 +1074,9 @@ impl SkirmishCapture {
         if browsing {
             let back = crate::app::frontend::shell_layout::saved_seed_layout(
                 &state.renderer,
-                &state.frontend,
+                &state.frontend.screen,
+                state.frontend.shell_route,
+                &state.frontend.skirmish_shell_state,
                 crate::ui::skirmish_shell::SavedSeedMode::Save,
             )
             .back;
@@ -1104,7 +1113,7 @@ impl SkirmishCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1125,7 +1134,9 @@ impl SkirmishCapture {
             .is_some_and(|setup| setup.generated && !setup.generating);
         let setup = crate::app::frontend::shell_layout::random_map_setup_layout(
             &state.renderer,
-            &state.frontend,
+            &state.frontend.screen,
+            state.frontend.shell_route,
+            &state.frontend.skirmish_shell_state,
         );
         let press = if !self.generate_pressed {
             self.generate_pressed = true;
@@ -1174,7 +1185,7 @@ impl SkirmishCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1263,7 +1274,7 @@ impl SkirmishCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -1286,7 +1297,8 @@ impl SkirmishCapture {
         let id = SkirmishComboId::AiType(1);
         let layout = crate::app::frontend::shell_layout::skirmish_layout(
             &state.renderer,
-            &state.frontend,
+            &state.frontend.screen,
+            &state.frontend.skirmish_shell_state,
             &state.maps,
         );
         let face = crate::ui::skirmish_shell::combo_rect(
@@ -1360,7 +1372,8 @@ impl SkirmishCapture {
         let panel_map = state.frontend.skirmish_shell_state.panel_map;
         let button = crate::app::frontend::shell_layout::skirmish_layout(
             &state.renderer,
-            &state.frontend,
+            &state.frontend.screen,
+            &state.frontend.skirmish_shell_state,
             &state.maps,
         )
         .statics
@@ -1392,7 +1405,8 @@ impl SkirmishCapture {
     fn check_short_game(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
         let layout = crate::app::frontend::shell_layout::skirmish_layout(
             &state.renderer,
-            &state.frontend,
+            &state.frontend.screen,
+            &state.frontend.skirmish_shell_state,
             &state.maps,
         );
         let rect = (layout.statics.get(0x54E)).context("0x102 has no Short Game box")?;
@@ -1552,7 +1566,7 @@ impl SkirmishCapture {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         self.guard(
             &state.platform,
@@ -1573,7 +1587,7 @@ impl SkirmishCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 if steady_main_menu_capture_ready(
                     MainMenuCaptureSnapshot::from_state(
@@ -1654,7 +1668,7 @@ impl SkirmishCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 if self.settled(
                     &state.platform,
@@ -1937,7 +1951,7 @@ impl SkirmishCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
@@ -2010,7 +2024,7 @@ impl SkirmishCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
@@ -2180,7 +2194,7 @@ impl SkirmishCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             &state.settings,
                         )
@@ -2214,7 +2228,7 @@ impl SkirmishCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 ensure!(
                     state.match_state.match_presentation.in_game_menu
@@ -2296,7 +2310,7 @@ impl SkirmishCapture {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -2518,7 +2532,7 @@ impl SkirmishCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             ensure!(
                 state.match_state.match_presentation.in_game_menu == target.state()
@@ -2553,7 +2567,7 @@ impl SkirmishCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let rect = *crate::app::input::pause_menu::current_layout(
                     &state.platform,
@@ -2588,7 +2602,7 @@ impl SkirmishCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let rect = crate::app::input::pause_menu::options_page_layout(
                     &state.platform,
@@ -2615,7 +2629,7 @@ impl SkirmishCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let rect = match crate::app::input::pause_menu::current_layout(
                     &state.platform,
@@ -3100,7 +3114,7 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -3128,7 +3142,7 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,

@@ -6,17 +6,11 @@
 //! here; a render path computing one layout and an input handler the other
 //! misaligns clicks by the scale factor.
 
-use crate::app::frontend::fullscreen_movie::MoviePlayer;
-use crate::app::frontend::movies_page::MoviesPage;
-use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::state::FrontendState;
 use crate::app::maps::Maps;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_route::ShellRoute;
-use crate::app::shell_wol::WolPage;
 use crate::app::state::PlatformState;
 use crate::render::gpu::GpuContext;
 use crate::ui::game_screen::GameScreen;
@@ -27,7 +21,7 @@ use crate::ui::shell::menu_page::{self, MenuPageLayout, MenuPageSpec};
 use crate::ui::shell::saved_games;
 use crate::ui::skirmish_shell::{
     self as skirmish, ChooseMapModalLayout, RandomMapSetupLayout, SavedSeedLayout, SavedSeedMode,
-    SkirmishShellLayout,
+    SkirmishShellLayout, SkirmishShellState,
 };
 
 /// The shell's layout switches as this frame and the input up to the next
@@ -91,73 +85,6 @@ pub(crate) fn fills_window(gpu: &GpuContext) -> bool {
 /// The startup splash asks by surface size, before the app state exists.
 pub(crate) fn window_takes_fitted_shell(size: (u32, u32)) -> bool {
     !shell_scale_for_screen(size).is_unscaled()
-}
-
-/// The fitted shell sets the cursor scale. VERA's visible online lobby and
-/// rooms use a compact cursor. In-game shell cursors follow the match zoom.
-pub(crate) fn menu_cursor_scale<R>(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    shell_art: &ShellArt,
-    frontend: &FrontendState,
-    movie_player: &MoviePlayer<R>,
-    movies: &MoviesPage,
-    shell_layout: &ShellLayout,
-    match_state: &MatchState,
-    rules: Option<&crate::rules::ruleset::RuleSet>,
-    settings: &RetailOptionsProfile,
-    saved_games: &SavedGamesPage,
-) -> f32 {
-    if frontend.screen == crate::ui::game_screen::GameScreen::InGame {
-        return 1.0;
-    }
-    let fitted = shell_scale_for_screen(shell_screen_size(&renderer.gpu)).factor();
-    if crate::app::input::precedence::modal_page(
-        platform,
-        renderer,
-        shell_art,
-        frontend,
-        movie_player,
-        movies,
-        match_state,
-        rules,
-        settings,
-        saved_games,
-    )
-    .is_some()
-    {
-        return fitted;
-    }
-
-    let route = frontend.shell_route;
-    if route == ShellRoute::WolLobby
-        && let Some(visit) = frontend.wol.as_ref()
-    {
-        // The visit keeps the lobby route while a separate page or dialog owns the screen.
-        let visible = visit
-            .lobby()
-            .is_some_and(|lobby| lobby.ui.is_modern() && lobby.shown && !lobby.covered);
-        let dialog = visit.message().is_some()
-            || visit.wait_box().is_some_and(|wait| wait.shown)
-            || crate::app::shell_wol::page::page_dialog(frontend.wol.as_ref()).is_some()
-            || crate::app::shell_wol::page::page_received(frontend.wol.as_ref()).is_some();
-        return wol_lobby_cursor_scale(fitted, &visit.page, visible, dialog);
-    }
-    if route == ShellRoute::NetworkSetup {
-        let dialog = crate::app::shell_network_setup::dialog(frontend, shell_layout, match_state);
-        if dialog.wol() && dialog.modern {
-            return fitted * 0.5;
-        }
-    }
-    fitted
-}
-
-fn wol_lobby_cursor_scale(fitted: f32, page: &WolPage, visible: bool, dialog: bool) -> f32 {
-    if matches!(page, WolPage::Lobby) && visible && !dialog {
-        fitted * 0.5
-    } else {
-        fitted
-    }
 }
 
 /// `retail` laid out at the window's size, or in a fitted window on the
@@ -271,15 +198,15 @@ pub(crate) fn movie_page_layout(
 /// the scaled 800x600 page every other window size already gets.
 pub(crate) fn skirmish_layout(
     renderer: &RendererState,
-    frontend: &FrontendState,
+    screen: &GameScreen,
+    state: &SkirmishShellState,
     maps: &Maps,
 ) -> SkirmishShellLayout {
     use skirmish::{SKIRMISH_ROW_COUNT, compute_layout_for_rows, selected_player_rows};
     let (width, height) = (
-        renderer.window_chrome_width(&frontend.screen),
-        renderer.window_chrome_height(&frontend.screen),
+        renderer.window_chrome_width(screen),
+        renderer.window_chrome_height(screen),
     );
-    let state = &frontend.skirmish_shell_state;
     // Every page that covers `0x102` is wide with it.
     if state.is_wide() {
         // Choose Map and the pages over it have their own large preview,
@@ -313,21 +240,23 @@ pub(crate) fn skirmish_layout(
 /// `SkirmishPanelMap=` for which of the offline page's two.
 pub(crate) fn sync_skirmish_wide(
     renderer: &RendererState,
-    frontend: &mut FrontendState,
+    screen: &GameScreen,
+    route: ShellRoute,
+    state: &mut SkirmishShellState,
     maps: &Maps,
     options_profile: &RetailOptionsProfile,
 ) {
-    frontend.skirmish_shell_state.panel_map = options_profile.skirmish_panel_map();
+    state.panel_map = options_profile.skirmish_panel_map();
     let wide = options_profile.wide_main_menu()
-        && shows_skirmish_pages(frontend.shell_route)
+        && shows_skirmish_pages(route)
         && skirmish::compute_wide_layout(
-            renderer.window_chrome_width(&frontend.screen),
-            renderer.window_chrome_height(&frontend.screen),
+            renderer.window_chrome_width(screen),
+            renderer.window_chrome_height(screen),
         )
         .is_some();
     let entries = maps.catalog().shell_maps();
-    let rows = skirmish::selected_player_rows(&frontend.skirmish_shell_state, entries);
-    frontend.skirmish_shell_state.set_wide(wide, rows);
+    let rows = skirmish::selected_player_rows(state, entries);
+    state.set_wide(wide, rows);
 }
 
 /// Whether `route` shows the Skirmish page or the pages over it: Skirmish
@@ -341,11 +270,15 @@ pub(crate) fn shows_skirmish_pages(route: ShellRoute) -> bool {
 /// [`sync_skirmish_wide`] has it.
 pub(crate) fn choose_map_layout(
     renderer: &RendererState,
-    frontend: &FrontendState,
+    screen: &GameScreen,
+    route: ShellRoute,
+    state: &SkirmishShellState,
 ) -> ChooseMapModalLayout {
     skirmish_page(
         renderer,
-        frontend,
+        screen,
+        route,
+        state,
         skirmish::compute_wide_choose_map_layout,
         skirmish::compute_choose_map_modal_layout,
     )
@@ -356,30 +289,35 @@ pub(crate) fn choose_map_layout(
 /// it.
 fn skirmish_page<L: ScaledRects>(
     renderer: &RendererState,
-    frontend: &FrontendState,
+    screen: &GameScreen,
+    route: ShellRoute,
+    state: &SkirmishShellState,
     wide: impl FnOnce(u32, u32) -> Option<L>,
     retail: impl FnOnce(u32, u32) -> L,
 ) -> L {
     let (width, height) = (
-        renderer.window_chrome_width(&frontend.screen),
-        renderer.window_chrome_height(&frontend.screen),
+        renderer.window_chrome_width(screen),
+        renderer.window_chrome_height(screen),
     );
-    let goes_wide = frontend.skirmish_shell_state.is_wide()
-        && shows_skirmish_pages(frontend.shell_route);
+    let goes_wide = state.is_wide() && shows_skirmish_pages(route);
     match goes_wide.then(|| wide(width, height)).flatten() {
         Some(layout) => layout,
-        None => pick_render(renderer, &frontend.screen, retail),
+        None => pick_render(renderer, screen, retail),
     }
 }
 
 /// Random-map setup `0x105`, which replaces `0x6B` while it is open.
 pub(crate) fn random_map_setup_layout(
     renderer: &RendererState,
-    frontend: &FrontendState,
+    screen: &GameScreen,
+    route: ShellRoute,
+    state: &SkirmishShellState,
 ) -> RandomMapSetupLayout {
     skirmish_page(
         renderer,
-        frontend,
+        screen,
+        route,
+        state,
         skirmish::compute_wide_random_map_setup_layout,
         skirmish::compute_random_map_setup_layout,
     )
@@ -388,12 +326,16 @@ pub(crate) fn random_map_setup_layout(
 /// The saved-seed browser (Load / Save / Delete), which covers `0x105`.
 pub(crate) fn saved_seed_layout(
     renderer: &RendererState,
-    frontend: &FrontendState,
+    screen: &GameScreen,
+    route: ShellRoute,
+    state: &SkirmishShellState,
     mode: SavedSeedMode,
 ) -> SavedSeedLayout {
     skirmish_page(
         renderer,
-        frontend,
+        screen,
+        route,
+        state,
         |w, h| skirmish::compute_wide_saved_seed_layout(mode, w, h),
         |w, h| skirmish::compute_saved_seed_layout(mode, w, h),
     )
@@ -402,12 +344,16 @@ pub(crate) fn saved_seed_layout(
 /// VERA's Skirmish Setups page, on the Save browser's rects.
 pub(crate) fn setups_layout(
     renderer: &RendererState,
-    frontend: &FrontendState,
+    screen: &GameScreen,
+    route: ShellRoute,
+    state: &SkirmishShellState,
 ) -> SavedSeedLayout {
-    let panel_map = frontend.skirmish_shell_state.panel_map;
+    let panel_map = state.panel_map;
     skirmish_page(
         renderer,
-        frontend,
+        screen,
+        route,
+        state,
         |w, h| skirmish::compute_wide_setups_layout(w, h, panel_map),
         skirmish::compute_setups_layout,
     )
@@ -549,7 +495,8 @@ pub(crate) fn launcher_options_layout(
     } else {
         LauncherOptionsLayout::new(width, height, category)
     };
-    let battle = crate::app::App::match_zoom_geometry(platform, &renderer.gpu, options_profile);
+    let battle =
+        crate::app::renderer_state::match_zoom_geometry(platform, &renderer.gpu, options_profile);
     layout
         .with_battle_frame((battle.src_width, battle.src_height))
         .with_screen_density(platform.window.scale_factor())
@@ -634,38 +581,6 @@ mod tests {
             let layout = parts(size);
             assert_eq!((layout.dialog.w, layout.dialog.h), (451, 326));
             assert!(layout.scale.is_unscaled());
-        }
-    }
-
-    #[test]
-    fn only_the_visible_online_lobby_uses_the_compact_cursor() {
-        use super::{WolPage, shell_scale_for_screen, wol_lobby_cursor_scale};
-        use crate::app::shell_wol::options::WolOptionsPage;
-
-        let options = WolPage::Options(Box::new(WolOptionsPage {
-            shown: Default::default(),
-            sound: None,
-        }));
-        let sound = WolPage::Options(Box::new(WolOptionsPage {
-            shown: Default::default(),
-            sound: Some(([0; 3], true)),
-        }));
-        for (size, full, compact) in [((800, 600), 1.0, 0.5), ((1200, 900), 1.5, 0.75)] {
-            let fitted = shell_scale_for_screen(size).factor();
-            assert_eq!(
-                wol_lobby_cursor_scale(fitted, &WolPage::Lobby, true, false),
-                compact
-            );
-            assert_eq!(
-                wol_lobby_cursor_scale(fitted, &WolPage::Lobby, true, true),
-                full
-            );
-            assert_eq!(
-                wol_lobby_cursor_scale(fitted, &WolPage::Lobby, false, false),
-                full
-            );
-            assert_eq!(wol_lobby_cursor_scale(fitted, &options, true, false), full);
-            assert_eq!(wol_lobby_cursor_scale(fitted, &sound, true, false), full);
         }
     }
 

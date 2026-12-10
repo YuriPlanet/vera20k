@@ -26,17 +26,12 @@
 //! where its pixels are the window's, over the copy where they are not
 //! ([`column_text`]).
 
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::renderer_state::RendererState;
-use crate::app::state::PlatformState;
 use crate::render::batch::{BatchRenderer, CameraUniform};
 use crate::render::bit_font::TextRaster;
 use crate::render::scaled_copy::ScaledSurface;
 use crate::render::terrain_draw::{
     PackedCompositePiece, PackedSpriteKind, PackedSurface, TerrainDrawRenderer,
 };
-use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::SidebarFrame;
 
 /// A part of the sidebar with a surface of its own.
@@ -644,39 +639,9 @@ impl ColumnText {
     }
 }
 
-/// Where the column's text goes this frame. It is laid out in sidebar pixels
-/// and drawn at the window's: in the surface, in gamemd's order among the
-/// column's layers (`StripClass::Draw`, `0x006A9A3E..0x006AA014`), while
-/// each surface pixel shows as one window pixel. Otherwise (the Large size,
-/// or a zoom between whole steps) the column's copy would resample it, so
-/// it goes over the copy: in the window after the zoom, or in the frame
-/// without one or under the Surrender box, where the battlefield's text
-/// stays too. Over the copy, the build clock (`0x006A9E97`) no longer blends
-/// over the queue counts gamemd draws before it.
-pub(crate) fn column_text(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    screen: &GameScreen,
-    match_state: &MatchState,
-    settings: &RetailOptionsProfile,
-) -> ColumnText {
-    let input = &match_state.input;
-    place_column_text(
-        crate::app::state::sidebar_frame(
-            platform,
-            settings,
-            renderer,
-            screen,
-            &match_state.match_presentation.sidebar_layout_spec,
-        ),
-        [input.camera_x, input.camera_y],
-        crate::app::presentation::window_ui::battlefield_raster(renderer, screen, match_state),
-    )
-}
-
-/// [`column_text`] for `frame`, the UI camera at `camera`, and `window`, the
-/// battlefield's window raster this frame.
-fn place_column_text(
+/// Where the column's text goes for `frame`, the UI camera at `camera`, and
+/// `window`, the battlefield's window raster this frame.
+pub(crate) fn place_column_text(
     frame: SidebarFrame,
     [camera_x, camera_y]: [f32; 2],
     window: Option<TextRaster>,

@@ -13,7 +13,6 @@
 
 use std::sync::Arc;
 
-use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::shell_route::ShellRoute;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -101,14 +100,11 @@ impl RulesSource {
 pub(crate) fn active_rules<'a>(
     source: RulesSource,
     shell: &'a ShellRules,
-    sim: &'a SimHost,
+    live_rules: Option<&'a RuleSet>,
 ) -> Option<&'a RuleSet> {
     match source {
         RulesSource::Shell => shell.rules(),
-        RulesSource::MatchThenShell => sim
-            .runtime()
-            .map(|rt| &rt.resources.rules)
-            .or(shell.rules()),
+        RulesSource::MatchThenShell => live_rules.or(shell.rules()),
     }
 }
 
@@ -116,10 +112,10 @@ pub(crate) fn active_rules<'a>(
 /// (last loaded) otherwise — exactly the old field's lifecycle.
 pub(crate) fn active_overlays<'a>(
     shell: &'a ShellRules,
-    sim: &'a SimHost,
+    live_rules: Option<&'a RuleSet>,
 ) -> Option<&'a OverlayTypeRegistry> {
-    sim.runtime()
-        .map(|rt| rt.resources.rules.overlay_registry())
+    live_rules
+        .map(RuleSet::overlay_registry)
         .or(shell.preview_overlays.as_deref())
 }
 
@@ -133,7 +129,6 @@ pub(crate) fn lobby_colors(rules: Option<&RuleSet>) -> SkirmishColorMode {
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
-    use crate::sim::{runtime::SimRuntime, world::Simulation};
     use std::ptr;
 
     /// On the main menu's network pages the shell's rules answer while a
@@ -145,24 +140,19 @@ mod tests {
             RuleSet::from_ini(&IniFile::from_str("")).expect("empty rules"),
         ));
         let shell_rules = shell.rules().expect("shell rules");
-        let answer = |route: ShellRoute, screen: GameScreen, host: &SimHost| -> *const RuleSet {
-            active_rules(RulesSource::of(route, &screen), &shell, host).expect("rules answer")
-        };
-        let mut host = SimHost::default();
-        host.install(Some(SimRuntime::from_simulation(Simulation::new())));
-        let world_rules = &host.runtime().expect("installed world").resources.rules;
-        assert!(!ptr::eq(world_rules, shell_rules));
-        let lan_lobby = answer(ShellRoute::LanLobby, GameScreen::MainMenu, &host);
+        let answer =
+            |route: ShellRoute, screen: GameScreen, live: Option<&RuleSet>| -> *const RuleSet {
+                active_rules(RulesSource::of(route, &screen), &shell, live).expect("rules answer")
+            };
+        let world = RuleSet::from_ini(&IniFile::from_str("")).expect("world rules");
+        assert!(!ptr::eq(&world, shell_rules));
+        let lan_lobby = answer(ShellRoute::LanLobby, GameScreen::MainMenu, Some(&world));
         assert!(ptr::eq(lan_lobby, shell_rules));
-        let skirmish = answer(ShellRoute::Skirmish, GameScreen::MainMenu, &host);
-        assert!(ptr::eq(skirmish, world_rules));
-        let in_game = answer(ShellRoute::NetworkSetup, GameScreen::InGame, &host);
-        assert!(ptr::eq(in_game, world_rules));
-        let empty = answer(
-            ShellRoute::Skirmish,
-            GameScreen::MainMenu,
-            &SimHost::default(),
-        );
+        let skirmish = answer(ShellRoute::Skirmish, GameScreen::MainMenu, Some(&world));
+        assert!(ptr::eq(skirmish, &world));
+        let in_game = answer(ShellRoute::NetworkSetup, GameScreen::InGame, Some(&world));
+        assert!(ptr::eq(in_game, &world));
+        let empty = answer(ShellRoute::Skirmish, GameScreen::MainMenu, None);
         assert!(ptr::eq(empty, shell_rules));
     }
 }

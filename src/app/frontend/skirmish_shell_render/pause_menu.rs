@@ -79,7 +79,7 @@ pub(crate) fn render_pause_menu_shell<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             settings,
         );
@@ -148,7 +148,7 @@ pub(crate) fn render_pause_menu_shell<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
             ui,
@@ -163,7 +163,7 @@ pub(crate) fn render_pause_menu_shell<R>(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             strings,
             ui,
@@ -187,7 +187,7 @@ pub(crate) fn render_pause_menu_shell<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 &page.dialog,
@@ -223,7 +223,7 @@ pub(crate) fn render_pause_menu_shell<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 ui,

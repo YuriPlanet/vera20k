@@ -488,7 +488,7 @@ impl MoviesCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             App::handle_campaign_mouse_move(
                 &state.renderer.gpu,
@@ -506,7 +506,7 @@ impl MoviesCapture {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             App::handle_campaign_mouse_down(
                 &state.renderer.gpu,
@@ -624,7 +624,7 @@ impl MoviesCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -824,7 +824,7 @@ impl MoviesCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 let snapshot = MainMenuCaptureSnapshot::from_state(
                     &state.platform,
@@ -1324,7 +1324,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_move(
                             &state.renderer.gpu,
@@ -1342,7 +1342,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_down(
                             &state.renderer.gpu,
@@ -1388,7 +1388,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_move(
                             &state.renderer.gpu,
@@ -1406,7 +1406,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_down(
                             &state.renderer.gpu,
@@ -1462,7 +1462,7 @@ impl MoviesCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             );
                             App::handle_campaign_mouse_move(
                                 &state.renderer.gpu,
@@ -1480,7 +1480,7 @@ impl MoviesCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             );
                             App::handle_campaign_mouse_down(
                                 &state.renderer.gpu,
@@ -1500,7 +1500,7 @@ impl MoviesCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             );
                             App::handle_campaign_mouse_move(
                                 &state.renderer.gpu,
@@ -1525,7 +1525,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         App::handle_campaign_mouse_down(
                             &state.renderer.gpu,
@@ -1551,7 +1551,7 @@ impl MoviesCapture {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     App::handle_campaign_mouse_move(
                         &state.renderer.gpu,
@@ -1662,7 +1662,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         let rect = crate::app::input::keyboard::layout(
                             &state.platform,
@@ -1742,7 +1742,7 @@ impl MoviesCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             state.process_assets.audio_catalog(),
                             &mut state.audio.sfx_player,
@@ -1985,7 +1985,7 @@ impl MoviesCapture {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 if steady_main_menu_capture_ready(MainMenuCaptureSnapshot::from_state(
                     &state.platform,
@@ -2118,7 +2118,7 @@ impl MoviesCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.settings,
                     ))? {

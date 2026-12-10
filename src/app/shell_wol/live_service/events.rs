@@ -564,7 +564,7 @@ pub(super) fn apply_event(
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 super::quick_match::online_start_options(
                     &mut state.frontend,
@@ -698,7 +698,7 @@ pub(super) fn apply_event(
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     notice(
                         &mut state.frontend,
@@ -803,7 +803,7 @@ pub(super) fn apply_event(
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             notice(
                 &mut state.frontend,

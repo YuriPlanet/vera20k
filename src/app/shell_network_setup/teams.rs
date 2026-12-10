@@ -515,7 +515,7 @@ pub(super) fn team_colors(
         return Ok(false);
     };
     let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
     else {
         return Ok(false);
     };

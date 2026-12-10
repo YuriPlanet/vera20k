@@ -59,3 +59,15 @@ impl Config {
             .is_some_and(|config| config.gameplay.pause_on_focus_loss)
     }
 }
+
+/// The game folder map lookups start from: the configured one, else the
+/// asset manager's.
+pub(crate) fn ra2_dir<'a>(
+    config: &'a Config,
+    process_assets: &'a crate::app::process_assets::ProcessAssets,
+) -> Option<&'a std::path::Path> {
+    config
+        .game_config()
+        .map(|config| config.paths.ra2_dir.as_path())
+        .or_else(|| process_assets.manager().map(|assets| assets.ra2_dir()))
+}

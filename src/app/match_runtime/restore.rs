@@ -72,7 +72,7 @@ pub(crate) fn commit_prepared_load(
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
     );
     crate::app::reset_scenario_exit_runtime(
@@ -87,7 +87,7 @@ pub(crate) fn commit_prepared_load(
         &mut state.match_state.sim_runtime,
     );
     crate::app::audio_runtime::bind_match_eva_context(
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.runtime(),
         &mut state.audio,
     );
     // All preparation has succeeded. Surface allocation and saved camera
@@ -225,7 +225,7 @@ pub(crate) fn commit_prepared_load(
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     state.match_state.match_presentation.has_radar =
         crate::app::presentation::building_anim::local_has_radar(&state.match_state, rules);
@@ -268,7 +268,7 @@ pub(crate) fn commit_prepared_load(
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         ),
         state.process_assets.audio_catalog(),
         &mut state.audio.sfx_player,
@@ -284,8 +284,10 @@ pub(crate) fn commit_prepared_load(
     // MouseLoad5BE092 restores incoming Power; SidebarNoInit6A4F89/94
     // rearms only slide. Sample after world adoption so diagnostic time uses
     // the incoming tick too. Rejected preparation never reaches this commit.
-    let power_ms =
-        crate::app::diagnostics::state::radar_presentation_ms(&state.diag, &state.match_state);
+    let power_ms = crate::app::diagnostics::state::radar_presentation_ms(
+        &state.diag,
+        state.match_state.sim_runtime.committed_tick(),
+    );
     let mut power = committed.power_bar_anim;
     power.reanchor_after_load(power_ms);
     state.match_state.match_presentation.power_bar_anim = power;
@@ -314,7 +316,8 @@ pub(crate) fn commit_prepared_load(
     }
 
     crate::app::audio_runtime::bind_match_theme_context(
-        &state.match_state,
+        state.match_state.sim_runtime.runtime(),
+        state.match_state.local_player_owner(),
         &state.process_assets,
         &mut state.audio,
     );

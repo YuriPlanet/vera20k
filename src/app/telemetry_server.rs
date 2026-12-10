@@ -14,6 +14,8 @@
 //! References: https://www.rfc-editor.org/rfc/rfc6455.html and
 //! https://docs.rs/getrandom/0.3.4/getrandom/fn.fill.html.
 
+#[cfg(feature = "debug-tools")]
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -25,6 +27,87 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::util::base64::base64_encode;
+
+pub(crate) const MAX_REQUEST_BYTES: usize = 1024;
+#[cfg(feature = "debug-tools")]
+const MAX_PENDING_COMMANDS: usize = 32;
+
+#[cfg(feature = "debug-tools")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum DebugCommand {
+    Toggle { switch: DebugSwitch },
+    CycleSpeedType { forward: bool },
+    FrameStep {},
+    SetCheats { flags: crate::sim::cheats::CheatFlags },
+    CheatAction { action: crate::sim::cheats::TrainerAction },
+}
+
+#[cfg(feature = "debug-tools")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DebugSwitch {
+    TerrainCosts,
+    Heightmap,
+    CellGrid,
+    FootPath,
+    UnitInspector,
+    DebugPause,
+}
+
+#[cfg(feature = "debug-tools")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DebugRequest {
+    session: u64,
+    command: DebugCommand,
+}
+
+#[cfg(feature = "debug-tools")]
+#[derive(Default)]
+pub(crate) struct CommandInbox {
+    session: Option<u64>,
+    pending: VecDeque<DebugCommand>,
+}
+
+#[cfg(feature = "debug-tools")]
+impl CommandInbox {
+    pub(crate) fn set_session(&mut self, session: Option<u64>) {
+        if session != self.session {
+            self.pending.clear();
+            self.session = session;
+        }
+    }
+
+    pub(crate) fn enabled(&self) -> bool {
+        self.session.is_some()
+    }
+
+    pub(crate) fn push(&mut self, bytes: &[u8]) -> Result<(), ()> {
+        if bytes.len() > MAX_REQUEST_BYTES || self.pending.len() == MAX_PENDING_COMMANDS {
+            return Err(());
+        }
+        let request: DebugRequest = serde_json::from_slice(bytes).map_err(|_| ())?;
+        if self.session != Some(request.session) || request.session == 0 {
+            return Err(());
+        }
+        if let DebugCommand::SetCheats { flags } = request.command
+            && (!(0..=1_000_000_000).contains(&flags.money_target) || flags.damage_scale > 100)
+        {
+            return Err(());
+        }
+        self.pending.push_back(request.command);
+        Ok(())
+    }
+
+    pub(crate) fn drain(&mut self, session: u64) -> Vec<DebugCommand> {
+        if self.session != Some(session) {
+            self.pending.clear();
+            return Vec::new();
+        }
+        self.pending.drain(..).collect()
+    }
+}
 
 const WS_MAGIC: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const PROTOCOL: &str = "vera-telemetry.v1";
@@ -226,12 +309,12 @@ struct Shared {
     admission: Admission,
     web_root: PathBuf,
     #[cfg(feature = "debug-tools")]
-    commands: Mutex<crate::app::debug_tools::CommandInbox>,
+    commands: Mutex<CommandInbox>,
 }
 
 impl Shared {
     #[cfg(feature = "debug-tools")]
-    fn commands(&self) -> MutexGuard<'_, crate::app::debug_tools::CommandInbox> {
+    fn commands(&self) -> MutexGuard<'_, CommandInbox> {
         self.commands
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -479,10 +562,7 @@ impl TelemetryServer {
     }
 
     #[cfg(feature = "debug-tools")]
-    pub(crate) fn drain_debug_commands(
-        &self,
-        session: u64,
-    ) -> Vec<crate::app::debug_tools::DebugCommand> {
+    pub(crate) fn drain_debug_commands(&self, session: u64) -> Vec<DebugCommand> {
         self.shared.commands().drain(session)
     }
 
@@ -945,7 +1025,7 @@ fn parse_debug_frame(bytes: &[u8]) -> Result<Option<(ControlFrame, usize)>, u16>
         }
         length => (length, 2),
     };
-    if length > crate::app::debug_tools::MAX_REQUEST_BYTES {
+    if length > MAX_REQUEST_BYTES {
         return Err(1009);
     }
     let end = header + 4 + length;

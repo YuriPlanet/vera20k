@@ -558,7 +558,7 @@ pub(crate) fn briefing(
         ),
         SkirmishScenarioSource::LooseMap(_) => {
             let path = crate::map::source::local_map_path(
-                crate::app::state::ra2_dir(config, process_assets)?,
+                crate::app::config::ra2_dir(config, process_assets)?,
                 &record.file_name,
             )
             .ok()?;
@@ -698,7 +698,7 @@ mod fetch {
 
     use anyhow::{Context, Result, bail, ensure};
 
-    use crate::app::shell_wol::lobby_get;
+    use crate::app::lobby_http::{gallery_categories_get, lobby_get};
 
     /// A curated library of a few hundred maps is a few MB.
     const MAX_CATALOG_BYTES: u64 = 32 * 1024 * 1024;
@@ -740,7 +740,7 @@ mod fetch {
         struct Feed {
             categories: std::collections::HashMap<String, Vec<String>>,
         }
-        let Some(answer) = crate::app::shell_wol::gallery_categories_get()? else {
+        let Some(answer) = gallery_categories_get()? else {
             return Ok(Default::default());
         };
         ensure!(

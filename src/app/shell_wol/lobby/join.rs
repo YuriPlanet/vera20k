@@ -44,7 +44,7 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::quick_match::game_joined(
                 &mut state.frontend,
@@ -99,7 +99,7 @@ pub(super) fn join_failed_tail(state: &mut AppState, close: bool) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let join = selected_admits(
             &mut state.frontend,
@@ -257,7 +257,7 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         super::quick_match::lobby_users_listed(
             &mut state.frontend,
@@ -292,7 +292,7 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         message_line(
             &mut state.frontend,
@@ -313,7 +313,7 @@ pub(super) fn joined(state: &mut AppState, result: Result<WolJoined, u32>) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let join = selected_admits(
         &mut state.frontend,
@@ -383,7 +383,7 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::quick_match::game_joined(
                 &mut state.frontend,
@@ -409,7 +409,7 @@ pub(super) fn enter_game_as_guest(state: &mut AppState) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             message_line(
                 &mut state.frontend,
@@ -511,7 +511,7 @@ fn join_error(state: &mut AppState, code: u32) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         message_line(
             &mut state.frontend,
@@ -568,7 +568,7 @@ fn join_error(state: &mut AppState, code: u32) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             message_line(
                 &mut state.frontend,

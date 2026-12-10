@@ -110,7 +110,7 @@ pub(crate) fn mouse(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     ) {
         if matches!(button, MouseButton::Left | MouseButton::Right) {
@@ -257,7 +257,7 @@ fn switch_view(
     // housing opens or closes to that House's as a change there would.
     let available = crate::app::presentation::building_anim::local_has_radar(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
     );
     crate::app::presentation::building_anim::set_local_tactical_radar(
         match_state,

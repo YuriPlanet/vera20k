@@ -9,9 +9,9 @@
 //! are borrows, and the only mutable access re-projects when it drops, so the
 //! two lists cannot drift.
 
-use crate::app::loading::init::MapMenuEntry;
-use crate::app::match_runtime::session::NetworkMapMetadata;
+use crate::app::session_types::NetworkMapMetadata;
 use crate::assets::asset_manager::AssetManager;
+use crate::map::scenario_menu::MapMenuEntry;
 use crate::map::skirmish_scenarios::SkirmishScenarioRecord;
 use crate::map::source::LoadedMapSource;
 use crate::rules::ini_parser::IniFile;

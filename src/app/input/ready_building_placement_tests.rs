@@ -2925,11 +2925,11 @@ fn a_refused_place_drops_the_saved_pending_foundation() {
         wall_autofill_cells: vec![],
     };
     input.saved_building_placement = Some(super::SavedBuildingPlacement {
-        target: super::BuildingPlacementTarget {
-            type_id: "GAPOWR".to_owned(),
-            product_id: Some(42),
+        target: crate::app::types::BuildingPlacementTarget::new(
+            "GAPOWR".to_owned(),
+            Some(42),
             owner,
-        },
+        ),
         category: Some(ProductionCategory::Building),
         retry_preview: None,
         pending_preview: Some(pending_preview.clone()),
