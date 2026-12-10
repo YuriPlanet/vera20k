@@ -1417,7 +1417,7 @@ fn entities_in_rect(
 ) -> Vec<u64> {
     let entities = source.entities();
     let control = source.selection_control();
-    encounter_order
+    let covered: Vec<u64> = encounter_order
         .iter()
         .filter_map(|entity| {
             let entity = entities.get(*entity)?;
@@ -1445,7 +1445,29 @@ fn entities_in_rect(
             }
             Some(entity.stable_id())
         })
-        .collect()
+        .collect();
+    units_over_buildings(covered, entities, rules)
+}
+
+/// VERA `PerFactoryQueues=yes` (docs/en/multi-factory-production.md):
+/// a box that covers any unit selects only the units, so dragging over an
+/// army near the base never picks up the factories.
+fn units_over_buildings(
+    mut covered: Vec<u64>,
+    entities: &EntityStore,
+    rules: Option<&RuleSet>,
+) -> Vec<u64> {
+    let structure = |id: &u64| {
+        entities
+            .get(*id)
+            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+    };
+    if rules.is_some_and(|rules| rules.general.per_factory_queues)
+        && covered.iter().any(|id| !structure(id))
+    {
+        covered.retain(|id| !structure(id));
+    }
+    covered
 }
 
 /// Shared prefix of Techno6FC030, used by band, TypeSelect and N/M.
@@ -1510,7 +1532,10 @@ pub(crate) fn selection_dynamic_prefix(
         && !rules
             .zip(interner)
             .and_then(|(rules, interner)| rules.object(interner.resolve(entity.type_ref())))
-            .is_some_and(|object| object.band_selectable())
+            .is_some_and(|object| {
+                object
+                    .band_selectable_in(rules.is_some_and(|rules| rules.general.per_factory_queues))
+            })
     {
         return false;
     }

@@ -91,6 +91,10 @@ pub(crate) struct StrikeFacts {
     pub weapon0_range: i32,
     /// TechnoType `+0x678`, the lepton-per-frame speed from `Speed=`.
     pub speed: i32,
+    /// VERA: Fix Original Gameplay Bugs
+    /// (`RuleSet::charges_follow_up_aircraft_shot`): state 5's shot charges
+    /// its round as state 4's release does. Natively it is free.
+    pub charge_follow_up: bool,
 }
 
 /// What a strike visit asks and does, each where the original does it.
@@ -104,6 +108,10 @@ pub(crate) trait StrikeHost {
     /// State 4's release (`0x00418403..0x004184BD`): `+0x6C8` pending, the
     /// burst loop re-reading SelectWeapon's Burst, then the Scatter.
     fn release(&mut self);
+    /// VERA (Fix Original Gameplay Bugs): state 5's charge, the `+0x6C8`
+    /// pending round state 4 sets (`0x0041840E`). Returns whether one was
+    /// already pending, which the release before it charged.
+    fn mark_release(&mut self) -> bool;
     /// `vt+0x3CC FireAt(Target, SelectWeapon(Target))`, once.
     fn fire_at(&mut self);
     /// `CellClass::Scatter_Objects(&Location, 1, 0, 0)` on the target's cell.
@@ -216,11 +224,28 @@ pub(crate) fn strike_visit(facts: &StrikeFacts, host: &mut impl StrikeHost) -> V
             host.face_target();
             let shuffle = if facts.curley_shuffle { 1 } else { 4 };
             match host.fire_error() {
-                // `0x004186B6`: no pending ammo, so the shot is free.
+                // `0x004186B6`: no pending ammo, so the shot is free. After
+                // state 4 refused (`0x00418544`), an aircraft whose target
+                // came into range in the frame between fires here and again
+                // on its next pass, two shots on `Ammo=1`. Fixed, a shot
+                // with rounds left charges one unless state 4's release
+                // already did, and state 1's entry spends it, as after a
+                // Fighter's own state-4 shot (`0x004184C2`). An unlimited or
+                // empty count (0 or less) has none to charge and plays as
+                // the original. A passenger aircraft's Fire_At drops its
+                // cargo instead (Drop_Payload spends Ammo itself); its round
+                // is charged too, as state 4's release charges it.
                 Ok => {
+                    let settle = facts.charge_follow_up && facts.ammo > 0 && !host.mark_release();
                     host.fire_at();
                     host.scatter();
-                    let state = if host.ammo() == 0 { 10 } else { shuffle };
+                    let state = if host.ammo() == 0 {
+                        10
+                    } else if settle {
+                        1
+                    } else {
+                        shuffle
+                    };
                     Visit::to(state, host.epilogue())
                 }
                 // `0x00418634`.

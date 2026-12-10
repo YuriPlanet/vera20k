@@ -92,6 +92,8 @@ struct Replay<'a> {
     rng: SimRng,
     events: Vec<&'static str>,
     released: bool,
+    /// The row's `+0x6C8` pending byte, which state 5's charge reads.
+    pending: bool,
     /// The row's Ammo: the oracle's FireAt stub spends none.
     ammo: i32,
 }
@@ -114,6 +116,9 @@ impl StrikeHost for Replay<'_> {
             self.events.push("fire_at");
         }
         self.events.push("scatter");
+    }
+    fn mark_release(&mut self) -> bool {
+        std::mem::replace(&mut self.pending, true)
     }
     fn fire_at(&mut self) {
         self.events.push("fire_at");
@@ -167,15 +172,22 @@ fn strike_rows(payload: &Value) -> impl Iterator<Item = &Value> {
         .filter(|row| row["input"]["state"].as_u64().unwrap() != 10)
 }
 
-/// Every stored row and each combination it covers: Mission+0xBC, the delay,
-/// the latch and pending bytes, Ammo, the ordered effects (queries, facings,
-/// shots, Scatters, destinations, Uncloak, draws) and the next Scenario draw.
-#[test]
-#[ignore = "slow; CI runs it"]
-fn original_attack_state_rows() {
+/// Replays every stored row and each combination it covers that `admit`
+/// takes, with state 5's charge (Fix Original Gameplay Bugs) on or off:
+/// Mission+0xBC, the delay, the latch and pending bytes, Ammo, the ordered
+/// effects (queries, facings, shots, Scatters, destinations, Uncloak, draws)
+/// and the next Scenario draw. Off, each visit is the original's. On, only a
+/// state-5 shot (code 0 with a Target) differs: it leaves its round pending,
+/// and a visit the original sends to CurleyShuffle's state goes to state 1
+/// unless a round was already pending; an Ammo of 0 or less charges nothing.
+/// Returns (replayed, skipped, charged).
+fn replay_strike_rows(
+    charge_follow_up: bool,
+    admit: impl Fn(&serde_json::Map<String, Value>, &Value) -> bool,
+) -> (usize, usize, usize) {
     let payload = oracle();
     let defaults = &payload["defaults"];
-    let (mut replayed, mut skipped) = (0, 0);
+    let (mut replayed, mut skipped, mut charges) = (0, 0, 0);
     for row in strike_rows(&payload) {
         let combos = if row.get("covers").is_some() {
             combinations(row)
@@ -183,6 +195,9 @@ fn original_attack_state_rows() {
             vec![row["input"].as_object().unwrap().clone()]
         };
         for input in combos {
+            if !admit(&input, defaults) {
+                continue;
+            }
             let get = |key| field(&input, defaults, key);
             let Some(code) = code(get("code").as_i64().unwrap()) else {
                 skipped += 1;
@@ -197,6 +212,7 @@ fn original_attack_state_rows() {
             };
             let rules = rules(mission, get("rate").as_f64().unwrap());
             let ammo = get("ammo").as_i64().unwrap() as i32;
+            let pending_before = get("pending").as_i64().unwrap() != 0;
             let facts = StrikeFacts {
                 state: get("state").as_u64().unwrap() as u8,
                 target: get("target").as_bool().unwrap(),
@@ -207,6 +223,7 @@ fn original_attack_state_rows() {
                 weapon0_rof: get("rof")[0].as_i64().unwrap() as i32,
                 weapon0_range: get("range")[0].as_i64().unwrap() as i32,
                 speed: get("speed").as_i64().unwrap() as i32,
+                charge_follow_up,
             };
             let mut host = Replay {
                 code,
@@ -217,15 +234,28 @@ fn original_attack_state_rows() {
                 rng: SimRng::new(get("seed").as_u64().unwrap()),
                 events: Vec::new(),
                 released: false,
+                pending: pending_before,
                 ammo,
             };
             let visit = strike_visit(&facts, &mut host);
             let name = &input["name"];
-            assert_eq!(
-                u64::from(visit.state),
-                row["state"].as_u64().unwrap(),
-                "{name} {input:?}"
-            );
+            let charged = charge_follow_up
+                && facts.state == 5
+                && facts.target
+                && code == FireError::Ok
+                && ammo > 0;
+            let mut state = row["state"].as_u64().unwrap();
+            let mut pending = row["pending"].as_i64().unwrap() != 0;
+            if charged {
+                charges += 1;
+                // The original's own exits: Ammo 0, else CurleyShuffle's.
+                assert_eq!(pending, pending_before, "{name}");
+                if state != 10 && !pending_before {
+                    state = 1;
+                }
+                pending = true;
+            }
+            assert_eq!(u64::from(visit.state), state, "{name} {input:?}");
             assert_eq!(
                 i64::from(visit.delay),
                 row["delay"].as_i64().unwrap(),
@@ -233,8 +263,7 @@ fn original_attack_state_rows() {
             );
             let latch = visit.latch.unwrap_or(get("latch").as_i64().unwrap() != 0);
             assert_eq!(latch, row["latch"].as_i64().unwrap() != 0, "{name}");
-            let pending = host.released || get("pending").as_i64().unwrap() != 0;
-            assert_eq!(pending, row["pending"].as_i64().unwrap() != 0, "{name}");
+            assert_eq!(host.released || host.pending, pending, "{name}");
             // No strike state writes Ammo.
             assert_eq!(
                 row["ammo"].as_i64().unwrap(),
@@ -254,9 +283,203 @@ fn original_attack_state_rows() {
             replayed += 1;
         }
     }
+    (replayed, skipped, charges)
+}
+
+/// Every stored row and each combination it covers, as the original plays
+/// them: Fix Original Gameplay Bugs off.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn original_attack_state_rows() {
     // Every executed state 4..9 combination (5472), the extras (21), the
     // epilogue (19) and state-9 (40) rows; code -1 alone is not representable.
-    assert_eq!((replayed, skipped), (5552, 456));
+    assert_eq!(replay_strike_rows(false, |_, _| true), (5552, 456, 0));
+}
+
+/// Fix Original Gameplay Bugs over the original's state-5 rows (every class,
+/// code, Ammo 1, 0 and -1, Target and CurleyShuffle; the corpus has no
+/// pending round there, which
+/// [`a_follow_up_shot_charges_its_round_only_when_fixed_and_uncharged`]
+/// covers): the native queries, shots, Scatters, delays, latch and Scenario
+/// draws stay; only the charge and the next state differ, as
+/// [`replay_strike_rows`] says.
+#[test]
+fn fix_original_bugs_charges_only_the_follow_up_shot() {
+    let state5 = |input: &serde_json::Map<String, Value>, defaults: &Value| {
+        field(input, defaults, "state").as_u64() == Some(5)
+    };
+    // 885 state-5 combinations (and 72 with code -1); 14 fire with a
+    // positive Ammo and a Target, and charge.
+    assert_eq!(replay_strike_rows(true, state5), (885, 72, 14));
+}
+
+/// A strike host over one aircraft's real Ammo and pending byte: each visit
+/// takes the next scripted GetFireError code, every shot is counted, and the
+/// epilogue is a fixed delay.
+struct Sortie {
+    codes: std::collections::VecDeque<FireError>,
+    is_close: bool,
+    burst: i32,
+    entity: crate::sim::game_entity::GameEntity,
+    shots: u32,
+}
+
+impl Sortie {
+    fn new(ammo: i32, pending: bool, codes: &[FireError]) -> Self {
+        let mut entity =
+            crate::sim::game_entity::GameEntity::test_default(1, "ORCA", "Americans", 0, 0);
+        entity.mission_leaf =
+            crate::sim::mission::leaf::MissionLeafState::aircraft_raw_for_test(0, 1);
+        let mut rounds = TechnoAmmo::new(1);
+        rounds.set_current_for_test(ammo);
+        if pending {
+            rounds.begin_release();
+        }
+        entity.install_ammo_for_test(Some(rounds));
+        Self {
+            codes: codes.iter().copied().collect(),
+            is_close: true,
+            burst: 1,
+            entity,
+            shots: 0,
+        }
+    }
+    fn rounds(&mut self) -> &mut TechnoAmmo {
+        self.entity.ammo_mut().unwrap()
+    }
+    fn pending(&mut self) -> bool {
+        self.rounds().release_pending()
+    }
+}
+
+impl StrikeHost for Sortie {
+    fn fire_error(&mut self) -> FireError {
+        self.codes.pop_front().expect("a scripted code")
+    }
+    fn is_close(&mut self) -> bool {
+        self.is_close
+    }
+    fn face_target(&mut self) {}
+    fn release(&mut self) {
+        self.rounds().begin_release();
+        self.shots += self.burst as u32;
+    }
+    fn mark_release(&mut self) -> bool {
+        self.rounds().mark_release()
+    }
+    fn fire_at(&mut self) {
+        self.shots += 1;
+    }
+    fn scatter(&mut self) {}
+    fn assign_target_destination(&mut self) {}
+    fn uncloak(&mut self) {}
+    fn epilogue(&mut self) -> i32 {
+        30
+    }
+    fn ammo(&mut self) -> i32 {
+        self.rounds().current()
+    }
+}
+
+/// A Fighter's facts, as the retail Harrier and Black Eagle read them.
+fn fighter_facts(state: u8, ammo: i32, charge_follow_up: bool) -> StrikeFacts {
+    StrikeFacts {
+        state,
+        target: true,
+        ammo,
+        strafe: false,
+        fighter: true,
+        curley_shuffle: true,
+        weapon0_rof: 10,
+        weapon0_range: 6 * 256,
+        speed: 14,
+        charge_follow_up,
+    }
+}
+
+/// State 5's shot (`0x004186B6`), fix off and on, a round pending or not,
+/// CurleyShuffle on and off, Ammo left, none or unlimited. Off, nothing is
+/// charged and CurleyShuffle picks the next state. On, a shot after a release
+/// that already charged its round (the `Fighter=no` follow-up) plays as off,
+/// and so does an Ammo of 0 or less; any other shot charges its round and
+/// goes to state 1, whose entry spends it.
+#[test]
+fn a_follow_up_shot_charges_its_round_only_when_fixed_and_uncharged() {
+    for fix in [false, true] {
+        for pending in [false, true] {
+            for curley in [false, true] {
+                for ammo in [-1, 0, 1, 2] {
+                    let mut host = Sortie::new(ammo, pending, &[FireError::Ok]);
+                    let mut facts = fighter_facts(5, ammo, fix);
+                    facts.fighter = false;
+                    facts.curley_shuffle = curley;
+                    let visit = strike_visit(&facts, &mut host);
+                    let case = format!("fix={fix} pending={pending} curley={curley} ammo={ammo}");
+                    assert_eq!(host.shots, 1, "{case}");
+                    assert_eq!(visit.delay, 30, "{case}");
+                    assert_eq!(visit.latch, None, "{case}");
+                    let shuffle = if curley { 1 } else { 4 };
+                    let state = if ammo == 0 {
+                        10
+                    } else if fix && !pending && ammo > 0 {
+                        1
+                    } else {
+                        shuffle
+                    };
+                    assert_eq!(visit.state, state, "{case}");
+                    assert_eq!(host.pending(), pending || (fix && ammo > 0), "{case}");
+                    assert_eq!(
+                        host.rounds().current(),
+                        ammo,
+                        "{case}: the visit spends none"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The video's log (BV1SKeC6oESm, frames 305499..305542), on a retail
+/// Harrier (`Fighter=yes`, `Ammo=1`, CurleyShuffle): state 4 sees its target
+/// out of range (RANGE, `0x00418544`) and goes to state 5; one frame later,
+/// in range, state 5 fires (`0x004186B6`) and goes to state 1. Natively that
+/// shot charged nothing, so the pass after it releases again (state 4,
+/// `0x0041840E`) and only that round is spent: two shots on one round. Fixed,
+/// state 1's entry spends the first shot's round and the Harrier leaves
+/// (state 10). The state-1 and state-3 approach between the passes is
+/// `world::aircraft_attack`'s; here the Harrier re-engages while it has Ammo
+/// and leaves without (`aircraft_reengage`'s `ammo == 0` test).
+#[test]
+fn the_double_shot_of_the_video_log_and_its_fix() {
+    for fix in [false, true] {
+        use FireError::{Ok, Range};
+        let mut host = Sortie::new(1, false, &[Range, Ok, Ok]);
+        let mut state = 4;
+        let mut trail = vec![state];
+        while state != 10 {
+            state = match state {
+                1 => {
+                    enter_attack_state(&mut host.entity, 1);
+                    if host.rounds().current() == 0 { 10 } else { 4 }
+                }
+                _ => {
+                    let ammo = host.rounds().current();
+                    strike_visit(&fighter_facts(state, ammo, fix), &mut host).state
+                }
+            };
+            trail.push(state);
+        }
+        enter_attack_state(&mut host.entity, 10);
+        assert_eq!(host.rounds().current(), 0, "fix={fix}");
+        assert!(!host.pending(), "fix={fix}");
+        if fix {
+            assert_eq!(trail, [4, 5, 1, 10]);
+            assert_eq!(host.shots, 1, "one shot, one round");
+        } else {
+            assert_eq!(trail, [4, 5, 1, 4, 1, 10]);
+            assert_eq!(host.shots, 2, "the double shot");
+        }
+    }
 }
 
 /// The state-10 host: the production edge picker over the oracle's map, the

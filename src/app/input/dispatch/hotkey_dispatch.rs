@@ -1310,7 +1310,10 @@ fn dispatch_retail_hotkey(
         HotkeyCommand::Ferry => crate::app::input::ferry::hotkey_pressed(match_state),
         // VERA: the next left click names the guard zone (ground defense / air patrol).
         HotkeyCommand::GuardZone => crate::app::input::guard_zone::hotkey_pressed(match_state),
-        // VERA: the selected factories take turns being primary.
+        // VERA: the selected factories take turns being primary; with
+        // `PerFactoryQueues=yes` there is no primary factory.
+        HotkeyCommand::RotatePrimary
+            if crate::app::input::per_factory::is_enabled(&match_state.sim_runtime) => {}
         HotkeyCommand::RotatePrimary => {
             let mut sounds = UiSounds::default();
             crate::app::input::primary_rotation::hotkey_pressed(
@@ -1530,6 +1533,34 @@ pub(crate) fn run_window_command(
     platform.window.request_redraw();
 }
 
+/// Restrict a multi-silo superweapon view to the readiness of the clicked silo
+/// (`building_id`) so clicking a still-charging silo `#2` refuses cleanly via
+/// the native/Ares refusal path instead of firing ready silo `#1`.
+pub(crate) fn mask_view_for_silo(
+    view: &mut crate::sim::superweapon::SuperWeaponView,
+    building_id: Option<u64>,
+    ares: bool,
+) {
+    let Some(bid) = building_id else {
+        return;
+    };
+    if view.building_shots.len() < 2 {
+        return;
+    }
+    let shot_ready = view
+        .building_shots
+        .iter()
+        .find(|shot| shot.building_id == bid)
+        .is_some_and(|shot| shot.is_ready);
+    if !shot_ready {
+        view.is_ready = false;
+        view.can_fire = false;
+        if ares && view.ares_refusal.is_none() {
+            view.ares_refusal = Some(crate::sim::superweapon::AresCameoRefusal::NotReady);
+        }
+    }
+}
+
 /// A superweapon cameo press. Phobos's `FireTacticalSW` keys call
 /// `LaunchSuper` without the `GUIBuildSound` its button's `Action` plays, so
 /// they pass `gui_sound: false`.
@@ -1548,6 +1579,42 @@ pub(super) fn press_super_weapon(
     right: bool,
     gui_sound: bool,
 ) {
+    press_super_weapon_slot(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        match_state,
+        rules_source,
+        shell_rules,
+        strings,
+        sounds,
+        settings,
+        section,
+        None,
+        right,
+        gui_sound,
+    );
+}
+
+/// A superweapon cameo press optionally scoped to a specific silo building id
+/// (used by the experimental Left Support Powers bar's 1-building-1-slot grid).
+pub(super) fn press_super_weapon_slot(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    section: &str,
+    building_id: Option<u64>,
+    right: bool,
+    gui_sound: bool,
+) {
     let ares =
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime)
             .is_some_and(crate::rules::ruleset::RuleSet::ares_form);
@@ -1557,9 +1624,12 @@ pub(super) fn press_super_weapon(
         let rules = &runtime.resources.rules;
         let owner = sim.control_projection().local_command_house()?;
         let type_id = sim.interner().get(section)?;
-        let view = crate::sim::superweapon::superweapon_views_for_owner(sim, rules, &owner)
+        let mut view = crate::sim::superweapon::superweapon_views_for_owner(sim, rules, &owner)
             .into_iter()
             .find(|view| view.type_id == type_id)?;
+        if !right {
+            mask_view_for_silo(&mut view, building_id, ares);
+        }
         Some((view, rules.super_weapon(section)?.action.clone()))
     })();
     let click = super::superweapon_cameo::press(
@@ -1599,6 +1669,10 @@ pub(super) fn press_super_weapon(
             }
         }
         super::superweapon_cameo::SuperWeaponClick::Target => {
+            match_state
+                .input
+                .armed_super_weapon_building
+                .arm(section, building_id);
             queue_selection_snapshot_command(
                 platform,
                 renderer,
@@ -1632,16 +1706,22 @@ pub(super) fn press_super_weapon(
             }
         }
         super::superweapon_cameo::SuperWeaponClick::Launch(sw_type_id) => {
+            match_state.input.armed_super_weapon_building.clear();
             if let Some(owner) = preferred_command_owner(&match_state.sim_runtime) {
-                crate::app::input::commands::queue_super_weapon_click(
+                crate::app::input::commands::queue_super_weapon_click_from_building(
                     match_state,
                     &owner,
                     sw_type_id,
+                    building_id,
                     (0, 0),
                 );
             }
         }
-        _ => {}
+        _ => {
+            if right {
+                match_state.input.armed_super_weapon_building.clear();
+            }
+        }
     }
     if ares
         && click == super::superweapon_cameo::SuperWeaponClick::Refused

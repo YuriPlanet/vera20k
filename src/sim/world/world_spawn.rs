@@ -7,6 +7,7 @@
 
 mod authored_health;
 mod construction;
+mod constructed_reveal;
 mod create_at;
 mod mcv_deploy;
 mod wall_unlimbo;
@@ -103,7 +104,7 @@ use crate::sim::world::world_spawn::construction::construct_resolved_runtime_tec
 use crate::sim::world::world_spawn::construction::construct_runtime_techno;
 use crate::util::fixed_math::SimFixed;
 pub use construction::entity_object_type;
-pub(crate) use construction::is_evacuation_civilian;
+pub(crate) use construction::{is_evacuation_civilian, structure_start_facing_applies};
 
 #[derive(Clone, Copy)]
 enum MapEntityOwner {
@@ -2174,160 +2175,6 @@ impl Simulation {
         Some(result)
     }
 
-    /// Infantry51DFF0 places its requested floor coordinate before the common
-    /// Object5F4F1B class query. Rejection retains the constructor-held pose
-    /// and facing; a successful Techno snaps facing before its idle callback.
-    fn reveal_constructed_object(
-        &mut self,
-        stable_id: u64,
-        requested_position: RevealPosition,
-        facing: u8,
-        placement: PlacementEvidence,
-        rules: &RuleSet,
-        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
-        frame_effects: &mut FrameEffects<'_>,
-    ) -> Option<u64> {
-        if let Some(host) = constructed_upgrade_host(
-            self.playfield_bounds(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &self.substrate.entities,
-            &self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &self.object_placement_scope,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            &self.map,
-            &self.ares_firestorm,
-            stable_id,
-            requested_position,
-            rules,
-            true,
-        ) {
-            let installed = host.is_some_and(|host| {
-                try_install_building_upgrade(
-                    &mut self.substrate,
-                    &mut self.interner,
-                    &mut self.building_upgrade_art_names,
-                    &mut self.terrain_objects,
-                    &self.ore_growth_config,
-                    &mut self.ore_growth_state,
-                    &self.session,
-                    &self.object_placement_scope,
-                    &mut self.scenario_rng,
-                    &mut self.native_unique_ids,
-                    &mut self.fog,
-                    &mut self.lifecycle_test_events,
-                    &mut self.sound_events,
-                    &mut self.projectiles,
-                    &mut self.waves,
-                    &mut self.houses,
-                    &mut self.expiry_listeners,
-                    &mut self.map,
-                    &mut self.dirty_cells,
-                    &mut self.power_states,
-                    &mut self.super_weapons,
-                    &mut self.alpha_shapes,
-                    stable_id,
-                    host,
-                    rules,
-                )
-            });
-            if installed {
-                self.uninit_with_context(
-                    stable_id,
-                    super::lifecycle::UninitContext::new(rules).with_effects(frame_effects),
-                );
-            }
-            return installed.then_some(stable_id);
-        }
-        if let Some(outcome) = self.unlimbo_constructed_wall(
-            stable_id,
-            requested_position,
-            rules,
-            overlay_registry,
-            frame_effects,
-            true,
-        ) {
-            return (outcome == RevealOutcome::Consumed).then_some(stable_id);
-        }
-        let is_infantry = self
-            .substrate
-            .entities
-            .get(stable_id)
-            .is_some_and(|entity| entity.category() == EntityCategory::Infantry);
-        let (requested_position, placement) = unlimbo_class_entry(
-            self.playfield_bounds(),
-            self.object_placement_scope_depth(),
-            &self.substrate.occupancy,
-            &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities,
-            &mut self.substrate.slave_managers,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.debug_tools,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &*self.team_script_vm,
-            &self.houses,
-            self.map.path_grid.as_deref(),
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            &self.ares_firestorm,
-            stable_id,
-            requested_position,
-            placement,
-            rules,
-        )?;
-        if placement == PlacementEvidence::RejectedEarly {
-            let _ = self.try_reveal_entity_with_context(
-                stable_id,
-                RevealRequest {
-                    position: requested_position,
-                    placement,
-                    logic_eligible: true,
-                },
-                super::lifecycle::UninitContext::new(rules).with_effects(frame_effects),
-            );
-            return None;
-        }
-
-        let outcome = self.try_reveal_entity_with_context(
-            stable_id,
-            RevealRequest {
-                position: requested_position,
-                placement,
-                logic_eligible: true,
-            },
-            super::lifecycle::UninitContext::new(rules)
-                .with_effects(frame_effects)
-                .with_unlimbo_facing(Some(facing)),
-        );
-        if !matches!(outcome, RevealOutcome::Revealed { .. }) {
-            return None;
-        }
-        if let Some(entity) = self.substrate.entities.get_mut(stable_id)
-            && is_infantry
-        {
-            // Infantry51E114 restores its class water sentinel after Foot.
-            entity.mission_leaf.reset_infantry_water_state();
-        }
-        Self::initialize_cloak_after_unlimbo(
-            &self.interner,
-            &self.session,
-            &mut self.substrate,
-            stable_id,
-            rules,
-        );
-        Some(stable_id)
-    }
 
     /// Building458A80 (virtual+490), shared by trigger creation/restoration.
     /// This is a clear-site transaction, not ordinary Unlimbo440580: it
@@ -4719,8 +4566,10 @@ impl Simulation {
             // (`0x004FF700`) feeds ShortGame's BaseUnit sum, so the defeat
             // gate (`HouseClass::Update` `0x004F8E92..0x004F8F77`) keeps the
             // empty house alive forever. Delete the phantom with the
-            // building. Native retains the limbo identity.
-            if rules.npatch_fixes() {
+            // building. Native retains the limbo identity. Fix Original
+            // Gameplay Bugs plays this half only: Ares's forced Put and lost
+            // refund above stay Ares's own (docs/en/original-bug-fixes.md).
+            if rules.deletes_refused_repack_unit() {
                 self.uninit_with_context(
                     new_sid,
                     super::UninitContext::new(rules).with_effects(frame_effects),

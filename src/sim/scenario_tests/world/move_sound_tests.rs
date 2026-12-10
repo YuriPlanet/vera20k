@@ -116,13 +116,13 @@ fn scene(input: &Value, before: &Value, rules: &RuleSet) -> (Simulation, u64) {
 /// NPatch (NPExt bug-fix changelog item 19, issue #2956): a unit the
 /// Magnetron lifts is not self-propelled — held locomotion plays no move
 /// sounds. Stock started the victim's own move-sound tail.
-#[test]
-fn npatch_a_magnetron_lifted_unit_plays_no_move_sounds() {
+fn npatch_a_magnetron_lifted_unit_plays_no_move_sounds_with(npatch: bool, fix: bool) {
     let corpus = native();
     let timeline = &corpus["timelines"][0];
     let rules = {
         let mut rules = fixture_rules(&corpus, &timeline["input"]);
-        rules.set_npatch_for_test(true);
+        rules.set_npatch_for_test(npatch);
+        rules.general.fix_original_bugs = fix;
         rules
     };
     let before = &timeline["steps"][0]["before"];
@@ -165,6 +165,17 @@ fn npatch_a_magnetron_lifted_unit_plays_no_move_sounds() {
         }),
         "held locomotion plays no move sounds"
     );
+}
+
+#[test]
+fn npatch_a_magnetron_lifted_unit_plays_no_move_sounds() {
+    npatch_a_magnetron_lifted_unit_plays_no_move_sounds_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_a_magnetron_lifted_unit_plays_no_move_sounds() {
+    npatch_a_magnetron_lifted_unit_plays_no_move_sounds_with(false, true);
 }
 
 fn native_effects(step: &Value, coordinates: bool) -> Vec<Value> {

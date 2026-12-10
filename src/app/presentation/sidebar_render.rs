@@ -493,6 +493,7 @@ fn refresh_projection(
     let visible_rows = sidebar::compute_layout_with_spec(spec, sidebar_frame).side2_tile_count;
     let Some(owner_name) = preferred_local_owner_name(match_state) else {
         match_state.match_presentation.sidebar_projection.clear();
+        match_state.match_presentation.left_sw_bar.clear_plan();
         return;
     };
     let Some(owner) = match_state.sim_runtime.presentation().map(|runtime| {
@@ -503,6 +504,7 @@ fn refresh_projection(
             .unwrap_or_default()
     }) else {
         match_state.match_presentation.sidebar_projection.clear();
+        match_state.match_presentation.left_sw_bar.clear_plan();
         return;
     };
     // A scenario's first projection seeds its strips from every building's
@@ -537,6 +539,7 @@ fn refresh_projection(
     let inputs = {
         let Some(frame) = match_state.sim_runtime.frame() else {
             match_state.match_presentation.sidebar_projection.clear();
+            match_state.match_presentation.left_sw_bar.clear_plan();
             return;
         };
         // Only a lent tick's frame can miss a type, one asked after the tick
@@ -546,6 +549,7 @@ fn refresh_projection(
         }
         let Some(inputs) = frame.scene.ui.sidebar() else {
             match_state.match_presentation.sidebar_projection.clear();
+            match_state.match_presentation.left_sw_bar.clear_plan();
             return;
         };
         std::sync::Arc::clone(inputs)
@@ -556,8 +560,35 @@ fn refresh_projection(
         .presentation()
         .expect("sidebar runtime");
     let (sim, rules) = (&runtime.simulation, &runtime.resources.rules);
+    // Experimental Left Support Powers & Superweapons bar claims superweapons
+    // into its unlimited multi-column left sidebar and hides them from right
+    // Tab 1 (Defense) — restoring them immediately when toggled off.
+    let left_sw_active = !platform.capture.map_picture()
+        && !platform.capture.running()
+        && settings.effective_left_sw_bar();
+    let left_sw_plan = crate::app::presentation::left_sw_bar::plan(
+        crate::app::presentation::left_sw_bar::LeftSwPlanParams {
+            active: left_sw_active,
+            expanded: match_state.match_presentation.left_sw_bar.is_expanded(),
+            rules,
+            interner: sim.interner(),
+            csf: strings.table(),
+            font: &renderer.bit_font,
+            views: &inputs.sw_views,
+            frame: sidebar_frame,
+            screen_size: (
+                renderer.render_width(&frontend.screen) as f32,
+                renderer.render_height(&frontend.screen) as f32,
+            ),
+            message_rows: match_state.match_presentation.message_list.messages().len(),
+            layout_pref: settings.left_support_power_layout(),
+            scale_pref: settings.left_support_power_scale(),
+        },
+    );
     // Phobos adds a superweapon to the left sidebar first and skips its right
     // sidebar cameo (`SidebarClass_AddCameo` returns false once accepted).
+    // When VERA's experimental left bar is active, it owns the left edge so
+    // the two left bars never overlap.
     let sw_plan = crate::app::presentation::sw_sidebar::plan(
         platform,
         renderer,
@@ -567,20 +598,29 @@ fn refresh_projection(
         strings,
         settings,
         owner,
-        &inputs.sw_views,
+        if left_sw_active {
+            &[]
+        } else {
+            &inputs.sw_views
+        },
     );
     let right_sw_views: Vec<crate::sim::superweapon::SuperWeaponView> = {
-        let left: std::collections::HashSet<&str> = sw_plan
-            .1
+        let left: std::collections::HashSet<&str> = left_sw_plan
+            .2
             .iter()
-            .map(|entry| entry.type_id.as_str())
+            .map(String::as_str)
+            .chain(sw_plan.1.iter().map(|entry| entry.type_id.as_str()))
             .collect();
-        inputs
-            .sw_views
-            .iter()
-            .filter(|view| !left.contains(sim.interner().resolve(view.type_id)))
-            .cloned()
-            .collect()
+        if left.is_empty() {
+            inputs.sw_views.clone()
+        } else {
+            inputs
+                .sw_views
+                .iter()
+                .filter(|view| !left.contains(sim.interner().resolve(view.type_id)))
+                .cloned()
+                .collect()
+        }
     };
     let cameos = match_state
         .match_presentation
@@ -666,6 +706,21 @@ fn refresh_projection(
             .sidebar_projection
             .model
             .set_six_tab_unit_counts(six_counts);
+        // When the Left Support Powers bar is toggled ON during a paused
+        // Options refresh (`!reuse_sim_inputs`), drop any Defense-tab flash
+        // that came only from ready superweapons while keeping a flash from a
+        // completed Defense building waiting to be placed.
+        if left_sw_active
+            && !reuse_sim_inputs
+            && presentation.sidebar_gadget_state.tab_flashes[1].is_active()
+            && let Some(frame) = match_state.sim_runtime.frame()
+            && !presentation
+                .sidebar_projection
+                .model
+                .ready_building_tabs(sim, frame, owner)[1]
+        {
+            presentation.sidebar_gadget_state.tab_flashes[1].stop();
+        }
     }
     if reconciled.build_inserted() {
         crate::app::input::dispatch::push_local_eva(
@@ -773,6 +828,11 @@ fn refresh_projection(
             &match_state.match_presentation,
             settings,
         ),
+        factory_scope: crate::app::input::per_factory::selected_factories(
+            &match_state.sim_runtime,
+            &match_state.input,
+            &crate::app::input::per_factory::factory_slots(&match_state.sim_runtime),
+        ),
     };
     // The gadget refresh runs this on every service pass, several per game
     // frame; while the inputs, strips and Factory links all hold, the view
@@ -806,6 +866,12 @@ fn refresh_projection(
         sw.layout = sw_plan.0;
         sw.entries = sw_plan.1;
     }
+    match_state.match_presentation.left_sw_bar.set_plan(
+        left_sw_plan.0,
+        left_sw_plan.1,
+        left_sw_plan.2,
+        settings.left_support_power_numbers(),
+    );
 }
 
 /// The view a refresh retains, built from `inputs` and the projection's
@@ -818,6 +884,29 @@ fn build_view(
     inputs: &SidebarViewInputs,
     owner: crate::sim::intern::InternedId,
 ) -> SidebarView {
+    // VERA `PerFactoryQueues=yes`: with factories selected, each category's
+    // cameos count only the selected factories' products and the orders
+    // bound to them.
+    let scoped_items: Vec<crate::sim::production::QueueItemView>;
+    let queue_items: &[crate::sim::production::QueueItemView] = if inputs.factory_scope.is_empty() {
+        &inputs.sim.queue_items
+    } else {
+        scoped_items = inputs
+            .sim
+            .queue_items
+            .iter()
+            .filter(|item| {
+                let scope = crate::ui::per_factory::category_scope(
+                    &inputs.sim.factory_slots,
+                    &inputs.factory_scope,
+                    item.queue_category,
+                );
+                item.source.shown_in(&scope)
+            })
+            .cloned()
+            .collect();
+        &scoped_items
+    };
     let mut view = sidebar::build_sidebar_view_with_spec(
         inputs.spec,
         inputs.frame,
@@ -826,7 +915,7 @@ fn build_view(
         inputs.sim.power_produced,
         inputs.sim.power_drained,
         inputs.button_sizes[0],
-        &inputs.sim.queue_items,
+        queue_items,
         &inputs.sim.build_options,
         &inputs.sim.ready_buildings,
         inputs.armed.as_ref(),
@@ -854,7 +943,7 @@ fn build_view(
         &mut view,
         inputs.spec,
         &inputs.grids,
-        &inputs.sim.queue_items,
+        queue_items,
         &inputs.sim.build_options,
         &inputs.sim.ready_buildings,
         inputs.armed.as_ref(),
@@ -1012,6 +1101,14 @@ pub(crate) fn refresh_sidebar_cameo_draw_state(match_state: &mut MatchState) {
         .match_presentation
         .sidebar_projection
         .refresh_cameo_draw_state(sim, frame, &runtime.resources.rules, owner, armed_building);
+    if !match_state.match_presentation.left_sw_bar.is_empty() {
+        crate::app::presentation::left_sw_bar::refresh_draw_state(
+            &mut match_state.match_presentation.left_sw_bar,
+            sim,
+            &runtime.resources.rules,
+            owner,
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

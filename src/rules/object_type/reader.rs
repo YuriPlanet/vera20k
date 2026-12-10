@@ -19,7 +19,7 @@ use super::PhobosOreGathering;
 use super::SelfHealGainType;
 use super::{AbilityFlags, BarrelVoxelOffsets, BuildCategory, BuildingHiddenOccupancyProfile};
 use super::{DEBRIS_LIMIT, DEFAULT_LEPTON_MIND_CONTROL_OFFSET, DEFAULT_TECH_LEVEL, HouseMasks};
-use super::{InfantryPips, ObjectCategory, ObjectType};
+use super::{DEFAULT_MAX_GUARD_RANGE_LEPTONS, InfantryPips, ObjectCategory, ObjectType};
 use super::{
     PipScale, SLAVES_NUMBER_LIMIT, SPAWNS_NUMBER_LIMIT, TargetZoneScanType, VhpScan,
     WEAPON_SLOT_COUNT,
@@ -72,6 +72,12 @@ impl ObjectType {
         // its unset default only at use: `SelfHealGainType::NoHeal` must stay
         // distinct from an absent key.
         let self_heal_gain_type = phobos_read(|| SelfHealGainType::read_ini(section, None));
+        if category == ObjectCategory::Aircraft {
+            // Phobos `AircraftTypeExt::LoadFromINIFile` reads `VoicePickup`
+            // here; the probe makes the key itself select Phobos. The fixed
+            // SOUNDMD binder resolves the cue in `bind_order_voice_references`.
+            let _ = phobos_read(|| section.read_name("VoicePickup", 0x80));
+        }
         // BuildingType45FE50: Hospital, Armory460B03, then the three
         // barracks readers460B1D/37/51. Each starts at constructor0 and folds
         // reached layer values with the live byte as the next pass's default.
@@ -374,6 +380,16 @@ impl ObjectType {
             } else {
                 None
             },
+            start_facing: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_int("StartFacing", None))
+            } else {
+                None
+            },
+            start_facing_random: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_bool("StartFacing.Random", None))
+            } else {
+                None
+            },
             speed: section.read_techno_speed("Speed", 0),
             // TechnoTypeClass ctor/read contract: raw signed ints, with no
             // clamp or conversion. A zero WalkRate is invalid content natively
@@ -504,6 +520,12 @@ impl ObjectType {
             target_zone_scan_type: crate::rules::phobos_switch::phobos_read(|| {
                 TargetZoneScanType::read_ini(section)
             }),
+            area_guard_range: phobos_read(|| {
+                section.read_phobos_nullable_leptons("AreaGuardRange", None)
+            }),
+            max_guard_range: phobos_read(|| {
+                section.read_phobos_leptons("MaxGuardRange", DEFAULT_MAX_GUARD_RANGE_LEPTONS)
+            }),
             ai_planning_count: crate::rules::npatch_switch::npatch_read(|| {
                 building_int(section, category, "AIPlanningCount") & 0xFF
             }),
@@ -560,6 +582,7 @@ impl ObjectType {
             voice_enter: None,
             ares_voice_repair: None,
             voice_capture: None,
+            voice_pickup: None,
             prevent_attack_move: section.read_bool("PreventAttackMove", false),
             voice_die: section
                 .read_sound_list("VoiceDie")
@@ -1280,8 +1303,14 @@ impl ObjectType {
             // The constructor's value; ART supplies the key (`project_art_data`).
             can_be_hidden: true,
             silo_damage: false,
+            refinery_use_normal_active_anim: false,
             custom_palette: None,
             reveal_to_all: section.read_bool("RevealToAll", false),
+            reveal_to_all_radius: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_int("RevealToAll.Radius", None))
+            } else {
+                None
+            },
 
             // Naval flags
             water_bound: {

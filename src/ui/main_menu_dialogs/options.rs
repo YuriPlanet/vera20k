@@ -915,6 +915,80 @@ impl ClientFont {
     }
 }
 
+/// `[VERA] LeftSupportPowerLayout=`: how the experimental Left Support Powers
+/// & Superweapons sidebar arranges columns. Client presentation only.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum LeftSupportPowerLayout {
+    /// Separate zones: Tactical Support (left) | Divider | Large Superweapons (right).
+    #[default]
+    Split,
+    /// Continuous multi-column grid flowing top-to-bottom, column-by-column.
+    Flow,
+}
+
+impl LeftSupportPowerLayout {
+    pub const CHOICES: [Self; 2] = [Self::Split, Self::Flow];
+
+    pub fn from_ini_value(value: &str) -> Self {
+        if value.trim().eq_ignore_ascii_case("flow") {
+            Self::Flow
+        } else {
+            Self::Split
+        }
+    }
+
+    pub const fn ini_value(self) -> &'static str {
+        match self {
+            Self::Split => "split",
+            Self::Flow => "flow",
+        }
+    }
+
+    pub fn label(self) -> String {
+        crate::i18n::tr(match self {
+            Self::Split => "VERA:LeftSupportPowerLayoutSplit",
+            Self::Flow => "VERA:LeftSupportPowerLayoutFlow",
+        })
+    }
+}
+
+/// `[VERA] LeftSupportPowerScale=`: cameo scale on the experimental Left
+/// Support Powers & Superweapons sidebar. Client presentation only.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum LeftSupportPowerScale {
+    /// 75% compact cameos (default) to fit more support powers per column.
+    #[default]
+    Compact75,
+    /// 100% full-size cameos matching the right sidebar.
+    Full100,
+}
+
+impl LeftSupportPowerScale {
+    pub const CHOICES: [Self; 2] = [Self::Compact75, Self::Full100];
+
+    pub fn from_ini_value(value: i32) -> Self {
+        if value == 100 {
+            Self::Full100
+        } else {
+            Self::Compact75
+        }
+    }
+
+    pub const fn ini_value(self) -> i32 {
+        match self {
+            Self::Compact75 => 75,
+            Self::Full100 => 100,
+        }
+    }
+
+    pub fn label(self) -> String {
+        crate::i18n::tr(match self {
+            Self::Compact75 => "VERA:LeftSupportPowerScale75",
+            Self::Full100 => "VERA:LeftSupportPowerScale100",
+        })
+    }
+}
+
 /// The page's lists. Each list's rows, face and picks come from
 /// `OptionsDialogState::shell_list`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -950,6 +1024,10 @@ pub enum LauncherComboId {
     /// The `[VERA] AudioOutput=` list: the system default, or one playback
     /// device; applied at once ([`HAS_AUDIO_OUTPUT`]).
     AudioOutput,
+    /// Experimental: layout mode for the Left Support Powers sidebar (`Split` / `Flow`).
+    LeftSupportPowerLayout,
+    /// Experimental: cameo icon scale for the Left Support Powers sidebar (`75%` / `100%`).
+    LeftSupportPowerScale,
 }
 
 /// The retail captions of [`LAUNCHER_LABEL_SPECS`], read from the string table
@@ -1181,10 +1259,23 @@ pub enum LauncherCheckboxId {
     /// Experimental: the sidebar splits Vehicles into Vehicles, Aircraft and
     /// Naval tabs (`[VERA] SidebarSixTabs=`), under `ExperimentalMaster`.
     SidebarSixTabs,
+    /// Experimental: every factory building has its own production queue
+    /// (`[VERA] PerFactoryQueues=`), under `ExperimentalMaster`. A rule
+    /// switch the next offline scenario reads (`rules::personal_rules`);
+    /// network games play without it.
+    PerFactoryQueues,
+    /// Experimental: moves support powers and superweapons to a C&C 3-style
+    /// unlimited multi-column left sidebar (`[VERA] LeftSupportPowerBar=`),
+    /// under `ExperimentalMaster`.
+    LeftSupportPowerBar,
+    /// Experimental: shows `#1..#N` silo index badges on multi-building
+    /// superweapon slots in the Left Support Powers bar
+    /// (`[VERA] LeftSupportPowerNumbers=`), default off.
+    LeftSupportPowerNumbers,
 }
 
 impl LauncherCheckboxId {
-    pub const COUNT: usize = Self::SidebarSixTabs as usize + 1;
+    pub const COUNT: usize = Self::LeftSupportPowerNumbers as usize + 1;
 
     /// Whether the box is an experimental feature under `ExperimentalMaster`.
     pub const fn is_experimental(self) -> bool {
@@ -1192,7 +1283,13 @@ impl LauncherCheckboxId {
         if matches!(self, Self::TouchHudCompactDrawers) {
             return true;
         }
-        matches!(self, Self::SidebarSixTabs)
+        matches!(
+            self,
+            Self::SidebarSixTabs
+                | Self::PerFactoryQueues
+                | Self::LeftSupportPowerBar
+                | Self::LeftSupportPowerNumbers
+        )
     }
 
     /// Whether a toggle publishes: retail's three apply with the accepted
@@ -1421,11 +1518,32 @@ pub const ROWS: &[Row] = {
             "ExperimentalMaster"
         ),
         row!(Experimental, Checkbox(SidebarSixTabs), "SidebarSixTabs"),
+        row!(Experimental, Checkbox(PerFactoryQueues), "PerFactoryQueues"),
         #[cfg(target_os = "android")]
         row!(
             Experimental,
             Checkbox(TouchHudCompactDrawers),
             "TouchHudCompactDrawers"
+        ),
+        row!(
+            Experimental,
+            Checkbox(LeftSupportPowerBar),
+            "LeftSupportPowerBar"
+        ),
+        row!(
+            Experimental,
+            List(LeftSupportPowerLayout),
+            "LeftSupportPowerLayout"
+        ),
+        row!(
+            Experimental,
+            List(LeftSupportPowerScale),
+            "LeftSupportPowerScale"
+        ),
+        row!(
+            Experimental,
+            Checkbox(LeftSupportPowerNumbers),
+            "LeftSupportPowerNumbers"
         ),
         // The caption is the in-game menu's own; the help retail's for the Game
         // Options speed slider.
@@ -1561,6 +1679,8 @@ pub enum LauncherOptionsEvent {
     /// The HD art list's pick, applied to the next frame.
     HdLookSelected(HdLook),
     FontSelected(ClientFont),
+    LeftSupportPowerLayoutSelected(LeftSupportPowerLayout),
+    LeftSupportPowerScaleSelected(LeftSupportPowerScale),
     DisplaySelected(DisplayTarget),
     /// The Output Device list's pick: a device id, empty for the system
     /// default. Both outputs move to it at once.
@@ -1632,6 +1752,8 @@ pub struct LauncherOptionsValues {
     /// Whether HD art is on.
     pub hd_look: HdLook,
     pub font: ClientFont,
+    pub left_support_power_layout: LeftSupportPowerLayout,
+    pub left_support_power_scale: LeftSupportPowerScale,
     /// Whether the running mod brings an HD art pack: without one the list
     /// offers only Off and its help names what it needs.
     pub hd_look_available: bool,
@@ -1669,6 +1791,8 @@ impl Default for LauncherOptionsValues {
             color_vision: ColorVisionMode::default(),
             hd_look: HdLook::default(),
             font: ClientFont::default(),
+            left_support_power_layout: LeftSupportPowerLayout::default(),
+            left_support_power_scale: LeftSupportPowerScale::default(),
             hd_look_available: false,
         }
     }
@@ -2090,7 +2214,26 @@ impl OptionsDialogState {
             return self.values[LauncherCheckboxId::ExperimentalMaster]
                 && self.values[LauncherCheckboxId::SidebarSixTabs];
         }
-        !id.is_experimental() || self.values[LauncherCheckboxId::ExperimentalMaster]
+        match id {
+            LauncherCheckboxId::LeftSupportPowerNumbers => {
+                self.values[LauncherCheckboxId::ExperimentalMaster]
+                    && self.values[LauncherCheckboxId::LeftSupportPowerBar]
+            }
+            _ => !id.is_experimental() || self.values[LauncherCheckboxId::ExperimentalMaster],
+        }
+    }
+
+    /// Whether a list takes clicks: the Left Support Powers sidebar's sub-lists
+    /// grey out while either the master switch or the left bar box is off, and
+    /// keep their saved selections.
+    pub(crate) fn combo_enabled(&self, id: LauncherComboId) -> bool {
+        match id {
+            LauncherComboId::LeftSupportPowerLayout | LauncherComboId::LeftSupportPowerScale => {
+                self.values[LauncherCheckboxId::ExperimentalMaster]
+                    && self.values[LauncherCheckboxId::LeftSupportPowerBar]
+            }
+            _ => true,
+        }
     }
 
     fn set_checkbox(&mut self, id: LauncherCheckboxId, checked: bool) {
@@ -2136,6 +2279,8 @@ impl OptionsDialogState {
             E::ColorVisionModeSelected(mode) => v.color_vision = *mode,
             E::HdLookSelected(look) => v.hd_look = *look,
             E::FontSelected(font) => v.font = *font,
+            E::LeftSupportPowerLayoutSelected(layout) => v.left_support_power_layout = *layout,
+            E::LeftSupportPowerScaleSelected(scale) => v.left_support_power_scale = *scale,
             E::DisplaySelected(display) if *display == self.display => return,
             E::DisplaySelected(display) => self.display = display.clone(),
             E::AudioOutputSelected(id) if *id == self.audio_output => return,
@@ -2452,6 +2597,26 @@ mod tests {
             state.checkbox_enabled(C::SmoothSidebar),
             "other boxes stay live"
         );
+        // Left Support Powers bar follows the master switch, and its sub-controls
+        // require both the master switch and the left bar box.
+        assert!(!state.checkbox_enabled(C::LeftSupportPowerBar));
+        assert!(!state.checkbox_enabled(C::LeftSupportPowerNumbers));
+        assert!(!state.combo_enabled(LauncherComboId::LeftSupportPowerLayout));
+        assert!(!state.combo_enabled(LauncherComboId::LeftSupportPowerScale));
+        state.set_checkbox(C::ExperimentalMaster, true);
+        assert!(state.checkbox_enabled(C::LeftSupportPowerBar));
+        assert!(!state.checkbox_enabled(C::LeftSupportPowerNumbers));
+        assert!(!state.combo_enabled(LauncherComboId::LeftSupportPowerLayout));
+        state.set_checkbox(C::LeftSupportPowerBar, true);
+        assert!(state.checkbox_enabled(C::LeftSupportPowerNumbers));
+        assert!(state.combo_enabled(LauncherComboId::LeftSupportPowerLayout));
+        assert!(state.combo_enabled(LauncherComboId::LeftSupportPowerScale));
+        state.set_checkbox(C::LeftSupportPowerNumbers, true);
+        state.set_checkbox(C::ExperimentalMaster, false);
+        assert!(state.shell_checkbox_checked(C::LeftSupportPowerBar));
+        assert!(state.shell_checkbox_checked(C::LeftSupportPowerNumbers));
+        assert!(!state.checkbox_enabled(C::LeftSupportPowerNumbers));
+        assert!(!state.combo_enabled(LauncherComboId::LeftSupportPowerLayout));
     }
 
     /// Every control is on exactly one page of the column or the in-game
@@ -2480,9 +2645,10 @@ mod tests {
         );
         assert_eq!(
             count(|s| matches!(s, Setting::List(_))),
-            // Eleven common lists, including Font and HD Art, plus the
-            // platform-dependent Graphics API and Output Device lists.
-            11 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
+            // Thirteen common lists, including Font, HD Art, and Left Support
+            // Power bar layout & scale, plus the platform-dependent Graphics
+            // API and Output Device lists.
+            13 + usize::from(HAS_GRAPHICS_API) + usize::from(HAS_AUDIO_OUTPUT)
         );
         for (index, setting) in placed.iter().enumerate() {
             assert!(!placed[index + 1..].contains(setting), "{setting:?}");

@@ -1462,6 +1462,16 @@ pub struct GeneralRules {
     /// option sets it through the scenario root (`PersonalRules`), and that
     /// must not switch the rest of Phobos on.
     pub building_production_queue: bool,
+    /// VERA: `[General] FixOriginalBugs=` (default false). The original
+    /// engine's gameplay bugs that VERA fixes play fixed: the keyless
+    /// `PrismSupportModifier=` re-read, the 32-bit distance overflow, the
+    /// free reload of a cancelled burst, the archive of a building being sold,
+    /// an aircraft's free follow-up shot, a hovercraft's slide into a wall,
+    /// and the NPatch and Ares bug fixes the RuleSet predicates name
+    /// ([docs/en/original-bug-fixes.md]).
+    /// VERA's Fix Original Gameplay Bugs option sets it through the scenario
+    /// root (`PersonalRules`), with the rules data fixes beside it.
+    pub fix_original_bugs: bool,
     /// VERA improvement: `[General] CollapseIsolatedFences=` (default true).
     /// Post-destruction wall cleanup auto-collapses newly isolated crushable
     /// walls/fences (`Wall=yes, Crushable=yes`) when their last neighbor is
@@ -1491,14 +1501,15 @@ pub struct GeneralRules {
     /// `NPatch=yes`). Read in every build, outside `phobos_read` and
     /// `ares_way`.
     pub stop_sold_gattling_sound: bool,
-    /// VERA improvement: `[General] AlternateSingleBurstUnitSides=` (default
-    /// true). A `Unit`'s `Burst=1` weapon with a non-zero lateral FLH consumes
-    /// two parity slots (`0/1`) so shots alternate launch sides; single-barrel
-    /// units (`lateral == 0`) keep native `index == 0`. Setting
-    /// `AlternateSingleBurstUnitSides=no` runs gamemd's path unchanged (unless
-    /// `NPatch=yes`). Read in every build, outside `phobos_read` and
-    /// `ares_way`.
-    pub alternate_single_burst_unit_sides: bool,
+    /// VERA: `[General] AlternateSingleBurstUnitSides=`, `None` when no
+    /// layer sets it. A `Unit`'s `Burst=1` weapon with a non-zero lateral FLH
+    /// consumes two parity slots (`0/1`) so shots alternate launch sides;
+    /// single-barrel units (`lateral == 0`) keep native `index == 0`. Without
+    /// the key, Fix Original Gameplay Bugs decides
+    /// ([`super::RuleSet::alternates_single_burst_unit_sides`]); `=no` runs
+    /// gamemd's path unchanged (unless `NPatch=yes`). Read in every build,
+    /// outside `phobos_read` and `ares_way`.
+    pub alternate_single_burst_unit_sides: Option<bool>,
     /// VERA improvement: `[General] UnselectableSpawnedAircraft=` (default
     /// true). `Spawned=yes` aircraft (carrier drones, spawned missiles) are
     /// excluded from selection (`object_is_selectable`). Setting
@@ -1518,6 +1529,10 @@ pub struct GeneralRules {
     /// path unchanged (unless `NPatch=yes`). Read in every build, outside
     /// `phobos_read` and `ares_way`.
     pub clear_held_scroll_keys_on_pause: bool,
+    /// `[General] PerFactoryQueues=` (default false), VERA experimental switch:
+    /// each player factory building (Construction Yard, Barracks, War Factory,
+    /// Airbase, Naval Yard) maintains its own independent production queue.
+    pub per_factory_queues: bool,
     /// Phobos `[General] BuildingTypeSelectable=` (default false): type select
     /// admits every building, not only the `UndeploysInto=` ones the retail ID
     /// match admits (`0x00732C61..0x00732C83`). Read in every build as a Phobos
@@ -1828,6 +1843,25 @@ pub struct GeneralRules {
     /// leaves it unset. The key is read in every build and only applied while
     /// the Phobos switch is on.
     pub decloak_damaged_targets: bool,
+    /// Phobos `[General] BuildingStartFacing` (`RulesExt`, default 0): the
+    /// direction a BuildingClass starts in, in 256ths of a circle (0 is north;
+    /// the Phobos key is not Tiberian Sun's 8-point one). gamemd takes the
+    /// building's start direction from the dormant `BuildingType+0xED8` byte,
+    /// which retail data leaves at 0. Read in every build and only applied
+    /// while the Phobos switch is on.
+    pub building_start_facing: i32,
+    /// Phobos `[General] BuildingStartFacing.Random` (`RulesExt`, default
+    /// false): start a building at a random 256-point direction instead.
+    pub building_start_facing_random: bool,
+    /// Phobos `[General] DisableOveroptimizationInTargeting` (`RulesExt`,
+    /// default false): gamemd's ring walk returns as soon as it holds a
+    /// candidate on the `radius/4` or `radius/2` ring
+    /// (`0x006F9AE2..0x006F9B0A`), so a defence shoots the attacker at its feet
+    /// instead of a worse-placed but juicier one further out. This takes that
+    /// test away and the walk visits every ring up to its bound. The key is
+    /// read in every build and only applied while the Phobos switch is on
+    /// (`sim::combat::greatest_threat`).
+    pub disable_overoptimization_in_targeting: bool,
     /// Phobos `[CombatDamage] ROF.RandomDelay` (`RulesExt`,
     /// `PartialVector2D<int>`, default `{0, 2}`): the full rearm's jitter
     /// range for a weapon that leaves its own key unset.
@@ -2467,14 +2501,16 @@ impl Default for GeneralRules {
             slave_miner_kick_frame_delay: 0x7FFF_FFFF,
             maximum_queued_objects: 5,
             building_production_queue: false,
+            fix_original_bugs: false,
             collapse_isolated_fences: true,
             collapse_detached_bridges: true,
             pause_uncaptured_tech_anims: true,
             stop_sold_gattling_sound: true,
-            alternate_single_burst_unit_sides: true,
+            alternate_single_burst_unit_sides: None,
             unselectable_spawned_aircraft: true,
             reset_scenario_screen_shake: true,
             clear_held_scroll_keys_on_pause: true,
+            per_factory_queues: false,
             building_type_selectable: false,
             ai_fire_sale: true,
             ai_fire_sale_delay: 0,
@@ -2559,6 +2595,9 @@ impl Default for GeneralRules {
             infantry_auto_deploy: false,
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
+            building_start_facing: 0,
+            building_start_facing_random: false,
+            disable_overoptimization_in_targeting: false,
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ini_value::PartialIntPair {
                 low: 0,
@@ -3762,15 +3801,17 @@ impl GeneralRules {
             slave_miner_kick_frame_delay: general.read_int("SlaveMinerKickFrameDelay", 0x7FFF_FFFF),
             maximum_queued_objects: general.read_int("MaximumQueuedObjects", 5),
             building_production_queue: general.read_bool("BuildingProductionQueue", false),
+            fix_original_bugs: general.read_bool("FixOriginalBugs", false),
             collapse_isolated_fences: general.read_bool("CollapseIsolatedFences", true),
             collapse_detached_bridges: general.read_bool("CollapseDetachedBridges", true),
             pause_uncaptured_tech_anims: general.read_bool("PauseUncapturedTechAnims", true),
             stop_sold_gattling_sound: general.read_bool("StopSoldGattlingSound", true),
             alternate_single_burst_unit_sides: general
-                .read_bool("AlternateSingleBurstUnitSides", true),
+                .read_bool_value("AlternateSingleBurstUnitSides"),
             unselectable_spawned_aircraft: general.read_bool("UnselectableSpawnedAircraft", true),
             reset_scenario_screen_shake: general.read_bool("ResetScenarioScreenShake", true),
             clear_held_scroll_keys_on_pause: general.read_bool("ClearHeldScrollKeysOnPause", true),
+            per_factory_queues: general.read_bool("PerFactoryQueues", false),
             building_type_selectable: phobos_read(|| {
                 general.read_bool("BuildingTypeSelectable", false)
             }),
@@ -3905,6 +3946,15 @@ impl GeneralRules {
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("DecloakDamagedTargets", true)
             }),
+            building_start_facing: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_int("BuildingStartFacing", 0)
+            }),
+            building_start_facing_random: crate::rules::phobos_switch::phobos_read(|| {
+                general.read_bool("BuildingStartFacing.Random", false)
+            }),
+            disable_overoptimization_in_targeting: crate::rules::phobos_switch::phobos_read(
+                || general.read_bool("DisableOveroptimizationInTargeting", false),
+            ),
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ares_switch::not_ares_read(|| {
                 combat_damage.read_ares_partial_int_pair(

@@ -928,6 +928,534 @@ impl RuleSet {
         self.npatch_fixes
     }
 
+    /// VERA: whether this game fixes the original engine's gameplay bugs
+    /// (`[General] FixOriginalBugs=yes`, which the Fix Original Gameplay Bugs
+    /// option composes into the scenario root with its rules data fixes;
+    /// docs/en/original-bug-fixes.md). Each fixed chain asks its own
+    /// predicate below, which also says how Ares and NPatch's fixes of the
+    /// same bug take part, so no fix applies twice.
+    #[inline]
+    pub fn fixes_original_bugs(&self) -> bool {
+        self.general.fix_original_bugs
+    }
+
+    /// Whether `ObjectClass::DistanceSquaredXY_To_Object @ 0x005F6500` and
+    /// its coordinate twin square in 64 bits and clamp, as Ares hooks them
+    /// (`util::native_coord::squared_xy_distance`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively the 32-bit sum wraps past
+    /// about 128 cells on a diagonal, so a harvester takes a far refinery
+    /// for the nearest and a team recruits a far member.
+    #[inline]
+    pub fn squares_distance_wide(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether a NULL `Assign_Target` (`0x006FCF5B`) keeps a mid-burst
+    /// index, as NPATCH (issue #2945) does, so cancelling a burst cannot
+    /// skip the weapon's reload: under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. A game whose Rules were read the Ares
+    /// way keeps every index anyway (`Ares 0x6FCF53`), which wins
+    /// (`concrete_effects::represented_assign_target_admitted`).
+    #[inline]
+    pub fn keeps_interrupted_burst(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether ARCHIVE (`EventClass::Execute @ 0x004C6DAA`, event 0x1E)
+    /// leaves a building being sold without an archive, as Ares's
+    /// `Networking_RespondToEvent_Selling` (hook `0x4C6DDB`) does: when Ares
+    /// plays, or under [`Self::fixes_original_bugs`]. Natively a Construction
+    /// Yard sold and then undeployed is both sold and turned back into an
+    /// MCV.
+    #[inline]
+    pub fn refuses_selling_archive(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether an aircraft's follow-up shot (`AircraftClass::Mission_Attack`
+    /// state 5, `0x004186B6`) charges its round as state 4's release does
+    /// (`0x0041840E`), so state 1's entry spends it: under
+    /// [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch fixes
+    /// it. Natively the shot is free (aircraft `DecreaseAmmo @ 0x0041B900`
+    /// is a bare RET), so an aircraft that does not strafe, whose state-4
+    /// check sees its target out of range and whose state-5 check one frame
+    /// later sees it in range, fires twice on `Ammo=1`, the "double shot".
+    #[inline]
+    pub fn charges_follow_up_aircraft_shot(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
+    /// Whether a Hover Foot's XY step (`HoverLocomotionClass::Process`,
+    /// `0x00514746..0x00514973`) first asks Unit `Can_Enter_Cell`
+    /// (`0x0073F0A0`) of a cell other than its own and its path head's, and
+    /// stays out of one that a wall, the terrain, a building or the map
+    /// refuses with no Unit or Infantry in it: under
+    /// [`Self::fixes_original_bugs`] alone, as neither Ares nor NPatch fixes
+    /// it. Natively the step moves along the steering facing and only
+    /// Marks the new cell, while only the path head was asked
+    /// (`ProcessMovement @ 0x00514F70`), so a hovercraft coasting on a
+    /// sharp turn (SpeedUpdate `0x00515ED0` asks for no speed past 45
+    /// degrees and brakes by `1 / (HoverBrake * 900)` a frame) slides into a
+    /// wall cell, and orders that keep reversing it carry it through.
+    #[inline]
+    pub fn blocks_hover_slide_into_impassable(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
+    /// Whether a Prism Tower under construction or being sold (body state 0,
+    /// `Building+534`) supplies no support beam, as NPatch's fix (issue
+    /// #2978): under NPatch's fixes or [`Self::fixes_original_bugs`].
+    /// Natively the supporter walk (`0x0044B357..0x0044B4BD`) never asks the
+    /// body state, though the firing path does.
+    #[inline]
+    pub fn prism_support_skips_unfinished_tower(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a magnetic wave (type 3) decays once its held target leaves
+    /// its owner's weapon 0 `Range=`, as NPatch's fix (issue #2986): under
+    /// NPatch's fixes, or under [`Self::fixes_original_bugs`] where Ares does
+    /// not play. Natively `WaveClass::Update_Wave @ 0x00762AF0` skips type 3
+    /// in the tracking decay, so a Magnetron's beam follows at any distance.
+    /// Ares's `WaveClass_Update_Beam` (hook `0x762B62`) bounds it by
+    /// IsCloseEnough instead, which an Ares game keeps.
+    #[inline]
+    pub fn bounds_magnetic_wave_tracking(&self) -> bool {
+        self.npatch_fixes() || (self.fixes_original_bugs() && !self.ares)
+    }
+
+    /// Whether a temporal erase pays the attacker only Record_The_Kill's
+    /// alliance-gated award, as NPatch's fix (issue #2942): under NPatch's
+    /// fixes or [`Self::fixes_original_bugs`]. Natively the Update's
+    /// `VeterancyStruct::Add` (`0x0071A917..0x0071A978`, no alliance test)
+    /// pays as well, so an ally's victim pays and an enemy's pays twice.
+    /// A game whose Rules are read the Ares way keeps Ares's replacement of
+    /// the block (`TemporalClass_Update_Erase`, `1004BBC0`, hook `0x71A917`).
+    #[inline]
+    pub fn pays_temporal_erase_once(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a garrison kill pays the occupant who fired, as NPatch's fix
+    /// (issue #2982): under NPatch's fixes or [`Self::fixes_original_bugs`].
+    /// Natively FireAt advances the fire index (`0x006FF031`) before the
+    /// bullet kills, and Record_The_Kill's branch 4 (`0x00702F98`) pays the
+    /// next occupant in line.
+    #[inline]
+    pub fn credits_garrison_shooter(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a crash-latched Techno neither fires nor is fired at, as
+    /// NPatch's fix (issue #2963): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively GetFireError's T19
+    /// (`0x006FC2D2`) tests only the falling byte, so a Rocketeer going down
+    /// still fires and is aimed at until impact.
+    #[inline]
+    pub fn refuses_crashing_techno(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a projectile whose low aircraft target dies or expires while
+    /// it is not in the air loses the target, as NPatch's fix (issue #2951):
+    /// under NPatch's fixes or [`Self::fixes_original_bugs`]. Natively
+    /// PointerExpired (`0x00468517`) substitutes the cell under it, so
+    /// anti-air fire that downs a landing aircraft flies into its airbase.
+    #[inline]
+    pub fn drops_expired_low_aircraft_target(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a host whose dead squid's link expires leaves its paralysis,
+    /// as NPatch's fix (issue #2959): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively
+    /// `FootClass::PointerExpired` (`0x004D998C..0x004D99A4`) clears only the
+    /// link, so a ship held by a squid whose owner was defeated stays
+    /// paralysed for good.
+    #[inline]
+    pub fn ends_paralysis_with_dead_squid(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a Magnetron lets go of what it holds on Stop and when its
+    /// wave decays, as NPatch's fix (issue #2962): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively the IDLE event clears only
+    /// radio, destination and target (`0x004C75F8`), and a decaying wave
+    /// releases nothing, so the victim stays aloft with no beam.
+    #[inline]
+    pub fn releases_lift_without_beam(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a unit a Magnetron lifts flies as an unpowered object, as
+    /// NPatch's fix (issue #2956): its own `Speed=` instead of
+    /// `JumpjetSpeed=` (`0x0054AD5C`), no move sounds (`FootClass::AI @
+    /// 0x004DA530`, which also skips that tail's Main random draw at
+    /// `0x004DAACB`) and no crash voice or sound when dropped: under NPatch's
+    /// fixes or [`Self::fixes_original_bugs`].
+    #[inline]
+    pub fn lifts_magnetron_victim_unpowered(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether radiation leaves an infantryman already at Health 0 alone, as
+    /// NPatch's fix (issue #2950): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively Foot radiation
+    /// (`0x004DA554..0x004DA635`) has no Health gate and ReceiveDamage
+    /// reports Dead again (`0x0070202E`), so the corpse dies twice.
+    #[inline]
+    pub fn spares_dead_infantry_from_radiation(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a wave follows FireAt's weapon index rather than slot 0, as
+    /// NPatch's fix (issue #2944): its geometry's `GetFLH`
+    /// (`0x00762AF0`, `0x00762CA9`), the sonic cell damage's weapon
+    /// (`WaveClass::DamageArea`, `0x0075F395`) and the radiation beam's
+    /// anchor (`0x006FD620`): under NPatch's fixes, or under
+    /// [`Self::fixes_original_bugs`] where Ares does not play. Natively a
+    /// secondary wave weapon (`TELE`'s `MagneShake`, the IFV's
+    /// `Weapon10/11`) draws and damages as the primary. Ares reads its own
+    /// wave slot (hooks `0x762B62`, `0x75F38F`, `0x6FD64A`), which an Ares
+    /// game keeps.
+    #[inline]
+    pub fn waves_follow_emitting_weapon(&self) -> bool {
+        self.npatch_fixes() || (self.fixes_original_bugs() && !self.ares)
+    }
+
+    /// Whether a Chronosphere warp chosen before its Chronosphere was held
+    /// (low power, no provider: `IsSuspended`) is refused at the click, as
+    /// NPatch's fix (issue #2936): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively `Fire_SW @ 0x004FAE50`
+    /// launches it through ClickFire's PostClick exemption
+    /// (`0x006CB933..0x006CB95F`) and only then restarts the held
+    /// Chronosphere's countdown (`0x004FAEA6..0x004FAEC1`).
+    #[inline]
+    pub fn refuses_warp_of_held_chronosphere(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether the MCV of a refused yard repack is deleted with the yard, as
+    /// NPatch's fix (issue #2965): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively it stays in limbo,
+    /// unreachable, and its tracking count (`Add_Tracking @ 0x004FF700`)
+    /// feeds ShortGame's BaseUnit sum (`0x004F8E92..0x004F8F77`), so its
+    /// house can never be defeated. The native refund of the sale stays: it
+    /// is the original's own fallback for a refused Put. Ares's forced Put
+    /// with no refund (`1005C5D0`, hook `0x449FF8`) is Ares's alone, since
+    /// it puts the MCV on a cell the original refuses.
+    #[inline]
+    pub fn deletes_refused_repack_unit(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a naval factory's rally point accepts only a water cell, as
+    /// NPatch's fix (issue #2953): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively `SetRallyPoint @
+    /// 0x00443860` resolves the click in the Amphibious zone, so a land cell
+    /// is accepted and the ships beach on their way.
+    #[inline]
+    pub fn refuses_naval_rally_on_land(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a war factory still under construction (`Building+534` is 0)
+    /// holds its finished vehicle, as NPatch's fix (issue #2954): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`].
+    /// Natively `Exit_Object @ 0x00443C60` lets it out into the factory's own
+    /// footprint, where it is stuck.
+    #[inline]
+    pub fn holds_unfinished_war_factory_exit(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a garrison ordered out with no free cell around its building
+    /// stays inside, as NPatch's fix (issue #2967): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively
+    /// the no-exit branch (`0x00458180`) calls `KillOccupants(NULL)`: the
+    /// occupants vanish with no kill record.
+    #[inline]
+    pub fn keeps_garrison_without_exit(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether an ordinary capture of a mind-controlled building ends the
+    /// controller's link, as NPatch's fix (issue #2969): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively
+    /// `TechnoClass::ChangeOwner @ 0x007017A0` clears only `+0x2E0`, so the
+    /// old controller keeps its ring and its control count.
+    #[inline]
+    pub fn capture_dissolves_mind_control(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a captured building stops being others' attack target and
+    /// refuses an ally's fresh C4, as NPatch's fix (issue #2973): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`].
+    /// Natively ChangeOwner resets only the captured object's own orders
+    /// (`0x00448CEF`), so a Tanya keeps attacking a building her house now
+    /// owns or shares with an ally.
+    #[inline]
+    pub fn capture_clears_stale_targets(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a built Psychic Sensor stamps its detection circles and its
+    /// removal takes back exactly those, as NPatch's fix (issue #2972):
+    /// under NPatch's fixes, or under [`Self::fixes_original_bugs`] where
+    /// the game does not take Ares's form ([`Self::ares_form`]). Natively
+    /// `AddSensorArrayAt @ 0x00455820` refuses the Construction mission the
+    /// build still holds, so nothing is stamped, while removal re-reads the
+    /// owner and radius and takes away what was never added. Ares's form
+    /// counts `SensorArray=` activations instead
+    /// (`BuildingClass_SensorArrayActivate`, hook `0x455828`), which such a
+    /// game keeps; there `DetectDisguise=` keeps the native path, so its
+    /// half of the bug stays.
+    #[inline]
+    pub fn stamps_built_sensor_array(&self) -> bool {
+        self.npatch_fixes() || (self.fixes_original_bugs() && !self.reads_ares_way)
+    }
+
+    /// Whether Secret Labs draw their technologies without repeats and keep
+    /// granting when they outnumber them, as NPatch's fix (issue #2933): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`].
+    /// Natively `0x0068C112..0x0068C1B5` indexes the original arrays by the
+    /// drawn position, so labs repeat a technology, and more labs than
+    /// technologies grant nothing.
+    #[inline]
+    pub fn draws_secret_lab_types_fairly(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether the Guard key's harvester arm asks that the issuing house
+    /// controls the harvester, as NPatch's fix (issue #2955): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`].
+    /// Natively `0x00730D60`'s harvester arm has no owner test, so a foreign
+    /// harvester in the selection is put on Area Guard and stalls.
+    #[inline]
+    pub fn guard_key_asks_miner_owner(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a Psychic Dominator strike books its kills to the Dominator's
+    /// owner, as NPatch's fix (issue #2938): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively it passes
+    /// the Lightning Storm's house slot (`0x00A9FACC`), empty without a
+    /// storm, so its kills reach no score.
+    #[inline]
+    pub fn books_dominator_kills_to_owner(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a `NavalTargeting=6` firer (a dog, a Terror or Chaos Drone)
+    /// refuses a water or beach cell, as NPatch's fix (issue #2961): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`].
+    /// Natively GetFireError's T41 (`0x006FC7EB..0x006FC868`) reads only
+    /// `LandTargeting=`, so it force-fires at water.
+    #[inline]
+    pub fn refuses_naval_targeting_on_water(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a `LandTargeting=1` firer refuses a tree standing on land, as
+    /// NPatch's fix (issue #2985): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively T41 reads the land
+    /// type only for a cell target, so a submarine or dolphin force-fires
+    /// at shore trees.
+    #[inline]
+    pub fn refuses_shore_trees_to_submerged(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a parasite whose aircraft host dies in the air is let go at
+    /// the host's air coordinate and crashes, as NPatch's fix (issue #2957): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`].
+    /// Natively `CanPlaceAtVictim` refuses an airborne victim (`0x0062AB52`)
+    /// and `GetReleaseCoords` (`0x0062AC30`) drops the parasite onto the
+    /// ground cell below.
+    #[inline]
+    pub fn keeps_air_parasite_eject_aloft(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether the Stop key passes over a berserk object, as Ares's
+    /// `StopCommandClass_Execute_Berzerk` (`1005D110`, hook `0x730EE5`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`].
+    /// Natively every click-issued order refuses a berserk unit
+    /// (`0x006FFEC9`, `0x004D74E0`) but the Stop walk (`0x00730ECD..`) does
+    /// not, so Stop calms a unit the Chaos Drone turned.
+    #[inline]
+    pub fn stop_skips_berserk(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether a building's sale marks its survivors out (NoSurvivor) once
+    /// stage 1 has let them out, as Ares's `BuildingClass_Mi_Selling_Crew`
+    /// (`1005C530`, hook `0x44A8A2`): where the game takes
+    /// Ares's form ([`Self::ares_form`]), or under
+    /// [`Self::fixes_original_bugs`]. Natively the stage-1 tail
+    /// (`0x0044A8A2..0x0044A8B5`) leaves it clear, so a building destroyed
+    /// during the pack-up lets its crew out a second time.
+    #[inline]
+    pub fn marks_sold_building_survivors_out(&self) -> bool {
+        self.reads_ares_way || self.fixes_original_bugs()
+    }
+
+    /// Whether a Unit removed from the map (Limbo) lets go of its Tank
+    /// Bunker, as Ares's `UnitClass_Remove` (`1005D610`, hook `0x7440BD`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`].
+    /// Natively `UnitClass::Remove` keeps the bunker link, so a bunker whose
+    /// tank was chronoshifted or boarded stays occupied.
+    #[inline]
+    pub fn removed_unit_leaves_bunker(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether a `Teleporter=` man's Limbo clears his Teleport locomotor's
+    /// Marked coordinate, as Ares's `InfantryClass_Remove_Teleport`
+    /// (`1005CD50`, hook `0x51DF27`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively
+    /// `InfantryClass::Remove` leaves it, so a Chrono Legionnaire who boards
+    /// mid-warp leaves the old Marked cell occupied.
+    #[inline]
+    pub fn limbo_forgets_teleport_mark(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether an Amphibious, AmphibiousCrusher, AmphibiousDestroyer or
+    /// WaterBeach MovementZone floats after a chrono warp onto water, as
+    /// Ares's `TeleportLocomotionClass_UnfreezeObject_SinkOrSwim` (`1005D420`,
+    /// hook `0x718871`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively the post-warp test asks only
+    /// `Naval=` (and Hover), so an amphibious unit sinks.
+    #[inline]
+    pub fn chrono_floats_amphibious(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether a Foot's parasite takes its new Location when the Foot is set
+    /// elsewhere, as Ares's `FootClass_SetLocation_Parasite` (`1005CA50`,
+    /// hook `0x4DB87E`): where the game takes
+    /// Ares's form ([`Self::ares_form`]), or under
+    /// [`Self::fixes_original_bugs`]. Natively `FootClass::SetLocation`
+    /// leaves the parasite behind, so a Terror Drone stays at the old place
+    /// of a chronoshifted host.
+    #[inline]
+    pub fn parasite_follows_set_location(&self) -> bool {
+        self.reads_ares_way || self.fixes_original_bugs()
+    }
+
+    /// Whether an assaulter clearing a garrison is booked as the occupants'
+    /// killer, as Ares's `1005C510` (hook `0x004586D6`): where the game takes
+    /// Ares's form ([`Self::ares_form`]), or under
+    /// [`Self::fixes_original_bugs`]. Natively
+    /// `0x004586CA..0x004586D9` swaps the two: the assaulter is booked as
+    /// lost to each occupant he kills, and the occupant's house scores. Ares's
+    /// raid status (hook `0x4586CA`) is Ares's alone.
+    #[inline]
+    pub fn books_assault_kills_to_assaulter(&self) -> bool {
+        self.reads_ares_way || self.fixes_original_bugs()
+    }
+
+    /// Whether a unit seeking repair takes only a station that answers its
+    /// CAN_LOAD with ROGER, as Ares's `HouseClass_FindRepairBay` (`1005CB50`,
+    /// hook `0x455E4C`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`]. Natively `0x00455E4C` takes any nonzero
+    /// answer, so a computer's damaged tank takes a Naval Yard that refused
+    /// it (NEGATORY). Ares's type filter ahead of the query (BalloonHover,
+    /// the other Naval kind, aircraft pads) is Ares's alone: it also stops a
+    /// Kirov or Floating Disc from seeking the Service Depot.
+    #[inline]
+    pub fn repair_seek_takes_only_roger(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether a falling or warping-in Unit refuses to deploy, as Ares's
+    /// `TechnoClass_CanDeploySlashUnload_Immobile` (`1005D1C0`, hook
+    /// `0x700E47`): where the game takes
+    /// Ares's form ([`Self::ares_form`]), or under
+    /// [`Self::fixes_original_bugs`]. Natively `CanDeploySlashUnload` asks
+    /// neither, so an MCV can deploy in mid-air or mid-warp.
+    #[inline]
+    pub fn refuses_deploy_while_falling(&self) -> bool {
+        self.reads_ares_way || self.fixes_original_bugs()
+    }
+
+    /// Whether a deployed man's Unload, after undeploying to Guard, returns 1
+    /// as the function's other arms do, as Ares's
+    /// `InfantryClass_Mi_Unload_Undeploy` (`1005CD20`, hook `0x51F716`): when Ares plays, or under
+    /// [`Self::fixes_original_bugs`].
+    /// Natively this arm falls through to FootUnload's 450, so the man
+    /// stands idle for 450 frames.
+    #[inline]
+    pub fn undeploy_resumes_promptly(&self) -> bool {
+        self.ares || self.fixes_original_bugs()
+    }
+
+    /// Whether a wave (sonic) damages a wall only with a `Wall=yes`
+    /// warhead, as Ares's `WaveClass_DamageCell_Wall` (`1005D7A0`, hook
+    /// `0x75F46E`): when Ares plays, not under [`Self::fixes_original_bugs`].
+    /// Natively `WaveClass::DamageArea` (`0x0075F330`) damages the wall at
+    /// `0x0075F46E` without asking `Wall=`, unlike every other damage path; retail's only sonic weapon is
+    /// the Dolphin's, whose wave damages everything along its path, allies
+    /// included, so breaking walls fits it and is left as players know it.
+    #[inline]
+    pub fn wave_wall_needs_wall_warhead(&self) -> bool {
+        self.ares
+    }
+
+    /// Whether gas and fire particles name their system's Techno owner as
+    /// the attacker and its house as the source, as Ares's
+    /// `ParticleClass_Update_Gas` (`1005CFE0`, hook `0x62C2ED`) and
+    /// `ParticleClass_Update_Fire` (`1005CFA0`, hook `0x62CDE8`): where the game takes
+    /// Ares's form ([`Self::ares_form`]), or under
+    /// [`Self::fixes_original_bugs`].
+    /// Natively they pass no attacker, so their kills score no veterancy.
+    /// Ares's gas `DamageRange=` is Ares's alone.
+    #[inline]
+    pub fn particles_name_techno_attacker(&self) -> bool {
+        self.reads_ares_way || self.fixes_original_bugs()
+    }
+
+    /// Whether a War Factory captured while it lets a vehicle out keeps its
+    /// Unload, so the vehicle drives out for the new owner (VERA issue
+    /// #3593): under [`Self::fixes_original_bugs`] only; neither extension
+    /// fixes it. Natively `TechnoClass::ChangeOwner` queues Guard on it too
+    /// (`0x00701524..0x0070156E`); the factory is ready at once, so Guard
+    /// replaces Unload and a vehicle captured before the door opens never
+    /// leaves the bay.
+    #[inline]
+    pub fn lets_captured_factory_product_out(&self) -> bool {
+        self.fixes_original_bugs()
+    }
+
+    /// Whether a `Crashable=` transport destroyed on the ground lets its
+    /// passengers out like any other transport, as NPatch's fix (NPExt
+    /// changelog item 29, issue #2958): under NPatch's fixes or
+    /// [`Self::fixes_original_bugs`]. Natively `UnitClass::ReceiveDamage`
+    /// stops every `Crashable=` type's escape (`0x00737FB0`) for its Crash,
+    /// which refuses a unit on the ground (`0x004DEBB6`), so UnInit kills the
+    /// cargo uncredited (`KillPassengers(NULL)`, `0x005F660D`).
+    #[inline]
+    pub fn releases_grounded_crashable_passengers(&self) -> bool {
+        self.npatch_fixes() || self.fixes_original_bugs()
+    }
+
+    /// Whether a Unit's `Burst=1` weapon with a non-zero lateral FLH
+    /// alternates launch sides (VERA's form of NPatch's #2949): an explicit
+    /// `[General] AlternateSingleBurstUnitSides=` decides, as any `[General]`
+    /// key; without one, [`Self::fixes_original_bugs`]. Natively FireAt's
+    /// remainder (`idiv` at `0x006FF2C5`, stored at `0x006FF2CB`) wraps a
+    /// single-slot burst to 0, so every shot leaves the same side. NPatch's
+    /// fixes alternate every Unit's `Burst=1` shot whatever this says
+    /// (`burst::burst_slots_for_shot`).
+    #[inline]
+    pub fn alternates_single_burst_unit_sides(&self) -> bool {
+        self.general
+            .alternate_single_burst_unit_sides
+            .unwrap_or(self.fixes_original_bugs())
+    }
+
     /// Test hook for chains whose fixture INI is a captured corpus: turn the
     /// per-game switch on after loading. `npatch_switch_tests` covers the
     /// data reading itself.
@@ -935,6 +1463,21 @@ impl RuleSet {
     pub fn set_npatch_for_test(&mut self, npatch: bool) {
         self.npatch = npatch;
         self.npatch_fixes = npatch;
+    }
+
+    /// Test hook for whether Ares plays, so a fixture can check that a fix
+    /// Ares makes its own way keeps the Ares form.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_ares_for_test(&mut self, ares: bool) {
+        self.ares = ares;
+    }
+
+    /// Test hook for whether the game takes Ares's form
+    /// ([`Self::ares_form`]), so a fixture can check that a fix Ares makes in
+    /// its form keeps it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_ares_form_for_test(&mut self, form: bool) {
+        self.reads_ares_way = form;
     }
 
     /// Test hook for the master switch alone, so a fixture can compare games

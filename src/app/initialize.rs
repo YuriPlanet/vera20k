@@ -492,8 +492,13 @@ impl App {
         };
         personal_rules.set_terrain_deformation(options_profile.terrain_deformation());
         personal_rules.set_superweapon_limit(i32::from(options_profile.superweapon_limit()));
+        for (name, limit) in options_profile.superweapon_limits() {
+            personal_rules.set_superweapon_limit_for(name, i32::from(*limit));
+        }
+        personal_rules.set_fix_original_bugs(options_profile.fix_original_bugs());
         personal_rules.set_building_production_queue(options_profile.building_production_queue());
         personal_rules.set_original_ai(options_profile.original_ai());
+        personal_rules.set_per_factory_queues(options_profile.effective_per_factory_queues());
         personal_rules.set_wasm_budget(options_profile.wasm_budget());
         // The Ares setting holds for the whole launch, as the mod does.
         let ares_setting = spawn_ares.unwrap_or(options_profile.ares());
@@ -1401,6 +1406,8 @@ impl App {
                                     ..Default::default()
                                 },
                                 sw_sidebar_art: None,
+                                per_factory_bar: Default::default(),
+                                left_sw_bar: Default::default(),
                                 beacon_art: None,
                                 shroud_buffer: None,
                                 theater_name: "TEMPERATE".to_string(),

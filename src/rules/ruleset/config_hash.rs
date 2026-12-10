@@ -552,6 +552,14 @@ impl RuleSet {
             b"phobos-decloak-damaged-targets-v1".hash(&mut hasher);
             false.hash(&mut hasher);
         }
+        // The targeting over-optimisation switch decides which target a walk
+        // takes, so it is part of the match's identity — but only while Phobos
+        // plays: with the switch off the key changes nothing, and a stock game
+        // hashes nothing.
+        if self.phobos && self.general.disable_overoptimization_in_targeting {
+            b"phobos-disable-overoptimization-in-targeting-v1".hash(&mut hasher);
+            true.hash(&mut hasher);
+        }
         // Placement preview is drawing-only, but its authored rules are part
         // of the match's identity while Phobos plays. Keep a stock game out of
         // the digest: only hash a non-default global or a building that
@@ -610,6 +618,35 @@ impl RuleSet {
                         object.digital_display_types(),
                         object.digital_display_disable(),
                         object.digital_display_health_fake_at_disguise(),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
+        }
+        // Phobos `[General] BuildingStartFacing[.Random]` and a BuildingType's
+        // `StartFacing[.Random]` decide the direction a new building appears
+        // in, so they are part of the match's identity while Phobos plays.
+        // A stock game that authors none of them hashes nothing.
+        let building_start_facing_changed = self.general.building_start_facing != 0
+            || self.general.building_start_facing_random
+            || self.object_list.iter().any(|object| {
+                object.category == crate::rules::object_type::ObjectCategory::Building
+                    && (object.start_facing().is_some() || object.start_facing_random().is_some())
+            });
+        if self.phobos && building_start_facing_changed {
+            b"phobos-building-start-facing-v1".hash(&mut hasher);
+            self.general.building_start_facing.hash(&mut hasher);
+            self.general.building_start_facing_random.hash(&mut hasher);
+            self.object_list
+                .iter()
+                .filter(|object| {
+                    object.category == crate::rules::object_type::ObjectCategory::Building
+                })
+                .map(|object| {
+                    (
+                        &object.id,
+                        object.start_facing(),
+                        object.start_facing_random(),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -1782,6 +1819,16 @@ impl RuleSet {
         if self.general.building_production_queue {
             b"building-production-queue".hash(&mut hasher);
         }
+        // Only while on, so a game that plays the original's bugs hashes as
+        // before the switch.
+        if self.general.fix_original_bugs {
+            b"fix-original-bugs-v1".hash(&mut hasher);
+        }
+        // Only while on, so a game without the per-factory queues hashes as
+        // before them.
+        if self.general.per_factory_queues {
+            b"per-factory-queues".hash(&mut hasher);
+        }
         // VERA improvement: on by default; hash only when switched off so stock
         // rules keep their existing config hash while explicit `=no` differs.
         if !self.general.collapse_isolated_fences {
@@ -1796,7 +1843,13 @@ impl RuleSet {
         if !self.general.stop_sold_gattling_sound {
             b"no-stop-sold-gattling-sound".hash(&mut hasher);
         }
-        if !self.general.alternate_single_burst_unit_sides {
+        // Absent, Fix Original Gameplay Bugs decides it (hashed above); an
+        // explicit key decides it whatever the switch says. Only `=no` adds a
+        // tag, as when the key defaulted to yes: an explicit `=yes` plays as
+        // it always did, so saves and replays written with it keep their
+        // digest, and its key text already sets it apart from an absent key
+        // through `source_ini_hash`.
+        if self.general.alternate_single_burst_unit_sides == Some(false) {
             b"no-alternate-single-burst-unit-sides".hash(&mut hasher);
         }
         if !self.general.unselectable_spawned_aircraft {
@@ -1815,6 +1868,19 @@ impl RuleSet {
             self.general.ai_all_to_hunt.hash(&mut hasher);
             self.general.gather_when_mcv_deploy.hash(&mut hasher);
             self.general.unit_power_drain.hash(&mut hasher);
+            let guard_ranges = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                let value = (object.area_guard_range, object.max_guard_range);
+                (value
+                    != (
+                        None,
+                        crate::rules::object_type::DEFAULT_MAX_GUARD_RANGE_LEPTONS,
+                    ))
+                    .then_some((&object.id, value))
+            }));
+            if !guard_ranges.is_empty() {
+                b"phobos-guard-range-v1".hash(&mut hasher);
+                guard_ranges.hash(&mut hasher);
+            }
             self.general.art_image_swap.hash(&mut hasher);
             b"phobos-alternate-flh-v1".hash(&mut hasher);
             self.general.alternate_flh_on_turret.hash(&mut hasher);
@@ -2290,6 +2356,14 @@ impl RuleSet {
             .filter(|object| object.category == ObjectCategory::Building)
             .map(|object| (object.id.to_ascii_uppercase(), object))
             .collect::<BTreeMap<_, _>>();
+        // Phobos `Refinery.UseNormalActiveAnim=` changes the opening slots and
+        // the storage update, and ART is not part of `source_ini_hash`. Present,
+        // it adds a tag; absent, nothing is added, so older saves keep theirs.
+        let plays_refinery_normal = buildings.values().any(|object| {
+            self.art_registry
+                .resolve_metadata_entry(&object.id, &object.image)
+                .is_some_and(|entry| entry.refinery_use_normal_active_anim)
+        });
         for (name, object) in buildings {
             name.hash(hasher);
             object.powered.hash(hasher);
@@ -2319,6 +2393,9 @@ impl RuleSet {
                 .unwrap_or_default();
             slots.sort_by_key(|config| config.native_slot);
             slots.hash(hasher);
+        }
+        if self.phobos() && plays_refinery_normal {
+            b"phobos-refinery-normal-active-anim-v1".hash(hasher);
         }
     }
 

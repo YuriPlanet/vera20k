@@ -739,21 +739,20 @@ fn threat_range(
     let object = interner
         .object_type(actor.type_ref(), rules)
         .expect("Patrol type");
-    let ranges = if object.guard_range.is_none_or(|range| range.to_bits() == 0) {
-        std::array::from_fn(|index| {
-            crate::sim::combat::combat_weapon::weapon_range(
-                actor,
-                object,
-                index as i32,
-                entities,
-                rules,
-                interner,
-            )
-        })
+    let weapon_range = if crate::sim::combat::threat_range::guard_range_leptons(object, false) == 0
+    {
+        crate::sim::combat::threat_range::guard_weapon_range(
+            actor, object, entities, rules, interner,
+        )
     } else {
-        [0, 0]
+        0
     };
-    crate::sim::combat::threat_range::threat_range_leptons(object, 2, ranges)
+    crate::sim::combat::threat_range::threat_range_leptons(
+        object,
+        2,
+        weapon_range,
+        Some(crate::sim::mission::MissionType::Patrol),
+    )
 }
 
 /// Virtual+BC with null requester: a tube Foot returns before either ground

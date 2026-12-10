@@ -159,7 +159,7 @@ pub struct WaveUpdateContext {
     /// Native What_Am_I==1 reverses type3's geometry arguments.
     pub target_is_unit: bool,
     /// NPATCH (#2986): the owner's weapon 0 `Range=`, the magnetic wave's
-    /// tracking bound. `None` unless NPatch plays.
+    /// tracking bound. `None` unless `RuleSet::bounds_magnetic_wave_tracking`.
     pub magnetic_range_leptons: Option<i32>,
     /// Ares WaveClass_Update_Beam's verdict for a wave with WaveExt data;
     /// `None` unless Ares plays.
@@ -212,10 +212,11 @@ pub struct Wave {
     /// 10055160) registered for this wave before its constructor.
     #[serde(default)]
     ares_weapon: Option<crate::sim::intern::InternedId>,
-    /// NPatch bug-fix item 14 (#2944): FireAt's weapon index, when NPatch
-    /// fixes play. Native re-reads `GetFLH(0)` and `GetWeapon(0)` regardless
-    /// of the emitting slot; the fix follows this index instead. `None` in
-    /// stock games, which keeps the primary and leaves the state hash alone.
+    /// NPatch bug-fix item 14 (#2944): FireAt's weapon index, under
+    /// `RuleSet::waves_follow_emitting_weapon`. Native re-reads `GetFLH(0)`
+    /// and `GetWeapon(0)` regardless of the emitting slot; the fix follows
+    /// this index instead. `None` otherwise, which keeps the primary and
+    /// leaves the state hash alone.
     #[serde(default)]
     emitting_weapon_index: Option<i32>,
 }
@@ -618,8 +619,8 @@ impl Wave {
         // `0x0075F330`). Native skips type 3 in the tracking-distance decay, so a
         // magnetron beam followed its target at any distance. The 2172-lepton
         // bound of the other types would end beams inside the retail
-        // MagneticBeam's 12-cell range. The context carries `Some` only when
-        // NPatch plays.
+        // MagneticBeam's 12-cell range. The context carries `Some` only under
+        // `RuleSet::bounds_magnetic_wave_tracking`.
         if self.active_geometry
             && self.wave_type == 3
             && let (Some(range), Some(owner), Some(target)) = (

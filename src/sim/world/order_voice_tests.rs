@@ -1003,3 +1003,151 @@ fn ares_firing_voice_tiers_fall_through() {
     );
     assert_eq!(sim.main_rng.native_state_hex(), main);
 }
+
+#[test]
+fn phobos_voice_pickup_replaces_the_carryall_move_line() {
+    use crate::map::entities::EntityCategory;
+    use crate::sim::combat::{Health, TargetKind};
+    use crate::sim::game_entity::GameEntity;
+    use crate::sim::house_state::HouseState;
+
+    fn carryall_voice<'a>(
+        sim: &mut Simulation,
+        rules: &'a RuleSet,
+        target: Option<TargetKind>,
+    ) -> Option<&'a str> {
+        sim.order_voice_request(rules, 1, "VoiceMove", target, true)
+    }
+
+    let ini = IniFile::from_str(
+        "[AircraftTypes]\n0=CARRY\n1=HELI\n\
+         [CARRY]\nStrength=100\nCarryall=yes\nVoiceMove=Move\nVoicePickup=Pickup\n\
+         [HELI]\nStrength=100\nCarryall=no\nVoiceMove=Move\nVoicePickup=Pickup\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=300\n",
+    );
+    let rules = RuleSet::from_ini_with_sounds_for_test(&ini, &["Move", "Pickup"]).unwrap();
+    assert!(rules.phobos(), "VoicePickup= is a Phobos key");
+    assert_eq!(
+        rules.object("CARRY").unwrap().voice_pickup(),
+        Some("Pickup")
+    );
+    assert!(
+        rules.sound_names().holds("Pickup"),
+        "the cue joins the set's sound-name table"
+    );
+
+    let mut sim = Simulation::with_seed(1);
+    let local = sim.interner.intern("Local");
+    sim.session.set_current_house_for_test(Some(local));
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    sim.houses
+        .register(HouseState::new(local, 0, None, true, 0, 10));
+    let aircraft_type = sim.interner.intern("CARRY");
+    let heli_type = sim.interner.intern("HELI");
+    let unit_type = sim.interner.intern("MTNK");
+    sim.substrate
+        .entities
+        .insert(GameEntity::new_at_frame_zero_for_test(
+            1,
+            5,
+            5,
+            0,
+            0,
+            local,
+            Health::new(rules.object("CARRY").unwrap().strength),
+            aircraft_type,
+            EntityCategory::Aircraft,
+            0,
+            5,
+            false,
+        ));
+    sim.substrate
+        .entities
+        .insert(GameEntity::new_at_frame_zero_for_test(
+            3,
+            4,
+            5,
+            0,
+            0,
+            local,
+            Health::new(rules.object("HELI").unwrap().strength),
+            heli_type,
+            EntityCategory::Aircraft,
+            0,
+            5,
+            false,
+        ));
+    sim.substrate
+        .entities
+        .insert(GameEntity::new_at_frame_zero_for_test(
+            2,
+            6,
+            5,
+            0,
+            0,
+            local,
+            Health::new(rules.object("MTNK").unwrap().strength),
+            unit_type,
+            EntityCategory::Unit,
+            0,
+            5,
+            false,
+        ));
+    let request = carryall_voice(&mut sim, &rules, Some(TargetKind::Entity(2)));
+    assert_eq!(request, Some("Pickup"), "the pickup cue, no list draw");
+
+    let request =
+        sim.order_voice_request(&rules, 3, "VoiceMove", Some(TargetKind::Entity(2)), true);
+    assert_eq!(request, Some("Move"), "a non-Carryall keeps VoiceMove");
+
+    let request = carryall_voice(&mut sim, &rules, None);
+    assert_eq!(request, Some("Move"), "a plain move keeps VoiceMove");
+
+    // Phobos off: the pickup command keeps the VoiceMove list.
+    let off_ini = IniFile::from_str(
+        "[General]\nPhobos=no\n\
+         [AircraftTypes]\n0=CARRY\n\
+         [CARRY]\nStrength=100\nCarryall=yes\nVoiceMove=Move\nVoicePickup=Pickup\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=300\n",
+    );
+    let off_rules = RuleSet::from_ini_with_sounds_for_test(&off_ini, &["Move", "Pickup"]).unwrap();
+    assert!(!off_rules.phobos());
+    assert_eq!(
+        carryall_voice(&mut sim, &off_rules, Some(TargetKind::Entity(2))),
+        Some("Move"),
+        "Phobos off: the pickup command keeps VoiceMove"
+    );
+
+    // The key absent: Phobos on still answers the pickup with VoiceMove.
+    let absent_ini = IniFile::from_str(
+        "[General]\nPhobos=yes\n\
+         [AircraftTypes]\n0=CARRY\n\
+         [CARRY]\nStrength=100\nCarryall=yes\nVoiceMove=Move\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=300\n",
+    );
+    let absent_rules =
+        RuleSet::from_ini_with_sounds_for_test(&absent_ini, &["Move", "Pickup"]).unwrap();
+    assert!(absent_rules.phobos());
+    assert_eq!(absent_rules.object("CARRY").unwrap().voice_pickup(), None);
+    assert_eq!(
+        carryall_voice(&mut sim, &absent_rules, Some(TargetKind::Entity(2))),
+        Some("Move"),
+        "an absent VoicePickup= keeps VoiceMove"
+    );
+}
+
+#[test]
+fn voice_pickup_is_an_aircraft_type_key() {
+    let ini =
+        IniFile::from_str("[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nVoicePickup=Pickup\n");
+    let rules = RuleSet::from_ini_with_sounds_for_test(&ini, &["Pickup"]).unwrap();
+    assert_eq!(rules.object("MTNK").unwrap().voice_pickup(), None);
+    assert!(
+        !rules.phobos(),
+        "a unit's VoicePickup= is not a Phobos AircraftType read"
+    );
+}

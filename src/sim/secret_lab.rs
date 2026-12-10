@@ -88,7 +88,7 @@ impl Simulation {
         if choices.is_empty() {
             return;
         }
-        if rules.npatch_fixes() {
+        if rules.draws_secret_lab_types_fairly() {
             // NPATCH (NPExt bug-fix changelog item 86, issue #2933): native
             // 68C112..68C1B5 removes a slot from a temporary index vector but
             // then uses the drawn POSITION, not its value, against the
@@ -441,14 +441,17 @@ mod tests {
     /// draws uniformly over the choices that remain — no duplicate grants
     /// while types last — and labs outnumbering the types keep granting from
     /// the refilled list instead of going inert.
-    #[test]
-    fn npatch_secret_labs_grant_distinct_types_and_survive_outnumbering() {
+    fn npatch_secret_labs_grant_distinct_types_and_survive_outnumbering_with(
+        npatch: bool,
+        fix: bool,
+    ) {
         let mut rules = RuleSet::from_ini(&IniFile::from_str(
             "[BuildingTypes]\n0=LAB\n[LAB]\nStrength=100\nSecretLab=yes\n\
              [General]\nSecretInfantry=infantry0,infantry1\nVehicleParachute=VEHCHUTE\n",
         ))
         .unwrap();
-        rules.set_npatch_for_test(true);
+        rules.set_npatch_for_test(npatch);
+        rules.general.fix_original_bugs = fix;
         let mut sim = world(&rules, &[]);
         sim.scenario_rng = SimRng::from_native_state_hex_for_test(
             native()["assignment"][0]["rng_before"]["scenario"]
@@ -485,6 +488,17 @@ mod tests {
             .collect();
         assert!(granted.iter().all(Option::is_some), "{granted:?}");
         assert_ne!(granted[0], granted[1], "distinct while types remain");
+    }
+
+    #[test]
+    fn npatch_secret_labs_grant_distinct_types_and_survive_outnumbering() {
+        npatch_secret_labs_grant_distinct_types_and_survive_outnumbering_with(true, false);
+    }
+
+    /// Fix Original Gameplay Bugs plays the same fix without NPatch.
+    #[test]
+    fn fix_original_bugs_secret_labs_grant_distinct_types_and_survive_outnumbering() {
+        npatch_secret_labs_grant_distinct_types_and_survive_outnumbering_with(false, true);
     }
 
     /// Authored map strings can enter the interner before canonical rule IDs.

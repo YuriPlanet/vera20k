@@ -206,6 +206,10 @@ pub struct SkirmishShellState {
     /// VERA's Game Options box, open over the page: it takes every press
     /// and key until OK, Enter or Esc closes it.
     pub game_options: Option<crate::ui::skirmish_shell::game_options::GameOptionsBox>,
+    /// VERA's Superweapons page, open over Game Options: one row per
+    /// superweapon the rules carry, taken in when Back, Enter or Esc closes
+    /// it.
+    pub superweapons: Option<crate::ui::skirmish_shell::superweapons::SuperweaponBox>,
     /// The kind-1 statics; the status line holds the hover help.
     pub statics: SkirmishStatics,
     /// VERA: the bot modules a computer row may pick (RFC 0001 6j).
@@ -360,6 +364,7 @@ impl Default for SkirmishShellState {
             menu_pick: None,
             validation_modal: None,
             game_options: None,
+        superweapons: None,
             statics: SkirmishStatics::default(),
             bots: BotChoices::default(),
         }

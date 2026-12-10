@@ -224,7 +224,7 @@ fn factory_rally_cell(
         bounds,
         size,
         session.binary_frame(),
-        rules.npatch_fixes(),
+        rules.refuses_naval_rally_on_land(),
         &RallyCellClick {
             clicked: (clicked.0 as i16, clicked.1 as i16),
             location: crate::sim::movement::ground_pose::position_world_coord(&entity.position),

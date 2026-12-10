@@ -341,8 +341,7 @@ pub(super) fn gsi_05_02_projectile(source_id: u64, fuse_frames: Option<u16>) -> 
 /// aircraft's PointerExpired repair loses the missile's target instead of
 /// substituting the pad's ground cell — native's low-flying repair flew the
 /// shot into the airbase.
-#[test]
-fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
+fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad_with(npatch: bool, fix: bool) {
     let mut rules =
         crate::rules::ruleset::RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
             "[AircraftTypes]\n0=HORV\n[HORV]\nStrength=200\n\n\
@@ -350,7 +349,8 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
          [Warheads]\n0=AP\n[AP]\nVersus=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
         ))
         .unwrap();
-    rules.set_npatch_for_test(true);
+    rules.set_npatch_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
     intern_rule_type_ids(&mut sim.interner, &rules);
@@ -400,6 +400,17 @@ fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
         ProjectileTarget::None,
         "the missile loses its target instead of the pad cell"
     );
+}
+
+#[test]
+fn npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
+    npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_a_downed_landing_aircraft_does_not_repair_to_the_pad() {
+    npatch_a_downed_landing_aircraft_does_not_repair_to_the_pad_with(false, true);
 }
 
 #[cfg(any(test, feature = "test-support"))]

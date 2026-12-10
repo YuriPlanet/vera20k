@@ -887,6 +887,10 @@ pub fn hover_target(
     if state.choose_map_modal.is_some() || state.validation_modal.is_some() {
         return None;
     }
+    // The Superweapons page covers Game Options and keeps its own hover.
+    if state.superweapons.is_some() {
+        return None;
+    }
     if state.game_options.is_some() {
         return super::game_options::hovered(gui).map(Target::GameOptions);
     }

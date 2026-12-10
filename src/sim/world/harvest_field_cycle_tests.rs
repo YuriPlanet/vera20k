@@ -487,3 +487,64 @@ fn campaign_shroud_scan_runs_through_the_production_harvest_frame() {
     }
     assert_eq!(compared, 4);
 }
+
+/// NPatch #2955 and Fix Original Gameplay Bugs: the Guard key's harvester
+/// arm (`0x00730D60`) admits a foreign harvester natively, which then stalls
+/// on Area Guard; under either fix it asks that the issuing house controls
+/// the harvester.
+#[test]
+fn guard_key_harvester_arm_asks_the_issuing_house_under_the_fix() {
+    use crate::sim::house_state::HouseState;
+
+    let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP")
+    else {
+        return;
+    };
+    for (npatch, fix, admitted) in [
+        (false, false, true),
+        (true, false, false),
+        (false, true, false),
+    ] {
+        let mut rules = retail.rules.clone();
+        rules.set_npatch_fixes_for_test(npatch);
+        rules.general.fix_original_bugs = fix;
+        let mut s = super::refinery_dock_oracle_tests::scene_with(
+            &serde_json::json!({
+                "mission": "guard", "status": 0, "linked": false,
+                "miner_cell": [15, 15], "unlimbo_at_cell": true,
+            }),
+            rules,
+            &retail.processed_rules,
+        );
+        let owner = s.sim.entities().get(s.miner).unwrap().owner();
+        let other = s.sim.interner.intern("Russians");
+        s.sim
+            .houses
+            .register(HouseState::new(other, 1, None, true, 0, 10));
+        s.sim.session.set_current_house_for_test(Some(other));
+        s.sim.houses.reorder_for_test(&[other, owner]);
+        let command = area_guard_key_command(
+            s.sim.playfield_bounds(),
+            s.sim.playfield_size_height(),
+            &s.sim.substrate.occupancy,
+            &s.sim.substrate.entities,
+            &s.sim.substrate.miners,
+            &s.sim.substrate.slave_managers,
+            &s.sim.bombs,
+            &s.sim.substrate.voxel_anims,
+            &s.sim.interner,
+            &s.sim.terrain_objects,
+            &s.sim.session,
+            &s.sim.houses,
+            s.sim.map.resolved_terrain.as_ref(),
+            s.sim.map.overlay_grid.as_ref(),
+            s.miner,
+            &s.rules,
+        );
+        assert_eq!(
+            command.is_some(),
+            admitted,
+            "npatch {npatch} fix {fix}: a foreign harvester on the Guard key"
+        );
+    }
+}

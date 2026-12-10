@@ -20,6 +20,7 @@ match reach the same answer from the same rules, mode and map
 - [AI spare power](phobos-power-surplus.md)
 - [Unit power](phobos-unit-power.md)
 - [Target zone scan](phobos-target-zone.md)
+- [Target scan and guard ranges](phobos-guard-range.md)
 - [Power plant enhancers](phobos-power-plant-enhancer.md)
 - The image swap (`[General] ArtImageSwap`)
 - [Airstrike flare](phobos-airstrike-flare.md)
@@ -81,6 +82,9 @@ Supported extensions:
 - [Custom ore spawners](phobos-ore-spawners.md)
 - [Custom gather animations](phobos-harvester-gather-animations.md)
 - [Ore-stage animation hiding](phobos-hide-if-no-ore-threshold.md)
+- [Refinery active animations](phobos-refinery-active-anims.md) (`Refinery.UseNormalActiveAnim` fills the ordinary building slots)
+- [RevealToAll radius](phobos-reveal-to-all-radius.md) (`RevealToAll.Radius` sets the radius its reveal shows)
+- [Carryall pickup voice](phobos-voice-pickup.md) (`VoicePickup` replaces VoiceMove when a carryall lifts a vehicle)
 - [Superweapon techno gates](phobos-superweapon-technos.md)
 - [Digital display](phobos-digital-display.md) (numeric health/ammo/cargo/timer values near the health bar)
 - [Placement preview](phobos-placement-preview.md) (building artwork and grid translucency while placing)
@@ -95,6 +99,7 @@ Supported extensions:
 - [AI spare power](phobos-power-surplus.md) (`[AI] EnablePowerSurplus` keeps `PowerSurplus` power spare in AI base planning)
 - [Unit power](phobos-unit-power.md) (`UnitPowerDrain` lets present infantry, vehicles and aircraft contribute their `Power=` to house power)
 - [Target zone scan](phobos-target-zone.md) (`TargetZoneScanType` lets hunting units and Phobos' attack script actions pick targets outside their movement zone)
+- [Target scan and guard ranges](phobos-guard-range.md) (`AreaGuardRange` replaces `GuardRange` on Area Guard, and `MaxGuardRange` caps the doubled scan range)
 - [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (spawner colour indices address any `[Colors]` entry)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (left-edge superweapon cameos, toggle and positional hotkeys)
 - [Prone movement speed](phobos-prone-speed.md) (`ProneSpeed` for crawling and non-crawling prone infantry)
@@ -114,6 +119,8 @@ Supported extensions:
 - [Alternate fire FLH](phobos-alternate-flh.md) (six ports including `AlternateFLH5`, `AlternateFLH.OnTurret`/`ApplyVehicle`, Unit `ExtraTurretCount`/`ExtraTurretOffsetN`/`BurstPerTurret`, and nested open-topped passengers)
 - [Building-provided self-heal](phobos-self-heal.md) (caps, player-control/ally sharing, `SelfHealGainType` and custom `Pips.SelfHeal.*` frames/offsets)
 - [Radar invisibility by house](phobos-radar-invisible-to-house.md) (`RadarInvisibleToHouse` limits stock `RadarInvisible`'s hidden pixels to chosen house buckets)
+- [Building start facing](phobos-building-start-facing.md) (`BuildingStartFacing`/`BuildingStartFacing.Random` globally and `StartFacing`/`StartFacing.Random` per building type)
+- [Targeting over-optimization switch](phobos-disable-targeting-overoptimization.md) (`DisableOveroptimizationInTargeting` makes a ring scan visit every ring instead of stopping at `radius/4` or `radius/2`)
 
 ## Original project and authors
 
@@ -168,6 +175,8 @@ The features ported here originate with:
 - Parallel AI queue forbids - **Trsdy**, **NetsuNegi** (by category),
   **Starkku** (by TechnoType).
 - Target evaluation map zone check (`TargetZoneScanType`) - **Starkku**.
+- Target scan and guard range customization (`AreaGuardRange`, `MaxGuardRange`) -
+  **Starkku**.
 - Unlimited skirmish colours - **Morton**.
 - Superweapon sidebar - **NetsuNegi**, **CrimRecya**.
 - Prone speed customization - **TaranDahl**.
@@ -186,6 +195,8 @@ The features ported here originate with:
   `AlternateFLH.ApplyVehicle` - **Trsdy**, **NetsuNegi**.
 - Building-provided self-heal customization - **Starkku**; sharing with
   allied or `PlayerControl` houses - **Ollerus**.
+- Targeting over-optimization switch (`DisableOveroptimizationInTargeting`) -
+  **TaranDahl**.
 
 ## VERA20K porting credits
 
@@ -202,8 +213,9 @@ the merged pull requests that carried each chain:
   enhancers, semantic locomotor aliases, selection flash,
   `AllowDamageOnSelf`, `DecloakDamagedTargets`, projectile gravity, the
   airstrike flare colours, AttachEffect with the critical-hit chain, the
-  building-provided self-heal chain, and the `$Include`/`$Inherits` native
-  hooks.
+  building-provided self-heal chain, the target scan/guard range chain, the
+  `DisableOveroptimizationInTargeting` switch, and the `$Include`/`$Inherits`
+  native hooks.
 - **Krisztiaan** — the shield damage/recovery hook-ordering fix.
 - **CCDawn** — the Phobos build description drawn at the tactical view's
   top right.

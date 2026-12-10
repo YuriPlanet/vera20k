@@ -112,8 +112,10 @@ pub(crate) struct ProcessAssets {
     selected_ini_roots: Option<crate::util::ini_roots::IniRoots>,
     /// The player's own rule switches, read at startup with VERA.INI and
     /// changed by the skirmish Game Options ([`Self::set_terrain_deformation`],
-    /// [`Self::set_superweapon_limit`]) and the Options page
-    /// ([`Self::set_building_production_queue`], [`Self::set_original_ai`]).
+    /// [`Self::set_superweapon_limit`], [`Self::set_fix_original_bugs`]) and
+    /// the Options page
+    /// ([`Self::set_building_production_queue`], [`Self::set_original_ai`],
+    /// [`Self::set_per_factory_queues`]).
     /// A network match plays its room's instead ([`Self::use_personal_rules`]).
     personal_rules: crate::rules::personal_rules::PersonalRules,
     manager: Option<AssetManager>,
@@ -442,6 +444,44 @@ impl ProcessAssets {
         }
     }
 
+    /// The superweapon names the loaded rules carry, in `[SuperWeaponTypes]`
+    /// order, for the Game Options' Superweapons page.
+    pub(crate) fn superweapon_entries(&self) -> Vec<(String, String)> {
+        let Some(rules) = self.native_rules.as_ref() else {
+            return Vec::new();
+        };
+        let root = rules.selected_rules_root();
+        crate::rules::personal_rules::superweapon_names(root)
+            .into_iter()
+            .map(|name| {
+                // The page shows the superweapon's own caption; a type without
+                // `UIName=` keeps its name, as the sidebar does.
+                let caption = root
+                    .section(&name)
+                    .and_then(|section| section.read_name("UIName", 0x20))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| name.clone());
+                (name, caption)
+            })
+            .collect()
+    }
+
+    /// The Game Options' Superweapons page: the next offline scenario's rules
+    /// read it, as the limit above.
+    pub(crate) fn set_superweapon_limits(
+        &mut self,
+        limits: &std::collections::BTreeMap<String, u8>,
+    ) {
+        self.personal_rules.clear_superweapon_limits();
+        for (name, limit) in limits {
+            self.personal_rules
+                .set_superweapon_limit_for(name, i32::from(*limit));
+        }
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_superweapon_limits(limits);
+        }
+    }
+
     /// The Options page's Building Production Queue: the next offline
     /// scenario's rules read it.
     pub(crate) fn set_building_production_queue(&mut self, on: bool) {
@@ -457,6 +497,25 @@ impl ProcessAssets {
         self.personal_rules.set_original_ai(on);
         if let Some(rules) = self.native_rules.as_mut() {
             rules.set_original_ai(on);
+        }
+    }
+
+    /// The skirmish Game Options' Fix Original Gameplay Bugs box
+    /// (docs/en/original-bug-fixes.md): the next offline scenario's rules
+    /// read it.
+    pub(crate) fn set_fix_original_bugs(&mut self, on: bool) {
+        self.personal_rules.set_fix_original_bugs(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_fix_original_bugs(on);
+        }
+    }
+
+    /// Experimental per-factory independent production queues: the next
+    /// offline scenario's rules read it.
+    pub(crate) fn set_per_factory_queues(&mut self, on: bool) {
+        self.personal_rules.set_per_factory_queues(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_per_factory_queues(on);
         }
     }
 
@@ -1128,6 +1187,8 @@ impl ProcessAssets {
             superweapon_limit: rules.personal_rules().superweapon_limit(),
             building_production_queue: rules.personal_rules().building_production_queue(),
             original_ai: rules.personal_rules().original_ai(),
+            fix_original_bugs: rules.personal_rules().fix_original_bugs(),
+            per_factory_queues: rules.personal_rules().per_factory_queues(),
             wasm_budget: rules.personal_rules().wasm_budget(),
             automation_allowed: rules.personal_rules().automation_allowed(),
             // As the digest counts it.

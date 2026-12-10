@@ -162,6 +162,7 @@ fn click_fire_matches_native() {
             &rules,
             owner,
             sw_type_id,
+            None,
             &sw,
             (33, 44),
             None,
@@ -237,14 +238,14 @@ fn click_fire_matches_native() {
 /// paired Sphere is held (low power suspends it after its target was picked)
 /// refuses before Fire_SW's pairing: nothing teleports, and the Sphere keeps
 /// its readiness and paused timer instead of restarting while held.
-#[test]
-fn npatch_held_sphere_refuses_the_pre_selected_warp() {
+fn npatch_held_sphere_refuses_the_pre_selected_warp_with(npatch: bool, fix: bool) {
     use crate::sim::superweapon::chronosphere_tests::{SOURCE, charge_chronosphere, retail_world};
     use crate::sim::world::FrameEffects;
     let Some((mut rules, mut sim, americans)) = retail_world() else {
         return;
     };
-    rules.set_npatch_for_test(true);
+    rules.set_npatch_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     let tank = sim
         .spawn_object_at_height("MTNK", "Americans", 20, 20, 0, 0, &rules)
         .unwrap();
@@ -290,6 +291,17 @@ fn npatch_held_sphere_refuses_the_pre_selected_warp() {
         !sim.entities().get(tank).unwrap().chrono_warp_latch(),
         "nothing teleports"
     );
+}
+
+#[test]
+fn npatch_held_sphere_refuses_the_pre_selected_warp() {
+    npatch_held_sphere_refuses_the_pre_selected_warp_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_held_sphere_refuses_the_pre_selected_warp() {
+    npatch_held_sphere_refuses_the_pre_selected_warp_with(false, true);
 }
 
 /// The launch alert for one house, with the row's draw answer; the yard
@@ -623,6 +635,7 @@ fn default_build_refuses_forged_paid_commands_and_saved_selection_state() {
         &rules,
         owner,
         sw_type,
+        None,
         (20, 20),
         None,
         &mut crate::sim::world::FrameEffects::default(),

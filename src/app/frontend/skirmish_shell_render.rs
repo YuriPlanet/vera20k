@@ -12,6 +12,7 @@ mod chrome;
 mod controls;
 mod draw_order;
 mod game_options;
+mod superweapons;
 pub(crate) mod gui_paint;
 #[cfg(test)]
 use draw_order::{
@@ -1107,6 +1108,19 @@ pub(crate) fn render_skirmish_shell_to_target(
             &state.strings,
             atlas,
             &crate::ui::skirmish_shell::game_options::GameOptionsLayout::over(&layout),
+        );
+        superweapons::push_superweapon_box(
+            &mut dropdown_instances,
+            &mut dropdown_text_draws,
+            &state.platform.ime,
+            &state.renderer.bit_font,
+            &state.shell_art,
+            state.frontend.skirmish_shell_state.superweapons.as_ref(),
+            &mut state.dialogs,
+            rules,
+            &state.strings,
+            atlas,
+            &crate::ui::skirmish_shell::superweapons::SuperweaponLayout::over(&layout),
         );
     }
     let parent_statics = if parent_showing {

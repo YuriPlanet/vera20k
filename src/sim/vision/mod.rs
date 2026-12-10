@@ -1697,6 +1697,46 @@ impl FogState {
             .retain(|(_, candidate)| *candidate != id);
     }
 
+    /// Drop every picture `viewer`'s fog froze, and the cell stamps that go
+    /// with them. `MapClass::Reveal` (0x00577D90) leaves that whole map
+    /// visible, so no object under it may stay frozen in fog, and no cell may
+    /// keep claiming that a fogged picture stands on it. Another viewer's map
+    /// keeps its own records.
+    ///
+    /// The store writes cells as scalars and dispatches no occupied-object
+    /// callbacks, so `CellClass::CleanFog` (0x00486BF0) never runs on this
+    /// path; it is the only native code that clears either half, the live flag
+    /// through the FoggedObject destructor and Cell140 bit400000 at 0x486C25.
+    ///
+    /// VERA-only: clearing the stamp keeps `IsAllFogged` (0x00457A10) false for
+    /// the thawed buildings. `translucent_fog_conceals` reads it to build the
+    /// tactical draw plan, and `FogCell` reads it to admit a later freeze, so a
+    /// stamp left behind would hide the live picture the reveal just restored
+    /// and stop the returning fog from ever freezing the building again.
+    pub(crate) fn thaw_all_fogged_objects(&mut self, viewer: InternedId) {
+        self.note_shared_write();
+        self.fogged_live_objects
+            .retain(|(owner, _)| *owner != viewer);
+        self.fogged_object_cells
+            .retain(|(owner, _, _), _| *owner != viewer);
+        self.fogged_objects
+            .retain(|_, record| record.viewer != viewer);
+        if let Some(vis) = self.by_owner.get_mut(&viewer) {
+            vis.clear_objects_fogged();
+        }
+    }
+
+    /// The other half of [`Self::thaw_all_fogged_objects`], after a reset
+    /// store: every cell `viewer`'s map no longer knows carries the object
+    /// stamp again, so the fog that returns over a building freezes it once
+    /// its whole foundation is covered. VERA-only, as the thaw is.
+    pub(crate) fn stamp_unmapped_objects_fogged(&mut self, viewer: InternedId) {
+        self.note_shared_write();
+        if let Some(vis) = self.by_owner.get_mut(&viewer) {
+            vis.stamp_unmapped_objects_fogged();
+        }
+    }
+
     /// Building4519A8..B2 copies its fog flag to a replacement slot Anim.
     pub(crate) fn inherit_object_fog(&mut self, parent: u64, child: u64) {
         let viewers: Vec<_> = self

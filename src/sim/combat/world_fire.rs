@@ -2580,12 +2580,13 @@ pub(super) fn emit_admitted_fire(
     );
     let base_damage =
         damage::attacker::fire_damage(weapon.damage, weapon.fire_damage_zeroed(), &damage_stages);
-    // VERA improvement (`[General] AlternateSingleBurstUnitSides=`, default true):
+    // VERA (`[General] AlternateSingleBurstUnitSides=`, else Fix Original
+    // Gameplay Bugs; `RuleSet::alternates_single_burst_unit_sides`):
     // a Unit's `Burst=1` shot with a non-zero lateral FLH alternates parity
     // 0/1 so successive shots mirror sides; single-barrel units
     // (`lateral == 0`, e.g. MTNK) keep native `index == 0` unless `NPatch=yes`
     // (#2949) alternates every Unit.
-    let alternate_single_burst = rules.general.alternate_single_burst_unit_sides
+    let alternate_single_burst = rules.alternates_single_burst_unit_sides()
         && snap.category == crate::map::entities::EntityCategory::Unit
         && weapon.burst == 1
         && world
@@ -4067,7 +4068,7 @@ fn commit_fire_bookkeeping(
                 passive_scan,
                 None,
                 rules.ares_form(),
-                rules.npatch_fixes(),
+                rules.keeps_interrupted_burst(),
             );
         }
         if target_changed {

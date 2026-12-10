@@ -1479,10 +1479,10 @@ const UNFINISHED_FACTORY_RULES: &str = "[General]\nPlacementDelay=.05\nAIAlterna
 /// NPatch bug-fix item 49 (#2954): the exit owner holds a war factory that is
 /// still constructing (`Building+534` is 0) with the placement-wait outcome,
 /// so the finished vehicle stays in limbo until the factory completes.
-#[test]
-fn npatch_exit_holds_a_constructing_war_factory() {
+fn npatch_exit_holds_a_constructing_war_factory_with(npatch: bool, fix: bool) {
     let mut f = fixture_with(UNFINISHED_FACTORY_RULES);
-    f.rules.set_npatch_fixes_for_test(true);
+    f.rules.set_npatch_fixes_for_test(npatch);
+    f.rules.general.fix_original_bugs = fix;
     let weap = f
         .sim
         .spawn_object("WEAP", "AIHouse", 8, 8, 0, &f.rules)
@@ -1530,4 +1530,15 @@ fn npatch_exit_holds_a_constructing_war_factory() {
             .in_limbo(),
         "the vehicle stays held for a later exit"
     );
+}
+
+#[test]
+fn npatch_exit_holds_a_constructing_war_factory() {
+    npatch_exit_holds_a_constructing_war_factory_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_exit_holds_a_constructing_war_factory() {
+    npatch_exit_holds_a_constructing_war_factory_with(false, true);
 }

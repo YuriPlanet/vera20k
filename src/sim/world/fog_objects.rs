@@ -506,6 +506,181 @@ mod tests {
         );
     }
 
+    /// Fog every cell of the DEPOT's 2x2 foundation, the way a shrouded
+    /// reveal-less map leaves it: one frozen picture, live flag set.
+    fn freeze_depot(sim: &mut Simulation, rules: &RuleSet, viewer: InternedId, id: u64) {
+        let mut context = UninitContext::new(rules);
+        for cell in [(12, 12), (13, 12), (12, 13), (13, 13)] {
+            fog_cell(
+                sim.playfield_bounds(),
+                sim.playfield_size_height(),
+                &sim.substrate.occupancy,
+                &mut sim.substrate.entities,
+                &sim.substrate.anims,
+                &sim.interner,
+                &sim.type_tech_levels,
+                &sim.terrain_objects,
+                &sim.session,
+                &mut sim.fog,
+                &mut sim.lifecycle_outputs,
+                sim.map.resolved_terrain.as_ref(),
+                viewer,
+                cell,
+                context.reborrow(),
+            );
+        }
+        assert!(sim.fog.is_object_fogged(viewer, id), "fixture froze");
+    }
+
+    /// A Spy Satellite coming online runs `MapClass::Reveal` (`0x00577D90`),
+    /// whose bulk cell store dispatches no occupied-object callback, so
+    /// `CellClass::CleanFog` never reaches the pictures this map froze. The
+    /// reveal has to drop them itself: while `Building+6E7` stays set,
+    /// `ProcessClickCoords` refuses to pick the building (a neutral oil
+    /// derrick can no longer be captured) and the frozen picture draws in
+    /// place of the live one (its animation slots are missing).
+    #[test]
+    fn a_whole_map_reveal_drops_the_frozen_buildings_it_exposes() {
+        let (mut sim, mut rules, viewer) = world();
+        rules.general.fix_original_bugs = true;
+        let id = place(&mut sim, &rules);
+        let other = sim.interner.intern("Other");
+        freeze_depot(&mut sim, &rules, viewer, id);
+        // A second viewer's picture must survive: the cleanup is per map.
+        freeze_depot(&mut sim, &rules, other, id);
+        assert_eq!(sim.fog.fogged_objects().len(), 2);
+
+        sim.reveal_map_for_owner(viewer, &rules);
+
+        assert!(sim.fog.whole_map_revealed_for_owner(viewer));
+        assert!(
+            !sim.fog.is_object_fogged(viewer, id),
+            "the reveal left the building frozen in fog"
+        );
+        assert!(
+            sim.fog.is_object_fogged(other, id),
+            "another viewer's map must keep its picture"
+        );
+        assert_eq!(sim.fog.fogged_objects().len(), 1);
+        assert_eq!(
+            sim.fog.fogged_objects().values().next().unwrap().viewer,
+            other
+        );
+        // The stamp has to go with the picture: `IsAllFogged` still reads it,
+        // and the translucent draw plan and the next freeze both depend on it.
+        for cell in [(12u16, 12u16), (13, 12), (12, 13), (13, 13)] {
+            assert!(
+                !sim.fog.is_cell_object_fogged(viewer, cell, None),
+                "the reveal left the object stamp at {cell:?}"
+            );
+        }
+        let entity = sim.substrate.entities.get(id).unwrap();
+        assert!(
+            !sim.fog
+                .building_all_fogged(viewer, entity, sim.map.resolved_terrain.as_ref()),
+            "IsAllFogged still hides the building the reveal thawed"
+        );
+    }
+
+    /// `FogCell` freezes a building only after stamping its whole foundation,
+    /// and it skips a cell whose stamp is already set. A thaw that dropped the
+    /// pictures but kept the stamps would therefore never freeze this building
+    /// again, leaving a live, pickable object under the returning fog.
+    #[test]
+    fn the_fog_that_returns_after_a_reveal_freezes_the_building_again() {
+        let (mut sim, mut rules, viewer) = world();
+        rules.general.fix_original_bugs = true;
+        let id = place(&mut sim, &rules);
+        freeze_depot(&mut sim, &rules, viewer, id);
+        sim.reveal_map_for_owner(viewer, &rules);
+        assert!(!sim.fog.is_object_fogged(viewer, id));
+
+        freeze_depot(&mut sim, &rules, viewer, id);
+
+        assert_eq!(sim.fog.fogged_objects().len(), 1);
+        assert_eq!(
+            sim.fog.fogged_objects().values().next().unwrap().viewer,
+            viewer
+        );
+    }
+
+    /// Without Fix Original Gameplay Bugs the reveal plays as the original:
+    /// `MapClass::Reveal` (`0x00577D90`) never reaches `CellClass::CleanFog`,
+    /// so the building stays frozen and keeps its cell stamps.
+    #[test]
+    fn a_whole_map_reveal_leaves_the_building_frozen_as_the_original_does() {
+        let (mut sim, rules, viewer) = world();
+        let id = place(&mut sim, &rules);
+        freeze_depot(&mut sim, &rules, viewer, id);
+
+        sim.reveal_map_for_owner(viewer, &rules);
+
+        assert!(sim.fog.whole_map_revealed_for_owner(viewer));
+        assert!(sim.fog.is_object_fogged(viewer, id));
+        assert!(sim.fog.is_cell_object_fogged(viewer, (12, 12), None));
+    }
+
+    /// The reveal dropped every stamp, and the reset store that follows a
+    /// lost Spy Satellite writes none. The fix stamps the unmapped cells
+    /// again, so a scout that sees one corner of the foundation and leaves
+    /// lets the returning fog freeze the building.
+    #[test]
+    fn a_shroud_reset_after_a_reveal_lets_a_partly_seen_building_freeze_again() {
+        let (mut sim, mut rules, viewer) = world();
+        rules.general.fix_original_bugs = true;
+        let id = place(&mut sim, &rules);
+        freeze_depot(&mut sim, &rules, viewer, id);
+        sim.reveal_map_for_owner(viewer, &rules);
+        assert!(!sim.fog.is_object_fogged(viewer, id));
+
+        sim.reset_shroud_for_owner(viewer, &rules);
+
+        assert!(
+            !sim.fog.is_object_fogged(viewer, id),
+            "the store freezes nothing"
+        );
+        for cell in [(12u16, 12u16), (13, 12), (12, 13), (13, 13)] {
+            assert!(
+                sim.fog.is_cell_object_fogged(viewer, cell, None),
+                "the reset left {cell:?} without its object stamp"
+            );
+        }
+        // One corner comes into view and goes out again.
+        clean_fog(
+            &sim.substrate.occupancy,
+            &sim.substrate.entities,
+            &sim.session,
+            &mut sim.fog,
+            sim.map.resolved_terrain.as_ref(),
+            viewer,
+            (12, 12),
+            UninitContext::new(&rules),
+        );
+        assert!(!sim.fog.is_cell_object_fogged(viewer, (12, 12), None));
+        let mut context = UninitContext::new(&rules);
+        fog_cell(
+            sim.playfield_bounds(),
+            sim.playfield_size_height(),
+            &sim.substrate.occupancy,
+            &mut sim.substrate.entities,
+            &sim.substrate.anims,
+            &sim.interner,
+            &sim.type_tech_levels,
+            &sim.terrain_objects,
+            &sim.session,
+            &mut sim.fog,
+            &mut sim.lifecycle_outputs,
+            sim.map.resolved_terrain.as_ref(),
+            viewer,
+            (12, 12),
+            context.reborrow(),
+        );
+        assert!(
+            sim.fog.is_object_fogged(viewer, id),
+            "the returning fog did not freeze the partly seen building"
+        );
+    }
+
     #[test]
     fn frozen_foundation_survives_damage_destruction_and_load_until_revealed() {
         let (mut sim, rules, viewer) = world();

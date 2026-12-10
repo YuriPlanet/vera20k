@@ -148,6 +148,37 @@ impl Simulation {
         target: Option<crate::sim::combat::TargetKind>,
         voices_enabled: bool,
     ) -> Option<&'a str> {
+        // Phobos `AircraftTypeExt::VoicePickup`: a Carryall ordered onto a
+        // vehicle queues this single cue instead of VoiceMove708FC0's list
+        // draw (hook 0x708FC0 skips to 0x709015). The accepted Tote action
+        // owns the Ares/factory gates; QueueVoice's gates still apply.
+        if voice_field == "VoiceMove"
+            && rules.phobos()
+            && let Some(entity) = self.substrate.entities.get(entity_id)
+            && let Some(crate::sim::combat::TargetKind::Entity(target_id)) = target
+            && matches!(
+                crate::sim::aircraft::carryall::carryall_tote_action(
+                    &self.substrate.occupancy,
+                    &self.substrate.entities,
+                    &self.interner,
+                    &self.session,
+                    &self.house_alliances,
+                    &self.houses,
+                    entity_id,
+                    target_id,
+                    rules,
+                ),
+                Some(crate::sim::aircraft::carryall::CarryallTote::Tote)
+            )
+            && let Some(sound) = self
+                .interner
+                .object_type(entity.type_ref(), rules)
+                .and_then(|object| object.voice_pickup())
+        {
+            let audible_owner =
+                control_projection(&self.session, &self.houses).can_order(entity.owner());
+            return Simulation::queue_voice_request(Some(sound), voices_enabled, audible_owner);
+        }
         order_voice_request(
             &self.substrate.entities,
             &self.interner,

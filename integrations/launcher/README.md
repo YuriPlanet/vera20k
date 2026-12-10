@@ -49,3 +49,17 @@ npm run tauri build
 - **Windows:** produces `.msi` and NSIS `.exe` installers under `integrations/launcher/src-tauri/target/release/bundle/`
 - **macOS:** produces `.app` and `.dmg` under `integrations/launcher/src-tauri/target/release/bundle/`
 - **Linux:** produces `.AppImage`, `.deb`, and `.rpm` under `integrations/launcher/src-tauri/target/release/bundle/`
+
+### Releases
+
+The launcher ships with the game: every dev build and release of VERA20k
+(`.github/workflows/release.yml`) also builds its NSIS setup, one universal
+macOS `.dmg` (signed and notarized like the game's) and an x64 `.deb` for
+Debian and Ubuntu, from the same commit and with the game's version
+(`.github/workflows/launcher-installers.yml`). The `.deb` requires WebKitGTK
+2.40 or later (`bundle.linux.deb.depends` in `tauri.conf.json`), which wry's
+`linux-body` feature needs; raise it when wry needs more. The version lives
+only in `src-tauri/Cargo.toml` (and its `Cargo.lock` entry); the release
+refuses to start when it differs from the game's. To try a branch's
+installers, unsigned, run Desktop Launcher (`launcher.yml`) by hand with
+`bundle` set.

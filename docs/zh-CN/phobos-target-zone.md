@@ -84,7 +84,9 @@ TargetZoneScanType=same  ; same、any 或 inrange
   32. Mobile Units：非建筑对象，或按载具处理/资源采集的建筑。
   33. Capturable：`Capturable=yes` 的建筑，或 `BridgeRepairHut=yes` 且所在桥已断
       （`MapClass::IsLinkedBridgeDestroyed(GetMapCoords())`）的建筑。
-  34. Area Threats：位于队长 `GuardRange` 内的非中立对象。
+  34. Area Threats：位于队长有效警戒范围（`GetGuardRange(1)`：区域警戒时
+      `AreaGuardRange` 替换 `GuardRange`，随后加倍并由 `MaxGuardRange` 封顶）
+      内的非中立对象。
   35. Vehicle & Naval Factory：`Factory=UnitType` 的建筑。
   36. Non-defensive Structures：`IsBaseDefense=no` 的非载具建筑。
   37. Bridge Repair Huts：`BridgeRepairHut=yes` 且所在桥已断

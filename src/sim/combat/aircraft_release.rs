@@ -134,6 +134,7 @@ pub(super) fn visit(
         weapon0_rof: weapon0.map_or(0, |weapon| weapon.rof),
         weapon0_range: weapon0.map_or(0, |weapon| weapon.range_leptons),
         speed: crate::util::fixed_math::ra2_speed_to_leptons_per_frame(obj.speed),
+        charge_follow_up: rules.charges_follow_up_aircraft_shot(),
     };
     let mut host = CombatStrike {
         fog_enabled: fog_enabled_in(&world.receiver_fixture),
@@ -621,6 +622,18 @@ impl StrikeHost for CombatStrike<'_, '_, '_> {
             count = count.wrapping_add(1);
         }
         self.scatter();
+    }
+
+    /// An object without ammo has no round to charge, so it answers as if
+    /// one were pending.
+    fn mark_release(&mut self) -> bool {
+        let id = self.id();
+        self.world
+            .substrate
+            .entities
+            .get_mut(id)
+            .and_then(|e| e.ammo_mut())
+            .is_none_or(|ammo| ammo.mark_release())
     }
 
     fn fire_at(&mut self) {

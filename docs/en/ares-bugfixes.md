@@ -4,7 +4,9 @@ Ares 3.0 corrects a set of gamemd behaviours
 in `Misc/Bugfixes.cpp`, `Misc/Bugfixes.Safeguards.cpp`,
 `Misc/Bugfixes.Buffer.cpp` and `Misc/Bugfixes.Perf.cpp`, plus the crate fix
 in `Misc/Savegame.cpp`; these take no INI keys. Every build makes these corrections when the game plays Ares
-([Ares](ares.md)); other games keep the original behaviour, bugs included. Each Rust
+([Ares](ares.md)); other games keep the original behaviour, bugs included,
+except that [Fix Original Gameplay Bugs](original-bug-fixes.md) plays the
+gameplay rows it lists without Ares. Each Rust
 port sits in the engine owner of the hooked gamemd function, behind the game's
 Ares switch (`rules::ares_switch`), with the Ares.dll function
 and the gamemd hook cited next to it. Part 2 (the Buffer and Perf rows at

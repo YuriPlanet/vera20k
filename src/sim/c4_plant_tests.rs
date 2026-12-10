@@ -628,8 +628,7 @@ fn the_sourceless_blasts_kill_a_c4_infantryman_standing_in_its_cell() {
 
 /// NPatch (NPExt item 30, #2973): a demolition infantryman does not plant a
 /// fresh charge on a building its own house now owns.
-#[test]
-fn npatch_a_friendly_c4_plant_is_refused() {
+fn npatch_a_friendly_c4_plant_is_refused_with(npatch: bool, fix: bool) {
     let art = IniFile::from_str(ART);
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
         &crate::sim::arena_fixture::clear_ground_ini(RULES),
@@ -637,7 +636,8 @@ fn npatch_a_friendly_c4_plant_is_refused() {
     )
     .unwrap();
     rules.install_art_data(ArtRegistry::from_ini(&art));
-    rules.set_npatch_for_test(true);
+    rules.set_npatch_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     let (mut sim, _) = arena(&rules);
     let building = spawn(&mut sim, &rules, "GAPILE", "Americans", 16, 10);
     let actor = spawn(&mut sim, &rules, "TANY", "Americans", 15, 10);
@@ -654,6 +654,17 @@ fn npatch_a_friendly_c4_plant_is_refused() {
             .pending()
             .is_none()
     );
+}
+
+#[test]
+fn npatch_a_friendly_c4_plant_is_refused() {
+    npatch_a_friendly_c4_plant_is_refused_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_a_friendly_c4_plant_is_refused() {
+    npatch_a_friendly_c4_plant_is_refused_with(false, true);
 }
 
 /// Ares 10025730 (hook 0x51A4D2): a veteran whose rank holds the C4 ability

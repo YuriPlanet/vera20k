@@ -51,6 +51,10 @@ pub(crate) struct SidebarModel {
     cameos: Option<(InternedId, CameoStrips)>,
     /// The layout's cameo columns, which every strip counts its rows in.
     cameo_columns: crate::ui::sidebar::cameo_order::StripColumns,
+    /// `PerFactoryQueues=yes`: per queue category, the selected factories
+    /// (sorted) whose products alone the cameos draw; a category without
+    /// any draws every factory's (`set_factory_scope`).
+    factory_scope: Vec<(ProductionCategory, Vec<u64>)>,
     /// A saved strip replacement must bind its buttons before its first
     /// refreshed view. Cleared by that reconciliation or a fresh seed/reset.
     pending_tab_initialization: bool,
@@ -126,6 +130,10 @@ pub(crate) struct SidebarViewInputs {
     /// The grids of build pictures the side's layout adds, each with the
     /// row it is scrolled to.
     pub(crate) grids: Vec<crate::ui::sidebar::AddedGrid>,
+    /// `PerFactoryQueues=yes`: the selected factories (sorted), whose
+    /// products and waiting orders alone the cameos count; empty for all
+    /// (`presentation::per_factory_bar::selected_factories`).
+    pub(crate) factory_scope: Vec<u64>,
 }
 
 impl PartialEq for SidebarViewInputs {
@@ -140,6 +148,7 @@ impl PartialEq for SidebarViewInputs {
             && self.supers == other.supers
             && self.gadgets == other.gadgets
             && self.grids == other.grids
+            && self.factory_scope == other.factory_scope
     }
 }
 
@@ -165,6 +174,11 @@ pub(crate) struct SidebarSimInputs {
     pub(crate) power_produced: i32,
     pub(crate) power_drained: i32,
     pub(crate) sw_views: Vec<SuperWeaponView>,
+    /// Independent per-building factory slots for `[General] PerFactoryQueues=yes`,
+    /// captured from the live simulation before any background tick lends it so
+    /// the bottom production bar and the sidebar's busy checks never read an entity-less
+    /// presentation copy.
+    pub(crate) factory_slots: Vec<crate::sim::production::PlayerFactorySlotView>,
     /// The observer strip's Houses while the local player is an observer
     /// ([`crate::app::presentation::observer_strip::observer_houses`]).
     pub(crate) observers: Option<Vec<crate::app::presentation::observer_strip::ObserverHouse>>,
@@ -180,6 +194,11 @@ impl SidebarSimInputs {
         use crate::sim::production;
         let (power_produced, power_drained) =
             production::power_balance_for_owner(sim, rules, owner);
+        let factory_slots = if rules.general.per_factory_queues {
+            production::player_factory_slots_for_owner(sim, rules, owner)
+        } else {
+            Vec::new()
+        };
         Self {
             build_options: production::build_options_for_types(sim, rules, owner, types.iter()),
             queue_items: production::queue_view_for_owner(sim, rules, owner),
@@ -197,6 +216,7 @@ impl SidebarSimInputs {
                 rules,
                 &sim.interner().get(owner).unwrap_or_default(),
             ),
+            factory_slots,
             observers: sim.interner().get(owner).and_then(|owner| {
                 crate::app::presentation::observer_strip::observer_houses(sim, owner)
             }),
@@ -798,7 +818,37 @@ impl SidebarModel {
         // even while an old cameo retains its foreign Factory link.
         // Executed controls: tools/sidebar_oracle/draw_availability.json.
         let mut busy = [false; 4];
-        if let Some((house, strips)) = &self.cameos
+        if rules.general.per_factory_queues {
+            // In PerFactoryQueues mode, only strip-block a structure tab when
+            // every Construction Yard of `owner` is busy in that category.
+            // Prefer the frame's captured `factory_slots` because `sim` may be
+            // an entity-less presentation copy while the sim worker is ticking.
+            let fallback_slots;
+            let slots: &[crate::sim::production::PlayerFactorySlotView] = if let Some(sidebar) =
+                frame.scene.ui.sidebar()
+            {
+                sidebar.factory_slots.as_slice()
+            } else {
+                let owner_name = sim.interner().resolve(owner);
+                fallback_slots =
+                    crate::sim::production::player_factory_slots_for_owner(sim, rules, owner_name);
+                &fallback_slots
+            };
+            for (tab_idx, cat) in [
+                (0usize, ProductionCategory::Building),
+                (1usize, ProductionCategory::Defense),
+            ] {
+                let mut total = 0usize;
+                let mut idle = 0usize;
+                for slot in slots.iter().filter(|s| s.queue_category == cat) {
+                    total += 1;
+                    if slot.active_type_id.is_none() {
+                        idle += 1;
+                    }
+                }
+                busy[tab_idx] = !rules.general.building_production_queue && total > 0 && idle == 0;
+            }
+        } else if let Some((house, strips)) = &self.cameos
             && *house == owner
         {
             for (tab, entries) in strips.saved_identities().iter().enumerate() {
@@ -821,6 +871,10 @@ impl SidebarModel {
             .iter()
             .any(|item| item.is_superweapon)
             .then(|| crate::sim::superweapon::superweapon_views_for_owner(sim, rules, &owner));
+        let per_factory_linked = |type_id: InternedId| -> bool {
+            rules.general.per_factory_queues
+                && statuses.iter().any(|status| status.type_id == type_id)
+        };
         for item in &mut view.items {
             if item.is_superweapon {
                 if let Some(sw) = supers.as_ref().and_then(|views| {
@@ -853,7 +907,7 @@ impl SidebarModel {
             crate::ui::sidebar::draw_object_cameo(
                 item,
                 &crate::ui::sidebar::ObjectCameoDrawInputs {
-                    linked: linked.contains(&type_id),
+                    linked: linked.contains(&type_id) || per_factory_linked(type_id),
                     request: pending
                         .iter()
                         .find_map(|(id, state)| (*id == type_id).then_some(*state)),
@@ -867,15 +921,18 @@ impl SidebarModel {
                         .find(|status| status.type_id == type_id)
                         .copied(),
                     armed: armed_building == Some(type_id),
-                    primary_holds_type: sim
-                        .production()
-                        .factories()
-                        .view(
-                            owner,
-                            crate::sim::production::primary_factory_category(object),
-                        )
-                        .and_then(|factory| factory.object)
-                        .is_some_and(|held| held.type_id == type_id),
+                    primary_holds_type: if rules.general.per_factory_queues {
+                        statuses.iter().any(|status| status.type_id == type_id)
+                    } else {
+                        sim.production()
+                            .factories()
+                            .view(
+                                owner,
+                                crate::sim::production::primary_factory_category(object),
+                            )
+                            .and_then(|factory| factory.object)
+                            .is_some_and(|held| held.type_id == type_id)
+                    },
                 },
             );
         }
@@ -991,13 +1048,42 @@ impl SidebarModel {
         {
             return None;
         }
-        let slot = match tab {
-            SidebarTab::Building => 0,
-            SidebarTab::Defense => 1,
+        let (slot, category) = match tab {
+            SidebarTab::Building => (0, ProductionCategory::Building),
+            SidebarTab::Defense => (1, ProductionCategory::Defense),
             _ => return None,
         };
-        let held = self.ready_buildings[slot]?;
-        Some((sim.entities().get(held)?.type_ref(), held))
+        // VERA `PerFactoryQueues=yes`: several yards may hold ready
+        // buildings of a kind, so a published one placed since gives way to
+        // the next below. Stock play returns the published reference as is.
+        let per_factory = sim
+            .production()
+            .factories()
+            .player_building_factories(owner, category)
+            .next()
+            .is_some();
+        if let Some(held) = self.ready_buildings[slot]
+            && let Some(entity) = sim.entities().get(held)
+            && (!per_factory || entity.lifecycle.in_limbo())
+        {
+            return Some((entity.type_ref(), held));
+        }
+        // In PerFactoryQueues mode, multiple Construction Yards may hold ready
+        // structures in the same category; fall back to the next ready building
+        // once the first one has been placed.
+        for (_, factory) in sim
+            .production()
+            .factories()
+            .player_building_factories(owner, category)
+        {
+            if let Some(obj) = factory.view().complete_object()
+                && let Some(held) = obj.entity_id
+                && let Some(entity) = sim.entities().get(held)
+            {
+                return Some((entity.type_ref(), held));
+            }
+        }
+        None
     }
 
     /// StripAI6A8D07..6A8D7A polls every retained Building/Defense entry,
@@ -1020,16 +1106,33 @@ impl SidebarModel {
             return [false; 2];
         }
         [SidebarTab::Building, SidebarTab::Defense].map(|tab| {
-            strips.items(tab).iter().any(|entry| {
-                let CameoId::Object(type_id) = entry.id else {
-                    return false;
-                };
-                self.cameo_factory(sim, owner, type_id)
-                    .and_then(|factory| factory.complete_object())
-                    .and_then(|object| object.entity_id)
-                    .and_then(|id| frame.object(id))
-                    .is_some_and(|object| object.category() == EntityCategory::Structure)
-            })
+            let cat = match tab {
+                SidebarTab::Defense => ProductionCategory::Defense,
+                _ => ProductionCategory::Building,
+            };
+            let per_factory_ready = sim
+                .production()
+                .factories()
+                .player_building_factories(owner, cat)
+                .any(|(_, factory)| {
+                    factory
+                        .view()
+                        .complete_object()
+                        .and_then(|object| object.entity_id)
+                        .and_then(|id| frame.object(id))
+                        .is_some_and(|object| object.category() == EntityCategory::Structure)
+                });
+            per_factory_ready
+                || strips.items(tab).iter().any(|entry| {
+                    let CameoId::Object(type_id) = entry.id else {
+                        return false;
+                    };
+                    self.cameo_factory(sim, owner, type_id)
+                        .and_then(|factory| factory.complete_object())
+                        .and_then(|object| object.entity_id)
+                        .and_then(|id| frame.object(id))
+                        .is_some_and(|object| object.category() == EntityCategory::Structure)
+                })
         })
     }
 
@@ -1041,6 +1144,12 @@ impl SidebarModel {
     /// `0x006A9822`); otherwise it draws as still building.
     /// Sources: tools/sidebar_oracle/cameo_order.md (retained rearm) and
     /// pending_production.json (request/clock instructions and controls).
+    /// `PerFactoryQueues=yes`: the per-category factory scope the cameos
+    /// draw from, set each frame by the bottom bar.
+    pub(crate) fn set_factory_scope(&mut self, scope: Vec<(ProductionCategory, Vec<u64>)>) {
+        self.factory_scope = scope;
+    }
+
     pub(crate) fn factory_statuses(
         &self,
         sim: &crate::sim::world::Simulation,
@@ -1061,7 +1170,43 @@ impl SidebarModel {
                 let CameoId::Object(type_id) = id else {
                     return None;
                 };
-                let factory = self.cameo_factory(sim, owner, type_id);
+                let factory = if rules.general.per_factory_queues {
+                    sim.interner().object_type(type_id, rules).and_then(|obj| {
+                        let cat = crate::sim::production::category_for_object(obj);
+                        let scope = self
+                            .factory_scope
+                            .iter()
+                            .find(|(category, _)| *category == cat)
+                            .map_or(&[][..], |(_, scope)| scope.as_slice());
+                        let mut best: Option<(FactoryView<'_>, u16)> = None;
+                        for (building, f) in sim
+                            .production()
+                            .factories()
+                            .player_building_factories(owner, cat)
+                        {
+                            if !scope.is_empty() && scope.binary_search(&building).is_err() {
+                                continue;
+                            }
+                            let view = f.view();
+                            if view.object.is_none_or(|o| o.type_id != type_id) {
+                                continue;
+                            }
+                            let rank = if view.complete_object().is_some() {
+                                10_000
+                            } else if view.is_running() {
+                                5_000 + view.progress
+                            } else {
+                                view.progress
+                            };
+                            if best.as_ref().is_none_or(|(_, r)| rank > *r) {
+                                best = Some((view, rank));
+                            }
+                        }
+                        best.map(|(v, _)| v)
+                    })
+                } else {
+                    self.cameo_factory(sim, owner, type_id)
+                };
                 let request = self.cameo_request(type_id);
                 if factory.is_none() && request.is_none() {
                     return None;
@@ -1148,6 +1293,15 @@ impl SidebarModel {
             .flatten()
             .any(|entry| *entry == id)
         {
+            return;
+        }
+        if rules.general.per_factory_queues {
+            // Live `FactoryHolder::PlayerBuilding` state drives cameo clocks
+            // and readiness directly in PerFactoryQueues mode, so avoid leaving
+            // stale `FactoryHolder::House`-bound prediction requests on strips.
+            if let Some((_, strips)) = self.cameos.as_mut() {
+                strips.clear_request(id);
+            }
             return;
         }
         let frame = sim.session().binary_frame() as i32;

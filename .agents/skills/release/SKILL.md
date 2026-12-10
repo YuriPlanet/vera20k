@@ -1,6 +1,6 @@
 ---
 name: release
-description: "Make a VERA20K dev build or release with the Release workflow, keeping the release page to the five installers, a really small changes list in plain words and the install lines."
+description: "Make a VERA20K dev build or release with the Release workflow, keeping the release page to the game's five installers and the launcher's three, a really small changes list in plain words and the install lines."
 ---
 
 # Release
@@ -12,8 +12,10 @@ builds and releases. This skill is the maintainer's order of steps and the page 
 
 - Downloads: only the Windows setup, the two macOS `.dmg`s (`macos-arm64` for Apple Silicon,
   `macos-x64` for Intel) and the two Linux AppImages (`linux-x64` for most PCs, `linux-arm64`
-  for 64-bit ARM). The workflow uploads nothing else; GitHub adds the source code archives
-  itself.
+  for 64-bit ARM), and the optional desktop launcher's three (`vera20k-launcher-*`: a Windows
+  setup, one `macos-universal` `.dmg` and a `linux-x64` `.deb` for Debian and Ubuntu), built
+  from the same commit with the game's version. The workflow uploads nothing else; GitHub adds the source code
+  archives itself.
 - Text: a really small list of what changed, then the install lines and the license line
   that `.github/release/notes.sh` writes. No commit dumps, tables, checksums or other legal
   text.
@@ -41,7 +43,8 @@ disabled (`gh workflow list --all` shows its state). By hand:
 
 1. `gh workflow run release.yml --ref main -f publish=prerelease`; `draft` to look before
    publishing, `none` to only build and test.
-2. After the builds, its two `sign and notarize` jobs, one per Mac image, wait in the
+2. After the builds, its three `sign and notarize` jobs, one per Mac image (the game's two and
+   the launcher's), wait in the
    `macos-signing` environment until the maintainer approves them on the run's page (Review
    deployments); a nightly's do too. Tell the maintainer when you start the run, and don't
    approve them yourself.
@@ -54,11 +57,11 @@ disabled (`gh workflow list --all` shows its state). By hand:
 
 1. Tag the commit of the published dev build that was tested with its version, using the
    maintainer's login, then promote the build. The workflow checks that the tag names that
-   commit and copies the build's five installers under plain release filenames.
-   Before creating the draft, it verifies both Mac installers' signatures, stapled
-   Apple notarization tickets and Gatekeeper acceptance. An old unnotarized dev
-   build, or one from before the Intel Mac image or the ARM64 Linux AppImage, cannot be
-   promoted:
+   commit and copies the build's installers under plain release filenames: the game's five
+   and, from the first dev build with them, the launcher's three. Before creating the draft,
+   it verifies every Mac installer's signatures, stapled Apple notarization tickets and
+   Gatekeeper acceptance. An old unnotarized dev build, or one from before the Intel Mac image
+   or the ARM64 Linux AppImage, cannot be promoted:
 
    ```bash
    git fetch origin tag <dev build tag>
@@ -70,7 +73,7 @@ disabled (`gh workflow list --all` shows its state). By hand:
 2. Replace the draft's change list with the plain-words list, keeping the install and license
    lines (`gh release edit vX.Y.Z --notes-file <file>`), read the rendered draft, then publish it:
    `gh release edit vX.Y.Z --draft=false --latest`.
-3. Check that it is Latest, holds the five installers, and that
+3. Check that it is Latest, holds the game's five installers and the launcher's three, and that
    `gh attestation verify <download> --repo YuriPlanet/vera20k` passes for each.
 4. The `downloads.yml` run it started waits for approval in the `downloads` environment.
    Check that it is this release's run (event `release`, the new tag), then approve it on
@@ -108,8 +111,10 @@ disabled (`gh workflow list --all` shows its state). By hand:
    keeps imported files and a save) before publishing it with
    `gh release edit <tag> -R YuriPlanet/vera20k-shell --draft=false --latest`.
 6. In a PR, raise the version in `Cargo.toml`, `src/Cargo.toml`, `android/lib_main/Cargo.toml`,
-   `android/lib_mappic/Cargo.toml` and their four `Cargo.lock` entries above the release and
-   check all eight versions agree. This allows the development build workflow to start again.
+   `android/lib_mappic/Cargo.toml` and their four `Cargo.lock` entries, and in the launcher's
+   `integrations/launcher/src-tauri/Cargo.toml` and its entry in that folder's `Cargo.lock`,
+   above the release, and check all ten versions agree. This allows the development build
+   workflow to start again; it refuses a launcher version other than the game's.
 
 For example, after publishing `v0.2.0`, main can move to `0.2.1` for future development
 builds while `v0.2.0` remains Latest.

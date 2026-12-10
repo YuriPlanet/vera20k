@@ -148,7 +148,7 @@ pub(super) fn recruit_pick(
     group: i32,
     recruiter: bool,
     mut can_add: impl FnMut(u64) -> bool,
-    ares: bool,
+    wide: bool,
     vera_only_map: bool,
 ) -> Option<u64> {
     let mut best = -1i64;
@@ -160,7 +160,7 @@ pub(super) fn recruit_pick(
         let distance = crate::util::native_coord::squared_xy_distance_for_map(
             candidate.xy,
             origin,
-            ares,
+            wide,
             vera_only_map,
         );
         let key = if candidate.group != group {
@@ -746,7 +746,7 @@ impl SimTeamMembership for Simulation {
                 group,
                 recruiter,
                 can_add,
-                rules.ares(),
+                rules.squares_distance_wide(),
                 self.session().map_exceeds_original_size(),
             )
         } else if let Some(typed) = walks.typed(class, owned) {
@@ -768,7 +768,7 @@ impl SimTeamMembership for Simulation {
                 group,
                 recruiter,
                 can_add,
-                rules.ares(),
+                rules.squares_distance_wide(),
                 self.session().map_exceeds_original_size(),
             )
         } else {
@@ -789,7 +789,7 @@ impl SimTeamMembership for Simulation {
                 group,
                 recruiter,
                 can_add,
-                rules.ares(),
+                rules.squares_distance_wide(),
                 self.session().map_exceeds_original_size(),
             );
             if later {

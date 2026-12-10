@@ -294,12 +294,16 @@ fn run_options_page(
             LauncherOptionsEvent::ZoomSelected(_)
                 | LauncherOptionsEvent::SidebarSelected(_)
                 | LauncherOptionsEvent::SidebarColumnsSelected(_)
+                | LauncherOptionsEvent::LeftSupportPowerLayoutSelected(_)
+                | LauncherOptionsEvent::LeftSupportPowerScaleSelected(_)
                 | LauncherOptionsEvent::Toggled(
                     LauncherCheckboxId::OriginalShape
                         | LauncherCheckboxId::HdRadar
                         | LauncherCheckboxId::SmoothSidebar
                         | LauncherCheckboxId::ExperimentalMaster
-                        | LauncherCheckboxId::SidebarSixTabs,
+                        | LauncherCheckboxId::SidebarSixTabs
+                        | LauncherCheckboxId::LeftSupportPowerBar
+                        | LauncherCheckboxId::LeftSupportPowerNumbers,
                     _
                 )
         )

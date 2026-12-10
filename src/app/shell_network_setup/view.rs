@@ -1061,6 +1061,7 @@ pub(crate) fn view(
             options.bans.stolen_tech,
             options.host_rules.terrain_deformation,
             options.host_rules.building_production_queue,
+            options.host_rules.fix_original_bugs,
         ],
         row_icons,
         headers,

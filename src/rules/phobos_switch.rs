@@ -19,7 +19,8 @@
 //! `GatherWhenMCVDeploy`), the unit power drain (`[General] UnitPowerDrain`
 //! with the native TechnoType `Power` values), the AI's spare power (`[AI]
 //! EnablePowerSurplus`, `PowerSurplus.ScaleToDrainAmount`), the target zone
-//! scan (a TechnoType's `TargetZoneScanType`), the image swap (`[General]
+//! scan (a TechnoType's `TargetZoneScanType`), the target scan/guard range (a
+//! TechnoType's `AreaGuardRange` and `MaxGuardRange`), the image swap (`[General]
 //! ArtImageSwap`), the airstrike flare colours (`[AudioVisual]
 //! AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a TechnoType's
 //! `LaserTargetColor` and `AirstrikeLineColor`), and airstrike target
@@ -43,7 +44,11 @@
 //! and optional self-damage (`[General] AllowDamageOnSelf` and a WarheadType's
 //! `AllowDamageOnSelf`, with the airborne `DamageSelf` fix), optional warhead
 //! decloaking (`[General] DecloakDamagedTargets` and a WarheadType's
-//! `DecloakDamagedTargets`), and the optional superweapon sidebar
+//! `DecloakDamagedTargets`), the building start direction (`[General]
+//! BuildingStartFacing`/`BuildingStartFacing.Random` and a BuildingType's
+//! `StartFacing`/`StartFacing.Random`), the target-selection over-optimisation
+//! switch (`[General] DisableOveroptimizationInTargeting`), and the optional
+//! superweapon sidebar
 //! (`[GlobalControls]` and `[AudioVisual]` sidebar keys and
 //! a SuperWeaponType's sidebar keys), and custom insignia (`[InsigniaTypes]`,
 //! the `[AudioVisual] DrawInsignia.*` and `[General]

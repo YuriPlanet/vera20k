@@ -3615,6 +3615,15 @@ fn transition_house_map(
         )
     };
     fog.store_map_transition(owner, cells, transition);
+    // VERA, Fix Original Gameplay Bugs in a FogOfWar game
+    // (docs/en/original-bug-fixes.md): the bulk stores neither thaw nor
+    // stamp, so the original leaves every building a reveal exposes frozen
+    // and lets none freeze again after a reset.
+    let fixes_fog = session.game_options().fog_of_war && rules.fixes_original_bugs();
+    if fixes_fog && reset {
+        // Before the sight walk below, whose reveals clean the cells in view.
+        fog.stamp_unmapped_objects_fogged(owner);
+    }
     walk_map_sight(
         playfield_bounds,
         playfield_size_height,
@@ -3636,6 +3645,16 @@ fn transition_house_map(
         Some(&[owner]),
         false,
     );
+    if fixes_fog && transition == vision::MapTransition::Reveal {
+        // Reveal577D90 leaves the whole map visible for `owner`, so every
+        // picture its fog froze has to go, and so does every Cell140 object
+        // stamp: `CleanFog` never runs here because the bulk store above
+        // dispatches no occupied-object callbacks. Left in place, the freeze
+        // keeps `IsFogged` refusing ProcessClickCoords (a neutral oil derrick
+        // cannot be captured) and keeps the frozen picture in place of the
+        // live one, which drops its animation slots.
+        fog.thaw_all_fogged_objects(owner);
+    }
     if reset {
         //577B8B/577D72 clear240 AFTER post-admission and nested Tags.
         fog.invalidate_whole_map_reveal_for_owner(owner);

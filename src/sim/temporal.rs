@@ -432,7 +432,7 @@ impl Simulation {
                                 requested,
                                 stored,
                                 rules.ares_form(),
-                                rules.npatch_fixes(),
+                                rules.keeps_interrupted_burst(),
                             )
                         {
                             assign_target_fire_teardown(&self.substrate.occupancy, &mut self.substrate.entities, &self.interner, &self.terrain_objects, &self.house_alliances, self.map.resolved_terrain.as_ref(), self.map.overlay_grid.as_ref(), self.session.binary_frame(), firer, rules, registry);
@@ -1111,7 +1111,7 @@ impl Simulation {
             // still pay, and enemy victims pay twice. Skipping it leaves the
             // single, alliance-gated Record_The_Kill award as the whole
             // payment.
-            if !rules.npatch_fixes() {
+            if !rules.pays_temporal_erase_once() {
                 temporal_veterancy(
                     &mut self.substrate.entities,
                     &self.interner,

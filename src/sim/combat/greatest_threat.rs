@@ -39,7 +39,10 @@
 //! 6. After each ring, `if (best && (r == radius/4 || r == radius/2)) return`
 //!    (`0x006F9AE2..0x006F9B0A`). A close-enough target ends the scan early —
 //!    this is why a defence shoots the attacker at its feet rather than the
-//!    juicier one three cells further out.
+//!    juicier one three cells further out. Phobos'
+//!    `[General] DisableOveroptimizationInTargeting` hooks `0x006F9AF4` and
+//!    resumes at `0x006F9B1B`, past both compares, so the walk visits every
+//!    ring up to its bound ([`is_early_return_ring`]).
 //!
 //! ## The score
 //!
@@ -734,6 +737,8 @@ fn phobos_threat_score(
 
 /// The ring index at which the native walk returns early once it holds a
 /// candidate (`0x006F9AE2..0x006F9B0A`; both divides truncate toward zero).
+/// Phobos' `[General] DisableOveroptimizationInTargeting` takes the whole test
+/// away — see the caller's `early_return`.
 fn is_early_return_ring(ring: i32, radius: i32) -> bool {
     ring == radius / 4 || ring == radius / 2
 }
@@ -756,7 +761,7 @@ fn scan_radius_cells(
     obj: &ObjectType,
     rules: &RuleSet,
     range: ScanRange,
-    weapon_ranges: [i32; 2],
+    weapon_range: i32,
     entities: &EntityStore,
     interner: &StringInterner,
 ) -> i32 {
@@ -767,18 +772,16 @@ fn scan_radius_cells(
         ScanRange::Hard(leptons) => lepton_to_cell(leptons),
         ScanRange::CanFireAt => {
             let leptons = if obj.turret_count > 0 && !obj.is_gattling {
-                super::combat_weapon::weapon_range(
-                    scanner,
-                    obj,
-                    scanner.current_weapon_number(),
-                    entities,
-                    rules,
-                    interner,
+                // The walk bound takes the current slot natively
+                // (`0x006F9068..0x006F908E`), whatever the Phobos switch says;
+                // GetGuardRange's own fallback is a different shape.
+                crate::sim::combat::threat_range::turret_guard_weapon_range(
+                    scanner, obj, entities, rules, interner,
                 )
             } else if obj.underwater && obj.organic && obj.self_healing {
                 obj.guard_range.map_or(0, |range| range.to_bits() >> 8)
             } else {
-                weapon_ranges[0].max(weapon_ranges[1])
+                weapon_range
             };
             let air_bonus = obj.air_range_bonus.map_or(0, |bonus| bonus.to_bits() >> 8);
             lepton_to_cell(leptons)
@@ -914,6 +917,11 @@ struct ScanContext<'a> {
     /// name per candidate. Empty while the bit is clear, the ordinary
     /// skirmish path.
     harvester_unit_ids: Vec<InternedId>,
+    /// VERA-only: the leader's `GetGuardRange(1)` for the Phobos `AreaThreats`
+    /// target type, resolved once per scan by
+    /// [`crate::sim::combat::threat_range::object_threat_range`]. Zero for
+    /// every scan that cannot ask it.
+    area_threat_range: i32,
 }
 
 /// The world GetFireError reads for Evaluate_Candidate's probe
@@ -1751,34 +1759,47 @@ pub(crate) fn greatest_threat(
     let mut collected = attacker_obj.distributed_fire.then(Vec::new);
     // Only a radius path without GuardRange needs the live range readers:
     // Threat_Range707ED0 or the zero-radius walk bound6F90DE. Mask0 and a
-    // retained GuardRange bypass them. Do not duplicate GetWeaponRange's
-    // rank/cargo logic in the scanner.
-    let weapon_ranges = if mask & 3 != 0
-        && attacker_obj
-            .guard_range
-            .is_none_or(|range| range.to_bits() == 0)
+    // retained GuardRange bypass them. AreaGuardRange=0 is an explicit zero
+    // for an Area Guard scanner and takes the same guard-weapon fallback.
+    // `guard_weapon_range` owns the fallback's shape (the original's wider of
+    // slots 0 and 1, or Phobos' current turret); do not duplicate that or
+    // GetWeaponRange's rank/cargo logic here.
+    let current_mission = scanner.mission.current().known();
+    let weapon_range = if mask & 3 != 0
+        && crate::sim::combat::threat_range::guard_range_leptons(
+            attacker_obj,
+            current_mission == Some(MissionType::AreaGuard),
+        ) == 0
     {
-        std::array::from_fn(|index| {
-            super::combat_weapon::weapon_range(
-                scanner,
-                attacker_obj,
-                index as i32,
-                entities,
-                rules,
-                interner,
-            )
-        })
+        crate::sim::combat::threat_range::guard_weapon_range(
+            scanner,
+            attacker_obj,
+            entities,
+            rules,
+            interner,
+        )
     } else {
-        [0, 0]
+        0
+    };
+    // Phobos' attack and move actions ask the team leader for
+    // `GetGuardRange(1)` once per scan, for the AreaThreats target type; the
+    // answer does not depend on the candidate, so it is resolved here rather
+    // than in the candidate loop.
+    let area_threat_range = if matches!(
+        attacker.scan_mission,
+        ScanMission::PhobosAttack { .. } | ScanMission::PhobosMove { .. }
+    ) {
+        crate::sim::combat::threat_range::object_threat_range(
+            entities,
+            interner,
+            scanner.stable_id(),
+            rules,
+        )
+    } else {
+        0
     };
     // `0x006F9024..0x006F903E`: a healer on mission Guard (`+0xAC == 5`).
-    let range = scan_range(
-        attacker_obj,
-        mask,
-        weapon_ranges,
-        healer,
-        scanner.mission.current().known(),
-    );
+    let range = scan_range(attacker_obj, mask, weapon_range, healer, current_mission);
     let flags = threat_mask::flags_for(mask);
 
     // `TEST AL,0x3 ; JZ 0x006F9B6E @ 0x006F8FE0`: a mask without bit 0 or 1
@@ -1884,6 +1905,7 @@ pub(crate) fn greatest_threat(
             rules,
             interner,
         ),
+        area_threat_range,
     };
     let mut state = ScanState::default();
 
@@ -1910,7 +1932,7 @@ pub(crate) fn greatest_threat(
         attacker_obj,
         rules,
         range,
-        weapon_ranges,
+        weapon_range,
         entities,
         interner,
     );
@@ -2116,6 +2138,15 @@ pub(crate) fn greatest_threat(
             }
         }
     };
+    // Phobos `DisableOveroptimizationInTargeting` (`Hooks.Targeting.cpp:88`,
+    // hook `0x006F9AF4`, length 6) replaces `cdq; and edx,3; add eax,edx` — the
+    // divide-by-four's sign handling — with a jump to `0x006F9B1B`. Both band
+    // compares are past that target, so the walk visits every ring up to its
+    // bound. Phobos notes the optimization rarely pays (most calls find no
+    // target at all) but changes play: a unit takes the near threat over a
+    // worse-placed distant one.
+    let early_return =
+        !(ctx.rules.phobos() && ctx.rules.general.disable_overoptimization_in_targeting);
     for ring in 0..rings {
         if ring >= 1
             && let Some(interior) = interior_cells
@@ -2273,7 +2304,7 @@ pub(crate) fn greatest_threat(
                 );
             }
         }
-        if best.is_some() && is_early_return_ring(ring, radius) {
+        if early_return && best.is_some() && is_early_return_ring(ring, radius) {
             return result(best, collected, state);
         }
         // `0x006F9B1B..0x006F9B6B`: otherwise a wall found by this ring wins,
@@ -2860,10 +2891,15 @@ fn phobos_target_matches(
                     || (object.bridge_repair_hut && phobos_linked_bridge_destroyed(ctx, candidate)))
         }
         PhobosTargetType::AreaThreats => {
-            non_neutral
-                && ctx.attacker_obj.guard_range.is_some_and(|range| {
-                    phobos_object_distance(ctx.scanner, candidate) <= (range.to_bits() >> 8)
-                })
+            if !non_neutral {
+                return false;
+            }
+            // `Mission.Attack.cpp` asks the team leader for
+            // `GetGuardRange(1)`, so Area Guard selects `AreaGuardRange=`,
+            // the value is doubled, and `MaxGuardRange=` caps it. That range
+            // does not depend on the candidate; the scan resolved it once
+            // (`ScanContext::area_threat_range`).
+            phobos_object_distance(ctx.scanner, candidate) <= ctx.area_threat_range
         }
         PhobosTargetType::VehicleAndNavalFactories => {
             non_neutral

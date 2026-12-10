@@ -2237,7 +2237,7 @@ fn scan_docking_type(
         let distance = crate::util::native_coord::squared_xy_distance_for_map(
             [own_x, own_y],
             [centre.x, centre.y],
-            rules.ares(),
+            rules.squares_distance_wide(),
             session.map_exceeds_original_size(),
         );
         if nearest == -1 || distance < nearest || production.is_primary_factory(sid) {
