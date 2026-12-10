@@ -1886,6 +1886,16 @@
       "source": "en/phobos-building-start-facing.md",
       "sourceHash": "b7ffeb21449f64428ff374222ac034566da65658abf37037a099288a330b0563",
       "translationHash": "902cd1f3628c2506686475b773b05240ce210fe5378aa8ac49b849fa7dcdbed0"
+    },
+    "de/phobos-crate-improvements.md": {
+      "source": "en/phobos-crate-improvements.md",
+      "sourceHash": "84460a65b617587a5196f517ecef10cba4baec2768d89dc604331e2675ca5977",
+      "translationHash": "abb870ccb17e277f59c01777aff1bdf508e3c9a84c1e6be506f07e7c4bf2d3f9"
+    },
+    "zh-CN/phobos-crate-improvements.md": {
+      "source": "en/phobos-crate-improvements.md",
+      "sourceHash": "84460a65b617587a5196f517ecef10cba4baec2768d89dc604331e2675ca5977",
+      "translationHash": "81a9d3b2ed0dc9dbc8eb558b3e6adf29cc93c427029164800a92b7d2fdb0d4b0"
     }
   }
 }

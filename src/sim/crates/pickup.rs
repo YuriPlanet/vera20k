@@ -342,12 +342,25 @@ pub(crate) fn multiplayer_eligible_slot(
         upgrade_limit.is_none()
             || effects::speed_crate_changes(
                 rules.powerups.magnitudes[POWERUP_SPEED],
-                actor.seldom.crate_multipliers.level(effects::UpgradeKind::Speed),
+                actor
+                    .seldom
+                    .crate_multipliers
+                    .level(effects::UpgradeKind::Speed),
             )
     };
     let eligible = match powerup {
-        // `0x00481C1E`: too many vehicles, or a shore cell.
-        POWERUP_UNIT => house.tracking().vehicles() <= UNIT_CRATE_MAX_VEHICLES && !shore,
+        // `0x00481C1E`: too many vehicles, or a shore cell. Phobos'
+        // `CellClass_GoodieCheck_UnitCrateVehicleCap @ 0x481C27` replaces the
+        // stock 50 with `[CrateRules] UnitCrateVehicleCap`; a negative cap
+        // removes the ceiling.
+        POWERUP_UNIT => {
+            let cap = if rules.phobos() {
+                rules.crate_rules.unit_crate_vehicle_cap
+            } else {
+                UNIT_CRATE_MAX_VEHICLES
+            };
+            (cap < 0 || house.tracking().vehicles() <= cap) && !shore
+        }
         // `0x00481C32`: too much infantry, or a shore cell.
         POWERUP_SQUAD => house.tracking().infantry() <= SQUAD_CRATE_MAX_INFANTRY && !shore,
         // `0x00481D3A`: an already cloakable actor (`Techno+0x3D2`, seeded
@@ -445,7 +458,10 @@ pub(crate) fn multiplayer_eligible_slot(
 
 /// `0x00481BB8..0x00481BFF`: with the lobby Bases option, a house with no
 /// tracked building, more than 1500 available credits and no tracked first
-/// ownable `BaseUnit=` is forced onto the Unit slot.
+/// ownable `BaseUnit=` is forced onto the Unit slot. Phobos'
+/// `CellClass_GoodieCheck_FreeMCV` hook gates that pre-empt on `FreeMCV=`
+/// (default on under Phobos) and replaces the 1500 floor with
+/// `[CrateRules] FreeMCV.CreditsThreshold=`.
 fn mcv_preempt(
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -460,7 +476,18 @@ fn mcv_preempt(
     if house.tracking().buildings() != 0 {
         return false;
     }
-    if house.economy().available_money() <= MCV_PREEMPT_CREDITS {
+    let (free_mcv, credits_threshold) = if rules.phobos() {
+        // Phobos patches the constructor's `FreeMCV` default to 1
+        // (`0x006656B3`), so an absent key plays as yes; a written key wins.
+        let free_mcv = !rules.crate_rules.free_mcv_present || rules.crate_rules.free_mcv;
+        (free_mcv, rules.crate_rules.free_mcv_credits_threshold)
+    } else {
+        (true, MCV_PREEMPT_CREDITS)
+    };
+    if !free_mcv {
+        return false;
+    }
+    if house.economy().available_money() <= credits_threshold {
         return false;
     }
     let country_bit = rules.country_owner_mask(interner.resolve(house.house_type_id()));

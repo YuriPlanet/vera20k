@@ -395,6 +395,16 @@ fn place_one_random_crate(
             map.resolved_terrain.as_ref(),
             drawn,
         );
+        // Phobos `MapClass_PlaceRandomCrate_Sampling @ 0x56BD8B`: a drawn
+        // Water cell is skipped outright when `CrateOnlyOnLand` is on, before
+        // any snapping. Phobos samples inside the client's visible rectangle;
+        // VERA keeps the stock map-rectangle draw and applies this skip to it.
+        if rules.phobos()
+            && rules.crate_rules.crate_only_on_land
+            && movement_surface == CrateSurface::Water
+        {
+            continue;
+        }
 
         let Some(cell) = snap_to_passable(
             playfield_bounds,
@@ -1487,6 +1497,29 @@ pub(crate) mod tests {
         assert_eq!((result.accepted, result.visible), (0, 0));
         assert_eq!(sim.scenario_rng.state(), before);
         assert!(sim.crate_authority().slots()[0].is_empty());
+    }
+
+    /// Phobos `MapClass_PlaceRandomCrate_Sampling @ 0x56BD8B`: with
+    /// `CrateOnlyOnLand` on, a drawn Water cell is skipped instead of snapped;
+    /// a stock game still places a water crate there.
+    #[test]
+    fn phobos_crate_only_on_land_skips_every_water_draw() {
+        let grid = PathGrid::test_all_passable(MAP, MAP);
+        for (extra, expected) in [
+            ("CrateMinimum=1\nCrateMaximum=1\n", 1),
+            ("CrateMinimum=1\nCrateMaximum=1\nCrateOnlyOnLand=yes\n", 0),
+        ] {
+            let rules = crate_ruleset(extra);
+            let registry = rules.overlay_registry();
+            let mut sim = sim_with_grid(0x0BAD_5EED);
+            crate::sim::world::install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+            sim.map.resolved_terrain = Some(uniform_terrain(true));
+
+            let result = place_scenario_start_crates(&mut sim, &rules, registry, 1);
+
+            assert_eq!(result.accepted, expected, "{extra}");
+            assert_eq!(result.visible, expected, "{extra}");
+        }
     }
 
     /// `MapClass::Place_Crate @ 0x0056BEC0`: one commit at the snapped

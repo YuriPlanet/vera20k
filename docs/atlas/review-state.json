@@ -538,6 +538,30 @@
       "updated": "2026-12-10T16:22:43Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-crate-improvements.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hooks, rule reads and VERA tests checked",
+      "hash": "84460a65b617587a5196f517ecef10cba4baec2768d89dc604331e2675ca5977",
+      "updated": "2026-12-10T17:25:05Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-crate-improvements.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hooks, rule reads and VERA tests checked",
+      "hash": "abb870ccb17e277f59c01777aff1bdf508e3c9a84c1e6be506f07e7c4bf2d3f9",
+      "updated": "2026-12-10T17:25:05Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-crate-improvements.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hooks, rule reads and VERA tests checked",
+      "hash": "81a9d3b2ed0dc9dbc8eb558b3e6adf29cc93c427029164800a92b7d2fdb0d4b0",
+      "updated": "2026-12-10T17:25:05Z",
+      "ai": true,
+      "human": false
     }
   }
 }
