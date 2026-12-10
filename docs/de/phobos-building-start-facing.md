@@ -39,7 +39,7 @@ Quelle: `src/Ext/Building/Hooks.cpp`, `src/Ext/Building/Body.h`, `src/Ext/Buildi
 - `rules/ruleset/general.rs`: `[General] BuildingStartFacing` und `BuildingStartFacing.Random`, gelesen über `phobos_switch::phobos_read`.
 - `rules/object_type.rs` und `rules/object_type/reader.rs`: `StartFacing` und `StartFacing.Random` eines BuildingType als nullbare Überschreibungen; ein Nicht-Gebäudetyp liest sie nie.
 - `sim/world/world_spawn/construction.rs`: `structure_start_facing` entscheidet die Richtung einmal beim Konstruieren der Entität und behält sie in der Rumpfausrichtung, wie Phobos sie in `ConstructionStartFacing` behält.
-- `sim/world/world_spawn.rs`: `ruled_structure_facing` behält diese Richtung durch Unlimbo statt der des Platzierungsaufrufers; ein aus der Karte stammendes Gebäude behält seine kartierte Richtung, ein Laserzaun ist ausgenommen.
+- `sim/world/world_spawn/constructed_reveal.rs`: `ruled_structure_facing` behält diese Richtung durch Unlimbo statt der des Platzierungsaufrufers; ein aus der Karte stammendes Gebäude behält seine kartierte Richtung, ein Laserzaun ist ausgenommen.
 - `sim/world/techno_ai/building_missions.rs`: Der Bereitschaftsschritt der Konstruktionsmission schreibt dieselbe Richtung an der Portierung von `0x00449AFE` zurück statt des ruhenden Nordens des Typs.
 - `rules/ruleset/config_hash.rs`: Die globalen und typspezifischen Werte gehen in die Mehrspieler-Regelübersicht ein, solange Phobos spielt.
 

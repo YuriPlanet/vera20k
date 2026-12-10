@@ -59,7 +59,7 @@ Source: `src/Ext/Building/Hooks.cpp`, `src/Ext/Building/Body.h`,
 - `sim/world/world_spawn/construction.rs`: `structure_start_facing` decides the
   direction once, when the entity is constructed, and keeps it in the body
   facing, as Phobos keeps it in `ConstructionStartFacing`.
-- `sim/world/world_spawn.rs`: `ruled_structure_facing` keeps that direction
+- `sim/world/world_spawn/constructed_reveal.rs`: `ruled_structure_facing` keeps that direction
   through Unlimbo instead of the placement caller's; a map-authored building
   keeps its authored direction and a laser fence is excluded.
 - `sim/world/techno_ai/building_missions.rs`: the construction mission's ready

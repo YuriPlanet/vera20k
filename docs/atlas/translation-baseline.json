@@ -1849,13 +1849,13 @@
     },
     "de/phobos-building-start-facing.md": {
       "source": "en/phobos-building-start-facing.md",
-      "sourceHash": "b6596ac9833a002e880d5364ca647b6b114e54df7cc9116706b09407b1f3add2",
-      "translationHash": "7d95ab0eec86fa301f60af7d6ab3212855e5f190d3fecd5b36c312411e67eeec"
+      "sourceHash": "b7ffeb21449f64428ff374222ac034566da65658abf37037a099288a330b0563",
+      "translationHash": "8b730f152fd5bf1687c7ba0be9f8980e8c73320516ea1fef17d969508fbf5bbb"
     },
     "zh-CN/phobos-building-start-facing.md": {
       "source": "en/phobos-building-start-facing.md",
-      "sourceHash": "b6596ac9833a002e880d5364ca647b6b114e54df7cc9116706b09407b1f3add2",
-      "translationHash": "9ab564b53cbc9195ed4d861feaf3b69ae59b108b0853149b8397185e1bc43ba8"
+      "sourceHash": "b7ffeb21449f64428ff374222ac034566da65658abf37037a099288a330b0563",
+      "translationHash": "902cd1f3628c2506686475b773b05240ce210fe5378aa8ac49b849fa7dcdbed0"
     }
   }
 }

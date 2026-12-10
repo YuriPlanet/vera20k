@@ -37,7 +37,7 @@ StartFacing.Random=               ; 布尔，默认取 [General]
 - `rules/ruleset/general.rs`：`[General] BuildingStartFacing` 与 `BuildingStartFacing.Random`，经 `phobos_switch::phobos_read` 读取。
 - `rules/object_type.rs` 与 `rules/object_type/reader.rs`：按建筑类型的 `StartFacing` 与 `StartFacing.Random`，作为可空覆盖；非建筑类型从不读取它们。
 - `sim/world/world_spawn/construction.rs`：`structure_start_facing` 在实体构造时决定一次方向，并保留在躯干朝向里，对应 Phobos 的 `ConstructionStartFacing`。
-- `sim/world/world_spawn.rs`：`ruled_structure_facing` 让该方向穿过 Unlimbo，而不取放置调用方的方向；地图自带的建筑保留地图给的方向，激光栅栏被排除。
+- `sim/world/world_spawn/constructed_reveal.rs`：`ruled_structure_facing` 让该方向穿过 Unlimbo，而不取放置调用方的方向；地图自带的建筑保留地图给的方向，激光栅栏被排除。
 - `sim/world/techno_ai/building_missions.rs`：建造任务的就绪步骤在 `0x00449AFE` 的移植点上写回同一方向，而不是该类型休眠的北方。
 - `rules/ruleset/config_hash.rs`：Phobos 开启时，全局值与按类型值进入多人规则摘要。
 
