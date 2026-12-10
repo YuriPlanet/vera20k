@@ -514,9 +514,12 @@ fn emit_resolved_order_voice(
     };
     //6FFCEA..6FFCEF passes the committed Attack argument to VoiceAttack,
     // before event encoding. A Move destination and the actor's old TarCom
-    // are different owners; neither supplies this argument.
+    // are different owners; neither supplies this argument. VoiceMove reads
+    // an object target only for Phobos' Carryall VoicePickup, which the
+    // accepted Tote command gives as its destination.
     let target = match &envelope.payload {
         Command::Attack { target_id, .. } => Some(TargetKind::Entity(*target_id)),
+        Command::MoveToObject { target_id, .. } => Some(TargetKind::Entity(*target_id)),
         Command::ForceAttackCell {
             target_rx,
             target_ry,

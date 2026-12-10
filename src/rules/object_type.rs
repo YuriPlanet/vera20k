@@ -1069,6 +1069,12 @@ pub struct ObjectType {
     /// The same retained reader stores at713109. Capture708DC0 falls to
     /// Enter709020 for -1; registered scalars queue without a Main draw.
     voice_capture: Option<String>,
+    /// Phobos `AircraftTypeExt` `VoicePickup` (NullableIdx<VocClass>): a
+    /// `Carryall=` aircraft's response to a pick-up order replaces the
+    /// VoiceMove response (`TechnoClass_ResponseMove @ 0x708FC0`, hook
+    /// 0x708FC0 skips to 0x709015). Resolved by
+    /// `bind_order_voice_references`; `None` keeps the VoiceMove list.
+    voice_pickup: Option<String>,
     /// Ares TechnoTypeExt `VoiceRepair` (ValueableIdx<VocClass>, unset -1):
     /// the attack voice of a repairing weapon (TechnoClass_SelectFiringVoice
     /// 1004B1D0, hook 0x7090A8).

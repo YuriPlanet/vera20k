@@ -1372,6 +1372,13 @@ impl ObjectType {
         self.voice_capture.as_deref()
     }
 
+    /// Phobos `AircraftTypeExt::VoicePickup`: the cue a `Carryall=` aircraft
+    /// queues instead of its VoiceMove response when ordered onto a vehicle
+    /// (`TechnoClass_ResponseMove @ 0x708FC0`). `None` keeps VoiceMove.
+    pub fn voice_pickup(&self) -> Option<&str> {
+        self.voice_pickup.as_deref()
+    }
+
     pub fn voice_attack(&self) -> &[String] {
         &self.voice_attack
     }
@@ -1400,6 +1407,12 @@ impl ObjectType {
             section.and_then(|section| sounds.read_rules_reference(section, "VoiceEnter", None));
         self.voice_capture =
             section.and_then(|section| sounds.read_rules_reference(section, "VoiceCapture", None));
+        // Phobos `AircraftTypeExt` `VoicePickup` (NullableIdx<VocClass>); its
+        // key probe in `ObjectType::from_ini_section` already selected Phobos.
+        if self.category == ObjectCategory::Aircraft {
+            self.voice_pickup = section
+                .and_then(|section| sounds.read_rules_reference(section, "VoicePickup", None));
+        }
         self.voice_attack_overrides = [
             "VoicePrimaryWeaponAttack",
             "VoicePrimaryEliteWeaponAttack",
@@ -1539,6 +1552,7 @@ impl ObjectType {
             &self.voice_undeploy,
             &self.voice_enter,
             &self.voice_capture,
+            &self.voice_pickup,
             &self.ares_voice_repair,
             &self.create_sound,
             &self.damage_sound,

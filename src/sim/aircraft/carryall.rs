@@ -312,15 +312,12 @@ pub fn carryall_tote_action(
     rules: &RuleSet,
 ) -> Option<CarryallTote> {
     let carrier = entities.get(aircraft)?;
-    let unit = entities.get(target)?;
-    if !is_carryall(entities, interner, aircraft, rules)
-        || !control_projection(session, houses).can_order(carrier.owner())
-        || !mutually_allied(interner, alliances, carrier.owner(), unit.owner())
-        || carrier.passenger_role().passenger_count() != 0
-        || unit.category() != crate::map::entities::EntityCategory::Unit
+    if !control_projection(session, houses).can_order(carrier.owner())
+        || !carryall_tote_ready(entities, interner, alliances, aircraft, target, rules)
     {
         return None;
     }
+    let unit = entities.get(target)?;
     if rules.ares_form() && !ares_carryall_can_lift(entities, interner, aircraft, target, rules) {
         return Some(CarryallTote::Kept);
     }
@@ -388,6 +385,26 @@ fn mutually_allied(
         crate::sim::combat::combat_weapon::is_ally_by_object(Some(alliances), interner, x, y)
     };
     allied(a, b) && allied(b, a)
+}
+
+/// The base Tote rung's conditions, shared by [`carryall_tote_action`] and the
+/// Phobos pickup voice (`AircraftClass::What_Action_OnObject @ 0x00417CC0`): a
+/// `Carryall=` aircraft, its hold empty (`+0x118`), and an allied Unit target.
+pub(crate) fn carryall_tote_ready(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    alliances: &HouseAlliances,
+    aircraft: u64,
+    target: u64,
+    rules: &RuleSet,
+) -> bool {
+    let (Some(carrier), Some(unit)) = (entities.get(aircraft), entities.get(target)) else {
+        return false;
+    };
+    is_carryall(entities, interner, aircraft, rules)
+        && carrier.passenger_role().passenger_count() == 0
+        && unit.category() == crate::map::entities::EntityCategory::Unit
+        && mutually_allied(interner, alliances, carrier.owner(), unit.owner())
 }
 
 impl Simulation {
