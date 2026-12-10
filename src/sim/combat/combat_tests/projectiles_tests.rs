@@ -195,6 +195,8 @@ fn inviso_detonation_draws(
     let _ = crate::sim::projectile::projectile_next_cluster_coord(
         crate::map::cell_index::CellGrid::Retail,
         ProjectileCoord::new(0, 0, 0),
+        0x100,
+        0x200,
         rng,
     );
     effect
@@ -237,6 +239,7 @@ fn a_flak_burst_goes_off_where_fire_moved_it() {
         crate::sim::projectile::launch::bullet_fire_flak_placement(
             ProjectileCoord::new(centre(5), centre(5), 0),
             target,
+            0,
             rules.combat_damage.ballistic_scatter,
             rules.weapon("GUN").unwrap().range_leptons,
             rng,

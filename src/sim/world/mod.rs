@@ -613,7 +613,6 @@ pub(crate) use alpha_shape::update_alpha_shape;
 pub(crate) use building_upgrade_art::set_building_upgrade_art_name;
 pub(crate) use camera_home::home_camera_coordinate;
 pub(crate) use camera_home::opening_view_on_player_technos;
-#[cfg(feature = "phobos")]
 pub(crate) use cell_content::cell_has_bridge_head;
 pub use cell_content::cell_objects;
 pub use cell_content::cell_overlay;

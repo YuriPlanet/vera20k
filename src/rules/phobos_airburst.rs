@@ -64,6 +64,10 @@ pub struct PhobosAirburstType {
     /// Phobos `BulletTypeExt::AAOnly`, `Valueable<bool>`, default false.
     /// The split projectile check reads it for the fired split BulletType.
     pub aa_only: bool,
+    /// Phobos `BallisticScatter.Min=`/`Max=` (`Nullable<Leptons>`), read in
+    /// cells and applied before the native `*2`.
+    pub ballistic_scatter_min: Option<i32>,
+    pub ballistic_scatter_max: Option<i32>,
 }
 
 impl Default for PhobosAirburstType {
@@ -91,6 +95,8 @@ impl Default for PhobosAirburstType {
             airburst_weapon_head_to_target: None,
             airburst_weapon_radial_fire_segments: 0,
             aa_only: false,
+            ballistic_scatter_min: None,
+            ballistic_scatter_max: None,
         }
     }
 }
@@ -99,7 +105,10 @@ impl PhobosAirburstType {
     /// The keys `BulletTypeExt::LoadFromINIFile` reads for this feature, in
     /// its source order.
     pub fn from_section(section: &IniSection) -> Self {
-        let _phobos = crate::rules::ares_switch::not_ares_reads();
+        crate::rules::phobos_switch::phobos_read(|| Self::read_keys(section))
+    }
+
+    fn read_keys(section: &IniSection) -> Self {
         let mut value = Self::default();
         value.splits = section.read_ares_bool("Splits", value.splits);
         value.airburst_spread = section.read_phobos_double("AirburstSpread", value.airburst_spread);
@@ -161,6 +170,10 @@ impl PhobosAirburstType {
             value.airburst_weapon_radial_fire_segments,
         );
         value.aa_only = section.read_ares_bool("AAOnly", value.aa_only);
+        value.ballistic_scatter_min = section
+            .read_phobos_nullable_leptons("BallisticScatter.Min", value.ballistic_scatter_min);
+        value.ballistic_scatter_max = section
+            .read_phobos_nullable_leptons("BallisticScatter.Max", value.ballistic_scatter_max);
         value
     }
 
@@ -226,7 +239,10 @@ pub struct PhobosAirburstGlobals {
 impl PhobosAirburstGlobals {
     /// `RulesExt::LoadFromINIFile` reads each key from `[CombatDamage]`.
     pub fn from_ini(ini: &IniFile) -> Self {
-        let _phobos = crate::rules::ares_switch::not_ares_reads();
+        crate::rules::phobos_switch::phobos_read(|| Self::read_ini(ini))
+    }
+
+    fn read_ini(ini: &IniFile) -> Self {
         let Some(section) = ini.section("CombatDamage") else {
             return Self::default();
         };
@@ -292,6 +308,17 @@ impl Default for AffectedVeterancy {
     fn default() -> Self {
         Self::ALL
     }
+}
+
+/// `read<AffectedVeterancy>` for a named key, keeping `ALL` when absent.
+pub(crate) fn read_affected_veterancy(key: &str, section: &IniSection) -> AffectedVeterancy {
+    let mut value = AffectedVeterancy::default();
+    if let Some(raw) = section.read_name(key, 2048)
+        && let Some(parsed) = AffectedVeterancy::parse(raw)
+    {
+        value = parsed;
+    }
+    value
 }
 
 /// Phobos `WeaponTypeExt`'s target filters (`CanTarget`, its health range

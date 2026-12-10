@@ -403,7 +403,6 @@ pub struct ProjectileCollisionPolicy {
     pub floater: bool,
     /// Phobos `[Projectile] Gravity=` (`BulletTypeExt::GetAdjustedGravity`):
     /// the type's gravity bits, or `None` for the live Rules value.
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     pub gravity: Option<crate::util::native_x87::NativeF64Bits>,
     /// BulletType +2C8, retained as exact binary64 bits for Eq/hash/save.
@@ -431,7 +430,6 @@ impl ProjectileCollisionPolicy {
         explodes_airburst: None,
         inaccurate: false,
         floater: false,
-        #[cfg(feature = "phobos")]
         gravity: None,
         elasticity_bits: 0x3fe8_0000_0000_0000,
         arcing: false,
@@ -447,14 +445,8 @@ impl ProjectileCollisionPolicy {
     }
 
     /// Phobos `[Projectile] Gravity=` bits, or `None` on the stock path.
-    #[cfg(feature = "phobos")]
     pub(crate) const fn gravity(&self) -> Option<crate::util::native_x87::NativeF64Bits> {
         self.gravity
-    }
-
-    #[cfg(not(feature = "phobos"))]
-    pub(crate) const fn gravity(&self) -> Option<crate::util::native_x87::NativeF64Bits> {
-        None
     }
 }
 
@@ -714,9 +706,11 @@ pub(crate) fn projectile_slope_reflect_double(
 pub fn projectile_next_cluster_coord(
     grid: crate::map::cell_index::CellGrid,
     impact: ProjectileCoord,
+    scatter_min: i32,
+    scatter_max: i32,
     scenario_rng: &mut SimRng,
 ) -> ProjectileCoord {
-    let distance = scenario_rng.next_range_i32_inclusive(0x100, 0x200);
+    let distance = scenario_rng.next_range_i32_inclusive(scatter_min, scatter_max);
     let (x, y) = crate::sim::combat::inviso_scatter::random_direction_coord(
         grid,
         scenario_rng,
@@ -1007,7 +1001,6 @@ pub struct ProjectilePayload {
     /// Phobos `BulletExt::FirepowerMult`, the firer's firepower multiplier at
     /// construction. `AirburstWeapon.ApplyFirepowerMult` scales child damage
     /// with it, and airburst children carry it onward.
-    #[cfg(feature = "phobos")]
     #[serde(default = "default_firepower_multiplier")]
     firepower_multiplier: crate::util::native_x87::NativeF64Bits,
     /// Phobos `BulletExt::Detonate`'s `pFiringHouse`: the House a simulated
@@ -1034,7 +1027,6 @@ pub struct ProjectilePayload {
     ares_range: Option<i32>,
 }
 
-#[cfg(feature = "phobos")]
 fn default_firepower_multiplier() -> crate::util::native_x87::NativeF64Bits {
     crate::util::native_x87::NativeF64Bits::ONE
 }
@@ -1057,7 +1049,6 @@ impl ProjectilePayload {
             installed_weapon: None,
             bright,
             damage_multiplier: Self::UNSCALED,
-            #[cfg(feature = "phobos")]
             firepower_multiplier: crate::util::native_x87::NativeF64Bits::ONE,
             source_house: None,
             ares_range: None,
@@ -1111,16 +1102,13 @@ impl ProjectilePayload {
     }
 
     /// The firer's firepower multiplier captured at construction.
-    #[cfg(feature = "phobos")]
     pub const fn firepower_multiplier(&self) -> crate::util::native_x87::NativeF64Bits {
         self.firepower_multiplier
     }
 
     /// Carry another bullet's captured firepower multiplier, as Phobos's
     /// airburst children do.
-    #[cfg(feature = "phobos")]
-    pub fn with_firepower_multiplier(
-        mut self,
+    pub fn with_firepower_multiplier(        mut self,
         firepower_multiplier: crate::util::native_x87::NativeF64Bits,
     ) -> Self {
         self.firepower_multiplier = firepower_multiplier;
@@ -2244,7 +2232,6 @@ impl ProjectileStore {
 
     /// Phobos `BulletExt::InitializeState`'s `FirepowerMult`. A payload value
     /// other than 1.0 came from FireAt's launch capture and is kept.
-    #[cfg(feature = "phobos")]
     pub(crate) fn set_phobos_firepower_multiplier_if_default(
         &mut self,
         id: u64,

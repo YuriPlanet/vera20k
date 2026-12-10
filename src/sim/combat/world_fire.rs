@@ -1762,7 +1762,6 @@ fn fireat_damage(
 /// Phobos `BulletExt`'s construction-time `TechnoExt::GetCurrentFirepowerMultiplier`:
 /// unit (Techno+160, including Ares attachment), House, veteran FIREPOWER,
 /// then the occupied/bunker/open-topped stages, in the hook's order.
-#[cfg(feature = "phobos")]
 pub(crate) fn phobos_firepower_multiplier(
     stages: &damage::attacker::FireDamageStages,
 ) -> crate::util::native_x87::NativeF64Bits {
@@ -1791,7 +1790,6 @@ pub(crate) fn phobos_firepower_multiplier(
 /// `TechnoExt::GetCurrentFirepowerMultiplier`: the multiplier a newly
 /// constructed Bullet captures from its Owner Techno. FireAt overwrites the
 /// payload at launch, so its already-set value wins.
-#[cfg(feature = "phobos")]
 pub(crate) fn bullet_init_firepower_multiplier(
     interner: &crate::sim::intern::StringInterner,
     substrate: &crate::sim::world::ObjectSubstrate,

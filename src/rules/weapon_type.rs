@@ -287,23 +287,18 @@ pub struct WeaponType {
     pub rof_random_delay: Option<crate::rules::ini_value::PartialIntPair>,
     /// Phobos `WeaponTypeExt::CanTargetHouses` (`AffectedHouse::All` default),
     /// read for `Splits.UseWeaponTargeting`.
-    #[cfg(feature = "phobos")]
     pub(crate) phobos_can_target_houses: crate::rules::phobos_shields::AffectedHouse,
     /// Phobos `CanTarget`, `CanTarget.MinHealth`/`MaxHealth` and
     /// `CanTargetVeterancy`, read for `Splits.UseWeaponTargeting`.
-    #[cfg(feature = "phobos")]
     pub(crate) phobos_weapon_targeting: crate::rules::phobos_airburst::PhobosWeaponTargeting,
     /// Phobos `WeaponTypeExt::Laser_IsSingleColor` (`IsSingleColor=`): a
     /// simulated child laser draws one color instead of the inner/outer pair.
-    #[cfg(feature = "phobos")]
     pub phobos_laser_is_single_color: bool,
     /// Phobos `WeaponTypeExt::LaserThickness` (`LaserThickness=`,
     /// constructor default 3): a simulated child laser's line count.
-    #[cfg(feature = "phobos")]
     pub phobos_laser_thickness: i32,
     /// Phobos `WeaponTypeExt::Beam_IsHouseColor` (`Beam.IsHouseColor=`): a
     /// simulated child radiation beam takes the firing House's laser color.
-    #[cfg(feature = "phobos")]
     pub phobos_beam_is_house_color: bool,
     /// Kratos `NoMoneyNoTalk` (`WeaponTypeExt::TypeData`): the shot needs this
     /// much available money (`can_fire` in `sim::combat::fire_error`); a
@@ -347,14 +342,12 @@ impl WeaponType {
     }
 
     /// Phobos `CanTargetHouses=`, default `AffectedHouse::All`.
-    #[cfg(feature = "phobos")]
     pub const fn can_target_houses(&self) -> crate::rules::phobos_shields::AffectedHouse {
         self.phobos_can_target_houses
     }
 
     /// Phobos `CanTarget`, health range and `CanTargetVeterancy`, defaults
     /// `All`/`0.0`/`1.0`/`All`.
-    #[cfg(feature = "phobos")]
     pub const fn weapon_targeting(&self) -> crate::rules::phobos_airburst::PhobosWeaponTargeting {
         self.phobos_weapon_targeting
     }
@@ -507,27 +500,32 @@ impl WeaponType {
             laser_duration: i32::from(section.read_int("LaserDuration", 10) as i8),
             rad_level: section.read_int("RadLevel", 0),
             rad_type,
-            #[cfg(feature = "phobos")]
-            phobos_can_target_houses: crate::rules::phobos_shields::read_affected_house(
-                section,
-                "CanTargetHouses",
-                crate::rules::phobos_shields::AffectedHouse::ALL,
-            ),
-            #[cfg(feature = "phobos")]
-            phobos_weapon_targeting: crate::rules::phobos_airburst::read_weapon_targeting(section),
+            phobos_can_target_houses: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_shields::read_affected_house(
+                    section,
+                    "CanTargetHouses",
+                    crate::rules::phobos_shields::AffectedHouse::ALL,
+                )
+            }),
+            phobos_weapon_targeting: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::phobos_airburst::read_weapon_targeting(section)
+            }),
             // Phobos `Valueable<T>` reads through the shared Ares parser: a
             // failed conversion keeps the constructor's value.
-            #[cfg(feature = "phobos")]
-            phobos_laser_is_single_color: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_bool("IsSingleColor", false)
+            phobos_laser_is_single_color: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::ares_switch::not_ares_read(|| {
+                    section.read_ares_bool("IsSingleColor", false)
+                })
             }),
-            #[cfg(feature = "phobos")]
-            phobos_laser_thickness: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_int("LaserThickness", 3)
+            phobos_laser_thickness: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::ares_switch::not_ares_read(|| {
+                    section.read_ares_int("LaserThickness", 3)
+                })
             }),
-            #[cfg(feature = "phobos")]
-            phobos_beam_is_house_color: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_bool("Beam.IsHouseColor", false)
+            phobos_beam_is_house_color: crate::rules::phobos_switch::phobos_read(|| {
+                crate::rules::ares_switch::not_ares_read(|| {
+                    section.read_ares_bool("Beam.IsHouseColor", false)
+                })
             }),
 
             // The constructor's nulls and empty list (`0x00771C70`); the

@@ -1451,13 +1451,22 @@ impl RuleSet {
         }
         // Phobos airburst/splits inputs. Defaults leave the stock hash
         // unchanged; any authored value must invalidate a save.
-        #[cfg(feature = "phobos")]
         {
             let phobos_projectiles =
                 Self::by_upper_id(self.projectile_entries().filter_map(|(id, projectile)| {
                     let value = &projectile.phobos_airburst;
-                    (value != &crate::rules::phobos_airburst::PhobosAirburstType::default()).then(
-                        || {
+                    let authored = value
+                        != &crate::rules::phobos_airburst::PhobosAirburstType::default()
+                        || projectile.cluster_scatter_min != 0x100
+                        || projectile.cluster_scatter_max != 0x200
+                        || projectile.shrapnel_affects_ground.is_some()
+                        || projectile.shrapnel_affects_buildings.is_some()
+                        || projectile.shrapnel_ignore_hit_buildings.is_some()
+                        || projectile.shrapnel_use_weapon_targeting.is_some()
+                        || projectile
+                            .shrapnel_obey_warhead_trigger_conditions
+                            .is_some();
+                    authored.then(|| {
                             let fields = (
                                 (
                                     value.splits,
@@ -1487,19 +1496,61 @@ impl RuleSet {
                                     value.airburst_weapon_radial_fire_segments,
                                     value.aa_only,
                                 ),
+                                (
+                                    projectile.cluster_scatter_min,
+                                    projectile.cluster_scatter_max,
+                                    value.ballistic_scatter_min,
+                                    value.ballistic_scatter_max,
+                                ),
+                                (
+                                    projectile.shrapnel_affects_ground,
+                                    projectile.shrapnel_affects_buildings,
+                                    projectile.shrapnel_ignore_hit_buildings,
+                                    projectile.shrapnel_use_weapon_targeting,
+                                    projectile.shrapnel_obey_warhead_trigger_conditions,
+                                ),
                             );
                             (id, fields)
                         },
                     )
                 }));
             if !phobos_projectiles.is_empty() {
-                b"phobos-airburst-splits-v1".hash(&mut hasher);
+                b"phobos-airburst-splits-v2".hash(&mut hasher);
                 phobos_projectiles.hash(&mut hasher);
             }
             if self.phobos_airburst != Default::default() {
                 b"phobos-airburst-globals-v1".hash(&mut hasher);
                 self.phobos_airburst.hash(&mut hasher);
             }
+            if self.phobos_globals != Default::default() {
+                b"phobos-shrapnel-globals-v1".hash(&mut hasher);
+                self.phobos_globals.hash(&mut hasher);
+            }
+            let trigger_warheads = Self::by_upper_id(                self.warhead_entries()
+                    .filter(|(_, warhead)| {
+                        warhead.health_check()
+                            || warhead.veterancy_check()
+                            || warhead.affects_invoker_only
+                    })
+                    .map(|(id, warhead)| {
+                        (
+                            id,
+                            (
+                                warhead.affects_above_percent.to_bits(),
+                                warhead.affects_below_percent.to_bits(),
+                                warhead.affects_veterancy.bits(),
+                                warhead.affects_invoker_only,
+                                warhead.affects_invoker_only_reverse,
+                                warhead.affects_invoker_only_ignore_invoker_state,
+                            ),
+                        )
+                    }),
+            );
+            if !trigger_warheads.is_empty() {
+                b"phobos-warhead-triggers-v1".hash(&mut hasher);
+                trigger_warheads.hash(&mut hasher);
+            }
+            {
             let can_target_houses = Self::by_upper_id(
                 self.weapon_entries()
                     .filter(|(_, weapon)| {
@@ -1527,6 +1578,7 @@ impl RuleSet {
                     id.hash(&mut hasher);
                     targeting.hash_state(&mut hasher);
                 }
+            }
             }
         }
         Self::by_upper_id(self.super_weapons.iter().map(|(id, super_weapon)| {

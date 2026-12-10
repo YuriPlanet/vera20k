@@ -290,7 +290,6 @@ pub(crate) fn create(
 /// Phobos `BulletExt::SimulatedFiringElectricBolt`: explicit endpoints and no
 /// live source Techno, so an airburst/split child still draws after its firer
 /// expired.
-#[cfg(feature = "phobos")]
 pub(crate) fn create_effect(
     substrate: &mut ObjectSubstrate,
     interner: &StringInterner,

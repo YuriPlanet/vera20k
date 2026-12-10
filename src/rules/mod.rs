@@ -145,9 +145,9 @@ mod phobos_infantry_deploy_tests;
 #[cfg(all(test, tests_rules_o_z, feature = "phobos"))]
 #[path = "phobos_prone_speed_tests.rs"]
 mod phobos_prone_speed_tests;
-#[cfg(feature = "phobos")]
 pub mod phobos_airburst;
 pub mod phobos_fly_wobble;
+pub mod phobos_globals;
 pub mod phobos_pause_menu;
 pub mod phobos_placement_preview;
 pub mod phobos_crit;

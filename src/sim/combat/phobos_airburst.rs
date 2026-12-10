@@ -65,7 +65,6 @@ use super::{FiredBullet, admit_fired_bullet};
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::EffectAnims;
 use crate::sim::anim_class::spawn_anim_at_world;
-#[cfg(feature = "phobos")]
 use crate::sim::attach_effect::weapon_attach_effects_allow;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
@@ -115,7 +114,7 @@ pub(super) fn emit(world: &mut Simulation, rules: &RuleSet, detonation: &Project
     let Some(parent_type) = world.interner.projectile_type(parent_type_id, rules) else {
         return;
     };
-    if !(parent_type.airburst || parent_type.splits()) {
+    if !(parent_type.airburst || parent_type.splits(rules.phobos())) {
         return;
     }
     let Some(weapon_name) = parent_type.airburst_weapon.as_deref() else {
@@ -1063,6 +1062,35 @@ fn splits_projectile_check(
         return false;
     }
     true
+}
+
+/// `IsAllowedSplitsTarget`'s weapon-targeting gates, exposed to shrapnel's
+/// `Shrapnel.UseWeaponTargeting` arm.
+pub(super) fn weapon_picking_allows(
+    world: &Simulation,
+    rules: &RuleSet,
+    source_id: u64,
+    owner_house: InternedId,
+    weapon: &WeaponType,
+    warhead: &crate::rules::warhead_type::WarheadType,
+    target: u64,
+) -> bool {
+    allowed_splits_target(
+        &world.substrate.occupancy,
+        &world.substrate.entities,
+        &world.interner,
+        &world.terrain_objects,
+        &world.house_alliances,
+        &world.houses,
+        world.map.resolved_terrain.as_ref(),
+        rules,
+        source_id,
+        owner_house,
+        weapon,
+        warhead,
+        target,
+        true,
+    )
 }
 
 /// `IsAllowedSplitsTarget`. Without weapon targeting the weapon's warhead

@@ -135,9 +135,18 @@ pub struct ProjectileType {
     /// Number of sub-projectiles on detonation. (+0x2AC) At most
     /// [`CLUSTER_LIMIT`].
     pub cluster: i32,
+    /// Phobos `ClusterScatter.Min=`/`Max=` (`Valueable<Leptons>`).
+    pub cluster_scatter_min: i32,
+    pub cluster_scatter_max: i32,
     /// Number of shrapnel fragments on impact. (+0x2B8) Its magnitude is at
     /// most [`SHRAPNEL_COUNT_LIMIT`].
     pub shrapnel_count: i32,
+    /// Phobos `Shrapnel.*` nullable per-projectile overrides.
+    pub shrapnel_affects_ground: Option<bool>,
+    pub shrapnel_affects_buildings: Option<bool>,
+    pub shrapnel_ignore_hit_buildings: Option<bool>,
+    pub shrapnel_use_weapon_targeting: Option<bool>,
+    pub shrapnel_obey_warhead_trigger_conditions: Option<bool>,
     /// Altitude at which the projectile detonates (for airburst). (+0x2BC)
     pub detonation_altitude: i32,
     /// Acceleration rate for missiles. (+0x2D0)
@@ -162,7 +171,6 @@ pub struct ProjectileType {
     /// Phobos `BulletTypeExt::Gravity` (`Nullable<double>`): the ballistic
     /// gravity this type uses, defaulting to `[General] Gravity=` and halved
     /// for `Floater=`. Kept as exact binary64 bits, like `Elasticity=`.
-    #[cfg(feature = "phobos")]
     gravity: Option<NativeF64Bits>,
 
     // --- Color ---
@@ -178,7 +186,6 @@ pub struct ProjectileType {
     pub airburst_weapon: Option<String>,
     /// Phobos `BulletTypeExt` airburst/splits settings. Absent keys keep the
     /// Phobos constructor defaults; only Phobos builds read or consume them.
-    #[cfg(feature = "phobos")]
     pub phobos_airburst: crate::rules::phobos_airburst::PhobosAirburstType,
     /// Ares BulletTypeExt keys (`rules::ares_bullet_type`, read by
     /// `100193C0`). A stock-way read keeps the constructor defaults.
@@ -373,7 +380,6 @@ impl ProjectileArtState {
 /// bits, shared by the type reader and the weapon speed pass. RESIDUAL: a
 /// value the float parse makes infinite (such as `1e39`) counts as unset;
 /// Phobos would carry the infinity through its x87 gravity arithmetic.
-#[cfg(feature = "phobos")]
 pub(crate) fn read_phobos_gravity(section: &IniSection) -> Option<NativeF64Bits> {
     section
         .read_phobos_nullable_double("Gravity", None)
@@ -386,36 +392,23 @@ impl ProjectileType {
     /// parent's outer cluster loop, exactly as `BulletClass::Explodes`'s
     /// airburst checks do with `Airburst || Splits`. Without Phobos, Ares'
     /// `Splits=` does the same (`HasSplitBehavior`, BulletClass_Fire_SplitsA/B
-    /// `1001A7E0`/`1001A810`, hooks `0x468EB9`/`0x468FFA`). False in stock:
-    /// a stock-way read leaves the Ares key unread.
-    pub const fn splits(&self) -> bool {
-        #[cfg(feature = "phobos")]
-        {
-            self.phobos_airburst.splits
-        }
-        #[cfg(not(feature = "phobos"))]
-        {
-            self.bullet_type_ext.splits
-        }
+    /// `1001A7E0`/`1001A810`, hooks `0x468EB9`/`0x468FFA`). With the Phobos
+    /// switch off, the Ares reader still supplies the key; with it on, Phobos'
+    /// `Splits=` wins and the Ares arm is not consulted.
+    pub const fn splits(&self, phobos: bool) -> bool {
+        self.phobos_airburst.splits || (!phobos && self.bullet_type_ext.splits)
     }
 
     /// Phobos `BulletTypeExt::Gravity`, unset when the key is absent.
-    #[cfg(feature = "phobos")]
     pub fn gravity(&self) -> Option<NativeF64Bits> {
         self.gravity
-    }
-
-    /// Phobos is compiled out: every shot uses the Rules gravity.
-    #[cfg(not(feature = "phobos"))]
-    pub fn gravity(&self) -> Option<NativeF64Bits> {
-        None
     }
 
     /// `Airburst=` or, in a Phobos build or a game read the Ares way,
     /// `Splits=`: the BulletClass impact and detonation arms the
     /// `BulletClass::Explodes` hooks select.
-    pub const fn airburst_arm(&self) -> bool {
-        self.airburst || self.splits()
+    pub const fn airburst_arm(&self, phobos: bool) -> bool {
+        self.airburst || self.splits(phobos)
     }
 
     /// Runtime ColorScheme index (two native shade variants per Colors entry).
@@ -481,9 +474,30 @@ impl ProjectileType {
             flat: false,
             // Integer fields
             cluster: section.read_int("Cluster", 1).min(CLUSTER_LIMIT),
+            cluster_scatter_min: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_leptons("ClusterScatter.Min", 0x100)
+            }),
+            cluster_scatter_max: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_leptons("ClusterScatter.Max", 0x200)
+            }),
             shrapnel_count: section
                 .read_int("ShrapnelCount", 0)
                 .clamp(-SHRAPNEL_COUNT_LIMIT, SHRAPNEL_COUNT_LIMIT),
+            shrapnel_affects_ground: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Shrapnel.AffectsGround", None)
+            }),
+            shrapnel_affects_buildings: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Shrapnel.AffectsBuildings", None)
+            }),
+            shrapnel_ignore_hit_buildings: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Shrapnel.IgnoreHitBuildings", None)
+            }),
+            shrapnel_use_weapon_targeting: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("Shrapnel.UseWeaponTargeting", None)
+            }),
+            shrapnel_obey_warhead_trigger_conditions: crate::rules::phobos_switch::phobos_read(
+                || section.read_phobos_nullable_bool("Shrapnel.ObeyWarheadTriggerConditions", None),
+            ),
             detonation_altitude: section.read_int("DetonationAltitude", 0),
             acceleration: section.read_int("Acceleration", 3),
             course_lock_duration: section.read_int("CourseLockDuration", 0),
@@ -495,7 +509,6 @@ impl ProjectileType {
             // ReadDouble -> `FSTP qword [ESI+0x2C8]` (`0x0046BF71`) over the
             // constructor's 0.75 (`0x0046BC65`/`0x0046BC9A`).
             elasticity: section.read_double("Elasticity", 0.75),
-            #[cfg(feature = "phobos")]
             gravity: read_phobos_gravity(section),
             // Constructor46BCA4. Resolution requires the pass-local Colors
             // registry and is supplied by the retained rules processor.
@@ -503,7 +516,6 @@ impl ProjectileType {
             // Constructor null; only the ordered Process owner reads it.
             shrapnel_weapon: None,
             airburst_weapon: None,
-            #[cfg(feature = "phobos")]
             phobos_airburst: crate::rules::phobos_airburst::PhobosAirburstType::from_section(
                 section,
             ),
@@ -747,6 +759,45 @@ mod tests {
         assert_eq!(proj.anim_rate, 6);
         assert!(proj.anim_palette);
         assert_eq!(proj.trailer.as_deref(), Some("ART_TRAIL"));
+    }
+
+    #[test]
+    fn phobos_airburst_scatter_and_shrapnel_keys_read() {
+        let ini = IniFile::from_str(
+            "[Proj]\nSplits=yes\nClusterScatter.Min=3\nClusterScatter.Max=4\n\
+             BallisticScatter.Min=1\nBallisticScatter.Max=2\n\
+             Shrapnel.AffectsGround=yes\nShrapnel.AffectsBuildings=yes\n\
+             Shrapnel.IgnoreHitBuildings=yes\nShrapnel.UseWeaponTargeting=yes\n\
+             Shrapnel.ObeyWarheadTriggerConditions=no\n",
+        );
+        let proj = ProjectileType::from_ini_section(
+            "Proj",
+            ini.section("Proj").unwrap(),
+            None,
+        );
+        assert!(proj.splits(true), "Phobos Splits= drives the Phobos arm");
+        assert!(
+            proj.splits(false),
+            "the Ares reader sees the same key when Phobos is off"
+        );
+        assert_eq!(
+            proj.cluster_scatter_min,
+            3 * crate::util::lepton::LEPTONS_PER_CELL_I32
+        );
+        assert_eq!(
+            proj.cluster_scatter_max,
+            4 * crate::util::lepton::LEPTONS_PER_CELL_I32
+        );
+        assert!(proj.phobos_airburst.ballistic_scatter_min.is_some());
+        assert!(proj.phobos_airburst.ballistic_scatter_max.is_some());
+        assert_eq!(proj.shrapnel_affects_ground, Some(true));
+        assert_eq!(proj.shrapnel_affects_buildings, Some(true));
+        assert_eq!(proj.shrapnel_ignore_hit_buildings, Some(true));
+        assert_eq!(proj.shrapnel_use_weapon_targeting, Some(true));
+        assert_eq!(
+            proj.shrapnel_obey_warhead_trigger_conditions,
+            Some(false)
+        );
     }
 }
 

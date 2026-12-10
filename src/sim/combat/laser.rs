@@ -178,10 +178,7 @@ pub(crate) fn create<'w>(
     from: Option<ProjectileCoord>,
 ) -> Option<&'w mut LaserBirth> {
     let source = entities.get(source_id)?;
-    #[cfg(feature = "phobos")]
     let single_color = weapon.phobos_laser_is_single_color;
-    #[cfg(not(feature = "phobos"))]
-    let single_color = false;
     let color = if weapon.is_house_color {
         LaserColor::House(source.owner())
     } else if single_color {
@@ -260,7 +257,6 @@ pub(crate) fn create<'w>(
 /// explicit endpoints and the child's firing House, so a shot whose Techno
 /// already expired still draws. `IsSingleColor`/`LaserThickness` replace the
 /// stock color pair and width; `IsHouseColor` takes the House laser color.
-#[cfg(feature = "phobos")]
 pub(crate) fn create_effect(
     session: &ScenarioSession,
     lifecycle_outputs: &mut FrameChannel<LifecycleOutput>,
