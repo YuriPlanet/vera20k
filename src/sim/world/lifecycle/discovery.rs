@@ -675,8 +675,8 @@ impl Simulation {
     /// Tag event or Grand_Opening,
     /// [`crate::sim::world::CallFollowUp::Discovery`]) applies
     /// right after it.
-    #[cfg(test)]
-    pub(crate) fn discover_techno(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn discover_techno_for_test(
         &mut self,
         id: u64,
         viewer: InternedId,
@@ -963,6 +963,39 @@ pub(crate) fn leave_player_discovery(
         rules,
         views,
     );
+}
+
+/// Read-only check matching [`leave_player_discovery`]: returns `true` when
+/// placing `id` at `cell` triggers no player discovery updates.
+pub(crate) fn player_discovery_is_noop(
+    entities: &EntityStore,
+    session: &ScenarioSession,
+    fog: &FogState,
+    houses: &Houses,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    id: u64,
+    cell: (u16, u16),
+) -> bool {
+    let Some((viewer, views)) = player_discovery_viewer(
+        entities,
+        session,
+        fog,
+        houses,
+        resolved_terrain,
+        id,
+        Some(cell),
+        None,
+    ) else {
+        return true;
+    };
+    // In lockstep multiplayer `player_discovery_viewer` already filters out
+    // viewers that have discovered `id`, so `views != 0` always records a new
+    // discovery. Outside lockstep (`views == 0`), `record_techno_discovery`
+    // returns `DiscoveryOutcome::Known` (a complete no-op) once `id` has
+    // already been discovered by `viewer` or `viewer` is absent.
+    views == 0
+        && (houses.get(&viewer).is_none()
+            || techno_discovered_by_viewer(entities, session, houses, id, viewer))
 }
 
 /// The viewer DiscoveredBy(PlayerPtr) discovers `id` for, with the other

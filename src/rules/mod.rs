@@ -146,17 +146,12 @@ mod phobos_prone_speed_tests;
 pub mod phobos_airburst;
 #[cfg(feature = "phobos")]
 pub mod phobos_fly_wobble;
-#[cfg(feature = "phobos")]
 pub mod phobos_pause_menu;
-#[cfg(feature = "phobos")]
 pub mod phobos_placement_preview;
-#[cfg(feature = "phobos")]
 pub mod phobos_crit;
-#[cfg(feature = "phobos")]
 pub mod phobos_power_plant_enhancer;
 #[cfg(feature = "phobos")]
 pub mod phobos_selection_flash;
-#[cfg(feature = "phobos")]
 pub mod phobos_sw_sidebar;
 #[cfg(feature = "phobos")]
 pub mod phobos_warhead_anim;
@@ -170,7 +165,8 @@ pub mod phobos_shields;
 /// decided from the game's data (`[General] Phobos=`), the launch setting
 /// (`[VERA] Phobos=`) and its keys by [`phobos_switch`]; the pieces still behind
 /// the feature and the launch and network identity are what this marks now.
-/// Every piece's PR moves its sites to the switch and deletes its feature
+/// AttachEffect and critical hits moved to the switch and are compiled by every
+/// build; every remaining piece's PR moves its sites and deletes its feature
 /// (issue #5361).
 pub const PHOBOS_ENABLED: bool = cfg!(feature = "phobos");
 /// False in every build: `verax` is no Cargo feature, so VERA20K's own
@@ -215,6 +211,7 @@ pub mod compatibility;
 pub mod animation_sequence;
 pub mod art_data;
 pub mod art_problems;
+pub mod asset_binding;
 pub mod bridge_warheads;
 pub mod building_extra_power;
 pub mod building_light;

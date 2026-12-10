@@ -1210,11 +1210,7 @@ fn swallow(output: &mut crate::app::input::touch::TouchOutput) {
     }
     output.tapped = false;
     output.held = false;
-    output.pan = None;
-    #[cfg(target_os = "android")]
-    {
-        output.pinch = None;
-    }
+    output.pinch = None;
 }
 
 fn drop_aim_clicks(output: &mut crate::app::input::touch::TouchOutput) {
@@ -1660,6 +1656,7 @@ fn snapshot(state: &mut AppState) -> Value {
                 .collect()
         };
         out["tabs"] = Value::Array(tabs);
+        out["compactOtherDrawers"] = json!(state.settings.effective_compact_non_build_drawers());
     }
     if let Some(alert) = attack_fraction(state) {
         out["alert"] = json!(alert);

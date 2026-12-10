@@ -29,8 +29,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::leave_team;
+use crate::sim::teams::TeamRoster;
 use crate::sim::temporal::occupant_port_coord;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
@@ -103,13 +102,14 @@ fn choose_garrison_exit_cell(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &crate::sim::intern::StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -131,7 +131,7 @@ fn choose_garrison_exit_cell(
                     object_placement_scope_depth,
                     occupancy,
                     raw_occupation,
-                    entities,
+                    entities, slave_managers,
                     interner,
                     terrain_objects,
                     session,
@@ -256,7 +256,7 @@ fn place_garrison_passenger_at_cell(
         sim.object_placement_scope_depth(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &mut sim.substrate.entities,
+        &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -264,7 +264,7 @@ fn place_garrison_passenger_at_cell(
         &mut sim.scenario_rng,
         &sim.fog,
         &sim.house_alliances,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         sim.map.path_grid.as_deref(),
         sim.map.resolved_terrain.as_ref(),
@@ -317,12 +317,13 @@ fn place_garrison_passenger_at_cell(
     if mode == GarrisonEjectMode::Hunt {
         // 45811B..45813E: Scatter completes first, then Remove(-1,0)
         // and QueueMission(Hunt,0). Do not replace Scatter with Hunt.
-        leave_team(
-            sim.object_placement_scope_depth(),
+        let placement_scope_depth = sim.object_placement_scope_depth();
+        crate::sim::teams::leave_team(
+            placement_scope_depth,
             &mut sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.session,
-            &mut sim.team_script_vm,
+            &mut *sim.team_script_vm,
             &sim.houses,
             &mut sim.trigger_runtime,
             passenger_id,
@@ -385,14 +386,14 @@ fn eject_garrison_passengers_at_edges(
         sim.object_placement_scope_depth(),
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
+        &sim.substrate.entities, &sim.substrate.slave_managers,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
         &sim.debug_tools,
         &sim.fog,
         &sim.house_alliances,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
@@ -419,7 +420,7 @@ fn eject_garrison_passengers_at_edges(
         // NPatch (NPExt item 52, #2967): a manual Release order with no
         // ring exit leaves the garrison inside instead of silently
         // UnIniting every occupant without a kill record.
-        if rules.npatch_fixes() && matches!(mode, GarrisonEjectMode::Release) {
+        if rules.keeps_garrison_without_exit() && matches!(mode, GarrisonEjectMode::Release) {
             return Some(0);
         }
         // 458180..458190: no exit and not interior -> KillOccupants(NULL),
@@ -495,7 +496,8 @@ fn eject_garrison_passengers_at_edges(
 /// Record_The_Kill (vt+0xE0) with the occupant as the killer
 /// (`0x004586CA..0x004586D9`). gamemd swaps the two there: the assaulter is
 /// booked as lost to each occupant he kills, and the occupant earns the
-/// experience. Ares fixes the swap (`1005C510`, hook `0x004586D6`).
+/// experience. Ares fixes the swap (`1005C510`, hook `0x004586D6`), and so
+/// does Fix Original Gameplay Bugs.
 pub(crate) fn kill_building_occupants(
     sim: &mut Simulation,
     building_id: u64,
@@ -503,6 +505,7 @@ pub(crate) fn kill_building_occupants(
     mut context: UninitContext<'_>,
 ) {
     let ares = context.rules().ares_form();
+    let books_assaulter = context.rules().books_assault_kills_to_assaulter();
     let Some(building) = sim.substrate.entities.get_mut(building_id) else {
         return;
     };
@@ -549,6 +552,8 @@ pub(crate) fn kill_building_occupants(
                     building_id,
                 );
                 sim.apply_call_follow_ups(context.rules(), context.effects());
+            }
+            if books_assaulter {
                 // Ares 3.0 1005C510 (hook 0x4586D6) books the occupant as
                 // killed by the assaulter, as it is UnInit next.
                 sim.record_the_kill(
@@ -652,7 +657,10 @@ pub(crate) fn sell_building_occupants(
     };
     // NPatch (NPExt item 52, #2967): the Release arm's no-exit path is a
     // no-op, so the wrapper must not clear the occupant vector.
-    if rules.npatch_fixes() && matches!(mode, GarrisonEjectMode::Release) && ejected == 0 {
+    if rules.keeps_garrison_without_exit()
+        && matches!(mode, GarrisonEjectMode::Release)
+        && ejected == 0
+    {
         return 0;
     }
     if let Some(building) = sim.substrate.entities.get_mut(building_id) {
@@ -1144,14 +1152,14 @@ pub(crate) mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
@@ -1180,14 +1188,14 @@ pub(crate) mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
@@ -1222,14 +1230,14 @@ pub(crate) mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
@@ -1254,14 +1262,14 @@ pub(crate) mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),

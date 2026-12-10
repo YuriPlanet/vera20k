@@ -421,7 +421,7 @@ fn stamp_waterfall_pieces(ctx: &mut BlobCtx<'_>, args: &BridgeArgs, _layout: &La
 }
 
 /// The success jump, per heading: `(dx, dy)` in cells.
-pub(crate) fn jump(heading_dir: usize) -> (i32, i32) {
+pub fn jump(heading_dir: usize) -> (i32, i32) {
     match heading_dir {
         0 => (0, -JUMP_CELLS),
         2 => (JUMP_CELLS, 0),

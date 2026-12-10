@@ -448,20 +448,23 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
                             .collect::<Vec<_>>()
                     }),
                     entity.seldom.slave.owner(),
-                    entity.slave_manager().cloned().map(|mut manager| {
-                        // SlaveManagerClass::Load (0x6B11AC) leaves the worker
-                        // graph and its timers intact and starts the AI timer due.
-                        manager.set_for_test(
-                            manager.state(),
-                            manager.frame(),
-                            manager.nodes().to_vec(),
-                            crate::sim::timer::CdTimer::started(
-                                saved.session().binary_frame() as i32,
-                                0,
-                            ),
-                        );
-                        manager
-                    }),
+                    saved
+                        .slave_manager_record_for_test(entity.stable_id())
+                        .cloned()
+                        .map(|mut manager| {
+                            // SlaveManagerClass::Load (0x6B11AC) leaves the worker
+                            // graph and its timers intact and starts the AI timer due.
+                            manager.set_for_test(
+                                manager.state(),
+                                manager.frame(),
+                                manager.nodes().to_vec(),
+                                crate::sim::timer::CdTimer::started(
+                                    saved.session().binary_frame() as i32,
+                                    0,
+                                ),
+                            );
+                            manager
+                        }),
                 )
             })
             .collect();
@@ -508,7 +511,9 @@ fn factory_restore_preserves_supported_held_states_and_constructor_graphs() {
                         .map(|slot| slot.spawn())
                         .collect::<Vec<_>>()),
                     entity.seldom.slave.owner(),
-                    entity.slave_manager().cloned(),
+                    restored
+                        .slave_manager_record_for_test(entity.stable_id())
+                        .cloned(),
                 ))
                 .collect::<Vec<_>>(),
             identities,
@@ -676,11 +681,7 @@ fn factory_restore_rejects_inconsistent_roots() {
                 .spawn_owner_id
                 .set_for_test(Some(parent)),
             "child-root-alias" => {
-                let manager = saved
-                    .entity_mut_for_test(parent)
-                    .unwrap()
-                    .slave_manager_mut_for_test()
-                    .unwrap();
+                let manager = saved.slave_manager_record_mut_for_test(parent).unwrap();
                 let mut nodes = manager.nodes().to_vec();
                 nodes[0].set_slave_for_test(Some(parent));
                 let (state, frame, timer) = (manager.state(), manager.frame(), manager.ai_timer());
@@ -699,8 +700,9 @@ fn factory_restore_rejects_inconsistent_roots() {
             }
             _ => unreachable!(),
         }
-        // The fixture writes the slave cache directly; adopt it into the
-        // world-owned table so the save carries the inconsistency under test.
+        // The fixture writes the slave record in the world-owned table; adopt
+        // the remaining entity caches so the save carries the inconsistency
+        // under test.
         crate::sim::snapshot::adopt_manager_caches_for_test(&mut saved);
         match prepare_saved(&saved, rules, label) {
             Err(PreparedLoadError::FactoryState(_)) => {}

@@ -86,7 +86,7 @@ pub struct HouseDefinition {
 /// IQ, Color, alliances and BasePlan are already read by parse_house_roster;
 /// the mission-counter default must be supplied by the admitted Scenario.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ScenarioHouseParameters {
+pub struct ScenarioHouseParameters {
     pub tech_level: i32,
     pub credits: i32,
     pub edge: i32,
@@ -96,7 +96,7 @@ pub(crate) struct ScenarioHouseParameters {
 }
 
 impl HouseDefinition {
-    pub(crate) fn read_scenario_parameters(
+    pub fn read_scenario_parameters(
         &self,
         ini: &IniFile,
         mission_counter: i32,
@@ -132,7 +132,7 @@ pub struct HouseRoster {
 /// readers and live authored-object admission share this one query.
 /// Source: original gamemd instructions50C170..50C20D; the consumed native
 /// campaign_start_houses corpus also covers the Allies/Basic.Player callers.
-pub(crate) fn find_house_index<'a>(
+pub fn find_house_index<'a>(
     names: impl IntoIterator<Item = &'a str>,
     requested: &str,
 ) -> Option<usize> {
@@ -205,14 +205,14 @@ pub fn are_houses_mutually_allied(alliances: &HouseAllianceMap, a: &str, b: &str
 }
 
 /// The ally graph's key for a house name.
-pub(crate) fn normalize_house_name(name: &str) -> String {
+pub fn normalize_house_name(name: &str) -> String {
     name.trim().to_ascii_uppercase()
 }
 
 /// `f` applied to `name`'s ally-graph key ([`normalize_house_name`]), built
 /// on the stack when it fits. The alliance tests run for every path-search
 /// blocker and fog viewer, where a heap key per test showed in profiles.
-pub(crate) fn with_house_key<R>(name: &str, f: impl FnOnce(&str) -> R) -> R {
+pub fn with_house_key<R>(name: &str, f: impl FnOnce(&str) -> R) -> R {
     crate::util::native_string::with_ascii_uppercase(name.trim(), f)
 }
 

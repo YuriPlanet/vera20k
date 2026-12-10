@@ -424,7 +424,7 @@ impl AnimColumns {
     }
 }
 
-#[cfg(all(test, tests_sim_h_o))]
+#[cfg(all(test, tests_sim_base))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;

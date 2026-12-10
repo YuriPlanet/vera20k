@@ -451,7 +451,7 @@ fn admit_bullet(
         bullet_id,
         rules,
     );
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(fixture) = world.receiver_fixture.as_mut() {
         fixture
             .admitted_spawns

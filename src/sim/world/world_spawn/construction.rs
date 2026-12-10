@@ -16,7 +16,6 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::game_entity::{GameEntity, TechnoConstructorInit};
 use crate::sim::houses::Houses;
 use crate::sim::intern::{InternKey, InternedId, StringInterner};
-use crate::sim::miner::{Miner, MinerConfig, miner_kind_for_object};
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
@@ -112,6 +111,60 @@ pub(super) fn construct_runtime_techno<'k>(
     )
 }
 
+/// Whether Phobos' `BuildingStartFacing` rules a building's start direction:
+/// the extension plays and the object is a structure that is not a laser
+/// fence. Phobos skips `AbstractFlags::Foot` and a `LaserFence` type and reads
+/// the value through `BuildingClass`; these keys describe a building, so only a
+/// structure takes them.
+pub(crate) fn structure_start_facing_applies(
+    obj: &ObjectType,
+    category: EntityCategory,
+    rules: &RuleSet,
+) -> bool {
+    rules.phobos() && category == EntityCategory::Structure && !obj.laser_fence
+}
+
+/// Phobos `[General] BuildingStartFacing[.Random]` with a BuildingType's
+/// `StartFacing[.Random]` override (`src/Ext/Building/Hooks.cpp`,
+/// `BuildingStartFacing`). gamemd takes a building's start direction from the
+/// caller's `DirType` at `TechnoClass::Unlimbo` (`0x006F6D9A` `mov ah,[esp+0x30]`
+/// feeds the `0x006F6DA5` store; Phobos' hook at `0x006F6D9E` replaces AH), and
+/// the construction and selling missions
+/// reset it from the dormant `BuildingType+0xED8` byte, which retail data
+/// leaves at 0; the three Phobos hooks feed this value there instead
+/// (`0x449AFE`, `0x449DAA`, `0x449DE9`). `None` leaves the caller's `facing`
+/// alone, which is what a stock game and a map-authored object keep
+/// (`BuildingExt::IsCreatedFromMapFile`) — map import builds its entities
+/// through the authored path, not this constructor.
+///
+/// The value is decided once here, at construction, and cached in the
+/// entity's body facing, as Phobos caches it in `ConstructionStartFacing`:
+/// Unlimbo keeps it, the construction mission's ready step writes it back, and
+/// a refused placement's retry draws no second time.
+fn structure_start_facing(
+    obj: &ObjectType,
+    category: EntityCategory,
+    rules: &RuleSet,
+    rng: &mut SimRng,
+) -> Option<u8> {
+    if !structure_start_facing_applies(obj, category, rules) {
+        return None;
+    }
+    if obj
+        .start_facing_random()
+        .unwrap_or(rules.general.building_start_facing_random)
+    {
+        // `ScenarioClass::Instance->Random.RandomRanged(0, 255)`, cached on the
+        // instance: one draw per building.
+        return Some(rng.next_range_i32_inclusive(0, 255) as u8);
+    }
+    // `R->CH(static_cast<BYTE>(facing))` truncates, as this cast does.
+    Some(
+        obj.start_facing()
+            .unwrap_or(rules.general.building_start_facing) as u8,
+    )
+}
+
 /// Type::CreateInstance (FactoryStart4C9C70) consumes the selected typed
 /// pointer. Both broad-name and typed callers share this constructor body.
 pub(super) fn construct_resolved_runtime_techno(
@@ -136,6 +189,9 @@ pub(super) fn construct_resolved_runtime_techno(
     // Original copy slices: object_health corpus / constructors.
     let health = Health::new(obj.strength);
     let category = EntityCategory::from(obj.category);
+    // A building's constructor direction comes from its rules rather than the
+    // caller while Phobos plays; see `structure_start_facing`.
+    let facing = structure_start_facing(obj, category, rules, &mut *rng).unwrap_or(facing);
     let uses_voxel = GameEntity::object_uses_voxel(interner.resolve(type_iid), obj, rules);
     let sight_range = (obj.sight.max(0) as u16).min(MAX_SIGHT_RANGE);
     let stable_id = substrate.allocate_stable_id();
@@ -211,19 +267,47 @@ impl Simulation {
         let uses_voxel = ge.is_voxel();
         // Phobos attaches the type's AttachEffect.AttachTypes at creation,
         // before the object can be observed or act. The list mutably borrows
-        // the entity, so the gate's target facts are read first.
-        #[cfg(feature = "phobos")]
+        // the entity, so the gate's target facts are read first. The owner
+        // country's list attaches in the same step, as
+        // `TechnoExt::InitializeAttachEffects` does.
+        let mut attached = 0;
         if let Some(obj) = obj {
+            let mut initial = crate::sim::attach_effect::AttachEffectList::default();
             let invulnerability = ge.invulnerability.clone();
-            crate::sim::attach_effect::attach_initial_effects(
-                ge.phobos_attach_effects_mut(),
+            let frame = session.binary_frame();
+            let incoming = crate::sim::attach_effect::AttachEffectDurationFactors {
+                firepower: 1.0,
+                armor: f64::from_bits(ge.armor_multiplier().bits()) * ge.phobos_armor_multiplier(),
+            };
+            attached = crate::sim::attach_effect::attach_initial_effects(
+                &mut initial,
                 category.into(),
                 invulnerability.as_ref(),
                 obj,
                 rules,
-                session.binary_frame(),
+                frame,
                 None,
+                &[],
+                incoming,
             );
+            if let Some(country) = houses.get(&ge.owner()).and_then(|house| house.country()) {
+                let country = interner.resolve(country).to_owned();
+                attached += crate::sim::attach_effect::attach_country_effects(
+                    &mut initial,
+                    category.into(),
+                    invulnerability.as_ref(),
+                    obj,
+                    rules,
+                    frame,
+                    &country,
+                    &[],
+                    incoming,
+                );
+            }
+            ge.set_phobos_attach_effects(initial);
+        }
+        if attached > 0 {
+            ge.recalculate_phobos_stat_multipliers(rules.attach_effect_types().types());
         }
         // InitManagers6F3F40 classifies the owner after construction; it does
         // not manufacture either discovery-history byte. The launch-owned
@@ -259,11 +343,12 @@ impl Simulation {
             && let Some(ty) = rules.shield_type(name)
             && ty.strength() > 0
         {
-            ge.seldom.shield = Some(Box::new(crate::sim::shield::ShieldState::new(
+            let state = crate::sim::shield::ShieldState::new(
                 name.to_owned(),
                 ty.initial_strength(),
                 ty.strength(),
-            )));
+            );
+            ge.seldom.shield = Some(Box::new(state));
         }
         // The class constructor's one `+0x388` rate write (`Set_ROT`): `ROT=`
         // for a unit (`0x00735579`), an aircraft (`0x00413FE7`) and a building
@@ -408,11 +493,6 @@ impl Simulation {
         }
         install_authored_bridge(ge, origin);
 
-        if let Some(kind) = miner_kind_for_object(obj) {
-            let mcfg = MinerConfig::default();
-            let storage = obj.storage.max(0) as u16;
-            ge.install_miner(Box::new(Miner::new(kind, &mcfg, storage)));
-        }
         // Cargo+114 is independent of Building occupants+684 (Ctor43B8DC).
         if obj.passengers > 0 {
             ge.passenger_role_mut()
@@ -869,7 +949,7 @@ impl TypeFacts {
     }
 
     /// The BuildingType registry index, `-1` for any other type.
-    pub(crate) fn base_plan_type_index(&self) -> i32 {
+    pub fn base_plan_type_index(&self) -> i32 {
         self.building.base_plan_type_index
     }
 
@@ -932,6 +1012,10 @@ impl TypeFacts {
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "perma_disguise_tests.rs"]
 mod perma_disguise_tests;
+
+#[cfg(all(test, tests_sim_world_t_z))]
+#[path = "building_start_facing_tests.rs"]
+mod building_start_facing_tests;
 
 #[test]
 fn sparse_building_facts_keep_the_original_type_facts_wire_layout() {

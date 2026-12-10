@@ -97,7 +97,7 @@ pub(crate) fn destroy_anim(
 
 impl Simulation {
     /// [`destroy_anim_with_context`] on the world's owners, for callers that hold the world.
-    pub(crate) fn destroy_anim_with_context(&mut self, id: AnimId, rules: &RuleSet) {
+    pub fn destroy_anim_with_context(&mut self, id: AnimId, rules: &RuleSet) {
         destroy_anim_with_context(
             self.object_placement_scope_depth(),
             &mut self.substrate,
@@ -126,9 +126,26 @@ impl Simulation {
             rules,
         )
     }
+
+    /// [`scalar_delete_anim`] on the world's owners, for a synchronous
+    /// `UnInit` a shield's `KillAnim` reaches.
+    pub(crate) fn scalar_delete_anim(&mut self, id: AnimId) {
+        scalar_delete_anim(
+            &mut self.substrate,
+            &mut self.terrain_objects,
+            &mut self.fog,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            self.map.smudge_grid.as_ref(),
+            &mut self.alpha_shapes,
+            id,
+        );
+    }
 }
 
-pub(crate) fn destroy_anim_with_context(
+pub fn destroy_anim_with_context(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -481,8 +498,8 @@ pub(crate) fn submit_anim_display(
 }
 
 impl Simulation {
-    #[cfg(test)]
-    pub(crate) fn anim_display_layer(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn anim_display_layer(
         &self,
         id: AnimId,
         rules: &RuleSet,

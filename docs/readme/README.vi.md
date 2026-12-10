@@ -29,6 +29,8 @@ dự án.
 
 Gặp khó khăn? Xem [trang trợ giúp](https://vera20k.org/help) (tiếng Anh).
 
+Chơi trên điện thoại hoặc máy tính bảng Android dùng chip ARM 64-bit? Từ v0.4.8, hãy tải APK từ [trang phát hành Android](https://github.com/YuriPlanet/vera20k-shell/releases).
+
 Chơi trên Nintendo Switch? Hãy thử [bản homebrew không chính thức](https://gitee.com/chumenzuoguai/vera20k-switch/releases) của chumenzuoguai.
 
 Chơi trên máy tính HarmonyOS? Hãy thử [bản HRA20K không chính thức](https://github.com/IChuJianI/HRA20K/releases) của IChuJianI.
@@ -47,7 +49,9 @@ Người đóng góp có thể nhận phụ trách các phần của engine, v�
 Những người bảo trì sẽ hỗ trợ xem xét, tích hợp và sát nhập. Bạn vẫn được ghi công đầy đủ cho đóng góp
 của mình. Xem [CONTRIBUTING.md](../../CONTRIBUTING.md) để biết điều khoản đóng góp.
 
-Quản trị viên: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
+Quản trị viên: [Halvor Nikolai Rusten](https://github.com/hrusten), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [Norrapat Nimmanee](https://github.com/icharge)
+
+Người bảo trì: [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [zzzzzzzh321](https://github.com/zzzzzzzh321), [八音盒](https://github.com/1372704087), [hathlife](https://github.com/hathlife), [IronShock](https://github.com/IronShock)
 
 Thảo luận diễn ra trên [Discord](https://discord.gg/kmjRUn5m5F) và trong nhóm QQ (1097193563).
 
@@ -65,6 +69,15 @@ Sự tách biệt này giúp lối chơi mang tính tất định (deterministic
 Mũi tên thể hiện luồng dữ liệu:
 
 ![Ứng dụng gửi lệnh đến phần mô phỏng, phần mô phỏng trả về trạng thái thế giới; ứng dụng gửi dữ liệu vẽ đến phần kết xuất.](../images/architecture.png)
+
+### Engine và các shell nền tảng
+
+Kho mã này là engine. Với mỗi nền tảng, nó chỉ chứa điểm khởi đầu viết bằng Rust và nửa native của cầu nối với nền tảng, không chứa ứng dụng nền tảng. Shell nền tảng dựng ứng dụng quanh engine: dự án nền tảng, mã bằng ngôn ngữ của nền tảng mà engine gọi tới (Kotlin, Swift, ArkTS, v.v.), biểu tượng và tài nguyên ứng dụng khác, đóng gói, ký và phát hành ứng dụng.
+
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) chứa các shell chính thức: hiện có Android; iOS, HarmonyOS, Nintendo Switch và Linux trên ARM đang được lên kế hoạch.
+- Các ứng dụng khác nhúng engine, như ứng dụng Android của trình khởi chạy VERA20K, là shell riêng và được build trực tiếp từ kho mã này.
+
+Bộ cài đặt máy tính cho Windows, macOS và Linux vẫn được build tại đây.
 
 ## Build và chạy
 

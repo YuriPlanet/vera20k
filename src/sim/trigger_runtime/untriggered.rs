@@ -7,10 +7,37 @@ use crate::map::actions::ActionEntry;
 use crate::rules::sound_ini::SoundReference;
 use crate::sim::intern::InternedId;
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::{FrameEffects, Simulation};
+
+impl Simulation {
+    /// Runs stock action `call` with no live trigger, as the map trigger
+    /// executor (TActionClass::Execute 0x006DD8B0) runs one, then publishes
+    /// its effects. Whether the executor handled it.
+    pub fn run_stock_action(
+        &mut self,
+        call: StockActionCall,
+        rules: &crate::rules::ruleset::RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        let (action, context) = call.into_untriggered_action();
+        let mut effects = Vec::new();
+        let handled = self.apply_live_trigger_action(
+            &action,
+            context,
+            &mut effects,
+            rules,
+            overlay_registry,
+            frame_effects,
+        );
+        self.publish_trigger_effects(effects);
+        handled
+    }
+}
 
 /// A TeamType, TriggerType or TagType ordinal in the map's definitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StockReference {
+pub enum StockReference {
     Team(usize),
     Trigger(usize),
     Tag(usize),
@@ -19,22 +46,22 @@ pub(crate) enum StockReference {
 /// One stock action's operands, as `TActionClass::Read @ 0x006DD5B0` would
 /// have materialized them from a map.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct StockActionCall {
-    pub(crate) kind: i32,
+pub struct StockActionCall {
+    pub kind: i32,
     /// The authored tokens after the kind: `params[0]` is the parameter
     /// type, which selects the CSF label, theme name, inline type name and
     /// `+0x48` readers.
-    pub(crate) params: Vec<String>,
+    pub params: Vec<String>,
     /// `TActionClass+0x90`.
-    pub(crate) value: Option<i32>,
+    pub value: Option<i32>,
     /// `TActionClass+0x44`.
-    pub(crate) waypoint: Option<u32>,
-    pub(crate) reference: Option<StockReference>,
-    pub(crate) sound: Option<SoundReference>,
+    pub waypoint: Option<u32>,
+    pub reference: Option<StockReference>,
+    pub sound: Option<SoundReference>,
     /// The house Spring passes (the trigger's house).
-    pub(crate) house: Option<InternedId>,
+    pub house: Option<InternedId>,
     /// The object Spring passes (Ares action 149).
-    pub(crate) actor: Option<u64>,
+    pub actor: Option<u64>,
 }
 
 impl StockActionCall {
@@ -75,7 +102,7 @@ impl StockActionCall {
 /// A map definition's ordinal by ID, ignoring case, as the map reader
 /// resolves a name operand. Unlike the reader, it never allocates a new
 /// definition for an unknown name.
-pub(crate) fn stock_definition(
+pub fn stock_definition(
     triggers: &TriggerRuntime,
     kind: StockReferenceKind,
     id: &str,
@@ -99,7 +126,7 @@ pub(crate) fn stock_definition(
 
 /// The TeamType ID `index` names (the module API's TeamType ID is the
 /// map definitions' ordinal).
-pub(crate) fn stock_team_type_name(triggers: &TriggerRuntime, index: usize) -> Option<&str> {
+pub fn stock_team_type_name(triggers: &TriggerRuntime, index: usize) -> Option<&str> {
     triggers
         .definitions
         .team_types
@@ -109,7 +136,7 @@ pub(crate) fn stock_team_type_name(triggers: &TriggerRuntime, index: usize) -> O
 
 /// Which definitions [`stock_definition`] searches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StockReferenceKind {
+pub enum StockReferenceKind {
     Team,
     Trigger,
     Tag,

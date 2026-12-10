@@ -321,13 +321,16 @@ fn stop_scene_with_rules(rules: &RuleSet) -> (Simulation, [u64; 2]) {
     sim.intern_rule_type_ids(rules);
     sim.resolve_type_handles(rules);
     for (index, name) in ["Alpha", "Beta"].iter().enumerate() {
-        let owner = sim.interner.intern(name);
-        sim.houses
+        let owner = sim.interner_mut_for_test().intern(name);
+        sim.houses_mut_for_test()
             .register(HouseState::new(owner, index as u8, None, true, 0, 10));
     }
-    sim.session.set_game_mode(ScenarioGameMode::Lan);
-    sim.session.install_network_timing(10);
-    sim.session.game_options_mut_for_test().short_game = false;
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Lan);
+    sim.session_mut_for_test().install_network_timing(10);
+    sim.session_mut_for_test()
+        .game_options_mut_for_test()
+        .short_game = false;
     let costs = rules
         .terrain_rules
         .semantics_for_land_type(crate::rules::terrain_rules::LandType::Clear.as_index())

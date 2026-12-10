@@ -353,3 +353,121 @@ fn a_launchers_game_finishes_again_without_what_the_lobby_refuses() {
         )
     );
 }
+
+#[test]
+fn a_launchers_game_with_back_to_room_keeps_back_to_room_across_retry() {
+    let (mut service, _input, _output) = control_service(Some("m"));
+    service.spawned = true;
+    service.back_to_room = true;
+    service.finish_result = Some("won");
+    service.finish_opponents_left = false;
+    let now = Instant::now();
+    service.begin_finish(now);
+    let finish = service.finishing.as_ref().expect("a finish");
+    let id = finish.request_id;
+    assert_eq!(
+        finish.payload,
+        json!({"match_id": "m", "back_to_room": true, "result": "won", "opponents_left": false})
+    );
+    assert!(!service.finish_failed(id, http::CommandFailure::Rejected(0x8000_4005), now));
+    let first_retry = service.finishing.as_ref().expect("retried finish");
+    assert_eq!(
+        first_retry.payload,
+        json!({"match_id": "m", "back_to_room": true, "result": "won"})
+    );
+    assert_eq!(
+        first_retry.next_attempt, now,
+        "schema-adaptation retry after stripping opponents_left must run immediately without 2s backoff"
+    );
+    assert!(
+        service.back_to_room,
+        "spawned service keeps back_to_room so poll_spawned_exit never sends leave after finish"
+    );
+    // An older lobby that also refuses `back_to_room` strips it cleanly on the next retry
+    // and returns true to signal that the room will not be kept.
+    assert!(service.finish_failed(id, http::CommandFailure::Rejected(0x8000_4005), now));
+    let second_retry = service.finishing.as_ref().expect("second retried finish");
+    assert_eq!(
+        second_retry.payload,
+        json!({"match_id": "m", "result": "won"})
+    );
+    assert_eq!(second_retry.next_attempt, now);
+}
+
+#[test]
+fn spawned_exit_cleanup_handles_rematch_pending_abort_resume_and_quick_match() {
+    use crate::app::external_launch::ExternalMatchResult;
+    use super::match_start::begin_spawned_exit_cleanup;
+
+    let now = Instant::now();
+    let pending = |match_id: &str, resume_pings: Option<Vec<i32>>| PendingStart {
+        match_id: match_id.into(),
+        host_name: "Host".into(),
+        transport: None,
+        deadline: now + Duration::from_secs(30),
+        relay_acknowledged: false,
+        relay_reported: false,
+        probes_started: false,
+        latencies_reported: false,
+        resume_pings,
+        report: None,
+    };
+
+    // 1. Admitted custom room match (`back_to_room=true`) sends finish with back_to_room and result.
+    let (mut service, _in, _out) = control_service(Some("m-admitted"));
+    service.spawned = true;
+    service.back_to_room = true;
+    begin_spawned_exit_cleanup(&mut service, ExternalMatchResult::Won, true, now);
+    assert_eq!(
+        service.finishing.as_ref().expect("finish").payload,
+        json!({"match_id": "m-admitted", "back_to_room": true, "result": "won", "opponents_left": true})
+    );
+    assert!(service.leaving.is_none());
+
+    // 2. Fresh custom room start failing/closing during admission aborts pending via finish without leave.
+    let (mut service, _in, _out) = control_service(None);
+    service.spawned = true;
+    service.back_to_room = true;
+    service.pending = Some(pending("m-pending", None));
+    begin_spawned_exit_cleanup(&mut service, ExternalMatchResult::Quit, false, now);
+    assert!(service.pending.is_none());
+    assert_eq!(
+        service.finishing.as_ref().expect("pending abort finish").payload,
+        json!({"match_id": "m-pending", "back_to_room": true, "result": "quit", "opponents_left": false})
+    );
+    assert!(service.leaving.is_none());
+
+    // 3. Resumed custom room start failing/closing during admission must NOT forfeit via finish or leave.
+    let (mut service, _in, _out) = control_service(None);
+    service.spawned = true;
+    service.back_to_room = true;
+    service.pending = Some(pending("m-resumed", Some(vec![24, 32])));
+    begin_spawned_exit_cleanup(&mut service, ExternalMatchResult::Quit, false, now);
+    assert!(service.pending.is_none());
+    assert!(service.finishing.is_none());
+    assert!(service.leaving.is_none());
+
+    // 4. Custom room after start_rejected (no match_id, no pending) exits without leaving the room.
+    let (mut service, _in, _out) = control_service(None);
+    service.spawned = true;
+    service.back_to_room = true;
+    begin_spawned_exit_cleanup(&mut service, ExternalMatchResult::Quit, false, now);
+    assert!(service.finishing.is_none());
+    assert!(service.leaving.is_none());
+
+    // 5. Quick Match (`back_to_room=false`) failed admission sends leave.
+    let (mut service, _in, _out) = control_service(None);
+    service.spawned = true;
+    service.back_to_room = false;
+    begin_spawned_exit_cleanup(&mut service, ExternalMatchResult::Quit, false, now);
+    assert!(service.finishing.is_none());
+    assert!(service.leaving.is_some());
+
+    // 6. Spawned watch sends neither finish nor leave.
+    let (mut service, _in, _out) = control_service(Some("m-watch"));
+    service.spawned = true;
+    service.spawned_watch = Some("m-watch".into());
+    begin_spawned_exit_cleanup(&mut service, ExternalMatchResult::Quit, false, now);
+    assert!(service.finishing.is_none());
+    assert!(service.leaving.is_none());
+}

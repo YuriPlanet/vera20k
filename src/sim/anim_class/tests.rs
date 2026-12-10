@@ -974,7 +974,9 @@ fn anim_store_saves_as_before_and_notes_every_hand_out() {
     )
     .unwrap();
     let store = &mut sim.substrate.anims;
-    let former = Former(&store.anims);
+    let as_btree: BTreeMap<AnimId, AnimObject> =
+        store.iter().map(|(&id, a)| (id, a.clone())).collect();
+    let former = Former(&as_btree);
     assert_eq!(
         crate::util::save_codec::serialize(&*store).unwrap(),
         crate::util::save_codec::serialize(&former).unwrap()

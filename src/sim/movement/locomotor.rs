@@ -17,19 +17,7 @@ use crate::sim::movement::slope_transition::SlopeTransitionState;
 ///
 /// Affects occupancy checks, rendering, and targeting. Ground units block
 /// ground cells; air units occupy the air layer and can fly over obstacles.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub enum MovementLayer {
-    /// Standard ground surface.
-    Ground,
-    /// Elevated bridge deck above the ground/water layer.
-    Bridge,
-    /// Airborne (aircraft, jumpjets at altitude).
-    Air,
-    /// Burrowed underground (tunnel units).
-    Underground,
-}
+pub use crate::sim::sim_geo::MovementLayer;
 
 /// Derived test view of Fly height versus target ([`LocomotorState::air_phase`]).
 /// This is neither serialized controller state nor native takeoff/landing flags.
@@ -175,7 +163,13 @@ impl LocomotorState {
     ) {
         match &mut self.runtime_payload {
             LocomotorRuntimePayload::Jumpjet(runtime) => {
-                runtime.link(jumpjet_params.unwrap_or(&obj.jumpjet_params))
+                runtime.link(jumpjet_params.unwrap_or(&obj.jumpjet_params));
+                runtime.set_type_flags(
+                    obj.jumpjet_climb_ignore_building,
+                    obj.jumpjet_rotate_on_crash,
+                    obj.jumpjet_allow_layer_deviation,
+                    obj.jumpjet_crash_rot,
+                );
             }
             LocomotorRuntimePayload::Hover(runtime) => runtime.link(obj.turret_rot),
             LocomotorRuntimePayload::Fly(runtime) => runtime.link(
@@ -563,14 +557,22 @@ impl LocomotorState {
         }
     }
 
-    pub(crate) fn jumpjet_runtime_mut(
-        &mut self,
-    ) -> Option<&mut super::jumpjet_movement::JumpjetRuntime> {
+    pub fn jumpjet_runtime_mut(&mut self) -> Option<&mut super::jumpjet_movement::JumpjetRuntime> {
         match (self.kind, &mut self.runtime_payload) {
             (LocomotorKind::Jumpjet, LocomotorRuntimePayload::Jumpjet(state)) => {
                 Some(state.as_mut())
             }
             _ => None,
+        }
+    }
+
+    /// Phobos firing hook: aim the active Jumpjet locomotor at a target.
+    pub(crate) fn aim_jumpjet_facing(&mut self, facing: u16, frame: u32) -> bool {
+        match (self.active_kind(), &mut self.runtime_payload) {
+            (LocomotorKind::Jumpjet, LocomotorRuntimePayload::Jumpjet(state)) => {
+                state.aim_facing(facing, frame)
+            }
+            _ => false,
         }
     }
 
@@ -805,7 +807,7 @@ impl LocomotorState {
     }
 
     /// The suspended object a piggyback displaced, with any stash of its own.
-    pub(crate) fn piggyback(&self) -> &Option<StashedLocomotor> {
+    pub fn piggyback(&self) -> &Option<StashedLocomotor> {
         &self.piggyback
     }
 
@@ -920,7 +922,7 @@ impl LocomotorState {
     }
 
     /// The type's `MovementZone=`.
-    pub(crate) fn movement_zone(&self) -> MovementZone {
+    pub fn movement_zone(&self) -> MovementZone {
         self.movement_zone
     }
 
@@ -940,3 +942,14 @@ impl LocomotorState {
 #[cfg(all(test, tests_sim_movement))]
 #[path = "locomotor_tests.rs"]
 mod locomotor_tests;
+
+#[cfg(any(test, feature = "test-support"))]
+impl LocomotorState {
+    /// [`Self::set_walk_destination`] for a fixture.
+    pub fn set_walk_destination_for_test(
+        &mut self,
+        coord: Option<crate::sim::components::DriveCoord>,
+    ) {
+        self.set_walk_destination(coord)
+    }
+}

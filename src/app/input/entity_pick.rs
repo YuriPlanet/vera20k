@@ -1417,7 +1417,7 @@ fn entities_in_rect(
 ) -> Vec<u64> {
     let entities = source.entities();
     let control = source.selection_control();
-    encounter_order
+    let covered: Vec<u64> = encounter_order
         .iter()
         .filter_map(|entity| {
             let entity = entities.get(*entity)?;
@@ -1445,7 +1445,29 @@ fn entities_in_rect(
             }
             Some(entity.stable_id())
         })
-        .collect()
+        .collect();
+    units_over_buildings(covered, entities, rules)
+}
+
+/// VERA `PerFactoryQueues=yes` (docs/en/multi-factory-production.md):
+/// a box that covers any unit selects only the units, so dragging over an
+/// army near the base never picks up the factories.
+fn units_over_buildings(
+    mut covered: Vec<u64>,
+    entities: &EntityStore,
+    rules: Option<&RuleSet>,
+) -> Vec<u64> {
+    let structure = |id: &u64| {
+        entities
+            .get(*id)
+            .is_some_and(|entity| entity.category() == EntityCategory::Structure)
+    };
+    if rules.is_some_and(|rules| rules.general.per_factory_queues)
+        && covered.iter().any(|id| !structure(id))
+    {
+        covered.retain(|id| !structure(id));
+    }
+    covered
 }
 
 /// Shared prefix of Techno6FC030, used by band, TypeSelect and N/M.
@@ -1488,6 +1510,13 @@ fn entities_in_rect(
 /// Center (`GameEntity::deactivated`, owned by `sim::powered_unit`), never
 /// raised by an infantry deploy toggle or an ordinary MCV deploy: a GI in its
 /// deploy animation stays band-selectable.
+///
+/// The docked clause is YR's (`0x006FC05D..0x006FC07E`, CellClass::GetBuilding
+/// `0x0047C520` on the object's cell). RA2 mode admits the docked object:
+/// game.exe has no Techno6FC030 counterpart, and its band callback
+/// (`0x0049C3F0`) asks the object's selectability (vt+0x130, `0x005D54B0`
+/// for a Unit) and then selects it (`0x006C91C0`), neither with a docked
+/// test, so a tank parked on a Service Depot joins a box selection.
 pub(crate) fn selection_dynamic_prefix(
     entity: &crate::sim::game_entity::GameEntity,
     entities: &EntityStore,
@@ -1503,7 +1532,10 @@ pub(crate) fn selection_dynamic_prefix(
         && !rules
             .zip(interner)
             .and_then(|(rules, interner)| rules.object(interner.resolve(entity.type_ref())))
-            .is_some_and(|object| object.band_selectable())
+            .is_some_and(|object| {
+                object
+                    .band_selectable_in(rules.is_some_and(|rules| rules.general.per_factory_queues))
+            })
     {
         return false;
     }
@@ -1518,7 +1550,12 @@ pub(crate) fn selection_dynamic_prefix(
     if bunker_linked {
         return false;
     }
-    if entity.seldom.tether.partner().is_some()
+    // YR's docked test (0x006FC05D..0x006FC07E). RA2's band callback
+    // (game.exe 0x0049C3F0) has none: a docked object standing on a
+    // building still joins the box.
+    let ra2_admits_docked = rules.is_some_and(|rules| rules.ra2());
+    if !ra2_admits_docked
+        && entity.seldom.tether.partner().is_some()
         && building_covers_cell(entities, entity.position.rx(), entity.position.ry())
     {
         return false;
@@ -1808,6 +1845,10 @@ mod band_owner_tests;
 #[cfg(all(test, tests_app_input_d_z))]
 #[path = "entity_pick_double_click_tests.rs"]
 mod double_click_tests;
+
+#[cfg(all(test, tests_app_input_d_z))]
+#[path = "entity_pick_ra2_docked_tests.rs"]
+mod ra2_docked_tests;
 
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {

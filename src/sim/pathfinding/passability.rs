@@ -76,6 +76,7 @@ pub const MOVEMENT_ZONE_PASSABILITY: [[u8; TERRAIN_TYPE_COUNT]; ZONE_LAYER_COUNT
 /// Check if a reduced ZoneType is passable for a given MovementZone.
 ///
 /// Used by the zone flood-fill to partition the map into connectivity regions.
+#[inline]
 pub fn is_passable_for_zone(reduced_zone_type: u8, mz: MovementZone) -> bool {
     if reduced_zone_type as usize >= TERRAIN_TYPE_COUNT {
         return false;
@@ -106,6 +107,7 @@ pub fn passability_value(zone_layer: usize, reduced_zone_type: u8) -> u8 {
 /// Score-zero candidates never win and equal scores retain the lower row.
 /// The active binary's pre-table words make row `-1` absorbing; preserve that
 /// result explicitly instead of reproducing its out-of-bounds read.
+#[inline]
 pub fn combine_team_movement_zones(first: MovementZone, second: MovementZone) -> MovementZone {
     let (Some(first_row), Some(second_row)) = (first.matrix_row(), second.matrix_row()) else {
         return MovementZone::Invalid;
@@ -139,7 +141,7 @@ pub fn combine_team_movement_zones(first: MovementZone, second: MovementZone) ->
     best
 }
 
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
+#[cfg(all(test, tests_sim_pathfinding))]
 mod tests {
     use super::*;
 

@@ -1405,7 +1405,7 @@ pub(crate) struct AresChronoWarpMachine {
 /// The running ChronoWarpStateMachines (Ares `SWStateMachine::Array`'s
 /// ChronoWarp entries), in registration order. Saved and hashed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresChronoWarps {
+pub struct AresChronoWarps {
     machines: Vec<AresChronoWarpMachine>,
 }
 
@@ -2354,4 +2354,33 @@ fn ares_warp_target_in_playfield(
     let claimed =
         destinations_in_playfield(playfield_bounds, terrain, target, shifted, &dest_cells);
     (shifted, claimed)
+}
+
+/// Supply a charged Super and an already-consumed House tech-tree tail.
+#[cfg(any(test, feature = "test-support"))]
+pub fn charge_super_for_test(
+    sim: &mut crate::sim::world::Simulation,
+    owner: crate::sim::intern::InternedId,
+    name: &str,
+) -> crate::sim::intern::InternedId {
+    sim.houses.get_or_register_for_test(owner, || {
+        crate::sim::house_state::HouseState::new(owner, 0, None, true, 0, 10)
+    });
+    sim.houses
+        .get_mut(&owner)
+        .expect("supplied launcher's House")
+        .take_tech_recheck();
+    let sw_type = sim.interner.intern(name);
+    let mut instance = super::SuperWeaponInstance::new(sw_type, owner, 0);
+    instance.is_active = true;
+    instance.charge_start_tick = sim.session.binary_frame() as i32;
+    instance.charge_duration = 6300;
+    instance.charge_start_tick -= 6300;
+    instance.is_ready = true;
+    sim.super_weapons
+        .map_mut_for_test()
+        .entry(owner)
+        .or_default()
+        .insert(sw_type, instance);
+    sw_type
 }

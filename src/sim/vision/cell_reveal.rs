@@ -13,7 +13,11 @@ use crate::map::resolved_terrain::{NativeCellQuery, ROW_NEIGHBORS};
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 
-#[cfg(test)] // shared by test groups
+#[cfg(any(test, feature = "test-support"))]
+#[path = "cell_reveal_fixture.rs"]
+pub(crate) mod cell_reveal_fixture;
+
+#[cfg(all(test, tests_sim_t_z))]
 #[path = "cell_reveal_tests.rs"]
 pub(crate) mod tests;
 
@@ -107,7 +111,7 @@ impl MapCellLookup {
 /// operation is shared. Sustained sources already have an indexed lifetime,
 /// while action/weapon reveal pairs retain a transient visible observation.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MapRevealProjection {
+pub enum MapRevealProjection {
     Source,
     Transient,
     /// Map5673A0 S32=true: skip a fully initialized/open receiver first;
@@ -125,7 +129,7 @@ pub(crate) enum MapRevealProjection {
 
 /// Synchronous MapCell receiver arguments. The coordinate is read after both
 /// edge queries from the cached Cell pointer. A Dummy may have been restamped.
-pub(crate) struct MapCellNotification {
+pub struct MapCellNotification {
     pub(crate) cell: (u16, u16),
     pub(crate) fresh: bool,
     pub(crate) clean_fog: bool,
@@ -249,7 +253,7 @@ impl CellBounds {
 /// The cells one pass of a shroud-edge update must visit
 /// ([`FogState::take_edge_cells`]).
 #[derive(Debug, Default)]
-pub(crate) struct ListedEdgeCells {
+pub struct ListedEdgeCells {
     /// For the sweep, the cells that may be pending; for the refresh, the
     /// cells whose ground bits or ground frame changed.
     pub(crate) cells: Vec<(u16, u16)>,
@@ -932,7 +936,7 @@ impl OwnerVisibility {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn map_cell_edge_cache_for_test(&self, cell: (u16, u16)) -> ([i8; 2], u32) {
+    pub fn map_cell_edge_cache_for_test(&self, cell: (u16, u16)) -> ([i8; 2], u32) {
         let cache = self.map_cell_edge_cache[self.index(cell.0, cell.1).unwrap()];
         (
             cache.frames,

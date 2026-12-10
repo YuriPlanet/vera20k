@@ -93,7 +93,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::timer::CdTimer;
 use crate::sim::vision::FogState;
@@ -256,7 +256,7 @@ impl FootParasite {
     }
 
     /// The owner whose parasite is attached to this victim.
-    pub(crate) fn eater(&self) -> Option<u64> {
+    pub fn eater(&self) -> Option<u64> {
         self.eater
     }
 
@@ -518,7 +518,7 @@ impl Simulation {
             self.playfield_bounds(),
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
-            &mut self.substrate.entities,
+            &mut self.substrate.entities, &mut self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
@@ -527,7 +527,7 @@ impl Simulation {
             &mut self.scenario_rng,
             &self.fog,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_firestorm,
@@ -607,7 +607,7 @@ impl Simulation {
                     passive_scan,
                     None,
                     rules.ares_form(),
-                    rules.npatch_fixes(),
+                    rules.keeps_interrupted_burst(),
                 );
             }
             // Wasm module `TargetChanged` (`ext_modules::control`).
@@ -633,7 +633,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,
@@ -662,7 +662,7 @@ impl Simulation {
 /// its team to rejoin (`+0x434`, `Add_Member(owner, 0)` at `0x0062A759`
 /// and `0x0062A3BC`), which asks `Can_Add`; the add is left for the world
 /// caller ([`CallFollowUp::TeamAdd`](crate::sim::world::CallFollowUp::TeamAdd)).
-fn parasite_rejoin_team(call_follow_ups: &mut CallFollowUps, teams: &TeamScriptVm, owner: u64) {
+fn parasite_rejoin_team(call_follow_ups: &mut CallFollowUps, teams: &dyn TeamRoster, owner: u64) {
     if let Some(team) = teams.team_to_rejoin(owner) {
         call_follow_ups.push(crate::sim::world::CallFollowUp::TeamAdd { team, id: owner });
     }
@@ -1034,7 +1034,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &mut self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -1043,7 +1043,7 @@ impl Simulation {
                 &mut self.scenario_rng,
                 &self.fog,
                 &self.house_alliances,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 &self.map,
                 &self.ares_firestorm,
@@ -1081,7 +1081,7 @@ impl Simulation {
             self.apply_call_follow_ups(rules, effects);
             parasite_rejoin_team(
                 &mut self.substrate.call_follow_ups,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 owner,
             );
             self.apply_call_follow_ups(rules, effects);
@@ -1144,7 +1144,7 @@ fn npatch_air_eject(
     victim: u64,
     rules: &RuleSet,
 ) -> bool {
-    rules.npatch_fixes()
+    rules.keeps_air_parasite_eject_aloft()
         && entities.get(victim).is_some_and(|victim| {
             crate::sim::movement::air_movement::is_high_flying(
                 victim,
@@ -1263,7 +1263,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &mut self.substrate.entities,
+                &mut self.substrate.entities, &mut self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
@@ -1272,7 +1272,7 @@ impl Simulation {
                 &mut self.scenario_rng,
                 &self.fog,
                 &self.house_alliances,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 &self.map,
                 &self.ares_firestorm,
@@ -1317,7 +1317,7 @@ impl Simulation {
                 self.apply_call_follow_ups(rules, effects);
                 parasite_rejoin_team(
                     &mut self.substrate.call_follow_ups,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     owner,
                 );
                 self.apply_call_follow_ups(rules, effects);
@@ -1615,6 +1615,7 @@ fn parasite_unlimbo_request(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -1623,7 +1624,7 @@ fn parasite_unlimbo_request(
     rng: &mut SimRng,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -1653,7 +1654,7 @@ fn parasite_unlimbo_request(
         object_placement_scope.depth(),
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1690,7 +1691,7 @@ pub(crate) fn prepare_limbo_launch(
     entities: &mut EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &mut TeamScriptVm,
+    teams: &mut dyn TeamRoster,
     houses: &Houses,
     firer: u64,
     target: super::TargetKind,
@@ -1858,7 +1859,7 @@ impl Simulation {
             let frame = self.session.binary_frame();
             let entity = self.substrate.entities.get_mut(listener).unwrap();
             entity.parasite.eater = None;
-            if rules.npatch_fixes() {
+            if rules.ends_paralysis_with_dead_squid() {
                 entity.parasite.end_paralysis(frame);
             }
         }
@@ -1922,7 +1923,7 @@ impl Simulation {
                     passive_scan,
                     None,
                     rules.ares_form(),
-                    rules.npatch_fixes(),
+                    rules.keeps_interrupted_burst(),
                 );
             }
             // Wasm module `TargetChanged` (`ext_modules::control`).

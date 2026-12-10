@@ -43,7 +43,7 @@ pub(super) fn damage_incoming_ask<'r>(
     current_tick: u64,
 ) -> Option<DecideAsk<'r>> {
     use crate::rules::armor::{ArmorId, RETAIL_ARMOR_NAMES};
-    use vera20k_wasm_ext::decide::EVENT_DAMAGE_INCOMING;
+    use vera20k_wasm_ext_abi::decide::EVENT_DAMAGE_INCOMING;
     if !trigger_runtime.module_decides(EVENT_DAMAGE_INCOMING)
         || incoming == 0
         || event.receiver_flags.ignore_defenses
@@ -94,7 +94,7 @@ pub(super) fn damage_incoming_ask<'r>(
         .map_or(-1, |index| index as i32);
     let distance = event.distance_leptons;
     let max_damage = rules.combat_damage.max_damage;
-    let shape = move |def: &vera20k_wasm_ext::triggers::EventDef, previous: i64| {
+    let shape = move |def: &vera20k_wasm_ext_abi::triggers::EventDef, previous: i64| {
         let previous = previous.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
         let input = if def.value & 1 != 0 && previous > 0 {
             super::damage::receive::defence_divides_unfloored(previous, &divisors)

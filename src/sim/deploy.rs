@@ -27,7 +27,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -190,7 +190,7 @@ pub(crate) fn issue_order(
         &sim.house_alliances,
         &mut sim.lifecycle_test_events,
         &mut sim.sound_events,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         sim.map.zone_grid.as_ref(),
         &sim.map.path_grid,
@@ -457,7 +457,9 @@ pub fn can_deploy_slash_unload(
             // Ares 3.0 TechnoClass_CanDeploySlashUnload_Immobile
             // (1005D1C0, hook 0x700E47) also refuses a falling or
             // warping-in unit.
-            if ares && (entity.is_falling_down() || entity.is_warping_in()) {
+            if rules.refuses_deploy_while_falling()
+                && (entity.is_falling_down() || entity.is_warping_in())
+            {
                 return false;
             }
             if entity.active_tube().is_some() {
@@ -619,7 +621,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -654,7 +656,7 @@ pub(crate) fn infantry_pending_deploy_stop_callback(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -735,7 +737,7 @@ pub(crate) fn infantry_request_deploy(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -805,7 +807,7 @@ pub(crate) fn infantry_deploy_completion(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -936,7 +938,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -959,7 +961,7 @@ impl Simulation {
             // Ares 3.0 InfantryClass_Mi_Unload_Undeploy (1005CD20, hook
             // 0x51F716): this arm returns 1 after Guard instead of reaching
             // FootUnload's 450.
-            if rules.ares() {
+            if rules.undeploy_resumes_promptly() {
                 delay = 1;
             }
         } else if !crate::sim::ext_modules::deploy_allowed_ask(&self.trigger_runtime, id)
@@ -982,7 +984,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,

@@ -1,9 +1,10 @@
 # Mac signing in the Release workflow
 
 Dev builds run from `main`. Each Mac build job, Apple Silicon (`macos-arm64`) and
-Intel (`macos-x64`), creates an ad-hoc-signed staging image; the separate
-`macos-sign` job, once for each, signs its app with Developer ID, notarizes its final
-disk image, staples the ticket and verifies it. Updater tests and publication use
+Intel (`macos-x64`), creates an ad-hoc-signed staging image, and the desktop
+launcher's build (`launcher-installers.yml`) an unsigned universal one
+(`launcher-macos`); the separate `macos-sign` job, once for each, signs its app with
+Developer ID, notarizes its final disk image, staples the ticket and verifies it. Updater tests and publication use
 only those final images. Stable promotion reuses their exact bytes.
 The app is signed in a normal staging folder and then copied back onto the image;
 its signature is verified again after that copy.
@@ -16,6 +17,7 @@ credentials, does not run the app and does not modify or re-notarize the install
 
 ```sh
 python3 .github/release/macos/notarize.py verify <installer.dmg>
+python3 .github/release/macos/notarize.py verify <launcher.dmg> --app "VERA 20 000 LAUNCHER.app"
 ```
 
 The `macos-signing` GitHub environment must allow **only the exact `main` branch**

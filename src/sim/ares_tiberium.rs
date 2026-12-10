@@ -77,9 +77,11 @@ use crate::util::native_x87::MaskedX87Chop53 as X87;
 
 /// The bales of a techno's Storage (`TechnoClass+0x33C`): a harvester's
 /// hold or a slave's load.
-fn stored_bales(entity: &GameEntity) -> impl Iterator<Item = &CargoBale> {
-    entity
-        .miner()
+fn stored_bales<'a>(
+    entity: &'a GameEntity,
+    miner: Option<&'a crate::sim::miner::Miner>,
+) -> impl Iterator<Item = &'a CargoBale> {
+    miner
         .map_or(&[][..], |miner| miner.cargo())
         .iter()
         .chain(entity.seldom.slave.cargo())
@@ -415,7 +417,10 @@ pub(crate) fn ares_foot_tiberium_heal(
 impl Simulation {
     /// `TiberiumHeal=` or the TIBERIUM_HEAL ability by rank
     /// (`TechnoTypeClass::HasAbility @ 100453B0`).
-    fn tiberium_heals(entity: &crate::sim::game_entity::GameEntity, object: &ObjectType) -> bool {
+    pub(crate) fn tiberium_heals(
+        entity: &crate::sim::game_entity::GameEntity,
+        object: &ObjectType,
+    ) -> bool {
         object.tiberium_heal
             || crate::sim::combat::veterancy::has_weapon_ability(
                 entity.veterancy.rank_kind(),
@@ -479,7 +484,7 @@ pub(crate) fn ares_spill_tiberium(
     if !object.techno_combat().tiberium().tiberium_spill() {
         return;
     }
-    let stored = stored_bales(entity).count() as i32;
+    let stored = stored_bales(entity, substrate.miners.get(id)).count() as i32;
     if entity.category() == EntityCategory::Structure || stored <= 0 || session.harvester_immune() {
         return;
     }
@@ -865,6 +870,7 @@ pub(crate) struct TiberiumExplosive<'r> {
 #[must_use = "apply_area_damage the warhead's blast, then ares_tiberium_explosive_anim"]
 pub(crate) fn ares_unit_tiberium_explosive<'r>(
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &mut StringInterner,
     session: &ScenarioSession,
     map: &WorldMap,
@@ -876,7 +882,7 @@ pub(crate) fn ares_unit_tiberium_explosive<'r>(
     }
     let entity = entities.get(id)?;
     let mut amounts = vec![0i32; rules.tiberium_types.len()];
-    for bale in stored_bales(entity) {
+    for bale in stored_bales(entity, miners.get(id)) {
         if let Some(amount) = amounts.get_mut(usize::from(bale.tiberium_type.0)) {
             *amount += 1;
         }

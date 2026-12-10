@@ -6,7 +6,7 @@
 //! the line. Rows hold the `[Skirmish] SlotNN` codes, then a start and a team:
 //! `Player=side,colour,start,team`, and `Slot01=type,side,colour,start,team`
 //! for each computer row the map shows, -2 standing for Random and for no
-//! team. The options keep their `[Skirmish]` key names. `[Last Setup]` also
+//! team, and the player's side -3 for Observer. The options keep their `[Skirmish]` key names. `[Last Setup]` also
 //! says whether RA2 Mode left it (`RA2Mode=`): the two editions seat their
 //! computers on different teams, and one file serves both.
 //!
@@ -36,6 +36,10 @@ use super::{
 };
 
 pub(super) const FILE_NAME: &str = "SkirmishSetups.ini";
+/// `Player=`'s side when the player watches: the network rooms' Observer
+/// item data. Only the player's row takes it; a build from before Observer
+/// reads it as Random.
+const OBSERVER_ITEM_DATA: i32 = -3;
 const LAST_SETUP_SECTION: &str = "Last Setup";
 const NAMED_SETUP_PREFIX: &str = "Setup ";
 
@@ -233,6 +237,10 @@ fn setup_values(setup: &SkirmishSavedSetup) -> Vec<(String, String)> {
             "UpgradeCrateLimit",
             setup.session.upgrade_crate_limit.to_string(),
         ),
+        (
+            "ExtraUpgradeCrates",
+            yes_no(setup.session.extra_upgrade_crates).to_owned(),
+        ),
     ] {
         values.push((key.to_owned(), value));
     }
@@ -284,6 +292,8 @@ fn read_setup(section: &IniSection) -> Option<SkirmishSavedSetup> {
                     .read_int("UpgradeCrateLimit", i32::from(session.upgrade_crate_limit))
                     .into(),
             ),
+            extra_upgrade_crates: section
+                .read_bool("ExtraUpgradeCrates", session.extra_upgrade_crates),
         },
     })
 }
@@ -296,10 +306,13 @@ fn read_seat(tokens: &[&str]) -> SkirmishSetupSeat {
             .map_or(RANDOM_ITEM_DATA, |token| crt_atoi(token))
     };
     SkirmishSetupSeat {
-        country: menu_country_from_item_data(number(0)).map_or(
-            SkirmishCountryChoice::Random,
-            SkirmishCountryChoice::Country,
-        ),
+        country: match number(0) {
+            OBSERVER_ITEM_DATA => SkirmishCountryChoice::Observer,
+            side => menu_country_from_item_data(side).map_or(
+                SkirmishCountryChoice::Random,
+                SkirmishCountryChoice::Country,
+            ),
+        },
         color: usize::try_from(number(1)).ok(),
         start: u8::try_from(number(2))
             .map_or(LaunchStartPosition::Auto, LaunchStartPosition::Position),
@@ -311,6 +324,7 @@ fn seat_value(seat: SkirmishSetupSeat) -> String {
     let country = match seat.country {
         SkirmishCountryChoice::Random => RANDOM_ITEM_DATA,
         SkirmishCountryChoice::Country(country) => menu_country_item_data(country),
+        SkirmishCountryChoice::Observer => OBSERVER_ITEM_DATA,
     };
     let color = seat
         .color
@@ -427,6 +441,7 @@ mod tests {
                     harvester_truce: true,
                     no_harvester_auto_attack: true,
                     upgrade_crate_limit: 8,
+                    extra_upgrade_crates: true,
                 },
             },
         };

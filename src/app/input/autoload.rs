@@ -6,7 +6,7 @@
 //! a carrier produces (Foot `ClickedAction` `0x004D74E0` ->
 //! `EventClass__BuildMegaMissionEnvelope` `0x004C6860`), so every client
 //! replays exactly the same orders. Admission is the engine's own:
-//! [`crate::sim::passenger::can_enter_transport`] and
+//! [`Simulation::can_enter_transport`](crate::sim::world::Simulation::can_enter_transport) and
 //! [`crate::sim::passenger::PassengerCargo::size_fits_transport`]
 //! (`UnitClass::Receive_Radio @ 0x00737430`, message 0x0F). Nothing here
 //! mutates simulation state.

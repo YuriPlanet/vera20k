@@ -1,6 +1,6 @@
 [package]
 name = "vera20k"
-version = "0.4.8"
+version = "0.4.9"
 edition = "2024"
 license.workspace = true
 description = "Vera20k Engine — a from-scratch Rust engine for Red Alert 2: Yuri's Revenge"
@@ -11,8 +11,8 @@ publish = false
 # Separate crates so an edit recompiles only its own crate's incremental graph
 # and the crates above it: `vera20k-util` (src/util/Cargo.toml),
 # `vera20k-assets` (src/assets/Cargo.toml), `vera20k-rules`
-# (src/rules/Cargo.toml), `vera20k-core` (src/Cargo.toml: map, sim, net and
-# the headless scenario), `vera20k-i18n`
+# (src/rules/Cargo.toml), `vera20k-map` (src/map/Cargo.toml), `vera20k-core`
+# (src/Cargo.toml: sim, net and the headless scenario), `vera20k-i18n`
 # (src/i18n/Cargo.toml), `vera20k-ui` (src/ui/Cargo.toml), `vera20k-audio`
 # (src/audio/Cargo.toml), `vera20k-render` (src/render/Cargo.toml),
 # `vera20k-asset-tools` (src/asset_tools/Cargo.toml) and this package, the
@@ -20,9 +20,64 @@ publish = false
 # sits in `src/` or a module folder under it, so rustc still names every source
 # file `src/...`.
 [workspace]
-members = ["src", "src/util", "src/assets", "src/rules", "src/i18n", "src/ui", "src/audio", "src/render", "src/asset_tools", "crates/gui", "crates/wasm-ext", "services/relay-protocol", "services/relay", "android/lib_main", "android/lib_mappic"]
+members = [
+    "src",
+    "src/architecture_guards",
+    "src/util",
+    "src/assets",
+    "src/rules",
+    "src/map",
+    "src/sim/base",
+    "src/sim/pathfinding",
+    "src/sim/bridge_state",
+    "src/skirmish_launch",
+    "src/sim",
+    "src/sim/vera_commander",
+    "src/sim/ext_modules",
+    "src/net",
+    "src/headless_scenario",
+    "src/play_cli",
+    "src/i18n",
+    "src/ui",
+    "src/audio",
+    "src/render",
+    "src/asset_tools",
+    "crates/gui",
+    "crates/wasm-ext/abi",
+    "crates/wasm-ext",
+    "services/relay-protocol",
+    "services/relay",
+    "android/lib_main",
+    "android/lib_mappic",
+]
+# The Tauri desktop launcher keeps its own Cargo workspace and lockfile under
+# integrations/launcher/src-tauri so engine builds and CI do not pull in Tauri/WebKitGTK.
+exclude = ["integrations/launcher/src-tauri"]
 # Plain `cargo build`/`cargo test --lib` cover the engine and client crates.
-default-members = [".", "src", "src/util", "src/assets", "src/rules", "src/i18n", "src/ui", "src/audio", "src/render", "src/asset_tools"]
+default-members = [
+    ".",
+    "src",
+    "src/architecture_guards",
+    "src/util",
+    "src/assets",
+    "src/rules",
+    "src/map",
+    "src/sim/base",
+    "src/sim/pathfinding",
+    "src/sim/bridge_state",
+    "src/skirmish_launch",
+    "src/sim",
+    "src/sim/vera_commander",
+    "src/sim/ext_modules",
+    "src/net",
+    "src/headless_scenario",
+    "src/play_cli",
+    "src/i18n",
+    "src/ui",
+    "src/audio",
+    "src/render",
+    "src/asset_tools",
+]
 
 [workspace.package]
 # Source code: GPLv3 with Section 7 additional terms where applicable; standalone branding is All Rights Reserved (see LEGAL.md).
@@ -64,7 +119,7 @@ app-match = ["app::match_runtime"]
 app-presentation = ["app::presentation"]
 app-presentation-instances = ["app::presentation::instances"]
 app-presentation-render = ["app::presentation::render"]
-root = ["web", "entry", "architecture_guards", "browser_", "touch_hud"]
+root = ["web", "entry", "browser_", "touch_hud"]
 
 [features]
 # Browser host support; target selection still controls every platform implementation.
@@ -108,6 +163,10 @@ debug-tools = ["telemetry-dashboard", "dev-overlays", "vera20k-core/debug-tools"
 # shipped, PC-only): the recorder is on for the whole run, with no runtime
 # toggle. Enables the derived timing ledgers it reads.
 perf = ["vera20k-core/telemetry", "vera20k-render/perf"]
+# Offline nanosecond splits of the AI visit, the state hash and per-cell
+# arrival in `sim-bench --frame-profile` (core's `unit-ai-split`, which adds
+# its telemetry). A tool feature like `perf`: no build ships it.
+unit-ai-split = ["vera20k-core/unit-ai-split"]
 # A focused test build (tools/README.md, "Test groups"): with `test-focus` only
 # the test groups whose `tests-*` feature is on compile. Without it every test
 # compiles, so a plain `cargo test` is always the full suite. Neither reaches
@@ -218,8 +277,6 @@ image = { version = "0.25", default-features = false, features = ["png", "ico"] 
 rodio = { version = "0.22", default-features = false, features = ["playback"] }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
-# Identify a selected save even through a hard link or symlink.
-same-file = "1.0.6"
 # Stage a replay and its map before publishing the directory.
 tempfile = "=3.27.0"
 # platform-verifier: the updater trusts the system's certificates first
@@ -392,6 +449,15 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 1
 
+# Build scripts, proc macros and build-dependencies from the workspace, optimized:
+# today that is the members' build scripts. The client's build script hashes every
+# file under src/ into VERA20K_NETWORK_BUILD (build.rs) and reruns after any edit
+# there; unoptimized, that took 2.7-3.1 s of every client rebuild on an M4 Mac mini
+# on 2026-12-09. Dependencies' build scripts and proc macros keep the `package."*"`
+# setting above, which takes precedence. `cargo test` inherits this.
+[profile.dev.build-override]
+opt-level = 3
+
 # `cargo test` inherits the dev profile (dependencies stay at opt-level 1) but
 # compiles both workspace crates unoptimized. Measured on an M4 Mac mini on
 # 2026-09-26: incremental lib test builds fell from 78-117 s to 24-59 s, while
@@ -428,6 +494,18 @@ debug = false
 debug = false
 
 [profile.test.package.vera20k-asset-tools]
+debug = false
+
+[profile.test.package.vera20k-arch-guards]
+debug = false
+
+[profile.test.package.vera20k-skirmish-launch]
+debug = false
+
+[profile.test.package.vera20k-net]
+debug = false
+
+[profile.test.package.vera20k-play-cli]
 debug = false
 
 # Play-tests and captures after an edit: release optimization, but the

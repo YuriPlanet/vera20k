@@ -45,7 +45,7 @@ use crate::sim::slave_manager::begin_slave_hunt;
 use crate::sim::slave_manager::infantry_mission_harvest;
 use crate::sim::slave_manager::reset_slave_manager;
 use crate::sim::slave_manager::slave_master_kick_due;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::tesla_charging::acquire_adjacent_tesla_coil;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -169,7 +169,7 @@ pub(crate) fn dispatch_foot_mission(
                 .substrate
                 .entities
                 .get(id)
-                .is_some_and(crate::sim::game_entity::GameEntity::is_harvester);
+                .is_some_and(|entity| entity.is_harvester(sim.miner(id)));
         // `FootClass::Mission_Move @ 0x004D4200` keeps its cadence while the
         // NavCom is set (`0x004D4203`) or the locomotor's `Is_Moving` holds
         // (`0x004D422A`); the order itself is not an input.
@@ -313,7 +313,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 &sim.map.path_grid,
@@ -362,7 +362,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 &sim.map.path_grid,
@@ -588,7 +588,7 @@ pub(crate) fn dispatch_foot_mission(
                     &sim.fog,
                     &sim.house_alliances,
                     &sim.active_wave_links,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     &sim.houses,
                     &mut sim.scan_batch,
                     sim.map.zone_grid.as_ref(),
@@ -684,7 +684,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 &sim.map,
                 &sim.ares_firestorm,
@@ -749,7 +749,7 @@ pub(crate) fn dispatch_foot_mission(
                     &sim.house_alliances,
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     &sim.houses,
                     sim.map.zone_grid.as_ref(),
                     &sim.map.path_grid,
@@ -877,7 +877,7 @@ pub(crate) fn dispatch_foot_mission(
                         &sim.house_alliances,
                         &mut sim.lifecycle_test_events,
                         &mut sim.sound_events,
-                        &sim.team_script_vm,
+                        &*sim.team_script_vm,
                         &sim.houses,
                         sim.map.zone_grid.as_ref(),
                         &sim.map.path_grid,
@@ -1040,7 +1040,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.object_placement_scope,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 &sim.map,
                 &sim.ares_firestorm,
@@ -1075,6 +1075,7 @@ pub(crate) fn dispatch_foot_mission(
             } else if harvester_guard_override_requeues_harvest(
                 &sim.substrate.occupancy,
                 &sim.substrate.entities,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
@@ -1126,7 +1127,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 &mut sim.map,
                 &mut sim.dirty_cells,
@@ -1181,7 +1182,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.object_placement_scope,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 &sim.map,
                 &sim.ares_firestorm,
@@ -1260,7 +1261,7 @@ pub(crate) fn dispatch_foot_mission(
                             &sim.houses,
                             &sim.ext_modules,
                             actor.owner(),
-                            vera20k_wasm_ext::DOMAIN_ABILITIES,
+                            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
                         )
                 }) =>
         {
@@ -1278,7 +1279,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 &sim.map.path_grid,
@@ -1404,6 +1405,7 @@ pub(crate) fn dispatch_foot_mission(
         let _ = mission_queue_exact(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &mut sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -1465,6 +1467,303 @@ pub(super) struct MissionHandlerInput {
     pub(super) infantry_deploy_fire_stance: bool,
 }
 
+/// A due mission handler of a steady Foot that only arms its dispatch timer
+/// (zero world mutations, zero queued missions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::sim::world) enum SteadyHandler {
+    /// No mission handler is due this frame.
+    None,
+    /// Due handler returns a fixed delay without drawing RNG (Guard/Sticky with
+    /// an active rearm timer or retained DistributedFire candidates).
+    FixedDelay {
+        delay: i32,
+        /// Target entity id read while planning the handler, if any.
+        target_id: Option<u64>,
+    },
+    /// Due handler returns `rate_epilogue(rules, mission, rng)` (halved when
+    /// `half_cadence` is true).
+    Cadence {
+        mission: MissionType,
+        half_cadence: bool,
+        /// Target entity id read while planning the handler, if any.
+        target_id: Option<u64>,
+        /// NavCom entity id read by `approach_target_is_noop`, if any.
+        nav_id: Option<u64>,
+        /// True when `approach_target_is_noop` read line-of-fire / terrain /
+        /// buildings / zones so building, bridge, or zone changes earlier in
+        /// Phase 1 invalidate it.
+        reads_approach: bool,
+    },
+}
+
+/// Read-only check whether steady Foot `id`'s due mission handler only arms its
+/// dispatch timer (`Some(SteadyHandler)`), or must defer to the serial walk
+/// (`None`). Covers `Move` (while moving or with NavCom), `Guard`/`Sticky`
+/// (plain Unit, or Infantry holding an entity target without auto-deploy or
+/// sabotage), and no-op `Attack` (already in range or already moving toward its
+/// target).
+#[allow(clippy::too_many_arguments)]
+pub(in crate::sim::world) fn steady_due_handler(
+    playfield_bounds: Option<PlayfieldBounds>,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    voxel_anims: &VoxelAnimStore,
+    interner: &StringInterner,
+    type_tech_levels: &TypeTechLevels,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlay_grid: Option<&OverlayGrid>,
+    ext_modules: &ExtModules,
+    module_mission_step_active: bool,
+    overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+    entity: &crate::sim::game_entity::GameEntity,
+    object: &crate::rules::object_type::ObjectType,
+    id: u64,
+    rules: &RuleSet,
+    observe_fire_visit: bool,
+    approach_oracle_active: bool,
+) -> Option<SteadyHandler> {
+    if entity.mission.queued() != MissionId::NONE {
+        return None;
+    }
+    let frame = session.binary_frame();
+    match entity.mission.current().known()? {
+        MissionType::Move => {
+            if !(entity.navigation.nav_com().is_some()
+                || crate::sim::movement::motion_query::is_moving(entity) == Some(true))
+            {
+                return None;
+            }
+            let pure = match entity.category() {
+                EntityCategory::Unit => {
+                    !entity.is_deployed()
+                        && entity.door_phase() == crate::sim::door::DoorPhase::ClosedStable
+                }
+                EntityCategory::Infantry => !entity.infantry_deploy_doing(),
+                _ => false,
+            };
+            pure.then_some(SteadyHandler::Cadence {
+                mission: MissionType::Move,
+                half_cadence: false,
+                target_id: None,
+                nav_id: None,
+                reads_approach: false,
+            })
+        }
+        mission @ (MissionType::Guard | MissionType::Sticky) => {
+            if module_mission_step_active {
+                return None;
+            }
+            let latches = entity.seldom.building_entry;
+            if latches.should_enter_absorber()
+                || latches.should_enter_occupiable()
+                || latches.should_enter_nearest_occupiable()
+            {
+                return None;
+            }
+            match entity.category() {
+                EntityCategory::Unit => {
+                    if slave_managers.get(id).is_some()
+                        || object.harvester
+                        || crate::sim::mcv_deploy::guard_queues_unload(
+                            entities,
+                            interner,
+                            session,
+                            houses,
+                            ext_modules,
+                            id,
+                            rules,
+                        )
+                    {
+                        return None;
+                    }
+                }
+                EntityCategory::Infantry => {
+                    if observe_fire_visit {
+                        return None;
+                    }
+                    if entity.infantry_deploy_doing() || entity.attack_target.target().is_none() {
+                        return None;
+                    }
+                    let auto_deploy_skips = !object.deployer
+                        || !object.deploy_fire
+                        || object.undeploy_delay > -1
+                        || entity.navigation.nav_com().is_some()
+                        || houses.get(&entity.owner()).is_none_or(|house| {
+                            house.is_controlled_by_human(session.rule_policy())
+                                || module_claims(
+                                    houses,
+                                    ext_modules,
+                                    entity.owner(),
+                                    vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
+                                )
+                                || (entity.mission.mission_start_frame() as i32).wrapping_add(
+                                    house.difficulty_value(
+                                        house.ai_rules(rules).ai_auto_deploy_frame_delay(),
+                                    ),
+                                ) >= frame as i32
+                        })
+                        || deploy_shim_desolator(object, rules.ares());
+                    if !auto_deploy_skips
+                        || guard_queues_sabotage(
+                            entities,
+                            interner,
+                            session,
+                            houses,
+                            ext_modules,
+                            id,
+                            rules,
+                        )
+                    {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+            let target_id = if let Some(target) = entity.attack_target.target() {
+                if object.hover_attack
+                    && crate::sim::movement::air_movement::current_fly_height(
+                        entity,
+                        resolved_terrain,
+                    ) == 0
+                {
+                    return None;
+                }
+                match target {
+                    crate::sim::combat::TargetKind::Entity(tid) => {
+                        if !entities.contains(tid) {
+                            return None;
+                        }
+                        Some(tid)
+                    }
+                    crate::sim::combat::TargetKind::Cell(..) => None,
+                }
+            } else {
+                // Only Units reach here (Infantry requires a target above).
+                if super::target_scan::weapon_at_index(entities, interner, rules, id, 1)
+                    .and_then(|weapon| rules.weapon_warhead(weapon))
+                    .is_some_and(|warhead| warhead.electric_assault)
+                {
+                    return None;
+                }
+                None
+            };
+            let rearm = entity.seldom.rearm_timer.remaining(frame as i32);
+            if rearm != 0 {
+                return Some(SteadyHandler::FixedDelay {
+                    delay: rearm,
+                    target_id,
+                });
+            }
+            if !entity.distributed_fire_candidates().is_empty() && object.distributed_fire {
+                return Some(SteadyHandler::FixedDelay {
+                    delay: 0,
+                    target_id,
+                });
+            }
+            Some(SteadyHandler::Cadence {
+                mission,
+                half_cadence: false,
+                target_id,
+                nav_id: None,
+                reads_approach: false,
+            })
+        }
+        MissionType::Attack => {
+            if module_mission_step_active {
+                return None;
+            }
+            let target = entity.attack_target.target()?;
+            let target_id = match target {
+                crate::sim::combat::TargetKind::Entity(tid) => {
+                    if !entities.contains(tid) {
+                        return None;
+                    }
+                    Some(tid)
+                }
+                crate::sim::combat::TargetKind::Cell(..) => None,
+            };
+            match entity.category() {
+                EntityCategory::Unit => {}
+                EntityCategory::Infantry => {
+                    if entity.infantry_deploy_doing()
+                        || c4_sabotage_building(entities, interner, id, rules).is_some()
+                        || computer_capture_building(
+                            playfield_bounds,
+                            entities,
+                            interner,
+                            type_tech_levels,
+                            session,
+                            alliances,
+                            houses,
+                            resolved_terrain,
+                            ext_modules,
+                            id,
+                            rules,
+                        )
+                        .is_some()
+                    {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+            if (object.hover_attack
+                && crate::sim::movement::air_movement::current_fly_height(entity, resolved_terrain)
+                    == 0)
+                || entity.seldom.tesla_charger.is_active()
+            {
+                return None;
+            }
+            if !crate::sim::movement::approach_target_is_noop(
+                occupancy,
+                entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                session,
+                alliances,
+                houses,
+                zone_grid,
+                resolved_terrain,
+                overlay_grid,
+                id,
+                rules,
+                overlay_registry,
+                approach_oracle_active,
+            ) {
+                return None;
+            }
+            let nav_id = match entity.navigation.nav_com() {
+                Some(crate::sim::components::NavTargetRef::Object { id: nid }) => Some(nid),
+                _ => None,
+            };
+            let half_cadence = foot_dispatch_in_cadence_band(
+                entities,
+                voxel_anims,
+                interner,
+                terrain_objects,
+                resolved_terrain,
+                rules,
+                id,
+            );
+            Some(SteadyHandler::Cadence {
+                mission: MissionType::Attack,
+                half_cadence,
+                target_id,
+                nav_id,
+                reads_approach: true,
+            })
+        }
+        _ => None,
+    }
+}
+
 /// The handler result is evaluated before the one common MissionClass timer
 /// write, which prevents branch-local epilogues from double-rearming it.
 #[derive(Debug, Clone, Copy)]
@@ -1521,7 +1820,7 @@ fn infantry_automatic_guard_delay(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -1551,7 +1850,7 @@ fn infantry_automatic_guard_delay(
             houses,
             ext_modules,
             actor.owner(),
-            vera20k_wasm_ext::DOMAIN_ABILITIES,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         )
         || !object.deployer
         || !object.deploy_fire
@@ -1716,7 +2015,7 @@ fn infantry_idle_guard_pick(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     ext_modules: &ExtModules,
     id: u64,
@@ -1735,7 +2034,7 @@ fn infantry_idle_guard_pick(
         houses,
         ext_modules,
         entity.owner(),
-        vera20k_wasm_ext::DOMAIN_FORCES,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
     );
     let area_guard = if !human && !teamed && !claimed {
         house.is_some_and(|house| house.current_iq() >= rules.general.iq_guard_area)
@@ -1764,12 +2063,12 @@ fn infantry_idle_guard_pick(
 }
 
 /// [`infantry_idle_guard_pick`] for `id`, for the Wasm module tests.
-#[cfg(test)]
-pub(crate) fn infantry_idle_guard_pick_for_test(
+#[cfg(any(test, feature = "test-support"))]
+pub fn infantry_idle_guard_pick_for_test(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     ext_modules: &ExtModules,
     id: u64,
@@ -1842,7 +2141,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.interner,
                 &self.session,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 &self.ext_modules,
                 id,
@@ -1884,7 +2183,7 @@ impl Simulation {
 /// ([`crate::sim::aircraft::enter_idle_mode_for`]) and Building `0x0044D6A0`
 /// ([`crate::sim::world::world_spawn::building_enter_idle_mode`]). Unlimbo's `(1, 1)` is
 /// [`techno_unlimbo_idle_mode`].
-pub(crate) fn enter_idle_mode(
+pub fn enter_idle_mode(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,
@@ -1907,6 +2206,7 @@ pub(crate) fn enter_idle_mode(
         Some(EntityCategory::Structure) => building_enter_idle_mode(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             sim.object_placement_scope.depth(),
             sim.buildup_bypass,
@@ -1939,7 +2239,7 @@ pub(crate) fn enter_idle_mode(
 /// RESIDUALS, beside those on [`foot_enter_idle_mode_selection`]:
 /// - a Harvester or Weeder vehicle takes its own arm (`0x00738BD8`,
 ///   `Simulation::unit_enter_idle_mode`).
-pub(crate) fn techno_unlimbo_idle_mode(
+pub fn techno_unlimbo_idle_mode(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,
@@ -1965,6 +2265,7 @@ pub(crate) fn techno_unlimbo_idle_mode(
             building_enter_idle_mode(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &sim.interner,
                 sim.object_placement_scope.depth(),
                 sim.buildup_bypass,
@@ -2240,7 +2541,7 @@ fn hunt_march_on_player(
             houses,
             ext_modules,
             entity.owner(),
-            vera20k_wasm_ext::DOMAIN_FORCES,
+            vera20k_wasm_ext_abi::DOMAIN_FORCES,
         )
     }) {
         return;
@@ -2402,7 +2703,7 @@ fn hunt_infantry_arm(
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.zone_grid.as_ref(),
             &sim.map.path_grid,
@@ -2431,6 +2732,7 @@ fn hunt_infantry_arm(
     if mission_ready_to_commence(
         &sim.substrate.occupancy,
         &sim.substrate.entities,
+        &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -2609,7 +2911,7 @@ fn computer_capture_building(
             houses,
             ext_modules,
             entity.owner(),
-            vera20k_wasm_ext::DOMAIN_ABILITIES,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         )
     {
         return None;
@@ -2665,6 +2967,7 @@ fn area_guard_post_off_building(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
@@ -2706,11 +3009,11 @@ fn area_guard_post_off_building(
         building_owner,
     ) || owner_is_human(session, houses, owner)
         // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
-        || module_claims(houses, ext_modules, owner, vera20k_wasm_ext::DOMAIN_FORCES)
+        || module_claims(houses, ext_modules, owner, vera20k_wasm_ext_abi::DOMAIN_FORCES)
         || houses
             .get(&owner)
             .is_some_and(|house| house.commander_controls_units(rules))
-        || (entity.category() == EntityCategory::Unit && entity.is_harvester())
+        || (entity.category() == EntityCategory::Unit && entity.is_harvester(miners.get(id)))
     {
         return;
     }
@@ -2809,6 +3112,7 @@ fn area_guard_scan_point(
 /// leash drops are not foreseen; those objects scan live, if at all.
 pub(super) fn foot_area_guard_scan_ahead(
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -2822,7 +3126,7 @@ pub(super) fn foot_area_guard_scan_ahead(
     if entity.mission.current().known() != Some(MissionType::AreaGuard)
         || entity.attack_target.target().is_some()
         || entity.infantry_deploy_doing()
-        || entity.is_harvester()
+        || entity.is_harvester(miners.get(id))
         || !foot_mission_handler_due(entities, id, session.binary_frame())
     {
         return None;
@@ -2936,6 +3240,7 @@ pub(super) fn evaluate_foot_area_guard(
         &sim.substrate.occupancy,
         &sim.substrate.raw_cell_occupation,
         &mut sim.substrate.entities,
+        &sim.substrate.miners,
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
@@ -2949,12 +3254,9 @@ pub(super) fn evaluate_foot_area_guard(
         rules,
         id,
     );
-    if sim
-        .substrate
-        .entities
-        .get(id)
-        .is_some_and(|entity| entity.category() == EntityCategory::Unit && entity.is_harvester())
-    {
+    if sim.substrate.entities.get(id).is_some_and(|entity| {
+        entity.category() == EntityCategory::Unit && entity.is_harvester(sim.miner(id))
+    }) {
         // Foot4D6D34..4D6D68: Queue(Harvest,0), unconditional Commence,
         // then Scenario RandomRanged(1,10)+1. Commence is deliberately not
         // gated by ReadyToCommence; the shared dispatcher writes this delay
@@ -3443,7 +3745,7 @@ fn guard_queues_sabotage(
     if entity.category() != EntityCategory::Infantry
         || owner_is_human(session, houses, entity.owner())
         // A house whose `Abilities` a Wasm module claims (RFC 0001 6i).
-        || module_claims(houses, ext_modules, entity.owner(), vera20k_wasm_ext::DOMAIN_ABILITIES)
+        || module_claims(houses, ext_modules, entity.owner(), vera20k_wasm_ext_abi::DOMAIN_ABILITIES)
         || entity.mission.current().known() == Some(MissionType::Sabotage)
         || !interner.object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
@@ -3586,6 +3888,7 @@ fn hover_attack_reanchor(
 fn harvester_guard_override_requeues_harvest(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -3596,7 +3899,7 @@ fn harvester_guard_override_requeues_harvest(
     let Some(entity) = entities.get(id) else {
         return false;
     };
-    let Some(miner) = entity.miner() else {
+    let Some(miner) = miners.get(id) else {
         return false;
     };
     let Some(unit_type) = interner.object_type(entity.type_ref(), rules) else {
@@ -3615,7 +3918,7 @@ fn harvester_guard_override_requeues_harvest(
             houses,
             ext_modules,
             entity.owner(),
-            vera20k_wasm_ext::DOMAIN_PRODUCTION,
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
         ) {
             return false;
         }

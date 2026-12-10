@@ -230,7 +230,7 @@ pub(crate) fn cell_ground_coord(
 /// gives for `(rx, ry)`, as [`cell_ground_coord`] looks it up. FireAt,
 /// Bullet::Fire and the final impact ladder all read this aim,
 /// independently of walkability.
-pub(crate) fn cell_target_coord(
+pub fn cell_target_coord(
     terrain: Option<&ResolvedTerrainGrid>,
     rx: u16,
     ry: u16,
@@ -346,7 +346,7 @@ impl ProjectileTarget {
 
     /// Stable identity of a represented Object pointer. IDs are unique across
     /// stores; retaining the enum kind still controls coordinate dispatch.
-    pub(crate) fn object_id(self) -> Option<u64> {
+    pub fn object_id(self) -> Option<u64> {
         match self {
             Self::Entity(id) | Self::Terrain(id) => Some(id),
             Self::Cell { .. } | Self::None | Self::DummyCell => None,
@@ -1816,7 +1816,7 @@ impl ProjectileAdvanceResult {
 /// store, which notes it in a touch log.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectileStore {
-    projectiles: BTreeMap<u64, Projectile>,
+    projectiles: crate::util::dense_id_map::DenseIdMap<Projectile>,
     /// Original process vector89DE18: enrollment order, independently of
     /// Bullet storage/Logic order. Duplicate InitScalable calls append twice.
     scalable_members: Vec<u64>,

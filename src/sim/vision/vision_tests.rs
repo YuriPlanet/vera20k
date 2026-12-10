@@ -905,4 +905,21 @@ fn source_release_and_zero_sight_gate_preserve_original_cached_metadata() {
         "native client cache metadata survives the snapshot round trip"
     );
     assert_eq!(cache_hash(&restored), cache_hash(&world.fog));
+    // Deserialized FogState starts unseeded so all_source_sight_viewers_in falls
+    // back safely until begin_sight_frame seeds sight_source_viewers_seen.
+    let mut restored = restored;
+    let other_viewer = world.interner.intern("Russians");
+    assert!(
+        !restored.all_source_sight_viewers_in(&[owner]),
+        "unseeded deserialized FogState must fall back rather than assume clients cover sight_sources"
+    );
+    let _ = restored.begin_sight_frame(&world.substrate.entities, world.map.path_grid.as_deref());
+    assert!(
+        restored.all_source_sight_viewers_in(&[owner]),
+        "seeded FogState recognizes owner covers all sight_sources"
+    );
+    assert!(
+        !restored.all_source_sight_viewers_in(&[other_viewer]),
+        "seeded FogState detects a viewer missing from clients"
+    );
 }

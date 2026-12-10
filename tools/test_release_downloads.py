@@ -118,6 +118,39 @@ class ReleaseDownloadsTests(unittest.TestCase):
         self.assertEqual(files["linux-arm64"]["name"], name)
         self.assertEqual((self.root / "objects" / files["linux-arm64"]["key"]).read_bytes(), data)
 
+    def add_asset(self, name):
+        data = (name + "\n").encode()
+        (self.root / "assets" / name).write_bytes(data)
+        assets = self.config["release"]["assets"]
+        assets.append({"id": len(assets) + 1, "name": name, "size": len(data),
+                       "digest": "sha256:" + hashlib.sha256(data).hexdigest(), "state": "uploaded"})
+
+    def test_a_release_with_the_launcher_keeps_its_installers_on_github(self):
+        launcher = ["vera20k-launcher-0.2.2-windows-x64-setup.exe", "vera20k-launcher-0.2.2-macos-universal.dmg",
+                    "vera20k-launcher-0.2.2-linux-x64.deb"]
+        for name in launcher:
+            self.add_asset(name)
+        result = self.run_publisher()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        files = json.loads((self.root / "objects/latest.json").read_text())["files"]
+        self.assertEqual(set(files), {"windows", "macos", "linux"})
+        self.assertFalse([args for tool, args in self.calls() if any("launcher" in arg for arg in args)],
+                         "the launcher's installers are neither downloaded nor mirrored")
+        # All three or none: a release missing one stops before any write.
+        for missing in launcher:
+            with self.subTest(missing=missing):
+                shutil.rmtree(self.root / "objects")
+                (self.root / "objects").mkdir()
+                original = json.loads(json.dumps(self.config))
+                self.config["release"]["assets"] = [asset for asset in self.config["release"]["assets"]
+                                                    if asset["name"] != missing]
+                writes = len(self.puts())
+                result = self.run_publisher()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("exactly its published stable installers", result.stderr)
+                self.assertEqual(len(self.puts()), writes)
+                self.config = original
+
     def test_signed_manifest_lists_the_release_pages_changes(self):
         # As .github/release/notes.sh writes it, saved from GitHub's editor.
         body = ("### Changes since v0.2.1\n\n- Play online through Internet → Custom Match.\n"

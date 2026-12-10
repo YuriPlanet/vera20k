@@ -36,16 +36,19 @@ it lacks the export.
 ## Probe
 
 ```sh
-vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] [--room <room-file> [--service-url <lobby>]]
+vera20k --probe [--ra2-dir <dir>] [--map <map-file>] [--mod <folder> | --no-mod] [--ares Auto|On|Off] [--lang <tag>] [--room <room-file> [--service-url <lobby>]]
 ```
 
 It reports the multiplayer `version` (`[Settings] ExpectedVersion`) and its parts
 (`build_identity`, as [Version](#version) prints it), the default mode's `rules_digest` (`ExpectedRulesDigest`) and every loaded
-mode's digest in `game_modes`, the `map` given (`file`, `byte_length`, `source_sha256` for
-`ExpectedMapDigest`, `effective_digest`) and its `max_start_waypoints`, the `Side=` values
-(`countries`), the `Color=` values (`colors`), the `campaigns` a single-player launch may start
-(each mission's `scenario`, `name` and the `briefing` text the game shows, empty when it has none),
-and `"generate_map": true` when the build has the random-map command below. A build without it
+mode's digest in `game_modes`, the `map` given (`file`, `byte_length`, `digest` for the room's
+`map_metadata.digest`, `source_sha256` for `ExpectedMapDigest`, `effective_digest`) and its
+`max_start_waypoints`, the `Side=` values (`countries`), the `Color=` values (`colors`), the
+`campaigns` a single-player launch may start (each mission's `scenario`, `name` and the `briefing`
+text the game shows, empty when it has none), the official 2-player Yuri's Revenge retail maps from
+`missionsmd.pkt` eligible for Quick Match (`quick_match_maps`, `{file, name}` in catalog order;
+empty in classic RA2 mode and on standalone client installs), and `"generate_map": true` when the
+build has the random-map command below. A build without it
 lacks the field and would start the game for `--generate-map`, so check it first.
 `max_offline_houses` is the most houses a launch with one human and no `[Relay]` section seats,
 120, as offline Skirmish does: `AIPlayers` up to 119, AI rows `Multi2` to `Multi120`, starts
@@ -53,10 +56,19 @@ lacks the field and would start the game for `--generate-map`, so check it first
 houses, with starts and teams 0 to 29. A build that lacks the field seats 30 in every launch.
 `"shared_starts": true` says the build reads [shared starts](#shared-starts); a build without it
 lacks the field and refuses a shared start. `"cooperative_shared_starts": true` says it reads them
-in Cooperative too; a build without that field refuses one there.
+in Cooperative too; a build without that field refuses one there. `"spectators_alone": true` says it
+starts a launch in which every human [watches](#spectators) two or more AI, with or without
+`[Relay]`; a build without it refuses such a single-player launch. `"house_bots": true` says it
+seats [bot modules](#bot-seats), and `bots` lists the
+installation's Bots folder (`file` and `sha256` of each); a build without them lacks both fields
+and refuses `[HouseBots]`.
 The game folder comes from `config.toml` unless `--ra2-dir` names one, the mod from `config.toml`
 unless `--mod` or `--no-mod` chooses, the Ares setting from VERA.INI unless `--ares` names the
-one `spawn.ini`'s `[Settings] Ares=` will, and [RA2 Mode](ra2-mode.md) from VERA.INI or `-ra2`, as
+one `spawn.ini`'s `[Settings] Ares=` will, the interface language (which translates `countries`'s
+labels and `campaigns`'s titles, descriptions and briefings via VERA's language files and mod
+`strings.ini` / `strings.<tag>.ini`) from VERA.INI or the system locale unless `--lang` names a
+language tag such as `zh-CN` (regional/script tags such as `zh-Hans-CN` or `de-DE` match the closest
+installed language, and unknown tags fall back to `en`), and [RA2 Mode](ra2-mode.md) from VERA.INI or `-ra2`, as
 the game takes it; `--generate-map` takes RA2 Mode the same way. In the browser, `probe(map_name)` returns the same JSON
 text. With `--room` the probe also reports `room`, what the game will tell an
 [online room](#online-rooms).
@@ -87,8 +99,8 @@ agree.
            "sections":["General","NUKE"],"sections_more":0}],
  "settings":{"terrain_deformation":false,"superweapon_limit":0,"ares":"auto","ares_mix":false,
              "ini_roots_stock":true,"mod":null,
-             "ini":{"VERA":{"Ares":"Auto","Kratos":"Auto","NPatch":"Auto","Phobos":"Auto",
-                            "RA2Mode":"no","SuperweaponLimit":"0",
+             "ini":{"VERA":{"Ares":"Auto","FixOriginalBugs":"no","Kratos":"Auto",
+                            "NPatch":"Auto","Phobos":"Auto","RA2Mode":"no","SuperweaponLimit":"0",
                             "TerrainDeformation":"no","WasmBudget":"0"}}},
  "mod_check":null}
 ```
@@ -147,7 +159,9 @@ decision.
   While the switch is off, the field is omitted.
   `settings.ini` lists the effective launch settings in VERA.INI form, including defaults.
   The `[VERA]` keys are `Ares`, `Kratos`, `NPatch`, `Phobos`, `RA2Mode`,
-  `TerrainDeformation`, `SuperweaponLimit` and `WasmBudget`. A launcher can show
+  `TerrainDeformation`, `SuperweaponLimit`, `FixOriginalBugs` and `WasmBudget`. With
+  [Fix Original Gameplay Bugs](original-bug-fixes.md) on, the settings also carry
+  `fix_original_bugs: true`; while it is off, the field is omitted. A launcher can show
   a difference by section and key.
   To apply the host's settings, use the player's own probe to determine which section and key
   pairs may be written. Ignore unknown pairs. Accept only single-line scalar strings in the
@@ -190,6 +204,96 @@ first, and for Cooperative its `cooperative_shared_starts`. A [room file](#onlin
 everyone as its room does instead: there the person on the room's lowest row leads a shared
 start, with the country, colour and team the room gives them, and a computer player may stand on
 a start a person holds.
+
+## Spectators
+
+`[IsSpectator] MultiN=yes` has human `MultiN` watch: it takes no country, colour, start or team,
+so its `[SpawnLocations]` entry is left out and it is in no `[MultiN_Alliances]`. A multiplayer
+launch admits spectators beside the players, and watching two or more AI play as everyone in a VERA
+room may ([Networking](Networking.md)). A single-player launch (`PlayerCount=1`, no `[Relay]`) admits
+one too, as Skirmish's Observer does: its one human watches while two or more AI play
+(`AIPlayers=2` or more, not all on one team), and the game takes the observer's colour for it.
+The match runs until one AI, or one team of them, is left. The spectator sees no verdict, but its
+`spawn_result.json` reports its observer House's `lost`, and it names no winner. A build from
+before this refuses a single-player spectator, and says so: check the probe's
+`spectators_alone` first.
+
+A launch whose humans all watch may carry `[Relay]` too. The relay then orders the one source,
+which the lobby's certificate must mark ordered alone, as for one human against AI
+([Watching](#watching)); without the mark the relay never starts the match. Pure watchers follow
+it from the spectator's seat: the observer's sidebar and the whole map.
+
+```ini
+[Settings]
+Name=Watcher
+Scenario=spawnmap.ini
+PlayerCount=1
+AIPlayers=2
+[IsSpectator]
+Multi1=yes
+[HouseHandicaps]
+Multi2=0
+Multi3=0
+[HouseCountries]
+Multi2=0
+Multi3=8
+[HouseColors]
+Multi2=0
+Multi3=1
+```
+
+## Bot seats
+
+A computer player can be played by a bot module instead of the game's own AI
+([RFC 0001 section 6j](rfcs/0001-wasm-extension-modules.md#6j-bot-seats)): a `.wasm` file in the
+Bots folder of the player's settings folder (beside `Maps` and `Mods`; in the browser, the folder
+its page fills with `import_bot_file`, [Wasm](wasm.md#bots)). `[HouseBots] MultiN=` names
+the file for computer player `MultiN`, and `[HouseBotDigests] MultiN=` gives the SHA-256 of its
+bytes. Each seat needs both. Two seats may name the same file, and each gets its own copy of the
+bot. With a spectator, people can watch two bots play each other:
+
+```ini
+[Settings]
+Name=Watcher
+Scenario=spawnmap.ini
+PlayerCount=1
+AIPlayers=2
+[IsSpectator]
+Multi1=yes
+[HouseHandicaps]
+Multi2=1
+Multi3=1
+[HouseCountries]
+Multi2=0
+Multi3=8
+[HouseColors]
+Multi2=0
+Multi3=1
+[HouseBots]
+Multi2=rush.wasm
+Multi3=armor.wasm
+[HouseBotDigests]
+Multi2=92af3623c351a9560fe42c5f5e747d0d1f9df88ca347d6aa1894d36906a6f5f0
+Multi3=5bcd353ba5c6d65a8f5d31705c642f820c346e943f69894705144ba68994273d
+```
+
+- The file name has no folder: letters, digits, `-`, `_`, `.` and spaces, at most 64 bytes, ending
+  in `.wasm`. The probe's `bots` lists the Bots folder with each file's digest.
+- When the match loads, the game reads each file from its Bots folder and checks its digest. A
+  missing file, a different digest or a module that cannot be a bot fails the launch and says
+  which seat and file. `spawn_result.json` reports it as a failed launch.
+- A bot seat keeps its `[HouseHandicaps]` difficulty and its country, colour, start and team.
+- In a network launch every player's `spawn.ini` names the same bots and digests, and every player
+  needs the files in their Bots folder. The game downloads no bot. Games that seat different bots,
+  or a build without bot seats, do not start together: the start compares each world's state,
+  which includes the bot seats.
+- With `[Relay] Room` the room's own launch seats the bots, as it seats everyone: its
+  `bot_seats` play. `spawn.ini` may leave `[HouseBots]` out; when it names bots, they must be the
+  room's, on its computer players in order, or the launch is refused and says which differ.
+  VERA's own room pages do not offer bot seats yet.
+- A bot that stops during the match (a trap or its budget run out) leaves its house idle. Every
+  player is told the seat, the file and the reason. Its units still defend themselves, but the
+  game's AI does not take over.
 
 ## Random maps
 
@@ -254,6 +358,7 @@ keys make the game play the room as an in-game player's game does:
 [Relay]
 Room=room.json   ; the room's options, in spawn.ini's folder
 Cursor=4096      ; where the launcher stopped reading the session's events
+BackToRoom=Yes   ; optional: ask the lobby for `room_reopened` on `finish` (custom rooms)
 ```
 
 `Room` names a file in spawn.ini's folder (a name without a folder, at most 256 KiB) that holds
@@ -261,12 +366,18 @@ the room's `official_ruleset` and `options` as the lobby last sent them:
 
 ```json
 {"official_ruleset": {"version": "…", "source_sha256": "…", "byte_length": 0, "files": […]},
- "options": {"launch": {…}}}
+ "options": {"launch": {…}},
+ "tournament": 0,
+ "quick_coop": false}
 ```
 
-Other fields are ignored. The launch is read as an in-game player reads it, so a room this build
-cannot play is refused. So is a campaign room (an authored campaign or Co-op), whose campaign
-`spawn.ini` cannot ask for. With the file the game:
+`tournament` (integer, optional, default `0`) and `quick_coop` (boolean, optional, default `false`)
+carry the room's WOL start terms (`channel.tournament` / `watch_started.tournament` and
+`watch_started.quick_coop`; `1` for Quick Match and tournament rooms), since every player's world
+hashes `tournament` and Quick Co-op adjusts start placement. Other fields are ignored. The launch is
+read as an in-game player reads it, so a room this build cannot play is refused. So is a campaign
+room (an authored campaign or Co-op), whose campaign `spawn.ini` cannot ask for. With the file the
+game:
 
 - plays the room's `GameMode` with the room's mode settings, and refuses a `spawn.ini` that names
   another mode;
@@ -285,8 +396,11 @@ cannot play is refused. So is a campaign room (an authored campaign or Co-op), w
   host left a Random country or colour is refused, naming the seat: hosts settle them before the
   start;
 - names the map as the room does (`selected_map_file`), since every player's world hashes that
-  name, except in a random-map room (below);
-- loads the [official ruleset](lobby-protocol.md#official-online-rulesets) the lobby pinned: from
+  name, except in a random-map room (below); when `Scenario` matches that bare logical map name and
+  no loose copy is staged beside `spawn.ini`, the game resolves the retail MIX map directly and
+  verifies `ExpectedMapDigest` against it;
+- selects classic Red Alert 2 or Yuri's Revenge from the room's pinned `official_ruleset`,
+  overriding `-ra2` and VERA.INI's `RA2Mode=`, and loads the [official ruleset](lobby-protocol.md#official-online-rulesets) the lobby pinned: from
   the game folder when its files match the pin, else from the profile's `OfficialRules/` folder,
   where the in-game lobby and the probe keep downloads. The game downloads nothing itself: without
   the files it refuses the launch and says so;
@@ -300,6 +414,11 @@ same `Room`, as their worlds play the room's rules too.
 it neither replays the launcher's events nor asks for ones the lobby no longer keeps. It is 0 when
 left out, as before, and cannot go with `ResumeCursor`, which a returning game reads after instead.
 
+`BackToRoom=Yes` asks the lobby to keep the player in their custom game room for a rematch
+(`finish` sets `back_to_room: true`, and a locally failed fresh start aborts the pending match via
+`finish` without sending `leave`). Leave it out (or `No`) for Quick Match or standalone spawners.
+It cannot go with a watch ticket.
+
 The game's lobby commands carry `request_id`s under a prefix it draws at random, so they never
 repeat the launcher's or another game's on the same session (the lobby answers a repeated ID
 without acting, or refuses it). If the lobby has lost the session's event history, the game stops
@@ -312,6 +431,10 @@ Probe the room to learn what the game will report to it:
 ```sh
 vera20k --probe [--map <map-file>] --room <room-file> [--service-url <lobby>]
 ```
+
+With `--room`, the probe selects classic Red Alert 2 or Yuri's Revenge from the room's pinned
+`official_ruleset` (overriding `-ra2` and VERA.INI's `RA2Mode=`). `--map` accepts either a local
+map file path or a bare logical retail MIX map name (such as `HECK.MAP`).
 
 The report then adds
 
@@ -356,9 +479,9 @@ AdmissionTimeout=60                     ; optional
 ```
 
 The ticket alone makes the game a watcher (relay README "Watchers"): a player's ticket starts a
-player, byte for byte as before. `ResumePings`, `ResumeCursor` and `Federation` are refused with a
-watch ticket: a watcher joins one relay and is nobody returning. The ticket and certificate must be
-`MatchId`'s, and the certificate must name all `PlayerCount` humans.
+player, byte for byte as before. `ResumePings`, `ResumeCursor`, `Federation` and `BackToRoom` are
+refused with a watch ticket: a watcher joins one relay and is nobody returning. The ticket and
+certificate must be `MatchId`'s, and the certificate must name all `PlayerCount` humans.
 
 A match of one human against AI is watchable only when the relay orders it: its certificate must be
 a `VO2C` marked ordered alone (`OrderingCertificate::ordered_alone`, flags bit 1, see

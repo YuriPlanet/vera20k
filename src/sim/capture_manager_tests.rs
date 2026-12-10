@@ -4,6 +4,7 @@
 //! replayed on a clone of the Scenario stream in the native order recorded on
 //! each function (Rust regression only).
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::sim::anim_class::anim_absolute_coord;
@@ -483,7 +484,7 @@ fn native_decide_unit_fate_corpus() {
             &sim.fog,
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
-            &mut sim.team_script_vm,
+            &mut *sim.team_script_vm,
             &mut sim.houses,
             &sim.map,
             &mut sim.power_states,
@@ -613,6 +614,7 @@ fn a_captive_leaving_its_team_hunts_after_its_idle_entry() {
     let russians = sim.interner.intern("Russians");
     let script = sim.interner.intern("RUSSIAN_SCRIPT");
     sim.team_script_vm
+        .vm_mut()
         .create_team(russians, script, vec![tank], 0);
 
     assert!(sim.capture_unit(
@@ -877,6 +879,7 @@ fn native_overload_update_corpus() {
                 .get(mind)
                 .unwrap()
                 .rocking
+                .as_ref()
                 .map_or(0, |state| state.native_bits()[2]);
             assert_eq!(
                 rate,
@@ -997,7 +1000,12 @@ fn native_joined_overload_preserves_constructor_rng_ids_and_rate_words() {
         );
         assert_eq!(json!([point.x, point.y, point.z]), expected["location"]);
         assert_eq!(
-            json!(actor.rocking.map_or([0; 4], |state| state.native_bits())),
+            json!(
+                actor
+                    .rocking
+                    .as_ref()
+                    .map_or([0; 4], |state| state.native_bits())
+            ),
             expected["rocking_bits"]
         );
         assert_eq!(json!(manager.count()), expected["count"]);
@@ -1789,14 +1797,14 @@ fn mind_control_size_limits_finite_capacity_and_release_victim() {
 /// NPATCH #2969 (NPExt changelog item 68): an engineer capture of a
 /// mind-controlled building dissolves the old controller's link, node and
 /// +2CC house controller. Native TechnoChangeOwner7017A0 clears only +2E0.
-#[test]
-fn npatch_an_engineer_capture_dissolves_a_buildings_mind_control() {
+fn npatch_an_engineer_capture_dissolves_a_buildings_mind_control_with(npatch: bool, fix: bool) {
     use crate::sim::command::{Command, CommandEnvelope, CommandSender};
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };
     let mut rules = retail.rules.clone();
-    rules.set_npatch_fixes_for_test(true);
+    rules.set_npatch_fixes_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 79);
     let yuri = spawn(&mut sim, &rules, "YURIPR", "Americans", 10, 10);
     let plant = spawn(&mut sim, &rules, "GAPOWR", "Russians", 14, 10);
@@ -1862,6 +1870,17 @@ fn npatch_an_engineer_capture_dissolves_a_buildings_mind_control() {
     assert_eq!(sim.capture_effective_count(yuri, &rules), Some(0));
 }
 
+#[test]
+fn npatch_an_engineer_capture_dissolves_a_buildings_mind_control() {
+    npatch_an_engineer_capture_dissolves_a_buildings_mind_control_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_an_engineer_capture_dissolves_a_buildings_mind_control() {
+    npatch_an_engineer_capture_dissolves_a_buildings_mind_control_with(false, true);
+}
+
 /// `tools/ra2_ai_oracle/mind_control.json`: game.exe's capture
 /// (`0x00467FF0`) and release (`0x004681E0`) run natively, replayed in RA2
 /// Mode with YuriCountry's Yuri as `H_ctl`, the Russians as `H_victim` and
@@ -1899,6 +1918,7 @@ fn ra2_capture_and_release_match_game_exe() {
             let russians = sim.interner.intern("Russians");
             let script = sim.interner.intern("RUSSIAN_SCRIPT");
             sim.team_script_vm
+                .vm_mut()
                 .create_team(russians, script, vec![victim], 0);
         }
         if case == "capture_fails_already_controlled" {

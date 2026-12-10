@@ -60,7 +60,6 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::production::production_spawn::is_weapons_factory;
 use crate::sim::radio::{RadioMessage, RadioResponse};
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::team_add_member;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::world::CallFollowUps;
@@ -643,7 +642,7 @@ impl Simulation {
                     sim.object_placement_scope_depth(),
                     &sim.substrate.occupancy,
                     &sim.substrate.raw_cell_occupation,
-                    &mut sim.substrate.entities,
+                    &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
                     &sim.interner,
                     &sim.terrain_objects,
                     &sim.session,
@@ -651,7 +650,7 @@ impl Simulation {
                     &mut sim.scenario_rng,
                     &sim.fog,
                     &sim.house_alliances,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     &sim.houses,
                     sim.map.path_grid.as_deref(),
                     sim.map.resolved_terrain.as_ref(),
@@ -846,11 +845,13 @@ impl Simulation {
                 &crate::sim::mission::authority::LiveReadyInputProvider { rules },
             );
             if let Some(team) = self.team_script_vm.team_of(cargo) {
-                team_add_member(
-                    self.playfield_bounds(),
+                let playfield_bounds = self.playfield_bounds();
+                self.team_script_vm.team_add_member(
+                    playfield_bounds,
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
                     &mut self.substrate.entities,
+                    &mut self.substrate.slave_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.substrate.voxel_anims,
                     &self.interner,
@@ -861,7 +862,6 @@ impl Simulation {
                     &self.object_placement_scope,
                     &self.fog,
                     &self.house_alliances,
-                    &mut self.team_script_vm,
                     &self.houses,
                     &self.map,
                     &self.ares_firestorm,

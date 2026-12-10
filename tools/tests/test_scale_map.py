@@ -86,6 +86,39 @@ class ScaleMapTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build_map(size, starts)
 
+    def test_sidebar_scene_places_four_superweapons_and_six_engineers(self):
+        ini = parse_ini(build_map(80, 2, sw_sidebar=True))
+        structures = [
+            value.split(',') for value in ini['Structures'].values()
+        ]
+        self.assertEqual(
+            [fields[1] for fields in structures],
+            ['GACSPH', 'GAWEAT', 'NAIRON', 'YAGNTC', 'GAPOWR', 'GAPOWR'],
+        )
+        self.assertEqual(len(ini['Infantry']), 6)
+        self.assertEqual(ini['Basic']['HomeCell'], '0')
+        self.assertEqual(ini['General']['Phobos'], 'yes')
+        self.assertEqual(ini['GlobalControls']['SuperWeaponSidebarKeysEnabled'], 'yes')
+        self.assertEqual(ini['AudioVisual']['SuperWeaponSidebar.AllowByDefault'], 'yes')
+
+    def test_power_plant_enhancer_scene_names_one_plant_and_caps_three_enhancers(self):
+        ini = parse_ini(build_map(80, 2, power_plant_enhancers=True))
+        structures = [value.split(',') for value in ini['Structures'].values()]
+        self.assertEqual(
+            [fields[1] for fields in structures],
+            ['GAPOWR', 'GAPILL', 'GAPILL', 'GAPILL'],
+        )
+        self.assertEqual(len(ini['Infantry']), 4)
+        # The scene's keys alone must turn Phobos on, so no [General] switch.
+        self.assertNotIn('General', ini)
+        self.assertEqual(ini['AudioVisual']['ShowPowerPlantEnhancerRange'], 'yes')
+        self.assertEqual(ini['GAPOWR']['Power'], '200')
+        self.assertEqual(ini['GAPOWR']['PowerPlant.DamageFactor'], '0.5')
+        self.assertEqual(ini['GAPILL']['PowerPlantEnhancer.PowerPlants'], 'GAPOWR')
+        self.assertEqual(ini['GAPILL']['PowerPlantEnhancer.MaxCount'], '2')
+        with self.assertRaises(ValueError):
+            build_map(80, 3, power_plant_enhancers=True)
+
 
 if __name__ == '__main__':
     unittest.main()

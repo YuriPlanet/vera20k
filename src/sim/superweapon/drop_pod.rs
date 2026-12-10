@@ -84,7 +84,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::lightning_storm::LightningStorm;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -262,7 +262,7 @@ pub(super) fn launch(
             &sim.fog,
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &mut sim.houses,
             &mut sim.map,
             &mut sim.power_states,
@@ -308,14 +308,14 @@ pub(super) fn launch(
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
@@ -350,13 +350,14 @@ fn can_enter(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -371,7 +372,7 @@ fn can_enter(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -416,7 +417,7 @@ pub(crate) fn create_with_drop_pod(
     fog: &FogState,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     map: &mut WorldMap,
     power_states: &mut PowerStates,
@@ -434,7 +435,7 @@ pub(crate) fn create_with_drop_pod(
         object_placement_scope.depth(),
         &substrate.occupancy,
         &substrate.raw_cell_occupation,
-        &substrate.entities,
+        &substrate.entities, &substrate.slave_managers,
         interner,
         terrain_objects,
         session,

@@ -187,6 +187,7 @@ fn end_piggyback(entity: &mut GameEntity) -> PiggybackEnd {
 pub(crate) fn try_end_piggyback(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -198,6 +199,7 @@ pub(crate) fn try_end_piggyback(
         && end_admitted_piggyback(
             occupancy,
             entities,
+            miners,
             interner,
             houses,
             terrain,
@@ -216,6 +218,7 @@ pub(crate) fn try_end_piggyback(
 pub(crate) fn end_admitted_piggyback(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -241,6 +244,7 @@ pub(crate) fn end_admitted_piggyback(
             let _ = mission_queue_exact(
                 occupancy,
                 entities,
+                miners,
                 interner,
                 houses,
                 terrain,

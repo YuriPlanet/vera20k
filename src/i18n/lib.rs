@@ -42,4 +42,4 @@ use vera20k_util::util;
 
 // The engine's rules and test-directory fixture, which tests read through.
 #[cfg(test)]
-use vera20k_core::{map, rules};
+use vera20k_map::{map, rules};

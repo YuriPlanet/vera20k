@@ -5,18 +5,19 @@ use std::collections::BTreeSet;
 use crate::map::cell_index::NativeCellIdentity;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::MovementZone;
-use crate::sim::cell_rect::{
+use crate::sim::sim_geo::{
     CellRef, PlayfieldBounds, cell_is_in_playfield_height_aware_in_query, native_cell_ref,
 };
 use crate::sim::pathfinding::zone_build;
 use crate::sim::pathfinding::zone_map::{ZoneGrid, ZoneQueryCell};
 
-pub(super) struct NativePathEntry {
-    pub(super) raw_equal: Option<bool>,
-    pub(super) goal_bridge: bool,
-    pub(super) hierarchy_start: (u16, u16),
-    pub(super) hierarchy_goal: (u16, u16),
-    pub(super) endpoints_in_playfield: bool,
+#[doc(hidden)]
+pub struct NativePathEntry {
+    pub raw_equal: Option<bool>,
+    pub goal_bridge: bool,
+    pub hierarchy_start: (u16, u16),
+    pub hierarchy_goal: (u16, u16),
+    pub endpoints_in_playfield: bool,
 }
 
 fn packed_coord((x, y): (i16, i16)) -> (u16, u16) {
@@ -66,7 +67,7 @@ pub(super) fn live_mode_one(
 /// CellStruct pointers are independent: either can be a copied coordinate or
 /// a retained CellClass+24 that follows this query's Dummy writes. A successful
 /// `(0,0)` means neither exit was admitted; callers apply their own fallback.
-pub(crate) fn closest_bridge_exit(
+pub fn closest_bridge_exit(
     cells: &NativeCellQuery<'_>,
     at: ZoneQueryCell,
     reference: ZoneQueryCell,
@@ -132,7 +133,7 @@ pub(crate) fn closest_bridge_exit(
 // axis with Cell481810, then select B only for a nonrock high bridge exit.
 fn inactive_record_endpoint(
     cells: &NativeCellQuery<'_>,
-    record: &crate::sim::bridge_state::BridgeEndpointRecord,
+    record: &crate::sim::sim_geo::BridgeEndpointRecord,
     mut current: NativeCellIdentity,
 ) -> Option<(u16, u16)> {
     let direction = if record.endpoint_a.0 == record.endpoint_b.0 {
@@ -157,9 +158,9 @@ fn inactive_record_endpoint(
 /// Original `MapClass::ResolveBridgeEndpointTowardCell @ 0x005833F0`.
 /// Searches at tolerance one without a structural/enabled gate, and measures
 /// unshifted endpoints from the independent reference. A tie selects B.
-pub(crate) fn resolve_bridge_endpoint(
+pub fn resolve_bridge_endpoint(
     cells: &NativeCellQuery<'_>,
-    records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+    records: &[crate::sim::sim_geo::BridgeEndpointRecord],
     at: ZoneQueryCell,
     reference: ZoneQueryCell,
     bounds: Option<PlayfieldBounds>,
@@ -191,9 +192,9 @@ pub(crate) fn resolve_bridge_endpoint(
 }
 
 /// Original `MapClass::ResolvePathCoord_BridgeAware @ 0x00583180`.
-pub(crate) fn live_hierarchy_projection(
+pub fn live_hierarchy_projection(
     cells: &NativeCellQuery<'_>,
-    records: &[crate::sim::bridge_state::BridgeEndpointRecord],
+    records: &[crate::sim::sim_geo::BridgeEndpointRecord],
     original: NativeCellIdentity,
     enabled: bool,
     bounds: Option<PlayfieldBounds>,
@@ -237,7 +238,8 @@ pub(crate) fn live_hierarchy_projection(
     Ok(project(endpoint))
 }
 
-pub(super) fn prepare_native_path_entry(
+#[doc(hidden)]
+pub fn prepare_native_path_entry(
     zones: Option<&ZoneGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     movement: MovementZone,

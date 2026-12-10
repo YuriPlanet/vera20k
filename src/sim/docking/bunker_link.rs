@@ -251,6 +251,7 @@ pub(crate) fn install_bunker_link(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         houses,
         terrain,
@@ -416,6 +417,7 @@ pub(crate) fn release_normal(
         queue_guard(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -480,6 +482,7 @@ pub(crate) fn release_normal(
     let _ = mission_queue_exact(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+        &mut sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -499,6 +502,7 @@ pub(crate) fn release_normal(
     queue_guard(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+        &sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -895,6 +899,7 @@ fn abort_pending_bunker_install(
     queue_guard(
         &substrate.occupancy,
         &mut substrate.entities,
+        &substrate.miners,
         interner,
         houses,
         resolved_terrain.as_ref(),
@@ -909,6 +914,7 @@ fn abort_pending_bunker_install(
 pub(super) fn queue_guard(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
@@ -920,6 +926,7 @@ pub(super) fn queue_guard(
     let _ = mission_queue_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -1058,6 +1065,7 @@ pub(crate) fn clear_bunker(
     queue_guard(
         &substrate.occupancy,
         &mut substrate.entities,
+        &substrate.miners,
         &*interner,
         houses,
         map.resolved_terrain.as_ref(),
@@ -2130,7 +2138,7 @@ mod tests {
                 tank,
                 held,
                 rules.ares_form(),
-                rules.npatch_fixes(),
+                rules.keeps_interrupted_burst(),
             );
             assert_eq!(receiver.attack_target.target(), Some(TargetKind::Entity(2)));
         }

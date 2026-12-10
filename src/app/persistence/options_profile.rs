@@ -292,6 +292,14 @@ pub(crate) struct RetailOptionsProfile {
     /// 0, off, by default; read as
     /// [`crate::rules::personal_rules::admitted_superweapon_limit`] admits it.
     superweapon_limit: u8,
+    /// `[VERA] FixOriginalBugs=`: the skirmish Game Options' Fix Original
+    /// Gameplay Bugs box. The original engine's gameplay bugs and rules data
+    /// slips that VERA has fixes for play fixed
+    /// (`docs/en/original-bug-fixes.md`). Like Terrain Deformation it changes
+    /// the rules each new game reads
+    /// ([`crate::rules::personal_rules::PersonalRules::set_fix_original_bugs`]).
+    /// Off by default.
+    fix_original_bugs: bool,
     /// `[VERA] WasmBudget=`: the Wasm mod module's operations per frame in
     /// place of the mod's own (RFC 0001 15.4); 0, the mod's, by default.
     wasm_budget: u32,
@@ -473,6 +481,18 @@ pub(crate) struct RetailOptionsProfile {
     /// while `experimental_master` holds. Off by default. Client presentation
     /// only: each player picks their own, outside the game's sync.
     sidebar_six_tabs: bool,
+    /// `[VERA] PerFactoryQueues=`: every factory building has its own
+    /// production queue (`sim::production::per_factory`), while
+    /// `experimental_master` holds. Off by default. A rule switch
+    /// (`rules::personal_rules`): offline scenarios read it as `[General]
+    /// PerFactoryQueues=yes`; network rooms and a launcher's network matches
+    /// play without it.
+    per_factory_queues: bool,
+    /// `[VERA] TouchHudCompactDrawers=`: in 6-tab mode on Android, keep the
+    /// non-production Touch HUD drawers (Orders, Teams, Units, Powers) on the
+    /// 4-tab width rules instead of stretching them to 6-tab width. On by
+    /// default while `effective_six_tabs()` holds.
+    touch_hud_compact_drawers: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -554,6 +574,7 @@ impl Default for RetailOptionsProfile {
             minimap_beacons: false,
             shift_queue_count: DEFAULT_SHIFT_QUEUE_COUNT,
             terrain_deformation: false,
+            fix_original_bugs: false,
             skirmish_cheats: false,
             superweapon_limit: 0,
             wasm_budget: 0,
@@ -589,6 +610,8 @@ impl Default for RetailOptionsProfile {
             superweapon_building_timers: false,
             experimental_master: false,
             sidebar_six_tabs: false,
+            per_factory_queues: false,
+            touch_hud_compact_drawers: true,
         }
     }
 }
@@ -605,7 +628,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 63],
+    pub(crate) vera: [(&'static str, String); 65],
 }
 
 impl RetailOptionsLoad {
@@ -893,6 +916,7 @@ impl RetailOptionsProfile {
             self.superweapon_limit = crate::rules::personal_rules::admitted_superweapon_limit(
                 vera.read_int("SuperweaponLimit", i32::from(self.superweapon_limit)),
             );
+            self.fix_original_bugs = vera.read_bool("FixOriginalBugs", self.fix_original_bugs);
             self.wasm_budget =
                 u32::try_from(vera.read_int("WasmBudget", self.wasm_budget as i32)).unwrap_or(0);
             self.auto_repair = vera.read_bool("AutoRepair", self.auto_repair);
@@ -928,6 +952,9 @@ impl RetailOptionsProfile {
             self.experimental_master =
                 vera.read_bool("ExperimentalMaster", self.experimental_master);
             self.sidebar_six_tabs = vera.read_bool("SidebarSixTabs", self.sidebar_six_tabs);
+            self.per_factory_queues = vera.read_bool("PerFactoryQueues", self.per_factory_queues);
+            self.touch_hud_compact_drawers =
+                vera.read_bool("TouchHudCompactDrawers", self.touch_hud_compact_drawers);
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1203,10 +1230,22 @@ impl RetailOptionsProfile {
                     format_bool(self.sidebar_six_tabs).to_string(),
                 ),
                 (
+                    "PerFactoryQueues",
+                    format_bool(self.per_factory_queues).to_string(),
+                ),
+                (
+                    "TouchHudCompactDrawers",
+                    format_bool(self.touch_hud_compact_drawers).to_string(),
+                ),
+                (
                     "TerrainDeformation",
                     format_bool(self.terrain_deformation).to_string(),
                 ),
                 ("SuperweaponLimit", self.superweapon_limit.to_string()),
+                (
+                    "FixOriginalBugs",
+                    format_bool(self.fix_original_bugs).to_string(),
+                ),
                 ("WasmBudget", self.wasm_budget.to_string()),
                 (
                     "SkirmishCheats",
@@ -1544,6 +1583,9 @@ impl RetailOptionsProfile {
     pub(crate) fn superweapon_limit(&self) -> u8 {
         self.superweapon_limit
     }
+    pub(crate) fn fix_original_bugs(&self) -> bool {
+        self.fix_original_bugs
+    }
     pub(crate) fn wasm_budget(&self) -> u32 {
         self.wasm_budget
     }
@@ -1650,6 +1692,24 @@ impl RetailOptionsProfile {
     pub(crate) fn effective_six_tabs(&self) -> bool {
         self.experimental_master && self.sidebar_six_tabs
     }
+    /// Whether the next offline scenario plays per-factory queues: their box
+    /// under the experimental master switch.
+    pub(crate) fn effective_per_factory_queues(&self) -> bool {
+        self.experimental_master && self.per_factory_queues
+    }
+    /// Whether non-production Touch HUD drawers keep 4-tab width while 6-tab
+    /// mode is active.
+    #[cfg_attr(
+        not(any(
+            target_os = "android",
+            all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
+            test
+        )),
+        expect(dead_code, reason = "only the touch HUD reads it")
+    )]
+    pub(crate) fn effective_compact_non_build_drawers(&self) -> bool {
+        self.effective_six_tabs() && self.touch_hud_compact_drawers
+    }
 
     /// Whether an Options page box shows ticked from the profile: false for
     /// Full Screen and the FPS readout, which it does not store.
@@ -1754,8 +1814,11 @@ macro_rules! stored_box {
             C::OriginalAi => $($borrow)+ $profile.original_ai,
             C::CompactSuperTimers => $($borrow)+ $profile.compact_super_timers,
             C::GroupedSuperTimers => $($borrow)+ $profile.grouped_super_timers,
+            #[cfg(target_os = "android")]
+            C::TouchHudCompactDrawers => $($borrow)+ $profile.touch_hud_compact_drawers,
             C::ExperimentalMaster => $($borrow)+ $profile.experimental_master,
             C::SidebarSixTabs => $($borrow)+ $profile.sidebar_six_tabs,
+            C::PerFactoryQueues => $($borrow)+ $profile.per_factory_queues,
         })
     }};
 }
@@ -1986,10 +2049,12 @@ impl RetailOptionsProfile {
         &mut self,
         superweapon_limit: u8,
         terrain_deformation: bool,
+        fix_original_bugs: bool,
         skirmish_cheats: bool,
     ) {
         self.superweapon_limit = superweapon_limit;
         self.terrain_deformation = terrain_deformation;
+        self.fix_original_bugs = fix_original_bugs;
         self.skirmish_cheats = skirmish_cheats;
     }
 
@@ -3292,17 +3357,21 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
         let defaults = read(b"");
         assert!(!defaults.terrain_deformation && !defaults.skirmish_cheats);
-        let mut profile = read(b"[VERA]\nTerrainDeformation=yes\n");
-        assert!(profile.terrain_deformation);
+        assert!(!defaults.fix_original_bugs);
+        let mut profile = read(b"[VERA]\nTerrainDeformation=yes\nFixOriginalBugs=yes\n");
+        assert!(profile.terrain_deformation && profile.fix_original_bugs);
         assert!(!profile.skirmish_cheats);
         profile.skirmish_cheats = true;
         let written = profile.transform_settings(b"");
         let enabled = read(&written);
         assert!(enabled.terrain_deformation && enabled.skirmish_cheats);
+        assert!(enabled.fix_original_bugs);
         profile.terrain_deformation = false;
+        profile.fix_original_bugs = false;
         profile.skirmish_cheats = false;
         let disabled = read(&profile.transform_settings(&written));
         assert!(!disabled.terrain_deformation && !disabled.skirmish_cheats);
+        assert!(!disabled.fix_original_bugs);
     }
 
     #[test]
@@ -3316,5 +3385,36 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         profile.experimental_master = true;
         let reloaded = read(&profile.transform_settings(b""));
         assert!(reloaded.experimental_master && reloaded.effective_six_tabs());
+        assert!(reloaded.touch_hud_compact_drawers);
+        assert!(reloaded.effective_compact_non_build_drawers());
+        let mut compact_off = reloaded;
+        compact_off.touch_hud_compact_drawers = false;
+        assert!(!compact_off.effective_compact_non_build_drawers());
+        let reloaded_off = read(&compact_off.transform_settings(b""));
+        assert!(!reloaded_off.touch_hud_compact_drawers);
+        assert!(!reloaded_off.effective_compact_non_build_drawers());
+    }
+
+    #[test]
+    fn per_factory_queues_need_the_master_switch_and_round_trip() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert!(
+            !read(b"").effective_per_factory_queues(),
+            "both default off"
+        );
+        let mut profile = read(b"[VERA]\nExperimentalMaster=no\nPerFactoryQueues=yes\n");
+        assert!(profile.per_factory_queues, "the box keeps its tick");
+        assert!(
+            !profile.effective_per_factory_queues(),
+            "the master switch is off"
+        );
+        profile.experimental_master = true;
+        let reloaded = read(&profile.transform_settings(b""));
+        assert!(reloaded.experimental_master && reloaded.effective_per_factory_queues());
+        assert!(
+            !reloaded.effective_six_tabs(),
+            "each box keeps its own tick"
+        );
     }
 }

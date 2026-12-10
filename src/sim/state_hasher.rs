@@ -11,7 +11,7 @@ use crate::util::state_hasher::StateHasher;
 /// One [`StateHasher`] digest per item, each fed by `fold`. With `parallel`
 /// the items spread over scoped threads; a digest depends on its item alone,
 /// so the result never depends on the thread count.
-pub(crate) fn digests<T: Sync>(
+pub fn digests<T: Sync>(
     items: &[T],
     parallel: bool,
     fold: impl Fn(&T, &mut StateHasher) + Sync,
@@ -28,7 +28,7 @@ pub(crate) fn digests<T: Sync>(
     }
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_base))]
 mod tests {
     use super::digests;
     use crate::util::state_hasher::StateHasher;

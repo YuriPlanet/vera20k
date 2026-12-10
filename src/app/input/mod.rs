@@ -38,6 +38,7 @@ pub(crate) mod ime;
 pub(crate) mod in_game_options;
 pub(crate) mod messages;
 pub(crate) mod pause_menu;
+pub(crate) mod per_factory;
 pub(crate) mod planning_mode;
 pub(crate) mod precedence;
 pub(crate) mod radar;

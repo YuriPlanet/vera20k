@@ -101,7 +101,7 @@ fn build_type_events_match_native_house_selection_persistence_and_rng() {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.session,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
@@ -244,7 +244,7 @@ fn build_type_event_latches_before_elapsed_time_as_in_native_register_history() 
             &sim.interner,
             &sim.session,
             &mut sim.scenario_rng,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             &sim.power_states,
@@ -327,10 +327,10 @@ fn building_discovery_updates_last_type_only_after_admission_outside_init() {
         let context = UninitContext::new(&rules);
         let returned = if integer(&row["scenario_init"]) == 2 {
             sim.with_object_placement_scope(|sim| {
-                sim.with_object_placement_scope(|sim| sim.discover_techno(id, viewer, context))
+                sim.with_object_placement_scope(|sim| sim.discover_techno_for_test(id, viewer, context))
             })
         } else {
-            sim.discover_techno(id, viewer, context)
+            sim.discover_techno_for_test(id, viewer, context)
         };
         assert_eq!(returned, integer(&row["returned"]) != 0, "{row}");
         assert_eq!(

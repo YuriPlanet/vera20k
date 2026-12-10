@@ -63,7 +63,7 @@ pub fn values_for_display(
         DigitalInfoType::Shield => {
             let shield = entity.shield()?;
             let ty = rules.shield_type(shield.type_name())?;
-            if shield.broken_non_respawning(ty) {
+            if shield.broken_non_respawning(ty, sim.session().binary_frame() as i32) {
                 return None;
             }
             (shield.hp(), ty.strength())
@@ -100,7 +100,7 @@ pub fn values_for_display(
             object.passengers,
         ),
         DigitalInfoType::Tiberium => {
-            let bales = entity.storage_bales();
+            let bales = entity.storage_bales(sim.miner(entity.stable_id()));
             // Native `StorageClass` holds float credit amounts; VERA stores
             // whole bales, each carrying its `TiberiumClass Value=`. Summing
             // those values in the selected slot reproduces the credit amount
@@ -515,17 +515,41 @@ mod tests {
             .clone();
         let entity = sim.entities().get(1).unwrap();
         assert_eq!(
-            values_for_display(&sim, entity, &object, &rules, DigitalInfoType::Tiberium, 0, None),
+            values_for_display(
+                &sim,
+                entity,
+                &object,
+                &rules,
+                DigitalInfoType::Tiberium,
+                0,
+                None
+            ),
             Some((100, 100)),
             "two ore bales plus one gem bale"
         );
         assert_eq!(
-            values_for_display(&sim, entity, &object, &rules, DigitalInfoType::Tiberium, 1, None),
+            values_for_display(
+                &sim,
+                entity,
+                &object,
+                &rules,
+                DigitalInfoType::Tiberium,
+                1,
+                None
+            ),
             Some((50, 100)),
             "the first Tiberium slot sums only its own bales"
         );
         assert_eq!(
-            values_for_display(&sim, entity, &object, &rules, DigitalInfoType::Tiberium, 2, None),
+            values_for_display(
+                &sim,
+                entity,
+                &object,
+                &rules,
+                DigitalInfoType::Tiberium,
+                2,
+                None
+            ),
             Some((50, 100)),
             "the second Tiberium slot sums only its own bales"
         );

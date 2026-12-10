@@ -31,12 +31,12 @@ pub(crate) mod line_trails;
 pub(crate) mod observer_strip;
 pub(crate) mod outcome_banner;
 pub(crate) mod overlay_index;
+pub(crate) mod per_factory_bar;
 #[cfg_attr(
     not(target_os = "android"),
     expect(dead_code, reason = "only the Android touch HUD and the Phobos placement ghost use it")
 )]
 pub(crate) mod placement_geometry;
-#[cfg(feature = "phobos")]
 pub(crate) mod placement_preview;
 pub(crate) mod radial_indicators;
 pub(crate) mod radiation_beams;
@@ -50,9 +50,7 @@ pub(crate) mod sidebar_render;
 pub(crate) mod sidebar_surface;
 pub(crate) mod sidebar_text;
 pub(crate) mod state;
-#[cfg(feature = "phobos")]
 pub(crate) mod sw_sidebar;
-#[cfg(feature = "phobos")]
 pub(crate) mod sw_sidebar_build;
 pub(crate) mod super_timer_groups;
 pub(crate) mod super_timers;

@@ -54,7 +54,7 @@ fn a_guarding_boomer_takes_ships_but_not_land_targets() {
             &sim.fog,
             &sim.house_alliances,
             &sim.active_wave_links,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.zone_grid.as_ref(),
             sim.map.path_grid.as_deref(),

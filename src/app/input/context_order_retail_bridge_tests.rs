@@ -16,7 +16,7 @@ use crate::app::types::{CursorFeedbackKind, CursorId};
 use crate::headless_scenario::HeadlessScenario;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::world::Simulation;
-use crate::sim::world::bridge_test_evidence;
+use crate::headless_scenario::bridge_test_evidence;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 

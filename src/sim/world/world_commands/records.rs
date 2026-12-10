@@ -33,7 +33,7 @@ use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -75,7 +75,7 @@ pub(crate) fn house_cheer(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -262,12 +262,7 @@ impl Simulation {
     /// house byte is its bomb's house (`bomb+0x28`, its ArrayIndex). `None`
     /// without a bomb. Delegated control carries the issuing source.
     pub fn encode_detonate_record(&self, carrier: u64) -> Option<CommandRecord> {
-        encode_detonate_record(
-            &self.bombs,
-            &self.session,
-            &self.houses,
-            carrier,
-        )
+        encode_detonate_record(&self.bombs, &self.session, &self.houses, carrier)
     }
 }
 
@@ -973,6 +968,8 @@ impl Simulation {
             self.playfield_size_height(),
             &self.substrate.occupancy,
             &self.substrate.entities,
+            &self.substrate.miners,
+            &self.substrate.slave_managers,
             &self.bombs,
             &self.substrate.voxel_anims,
             &self.interner,
@@ -998,6 +995,8 @@ pub fn area_guard_key_command(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -1028,14 +1027,14 @@ pub fn area_guard_key_command(
     let ordinary = local_techno_controllable(entities, interner, session, houses, id, rules)
         && local_techno_is_active(entities, interner, session, houses, id, rules);
     let mut miner = actor.category() == EntityCategory::Unit
-        && (actor.slave_manager().is_some() || actor.is_harvester());
+        && (slave_managers.get(id).is_some() || actor.is_harvester(miners.get(id)));
     // NPATCH (NPExt bug-fix changelog item 10, issue #2955): the native
     // Guard730D60 miner fallback carries no ownership test, and the
     // MEGAMISSION executor (Queue 0x004C73B9) rechecks neither owner nor
     // friendship, so a foreign harvester caught in the selection is
     // retasked onto area guard and stalls. Under NPatch the fallback also
     // demands the issuing house's control, like the ordinary arm.
-    if rules.npatch_fixes() && miner && !player_can_order_actor {
+    if rules.guard_key_asks_miner_owner() && miner && !player_can_order_actor {
         miner = false;
     }
     if !ordinary && !miner {

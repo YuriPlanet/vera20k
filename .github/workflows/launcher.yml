@@ -1,0 +1,67 @@
+name: Desktop Launcher
+
+# Runs frontend + Rust tests on pull requests touching `integrations/launcher/`,
+# and lets maintainers build the installers a release ships, unsigned, from any
+# branch via workflow_dispatch (launcher-installers.yml).
+on:
+  pull_request:
+    paths:
+      - 'integrations/launcher/**'
+      - '.github/workflows/launcher.yml'
+  workflow_dispatch:
+    inputs:
+      bundle:
+        description: "Build the release's installers, unsigned (NSIS setup, universal DMG, x64 .deb)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: launcher-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (frontend + Rust)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: integrations/launcher
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: integrations/launcher/package-lock.json
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: 'integrations/launcher/src-tauri -> target'
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev file
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Typecheck & build frontend
+        run: npm run build
+      - name: Run frontend unit tests
+        run: npm test
+      - name: Run Rust unit tests
+        working-directory: integrations/launcher/src-tauri
+        run: cargo test --locked
+
+  # The installers Release (release.yml) builds with the game, without the
+  # signing that follows there: the Mac disk image stays unsigned.
+  bundle:
+    name: Bundle
+    if: github.event_name == 'workflow_dispatch' && inputs.bundle == true
+    uses: ./.github/workflows/launcher-installers.yml

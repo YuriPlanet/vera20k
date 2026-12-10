@@ -184,7 +184,7 @@ pub(crate) fn factory_ai(
         &sim.houses,
         &sim.ext_modules,
         owner,
-        vera20k_wasm_ext::DOMAIN_PRODUCTION,
+        vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
     ) {
         return;
     }
@@ -770,12 +770,15 @@ impl AiPlacementTimer {
 /// `BuildingClass::Detach_All(1) @ 0x0044EBF0`'s factory arm
 /// (`0x0044EC01..0x0044EC21`) and `BuildingClass::ChangeOwner`'s
 /// (`0x004486DF..0x00448701`): the building's factory is abandoned, its
-/// object refunded and destroyed, and deleted.
+/// object refunded and destroyed, and deleted. Under VERA's
+/// `PerFactoryQueues=yes` the building's player factory slots go the same way
+/// ([`super::per_factory::detach_building`]).
 pub(crate) fn detach_all(
     call_follow_ups: &mut CallFollowUps,
     production: &ProductionState,
     building: u64,
 ) {
+    super::per_factory::detach_building(call_follow_ups, production, building);
     let Some(factory) = production.factories().building_factory(building) else {
         return;
     };

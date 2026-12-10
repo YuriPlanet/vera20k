@@ -88,7 +88,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vehicle_theft::ares_is_operated;
@@ -122,13 +122,13 @@ pub(crate) const EVA_ROBOT_TANKS_BACK_ONLINE: &str = "EVA_RobotTanksBackOnline";
 /// Removed_From_Game stops it counting (`0x0050269F`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub(crate) struct PoweredCenter {
+pub struct PoweredCenter {
     counted: bool,
 }
 
 impl PoweredCenter {
     /// The building counts among its house's powered centers.
-    pub(crate) const fn is_counted(self) -> bool {
+    pub const fn is_counted(self) -> bool {
         self.counted
     }
 
@@ -182,7 +182,7 @@ pub(crate) fn powered_center_edge(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -319,7 +319,7 @@ fn house_gained_powered_center(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -458,7 +458,7 @@ impl<'t> PoweredUnits<'t> {
 }
 
 /// `HouseClass @ 0x0050E1B0`: the house counts a powered center.
-pub(crate) fn has_powered_center(houses: &Houses, owner: InternedId) -> bool {
+pub fn has_powered_center(houses: &Houses, owner: InternedId) -> bool {
     houses
         .get(&owner)
         .is_some_and(|house| house.has_powered_center())
@@ -513,7 +513,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_firestorm,
@@ -539,7 +539,7 @@ impl Simulation {
                 &self.session,
                 &mut self.scenario_rng,
                 &mut self.lifecycle_test_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 self.map.path_grid.as_deref(),
@@ -782,7 +782,7 @@ pub(crate) fn techno_reactivate(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -1095,7 +1095,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_firestorm,
@@ -1138,3 +1138,21 @@ impl Simulation {
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "powered_unit_tests.rs"]
 mod tests;
+
+#[cfg(any(test, feature = "test-support"))]
+impl Simulation {
+    /// [`Self::techno_deactivate`] outside the frame that would call it.
+    pub fn techno_deactivate_for_test(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        self.techno_deactivate(id, rules, effects);
+    }
+
+    /// [`Self::techno_reactivate`] outside the frame that would call it.
+    pub fn techno_reactivate_for_test(&mut self, id: u64, rules: &RuleSet) {
+        self.techno_reactivate(id, rules)
+    }
+}

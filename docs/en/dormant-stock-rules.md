@@ -30,7 +30,8 @@ same Enter cursor and Capture order as for an occupier. When he reaches the buil
 
 Code: `sim::passenger::can_dock_occupier_garrison`, `add_garrison_occupant` and
 `passenger::garrison_eject::kill_building_occupants`. With Ares, `Assaulter.Level` limits
-which buildings an assaulter may take and the kill is booked to him
+which buildings an assaulter may take and the kill is booked to him (Fix
+Original Gameplay Bugs books it to him too)
 ([ares-transports.md](ares-transports.md), [ares-bugfixes.md](ares-bugfixes.md)).
 
 ## Detonating a bomb on a click

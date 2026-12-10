@@ -53,7 +53,7 @@ use crate::sim::production::ProductionState;
 use crate::sim::production::{CanBuild, can_build};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::trigger_runtime::TriggerRuntime;
 #[cfg(test)]
 use crate::sim::world::Simulation;
@@ -68,7 +68,7 @@ const PERCENT_SCALE: NativeF64Bits = NativeF64Bits::from_bits(0x3F84_7AE1_47AE_1
 
 /// One of the house's mobile production choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnitChoiceKind {
+pub enum UnitChoiceKind {
     Unit,
     NavalUnit,
     Infantry,
@@ -77,7 +77,7 @@ pub(crate) enum UnitChoiceKind {
 
 impl UnitChoiceKind {
     /// The class array the choice indexes.
-    pub(crate) const fn category(self) -> ObjectCategory {
+    pub const fn category(self) -> ObjectCategory {
         match self {
             Self::Unit | Self::NavalUnit => ObjectCategory::Vehicle,
             Self::Infantry => ObjectCategory::Infantry,
@@ -136,7 +136,7 @@ impl Default for HouseAiUnitChoices {
 }
 
 impl HouseAiUnitChoices {
-    pub(crate) const fn get(&self, kind: UnitChoiceKind) -> i32 {
+    pub const fn get(&self, kind: UnitChoiceKind) -> i32 {
         match kind {
             UnitChoiceKind::Unit => self.unit,
             UnitChoiceKind::NavalUnit => self.naval_unit,
@@ -196,7 +196,7 @@ pub(crate) fn choose(
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     rng: &mut SimRng,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     triggers: &TriggerRuntime,
     ext_modules: &ExtModules,
@@ -355,6 +355,17 @@ pub(crate) fn advance_refused_choice(
     }
 }
 
+/// Map [`UnitChoiceKind`] to its slot index in [`crate::sim::commander_state::Plan`].
+#[inline]
+const fn unit_choice_slot(kind: UnitChoiceKind) -> usize {
+    match kind {
+        UnitChoiceKind::Unit => 0,
+        UnitChoiceKind::NavalUnit => 1,
+        UnitChoiceKind::Infantry => 2,
+        UnitChoiceKind::Aircraft => 3,
+    }
+}
+
 /// VERA improvement: the first type of VERA AI's commander's plan for
 /// `kind` the house can build and pay for (`sim::vera_commander`); none
 /// leaves the factory waiting. Of the plan's choices about equally good,
@@ -408,7 +419,7 @@ fn commander_choice(
             plan.reserve
         };
         rules.type_array_at(category, index).is_some_and(|object| {
-            crate::sim::vera_commander::player_can_build(
+            crate::sim::commander_bridge::player_can_build(
                 entities,
                 interner,
                 type_tech_levels,
@@ -430,7 +441,7 @@ fn commander_choice(
         let ranked = lists
             .into_iter()
             .flatten()
-            .flat_map(|k| plan.choices(k).iter().copied());
+            .flat_map(|k| plan.choices_for_slot(unit_choice_slot(k)).iter().copied());
         let next = ranked
             .clone()
             .position(|index| index == refused)
@@ -442,8 +453,9 @@ fn commander_choice(
             .find(|&index| index != refused && payable(index));
     }
     for list_kind in lists.into_iter().flatten() {
-        let list = plan.choices(list_kind);
-        let (lead, near) = plan.spread(list_kind);
+        let slot = unit_choice_slot(list_kind);
+        let list = plan.choices_for_slot(slot);
+        let (lead, near) = plan.spread_for_slot(slot);
         if let Some(&index) = list.iter().take(lead).find(|&&index| payable(index)) {
             return Some(index);
         }
@@ -598,7 +610,7 @@ fn smart_macro_defers_harvester(
             && factory
                 .object()
                 .and_then(|object| interner.object_type(object.type_id, rules))
-                .is_some_and(|ty| crate::sim::vera_commander::model::is_refinery(rules, ty))
+                .is_some_and(|ty| crate::sim::commander_bridge::is_refinery(rules, ty))
         {
             refinery_pending = true;
             refinery_owed = refinery_owed.max(factory.balance().max(0));
@@ -606,7 +618,7 @@ fn smart_macro_defers_harvester(
     }
     if !refinery_pending
         && let Some(chosen) = rules.building_type_at(house.ai_production().building_choice())
-        && crate::sim::vera_commander::model::is_refinery(rules, chosen)
+        && crate::sim::commander_bridge::is_refinery(rules, chosen)
     {
         refinery_pending = true;
         refinery_owed = cost_of(interner, houses, owner, chosen, rules).max(0);
@@ -618,10 +630,10 @@ fn smart_macro_defers_harvester(
             .and_then(|commander| commander.wanted_building())
         && !house.base_plan().nodes().iter().any(|node| {
             node.type_or_control == idx
-                && node.retry_count >= crate::sim::vera_commander::FAILED_SITES
+                && node.retry_count >= crate::sim::commander_state::FAILED_SITES
         })
         && let Some(wanted) = rules.building_type_at(idx)
-        && crate::sim::vera_commander::model::is_refinery(rules, wanted)
+        && crate::sim::commander_bridge::is_refinery(rules, wanted)
     {
         refinery_pending = true;
         refinery_owed = cost_of(interner, houses, owner, wanted, rules).max(0);
@@ -800,7 +812,7 @@ fn candidates(
     production: &ProductionState,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
-    team_script_vm: &TeamScriptVm,
+    team_script_vm: &dyn TeamRoster,
     houses: &Houses,
     triggers: &TriggerRuntime,
     ext_modules: &ExtModules,
@@ -825,27 +837,16 @@ fn candidates(
             .and_then(|index| usize::try_from(index).ok())
             .filter(|&index| index < type_count)
     };
-    let vm = team_script_vm;
-    let teams: Vec<(i32, Vec<usize>)> = vm
-        .teams_in_order()
-        .filter(|team| {
-            team.owner() == owner
-                && team
-                    .team_type_id()
-                    .is_some_and(|team_type| team.wants_members(vm.reinforce(team_type)))
-        })
-        .map(|team| {
-            let needed = vm
-                .needed_types(team, |id| {
-                    entity_store
-                        .get(id)
-                        .map(crate::sim::team_script_vm::member_type_identity)
-                })
+    let teams: Vec<(i32, Vec<usize>)> = team_script_vm
+        .needs_of_house(owner, entity_store)
+        .into_iter()
+        .map(|(created_frame, needed)| {
+            let needed = needed
                 .into_iter()
                 .filter(|member_type| member_type.category == category)
                 .filter_map(|member_type| type_index(member_type.id))
                 .collect();
-            (team.created_frame(), needed)
+            (created_frame, needed)
         })
         .collect();
     // With no need tallied, the tally asks IsRecruitable of no object and
@@ -949,7 +950,7 @@ fn tally<T>(
 /// Native has no Health gate: retained Infantry corpses still cover needs.
 /// `is_active` only excludes VERA's records awaiting native-equivalent removal.
 fn is_recruitable(
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     rules: &RuleSet,
     entity: &GameEntity,
     owner: InternedId,

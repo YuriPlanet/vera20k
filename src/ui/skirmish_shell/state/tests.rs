@@ -100,7 +100,11 @@ fn country_catalog_uses_registered_identity_and_shared_native_eligibility() {
     assert_eq!(country_choices(&rules), expected);
     let mut shell = SkirmishShellState::default();
     shell.refresh_country_catalog(&rules);
-    assert_eq!(combo_items(&shell, &[], SkirmishComboId::Side(0)), expected);
+    assert_eq!(combo_items(&shell, &[], SkirmishComboId::Side(1)), expected);
+    // VERA: the player's own list ends with Observer.
+    let mut player = expected;
+    player.push(SkirmishComboItem::Country(SkirmishCountryChoice::Observer));
+    assert_eq!(combo_items(&shell, &[], SkirmishComboId::Side(0)), player);
 }
 
 #[test]
@@ -472,4 +476,127 @@ fn ra2_mode_computers_start_on_no_team() {
             "RA2 Mode {ra2}"
         );
     }
+}
+
+/// VERA's Observer, the last item of the player's own Side list: the player
+/// watches, so a two-start map seats two computers, which leave the team the
+/// mode gives them against the player. Start asks for two computer players
+/// or more, not all on one team, whatever `SoloSkirmish` admits, and packs
+/// the player as an observer with no start; playing again closes the
+/// computer row the map has no start for.
+#[test]
+fn observer_watches_two_computers_on_a_two_start_map() {
+    use crate::skirmish_launch::{LaunchTeam, LaunchValidationError};
+    use SkirmishComboId as Id;
+    use SkirmishComboItem as Item;
+    let maps = [test_map_entry_with_starts("duel.map", 2)];
+    let modes = stock_skirmish_modes();
+    let mut shell = controlled_country_shell();
+    repair_teams_for_selected_mode(&mut shell, &modes);
+    initialize_rows_for_selected_map(&mut shell, &maps);
+    let observer = Item::Country(SkirmishCountryChoice::Observer);
+    assert!(combo_items(&shell, &maps, Id::Side(0)).contains(&observer));
+    assert!(!combo_items(&shell, &maps, Id::Side(1)).contains(&observer));
+    assert_eq!(selected_player_rows(&shell, &maps), 2);
+    assert_eq!(
+        shell.opponents[0].team, 3,
+        "Battle's computers start on Team D"
+    );
+
+    apply_combo_selection_for_test(&mut shell, Id::Side(0), observer);
+    assert_eq!(selected_combo_item(&shell, Id::Side(0)), Some(observer));
+    assert_eq!(selected_player_rows(&shell, &maps), 3);
+    assert!(player_row_visible(&shell, &maps, 2));
+    assert!(!combo_open(&shell, Id::Color(0)));
+    assert!(!combo_open(&shell, Id::Start(0)));
+    assert!(!combo_open(&shell, Id::Team(0)));
+    assert_eq!(shell.opponents[0].team, -2);
+    assert!(matches!(
+        launch_session(&shell, &maps, &modes, true),
+        Err(LaunchValidationError::NoEnabledOpponent)
+    ));
+
+    apply_combo_selection_for_test(
+        &mut shell,
+        Id::AiType(1),
+        Item::AiType(SkirmishAiRowType::Hard),
+    );
+    assert_eq!(shell.opponents[1].team, -2, "a row added while watching");
+    let session = launch_session(&shell, &maps, &modes, false).expect("two computers");
+    assert!(session.local_player().is_observer());
+    assert_eq!(
+        session.local_slot().start_position,
+        LaunchStartPosition::Auto
+    );
+    assert_eq!(session.opponents.len(), 2);
+
+    for row in [1, 2] {
+        apply_combo_selection_for_test(&mut shell, Id::Team(row), Item::Team(0));
+    }
+    assert!(matches!(
+        launch_session(&shell, &maps, &modes, true),
+        Err(LaunchValidationError::SameExplicitTeam { team: 0 })
+    ));
+    assert_eq!(session.local_slot().team, LaunchTeam::None);
+
+    // Playing again: the second computer row has no start on this map.
+    apply_combo_selection_for_test(
+        &mut shell,
+        Id::Side(0),
+        Item::Country(SkirmishCountryChoice::Random),
+    );
+    fit_rows_to_selected_map(&mut shell, &maps);
+    assert!(!shell.player_observer);
+    assert_eq!(selected_player_rows(&shell, &maps), 2);
+    assert!(!shell.opponents[1].is_active());
+    assert!(combo_open(&shell, Id::Color(0)));
+}
+
+/// The last setup keeps that the player watched, the extra computer row the
+/// map gave them, and the colour, start and team the player plays with
+/// again, though the page shows none of those three while they watch.
+#[test]
+fn saved_setup_brings_observer_back_with_the_players_own_picks() {
+    use SkirmishComboId as Id;
+    use SkirmishComboItem as Item;
+    let maps = [test_map_entry_with_starts("duel.map", 2)];
+    let modes = stock_skirmish_modes();
+    let page = || {
+        let mut shell = controlled_country_shell();
+        repair_teams_for_selected_mode(&mut shell, &modes);
+        initialize_rows_for_selected_map(&mut shell, &maps);
+        shell
+    };
+    let observer = Item::Country(SkirmishCountryChoice::Observer);
+    let mut shell = page();
+    for (id, item) in [
+        (Id::Color(0), Item::Color(2)),
+        (Id::Side(0), observer),
+        (Id::AiType(1), Item::AiType(SkirmishAiRowType::Hard)),
+    ] {
+        apply_combo_selection_for_test(&mut shell, id, item);
+    }
+    let saved = SkirmishSavedSetup::capture(&shell, &maps);
+    assert_eq!(saved.player.country, SkirmishCountryChoice::Observer);
+    assert_eq!(saved.player.color, Some(2));
+    assert_eq!(saved.computers.len(), 2);
+
+    let mut loaded = page();
+    saved.apply(&mut loaded, &maps);
+    assert!(loaded.player_observer);
+    assert!(loaded.opponents[1].is_active());
+    assert_eq!(SkirmishSavedSetup::capture(&loaded, &maps), saved);
+    // Loading it again over the watching page changes nothing.
+    saved.apply(&mut loaded, &maps);
+    assert_eq!(SkirmishSavedSetup::capture(&loaded, &maps), saved);
+
+    apply_combo_selection_for_test(
+        &mut loaded,
+        Id::Side(0),
+        Item::Country(SkirmishCountryChoice::Random),
+    );
+    assert_eq!(
+        selected_combo_item(&loaded, Id::Color(0)),
+        Some(Item::Color(2))
+    );
 }

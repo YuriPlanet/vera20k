@@ -48,15 +48,18 @@ impl<T: Copy> SearchTable<T> {
         self.written.resize(len.div_ceil(64), 0);
     }
 
+    #[inline]
     pub(super) fn contains(&self, index: usize) -> bool {
         self.written[index / 64] >> (index % 64) & 1 != 0
     }
 
     /// The running search's entry at `index`, if it wrote one.
+    #[inline]
     pub(super) fn get(&self, index: usize) -> Option<T> {
         self.contains(index).then(|| self.values[index])
     }
 
+    #[inline]
     pub(super) fn set(&mut self, index: usize, value: T) {
         let word = index / 64;
         self.written[word] |= 1 << (index % 64);
@@ -76,7 +79,7 @@ impl<T: Copy> SearchTable<T> {
     }
 }
 
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
+#[cfg(all(test, tests_sim_pathfinding))]
 mod tests {
     use super::SearchTable;
 

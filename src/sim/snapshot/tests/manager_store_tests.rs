@@ -40,10 +40,9 @@ fn current_layout_roundtrips_every_manager_store_and_its_entity_cache() {
         sim.bombs.records().get(&id)
     );
 
-    assert_eq!(target.miner(), source.miner());
+    assert_eq!(restored.miner_of(target), sim.miner_of(source));
     assert_eq!(target.capture_manager(), source.capture_manager());
     assert_eq!(target.spawn_manager(), source.spawn_manager());
-    assert_eq!(target.slave_manager(), source.slave_manager());
     assert_eq!(target.cloak(), source.cloak());
 }
 
@@ -74,11 +73,9 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
     let slave_type = snapshot.sim.interner.intern("SLAV");
     let spawn_type = snapshot.sim.interner.intern("HORNET");
     let mut entity = GameEntity::test_default(id, "SMIN", "Americans", 4, 5);
-    entity.install_miner(Box::new(Miner::new(
-        MinerKind::War,
-        &MinerConfig::default(),
-        40,
-    )));
+    let mut miner = Miner::new(MinerKind::War, &MinerConfig::default(), 40);
+    miner.set_unload_active_for_test(true);
+    entity.seed_legacy_miner_for_test(miner.clone());
     let bomb = Bomb::for_test(Some(id), house, 5, 50);
     entity.seed_legacy_bomb_for_test(bomb.clone());
     snapshot.sim.bombs.insert_for_test(id, bomb);
@@ -91,15 +88,15 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
         spawn_type,
         Vec::new(),
     )));
-    entity.install_slave_manager(Box::new(SlaveManager::new(
-        slave_type,
-        [None, None],
-        500,
-        25,
-        7,
-    )));
+    let manager = SlaveManager::new(slave_type, [None, None], 500, 25, 7);
+    entity.seed_legacy_slave_for_test(manager.clone());
     entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     snapshot.sim.substrate.entities.insert(entity);
+    snapshot.sim.substrate.install_miner_record(id, miner);
+    snapshot
+        .sim
+        .substrate
+        .install_slave_manager_record(id, manager);
     snapshot.layout = OLD_LAYOUT;
 
     let mut old = save_codec::serialize_previous(&snapshot, &previous).expect("old layout");
@@ -122,7 +119,15 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
     let restored = GameSnapshot::load(&old).expect("converted snapshot").sim;
     let source = snapshot.sim.substrate.entities.get(id).unwrap();
     let target = restored.substrate.entities.get(id).unwrap();
-    assert_eq!(restored.substrate.miners.records().get(&id), source.miner());
+    assert_eq!(
+        restored.substrate.miners.records().get(&id),
+        snapshot.sim.miner_of(source)
+    );
+    assert_eq!(
+        restored.substrate.miners.get(id).unwrap().unload_active(),
+        snapshot.sim.substrate.miners.get(id).unwrap().unload_active(),
+        "the converted save restores the Miner record"
+    );
     assert_eq!(
         restored.substrate.capture_managers.records().get(&id),
         source.capture_manager()
@@ -133,17 +138,16 @@ fn a_previous_layout_moves_every_cache_into_the_store_block() {
     );
     assert_eq!(
         restored.substrate.slave_managers.records().get(&id),
-        source.slave_manager()
+        snapshot.sim.substrate.slave_managers.records().get(&id)
     );
     assert_eq!(restored.substrate.cloaks.records().get(&id), source.cloak());
     assert_eq!(
         restored.bombs.records().get(&id),
         snapshot.sim.bombs.records().get(&id)
     );
-    assert_eq!(target.miner(), source.miner());
+    assert_eq!(restored.miner_of(target), snapshot.sim.miner_of(source));
     assert_eq!(target.capture_manager(), source.capture_manager());
     assert_eq!(target.spawn_manager(), source.spawn_manager());
-    assert_eq!(target.slave_manager(), source.slave_manager());
     assert_eq!(target.cloak(), source.cloak());
 }
 

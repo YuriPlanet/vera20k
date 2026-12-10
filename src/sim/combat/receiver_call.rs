@@ -102,14 +102,14 @@ pub(super) fn relative_damage_kind(
 /// Sentinel attacker id for sourceless damage (the radiation field). Stable
 /// entity ids start at 1, so 0 is never a live attacker; the receiver asks no
 /// retaliation for it.
-pub(crate) const RAD_NO_ATTACKER: u64 = 0;
+pub const RAD_NO_ATTACKER: u64 = 0;
 
 /// The two receiver booleans carried by one native concrete `ReceiveDamage`
 /// call. Their semantic names are intentionally limited to the verified ABI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ReceiverCallFlags {
-    pub(crate) ignore_defenses: bool,
-    pub(crate) arg6: bool,
+pub struct ReceiverCallFlags {
+    pub ignore_defenses: bool,
+    pub arg6: bool,
 }
 
 /// A native caller can pass a live field as `int *damage`. The receiver writes
@@ -163,7 +163,7 @@ impl ReceiverDamage {
 /// signed damage, native lepton distance, and concrete receiver flags until
 /// dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct EntityDamageEvent {
+pub struct EntityDamageEvent {
     pub(crate) target_id: u64,
     pub(crate) damage: i32,
     pub(crate) attacker_id: u64,
@@ -202,7 +202,7 @@ impl EntityDamageEvent {
         self
     }
 
-    pub(crate) fn area(
+    pub fn area(
         target_id: u64,
         raw_damage: i32,
         distance_leptons: i32,
@@ -228,7 +228,7 @@ impl EntityDamageEvent {
         }
     }
 
-    pub(crate) fn direct_receiver(
+    pub fn direct_receiver(
         target_id: u64,
         raw_damage: i32,
         distance_leptons: i32,
@@ -272,7 +272,7 @@ pub struct TerrainDamageEvent {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BaseDefenseResponseCallSite {
+pub enum BaseDefenseResponseCallSite {
     BuildingPrelude,
     ProtectedTechno,
 }
@@ -412,7 +412,7 @@ pub(super) fn prepare_infantry_receiver(
 /// `HouseClass::GetArmorMultForType @ 0x0050BD30` and the STRONGER rank
 /// divisor for one receiver: the native defence-divide input. The Phobos
 /// shield pre-stage and the receiver share it, so both divide the same damage.
-pub(crate) fn receiver_divisors(
+pub fn receiver_divisors(
     target: &crate::sim::game_entity::GameEntity,
     target_type: Option<&crate::rules::object_type::ObjectType>,
     rules: &RuleSet,

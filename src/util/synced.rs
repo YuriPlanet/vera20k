@@ -198,6 +198,8 @@ pub struct ChunkedVec<T> {
     changed: Vec<u64>,
     /// The chunk layout changed since the last sync (a push, a resize).
     reshaped: bool,
+    /// Monotonic write counter bumped on every mutable cell/layout access.
+    writes: u64,
     mark: SyncMark,
 }
 
@@ -208,10 +210,16 @@ impl<T: Clone> ChunkedVec<T> {
             len: 0,
             changed: Vec::new(),
             reshaped: true,
+            writes: 0,
             mark: SyncMark::new(),
         }
     }
 
+    pub fn writes(&self) -> u64 {
+        self.writes
+    }
+
+    #[inline]
     pub fn len(&self) -> usize {
         self.len
     }
@@ -220,12 +228,14 @@ impl<T: Clone> ChunkedVec<T> {
         self.len == 0
     }
 
+    #[inline]
     pub fn get(&self, index: usize) -> Option<&T> {
         (index < self.len).then(|| &self.chunks[index / CHUNK][index % CHUNK])
     }
 
     #[inline]
     fn note(&mut self, chunk: usize) {
+        self.writes = self.writes.wrapping_add(1);
         let word = chunk / 64;
         if word >= self.changed.len() {
             self.changed.resize(word + 1, 0);
@@ -234,6 +244,7 @@ impl<T: Clone> ChunkedVec<T> {
     }
 
     fn note_all(&mut self) {
+        self.writes = self.writes.wrapping_add(1);
         self.reshaped = true;
     }
 
@@ -303,9 +314,21 @@ impl<T: Clone> ChunkedVec<T> {
     /// chunks written since the last sync into it, or all of it when it is
     /// another copy or the layout changed.
     pub fn sync_into(&mut self, mirror: &mut Self) {
+        self.sync_into_ranges(mirror, |_| {});
+    }
+
+    /// Like [`Self::sync_into`], invoking `on_range` for each element range
+    /// copied into `mirror` (`0..len` on full sync, each dirty chunk's range on
+    /// incremental sync, and never when nothing changed).
+    pub fn sync_into_ranges(
+        &mut self,
+        mirror: &mut Self,
+        mut on_range: impl FnMut(std::ops::Range<usize>),
+    ) {
         if self.reshaped || !self.mark.knows(&mirror.mark) {
             mirror.chunks.clone_from(&self.chunks);
             mirror.len = self.len;
+            on_range(0..self.len);
         } else {
             for (word, bits) in self.changed.iter().enumerate() {
                 let mut bits = *bits;
@@ -313,6 +336,9 @@ impl<T: Clone> ChunkedVec<T> {
                     let chunk = word * 64 + bits.trailing_zeros() as usize;
                     bits &= bits - 1;
                     mirror.chunks[chunk].clone_from(&self.chunks[chunk]);
+                    let start = chunk * CHUNK;
+                    let end = (start + mirror.chunks[chunk].len()).min(self.len);
+                    on_range(start..end);
                 }
             }
         }
@@ -362,6 +388,7 @@ impl<T: Clone> Clone for ChunkedVec<T> {
 impl<T: Clone> Index<usize> for ChunkedVec<T> {
     type Output = T;
 
+    #[inline]
     fn index(&self, index: usize) -> &T {
         self.get(index).expect("chunked index in range")
     }

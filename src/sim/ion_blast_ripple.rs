@@ -35,7 +35,7 @@ pub const FRAME_COUNT: usize = 80;
 /// It runs from `_cinit` (`0x007CBDAF`) after `_setdefaultprecision`
 /// (53-bit) and before WinMain sets truncation (`_controlfp(0x300, 0x300)`
 /// at `0x006BBFC1`), so it rounds to nearest: `7.112500000000001`.
-pub(crate) const RING_STEP: NativeF64Bits = NativeF64Bits::from_bits(0x401c_7333_3333_3334);
+pub const RING_STEP: NativeF64Bits = NativeF64Bits::from_bits(0x401c_7333_3333_3334);
 
 const F64_57: NativeF64Bits = NativeF64Bits::from_bits(0x404c_8000_0000_0000);
 const F64_38: NativeF64Bits = NativeF64Bits::from_bits(0x4043_0000_0000_0000);
@@ -54,6 +54,7 @@ pub struct RippleFrames {
 
 impl RippleFrames {
     /// One immutable native-generated table shared by simulation and drawing.
+    #[inline]
     pub fn shared() -> &'static Self {
         static FRAMES: crate::util::sync::OnceLock<RippleFrames> =
             crate::util::sync::OnceLock::new();
@@ -61,7 +62,8 @@ impl RippleFrames {
     }
 
     /// Update53CF39 samples the middle row at projected distance plus8.
-    pub(crate) fn force_sample(&self, frame: i32, radius: i32) -> i8 {
+    #[inline]
+    pub fn force_sample(&self, frame: i32, radius: i32) -> i8 {
         self.bytes[frame as usize * FRAME_WIDTH * FRAME_HEIGHT
             + FRAME_HEIGHT / 2 * FRAME_WIDTH
             + FRAME_WIDTH / 2
@@ -70,7 +72,8 @@ impl RippleFrames {
 
     /// `0x0053D330` under the process control word (53-bit, truncating),
     /// reading the retail sine table.
-    pub(crate) fn generate(trig: &TrigTable) -> Self {
+    #[inline]
+    pub fn generate(trig: &TrigTable) -> Self {
         let f64 = |bits| X87Chop53::load_f64(bits).expect("finite constant");
         let step = f64(RING_STEP);
         // `0x0053D34A..0x0053D376`: 0 - 57 and 0.
@@ -142,6 +145,7 @@ impl RippleFrames {
     }
 
     /// Every frame, in order, each in rows of [`FRAME_WIDTH`].
+    #[inline]
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -168,7 +172,8 @@ fn spiral_index(x: i32, y: i32) -> i32 {
 
 /// `0x0053D8E0`: the point at spiral index `index` (1 or more), the inverse
 /// of [`spiral_index`].
-pub(crate) fn spiral_point(index: i32) -> (i32, i32) {
+#[inline]
+pub fn spiral_point(index: i32) -> (i32, i32) {
     let mut rest = index - 1;
     let mut ring = 1;
     if rest >= 8 {
@@ -195,6 +200,7 @@ pub(crate) fn spiral_point(index: i32) -> (i32, i32) {
 
 /// The pixels the draw moves a destination pixel by for a positive ripple
 /// byte: `(x, 2y)` of its spiral point (module doc).
+#[inline]
 pub fn displacement(byte: u8) -> Option<[i32; 2]> {
     let index = i32::from(byte as i8);
     (index > 0).then(|| {
@@ -203,6 +209,6 @@ pub fn displacement(byte: u8) -> Option<[i32; 2]> {
     })
 }
 
-#[cfg(all(test, tests_sim_h_o))]
+#[cfg(all(test, tests_sim_base))]
 #[path = "ion_blast_ripple_tests.rs"]
 mod tests;

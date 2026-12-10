@@ -29,6 +29,8 @@ VERA20K는 게이머가 만들고 게이머를 위해 만드는 프로젝트이�
 
 문제가 생겼다면 [도움말 페이지](https://vera20k.org/help)를 참고하세요.
 
+64비트 ARM 칩을 쓰는 Android 휴대폰이나 태블릿이라면 v0.4.8부터 [Android 릴리스](https://github.com/YuriPlanet/vera20k-shell/releases)에서 APK를 받을 수 있습니다.
+
 Nintendo Switch를 사용 중이라면 chumenzuoguai가 만든 비공식 [홈브류 포트](https://gitee.com/chumenzuoguai/vera20k-switch/releases)를 확인해 보세요.
 
 HarmonyOS PC를 사용 중이라면 IChuJianI가 만든 비공식 [HRA20K 포트](https://github.com/IChuJianI/HRA20K/releases)를 확인해 보세요.
@@ -45,7 +47,9 @@ HarmonyOS PC를 사용 중이라면 IChuJianI가 만든 비공식 [HRA20K 포트
 
 메인테이너가 리뷰, 통합, 병합을 도와드립니다. 기여에 대한 공로는 모두 본인에게 귀속됩니다. 기여 약관은 [CONTRIBUTING.md](../../CONTRIBUTING.md)를 참고하세요.
 
-관리자: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
+관리자: [Halvor Nikolai Rusten](https://github.com/hrusten), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [Norrapat Nimmanee](https://github.com/icharge)
+
+메인테이너: [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [zzzzzzzh321](https://github.com/zzzzzzzh321), [八音盒](https://github.com/1372704087), [hathlife](https://github.com/hathlife), [IronShock](https://github.com/IronShock)
 
 토론은 [Discord](https://discord.gg/kmjRUn5m5F)와 QQ 그룹(1097193563)에서 이루어집니다.
 
@@ -62,6 +66,15 @@ HarmonyOS PC를 사용 중이라면 IChuJianI가 만든 비공식 [HRA20K 포트
 화살표는 데이터 흐름을 나타냅니다.
 
 ![애플리케이션이 시뮬레이션에 명령을 보내면 시뮬레이션이 월드 상태를 반환하고, 애플리케이션이 렌더링에 그리기 데이터를 보냅니다.](../images/architecture.png)
+
+### 엔진과 플랫폼 셸
+
+이 저장소는 엔진입니다. 각 플랫폼에 대해서는 Rust 진입점과 플랫폼 브리지의 네이티브 쪽 절반만 담고 있으며, 플랫폼 앱은 포함하지 않습니다. 플랫폼 셸은 엔진을 감싸 앱을 만듭니다. 플랫폼 프로젝트, 엔진이 호출하는 플랫폼 언어 코드(Kotlin, Swift, ArkTS 등), 아이콘 같은 앱 리소스, 패키징, 서명, 앱 릴리스가 셸에 속합니다.
+
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell)에는 공식 셸이 있습니다. 지금은 Android이며 iOS, HarmonyOS, Nintendo Switch, ARM Linux가 계획되어 있습니다.
+- VERA20K 런처의 Android 앱처럼 엔진을 포함하는 다른 앱은 각자 독립된 셸이며 이 저장소를 바탕으로 직접 빌드합니다.
+
+Windows, macOS, Linux용 데스크톱 설치 파일은 계속 이 저장소에서 빌드합니다.
 
 ## 빌드 및 실행
 

@@ -506,8 +506,8 @@ impl SurrenderDraw {
     ) {
         let batch = &renderer.batch_renderer;
         let (width, height) = (
-            renderer.render_width(&frontend.screen),
-            renderer.render_height(&frontend.screen),
+            renderer.window_chrome_width(&frontend.screen),
+            renderer.window_chrome_height(&frontend.screen),
         );
         if let (Some((buffer, count)), Some(atlas)) = (&self.controls, shell_art.skirmish_chrome())
         {

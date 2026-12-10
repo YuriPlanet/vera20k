@@ -7,6 +7,7 @@
 //! the original asked for their needs (`Get_Needed_Types`); which teams
 //! qualify (`TeamScriptState::wants_members`) rests on instruction reading.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::ai_team_creation::tests::{Draws, events, index};
 use crate::sim::ai_team_creation::tests::{dword, flag, native_draws, rows};
@@ -272,7 +273,7 @@ fn naval_choice_runs_the_shared_harvester_branch_without_a_shipyard() {
         &sim.session,
         &sim.debug_tools,
         &mut sim.scenario_rng,
-        &sim.team_script_vm,
+        sim.team_script_vm.vm(),
         &mut sim.houses,
         sim.map.zone_grid.as_ref(),
         sim.map.path_grid.as_deref(),
@@ -334,7 +335,7 @@ fn chooser_block_unit_choice(rules: &RuleSet, frame: u32, harvesters: i32) -> i3
         &sim.session,
         &sim.debug_tools,
         &mut sim.scenario_rng,
-        &sim.team_script_vm,
+        sim.team_script_vm.vm(),
         &mut sim.houses,
         sim.map.zone_grid.as_ref(),
         sim.map.path_grid.as_deref(),
@@ -468,7 +469,7 @@ fn smart_macro_defers_harvester_behavior_and_isolation() {
             type_or_control: ref_idx,
             packed_cell: 0,
             filled: false,
-            retry_count: crate::sim::vera_commander::FAILED_SITES,
+            retry_count: crate::sim::commander_state::FAILED_SITES,
         }]);
     assert!(
         !defers(&sim),

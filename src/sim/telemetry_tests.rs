@@ -7,6 +7,7 @@ use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::Health;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::house_state::HouseState;
 use crate::sim::telemetry::{HousePopulation, TELEMETRY_SCHEMA_VERSION, TelemetrySnapshot};
 use crate::sim::world::Simulation;
@@ -168,7 +169,9 @@ fn roster_keeps_identical_names_in_distinct_categories_and_reads_team_flags() {
             false,
         ));
     }
-    sim.team_script_vm.create_team(owner, script, members, 0);
+    sim.team_script_vm
+        .vm_mut()
+        .create_team(owner, script, members, 0);
     let snapshot = sim.telemetry_snapshot();
     let house = house_row(&snapshot, "Americans");
     assert_eq!(house.roster.len(), 2);

@@ -43,6 +43,60 @@ fn phobos_self_heal_pips_read_from_audio_visual() {
 }
 
 #[test]
+fn phobos_custom_pip_sizes_and_tiberium_pips_read_from_audio_visual() {
+    let rules_ini = IniFile::from_str(
+        "[AudioVisual]\n\
+         Pips.Generic.Size=6,-2\n\
+         Pips.Generic.Buildings.Size=6,1\n\
+         Pips.Ammo.Size=2,3\n\
+         Pips.Ammo.Buildings.Size=2,4\n\
+         Pips.Tiberiums.EmptyFrame=9\n\
+         Pips.Tiberiums.Frames=7,8,-1\n\
+         Pips.Tiberiums.DisplayOrder=3,1,3,9\n\
+         Pips.Tiberiums.WeedEmptyFrame=6\n\
+         Pips.Tiberiums.WeedFrame=5\n",
+    );
+    let audio_visual = rules_ini.section("AudioVisual").expect("AudioVisual");
+    assert_eq!(audio_visual.get_for_test("Pips.Generic.Size"), Some("6,-2"));
+    assert_eq!(
+        audio_visual.read_phobos_int_pair("Pips.Generic.Size", [4, 0]),
+        [6, -2]
+    );
+    let rules = GeneralRules::from_ini(&rules_ini);
+    assert_eq!(rules.pip_generic_size, [6, -2]);
+    assert_eq!(rules.pip_generic_buildings_size, [6, 1]);
+    assert_eq!(rules.pip_ammo_size, [2, 3]);
+    assert_eq!(rules.pip_ammo_buildings_size, [2, 4]);
+    assert_eq!(rules.pip_tiberiums_empty_frame, 9);
+    assert_eq!(
+        rules.pip_tiberiums_frames,
+        [7, 8, -1],
+        "the reader keeps negative entries for the draw fallbacks"
+    );
+    assert_eq!(
+        rules.pip_tiberiums_display_order,
+        [3, 1, 3, 9],
+        "the draw owner drops the duplicate and out-of-range indices"
+    );
+    assert_eq!(rules.pip_tiberiums_weed_empty_frame, 6);
+    assert_eq!(rules.pip_tiberiums_weed_frame, 5);
+}
+
+#[test]
+fn phobos_custom_pip_defaults_match_the_documented_values() {
+    let rules = GeneralRules::default();
+    assert_eq!(rules.pip_generic_size, [4, 0]);
+    assert_eq!(rules.pip_generic_buildings_size, [4, 2]);
+    assert_eq!(rules.pip_ammo_size, [4, 0]);
+    assert_eq!(rules.pip_ammo_buildings_size, [4, 2]);
+    assert_eq!(rules.pip_tiberiums_empty_frame, 0);
+    assert!(rules.pip_tiberiums_frames.is_empty());
+    assert!(rules.pip_tiberiums_display_order.is_empty());
+    assert_eq!(rules.pip_tiberiums_weed_frame, 1);
+    assert_eq!(rules.pip_tiberiums_weed_empty_frame, 0);
+}
+
+#[test]
 fn phobos_self_heal_pip_defaults_match_phobos_body() {
     let rules = GeneralRules::default();
     assert_eq!(rules.self_heal_pips_infantry, [13, 20]);
@@ -645,5 +699,235 @@ fn retail_lasher_range_inputs_match_original_readers() {
             "open_topped_bonus": rules.garrison_rules.open_topped_range_bonus,
         }),
         native["inputs"]["layers"][0]["state"],
+    );
+}
+
+/// Fix Original Gameplay Bugs turns on the NPatch ports below without the
+/// rest of NPatch: each predicate holds under NPatch's fixes or the switch,
+/// and a fix Ares makes its own way only where Ares does not play
+/// (docs/en/original-bug-fixes.md).
+#[test]
+fn fix_original_bugs_turns_on_npatch_ports() {
+    type Predicate = fn(&RuleSet) -> bool;
+    let either: &[(&str, Predicate)] = &[
+        ("#2978", RuleSet::prism_support_skips_unfinished_tower),
+        ("#2942", RuleSet::pays_temporal_erase_once),
+        ("#2982", RuleSet::credits_garrison_shooter),
+        ("#2963", RuleSet::refuses_crashing_techno),
+        ("#2951", RuleSet::drops_expired_low_aircraft_target),
+        ("#2959", RuleSet::ends_paralysis_with_dead_squid),
+        ("#2962", RuleSet::releases_lift_without_beam),
+        ("#2956", RuleSet::lifts_magnetron_victim_unpowered),
+        ("#2950", RuleSet::spares_dead_infantry_from_radiation),
+        ("#2936", RuleSet::refuses_warp_of_held_chronosphere),
+        ("#2965", RuleSet::deletes_refused_repack_unit),
+        ("#2953", RuleSet::refuses_naval_rally_on_land),
+        ("#2954", RuleSet::holds_unfinished_war_factory_exit),
+        ("#2967", RuleSet::keeps_garrison_without_exit),
+        ("#2969", RuleSet::capture_dissolves_mind_control),
+        ("#2973", RuleSet::capture_clears_stale_targets),
+        ("#2933", RuleSet::draws_secret_lab_types_fairly),
+        ("#2955", RuleSet::guard_key_asks_miner_owner),
+        ("#2938", RuleSet::books_dominator_kills_to_owner),
+        ("#2961", RuleSet::refuses_naval_targeting_on_water),
+        ("#2985", RuleSet::refuses_shore_trees_to_submerged),
+        ("#2957", RuleSet::keeps_air_parasite_eject_aloft),
+    ];
+    let unless_ares: &[(&str, Predicate)] = &[
+        ("#2986", RuleSet::bounds_magnetic_wave_tracking),
+        ("#2944", RuleSet::waves_follow_emitting_weapon),
+    ];
+    for npatch in [false, true] {
+        for fix in [false, true] {
+            for ares in [false, true] {
+                let mut rules = RuleSet::from_ini(&IniFile::from_str(if fix {
+                    "[General]\nFixOriginalBugs=yes\n"
+                } else {
+                    "[General]\nFixOriginalBugs=no\n"
+                }))
+                .unwrap();
+                rules.set_npatch_fixes_for_test(npatch);
+                rules.set_ares_for_test(ares);
+                assert_eq!(rules.fixes_original_bugs(), fix);
+                for (issue, predicate) in either {
+                    assert_eq!(
+                        predicate(&rules),
+                        npatch || fix,
+                        "{issue} {npatch} {fix} {ares}"
+                    );
+                }
+                for (issue, predicate) in unless_ares {
+                    assert_eq!(
+                        predicate(&rules),
+                        npatch || (fix && !ares),
+                        "{issue} {npatch} {fix} {ares}"
+                    );
+                }
+                // #2972 asks the Ares form, which a game Ares turned on by
+                // its keys may not take.
+                for form in [false, true] {
+                    let mut rules = rules.clone();
+                    rules.set_ares_form_for_test(form);
+                    assert_eq!(
+                        rules.stamps_built_sensor_array(),
+                        npatch || (fix && !form),
+                        "#2972 {npatch} {fix} {ares} {form}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Fix Original Gameplay Bugs turns on the Ares bug fixes below without
+/// Ares: each predicate holds where Ares plays (or takes its form, for the
+/// code that follows [`RuleSet::ares_form`]) or under the switch
+/// (docs/en/original-bug-fixes.md).
+#[test]
+fn fix_original_bugs_turns_on_ares_ports() {
+    type Predicate = fn(&RuleSet) -> bool;
+    let when_ares: &[(&str, Predicate)] = &[
+        ("0x730EE5", RuleSet::stop_skips_berserk),
+        ("0x7440BD", RuleSet::removed_unit_leaves_bunker),
+        ("0x51DF27", RuleSet::limbo_forgets_teleport_mark),
+        ("0x718871", RuleSet::chrono_floats_amphibious),
+        ("0x455E4C", RuleSet::repair_seek_takes_only_roger),
+        ("0x51F716", RuleSet::undeploy_resumes_promptly),
+    ];
+    let in_ares_form: &[(&str, Predicate)] = &[
+        ("0x44A8A2", RuleSet::marks_sold_building_survivors_out),
+        ("0x4DB87E", RuleSet::parasite_follows_set_location),
+        ("0x4586D6", RuleSet::books_assault_kills_to_assaulter),
+        ("0x700E47", RuleSet::refuses_deploy_while_falling),
+        ("0x62C2ED", RuleSet::particles_name_techno_attacker),
+    ];
+    for fix in [false, true] {
+        for ares in [false, true] {
+            for form in [false, true] {
+                let mut rules = RuleSet::from_ini(&IniFile::from_str(if fix {
+                    "[General]\nFixOriginalBugs=yes\n"
+                } else {
+                    "[General]\nFixOriginalBugs=no\n"
+                }))
+                .unwrap();
+                rules.set_ares_for_test(ares);
+                rules.set_ares_form_for_test(form);
+                assert_eq!(rules.ares_form(), form);
+                for (hook, predicate) in when_ares {
+                    assert_eq!(predicate(&rules), ares || fix, "{hook} {fix} {ares} {form}");
+                }
+                for (hook, predicate) in in_ares_form {
+                    assert_eq!(predicate(&rules), form || fix, "{hook} {fix} {ares} {form}");
+                }
+                // 0x75F46E stays Ares's own: the switch leaves the Dolphin's
+                // wave breaking walls, as the original does.
+                assert_eq!(
+                    rules.wave_wall_needs_wall_warhead(),
+                    ares,
+                    "0x75F46E {fix} {ares} {form}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn phobos_building_start_facing_defaults_and_reads() {
+    let defaults = GeneralRules::default();
+    assert_eq!(defaults.building_start_facing, 0);
+    assert!(!defaults.building_start_facing_random);
+
+    let rules = GeneralRules::from_ini(&IniFile::from_str(
+        "[General]\nBuildingStartFacing=64\nBuildingStartFacing.Random=yes\n",
+    ));
+    assert_eq!(rules.building_start_facing, 64);
+    assert!(rules.building_start_facing_random);
+}
+
+#[test]
+fn phobos_building_start_facing_enters_the_config_hash() {
+    let mut rules =
+        RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).expect("Phobos rules");
+    let original = rules.simulation_config_hash();
+    rules.general.building_start_facing = 64;
+    assert_ne!(original, rules.simulation_config_hash());
+    rules.general.building_start_facing = 0;
+    assert_eq!(original, rules.simulation_config_hash());
+
+    rules.general.building_start_facing_random = true;
+    assert_ne!(original, rules.simulation_config_hash());
+    rules.general.building_start_facing_random = false;
+    assert_eq!(original, rules.simulation_config_hash());
+}
+
+#[test]
+fn a_building_types_start_facing_overrides_and_a_vehicle_ignores_it() {
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[General]\nBuildingStartFacing=64\n\
+         [BuildingTypes]\n0=GAPOWR\n1=GAPOWR2\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [GAPOWR]\nStrength=750\n\
+         [GAPOWR2]\nStrength=750\nStartFacing=192\nStartFacing.Random=no\n\
+         [MTNK]\nStrength=300\nStartFacing=40\n",
+    ))
+    .expect("facing rules");
+
+    assert!(rules.phobos(), "the facing keys turn Phobos on");
+    let inherited = rules.object("GAPOWR").expect("GAPOWR");
+    assert_eq!(inherited.start_facing(), None);
+    assert_eq!(inherited.start_facing_random(), None);
+    let overridden = rules.object("GAPOWR2").expect("GAPOWR2");
+    assert_eq!(overridden.start_facing(), Some(192));
+    assert_eq!(overridden.start_facing_random(), Some(false));
+    assert_eq!(
+        rules.object("MTNK").expect("MTNK").start_facing(),
+        None,
+        "a vehicle never reads a BuildingType key"
+    );
+}
+
+/// Phobos `[General] DisableOveroptimizationInTargeting` (`Ext/Rules/Body.cpp`,
+/// `RulesExt`) is a plain `ReadBool` whose default is false, and its presence is
+/// also a Phobos input: retail data, which has no such key, keeps the native
+/// band early return in the ring walk.
+#[test]
+fn phobos_targeting_overoptimization_switch_defaults_off_and_opens_the_switch() {
+    let absent = IniFile::from_str("[General]\n");
+    assert!(!GeneralRules::from_ini(&absent).disable_overoptimization_in_targeting);
+
+    let authored = IniFile::from_str("[General]\nDisableOveroptimizationInTargeting=yes\n");
+    assert!(GeneralRules::from_ini(&authored).disable_overoptimization_in_targeting);
+    assert!(
+        RuleSet::from_ini(&authored).expect("rules").phobos(),
+        "the key alone turns the Phobos paths on"
+    );
+}
+
+/// The switch decides which target a walk takes, so a game where it differs
+/// cannot play together. `source_ini_hash` already covers the text, so this
+/// reads the resolved flag instead: two games built from the same INI disagree
+/// only through the Phobos tag, and only while Phobos plays.
+#[test]
+fn phobos_targeting_overoptimization_switch_enters_the_config_hash() {
+    let make = || RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).expect("rules");
+    let stock = make();
+    let mut switched = make();
+    assert_eq!(stock.source_ini_hash(), switched.source_ini_hash());
+    switched.general.disable_overoptimization_in_targeting = true;
+    assert_ne!(
+        stock.simulation_config_hash(),
+        switched.simulation_config_hash(),
+        "the switch changes what a match plays"
+    );
+
+    let mut off = make();
+    off.set_phobos_for_test(false);
+    let mut off_switched = make();
+    off_switched.set_phobos_for_test(false);
+    off_switched.general.disable_overoptimization_in_targeting = true;
+    assert_eq!(
+        off.simulation_config_hash(),
+        off_switched.simulation_config_hash(),
+        "with Phobos off the switch changes nothing"
     );
 }

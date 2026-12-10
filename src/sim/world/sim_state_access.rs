@@ -21,7 +21,6 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::overlay_grid::recalc_overlay_passability;
 use crate::sim::pathfinding::terrain_speed;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
-use crate::sim::power_system::PowerState;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::MainRng;
 use crate::sim::rng::SimRng;
@@ -29,7 +28,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioPauseChange;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 
@@ -140,7 +139,7 @@ pub fn rng_state(rng: &SimRng, main_rng: &SimRng, mapgen_rng: &SimRng) -> Simula
 /// (`install_fresh_process_main`). Stock loading keeps the live seed and
 /// MapGen or initializes them to zero in a cold shell. Custom sessions
 /// resume the saved seed and MapGen.
-pub(crate) fn retain_process_state_for_load(
+pub fn retain_process_state_for_load(
     raw_occupation: &mut RawCellOccupationGrid,
     session: &mut ScenarioSession,
     main_rng: &mut SimRng,
@@ -261,7 +260,7 @@ pub fn initialize_random_number_system(
 /// `CellClass::Constructor @ 0x0047BBF0` reconstructs the fixed dummy in
 /// place. Player loads reset a detached candidate before fallible restoration,
 /// so a rejected transactional load cannot mutate the running world.
-pub(crate) fn reconstruct_cellclass_dummy_for_map_resize(
+pub fn reconstruct_cellclass_dummy_for_map_resize(
     raw_occupation: &mut RawCellOccupationGrid,
     base_reservations: &mut crate::sim::cell_rect::CellReservationGrid,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -446,8 +445,8 @@ impl Simulation {
         &self.waves
     }
 
-    pub fn team_script_vm(&self) -> &TeamScriptVm {
-        &self.team_script_vm
+    pub fn team_script_vm(&self) -> &dyn TeamRoster {
+        &*self.team_script_vm
     }
 
     pub fn houses(&self) -> &crate::sim::houses::Houses {
@@ -463,6 +462,21 @@ impl Simulation {
 
     pub fn zone_grid(&self) -> Option<&ZoneGrid> {
         self.map.zone_grid.as_ref()
+    }
+
+    /// The live TechnoType tech levels (TechnoType+634 writes).
+    pub fn type_tech_levels(&self) -> &super::TypeTechLevels {
+        &self.type_tech_levels
+    }
+
+    /// The opt-in trainer state (nothing in a normal build).
+    pub fn debug_tools(&self) -> &super::DebugTools {
+        &self.debug_tools
+    }
+
+    /// The live wave links, by firer.
+    pub fn active_wave_links(&self) -> &crate::sim::wave::ActiveWaveLinks {
+        &self.active_wave_links
     }
 
     pub fn resolved_terrain(&self) -> Option<&ResolvedTerrainGrid> {
@@ -553,8 +567,8 @@ impl Simulation {
         self.dirty_cells.radar_generation()
     }
 
-    pub fn power_states(&self) -> &BTreeMap<InternedId, PowerState> {
-        self.power_states.as_map()
+    pub fn power_states(&self) -> &crate::sim::power_system::PowerStates {
+        &self.power_states
     }
 
     pub fn super_weapons(
@@ -627,7 +641,7 @@ pub(crate) fn record_authored_tiberium_value_total(
 
 impl Simulation {
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn authored_tiberium_value_total(&self) -> Option<i32> {
+    pub fn authored_tiberium_value_total(&self) -> Option<i32> {
         self.authored_tiberium_value_total
     }
 
@@ -980,7 +994,7 @@ impl Simulation {
 
     /// Install the bridge record vector a load builds from the map grid's
     /// CellClass state, or its rebuild after a crate `OverlayClass::Mark` batch.
-    pub(crate) fn install_bridge_runtime(&mut self, bridges: BridgeRuntimeState) {
+    pub fn install_bridge_runtime(&mut self, bridges: BridgeRuntimeState) {
         install_bridge_runtime(&mut self.map.bridge_state, bridges)
     }
 }
@@ -1114,6 +1128,51 @@ pub fn light_building_for_test(
 }
 
 impl Simulation {
+    /// One object's Ares attachment update
+    /// ([`crate::sim::game_entity::update_ares_attach_effects`]) outside its
+    /// AI visit.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn update_ares_attach_effects_for_test(&mut self, id: u64, rules: &RuleSet) {
+        crate::sim::game_entity::update_ares_attach_effects(
+            self.object_placement_scope.depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            id,
+            rules,
+        )
+    }
+
+    /// The ore growth rules and per-cell state a fixture's field starts from.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_ore_growth_for_test(
+        &mut self,
+        config: crate::sim::ore_growth::OreGrowthConfig,
+        state: crate::sim::ore_growth::OreGrowthState,
+    ) {
+        self.ore_growth_config = config;
+        self.ore_growth_state = state;
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn initialize_campaign_current_house_for_test(
         &mut self,
@@ -1323,6 +1382,53 @@ impl Simulation {
     pub fn substrate_mut_for_test(&mut self) -> &mut ObjectSubstrate {
         substrate_mut_for_test(&mut self.substrate)
     }
+
+    /// The world-owned harvester record of `id`.
+    pub fn miner(&self, id: u64) -> Option<&crate::sim::miner::Miner> {
+        self.substrate.miners.get(id)
+    }
+
+    /// The harvester record of `entity`, for a caller holding the entity.
+    pub fn miner_of(
+        &self,
+        entity: &crate::sim::game_entity::GameEntity,
+    ) -> Option<&crate::sim::miner::Miner> {
+        self.miner(entity.stable_id())
+    }
+
+    /// Whether any entity carries a harvester record.
+    pub fn has_any_miner(&self) -> bool {
+        !self.substrate.miners.is_empty()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_miner_record_for_test(&mut self, id: u64, miner: crate::sim::miner::Miner) {
+        self.substrate.install_miner_record(id, miner);
+    }
+
+    /// The world-owned harvester record of `id`, for an inconsistency fixture.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn miner_record_mut_for_test(&mut self, id: u64) -> Option<&mut crate::sim::miner::Miner> {
+        self.substrate.miners.get_mut(id)
+    }
+
+    /// The world-owned slave manager of `master`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn slave_manager_record_for_test(
+        &self,
+        master: u64,
+    ) -> Option<&crate::sim::slave_manager::SlaveManager> {
+        self.substrate.slave_managers.get(master)
+    }
+
+    /// The world-owned slave manager of `master`, for an inconsistency fixture.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn slave_manager_record_mut_for_test(
+        &mut self,
+        master: u64,
+    ) -> Option<&mut crate::sim::slave_manager::SlaveManager> {
+        self.substrate.slave_managers.get_mut(master)
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1429,6 +1535,11 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn zone_grid_mut_for_test(&mut self) -> &mut Option<ZoneGrid> {
+        &mut self.map.zone_grid
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn house_alliances_mut_for_test(&mut self) -> &mut HouseAllianceMap {
         self.house_alliances.as_map_mut_for_test()
     }
@@ -1461,7 +1572,9 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn power_states_mut_for_test(&mut self) -> &mut BTreeMap<InternedId, PowerState> {
+    pub fn power_states_mut_for_test(
+        &mut self,
+    ) -> &mut BTreeMap<InternedId, crate::sim::power_system::PowerState> {
         self.power_states.map_mut_for_test()
     }
 
@@ -1578,6 +1691,87 @@ impl Simulation {
         handles: Option<crate::sim::type_handle_table::ResolvedRuleHandles>,
     ) {
         set_rule_handles_for_test(&mut self.rule_handles, handles)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn buildup_bypass_for_test(&self) -> bool {
+        self.buildup_bypass
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn navigation_requests_land_for_test(&self) -> bool {
+        self.navigation_requests.land
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take_navigation_requests_land_for_test(&mut self) -> bool {
+        self.navigation_requests.take().land
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn solidify_ice_for_test(&mut self, rules: &RuleSet) {
+        super::ice::solidify_ice(
+            self.playfield_bounds,
+            &self.substrate.entities,
+            &self.interner,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.navigation_requests,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.dynamic_terrain_cells,
+            &mut self.map.ice_cracks,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
+            &mut self.dirty_cells,
+            rules,
+            None,
+        );
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn tick_ice_growth_for_test(&mut self, rules: &RuleSet) {
+        super::ice::tick_ice_growth(
+            self.playfield_bounds,
+            self.playfield_size_height,
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.session,
+            &mut self.scenario_rng,
+            &mut self.navigation_requests,
+            &mut self.map.zone_grid,
+            &mut self.map.path_grid,
+            &mut self.map.structure_navigation_cells,
+            &mut self.map.resolved_terrain,
+            &mut self.map.dynamic_terrain_cells,
+            self.map.bridge_state.as_ref(),
+            &mut self.map.overlay_grid,
+            &mut self.dirty_cells,
+            rules,
+            None,
+        );
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn attack_prelude_for_test(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+    ) -> Option<(crate::sim::combat::TargetKind, i32)> {
+        super::techno_ai::building_missions::attack_prelude(
+            &mut self.substrate,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            &self.map,
+            &mut self.planning,
+            id,
+            rules,
+        )
     }
 }
 
@@ -1751,6 +1945,7 @@ impl Simulation {
     /// Install a newly constructed map grid and capture the real CellClass
     /// `0x1180` value authority after row-major OverlayPack marking.
     pub fn install_resolved_terrain_for_new_map(&mut self, resolved_terrain: ResolvedTerrainGrid) {
+        self.approach_threat_memos.clear();
         install_resolved_terrain_for_new_map(
             &mut self.terrain_objects,
             &mut self.houses,

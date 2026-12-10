@@ -318,10 +318,9 @@ impl NativeRulesRegistryState {
             ares_armors: ares_way.then(ArmorCatalog::default),
             phobos_radiation_types: Some(RadiationTypeCatalog::with_default()),
             phobos_shield_types: None,
-            phobos_insignia_types: crate::rules::PHOBOS_ENABLED.then(InsigniaTypeCatalog::default),
+            phobos_insignia_types: Some(InsigniaTypeCatalog::default()),
             phobos_digital_display_types: None,
-            phobos_attach_effect_types: crate::rules::PHOBOS_ENABLED
-                .then(AttachEffectTypeCatalog::default),
+            phobos_attach_effect_types: Some(AttachEffectTypeCatalog::default()),
             ares_global_controls: AresGlobalControls::default(),
             model_plan: Default::default(),
             ares_mouse_cursors: Default::default(),
@@ -527,16 +526,6 @@ impl NativeRulesRegistryState {
         // load with none. With the Phobos switch off they keep stock play;
         // with it on, every bound `ShieldType=` resolves against the catalog
         // the save retained. A save written by a Phobos game is used as saved.
-        Ok(())
-    }
-
-    #[cfg(feature = "phobos")]
-    pub(super) fn validate_attach_effect_types(&self) -> Result<(), RulesError> {
-        if self.phobos_attach_effect_types.is_some() != crate::rules::PHOBOS_ENABLED {
-            return Err(RulesError::InvalidSavedState(
-                "saved attach effect type catalog does not match the compiled capability",
-            ));
-        }
         Ok(())
     }
 

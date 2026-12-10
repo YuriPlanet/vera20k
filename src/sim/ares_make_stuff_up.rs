@@ -39,7 +39,7 @@ use crate::sim::world::Simulation;
 
 /// The values 100677B0 wrote into RulesClass, as their raw draws.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct AresMadeUpRules {
+pub struct AresMadeUpRules {
     /// `RandomRanged(1, 500)`: VeteranRatio = draw / 100.0.
     veteran_ratio: i32,
     /// `RandomRanged(1, 350)`: BuildSpeed = draw / 100.0.

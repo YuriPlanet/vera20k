@@ -29,6 +29,8 @@ VERA20K делают игроки для игроков, и последнее �
 
 Что-то не получается? Загляни на [страницу помощи](https://vera20k.org/ru/help).
 
+Играешь на Android-смартфоне или планшете с 64-битным ARM? Начиная с v0.4.8, APK можно скачать на [странице Android-релизов](https://github.com/YuriPlanet/vera20k-shell/releases).
+
 Играешь на Nintendo Switch? Попробуй неофициальный [homebrew-порт](https://gitee.com/chumenzuoguai/vera20k-switch/releases) от chumenzuoguai.
 
 Играешь на ПК с HarmonyOS? Попробуй неофициальный [порт HRA20K](https://github.com/IChuJianI/HRA20K/releases) от IChuJianI.
@@ -47,7 +49,9 @@ VERA20K делают игроки для игроков, и последнее �
 Мейнтейнеры помогут с ревью, интеграцией и слиянием. Авторство вклада полностью остаётся
 за тобой. Условия участия см. в [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
-Администраторы: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
+Администраторы: [Halvor Nikolai Rusten](https://github.com/hrusten), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [Norrapat Nimmanee](https://github.com/icharge)
+
+Мейнтейнеры: [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [zzzzzzzh321](https://github.com/zzzzzzzh321), [八音盒](https://github.com/1372704087), [hathlife](https://github.com/hathlife), [IronShock](https://github.com/IronShock)
 
 Обсуждение идёт в [Discord](https://discord.gg/kmjRUn5m5F) и в QQ-группе (1097193563).
 
@@ -64,6 +68,15 @@ VERA20K делают игроки для игроков, и последнее �
 Стрелки показывают поток данных:
 
 ![Приложение передаёт команды симуляции и получает состояние мира; данные отрисовки передаются рендерингу.](../images/architecture.ru.png)
+
+### Движок и платформенные оболочки
+
+Этот репозиторий — движок. Для каждой платформы в нём есть только точка входа на Rust и нативная половина моста к платформе, но не само приложение. Платформенная оболочка собирает приложение вокруг движка: проект платформы, код на языке платформы, который вызывает движок (Kotlin, Swift, ArkTS и т. д.), значки и другие ресурсы приложения, упаковку, подпись и релизы приложения.
+
+- В [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) лежат официальные оболочки: пока Android, в планах iOS, HarmonyOS, Nintendo Switch и Linux на ARM.
+- Другие приложения со встроенным движком, например Android-приложение лаунчера VERA20K, — отдельные оболочки, которые собираются напрямую на основе этого репозитория.
+
+Установщики для Windows, macOS и Linux по-прежнему собираются здесь.
 
 ## Сборка и запуск
 

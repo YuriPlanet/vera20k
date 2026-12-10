@@ -115,6 +115,12 @@ snapshot. Other included resources must match locally. Required game and mod
 assets still have to be installed. The game restores local INIs when leaving.
 Direct launcher sessions and authored LAN campaigns retain their own selection.
 
+Phobos `[$Include]` dependencies travel the same way in every build, and a
+`$Inherits=` expansion enters the snapshot's effective digest. A released build
+that expanded neither computes a different digest from the same mod, so a mixed
+room refuses Start as a rules difference, and a rollback plays that build's own
+expansion. Retail data carries neither key, so a retail room is unchanged.
+
 A recording of a room match keeps its verified INI snapshot, compressed, in
 the replay startup. Playback verifies and binds it before loading the map,
 including on an offline installation whose personal files have been restored.
@@ -210,8 +216,8 @@ and any other names its archive, such as `expandmd01.mix`, as holding other rule
 (`VERA:QuickMatchEditedFiles`). Neither is looked for with a mod, RA2 Mode, other INI
 roots or the Ares reader, whose hashes are not the original game's anyway. Terrain files
 in the game folder do not count: Quick Match's matches read the original terrain (above). Personal
-rules, Terrain Deformation, the Superweapon Limit, the Building Production Queue and
-Original AI need nothing: Quick Match's room has no
+rules, Terrain Deformation, the Superweapon Limit, the Building Production Queue,
+Fix Original Gameplay Bugs and Original AI need nothing: Quick Match's room has no
 [room rules](#room-rules), so its match plays without them. A difference none of
 these catches still meets the guest's admission: after `WOL:MatchErrorJoiningGame` its
 status page says the games differ (`VERA:MatchStartMismatch`), the log records both
@@ -948,6 +954,30 @@ games that can watch it (`Vera-Watch-AI: 1`). Nothing new travels. A lobby from
 before this refuses to start it, and the host's game says the match could not start; an
 older game keeps its rule that someone plays, and a rollback does again.
 
+Offline Skirmish starts the same match (VERA's; gamemd's Skirmish page has no observer):
+the player's own Side list ends with Observer. An observing player holds no colour, start or
+team, and the page shows one more computer row, so the map seats a computer in each of its
+starts. Start Game asks for two computer players or more, not all on one team, and the
+match runs as a room's does until one AI, or one team of them, is left. The last setup
+(`SkirmishSetups.ini`, `Player=-3,...`) remembers that the player watched; the profile keeps
+the side and colour they last played. A single-player `spawn.ini` starts it too
+([external launches](spawn.md#spectators)).
+
+Bot modules can play the computers ([bot seats](rfcs/0001-wasm-extension-modules.md#6j-bot-seats)):
+a Skirmish computer row can pick a `.wasm` file from the Bots folder, and a launcher seats one with
+`spawn.ini`'s `[HouseBots]` ([external launches](spawn.md#bot-seats)), offline or in a network
+launch. The launch carries each seat's file name and SHA-256. Every game reads the file from its own
+Bots folder and refuses the match when the file is missing or differs, saying which seat and file.
+The bots' module slots and seat claims are part of the world state each network start compares, so
+games that seat different bots do not start together. A released game without bot seats does not
+read `[HouseBots]` and seats the game's own AI. Its start state differs from a newer game's, so a
+mixed match is refused at the start, and a rollback leaves bot seats unread again. No bytes travel.
+A launch file's `[Relay] Room` plays the room's `bot_seats` (the launch JSON names them only when
+there are some). v0.4.7 and older read no `[Relay] Room`: they play `spawn.ini`'s own seats with the
+game's AI, so the start refuses them as above. A build that reads rooms but has no bot seats refuses
+such a room file as invalid, and the launcher reports the failed start. No lobby or relay message changes. VERA's LAN and online room pages do not offer bot
+seats yet.
+
 A VERA room whose host leaves stays open when every game left in it said at sign-in that
 it can take over (`Vera-Host-Handover: 1`, sent by every game built with this): the
 lobby makes the player who has been in it longest its host and sends `host_changed`
@@ -1098,8 +1128,9 @@ the guest's live OptionsClass (`0x005E4DE1`). `game_speed` supplies the setup tr
 stock body omits the speed, so neither value acquires a second wire owner.
 
 A network room plays its host's rules (`skirmish_launch::HostRules`): the host's
-Terrain Deformation box, [Superweapon Limit](superweapon-limit.md) and
-[Building Production Queue](phobos-building-queue.md). They open as the
+Terrain Deformation box, [Superweapon Limit](superweapon-limit.md),
+[Building Production Queue](phobos-building-queue.md) and
+[Fix Original Gameplay Bugs](original-bug-fixes.md). They open as the
 host's skirmish Game Options and Options page have them, and the host can change them in
 the room's Game Options. They travel with the host's options, online as
 `launch.options.host_rules` ([lobby protocol](lobby-protocol.md)) and on LAN as
@@ -1171,6 +1202,12 @@ that carry it, says so and sends its options again with its other rules
 (`shell_network_setup::lobby_refused_newest_option`). A rollback of the game plays
 every room without it; a rollback of the lobby refuses it again, which the host's
 game handles the same way.
+[Fix Original Gameplay Bugs](original-bug-fixes.md) came next, as
+`host_rules.fix_original_bugs` (`true`, left out while off). Its rules data fixes and its
+`[General] FixOriginalBugs=yes` land in the scenario root, so the network rules digest
+covers it. An older guest cannot read options that carry it, and an older LAN guest is
+refused at the build check. The host's game turns it off first whenever the lobby refuses
+options that carry it, says so and sends its options again with its other rules.
 
 [No Harvester Auto-Attack](no-harvester-auto-attack.md) is a match option beside
 Harvester Truce, not one of these rules: the host ticks it on the first page of the

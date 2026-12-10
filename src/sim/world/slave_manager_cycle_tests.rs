@@ -56,11 +56,7 @@ fn refinery_with_slaves(count: usize) -> SlaveScene {
 fn node_states(s: &SlaveScene) -> Vec<SlaveState> {
     s.scene
         .sim
-        .substrate
-        .entities
-        .get(s.master)
-        .unwrap()
-        .slave_manager()
+        .substrate.slave_managers.get(s.master)
         .unwrap()
         .nodes()
         .iter()
@@ -71,11 +67,7 @@ fn node_states(s: &SlaveScene) -> Vec<SlaveState> {
 fn manager_state(s: &SlaveScene) -> ManagerState {
     s.scene
         .sim
-        .substrate
-        .entities
-        .get(s.master)
-        .unwrap()
-        .slave_manager()
+        .substrate.slave_managers.get(s.master)
         .unwrap()
         .state()
 }
@@ -106,11 +98,7 @@ fn stop_on_a_slave_refinery_leaves_its_slaves_working() {
 fn manager_state_of(s: &SlaveScene, holder: u64) -> ManagerState {
     s.scene
         .sim
-        .substrate
-        .entities
-        .get(holder)
-        .unwrap()
-        .slave_manager()
+        .substrate.slave_managers.get(holder)
         .unwrap()
         .state()
 }
@@ -226,11 +214,7 @@ fn a_destroyed_refinery_frees_its_slaves_to_the_killer() {
 
     let sim = &s.scene.sim;
     assert!(
-        sim.substrate
-            .entities
-            .get(s.master)
-            .unwrap()
-            .slave_manager()
+        sim.substrate.slave_managers.get(s.master)
             .is_none()
     );
     for index in [0, 1] {
@@ -365,11 +349,7 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
         assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
     };
     let pool = |sim: &Simulation, master: u64| -> Vec<u64> {
-        sim.substrate
-            .entities
-            .get(master)
-            .unwrap()
-            .slave_manager()
+        sim.substrate.slave_managers.get(master)
             .unwrap()
             .slaves()
             .collect()
@@ -409,20 +389,12 @@ fn deploy_and_undeploy_hand_the_slave_manager_over() {
     assert_eq!(pool(&sim, yarefn), slaves);
     // 0x006B0D10: the idle manager moves to 4 on the way.
     let state = sim
-        .substrate
-        .entities
-        .get(yarefn)
-        .unwrap()
-        .slave_manager()
+        .substrate.slave_managers.get(yarefn)
         .unwrap()
         .state();
     assert_eq!(state, ManagerState::Deployed);
     assert!(
-        sim.substrate
-            .entities
-            .get(smin)
-            .unwrap()
-            .slave_manager()
+        sim.substrate.slave_managers.get(smin)
             .is_none()
     );
     assert!(
@@ -717,7 +689,13 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             frame(&mut s);
             if let Some(unit) = s.scene.sim.entities().values().find(|entity| {
                 entity.is_object_alive()
-                    && entity.slave_manager().is_some()
+                    && s
+                        .scene
+                        .sim
+                        .substrate
+                        .slave_managers
+                        .get(entity.stable_id())
+                        .is_some()
                     && entity.category() == crate::map::entities::EntityCategory::Unit
             }) {
                 converted = Some(unit.stable_id());
@@ -747,14 +725,27 @@ fn a_player_cell_order_relocates_a_refinery_with_its_existing_slave_manager() {
             );
             assert!(
                 matches!(
-                    unit.slave_manager().unwrap().state(),
+                    s.scene
+                        .sim
+                        .substrate
+                        .slave_managers
+                        .get(unit.stable_id())
+                        .unwrap()
+                        .state(),
                     ManagerState::PackingUp | ManagerState::Scanning
                 ),
                 "the converted Unit may already run the native PackingUp -> Scanning visit"
             );
         }
         assert_eq!(
-            unit.slave_manager().unwrap().slaves().collect::<Vec<_>>(),
+            s.scene
+                .sim
+                .substrate
+                .slave_managers
+                .get(unit.stable_id())
+                .unwrap()
+                .slaves()
+                .collect::<Vec<_>>(),
             [slave]
         );
         assert_eq!(
@@ -937,11 +928,7 @@ fn a_temporal_attack_on_a_slave_erases_it_or_lets_it_go_when_freed() {
             assert!(erased, "the warp erases the slave");
             // The manager no longer counts it as one of its slaves.
             assert!(
-                !sim.substrate
-                    .entities
-                    .get(s.master)
-                    .unwrap()
-                    .slave_manager()
+                !sim.substrate.slave_managers.get(s.master)
                     .unwrap()
                     .slaves()
                     .any(|id| id == slave)

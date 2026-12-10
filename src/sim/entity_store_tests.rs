@@ -589,7 +589,7 @@ fn generational_slots_reject_removal_replacement_compaction_and_reuse() {
     store.advance_turret_anim_frame_at_slot(slot30_before, 30);
     assert_eq!(store.turret_anim_frame_at(slot30_after).frame(), 1);
     assert_eq!(store.turret_anim_frame_at(slot40).frame(), 0);
-    store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true);
+    store.publish_resting_marks_at_slot(slot30_before, 30, Some(true), true, false, false, None);
     assert!(store.is_quiet_at(slot30_after));
     assert!(store.is_steady_at(slot30_after));
     assert!(store.is_locomotor_resting_at(slot30_after));
@@ -738,7 +738,7 @@ fn warming_by_slot_reads_and_wakes_nothing() {
         .map(|&id| store.get_in_hot_slot(id).unwrap().0)
         .collect();
     let before = (reads(&store, &ids), save(&store));
-    let counts = (store.hand_outs(), store.lookups());
+    let counts = (store.hand_outs(), store.lookups_for_test());
     fn warm_all(store: &EntityStore, slots: &[EntitySlot]) {
         for &slot in slots {
             store.warm_at_slot(slot);
@@ -748,7 +748,7 @@ fn warming_by_slot_reads_and_wakes_nothing() {
         }
     }
     warm_all(&store, &slots);
-    assert_eq!((store.hand_outs(), store.lookups()), counts);
+    assert_eq!((store.hand_outs(), store.lookups_for_test()), counts);
     assert_eq!((reads(&store, &ids), save(&store)), before);
     assert_eq!(logged(&mut store), <[BTreeSet<u64>; 3]>::default());
 
@@ -756,12 +756,12 @@ fn warming_by_slot_reads_and_wakes_nothing() {
     logged(&mut store);
     let left = [2, 5, 8];
     let before = (reads(&store, &left), save(&store));
-    let counts = (store.hand_outs(), store.lookups());
+    let counts = (store.hand_outs(), store.lookups_for_test());
     warm_all(
         &store,
         &[slots[1], EntitySlot::new(u32::MAX, NonZeroU32::MIN)],
     );
-    assert_eq!((store.hand_outs(), store.lookups()), counts);
+    assert_eq!((store.hand_outs(), store.lookups_for_test()), counts);
     assert_eq!((reads(&store, &left), save(&store)), before);
     assert_eq!(logged(&mut store), <[BTreeSet<u64>; 3]>::default());
 }
@@ -949,4 +949,215 @@ fn dense_stage_and_owed_visit_columns_preserve_wire_and_settle_on_wake() {
     let entity30 = store.get_mut(30).unwrap();
     assert_eq!(entity30.mission.ai_counter(), 3);
     assert_eq!(store.cell(30).unwrap().fit_until, 121);
+}
+
+#[test]
+fn non_expiry_slot_mutations_notify_blocker_plane_without_flooding_expiry_listeners() {
+    let mut store = EntityStore::new();
+    store.insert(GameEntity::test_default(10, "MTNK", "Americans", 2, 2));
+    store.insert(GameEntity::test_default(20, "E1", "Americans", 3, 3));
+    let _ = store.take_touched(TouchReader::BlockerPlane);
+    let _ = store.take_touched(TouchReader::ExpiryListeners);
+
+    let s10 = store.slot_of(10).unwrap();
+    let s20 = store.slot_of(20).unwrap();
+    store.with_non_expiry_mut_at_slot(s10, 10, |e| {
+        e.position.set_rx_for_test(5);
+    });
+    store.apply_pure_infantry_turn_at_slot(s20, 20, 10, false, true, None, None);
+
+    assert_eq!(
+        store.take_touched(TouchReader::BlockerPlane),
+        Touched::Ids(vec![10, 20])
+    );
+    assert_eq!(
+        store.take_touched(TouchReader::ExpiryListeners),
+        Touched::Ids(Vec::new())
+    );
+
+    // Ordinary get_mut still notifies ExpiryListeners.
+    let _ = store.get_mut(10).unwrap();
+    assert_eq!(
+        store.take_touched(TouchReader::ExpiryListeners),
+        Touched::Ids(vec![10])
+    );
+}
+
+#[test]
+fn in_place_replacement_across_categories_updates_all_registries_and_layout_version() {
+    let mut store = EntityStore::new();
+    let v0 = store.slot_layout_version();
+    store.insert(GameEntity::test_default_of_category(
+        10,
+        "GAPOWR",
+        "Americans",
+        2,
+        2,
+        EntityCategory::Structure,
+    ));
+    assert_eq!(store.building_registry_len(), 1);
+    assert_eq!(store.foot_registry_len(), 0);
+    assert_eq!(store.infantry_registry_len(), 0);
+    assert_eq!(store.techno_registry_len(), 1);
+
+    // Replace Structure -> Infantry in place.
+    let v1 = store.slot_layout_version();
+    store.insert(GameEntity::test_default_of_category(
+        10,
+        "E1",
+        "Americans",
+        2,
+        2,
+        EntityCategory::Infantry,
+    ));
+    assert!(store.slot_layout_version() > v1);
+    assert_eq!(store.building_registry_len(), 0);
+    assert_eq!(store.foot_registry_len(), 1);
+    assert_eq!(store.infantry_registry_len(), 1);
+    assert_eq!(store.techno_registry_len(), 1);
+
+    // Replace Infantry -> Unit in place.
+    let v2 = store.slot_layout_version();
+    store.insert(GameEntity::test_default_of_category(
+        10,
+        "MTNK",
+        "Americans",
+        2,
+        2,
+        EntityCategory::Unit,
+    ));
+    assert!(store.slot_layout_version() > v2);
+    assert_eq!(store.building_registry_len(), 0);
+    assert_eq!(store.foot_registry_len(), 1);
+    assert_eq!(store.infantry_registry_len(), 0);
+    assert_eq!(store.techno_registry_len(), 1);
+
+    // Replace Unit -> Structure in place.
+    let v3 = store.slot_layout_version();
+    store.insert(GameEntity::test_default_of_category(
+        10,
+        "GAPOWR",
+        "Americans",
+        2,
+        2,
+        EntityCategory::Structure,
+    ));
+    assert!(store.slot_layout_version() > v3);
+    assert!(v3 > v0);
+    assert_eq!(store.building_registry_len(), 1);
+    assert_eq!(store.foot_registry_len(), 0);
+    assert_eq!(store.infantry_registry_len(), 0);
+    assert_eq!(store.techno_registry_len(), 1);
+}
+
+#[test]
+fn steady_summary_survives_steady_preserving_updates_and_clears_on_wake() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ruleset::RuleSet;
+
+    let rules = RuleSet::from_ini(&IniFile::from_str(
+        "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\n",
+    ))
+    .unwrap();
+    let obj = rules.object("MTNK").unwrap();
+
+    let mut store = EntityStore::new();
+    let mut entity = GameEntity::test_default(10, "MTNK", "Americans", 2, 2);
+    entity.health.set_for_test(300);
+    store.insert(entity);
+
+    let slot = store.slot_of(10).unwrap();
+    let summary = SteadySummary::of(store.get_slot(slot).unwrap(), obj, None);
+    assert!(summary.is_valid());
+    assert_eq!(summary.health(), 300);
+    assert!(!summary.is_hurt());
+    assert!(!summary.on_bridge());
+    assert!(!summary.may_be_high_or_offmap());
+
+    store.publish_resting_marks_at_slot(slot, 10, Some(true), true, false, false, Some(summary));
+    assert!(store.is_steady_at(slot));
+    assert!(store.is_quiet_at(slot));
+    assert_eq!(store.steady_summary_at(slot), summary);
+
+    // Pure steady commits preserve STEADY + SteadySummary while clearing QUIET.
+    store.count_visit_and_tick_stage_at_slot(slot, 10, Some(5));
+    assert!(store.is_steady_at(slot));
+    assert!(!store.is_quiet_at(slot));
+    assert!(store.steady_summary_at(slot).is_valid());
+
+    // Dispatch epilogue updates SteadySummary::dispatch_timer in place.
+    store.write_steady_dispatch_epilogue_at_slot(slot, 10, 12, 15);
+    assert!(store.is_steady_at(slot));
+    assert_eq!(
+        store.steady_summary_at(slot).dispatch_timer(),
+        store.get_slot(slot).unwrap().mission.dispatch_timer()
+    );
+
+    // Pure ground move onto a bridge syncs on_bridge and may_be_high_or_offmap.
+    store.with_steady_preserving_mut_at_slot(slot, 10, true, None, |e| {
+        e.on_bridge.store(true);
+    });
+    assert!(store.is_steady_at(slot));
+    assert!(store.steady_summary_at(slot).on_bridge());
+    assert!(store.steady_summary_at(slot).may_be_high_or_offmap());
+
+    // Non-preserving move clears STEADY and invalidates SteadySummary.
+    store.with_steady_preserving_mut_at_slot(slot, 10, false, None, |_| {});
+    assert!(!store.is_steady_at(slot));
+    assert!(!store.steady_summary_at(slot).is_valid());
+
+    // wake_all also clears SteadySummary.
+    store.publish_resting_marks_at_slot(slot, 10, None, true, false, false, Some(summary));
+    assert!(store.steady_summary_at(slot).is_valid());
+    store.wake_all();
+    assert!(!store.is_steady_at(slot));
+    assert!(!store.steady_summary_at(slot).is_valid());
+
+    // Extreme wrapping coordinates (65536 cells = wraps to 0i16 if truncated)
+    // must report `may_be_high_or_offmap == true` and NEVER stamp the Dummy.
+    let terrain = crate::map::resolved_terrain::test_grid(
+        8,
+        8,
+        crate::map::resolved_terrain::test_flat_cell,
+    );
+    terrain.stamp_dummy_cell_requested_coord(-9, -9);
+    let mut offmap = GameEntity::test_default(20, "MTNK", "Americans", 0, 0);
+    offmap.lifecycle.set_cell_marked_for_test(true);
+    offmap
+        .position
+        .put_location(crate::sim::components::DriveCoord {
+            x: 65536 * 256 + 128,
+            y: 128,
+            z: 0,
+        });
+    let offmap_summary = SteadySummary::of(&offmap, obj, Some(&terrain));
+    assert!(offmap_summary.may_be_high_or_offmap());
+    assert_eq!(terrain.dummy_cell_requested_coord(), (-9, -9));
+}
+
+#[test]
+fn entity_store_round_trips_seldom_door_and_boxed_rocking_and_low_bridge_tube() {
+    use crate::map::tube_facts::TubeId;
+    use crate::sim::components::DriveCoord;
+    use crate::sim::movement::tube_movement::LowBridgeTubeMovementState;
+
+    let mut store = EntityStore::new();
+    let mut entity = GameEntity::test_default(42, "MTNK", "Americans", 3, 4);
+    entity.open_door(10, 50);
+    entity.rocking_mut().set_angles_native_for_test([0.25, -0.5]);
+    entity.low_bridge_tube_state = Some(Box::new(LowBridgeTubeMovementState::for_test(
+        TubeId(2),
+        3,
+        DriveCoord::cell(5, 6, 0),
+    )));
+    store.insert(entity);
+
+    let bytes = save(&store);
+    let restored: EntityStore = crate::util::save_codec::deserialize(&bytes).unwrap();
+    let orig = store.get(42).unwrap();
+    let got = restored.get(42).unwrap();
+    assert_eq!(got.door_timer_fields(), orig.door_timer_fields());
+    assert_eq!(got.rocking, orig.rocking);
+    assert_eq!(got.low_bridge_tube_state, orig.low_bridge_tube_state);
+    assert_eq!(save(&restored), bytes);
 }

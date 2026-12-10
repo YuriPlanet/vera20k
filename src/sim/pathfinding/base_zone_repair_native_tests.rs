@@ -1,6 +1,6 @@
 // Original56D460/56D5A0 executable outputs; fallback goldens stop at56C510.
 // Production fallback itself is separately covered by bridge_base_native_tests.
-use super::super::zone_map_tests::terrain_from_zone_classes;
+use super::super::zone_map::terrain_from_zone_classes;
 use super::*;
 use crate::rules::locomotor_type::MovementZone;
 

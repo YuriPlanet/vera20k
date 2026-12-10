@@ -46,7 +46,6 @@ impl AffectedTarget {
 
     /// `read<AffectedTarget>`: one token that matches no entry abandons the
     /// read; `None` keeps the caller's current value.
-    #[cfg(feature = "phobos")]
     pub fn parse(raw: &str) -> Option<Self> {
         let mut parsed = Self::NONE;
         for part in raw.split(',') {
@@ -93,13 +92,11 @@ impl PhobosAbilityFlags {
 
     /// `ReadAdditionalAbilities`: a present key resets its tier and sets one
     /// bit per recognised token; an absent key keeps the tier.
-    #[cfg(feature = "phobos")]
     pub fn read_pass(&mut self, section: &crate::rules::ini_parser::IniSection) {
         Self::read_tier(section, "VeteranAbilities", &mut self.veteran);
         Self::read_tier(section, "EliteAbilities", &mut self.elite);
     }
 
-    #[cfg(feature = "phobos")]
     fn read_tier(section: &crate::rules::ini_parser::IniSection, key: &str, tier: &mut [bool; 5]) {
         let Some(tokens) = section.read_list(key, 2048) else {
             return;
@@ -167,8 +164,9 @@ impl Default for CritGlobals {
 }
 
 impl CritGlobals {
-    #[cfg(feature = "phobos")]
     pub fn from_ini(ini: &crate::rules::ini_parser::IniFile) -> Self {
+        // Every key below belongs to the Phobos critical-hit block.
+        let _phobos = crate::rules::ares_switch::phobos_reads();
         let defaults = Self::default();
         let combat = ini.section_or_empty("CombatDamage");
         let general = ini.section_or_empty("General");
@@ -245,6 +243,10 @@ pub struct CritRules {
     /// `Crit.AnimList.PickRandom`; `None` falls back to the warhead's
     /// `AnimList.PickRandom`.
     pub anim_list_pick_random: Option<bool>,
+    /// The warhead's `AnimList.PickRandom`, read here only for the critical
+    /// animation because the general warhead-animation chain is not ported.
+    /// [`Self::anim_list_pick_random`] still wins when the crit key is set.
+    pub fallback_anim_list_pick_random: bool,
     pub anim_list_create_all: Option<bool>,
     pub active_chance_anims: Vec<String>,
     /// `Crit.AnimOnAffectedTargets`; `None` inherits.
@@ -271,6 +273,7 @@ impl Default for CritRules {
             affects_house: crate::rules::phobos_shields::AffectedHouse::ALL,
             anim_list: Vec::new(),
             anim_list_pick_random: None,
+            fallback_anim_list_pick_random: false,
             anim_list_create_all: None,
             active_chance_anims: Vec::new(),
             anim_on_affected_targets: None,
@@ -283,8 +286,9 @@ impl Default for CritRules {
 }
 
 impl CritRules {
-    #[cfg(feature = "phobos")]
     pub(crate) fn from_section(section: &crate::rules::ini_parser::IniSection) -> Self {
+        // Every key below belongs to the Phobos critical-hit block.
+        let _phobos = crate::rules::ares_switch::phobos_reads();
         use crate::rules::phobos_shields::AffectedHouse;
         let mut crit = Self::default();
         crit.chance = section.read_phobos_double("Crit.Chance", crit.chance);
@@ -320,6 +324,8 @@ impl CritRules {
         }
         crit.anim_list_pick_random = section
             .read_phobos_nullable_bool("Crit.AnimList.PickRandom", crit.anim_list_pick_random);
+        crit.fallback_anim_list_pick_random =
+            section.read_bool("AnimList.PickRandom", crit.fallback_anim_list_pick_random);
         crit.anim_list_create_all =
             section.read_phobos_nullable_bool("Crit.AnimList.CreateAll", crit.anim_list_create_all);
         if let Some(tokens) = section.read_list("Crit.ActiveChanceAnims", 0x80) {
@@ -396,7 +402,8 @@ impl CritRules {
     }
 
     pub fn anim_list_pick_random(&self) -> bool {
-        self.anim_list_pick_random.unwrap_or(false)
+        self.anim_list_pick_random
+            .unwrap_or(self.fallback_anim_list_pick_random)
     }
 
     pub fn anim_list_create_all(&self) -> bool {
@@ -462,5 +469,25 @@ mod tests {
         assert!(!globals.anim_on_affected_targets());
         assert!(!globals.suppress_when_intercepted());
         assert_eq!(globals.veteran_crit_chance(), 1.0);
+    }
+
+    /// `Crit.AnimList.PickRandom` (when set) wins over the warhead's standard
+    /// `AnimList.PickRandom`, and the fallback is live without the unported
+    /// warhead-animation feature.
+    #[test]
+    fn crit_anim_pick_random_falls_back_to_the_warhead_key() {
+        let ini = crate::rules::ini_parser::IniFile::from_str(
+            "[WarheadType]\nAnimList.PickRandom=yes\nCrit.AnimList=A\n",
+        );
+        let section = ini.section("WarheadType").expect("section");
+        let rules = CritRules::from_section(section);
+        assert!(rules.anim_list_pick_random());
+
+        let ini = crate::rules::ini_parser::IniFile::from_str(
+            "[WarheadType]\nAnimList.PickRandom=yes\nCrit.AnimList.PickRandom=no\n",
+        );
+        let section = ini.section("WarheadType").expect("section");
+        let rules = CritRules::from_section(section);
+        assert!(!rules.anim_list_pick_random());
     }
 }

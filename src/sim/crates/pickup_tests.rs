@@ -2098,3 +2098,71 @@ fn ares_random_crate_money_bounds_the_top_up() {
     assert_eq!(effects::money_crate_amount(&mut rng, &rules, 0, base), 2000);
     assert_eq!(rng.next_u32(), before.clone().next_u32(), "no draw");
 }
+
+/// VERA's Extra Upgrade Crates: with the option on, the Gas slot is the HP
+/// crate. It raises the actor's armor by its step, announces as the Armor
+/// crate, and shows the Armor crate's anim, as retail gives the
+/// Gas slot none of its own here; a second one at the limit pays money.
+#[test]
+fn an_hp_crate_upgrades_and_looks_like_the_armor_crate() {
+    let (mut sim, _, registry, owner, actor) = multiplayer_fixture(POWERUP_GAS as u8);
+    sim.session.game_options_mut_for_test().extra_upgrade_crates = true;
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .set_player_control_for_test(true);
+    let ini = IniFile::from_str(
+        "[InfantryTypes]\n0=E1\n[AircraftTypes]\n[VehicleTypes]\n[BuildingTypes]\n\
+         [E1]\nStrength=100\nTrainable=yes\nPrimary=M1Carbine\n\
+         [Animations]\n0=ARMOR\n1=MONEY\n\
+         [CrateRules]\nCrateImg=SILVER\nWoodCrateImg=WOOD\nWaterCrateImg=WATER\nCrateRadius=3.0\n\
+         [Powerups]\nArmor=10,ARMOR,yes,1.5\nMoney=20,MONEY,yes,2000\nGas=0,<none>,yes,100\n",
+    );
+    let art = IniFile::from_str("[ARMOR]\nStart=0\n[MONEY]\nStart=0\n");
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    let mut art_registry = crate::rules::art_data::ArtRegistry::from_ini(&art);
+    art_registry.bind_anim_frame_count_for_test("ARMOR", 2);
+    art_registry.bind_anim_frame_count_for_test("MONEY", 2);
+    rules.install_art_fixture(art_registry);
+
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        CELL,
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+
+    let entity = sim.substrate.entities.get(actor).unwrap();
+    assert_eq!(entity.armor_multiplier().bits(), 1.5_f64.to_bits());
+    assert_eq!(
+        entity
+            .seldom
+            .crate_multipliers
+            .level(effects::UpgradeKind::Hp),
+        1
+    );
+    assert_eq!(eva_events(&sim), vec![(owner, "EVA_UnitArmorUpgraded")]);
+    let briefs = anim_briefs(&sim);
+    assert_eq!(briefs.len(), 1);
+    assert_eq!(briefs[0].0, "ARMOR");
+
+    // Without an Upgrade Crate Limit the actor takes one HP crate.
+    place_registered_crate(&mut sim, &registry, CELL, POWERUP_GAS as u8);
+    let credits = sim.houses[&owner].economy().credits();
+    assert!(pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        CELL,
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let entity = sim.substrate.entities.get(actor).unwrap();
+    assert_eq!(entity.armor_multiplier().bits(), 1.5_f64.to_bits());
+    assert!(
+        sim.houses[&owner].economy().credits() > credits,
+        "Money fallback"
+    );
+}

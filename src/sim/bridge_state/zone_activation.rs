@@ -23,7 +23,7 @@ impl BridgeRuntimeState {
     /// Every matching inactive record is activated before its edge/reachability
     /// callback; an unsupported callback retains all preceding native-visible
     /// writes.
-    pub(crate) fn validate_repaired_zones(
+    pub fn validate_repaired_zones(
         &mut self,
         terrain: &ResolvedTerrainGrid,
         query: (i16, i16),
@@ -46,7 +46,7 @@ impl BridgeRuntimeState {
     /// MapClass::InvalidateBridgeZones (0x56DAE0). Remove each active
     /// record's edges at 56DB3B before clearing its byte at 56DB48.
     /// The caller runs 56C510 once if any record deactivated.
-    pub(crate) fn invalidate_bridge_zones(
+    pub fn invalidate_bridge_zones(
         &mut self,
         terrain: &ResolvedTerrainGrid,
         query: (i16, i16),

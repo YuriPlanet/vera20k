@@ -243,9 +243,8 @@ fn slave_conversions_reset_master_health_but_preserve_retained_slave_state() {
         .unwrap();
     let pool = |sim: &Simulation, master: u64| -> Vec<u64> {
         sim.substrate
-            .entities
+            .slave_managers
             .get(master)
-            .and_then(|entity| entity.slave_manager())
             .map(|manager| manager.slaves().collect())
             .unwrap_or_default()
     };

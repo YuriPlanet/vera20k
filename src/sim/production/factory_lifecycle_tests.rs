@@ -10,51 +10,9 @@ use crate::sim::world::retain_process_state_for_load;
 use crate::sim::world::rng_state;
 use crate::sim::{intern::InternedId, rng::SimRng, world::Simulation};
 
-pub(super) fn manager_rules() -> RuleSet {
-    RuleSet::from_ini(&manager_ini()).expect("factory manager fixture")
-}
-
-fn manager_ini() -> IniFile {
-    IniFile::from_str(
-        "[Countries]\n0=Americans\n1=Russians\n[InfantryTypes]\n0=E1\n1=SLAV\n\
-         [VehicleTypes]\n0=MTNK\n1=SMIN\n\
-         [AircraftTypes]\n0=HORN\n1=ORCA\n\
-         [BuildingTypes]\n0=GAPILE\n1=GAWEAP\n2=GACNST\n3=YAREFN\n4=GATECH\n5=GAAIRC\n6=GAPOWR\n\
-         [E1]\nName=GI\nCost=200\nStrength=100\nArmor=flak\nSpeed=4\nSight=5\nTechLevel=1\nOwner=Americans\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
-         [SLAV]\nStrength=125\nSpeed=4\nStorage=4\nLocomotor={4A582744-9839-11d1-B709-00A024DDAFD1}\n\
-         [MTNK]\nName=Tank\nCost=700\nStrength=300\nArmor=heavy\nSpeed=6\nSight=6\nTechLevel=1\nOwner=Americans\nSpawns=HORN\nSpawnsNumber=3\nSpawnRegenRate=600\nSpawnReloadRate=25\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
-         [SMIN]\nCost=900\nStrength=2000\nSpeed=3\nTechLevel=1\nOwner=Americans\nPrerequisite=GATECH\nEnslaves=SLAV\nSlavesNumber=2\nSlaveRegenRate=500\nSlaveReloadRate=25\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
-         [HORN]\nStrength=75\nSpeed=14\nAmmo=1\n\
-         [ORCA]\nCost=1000\nStrength=200\nSpeed=8\nTechLevel=1\nOwner=Americans\n\
-         [GAPILE]\nOwner=Americans\nFactory=InfantryType\n\
-         [GAWEAP]\nOwner=Americans\nFactory=UnitType\n\
-         [GACNST]\nOwner=Americans\nFactory=BuildingType\nConstructionYard=yes\n\
-         [YAREFN]\nCost=1000\nStrength=2000\nFoundation=1x1\nTechLevel=1\nOwner=Americans\nEnslaves=SLAV\nSlavesNumber=2\nSlaveRegenRate=500\nSlaveReloadRate=25\n\
-         [GAPOWR]\nCost=800\nStrength=500\nFoundation=1x1\nTechLevel=1\nOwner=Americans\n\
-         [GATECH]\nStrength=500\n\
-         [GAAIRC]\nOwner=Americans\nFactory=AircraftType\nHelipad=yes\n",
-    )
-}
-
-fn world(seed: u64) -> (Simulation, RuleSet, InternedId) {
-    world_with(manager_rules(), seed)
-}
-
-fn world_with(rules: RuleSet, seed: u64) -> (Simulation, RuleSet, InternedId) {
-    let mut sim = Simulation::with_seed(seed);
-    intern_rule_type_ids(&mut sim.interner, &rules);
-    sim.resolve_type_handles(&rules);
-    let owner = sim.interner.intern("Americans");
-    sim.houses
-        .register(crate::sim::house_state::HouseState::new(
-            owner, 0, None, true, 50_000, 10,
-        ));
-    spawn_structure(&mut sim, &rules, 1, "Americans", "GAWEAP", 10, 10);
-    spawn_structure(&mut sim, &rules, 2, "Americans", "GAPILE", 14, 10);
-    spawn_structure(&mut sim, &rules, 3, "Americans", "GACNST", 18, 10);
-    spawn_structure(&mut sim, &rules, 4, "Americans", "GATECH", 22, 10);
-    (sim, rules, owner)
-}
+pub(super) use super::lifecycle_fixture::{
+    held_id, manager_ini, manager_rules, prerequisite_loss_cancellation_fixture, world, world_with,
+};
 
 fn capture_offline_structure(
     mode: crate::sim::scenario_session::ScenarioGameMode,
@@ -804,6 +762,7 @@ fn restore_accepts_a_queued_tail_left_by_a_refused_start_next() {
     assert_eq!(factory.queue.len(), 1);
     super::validate_restored_factory_state(
         &sim.substrate.entities,
+        &sim.substrate.slave_managers,
         &sim.interner,
         &sim.production,
         rules,
@@ -1421,199 +1380,13 @@ fn prerequisite_loss_events_preserve_player_copies_cleanup_and_snapshot_replay_b
     );
 }
 
-pub(super) fn held_id(sim: &Simulation, owner: InternedId, category: ProductionCategory) -> u64 {
-    sim.production
-        .factories()
-        .view(owner, category)
-        .unwrap()
-        .object
-        .unwrap()
-        .entity_id
-        .unwrap()
-}
-
-pub(super) fn children(sim: &Simulation, parent: u64) -> Vec<u64> {
-    let ids: Vec<_> =
-        if let Some(manager) = sim.substrate.entities.get(parent).unwrap().spawn_manager() {
-            manager
-                .slots()
-                .iter()
-                .map(|slot| slot.spawn().unwrap())
-                .collect()
-        } else {
-            sim.substrate
-                .entities
-                .get(parent)
-                .unwrap()
-                .slave_manager()
-                .map(|manager| manager.slaves().collect())
-                .unwrap_or_default()
-        };
-    for &id in &ids {
-        let child = sim
-            .substrate
-            .entities
-            .get(id)
-            .expect("held manager child remains represented");
-        assert!(child.lifecycle.in_limbo() && !child.lifecycle.cell_marked());
-        assert!(
-            child.seldom.spawn_owner_id.owner() == Some(parent)
-                || child.seldom.slave.owner() == Some(parent)
-        );
-    }
-    ids
-}
+use super::lifecycle_fixture::children;
 
 fn assert_gone(sim: &Simulation, parent: u64, child_ids: &[u64]) {
     assert!(!sim.substrate.entities.contains(parent));
     for &child in child_ids {
         assert!(!sim.substrate.entities.contains(child));
     }
-}
-
-pub(super) fn assert_constructor_words(sim: &Simulation, parent: u64, expected: &mut SimRng) {
-    for id in std::iter::once(parent).chain(children(sim, parent)) {
-        let word = (expected.next_u32() & 0xffff) as u16;
-        assert_eq!(
-            sim.substrate
-                .entities
-                .get(id)
-                .unwrap()
-                .techno_ctor_random_word(),
-            word
-        );
-    }
-    assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
-}
-
-/// House4F9265 permits only PlayerPtr's Sidebar6A7D20 publication. The same
-/// raw ABANDON10/ABANDON_ALL2E stream then executes on every network receiver.
-pub(crate) fn prerequisite_loss_cancellation_fixture(
-    transfer: impl FnOnce(&mut Simulation, &mut Simulation, &[crate::sim::command::CommandRecord]),
-) {
-    use crate::sim::command::{ProductionEvent, ProductionRecord};
-    use crate::sim::command_queue::FrameChecksumState;
-    use crate::sim::house_state::HouseState;
-    use crate::sim::scenario_session::ScenarioGameMode;
-    use crate::sim::world::FrameEffects;
-
-    let (mut sender, rules, owner) = world(0x6aa6_0021);
-    let (mut receiver, _, _) = world(0x6aa6_0021);
-    for sim in [&mut sender, &mut receiver] {
-        let other = sim.interner.intern("Russians");
-        sim.houses
-            .register(HouseState::new(other, 1, None, true, 50_000, 10));
-        sim.session.set_current_house_for_test(Some(owner));
-        sim.session.set_game_mode(ScenarioGameMode::Lan);
-        // An admitted build and its valid successor precede the prerequisite
-        // loss. All publication/receiver decisions below use ordinary owners.
-        for name in ["SMIN", "MTNK"] {
-            assert!(
-                enqueue_by_type(
-                    sim,
-                    &rules,
-                    "Americans",
-                    name,
-                    &mut FrameEffects::default(),
-                    false
-                )
-                .is_ok()
-            );
-        }
-        sim.uninit_with_rules(4, &rules);
-        assert!(sim.houses[&owner].tech_recheck_pending());
-    }
-    let other = receiver.interner.get("Russians").unwrap();
-    receiver.session.set_current_house_for_test(Some(other));
-    let held = held_id(&sender, owner, ProductionCategory::Vehicle);
-    let rng = rng_state(&sender.scenario_rng, &sender.main_rng, &sender.mapgen_rng);
-    let events = sender.recheck_house_tech_tree(owner, &rules, &mut Default::default());
-    assert!(
-        receiver
-            .recheck_house_tech_tree(owner, &rules, &mut Default::default())
-            .is_empty(),
-        "a remote human clears its recheck without publishing another strip"
-    );
-    assert!(!sender.houses[&owner].tech_recheck_pending());
-    assert!(!receiver.houses[&owner].tech_recheck_pending());
-    assert_eq!(
-        rng_state(&sender.scenario_rng, &sender.main_rng, &sender.mapgen_rng),
-        rng
-    );
-    assert_eq!(
-        held_id(&sender, owner, ProductionCategory::Vehicle),
-        held,
-        "publication cannot cancel the product before the shared record executes"
-    );
-    assert!(sender.issue_local_commands(events));
-    let records = sender
-        .network_command_queues()
-        .local_records()
-        .expect("generated cancellation must be publishable by the native codec")
-        .into_iter()
-        .cloned()
-        .collect::<Vec<_>>();
-    let typed = records
-        .iter()
-        .map(|record| ProductionRecord::decode(record).unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        typed.iter().map(|event| event.event).collect::<Vec<_>>(),
-        [ProductionEvent::Abandon, ProductionEvent::AbandonAll]
-    );
-    for event in typed {
-        // SMIN is VehicleTypes index1 in the existing fixture. The record's
-        // actual House/frame/type selector, rather than outer metadata, travels.
-        assert_eq!(
-            (event.house_id, event.frame, event.type_index, event.naval),
-            (0, 0, 1, 0)
-        );
-    }
-    assert!(
-        receiver
-            .network_command_queues()
-            .local_records()
-            .unwrap()
-            .is_empty()
-    );
-    transfer(&mut sender, &mut receiver, &records);
-    for sim in [&mut sender, &mut receiver] {
-        let tick = sim.session.tick() + 1;
-        // The received packet's FRAMEINFO uses the ordinary borrowed checksum
-        // owner too; it is not removed to isolate the two gameplay records.
-        let mut checksums = FrameChecksumState::new();
-        assert_eq!(
-            sim.apply_due_commands(
-                &[],
-                &rules,
-                tick,
-                &mut FrameEffects::default().with_network_commands(&mut checksums),
-            )
-            .0,
-            2
-        );
-        assert_eq!(sim.synchronized_network_command_count(), 0);
-        assert!(
-            sim.entities().get(held).is_none(),
-            "the rejected held product is disposed"
-        );
-        let active = held_id(sim, owner, ProductionCategory::Vehicle);
-        assert_eq!(
-            sim.interner
-                .resolve(sim.entities().get(active).unwrap().type_ref()),
-            "MTNK",
-            "ABANDON_ALL must not remove the valid promoted successor"
-        );
-    }
-    assert_eq!(
-        rng_state(&sender.scenario_rng, &sender.main_rng, &sender.mapgen_rng),
-        rng_state(
-            &receiver.scenario_rng,
-            &receiver.main_rng,
-            &receiver.mapgen_rng
-        )
-    );
-    assert_eq!(sender.state_hash(), receiver.state_hash());
 }
 
 /// A 900-credit tank buildable from a war factory, and an Industrial Plant type

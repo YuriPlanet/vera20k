@@ -120,7 +120,6 @@ use crate::sim::occupancy::RawCellKey;
 use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::team_add_member;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
 use crate::sim::world::foot_can_enter;
@@ -177,8 +176,9 @@ impl HasBeenCaptured {
 /// A building's NoSurvivor byte, `BuildingClass+0x6E0`. The constructor
 /// clears it (`0x0043B95A`) and DestructionEffects sets it from the killing
 /// ReceiveDamage's IgnoreDefenses (`0x00441EFC..0x00441F0B`, [`Self::mark`]).
-/// With Ares, Mission_Selling's stage-1 tail sets it once the sale's survivors
-/// are out (BuildingClass_Mi_Selling_Crew 1005C530, hook 0x44A8A2).
+/// With Ares, or under Fix Original Gameplay Bugs, Mission_Selling's stage-1
+/// tail sets it once the sale's survivors are out
+/// (BuildingClass_Mi_Selling_Crew 1005C530, hook 0x44A8A2).
 /// How_Many_Survivors (`0x00451334`), SpawnSurvivors' absorbed passengers
 /// (`0x00442F2A`) and Mission_Selling (`0x0044A4CA`) read it, and the frame CRC
 /// hashes it (`0x00454407`). A building that outlives its killing blow at
@@ -210,17 +210,7 @@ impl NoSurvivor {
 
 /// The building's foundation cells in `vt+0x108(0)` list order (the order
 /// Phase B walks), from its origin cell.
-pub(crate) fn foundation_cells(
-    rx: u16,
-    ry: u16,
-    foundation: &crate::rules::foundation::Foundation,
-) -> impl Iterator<Item = (u16, u16)> + '_ {
-    foundation.cell_offsets().filter_map(move |(dx, dy)| {
-        let x = u16::try_from(i32::from(rx) + i32::from(dx)).ok()?;
-        let y = u16::try_from(i32::from(ry) + i32::from(dy)).ok()?;
-        Some((x, y))
-    })
-}
+pub(crate) use crate::sim::sim_geo::foundation_cells;
 
 /// The unit gate against `CrewEscape=` (`0x00738218..0x0073822D`: FILD,
 /// FMUL `0x007E3570`, FCOMP `Rules+0x5C0`, `TEST AH,1`). For the stock 50% it
@@ -637,7 +627,7 @@ impl Simulation {
                         target,
                         stored,
                         rules.ares_form(),
-                        rules.npatch_fixes(),
+                        rules.keeps_interrupted_burst(),
                     );
                 }
             }
@@ -977,8 +967,9 @@ impl Simulation {
     /// (`0x00737F80..0x007381B6`), after the dying unit's Mark(UP) and
     /// before its crew roll. Above 0xD0 leptons (`0x00737F97..0x00737FAB`)
     /// KillPassengers kills them all, crediting the attacker; gamemd stops
-    /// every `Crashable=` type (`+0xD95`) there (`0x00737FB0`), VERA only an
-    /// airborne one, whose Crash then kills them uncredited (#2958, below).
+    /// every `Crashable=` type (`+0xD95`) there (`0x00737FB0`); NPatch's
+    /// fixes and Fix Original Gameplay Bugs only an airborne one, whose Crash
+    /// then kills them uncredited (#2958, below).
     /// Every other passenger, in cargo order, steps out onto the unit's cell
     /// or dies, the attacker taking the kill. An `OpenTopped=` unit
     /// first clears each passenger's InOpenTransport (`0x007104C0`, `+0x82`)
@@ -1017,8 +1008,8 @@ impl Simulation {
             );
             self.apply_call_follow_ups(rules, effects);
         }
-        // VERA fix of a gamemd bug, in every build (#2958, after NPExt's
-        // changelog item 29): gamemd exits here for every `Crashable=` type
+        // NPExt's changelog item 29 (#2958), under NPatch's fixes or Fix
+        // Original Gameplay Bugs: gamemd exits here for every `Crashable=` type
         // (`0x00737FB0`) and leaves the passengers to its Crash, but Crash
         // refuses a unit on the ground (`0x004DEBB6`), so ReceiveDamage
         // UnInits it (`0x0073847F`) and UnInit kills the cargo with no kill
@@ -1026,7 +1017,7 @@ impl Simulation {
         // after landing killed everyone aboard. A grounded one here lets them
         // out like any other transport; an airborne one still crashes with
         // them.
-        if crashable && height > 0 {
+        if crashable && (height > 0 || !rules.releases_grounded_crashable_passengers()) {
             return;
         }
         // `FootClass::RemoveFirstPassenger @ 0x004DE710` (`0x00737FD4`) until
@@ -1104,14 +1095,14 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
+                    &self.substrate.entities, &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
                     &self.debug_tools,
                     &self.fog,
                     &self.house_alliances,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
                     self.map.overlay_grid.as_ref(),
@@ -1248,11 +1239,13 @@ impl Simulation {
             if !owner_is_human(&self.session, &self.houses, passenger_owner) {
                 match self.team_script_vm.team_of(unit_id) {
                     Some(team_id) => {
-                        team_add_member(
-                            self.playfield_bounds(),
+                        let playfield_bounds = self.playfield_bounds();
+                        self.team_script_vm.team_add_member(
+                            playfield_bounds,
                             &self.substrate.occupancy,
                             &self.substrate.raw_cell_occupation,
                             &mut self.substrate.entities,
+                            &mut self.substrate.slave_managers,
                             &mut self.substrate.call_follow_ups,
                             &self.substrate.voxel_anims,
                             &self.interner,
@@ -1263,7 +1256,6 @@ impl Simulation {
                             &self.object_placement_scope,
                             &self.fog,
                             &self.house_alliances,
-                            &mut self.team_script_vm,
                             &self.houses,
                             &self.map,
                             &self.ares_firestorm,

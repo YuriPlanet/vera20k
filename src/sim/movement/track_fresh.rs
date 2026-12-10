@@ -95,7 +95,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -132,9 +132,9 @@ impl ProcessMovementArgs {
     };
 
     /// The request a batched no-queue arm with these arguments makes: the
-    /// outer call's (1, 0), which may wait, or a retry recursion's (0, 0) or
-    /// the second stage's code-4/5 re-entry's (argument 2, 1), which never
-    /// wait; see `path_batch`.
+    /// outer call's (1, 0), a retry recursion's (0, 0), or the second stage's
+    /// code-4/5 re-entry's (argument 2, 1), all of which wait in the next
+    /// frame's batch unless heading for the Foot's own cell; see `path_batch`.
     fn waiting_request(self) -> WaitingRequest {
         match self {
             Self {
@@ -296,15 +296,12 @@ impl Simulation {
             return Ok(false);
         }
         let destination = track_destination(actor).ok_or("no-queue arm without destination")?;
-        // A batched request waits for the next frame's batch as if the timer
-        // still ran (`path_batch`, a sim-scale deviation). A recursion's never
-        // does: a retry's (Drive 0x4B397F, 0x4B4480 and the 0x4B4541 tail at
-        // 0x4B4552; Ship 0x6A2FCE, 0x6A3AAC, 0x6A3B7E) and the second stage's
-        // code-4/5 re-entry, which clears the path (Drive 0x4B41F7, Ship
-        // 0x6A3823), search here in native order, as does a request for the
-        // Foot's own cell. A recursion that waited in a save's batch
-        // registered as that recursion, and the request that takes its answer
-        // resumes with the recursion's arguments, as the recursion runs.
+        // A batched request (outer no-queue, retry recursion, or second-stage
+        // code-4/5 re-entry) waits for the next frame's batch as if the timer
+        // still ran (`path_batch`, a sim-scale deviation), unless it heads for
+        // the Foot's own cell. A recursion registers as that recursion, and
+        // the request that takes its answer resumes with the recursion's
+        // arguments.
         let resumed = answered_recursion(self.path_batch.as_ref(), id)
             .and_then(ProcessMovementArgs::of_recursion);
         if Self::defer_path_search(
@@ -454,14 +451,14 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
+                &self.substrate.entities, &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
                 &self.debug_tools,
                 &self.fog,
                 &self.house_alliances,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
                 self.map.overlay_grid.as_ref(),
@@ -514,14 +511,14 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.occupancy,
                 &self.substrate.raw_cell_occupation,
-                &self.substrate.entities,
+                &self.substrate.entities, &self.substrate.slave_managers,
                 &self.interner,
                 &self.terrain_objects,
                 &self.session,
                 &self.debug_tools,
                 &self.fog,
                 &self.house_alliances,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
                 self.map.overlay_grid.as_ref(),
@@ -791,7 +788,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.interner,
                 &self.session,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 self.map.zone_grid.as_ref(),
                 self.map.resolved_terrain.as_ref(),
                 id,
@@ -823,7 +820,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -935,7 +932,7 @@ impl Simulation {
                         &self.substrate.entities,
                         &self.interner,
                         &self.session,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         self.map.zone_grid.as_ref(),
                         self.map.resolved_terrain.as_ref(),
                         id,
@@ -956,7 +953,7 @@ impl Simulation {
                             &self.house_alliances,
                             &mut self.lifecycle_test_events,
                             &mut self.sound_events,
-                            &self.team_script_vm,
+                            &*self.team_script_vm,
                             &self.houses,
                             self.map.zone_grid.as_ref(),
                             &self.map.path_grid,
@@ -1109,14 +1106,14 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
-                    &self.substrate.entities,
+                    &self.substrate.entities, &self.substrate.slave_managers,
                     &self.interner,
                     &self.terrain_objects,
                     &self.session,
                     &self.debug_tools,
                     &self.fog,
                     &self.house_alliances,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
                     self.map.overlay_grid.as_ref(),
@@ -1411,13 +1408,14 @@ pub(super) fn track_can_enter(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -1433,7 +1431,7 @@ pub(super) fn track_can_enter(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1462,13 +1460,14 @@ pub(super) fn track_can_enter_with_facts(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -1487,7 +1486,7 @@ pub(super) fn track_can_enter_with_facts(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -2010,7 +2009,7 @@ fn track_override(
 /// CoordinateAttack6EB56F use ground; Script1 at6EC9F7 selects the
 /// bridge list from Cell140 bit100, as Script59 at6ECAC7 also does.
 /// This is their shared native owner.
-pub(crate) fn find_blocking_object(
+pub fn find_blocking_object(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     terrain_objects: &TerrainObjectStore,
@@ -2164,7 +2163,7 @@ impl crate::sim::world::ObjectSubstrate {
 }
 
 /// What `Find_Blocking_Object` returned.
-pub(crate) enum BlockingObject {
+pub enum BlockingObject {
     Entity(u64),
     Terrain(u64),
 }
@@ -2276,14 +2275,14 @@ mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 sim.map.resolved_terrain.as_ref(),
@@ -2303,7 +2302,7 @@ mod tests {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.terrain_objects,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 sim.map.path_grid.as_deref(),
@@ -2368,14 +2367,14 @@ mod tests {
                 sim.object_placement_scope_depth(),
                 &sim.substrate.occupancy,
                 &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
+                &sim.substrate.entities, &sim.substrate.slave_managers,
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.session,
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),

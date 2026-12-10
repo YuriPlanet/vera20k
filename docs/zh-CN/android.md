@@ -12,7 +12,9 @@ lang: zh-CN
 
 ## 目录结构
 
-Android 的 Activity、Java/Kotlin 桥接层与原生库位于 `android/` 下：它既是 `vera20k-android` 这个 Cargo 包，也是 Gradle 工程根目录。它们写入的平台无关队列（`src/util/android_*`）位于共享 crate 中，桌面构建在不安装钩子的情况下即可正常编译。
+Android 移植分布在两个仓库。本仓库（引擎）只保留 Rust 一侧：`android/lib_main/` 与 `android/lib_mappic/` 两个原生库，以及它们写入的平台无关队列（`src/util/android_*`），后者位于共享 crate 中，桌面构建在不安装钩子的情况下即可正常编译。[Android 壳仓库](https://github.com/YuriPlanet/vera20k-shell)的 `android/` 是 Gradle 工程：原生代码调用的 Kotlin 运行时（`android/vera-activity/`）、独立 APK（`android/app/`）、资源与品牌素材，以及 APK 的构建与发布。下表及后文中 `android/vera-activity/`、`android/app/`、`android/tools/` 下的路径都在壳仓库里。
+
+两边靠名字约定衔接：原生库导出绑定到 `org.vera20k.VeraActivity`、`MapPictureService`、`VeraHeadless` 的 JNI 方法，并按名字回调 Kotlin 方法。修改这座桥要先改本仓库，再改壳仓库，以及其他自带一份 Kotlin 运行时的应用（VERA20K 启动器的 Android 版就是这样）。
 
 | 路径 | 是什么 |
 |---|---|
@@ -37,46 +39,27 @@ Android 的 Activity、Java/Kotlin 桥接层与原生库位于 `android/` 下：
 
 ## 构建
 
-测试构建可运行 GitHub Actions 里的 **Android ARM64 APK**，从运行产物中下载 `vera20k-android-arm64-debug.apk`。每次运行都用新的调试签名密钥。在这些构建之间切换需要先卸载旧副本，这会连同应用数据（含已导入的游戏文件）一起删除。
+本仓库只构建两个原生库，由 [Android 壳仓库](https://github.com/YuriPlanet/vera20k-shell)打包成 APK。完整步骤见壳仓库的 `android/README.md`；它的 **Android ARM64 APK** 工作流可针对引擎任意分支、标签或提交构建测试 APK，`android/scripts/build-native.sh` 会在 `VERA_ENGINE_DIR` 指定的引擎检出中执行下面两条命令。
 
-前置条件：`platforms;android-36`、`build-tools;36.1.0`、`ndk;28.2.13676358`、`cargo-ndk`，以及 `JAVA_HOME` 与 `PATH` 一致的 JDK 17+。Gradle wrapper 已提交，无需另装 Gradle——首次 `gradlew` 会下载它固定的发行版。
+前置条件：`ndk;28.2.13676358`、`cargo-ndk` 与 Rust 目标 `aarch64-linux-android`。在本仓库根目录执行，`ANDROID_NDK_HOME` 指向该 NDK，`<jniLibs>` 为库的输出目录（壳仓库的 `android/vera-activity/src/main/jniLibs`）：
 
-以下命令都在仓库根目录执行。
-
-```powershell
-# 0. Once per checkout. AGP only auto-generates a debug keystore at
-#    %USERPROFILE%\.android, and build.gradle.kts points it into the checkout
-#    instead, so it has to be created here. android/.android/ is git-ignored.
-New-Item -ItemType Directory -Force android\.android | Out-Null
-keytool -genkeypair -keystore android\.android\debug.keystore `
-  -storepass android -alias androiddebugkey -keypass android `
-  -keyalg RSA -keysize 2048 -validity 10000 `
-  -dname "CN=Android Debug,O=Android,C=US"
-rustup target add aarch64-linux-android
-
-# 1. Native library for one ABI. Shipping strips symbols: an unstripped Rust
-#    .so is commonly 100 MB+.
+```bash
+# 1. The game's library for one ABI. Shipping strips symbols (an unstripped
+#    Rust .so is commonly 100 MB+) and leaves the dev overlays out.
 #    --platform 26 is required, not cosmetic: cpal's AAudio backend links
 #    -laaudio, which only exists in the NDK sysroot from API 26, and
 #    cargo-ndk otherwise links at its default level (21) and fails with
 #    "ld.lld: error: unable to find library -laaudio".
-$env:CARGO_PROFILE_SHIPPING_STRIP = "symbols"
-cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
-  --profile shipping -p vera20k-android --no-default-features
+CARGO_PROFILE_SHIPPING_STRIP=symbols cargo ndk -t arm64-v8a --platform 26 -o <jniLibs> \
+  build --locked --profile shipping -p vera20k-android --no-default-features
 
-# 1b. The map-picture helper library, in a Cargo run of its own: in one with
-#     the game's library it would get that library's 27 MB of fallback fonts.
-cargo ndk -t arm64-v8a --platform 26 -o android\vera-activity\src\main\jniLibs build `
-  --profile shipping -p vera20k-mappic
-
-# 2. Package. Point android\local.properties at the SDK first:
-#    sdk.dir=D\:\\Programming\\android-sdk
-android\gradlew.bat -p android :app:assembleDebug
+# 2. The map-picture helper library, in a Cargo run of its own: in one with
+#    the game's library it would get that library's 27 MB of fallback fonts.
+cargo ndk -t arm64-v8a --platform 26 -o <jniLibs> \
+  build --locked --profile shipping -p vera20k-mappic
 ```
 
-迭代时用 `--profile fast` 加 `:app:assembleDebug`；上面的配方（shipping 加符号剥离）用于发布。需要重新打包原生库时，先删 `android/app/build/outputs/apk` 与 `android/app/build/intermediates/merged_native_libs`：否则 Gradle 会保留旧的 `.so`。若 `cargo check` 在一秒内打印 `Finished`，说明 Cargo 没看到改动——碰一下文件再查，然后才可相信设备构建。
-
-`x86_64` 仅供模拟器；需要时用 `rustup` 安装 `x86_64-linux-android` 并加 `-t x86_64`，发布时去掉。macOS/Linux 上用 `mkdir -p android/.android`、正斜杠路径、shell 环境变量赋值给 `CARGO_PROFILE_SHIPPING_STRIP`，以及 `./android/gradlew -p android :app:assembleDebug`。
+本地迭代可改用 `--profile fast`（并保留默认 feature）。`cargo check` 不到一秒就打印 `Finished`，说明 Cargo 没看到改动——先 touch 文件再检查，然后才相信设备构建。`x86_64` 仅供模拟器；需要时用 `rustup` 安装 `x86_64-linux-android` 并加 `-t x86_64`。
 
 ### 跨检出的构建缓存
 
@@ -112,12 +95,12 @@ sccache --show-stats                  # hits, misses, cache location
 
 ## 高清地图预览
 
-在所选地图更清晰的图片到达之前，预览框在地图自身缩略图的位置显示黑色，与桌面版一致。在 Android 上，隐藏的 `--map-picture` 运行无法按桌面方式启动：`current_exe()` 是 `/system/bin/app_process64`，而裸 app_process 会以 `Error changing dalvik-cache ownership` 中止。因此该运行放在自己的进程里。
+在所选地图更清晰的图片到达之前，预览框显示地图自身的缩略图；没有缩略图的地图则在图片将出现的位置显示黑色，与桌面版一致。在 Android 上，隐藏的 `--map-picture` 运行无法按桌面方式启动：`current_exe()` 是 `/system/bin/app_process64`，而裸 app_process 会以 `Error changing dalvik-cache ownership` 中止。因此该运行放在自己的进程里。
 
 1. 菜单写入 `files/tmp/mappic-request`：桌面运行会收到的参数，一行一个，包括地图、其 SHA-256、PNG 路径、游戏的 mod 与 RA2 模式（`map_picture::start_helper`、`MapPictureRequest::run_args`）。只有上一个的进程结束后才会启动新的辅助进程，这释放了它对 `files/tmp/mappic.lock` 持有的锁（`map_picture::helper_ended`）：若启动时撞上仍在结束的进程，该运行会在那里执行并随它一起丢失。
 2. `util::mappic::start` 到达 `VeraActivity.startMapPicture`，在 `:mappic` 进程中启动 `MapPictureService`。用服务而不是活动：启动活动会暂停游戏自己的活动，winit 会丢掉表面与音频，一张图片就会让菜单冻结数秒。
 3. 服务加载 `libvera20k_mappic.so`；其 JNI 入口取服务的 files 目录，作为数据文件夹，日志写到 `files/logs/map-picture.log`，并在 8 MiB 线程上调用 `app::run_map_picture_helper`。它像桌面运行接收参数那样接收请求的版本与 mod，在同样的时限后自行结束（`map_picture::watch_lifetime`），并把同一套会话——真实渲染器、地图自己的预览位置、起始标记——画进离屏 GPU 帧（`GpuContext::new_offscreen`、`PlatformWindow::headless`）而不是窗口，完成后进程被杀，下一张图片从干净的地图开始。
-4. 菜单轮询 PNG（`app::map_picture::pictures::poll_helper`），图片落地后取代黑色。辅助进程在拿到锁后删除请求（`map_picture::take_request_file`），因此没有出图就结束的会在下次轮询时被发现（`map_picture::helper_done_with_request`），挂起的则像桌面运行一样超时；两种情况都把该地图记为失败。对局开始或取消勾选高清地图预览时仍在绘制的辅助进程会在自己的进程里完成：菜单不再等它，下一个辅助进程在它结束后启动。请求进行中，预览框显示 `VERA:MapPictureRendering`（“正在渲染高清地图图片……”），用外壳的黄色写在半透明底板上。
+4. 菜单轮询 PNG（`app::map_picture::pictures::poll_helper`），图片落地后取代缩略图或黑色。辅助进程在拿到锁后删除请求（`map_picture::take_request_file`），因此没有出图就结束的会在下次轮询时被发现（`map_picture::helper_done_with_request`），挂起的则像桌面运行一样超时；两种情况都把该地图记为失败。对局开始或取消勾选高清地图预览时仍在绘制的辅助进程会在自己的进程里完成：菜单不再等它，下一个辅助进程在它结束后启动。请求进行中，预览框显示 `VERA:MapPictureRendering`（“正在渲染高清地图图片……”），用外壳的黄色写在半透明底板上。
 
 辅助进程是客户端的第二份拷贝，因此通过 `ui-fonts` 特性省掉 Noto/Unifont 后备字体（27.3 MB）；其起始标记的数字来自原版 GAME.FNT。只有 Android 构建读取该特性：其他构建无论特性如何都有字体，而游戏库会打开它（`android/lib_main/Cargo.toml`）。它不进入联网构建检查。辅助进程保留 Wasm 引擎：该运行会像对局一样加载地图与 mod 的 Wasm 模块，没有它们就无法加载这类地图。
 
@@ -203,7 +186,7 @@ python android/tools/make_launcher_icons.py
 - **系统选择器。** 导入器只读玩家选中的树或 ZIP，只写应用私有存储，不需要全文件访问权限。
 - **先导入再切换安装。** 每份副本进入新的应用私有目录。只有成功副本才通过 Rust 配置所有者更新游戏路径，保留其他设置与上一个安装。取消会等工作线程停止并清理后才允许再次尝试。被杀进程漏掉的清理发生在下次导入而非启动时：启动时清扫必须持有导入准入，而期间开始的导入反而无法启动。
 
-用 `./android/gradlew -p android :app:testDebugUnitTest` 跑导入回归测试（Windows 上为 `android\gradlew.bat -p android :app:testDebugUnitTest`）。
+在 Android 壳仓库中用 `./android/gradlew -p android :vera-activity:testDebugUnitTest` 跑导入回归测试（Windows 上为 `android\gradlew.bat -p android :vera-activity:testDebugUnitTest`）。
 
 ## 仍未完成的事项
 
@@ -330,7 +313,7 @@ Android 上战场填满窗口，因此屏幕的挖孔与圆角弧覆盖游戏绘
 | 建造标签页 | `ic_hud_aircraft.xml` | 切换到飞行器生产标签页（`tab: 4`，六栏模式开启时显示）。 |
 | 建造标签页 | `ic_hud_naval.xml` | 切换到海军生产标签页（`tab: 5`，六栏模式开启时显示）。 |
 
-`DrawerWidth.kt`（`drawerWidthPx`）按本局已显示过的最宽行标题或详情测量抽屉宽度，四栏模式下限 184 dp（四个 44 dp 图标标签页加内边距），开启实验性六栏模式（`[VERA] ExperimentalMaster=` + `[VERA] SidebarSixTabs=`，建造抽屉在四栏与六栏间实时切换）时下限 272 dp，软上限 240 dp（随 `fontScale` 缩放且不超过可用安全宽度）。宽度单调增长，翻页或解锁新项目时抽屉不会突然变窄，并在新对局、配置变化、标签数量变化或语言切换时重置；较长的行标题最多折成两行（均衡换行并启用常规连字符），而不是突破软上限拉宽抽屉。全部 49 条触摸 HUD 字符串（`touch_hud.xml`）已提供 13 种语言本地化（`en`、`zh-CN`、`zh-TW`、`de`、`es`、`pt-BR`、`ru`、`ko`、`sv`、`tr`、`ar`、`th`、`vi`）。由于引擎所选语言可与 Android 系统语言不同且能在对局暂停菜单中实时切换，`app::mobile_hud` 会发布 `"lang"`（`i18n::selected_language()`），`TouchHud.kt` 据此构建本地化 `Context`（`createConfigurationContext`），无需重启即可即时刷新 `layoutDirection`（阿拉伯语切为 RTL）、所有按钮文本、图标说明、镜头摇杆标签、聊天对话框、资金数字格式与抽屉宽度。在 Android 上，于启动器选项页选择语言还会立即将选项配置落盘（`persist_options_profile`），外壳页面标题、缓存的选项标签、语言下拉项以及对局内游戏速度/音量标题也随之实时刷新（按返回键/Escape 会先关闭打开的启动器选项下拉列表）。
+`DrawerWidth.kt`（`drawerWidthPx`）按本局已显示过的最宽行标题或详情测量抽屉宽度，四栏模式下限 184 dp（四个 44 dp 图标标签页加内边距），开启实验性六栏模式（`[VERA] ExperimentalMaster=` + `[VERA] SidebarSixTabs=`，建造抽屉在四栏与六栏间实时切换）时下限 272 dp，软上限 240 dp（随 `fontScale` 缩放且不超过可用安全宽度）。同页中的 **六栏模式非生产抽屉保持四栏宽**（`[VERA] TouchHudCompactDrawers=`，默认开启）可让命令、编队、单位与超武抽屉在六栏模式下继续沿用四栏宽度规则（184 dp 下限 / 240 dp 软上限，并与建造抽屉分开单调测量）以减少战场遮挡；取消勾选则全部抽屉保持统一的六栏宽度。宽度单调增长，翻页或解锁新项目时抽屉不会突然变窄，并在新对局、配置变化、标签数量/紧凑选项变化或语言切换时重置；较长的行标题最多折成两行（均衡换行并启用常规连字符），而不是突破软上限拉宽抽屉。全部 49 条触摸 HUD 字符串（`touch_hud.xml`）已提供 13 种语言本地化（`en`、`zh-CN`、`zh-TW`、`de`、`es`、`pt-BR`、`ru`、`ko`、`sv`、`tr`、`ar`、`th`、`vi`）。由于引擎所选语言可与 Android 系统语言不同且能在对局暂停菜单中实时切换，`app::mobile_hud` 会发布 `"lang"`（`i18n::selected_language()`），`TouchHud.kt` 据此构建本地化 `Context`（`createConfigurationContext`），无需重启即可即时刷新 `layoutDirection`（阿拉伯语切为 RTL）、所有按钮文本、图标说明、镜头摇杆标签、聊天对话框、资金数字格式与抽屉宽度。在 Android 上，于启动器选项页选择语言还会立即将选项配置落盘（`persist_options_profile`），外壳页面标题、缓存的选项标签、语言下拉项以及对局内游戏速度/音量标题也随之实时刷新（按返回键/Escape 会先关闭打开的启动器选项下拉列表）。
 
 残留：
 

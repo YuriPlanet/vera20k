@@ -16,9 +16,9 @@
 
 mod aircraft_guard;
 mod building_missile;
-mod building_missions;
+pub mod building_missions;
 mod building_retaliation;
-mod common_body;
+pub mod common_body;
 mod foot_patrol;
 pub(crate) use building_missions::AresPrismForwarding;
 #[cfg(any(test, feature = "test-support"))]
@@ -44,7 +44,7 @@ use common_body::techno_common_post;
 use common_body::techno_common_steps;
 use common_body::unit_techno_bracket;
 pub(super) use common_body::{
-    allied_target_drops, behind_indicator_cell, behind_indicator_coord, combat_damage_heals,
+    allied_target_drops_entity, behind_indicator_cell, behind_indicator_coord, combat_damage_heals,
     house_heal_frame, house_heals, illegal_target_drop_frame, illegal_target_drops,
     off_mission_clear_drops, stage_step, target_reach_acts,
 };
@@ -52,14 +52,16 @@ pub(crate) use foot_patrol::PatrolPost;
 mod mission_handlers;
 mod scan_batch;
 mod target_scan;
+pub(in crate::sim::world) use mission_handlers::SteadyHandler;
 pub(crate) use mission_handlers::dispatch_foot_mission;
-pub(crate) use mission_handlers::enter_idle_mode;
+pub use mission_handlers::enter_idle_mode;
 pub(crate) use mission_handlers::foot_enter_idle_mode_selection;
-pub(crate) use mission_handlers::techno_unlimbo_idle_mode;
+pub(in crate::sim::world) use mission_handlers::steady_due_handler;
+pub use mission_handlers::techno_unlimbo_idle_mode;
 #[cfg(any(test, feature = "test-support"))]
 use mission_handlers::*;
 pub(crate) use scan_batch::ScanBatch;
-pub(crate) use target_scan::PassiveScan;
+pub use target_scan::PassiveScan;
 pub(crate) use target_scan::direct_greatest_threat;
 pub(super) use target_scan::passive_block_acts;
 pub(crate) use target_scan::passive_target_acquire;
@@ -69,7 +71,8 @@ pub(super) use target_scan::{
 };
 pub(crate) use target_scan::{can_fire_at, weapon_at_index};
 
-use target_scan::{can_acquire_target, passive_acquire_step};
+use target_scan::can_acquire_target;
+pub use target_scan::passive_acquire_step;
 
 use super::{FrameAdvanceError, techno_ai_cloak, turret_rotate_sound};
 use super::{FrameEffects, ObjectKind, ObjectSubstrate, Simulation, bounce_terrain};
@@ -89,9 +92,9 @@ use crate::sim::world::SimSoundEvent;
 /// It holds the frame's effects handle by value; callers lend it as
 /// `&mut ObjectAiCtx`.
 #[derive(Default)]
-pub(crate) struct ObjectAiCtx<'a> {
-    pub(crate) effects: super::FrameEffects<'a>,
-    pub(crate) overlay_registry: Option<&'a OverlayTypeRegistry>,
+pub struct ObjectAiCtx<'a> {
+    pub effects: super::FrameEffects<'a>,
+    pub overlay_registry: Option<&'a OverlayTypeRegistry>,
 }
 
 impl ObjectAiCtx<'_> {
@@ -169,7 +172,7 @@ pub(crate) fn wave_update_context(
     // owner's wave slot (TechnoExt+8), not index 0. NPatch item 14 (#2944)
     // asks for the emitting FireAt slot instead.
     let flh_index = |entity: &crate::sim::game_entity::GameEntity| {
-        if rules.npatch_fixes()
+        if rules.waves_follow_emitting_weapon()
             && let Some(index) = wave.emitting_weapon_index()
         {
             return index;
@@ -312,7 +315,7 @@ pub(crate) fn wave_update_context(
     // NPATCH (NPExt bug-fix changelog item 85, issue #2986): the magnetic
     // wave's tracking bound is the owner's weapon 0 range, the slot the
     // wave code reads (GetWeapon(0) at `0x0075F330`).
-    let magnetic_range_leptons = (rules.npatch_fixes() && wave.wave_type() == 3)
+    let magnetic_range_leptons = (rules.bounds_magnetic_wave_tracking() && wave.wave_type() == 3)
         .then(|| {
             let entity = owner?;
             let object = interner.object_type(entity.type_ref(), rules)?;
@@ -366,7 +369,7 @@ impl Simulation {
     /// AI-counter increment and queued-mission promotion at the verified
     /// per-category AI position (see `Simulation::mission_host_promote`).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn object_ai_stage(&mut self, rules: Option<&RuleSet>) {
+    pub fn object_ai_stage(&mut self, rules: Option<&RuleSet>) {
         self.object_ai_stage_with(rules, &mut ObjectAiCtx::default());
     }
 }
@@ -418,6 +421,7 @@ pub(crate) fn object_ai_post_movement_promote_one(
     mission_host_promote(
         &substrate.occupancy,
         &mut substrate.entities,
+        &substrate.miners,
         interner,
         houses,
         terrain,
@@ -844,7 +848,7 @@ impl Simulation {
         // NPatch (NPExt item 75, #2962): a wave that decays (a target switch
         // or a range end) must not leave its held victim aloft with no beam.
         let held_by_this_wave = rules
-            .npatch_fixes()
+            .releases_lift_without_beam()
             .then(|| {
                 let wave = self.waves.get(id)?;
                 let owner = wave.owner_id()?;
@@ -865,8 +869,8 @@ impl Simulation {
             .advance_one(id, context, terrain)
             .expect("wave remained present for its Logic slot");
         // A wave whose tracking failed (`active_geometry` cleared) stops
-        // drawing its magnetic beam; NPatch also lets its held victim go
-        // there, without waiting for the fade's terminal UnInit.
+        // drawing its magnetic beam; under `RuleSet::releases_lift_without_beam`
+        // its held victim goes too, without waiting for the fade's terminal UnInit.
         let beam_gone = result.uninitialized
             || (beam_was_active
                 && self
@@ -917,20 +921,30 @@ impl Simulation {
         rules: &RuleSet,
         ctx: &mut ObjectAiCtx<'_>,
     ) -> ObjectAiOutcome {
-        let mut outcome = ObjectAiOutcome::visited();
-        let kind = classify_object(
-            &self.substrate.logic,
-            &self.substrate.entities,
-            &self.substrate.anims,
-            &self.substrate.voxel_anims,
-            &self.substrate.spotlights,
-            &self.substrate.particle_systems,
-            &self.terrain_objects,
-            &self.projectiles,
-            &self.waves,
-            self.map.smudge_grid.as_ref(),
-            id,
+        #[cfg(feature = "unit-ai-split")]
+        let _visit_guard = crate::sim::world::unit_ai_profile::Guard::new(
+            crate::sim::world::unit_ai_profile::VISIT,
         );
+        let mut outcome = ObjectAiOutcome::visited();
+        let kind = {
+            #[cfg(feature = "unit-ai-split")]
+            let _classify_guard = crate::sim::world::unit_ai_profile::Guard::new(
+                crate::sim::world::unit_ai_profile::CLASSIFY,
+            );
+            classify_object(
+                &self.substrate.logic,
+                &self.substrate.entities,
+                &self.substrate.anims,
+                &self.substrate.voxel_anims,
+                &self.substrate.spotlights,
+                &self.substrate.particle_systems,
+                &self.terrain_objects,
+                &self.projectiles,
+                &self.waves,
+                self.map.smudge_grid.as_ref(),
+                id,
+            )
+        };
         // These kinds' whole turn is this dispatch.
         let _area = {
             use crate::sim::frame_profile::{area, phase};
@@ -1247,7 +1261,7 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn object_ai_visit_one(
+    pub fn object_ai_visit_one(
         &mut self,
         id: u64,
         rules: Option<&RuleSet>,
@@ -1433,6 +1447,7 @@ fn techno_ai_shell(
             crate::sim::mcv_deploy::ai_queue_hunt(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
@@ -1472,13 +1487,45 @@ fn techno_ai_shell(
     // OnEarlyUpdate runs UpdateShield first, after the leaf's freeze and
     // death returns. A thawed object can reach it with an erase head.
     if shielded {
-        crate::sim::shield::tick(
-            &mut sim.substrate.entities,
-            &sim.interner,
-            &sim.power_states,
-            sim.session.binary_frame(),
-            id,
+        let scope_depth = sim.object_placement_scope_depth();
+        let mut shield_world = crate::sim::shield::ShieldWorld {
+            object_placement_scope_depth: scope_depth,
+            substrate: &mut sim.substrate,
+            interner: &mut sim.interner,
+            terrain_objects: &mut sim.terrain_objects,
+            ore_growth_config: &sim.ore_growth_config,
+            ore_growth_state: &mut sim.ore_growth_state,
+            houses: &sim.houses,
+            house_alliances: &sim.house_alliances,
+            session: &sim.session,
+            rng: &mut sim.scenario_rng,
+            native_unique_ids: &mut sim.native_unique_ids,
+            lifecycle_test_events: &mut sim.lifecycle_test_events,
+            sounds: &mut sim.sound_events,
+            projectiles: &mut sim.projectiles,
+            waves: &mut sim.waves,
+            resolved_terrain: &mut sim.map.resolved_terrain,
+            shared_cell_dummy: &sim.map.shared_cell_dummy,
+            overlay_grid: &mut sim.map.overlay_grid,
+            smudge_grid_slot: &mut sim.map.smudge_grid,
+            dirty_cells: &mut sim.dirty_cells,
+            alpha_shapes: &mut sim.alpha_shapes,
+            fog: &mut sim.fog,
+            expiry_listeners: &mut sim.expiry_listeners,
+            power_states: &sim.power_states,
+        };
+        let shield_emissions = crate::sim::shield::tick(&mut shield_world, id, rules);
+        drop(shield_world);
+        let shield_detonations = crate::sim::shield::shield_break_detonations(
+            &mut sim.interner,
+            shield_emissions.into_shots(),
             rules,
+        );
+        sim.commit_attach_effect_detonations(
+            &shield_detonations,
+            rules,
+            ctx.overlay_registry,
+            &mut ctx.effects,
         );
     }
     // Phobos `TechnoExt::OnEarlyUpdate -> EatPassengers`
@@ -2113,10 +2160,6 @@ fn techno_ai_shell(
 mod tests;
 
 #[cfg(all(test, tests_sim_world_techno))]
-#[path = "techno_ai_selfheal_tests.rs"]
-mod selfheal_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai_selfheal_oracle_tests.rs"]
 mod selfheal_oracle_tests;
 
@@ -2128,24 +2171,10 @@ mod signed_health_tests;
 #[path = "techno_ai/ares_self_heal_tests.rs"]
 mod ares_self_heal_tests;
 
-#[cfg(test)] // shared by test groups
-#[path = "techno_ai/bridge_target_layer_tests.rs"]
-mod bridge_target_layer_tests;
-
-#[cfg(test)] // shared by test groups
-#[path = "techno_ai/bridge_engineer_entry_tests.rs"]
-mod bridge_engineer_entry_tests;
-
-#[cfg(all(test, tests_sim_world_techno))]
-#[path = "techno_ai/bridge_low_repair_tests.rs"]
-mod bridge_low_repair_tests;
-
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/mirage_disguise_tests.rs"]
 mod mirage_disguise_tests;
 
-#[cfg(any(test, feature = "test-support"))]
-use super::bridge_test_evidence;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
 use crate::sim::anim_class::anim_absolute_coord;
@@ -2187,23 +2216,24 @@ pub(crate) use building_missions::ares_prism_shot_damage_add;
 pub(crate) use building_missions::building_admits_target;
 pub(crate) use building_retaliation::building_c4_alarm;
 pub(crate) use building_retaliation::building_hit_retaliation;
-pub(crate) use common_body::{object_seen_by, object_visible_on_known_cell};
-#[cfg(test)]
-pub(crate) use mission_handlers::infantry_idle_guard_pick_for_test;
+pub use common_body::object_seen_by;
+pub(crate) use common_body::object_visible_on_known_cell;
+#[cfg(any(test, feature = "test-support"))]
+pub use mission_handlers::infantry_idle_guard_pick_for_test;
 pub(crate) use scan_batch::answer_batched_direct_scans;
-pub(crate) use scan_batch::batch_target_scans;
+pub use scan_batch::batch_target_scans;
 pub(in crate::sim::world) use scan_batch::batched_scan_objects;
 pub(in crate::sim::world) use scan_batch::batched_scans;
-#[cfg(test)]
-pub(crate) use scan_batch::batched_scans_used;
+#[cfg(any(test, feature = "test-support"))]
+pub use scan_batch::batched_scans_used;
 pub(crate) use scan_batch::finish_batched_scans;
 pub(in crate::sim::world) use scan_batch::install_scan_answers;
 pub(crate) use scan_batch::note_disguise_blink_started;
 pub(in crate::sim::world) use scan_batch::release_batched_scan_pick;
-pub(crate) use target_scan::engage_check;
+pub use target_scan::engage_check;
 pub(crate) use target_scan::greatest_threat_represented;
-pub(crate) use target_scan::selected_weapon_fire_error;
-pub(crate) use target_scan::target_check;
+pub use target_scan::selected_weapon_fire_error;
+pub use target_scan::target_check;
 
 #[cfg(all(test, tests_sim_world_techno))]
 #[path = "techno_ai/promotion_sound_tests.rs"]

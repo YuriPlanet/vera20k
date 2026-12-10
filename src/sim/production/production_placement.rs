@@ -346,7 +346,7 @@ pub(crate) fn cycle_active_producer_for_owner_category<'k>(
 /// One HouseClass::Place_Production4FB0E0 owner. A building PLACE uses
 /// its clicked type/cell; mobile type_index=-1 resolves the current category
 /// head when the queued event executes, not the object held when Strip issued it.
-pub(crate) fn place_production_with_overlays<'k>(
+pub fn place_production_with_overlays<'k>(
     sim: &mut Simulation,
     rules: &RuleSet,
     owner: impl Into<InternKey<'k>>,
@@ -387,12 +387,48 @@ pub(crate) fn place_production_with_overlays<'k>(
     let Some(owner_id) = sim.interner.key_id(owner) else {
         return Err(CommandRefusal::Other);
     };
+    let requested_type_id = match request {
+        ProductionPlacement::Building { type_id, .. } => sim.interner.key_id(type_id),
+        ProductionPlacement::Selected { selection, .. } => selection
+            .object_type(rules)
+            .and_then(|obj| sim.interner.get(&obj.id)),
+        ProductionPlacement::Mobile { .. } => None,
+    };
     let Some(complete) = sim
         .production
         .factories()
         .view(owner_id, category)
         .and_then(|factory| factory.complete_object())
+        .or_else(|| {
+            // VERA `PerFactoryQueues=yes`: a finished player building waits
+            // in its yard's slot (`FactoryHolder::PlayerBuilding`). A PLACE of
+            // a type takes a yard's finished building of that type, never
+            // another type's; one without a type takes the first.
+            sim.production
+                .factories()
+                .player_building_factories(owner_id, category)
+                .filter_map(|(_, factory)| factory.view().complete_object())
+                .find(|obj| requested_type_id.is_none_or(|tid| obj.type_id == tid))
+        })
     else {
+        // HouseClass::Place_Object 0x004FB0E0 returns with no completed
+        // product (guard 0x004FB182..0x004FB18A to the 0x004FB512 epilogue);
+        // the success clear 0x004FB328..0x004FB35A and the failed-Unlimbo
+        // restore 0x004FB395..0x004FB4A0 never run. Emit only for non-sentinel
+        // building PLACE commands (never for mobile exits or sentinel cells)
+        // so a lost building placement drops its matching pending foundation
+        // without disturbing unrelated active cursors.
+        if category.object_category() == ObjectCategory::Building
+            && !matches!(cell, (0, 0) | (u16::MAX, u16::MAX))
+        {
+            sim.lifecycle_outputs.emit(
+                crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+                    owner: owner_id,
+                    category,
+                    cell,
+                },
+            );
+        }
         return Err(CommandRefusal::NotReady);
     };
     let type_id = complete.type_id;
@@ -585,6 +621,14 @@ pub(crate) fn place_production_with_overlays<'k>(
         category,
         type_interned,
     ) else {
+        // Same resolution as the missing completed product above: nothing is
+        // held to retry, so the matching pending foundation must drop its cells.
+        sim.lifecycle_outputs
+            .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+                owner: owner_id,
+                category,
+                cell: (rx, ry),
+            });
         return Err(CommandRefusal::NotReady);
     };
     // Original PLACE4FB1DA keeps Object::FindFactory(0,0)'s yard through
@@ -605,6 +649,16 @@ pub(crate) fn place_production_with_overlays<'k>(
         false,
         false,
     ) else {
+        // HouseClass::Place_Production4FB1E4 returns early before clear/retry
+        // when no active Construction Yard exists (e.g. yard selling or lost).
+        // Drop the matching saved pending foundation while leaving the held
+        // product and any unrelated active cursor untouched.
+        sim.lifecycle_outputs
+            .emit(crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+                owner: owner_id,
+                category,
+                cell: (rx, ry),
+            });
         return Err(CommandRefusal::CannotPlace);
     };
     crate::sim::radio::transmit(
@@ -870,22 +924,26 @@ pub(crate) fn place_production_with_overlays<'k>(
         rules,
         effects,
     );
-    let (abandon_owner, abandon) =
-        held.abandon_after_placement(selection.expect("tactical PLACE has a selector"));
-    if super::cancel_production_notes(
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &mut sim.interner,
-        &mut sim.production,
-        &sim.session,
-        &mut sim.lifecycle_outputs,
-        &mut sim.houses,
-        rules,
-        abandon_owner,
-        abandon,
-        false,
-    ) {
-        sim.apply_call_follow_ups(rules, effects);
+    if let Some(holder) = held.per_factory_holder() {
+        super::per_factory::promote_or_remove_holder(sim, rules, owner_id, holder, effects);
+    } else {
+        let (abandon_owner, abandon) =
+            held.abandon_after_placement(selection.expect("tactical PLACE has a selector"));
+        if super::cancel_production_notes(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &mut sim.interner,
+            &mut sim.production,
+            &sim.session,
+            &mut sim.lifecycle_outputs,
+            &mut sim.houses,
+            rules,
+            abandon_owner,
+            abandon,
+            false,
+        ) {
+            sim.apply_call_follow_ups(rules, effects);
+        }
     }
     // `0x004FB2CC..0x004FB314`: BuildingSlam follows every successful
     // Unlimbo, before the yard's FirstContact BREAK, whatever the release.

@@ -22,15 +22,13 @@
 //! Not compared: the current mission (the oracle answers FootClass::Unlimbo,
 //! so its Enter_Idle_Mode never runs), RecordKill's other effects (it is
 //! answered), and Team Add_Member (no VERA owner). Residual rows
-//! (`crew_survival` residuals):
-//! - the ramp rows that Unlimbo at the exact coordinate compare the floor
-//!   under the XY: native keeps the cell centre's Z, VERA's reveal grounds
-//!   the object;
-//! - the `crashable` row is skipped: VERA lets a grounded `Crashable=`
-//!   transport's passengers out where gamemd keeps them aboard to die
-//!   (#2958), which its own test below checks;
+//! (`crew_survival` residuals): the ramp rows that Unlimbo at the exact
+//! coordinate compare the floor under the XY: native keeps the cell centre's
+//! Z, VERA's reveal grounds the object.
+//!
 //! The dropped-as-bomb row includes the retained +8F passenger kill gate.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::refinery_dock_oracle_tests::{cell, world_with};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ini_parser::IniFile;
@@ -362,6 +360,7 @@ fn scene(input: &Value) -> Scene {
     if input["team"] == true {
         let script = sim.interner.intern("ESCAPE");
         sim.team_script_vm
+            .vm_mut()
             .create_team(americans, script, vec![transport], 0);
     }
     // The oracle seeds the Scenario stream 31 and draws nothing before the
@@ -605,10 +604,6 @@ fn passenger_escape_matches_the_original_rows() {
     let mut failures = Vec::new();
     for row in rows {
         let name = row["input"]["name"].as_str().unwrap().to_string();
-        // gamemd's bug, which VERA fixes (#2958): see the test below.
-        if name == "crashable" {
-            continue;
-        }
         if let Err(cause) = std::panic::catch_unwind(|| compare(row)) {
             let message = cause
                 .downcast_ref::<String>()
@@ -622,10 +617,26 @@ fn passenger_escape_matches_the_original_rows() {
 }
 
 /// #2958: gamemd keeps a grounded `Crashable=` transport's passengers aboard
-/// (this row natively leaves cargo at 2) and its UnInit then kills them. VERA
-/// lets them out like any other transport's.
+/// (this row natively leaves cargo at 2, which the corpus test above plays)
+/// and its UnInit then kills them. NPatch's fixes and Fix Original Gameplay
+/// Bugs let them out like any other transport's.
 #[test]
 fn a_grounded_crashable_transport_lets_its_passengers_out() {
+    a_grounded_crashable_transport_lets_its_passengers_out_with(true, false);
+}
+
+#[test]
+fn fix_original_bugs_a_grounded_crashable_transport_lets_its_passengers_out() {
+    a_grounded_crashable_transport_lets_its_passengers_out_with(false, true);
+}
+
+/// Without either fix the grounded transport keeps both passengers aboard.
+#[test]
+fn a_grounded_crashable_transport_keeps_its_passengers_natively() {
+    a_grounded_crashable_transport_lets_its_passengers_out_with(false, false);
+}
+
+fn a_grounded_crashable_transport_lets_its_passengers_out_with(npatch: bool, fix: bool) {
     let corpus = corpus();
     let row = corpus["rows"]
         .as_array()
@@ -635,11 +646,13 @@ fn a_grounded_crashable_transport_lets_its_passengers_out() {
         .unwrap();
     let Scene {
         mut sim,
-        rules,
+        mut rules,
         transport,
         passengers,
         attacker,
     } = scene(&row["input"]);
+    rules.set_npatch_fixes_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     crate::sim::movement::answered_process::install();
     sim.release_dying_unit_passengers(
         &rules,
@@ -662,6 +675,10 @@ fn a_grounded_crashable_transport_lets_its_passengers_out() {
         .cargo()
         .unwrap()
         .count();
+    if !(npatch || fix) {
+        assert_eq!(cargo, 2, "gamemd keeps both passengers aboard");
+        return;
+    }
     assert_eq!(cargo, 0, "both passengers left the cargo");
     for id in passengers {
         let entity = sim.substrate.entities.get(id).unwrap();

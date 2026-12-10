@@ -301,6 +301,16 @@ pub(crate) fn trigger_play_sound_at_random_waypoint(
 }
 
 impl Simulation {
+    /// A Wasm module's EVA speech: the network form of the trigger
+    /// executor's case 21, whose EVA name (`name`, matched without case)
+    /// reaches the client's announcer, which resolves it; the sound is
+    /// delivered before the module reads on.
+    pub fn play_eva(&mut self, name: &str, rules: &RuleSet, effects: &mut FrameEffects<'_>) {
+        let reference = SoundReference::Name(name.to_ascii_uppercase());
+        emit_trigger_sound(&mut self.sound_events, &reference, TriggerSoundTarget::Eva);
+        effects.flush_sound(|| self.client_world(), rules);
+    }
+
     /// TAction 99's body: see the module doc. Offline `sound` is the resolved
     /// +90; network playback retains the authored name/slot (`None` for -1).
     pub(crate) fn trigger_play_sound_at_waypoint(

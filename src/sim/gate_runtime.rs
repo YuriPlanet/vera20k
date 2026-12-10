@@ -109,6 +109,7 @@ pub(crate) fn request_gate_open_for_cell(
                 let _ = mission_queue_exact(
                     &substrate.occupancy,
                     &mut substrate.entities,
+                    &mut substrate.miners,
                     interner,
                     houses,
                     terrain,
@@ -203,6 +204,7 @@ pub(crate) fn mission_open(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             interner,
             houses,
             terrain,
@@ -286,6 +288,7 @@ pub(crate) fn mission_open(
                 building_enter_idle_mode(
                     &substrate.occupancy,
                     &mut substrate.entities,
+                    &substrate.miners,
                     interner,
                     object_placement_scope_depth,
                     buildup_bypass,
@@ -806,10 +809,17 @@ mod tests {
                 &rules,
             );
             let entity = sim.substrate.entities.get(GATE).unwrap();
-            // GameSnapshot serializes this same entity. This focused wire
+            let hot = sim.substrate.entities.hot_of(GATE).unwrap();
+            // GameSnapshot serializes this entity through EntityStore's
+            // GameEntityWireRef/GameEntityWire adapter. This focused wire
             // check deliberately excludes load's process RNG reset/caches.
-            let bytes = crate::util::save_codec::serialize(entity).unwrap();
-            let restored: GameEntity = crate::util::save_codec::deserialize(&bytes).unwrap();
+            let wire = crate::sim::game_entity::GameEntityWireRef::from_parts(entity, hot, 0);
+            let bytes = crate::util::save_codec::serialize(&wire).unwrap();
+            let (restored, _) = crate::util::save_codec::deserialize::<
+                crate::sim::game_entity::GameEntityWire,
+            >(&bytes)
+            .unwrap()
+            .into_parts();
             assert_eq!(restored.mission, entity.mission, "{name}: MissionCom");
             assert_eq!(
                 restored.door_phase(),
@@ -826,7 +836,11 @@ mod tests {
                 "{name}: hold"
             );
             let initial_hold = entity.building.building_gate;
-            let serialized = serde_json::to_value(entity).unwrap();
+            let serialized = serde_json::to_value(&wire).unwrap();
+            assert!(
+                serialized.get("door").is_some(),
+                "{name}: shared Door serialized on wire"
+            );
             assert_eq!(
                 serialized["building"]["building_gate"]
                     .as_object()

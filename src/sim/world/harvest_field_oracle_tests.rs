@@ -389,13 +389,17 @@ pub(super) fn compare_state(s: &Scene, row: &Value, context: &str) {
         "{context}: StageClass"
     );
     assert_eq!(
-        u64::from(entity.miner().is_some_and(|miner| miner.harvesting())),
+        u64::from(
+            s.sim
+                .miner_of(entity)
+                .is_some_and(|miner| miner.harvesting())
+        ),
         native["harvesting"].as_u64().unwrap(),
         "{context}: Unit+0x6D2"
     );
     let count = |slot| {
-        entity
-            .miner()
+        s.sim
+            .miner_of(entity)
             .into_iter()
             .flat_map(|miner| miner.cargo())
             .filter(|bale| usize::from(bale.tiberium_type.0) == slot)
@@ -496,6 +500,7 @@ fn scan_for_tiberium_matches_the_original_ring_scan() {
             &s.sim.substrate.occupancy,
             &s.sim.substrate.raw_cell_occupation,
             &s.sim.substrate.entities,
+            &s.sim.substrate.slave_managers,
             &s.sim.interner,
             &s.sim.terrain_objects,
             &s.sim.session,
@@ -503,7 +508,7 @@ fn scan_for_tiberium_matches_the_original_ring_scan() {
             &s.sim.object_placement_scope,
             &s.sim.fog,
             &s.sim.house_alliances,
-            &s.sim.team_script_vm,
+            &*s.sim.team_script_vm,
             &s.sim.houses,
             &s.sim.map,
             &s.sim.ares_firestorm,
@@ -632,7 +637,9 @@ fn replay_harvest(s: &mut Scene, row: &Value, context: &str) {
         row["delay"].as_i64().unwrap(),
         "{context}: delay"
     );
-    let status = entity.miner_state().map(MinerState::cursor);
+    let status = entity
+        .miner_state(s.sim.miner_of(entity))
+        .map(MinerState::cursor);
     assert_eq!(
         status.map(u64::from),
         row["state"]["miner_status"].as_u64(),
@@ -700,6 +707,7 @@ fn campaign_player_scan_rejects_unexplored_ore() {
             &scene.sim.substrate.occupancy,
             &scene.sim.substrate.raw_cell_occupation,
             &scene.sim.substrate.entities,
+            &scene.sim.substrate.slave_managers,
             &scene.sim.interner,
             &scene.sim.terrain_objects,
             &scene.sim.session,
@@ -707,7 +715,7 @@ fn campaign_player_scan_rejects_unexplored_ore() {
             &scene.sim.object_placement_scope,
             &scene.sim.fog,
             &scene.sim.house_alliances,
-            &scene.sim.team_script_vm,
+            &*scene.sim.team_script_vm,
             &scene.sim.houses,
             &scene.sim.map,
             &scene.sim.ares_firestorm,

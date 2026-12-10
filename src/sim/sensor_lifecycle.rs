@@ -464,7 +464,7 @@ pub(crate) fn add_building_sensor_circles_at_opening(
     // mission the build path still holds, so the circle was never stamped.
     // Stamp both circles here, ignoring only that mission, and remember the
     // deposit for the paired removal.
-    if rules.npatch_fixes() {
+    if rules.stamps_built_sensor_array() {
         if building_sensor_deposit(fog, stable_id).is_some()
             || (sight.is_none() && detect_radius.is_none())
         {
@@ -607,7 +607,7 @@ pub(crate) fn remove_building_sensor_before_limbo(
     // captor instead of the builder). A building that stamped nothing
     // removes nothing. The builder keeps its circle after a capture —
     // the native owner asymmetry, recorded as a residual.
-    if rules.npatch_fixes() {
+    if rules.stamps_built_sensor_array() {
         let Some(deposit) = building_sensor_deposit(fog, stable_id) else {
             return;
         };
@@ -713,7 +713,7 @@ pub(crate) fn ares_sensor_array_activate(
 ) {
     // NPATCH (#2972) owns the building array's circles through its stamped
     // deposit; do not also run Ares' counted slot.
-    if rules.npatch_fixes() {
+    if rules.stamps_built_sensor_array() {
         return;
     }
     if building_operational_state(
@@ -780,7 +780,7 @@ pub(crate) fn ares_sensor_array_deactivate(
 ) {
     // NPATCH (#2972): the building removes through its stamped deposit in
     // limbo; the Ares counted slot is not in use.
-    if rules.npatch_fixes() {
+    if rules.stamps_built_sensor_array() {
         return;
     }
     let Some(entity) = entities.get_mut(stable_id) else {
@@ -1668,10 +1668,10 @@ mod tests {
     /// DetectDisguise circles at opening despite the Construction mission,
     /// and limbo removes exactly that deposit — no negative fringe and no
     /// `CloakRadiusInCells=` debit.
-    #[test]
-    fn npatch_a_built_napsis_stamps_and_removes_the_same_circles() {
+    fn npatch_a_built_napsis_stamps_and_removes_the_same_circles_with(npatch: bool, fix: bool) {
         let mut rules = rules();
-        rules.set_npatch_fixes_for_test(true);
+        rules.set_npatch_fixes_for_test(npatch);
+        rules.general.fix_original_bugs = fix;
         let mut sim = sim_with_map_authority();
         sim.spawn_object_at_height("NAPOWR", "Soviet", 30, 40, 0, 0, &rules)
             .unwrap();
@@ -1713,5 +1713,16 @@ mod tests {
         assert_eq!(sim.fog.disguise_detect_by_house()[&owner][row + 41], 0);
         assert_eq!(sim.fog.disguise_detect_by_house()[&owner][row + 55], 0);
         assert!(sim.fog.npatch_sensor_deposit(id).is_none());
+    }
+
+    #[test]
+    fn npatch_a_built_napsis_stamps_and_removes_the_same_circles() {
+        npatch_a_built_napsis_stamps_and_removes_the_same_circles_with(true, false);
+    }
+
+    /// Fix Original Gameplay Bugs plays the same fix without NPatch.
+    #[test]
+    fn fix_original_bugs_a_built_napsis_stamps_and_removes_the_same_circles() {
+        npatch_a_built_napsis_stamps_and_removes_the_same_circles_with(false, true);
     }
 }

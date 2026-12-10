@@ -26,6 +26,7 @@ pub enum Touched {
 
 impl Touched {
     /// Fold a later take into this one, as if both had been one take.
+    #[inline]
     pub fn absorb(&mut self, later: Touched) {
         match (&mut *self, later) {
             (Touched::All, _) => {}
@@ -131,7 +132,7 @@ impl TouchLog {
 /// certain about the copy's future), and two copies compare equal (a log is
 /// no simulation state).
 #[derive(Debug)]
-pub(crate) struct TouchLogs<const N: usize> {
+pub struct TouchLogs<const N: usize> {
     logs: [TouchLog; N],
     /// Every hand-out so far, for test checks that a pass handed nothing out.
     #[cfg(any(test, feature = "test-support"))]
@@ -141,7 +142,8 @@ pub(crate) struct TouchLogs<const N: usize> {
 impl<const N: usize> TouchLogs<N> {
     /// Logs that report everything, for a store nothing has been derived
     /// from yet.
-    pub(crate) fn everything() -> Self {
+    #[inline]
+    pub fn everything() -> Self {
         Self {
             logs: std::array::from_fn(|_| TouchLog::everything()),
             #[cfg(any(test, feature = "test-support"))]
@@ -150,7 +152,8 @@ impl<const N: usize> TouchLogs<N> {
     }
 
     /// Note that `id` was handed out mutably; `stored` is the store's size.
-    pub(crate) fn note(&mut self, id: u64, stored: usize) {
+    #[inline]
+    pub fn note(&mut self, id: u64, stored: usize) {
         self.note_kind(id, false, stored);
     }
 
@@ -158,7 +161,8 @@ impl<const N: usize> TouchLogs<N> {
     /// object a narrow log's reader derives nothing from
     /// ([`Self::set_narrow`]), so that log leaves it out. The entity store
     /// calls every object but a building broad.
-    pub(crate) fn note_kind(&mut self, id: u64, broad: bool, stored: usize) {
+    #[inline]
+    pub fn note_kind(&mut self, id: u64, broad: bool, stored: usize) {
         #[cfg(any(test, feature = "test-support"))]
         {
             self.hand_outs += 1;
@@ -171,7 +175,8 @@ impl<const N: usize> TouchLogs<N> {
     /// [`Self::note_kind`] by a store that keeps `id` in `slot`: each log
     /// takes it once until its reader next takes the log, as a repeat tells
     /// the reader nothing more.
-    pub(crate) fn note_kind_at(&mut self, id: u64, slot: usize, broad: bool, stored: usize) {
+    #[inline]
+    pub fn note_kind_at(&mut self, id: u64, slot: usize, broad: bool, stored: usize) {
         #[cfg(any(test, feature = "test-support"))]
         {
             self.hand_outs += 1;
@@ -181,16 +186,37 @@ impl<const N: usize> TouchLogs<N> {
         }
     }
 
+    /// [`Self::note_kind_at`] for a single reader, when the caller guarantees
+    /// no other reader's derived state changes (for example pure movement or
+    /// facing commits that never write any pointer-expiry id).
+    #[inline]
+    pub fn note_reader_kind_at(
+        &mut self,
+        reader: usize,
+        id: u64,
+        slot: usize,
+        broad: bool,
+        stored: usize,
+    ) {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.hand_outs += 1;
+        }
+        self.logs[reader].note_at(id, slot, broad, stored);
+    }
+
     /// Whether reader `reader`'s log leaves out broad ids from now on. Only
     /// a reader whose product reads no broad object may narrow its log, and
     /// it must widen it before deriving from one again: the ids noted while
     /// narrow name no broad object.
-    pub(crate) fn set_narrow(&mut self, reader: usize, narrow: bool) {
+    #[inline]
+    pub fn set_narrow(&mut self, reader: usize, narrow: bool) {
         self.logs[reader].narrow = narrow;
     }
 
     /// Note that every object may have changed.
-    pub(crate) fn note_all(&mut self) {
+    #[inline]
+    pub fn note_all(&mut self) {
         #[cfg(any(test, feature = "test-support"))]
         {
             self.hand_outs += 1;
@@ -201,13 +227,15 @@ impl<const N: usize> TouchLogs<N> {
     }
 
     /// Take reader `reader`'s log, leaving it empty.
-    pub(crate) fn take(&mut self, reader: usize) -> Touched {
+    #[inline]
+    pub fn take(&mut self, reader: usize) -> Touched {
         self.logs[reader].take()
     }
 
     /// How many mutable hand-outs the store has made (test builds only).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn hand_outs(&self) -> u64 {
+    #[inline]
+    pub fn hand_outs(&self) -> u64 {
         self.hand_outs
     }
 }

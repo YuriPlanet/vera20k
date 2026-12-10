@@ -61,6 +61,15 @@ impl SinkingState {
         self.active
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn active_for_test() -> Self {
+        Self {
+            active: true,
+            sound_edge_seen: true,
+            ice: false,
+        }
+    }
+
     /// Whether [`Simulation::sinking_edge_sounds`] has an unobserved transition
     /// to emit or latch this frame.
     pub(crate) const fn sound_edge_pending(self) -> bool {
@@ -76,8 +85,8 @@ impl SinkingState {
         self.sound_edge_seen
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_ice(self) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_ice(self) -> bool {
         self.ice
     }
 }
@@ -243,7 +252,7 @@ impl Simulation {
     /// Every reached visit lowers raw Z by five; GetHeight subtracts the live
     /// floor (and OnBridge height). Strictly below -400 records another kill
     /// with no attacker, then UnInit, before the frame-mod-four wake gate.
-    pub(crate) fn tick_ship_sinking(
+    pub fn tick_ship_sinking(
         &mut self,
         id: u64,
         rules: &RuleSet,

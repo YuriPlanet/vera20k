@@ -8,7 +8,7 @@
 //! (`0x0043C3F3`), so a damaged computer tank near its own Naval Yard takes
 //! that yard as its station. Ares 3.0 (`1005CB50`, hook `0x455E4C`) asks only
 //! a bay of the unit's own Naval kind that is no aircraft pad, and takes only
-//! ROGER.
+//! ROGER; Fix Original Gameplay Bugs plays the ROGER half only.
 //!
 //! The separate `UnitClass::Mission_Repair @ 0x00740EF0` handler, also
 //! accepted by the map placement reader, uses the retained `[General]
@@ -146,6 +146,7 @@ pub(crate) fn unit_mission_repair(
             let _ = mission_queue_exact(
                 &substrate.occupancy,
                 &mut substrate.entities,
+                &mut substrate.miners,
                 interner,
                 houses,
                 terrain,
@@ -223,7 +224,7 @@ pub(crate) fn unit_ai_seek_repair(
             .get(&unit.owner())
             .is_none_or(|house| house.is_controlled_by_human(session.rule_policy()))
         // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
-        || module_claims(houses, ext_modules, unit.owner(), vera20k_wasm_ext::DOMAIN_FORCES)
+        || module_claims(houses, ext_modules, unit.owner(), vera20k_wasm_ext_abi::DOMAIN_FORCES)
         || unit.mission.queued() != MissionId::NONE
     {
         return;
@@ -264,6 +265,7 @@ pub(crate) fn unit_ai_seek_repair(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         houses,
         map.resolved_terrain.as_ref(),
@@ -357,8 +359,11 @@ fn nearest_unit_repair_station(
             crate::sim::radio::RadioPayload::default(),
             rules,
         );
-        // 1005CB50 also takes only ROGER; the original any answer.
-        if answer == RadioResponse::None || rules.ares() && answer != RadioResponse::Roger {
+        // 1005CB50 also takes only ROGER; the original any answer. Fix
+        // Original Gameplay Bugs plays this half without Ares.
+        if answer == RadioResponse::None
+            || rules.repair_seek_takes_only_roger() && answer != RadioResponse::Roger
+        {
             continue;
         }
         let (Some(unit), Some(building)) =

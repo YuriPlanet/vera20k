@@ -27,6 +27,8 @@ VERA20K 由玩家打造、為玩家而做，專案的方向由玩家說了算。
 
 遇到問題？請看[幫助頁面](https://vera20k.org/zh/help)。
 
+想在 Android 手機或平板（64 位元 ARM）上玩？從 v0.4.8 起，可以在 [Android 版發佈頁](https://github.com/YuriPlanet/vera20k-shell/releases)下載 APK。
+
 想在 Nintendo Switch 上玩？可以試試 chumenzuoguai 製作的非官方[自製軟體移植版](https://gitee.com/chumenzuoguai/vera20k-switch/releases)。
 
 想在鴻蒙電腦上玩？可以試試 IChuJianI 製作的非官方 [HRA20K 移植版](https://github.com/IChuJianI/HRA20K/releases)。
@@ -43,7 +45,9 @@ VERA20K 由玩家打造、為玩家而做，專案的方向由玩家說了算。
 
 維護者會協助審查、整合和合併。你的貢獻會完整保留你的署名。貢獻條款請參閱 [CONTRIBUTING.md](../../CONTRIBUTING.md)。
 
-管理員：[Halvor Nikolai Rusten](https://github.com/hrusten)、[风雨声](https://github.com/996666925)、[Kironix](https://github.com/EncoreAlpha)、[Randerion(HaoJun0823)](https://github.com/HaoJun0823)、[libi](https://github.com/libi)、[zzzzzzh123](https://github.com/zzzzzzh123)、[八音盒](https://github.com/1372704087)
+管理員：[Halvor Nikolai Rusten](https://github.com/hrusten)、[Randerion(HaoJun0823)](https://github.com/HaoJun0823)、[libi](https://github.com/libi)、[Norrapat Nimmanee](https://github.com/icharge)
+
+維護者：[风雨声](https://github.com/996666925)、[Kironix](https://github.com/EncoreAlpha)、[zzzzzzzh321](https://github.com/zzzzzzzh321)、[八音盒](https://github.com/1372704087)、[hathlife](https://github.com/hathlife)、[IronShock](https://github.com/IronShock)
 
 討論在 [Discord](https://discord.gg/kmjRUn5m5F) 和 QQ 群（1097193563）進行。
 
@@ -60,6 +64,15 @@ VERA20K 由玩家打造、為玩家而做，專案的方向由玩家說了算。
 箭頭表示資料流向：
 
 ![應用層向模擬層傳送指令並接收世界狀態，再向渲染層傳送繪製資料。](../images/architecture.zh-CN.png)
+
+### 引擎與平台殼
+
+本倉庫是引擎。對每個平台，它只包含 Rust 入口和與平台橋接的原生一側，不包含平台應用程式。平台殼負責把引擎做成應用程式：平台專案、引擎呼叫的平台語言程式碼（Kotlin、Swift、ArkTS 等）、圖示等應用程式素材、打包、簽章和應用程式發佈。
+
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) 存放官方的各平台殼：目前是 Android，iOS、鴻蒙、Nintendo Switch 和 ARM Linux 在規劃中。
+- 其他嵌入引擎的應用程式（例如 VERA20K 啟動器的 Android 版）是各自獨立的殼，直接基於本倉庫建置。
+
+Windows、macOS 和 Linux 的桌面安裝程式目前仍在本倉庫建置。
 
 ## 編譯與執行
 

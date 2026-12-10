@@ -288,6 +288,23 @@ impl OnlinePacer {
             && self.receipt.clock_epoch == receipt.clock_epoch
     }
 
+    fn max_reserve(&self) -> Duration {
+        // Absorb real arrival jitter and single-turn piggyback repairs (~67 ms
+        // at 30-90 Hz) without adding latency on clean links (where learned
+        // reserve stays near zero and decays at 1 ms/s).
+        Duration::from_millis(80).min(self.span(self.turn().max(2)))
+    }
+
+    /// Number of frames intentionally buffered by `self.reserve` at the active
+    /// tick rate, so `decide` does not mistake reserve-held turns for backlog.
+    fn reserve_frames(&self) -> u32 {
+        (self
+            .reserve
+            .as_nanos()
+            .saturating_mul(u128::from(self.receipt.frames_per_second))
+            .div_ceil(1_000_000_000)) as u32
+    }
+
     /// A confirmed relay resume starts a new clock at its socket receipt.
     /// Retain only the bounded jitter estimate, never paused-time debt or an
     /// underrun from the intentionally closed frontier.
@@ -298,7 +315,7 @@ impl OnlinePacer {
         let (underruns, underrun_wait, max_underrun_wait) =
             (self.underruns, self.underrun_wait, self.max_underrun_wait);
         *self = Self::new(receipt, now);
-        self.reserve = reserve.min(Duration::from_millis(20)).min(self.span(1));
+        self.reserve = reserve.min(self.max_reserve());
         self.underruns = underruns;
         self.underrun_wait = underrun_wait;
         self.max_underrun_wait = max_underrun_wait;
@@ -340,7 +357,7 @@ impl OnlinePacer {
     }
 
     fn learn(&mut self, required: Duration, now: Instant) {
-        let required = required.min(Duration::from_millis(20)).min(self.span(1));
+        let required = required.min(self.max_reserve());
         if required > self.reserve {
             self.reserve = required;
             self.decay_at = now;
@@ -420,11 +437,12 @@ impl OnlinePacer {
             self.max_underrun_wait = self.max_underrun_wait.max(wait);
             self.learn(wait, now);
         }
-        // A whole turn waiting is on time; two frames beyond it, or one
-        // beyond it two frames late, is a backlog.
+        // A whole turn plus the frames intentionally buffered by `self.reserve`
+        // waiting is on time; two frames beyond that, or more than a turn when
+        // already two frames past its reserve-aware deadline, is a backlog.
         let turn = self.turn();
         if !self.catching_up
-            && (available >= turn + 2
+            && (available >= turn + self.reserve_frames() + 2
                 || (available > turn
                     && now.saturating_duration_since(self.deadline(next_frame)) > self.span(2)))
         {
@@ -1343,6 +1361,107 @@ mod tests {
             )
         );
         assert_eq!(pacer.online_pacing_status().unwrap().reserve_micros, 0);
+    }
+
+    #[test]
+    fn jitter_reserve_absorbs_turn_scale_jitter_without_adding_clean_link_delay() {
+        let start = Instant::now();
+        let turn = Duration::from_nanos(3 * 1_000_000_000 / 45);
+        let mut pacer = LocalFramePacer::new();
+
+        // Clean on-time delivery keeps reserve at zero.
+        pacer.online_frame_decision(start, 1, 3, push_receipt(start, 3), false, false);
+        let clean = push_receipt(start + turn, 6);
+        pacer.online_frame_decision(clean.received_at, 4, 6, clean, false, false);
+        assert_eq!(pacer.online_pacing_status().unwrap().reserve_micros, 0);
+
+        // 45 ms jitter on a lossy/jittery link is learned past the old 20 ms cap.
+        let jittered = push_receipt(start + turn * 2 + Duration::from_millis(45), 9);
+        pacer.online_frame_decision(jittered.received_at, 7, 9, jittered, false, false);
+        assert_eq!(pacer.online_pacing_status().unwrap().reserve_micros, 45_000);
+
+        // Extreme spikes still bound at one turn (~66.7 ms at 45 Hz) / 80 ms.
+        let huge = push_receipt(start + turn * 3 + Duration::from_millis(120), 12);
+        pacer.online_frame_decision(huge.received_at, 10, 12, huge, false, false);
+        assert_eq!(
+            pacer.online_pacing_status().unwrap().reserve_micros,
+            turn.as_micros() as u32
+        );
+    }
+
+    #[test]
+    fn multi_turn_playout_with_learned_reserve_does_not_oscillate_or_catch_up() {
+        for fps in [30u16, 45, 60, 90] {
+            let turn_frames = crate::net::live_commands::turn_frames(fps);
+            let turn_span = Duration::from_nanos(u64::from(turn_frames) * 1_000_000_000 / u64::from(fps));
+            let receipt_at = |at: Instant, frame: u32| SequencedTiming {
+                frame,
+                received_at: at,
+                frames_per_second: fps,
+                clock_epoch: 0,
+                turn_frames,
+            };
+
+            let start = Instant::now();
+            let mut pacer = LocalFramePacer::new();
+            let mut next_frame = 1u32;
+            let mut frontier = turn_frames;
+            let mut latest = receipt_at(start, frontier);
+
+            // Simulate 12 consecutive turns: Turn 2 arrives 50 ms late (learning
+            // reserve > 1 frame at every rate), Turn 5 drops and arrives together
+            // with Turn 6 as a single-turn piggyback repair, and all other turns
+            // arrive on schedule.
+            let mut arrivals = Vec::new();
+            for turn_idx in 1..12u32 {
+                let frame_end = (turn_idx + 1) * turn_frames;
+                let nominal = start + turn_span * turn_idx;
+                let arrived = match turn_idx {
+                    1 => nominal + Duration::from_millis(50),
+                    4 => continue, // dropped turn, repaired by turn 5 piggyback
+                    _ => nominal,
+                };
+                arrivals.push((arrived, frame_end));
+            }
+
+            let mut arrival_idx = 0usize;
+            let mut now = start;
+            let end_time = start + turn_span * 13;
+            while now <= end_time {
+                while arrival_idx < arrivals.len() && arrivals[arrival_idx].0 <= now {
+                    let (at, frame_end) = arrivals[arrival_idx];
+                    frontier = frame_end;
+                    latest = receipt_at(at, frame_end);
+                    arrival_idx += 1;
+                }
+                loop {
+                    match pacer.online_frame_decision(now, next_frame, frontier, latest, false, false)
+                    {
+                        OnlineFrameDecision::Run => {
+                            next_frame += 1;
+                        }
+                        OnlineFrameDecision::CatchUp => {
+                            panic!(
+                                "fps={fps} turn={turn_frames} frame={next_frame} frontier={frontier} \
+                                 reserve={}us triggered spurious CatchUp oscillation",
+                                pacer.online_pacing_status().unwrap().reserve_micros
+                            );
+                        }
+                        OnlineFrameDecision::HoldUntil(_)
+                        | OnlineFrameDecision::WaitingForCanonical => break,
+                    }
+                }
+                now += Duration::from_millis(2);
+            }
+            assert!(
+                next_frame > frontier,
+                "fps={fps}: expected all frames played smoothly (next={next_frame}, frontier={frontier})"
+            );
+            assert!(
+                pacer.online_pacing_status().unwrap().reserve_micros >= 35_000,
+                "fps={fps}: test must actually exercise reserve > 1 frame"
+            );
+        }
     }
 
     #[test]

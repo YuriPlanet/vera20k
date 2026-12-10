@@ -157,7 +157,7 @@ pub enum MissionAuthorityError {
 /// Answers Queue's synchronous readiness call (`0x005B362D`), after the queue
 /// write, as the per-tick promotion answers it ([`ready_to_commence_answer`]).
 /// The trait is sealed; tests script the answer.
-pub(crate) trait ReadyInputProvider: ready_private::Sealed {
+pub trait ReadyInputProvider: ready_private::Sealed {
     fn ready_to_commence(&self, world: ReadyWorld<'_>, receiver: u64, mission: &MissionCom)
     -> bool;
 }
@@ -166,8 +166,9 @@ pub(crate) trait ReadyInputProvider: ready_private::Sealed {
 /// mission: the object stores, the cell lists, the terrain, the house and
 /// type tables, and the frame.
 #[derive(Clone, Copy)]
-pub(crate) struct ReadyWorld<'a> {
+pub struct ReadyWorld<'a> {
     pub(crate) entities: &'a EntityStore,
+    pub(crate) miners: &'a crate::sim::miner::MinerStore,
     pub(crate) occupancy: &'a OccupancyGrid,
     pub(crate) resolved_terrain: Option<&'a ResolvedTerrainGrid>,
     pub(crate) interner: &'a StringInterner,
@@ -178,8 +179,8 @@ pub(crate) struct ReadyWorld<'a> {
 /// The production readiness view: the live world, whose Unit contact and
 /// factory lookups read the rules.
 #[derive(Debug)]
-pub(crate) struct LiveReadyInputProvider<'r> {
-    pub(crate) rules: &'r RuleSet,
+pub struct LiveReadyInputProvider<'r> {
+    pub rules: &'r RuleSet,
 }
 
 /// `Get_Height` (vt+0x1C8, `ObjectClass::GetHeight @ 0x005F5F40`): the
@@ -332,7 +333,10 @@ fn evaluate_ready(
                     .ok_or(ReadyUnavailable::WorldLookup)?;
                 let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
                 let position = ReadyLeptonPoint::new(x, y);
-                let unload_active = entity.miner().is_some_and(|miner| miner.unload_active());
+                let unload_active = world
+                    .miners
+                    .get(receiver)
+                    .is_some_and(|miner| miner.unload_active());
                 unit_ready_to_commence(UnitReadyView {
                     mission,
                     leaf,
@@ -492,6 +496,7 @@ impl Simulation {
         mission_host_promote(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.miners,
             &self.interner,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
@@ -516,6 +521,7 @@ impl Simulation {
 pub(crate) fn mission_host_promote(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -527,6 +533,7 @@ pub(crate) fn mission_host_promote(
     if queued_mission_commences(
         occupancy,
         &*entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -554,6 +561,7 @@ pub(crate) fn mission_host_promote(
 pub(crate) fn queued_mission_commences(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -567,6 +575,7 @@ pub(crate) fn queued_mission_commences(
         && mission_ready_to_commence(
             occupancy,
             entities,
+            miners,
             interner,
             houses,
             terrain,
@@ -582,6 +591,7 @@ pub(crate) fn queued_mission_commences(
 pub(crate) fn mission_ready_to_commence(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -594,6 +604,7 @@ pub(crate) fn mission_ready_to_commence(
     };
     let world = ReadyWorld {
         entities,
+        miners,
         occupancy,
         resolved_terrain: terrain,
         interner,
@@ -611,7 +622,7 @@ impl Simulation {
     /// outer guards (Wait with Guard, Selling) return before both; the
     /// same-mission guard skips only the write. The readiness answer comes
     /// after the write, as native asks it.
-    pub(crate) fn mission_queue_exact(
+    pub fn mission_queue_exact(
         &mut self,
         receiver: u64,
         requested: MissionId,
@@ -622,6 +633,7 @@ impl Simulation {
         mission_queue_exact(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.miners,
             &self.interner,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
@@ -645,6 +657,7 @@ impl Simulation {
 pub(crate) fn mission_queue_exact(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -674,6 +687,7 @@ pub(crate) fn mission_queue_exact(
             .expect("receiver remains present during synchronous Queue");
         let world = ReadyWorld {
             entities: &*entities,
+            miners,
             occupancy,
             resolved_terrain: terrain,
             interner,
@@ -955,7 +969,7 @@ impl Simulation {
     /// with no suspended selector, so "unconditional" and "guarded" agree on
     /// the write set; the difference that matters is the ordering the caller
     /// wraps around it.
-    pub(crate) fn mission_restore_represented(
+    pub fn mission_restore_represented(
         &mut self,
         receiver: u64,
         rules: &RuleSet,
@@ -1018,7 +1032,7 @@ impl Simulation {
 /// archive NavCom first and then take the class setter's NULL destination
 /// (Foot::Override_Mission `0x004D8F6D`), which for a Drive/Ship Unit is
 /// Unit `0x00741970` ([`assign_null_destination`](crate::sim::movement::track_path::assign_null_destination)).
-pub(crate) fn override_mission_on_damage_response(
+pub fn override_mission_on_damage_response(
     entities: &mut EntityStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -1114,6 +1128,7 @@ pub(crate) fn mission_override_movement_blocker(
 pub(crate) fn mission_jumpjet_move_to_completion_exact(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -1125,6 +1140,7 @@ pub(crate) fn mission_jumpjet_move_to_completion_exact(
     mission_queue_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -1147,6 +1163,7 @@ pub(crate) fn mission_jumpjet_move_to_completion_exact(
             .expect("receiver remains present for the second Jumpjet gate");
         let world = ReadyWorld {
             entities: &*entities,
+            miners,
             occupancy,
             resolved_terrain: terrain,
             interner,
@@ -1393,7 +1410,7 @@ pub(crate) fn leave_mission_override_represented(
 impl crate::sim::world::ObjectSubstrate {
     /// `AircraftClass::Assign_Mission @ 0x0041B9F0`'s filter, then
     /// `MissionClass::Assign_Mission @ 0x005B2FD0`.
-    pub(crate) fn mission_assign_exact(
+    pub fn mission_assign_exact(
         &mut self,
         receiver: u64,
         requested: MissionId,
@@ -1409,7 +1426,7 @@ impl crate::sim::world::ObjectSubstrate {
         verb::assign_base(&mut entity.mission, requested, now);
         Ok(())
     }
-    pub(crate) fn mission_commence_exact(
+    pub fn mission_commence_exact(
         &mut self,
         receiver: u64,
         now: u32,
@@ -1577,6 +1594,7 @@ mod tests {
         mission_queue_exact(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &mut sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),

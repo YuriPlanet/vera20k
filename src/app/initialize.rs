@@ -377,6 +377,9 @@ impl App {
         // A `-SPAWN` launch file's `[Settings] Ares=`, which this launch plays
         // instead of VERA.INI's.
         spawn_ares: Option<crate::util::ares_launch::AresSetting>,
+        // An online room's pinned edition (`[Relay] Room`), which this launch
+        // plays instead of `-ra2` or VERA.INI's `[VERA] RA2Mode=`.
+        spawn_ra2: Option<bool>,
     ) -> Result<InitializationStep> {
         // One parsed retail profile snapshot yields two ordered products: the
         // independent frontend size selected after the early Video read, and the later
@@ -429,6 +432,8 @@ impl App {
                 );
             }
             crate::map::source::set_downloaded_maps_dir(maps_dir);
+            // Bot modules (RFC 0001 6j); the folder need not exist.
+            crate::bot_files::set_bots_dir(Some(config.paths.bots_dir()));
         }
         let startup_files = StartupFiles {
             config_file: GameConfig::path(),
@@ -455,13 +460,21 @@ impl App {
             options_load.startup_shell_screen,
         );
         let options_profile = options_load.retained_profile;
-        // RA2 mode holds for the whole launch, as the mod does: the `-ra2`
-        // switch or the saved edition, before any archive or CSF opens.
+        // RA2 mode holds for the whole launch, as the mod does: an online room's
+        // pinned edition overrides `-ra2` and VERA.INI's saved edition; outside
+        // a room, the `-ra2` switch or saved edition applies before any archive
+        // or CSF opens.
         if let Some(config) = game_config.as_mut() {
-            config.use_ra2_mode(
-                options_profile.ra2_mode()
-                    && !cfg!(all(target_arch = "wasm32", target_os = "unknown")),
-            );
+            if let Some(ra2) = spawn_ra2 {
+                config.force_ra2_mode(
+                    ra2 && !cfg!(all(target_arch = "wasm32", target_os = "unknown")),
+                );
+            } else {
+                config.use_ra2_mode(
+                    options_profile.ra2_mode()
+                        && !cfg!(all(target_arch = "wasm32", target_os = "unknown")),
+                );
+            }
         }
         if crate::util::ra2_launch::enabled() {
             log::info!("RA2 mode for this start");
@@ -479,8 +492,10 @@ impl App {
         };
         personal_rules.set_terrain_deformation(options_profile.terrain_deformation());
         personal_rules.set_superweapon_limit(i32::from(options_profile.superweapon_limit()));
+        personal_rules.set_fix_original_bugs(options_profile.fix_original_bugs());
         personal_rules.set_building_production_queue(options_profile.building_production_queue());
         personal_rules.set_original_ai(options_profile.original_ai());
+        personal_rules.set_per_factory_queues(options_profile.effective_per_factory_queues());
         personal_rules.set_wasm_budget(options_profile.wasm_budget());
         // The Ares setting holds for the whole launch, as the mod does.
         let ares_setting = spawn_ares.unwrap_or(options_profile.ares());
@@ -1375,25 +1390,20 @@ impl App {
                                 loaded_radar_housing: None,
                                 selection_overlay: None,
                                 digital_display_enabled: phobos_client.digital_display_enabled,
-                                #[cfg(feature = "phobos")]
                                 show_placement_preview: phobos_client.show_placement_preview,
                                 #[cfg(feature = "phobos")]
                                 show_flash_on_selecting: phobos_client.show_flash_on_selecting,
-                                #[cfg(feature = "phobos")]
                                 center_pause_menu_background: false,
-                                #[cfg(feature = "phobos")]
                                 show_power_plant_enhancer_range: phobos_client
                                     .show_power_plant_enhancer_range,
-                                #[cfg(feature = "phobos")]
                                 placement_preview_art: Default::default(),
-                                #[cfg(feature = "phobos")]
                                 sw_sidebar: crate::app::presentation::sw_sidebar::SwSidebarState {
                                     required_significance: phobos_client
                                         .superweapon_sidebar_required_significance,
                                     ..Default::default()
                                 },
-                                #[cfg(feature = "phobos")]
                                 sw_sidebar_art: None,
+                                per_factory_bar: Default::default(),
                                 beacon_art: None,
                                 shroud_buffer: None,
                                 theater_name: "TEMPERATE".to_string(),
@@ -1459,6 +1469,11 @@ impl App {
                         configured_input_delay_ticks: input_delay_ticks,
                         sandbox_full_visibility: false,
                         debug_pause: false,
+                        // A dashboard launch's hold is taken when a match
+                        // installs (`app::match_hold::arm`): a save load and a
+                        // netgame must never wait for it.
+                        spectate_hold: false,
+                        spectate_pause: false,
                         ui_modules: None,
                     },
 
@@ -1653,18 +1668,76 @@ impl App {
 /// The mode is the roster's Battle row, as the skirmish shell would select it;
 /// without one the shortcut does not launch. Map pictures load their map with
 /// it too (`map_picture::session`).
+///
+/// `RA2_QUICKPLAY_AI_COUNT=N` turns the shortcut into an AI-only match: N
+/// computer houses build and fight, while the single local slot is a
+/// non-playing observer (no base, no starting forces). The fixture path
+/// (count 0) keeps its no-bases, no-forces semantics unchanged.
 pub(crate) fn quickplay_launch_session(
     selected_map: String,
     modes: &[crate::skirmish_modes::SkirmishGameMode],
 ) -> Option<crate::skirmish_launch::SkirmishLaunchSession> {
     use crate::skirmish_launch::{
-        BATTLE_MODE_ID, LaunchCountry, LaunchStartPosition, LaunchTeam, SkirmishLaunchMode,
-        SkirmishLaunchOptions, SkirmishLaunchSession, SkirmishLocalSlot,
+        AiDifficulty, BATTLE_MODE_ID, LaunchCountry, LaunchStartPosition, LaunchTeam,
+        SkirmishLaunchMode, SkirmishLaunchOptions, SkirmishLaunchSession, SkirmishLocalSlot,
     };
     let Some(battle) = crate::skirmish_modes::mode_by_id(modes, BATTLE_MODE_ID) else {
         log::warn!("RA2_QUICKPLAY needs the MPModesMD.ini Battle row; not launching");
         return None;
     };
+    let ai_count = std::env::var("RA2_QUICKPLAY_AI_COUNT")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(crate::skirmish_launch::SKIRMISH_AI_SLOT_COUNT);
+    if ai_count > 0 {
+        // Retail's hardest row is `[Difficult]`; the dashboard calls it
+        // "brutal"/"冷酷". `AiDifficulty::Hard` is its VERA representation.
+        let difficulty = match std::env::var("RA2_QUICKPLAY_AI_DIFFICULTY").as_deref() {
+            Ok("easy") => AiDifficulty::Easy,
+            Ok("normal") => AiDifficulty::Normal,
+            _ => AiDifficulty::Hard,
+        };
+        let countries = [
+            LaunchCountry::Russia,
+            LaunchCountry::Yuri,
+            LaunchCountry::Iraq,
+            LaunchCountry::Korea,
+            LaunchCountry::France,
+            LaunchCountry::Cuba,
+            LaunchCountry::GreatBritain,
+        ];
+        let roster: Vec<(LaunchCountry, AiDifficulty)> = (0..ai_count)
+            .map(|index| (countries[index % countries.len()], difficulty))
+            .collect();
+        // `battle_session` already fills the AI slots and the default options
+        // (bases on, starting units), which the fixture path turns off.
+        let mut session = crate::headless_scenario::battle_session(&selected_map, &roster);
+        session.mode = SkirmishLaunchMode::from_game_mode(battle);
+        // No human takes part: the one local slot is a non-playing observer.
+        // The scenario bootstrap skips observers when handing out bases and
+        // starting forces, so only the computer houses fight. The slot must
+        // stay because `local_player()` is indexed by most of the app.
+        session.humans[0].name = "Observer".to_string();
+        session.humans[0].role = crate::skirmish_launch::LaunchHumanRole::from_observer(true);
+        log::info!(
+            "RA2_QUICKPLAY: {ai_count} {difficulty:?} AI opponents on {selected_map}, local slot is an observer"
+        );
+        // An observer owns no vision — its fog grid reveals nothing — and only
+        // a dashboard draws the map without shroud. Say why the picture is
+        // empty here instead of leaving it to be discovered on screen.
+        #[cfg(feature = "telemetry-dashboard")]
+        let dashboard = std::env::var_os(crate::app::telemetry_server::ENV_ADDR).is_some();
+        #[cfg(not(feature = "telemetry-dashboard"))]
+        let dashboard = false;
+        if !dashboard {
+            log::warn!(
+                "RA2_QUICKPLAY: this launch has no dashboard, so the observer has no vision and the \
+                 picture stays black (start a telemetry-dashboard build with VERA_TELEMETRY_ADDR)"
+            );
+        }
+        return Some(session);
+    }
     Some(SkirmishLaunchSession::from_rows(
         SkirmishLaunchMode::from_game_mode(battle),
         Some(selected_map),
@@ -2078,17 +2151,33 @@ mod tests {
     }
 }
 
+/// Leave this run's dashboard URL where the machine's user can find it again.
+/// Loopback-only, and the credential is regenerated on every launch.
+#[cfg(feature = "telemetry-dashboard")]
+fn write_dashboard_url(url: &str) -> std::io::Result<()> {
+    let directory = std::path::Path::new("logs");
+    std::fs::create_dir_all(directory)?;
+    std::fs::write(directory.join("dashboard-url.txt"), format!("{url}\n"))
+}
+
 /// The credential is printed only to the local terminal, outside captured logs.
 #[cfg(feature = "telemetry-dashboard")]
 fn attach_dashboard(diag: &mut crate::app::diagnostics::state::DiagnosticsState) {
-    diag.telemetry_server = match crate::app::telemetry_server::start_from_env() {
+    let server = match crate::app::telemetry_server::start_from_env() {
         Some(Ok(server)) => {
             crate::util::logging::enable_telemetry_capture();
             #[cfg(feature = "debug-tools")]
             let description = "Telemetry dashboard (offline debug tools enabled)";
             #[cfg(not(feature = "debug-tools"))]
             let description = "Read-only telemetry dashboard";
-            eprintln!("{description}: {}", server.bootstrap_url());
+            let url = server.bootstrap_url();
+            eprintln!("{description}: {url}");
+            // A double-clicked launch, or a console that scrolled away, leaves
+            // no terminal to read the credential from. Keep the same URL in the
+            // log directory; it is loopback-only and regenerated every run.
+            if let Err(error) = write_dashboard_url(&url) {
+                log::warn!("Dashboard URL file unavailable: {error}");
+            }
             Some(server)
         }
         Some(Err(error)) => {
@@ -2097,4 +2186,10 @@ fn attach_dashboard(diag: &mut crate::app::diagnostics::state::DiagnosticsState)
         }
         None => None,
     };
+    if let Some(server) = server.as_ref() {
+        diag.audio_pump = Some(crate::app::telemetry_audio::AudioPump::spawn(
+            server.audio_sink(),
+        ));
+    }
+    diag.telemetry_server = server;
 }

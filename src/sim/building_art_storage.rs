@@ -392,7 +392,7 @@ pub(crate) fn update_building_storage_anims(
             }
         }
     }
-    if !refinery {
+    if !refinery || (rules.phobos() && object.refinery_use_normal_active_anim(rules)) {
         return;
     }
     let storage = storage_view(&substrate.entities, houses, id)
@@ -544,6 +544,146 @@ mod tests {
             None
         );
         assert_eq!(sim.substrate.anims.iter().count(), 0);
+    }
+
+    /// ART `Refinery.UseNormalActiveAnim=` (Phobos): a refinery opens with the
+    /// ordinary `IdleAnim`/`ActiveAnim`..`Four` slots and keeps them as the
+    /// storage total changes. Without the key, or with Phobos off, the same
+    /// building still swaps one storage-tier slot (`0x445FE4`, `0x450DAA`).
+    fn refinery_active_anim_rules(use_normal: bool, phobos: bool) -> RuleSet {
+        let ini = IniFile::from_str(&format!(
+            "[General]\n{}\n[BuildingTypes]\n0=B\n[B]\nStrength=100\nStorage=100\nRefinery=yes\n[Animations]\n0=N\n1=D\n",
+            if phobos { "Phobos=yes" } else { "" }
+        ));
+        let art = IniFile::from_str(&format!(
+            "[B]\nRefinery.UseNormalActiveAnim={}\nActiveAnim=N\nActiveAnimDamaged=D\nActiveAnimTwo=N\nActiveAnimTwoDamaged=D\nActiveAnimThree=N\nActiveAnimThreeDamaged=D\nActiveAnimFour=N\nActiveAnimFourDamaged=D\nIdleAnim=N\nIdleAnimDamaged=D\n[N]\nRate=300\nLoopCount=-1\n[D]\nRate=300\nLoopCount=-1\n",
+            if use_normal { "yes" } else { "no" }
+        ));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        let mut registry = ArtRegistry::from_ini(&art);
+        for name in ["N", "D"] {
+            registry.bind_anim_frame_count_for_test(name, 100);
+        }
+        rules.install_art_data(registry);
+        rules
+    }
+
+    fn refinery_storage_animation(
+        phobos: bool,
+        use_normal: bool,
+    ) -> ([Option<u64>; 21], [Option<u64>; 21], i32) {
+        let rules = refinery_active_anim_rules(use_normal, phobos);
+        let mut sim = Simulation::new();
+        let id = sim.substrate.allocate_stable_id();
+        let mut entity = GameEntity::test_default_of_category(
+            id,
+            "B",
+            "A",
+            2,
+            2,
+            crate::map::entities::EntityCategory::Structure,
+        );
+        entity.set_type_ref_for_test(sim.interner.intern("B"));
+        entity.set_owner_for_test(sim.interner.intern("A"));
+        entity.health.set_for_test(100);
+        entity.lifecycle.set_in_limbo_for_test(false);
+        sim.substrate.entities.insert(entity);
+        sim.grand_opening(
+            id,
+            false,
+            true,
+            &rules,
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        let opening = sim.entities().get(id).unwrap().building_art.anim_slots;
+        // A full store: total 100 over Storage=100 is tier 4, slot 6.
+        sim.substrate
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .building_art
+            .storage
+            .set_amounts_for_test([NativeF32Bits::from_bits(25.0f32.to_bits()); 4]);
+        update_building_storage_anims(
+            sim.object_placement_scope_depth(),
+            &mut sim.substrate,
+            &mut sim.interner,
+            &sim.building_upgrade_art_names,
+            &mut sim.terrain_objects,
+            &sim.ore_growth_config,
+            &mut sim.ore_growth_state,
+            &sim.session,
+            &mut sim.scenario_rng,
+            &mut sim.native_unique_ids,
+            &mut sim.fog,
+            &mut sim.lifecycle_test_events,
+            &mut sim.sound_events,
+            &mut sim.projectiles,
+            &mut sim.waves,
+            &sim.houses,
+            &mut sim.expiry_listeners,
+            &mut sim.map.resolved_terrain,
+            &sim.map.shared_cell_dummy,
+            &mut sim.map.overlay_grid,
+            &mut sim.map.smudge_grid,
+            &mut sim.dirty_cells,
+            &sim.power_states,
+            &mut sim.alpha_shapes,
+            id,
+            &rules,
+        );
+        let entity = sim.entities().get(id).unwrap();
+        (
+            opening,
+            entity.building_art.anim_slots,
+            entity.building_art.storage.refinery_tier,
+        )
+    }
+
+    #[test]
+    fn refinery_use_normal_active_anim_keeps_the_opening_slots() {
+        // Phobos on and the ART key: the ordinary fill, untouched by storage.
+        let (opening, after, tier) = refinery_storage_animation(true, true);
+        for slot in [18, 3, 4, 5, 6] {
+            assert!(opening[slot].is_some(), "slot {slot}: {opening:?}");
+        }
+        assert_eq!(after, opening, "a storage change leaves the slots alone");
+        assert_eq!(tier, 0, "the storage tier is never written");
+        // Phobos on, key absent: the original single storage-tier slot.
+        let (opening, after, tier) = refinery_storage_animation(true, false);
+        assert!(opening[3].is_some());
+        for slot in [4, 5, 6, 18] {
+            assert!(opening[slot].is_none(), "slot {slot}: {opening:?}");
+        }
+        assert_eq!(after[3], None, "the old tier slot is cleared");
+        assert!(after[6].is_some(), "the full store takes slot 6");
+        assert_eq!(tier, 4, "a full store still switches the storage tier");
+        // Key present, Phobos off: the key alone changes nothing.
+        let (opening, after, tier) = refinery_storage_animation(false, true);
+        assert!(opening[3].is_some());
+        for slot in [4, 5, 6, 18] {
+            assert!(opening[slot].is_none(), "slot {slot}: {opening:?}");
+        }
+        assert_eq!(after[3], None);
+        assert!(after[6].is_some());
+        assert_eq!(tier, 4);
+    }
+
+    #[test]
+    fn refinery_normal_active_anim_joins_the_phobos_config_hash() {
+        let stock_plain = refinery_active_anim_rules(false, false).simulation_config_hash();
+        let stock_key = refinery_active_anim_rules(true, false).simulation_config_hash();
+        let phobos_plain = refinery_active_anim_rules(false, true).simulation_config_hash();
+        let phobos_key = refinery_active_anim_rules(true, true).simulation_config_hash();
+        assert_eq!(
+            stock_plain, stock_key,
+            "Phobos off: the unused key must not change an identity"
+        );
+        assert_ne!(
+            phobos_key, phobos_plain,
+            "Phobos plays it: the game is not the same one"
+        );
     }
 
     #[test]

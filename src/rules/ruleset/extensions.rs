@@ -35,8 +35,14 @@ impl RuleSet {
 
     /// `[General] PrismSupportModifier=`, the percent each supporter adds:
     /// native's compounded value, or NPATCH's retained one (issue #2928).
+    /// VERA's Fix Original Gameplay Bugs ([`Self::fixes_original_bugs`])
+    /// takes NPATCH's value too, except in a game whose Rules were read the
+    /// Ares way: Ares's own fix already made [`PrismSupportRules::modifier`]
+    /// right there, and it stays that game's answer.
+    ///
+    /// [`PrismSupportRules::modifier`]: super::sections::PrismSupportRules::modifier
     pub fn prism_support_modifier(&self) -> i32 {
-        if self.npatch_fixes() {
+        if self.npatch_fixes() || (self.fixes_original_bugs() && !self.reads_ares_way()) {
             self.general.prism_support.npatch_modifier
         } else {
             self.general.prism_support.modifier
@@ -203,6 +209,7 @@ impl RuleSet {
     }
 
     /// The immutable Overlay projection from this same processed Rules owner.
+    #[inline]
     pub fn overlay_registry(&self) -> &crate::rules::overlay_types::OverlayTypeRegistry {
         &self.overlay_registry
     }
@@ -218,21 +225,27 @@ impl RuleSet {
 
 impl RuleSet {
     /// Phobos `[InsigniaTypes]` catalog.
-    #[cfg(feature = "phobos")]
     pub fn insignia_types(&self) -> &crate::rules::insignia_type::InsigniaTypeCatalog {
         &self.insignia_types
     }
 
     /// Phobos `[General]`/`[AudioVisual]` insignia settings.
-    #[cfg(feature = "phobos")]
     pub fn phobos_draw_globals(&self) -> &crate::rules::insignia_type::PhobosDrawGlobals {
         &self.phobos_draw_globals
     }
 
     /// Phobos `[ShieldTypes]` entry by name (case-insensitive, first spelling
-    /// retained). No entry in a build without the capability.
+    /// retained). No entry while Phobos is off, so a stock or switched-off game
+    /// never constructs a shield.
     pub fn shield_type(&self, name: &str) -> Option<&crate::rules::phobos_shields::ShieldType> {
-        self.shield_types.entry(name)
+        self.phobos.then(|| self.shield_types.entry(name)).flatten()
+    }
+
+    /// Every `[ShieldTypes]` spelling, in catalog order; empty while Phobos is
+    /// off.
+    pub fn shield_type_names(&self) -> impl Iterator<Item = &str> {
+        let enabled = self.phobos;
+        self.shield_types.names().filter(move |_| enabled)
     }
 
     /// Phobos shield globals (`[CombatDamage]`/`[AudioVisual]`).
@@ -249,7 +262,6 @@ impl RuleSet {
     }
 
     /// Phobos crit defaults (`[CombatDamage]`/`[General]`).
-    #[cfg(feature = "phobos")]
     pub fn crit_globals(&self) -> &crate::rules::phobos_crit::CritGlobals {
         &self.crit_globals
     }
@@ -262,22 +274,52 @@ impl RuleSet {
     }
 
     /// Phobos `[AttachEffectTypes]` catalog.
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_types(&self) -> &crate::rules::attach_effect::AttachEffectTypeCatalog {
         &self.attach_effect_types
     }
 
     /// Phobos AttachEffect `[General]` switches.
-    #[cfg(feature = "phobos")]
     pub fn attach_effect_globals(&self) -> &crate::rules::attach_effect::AttachEffectGlobals {
         &self.attach_effect_globals
     }
 
     /// Phobos `AttachEffect.AttachTypes` authored on a country/house type.
-    #[cfg(feature = "phobos")]
     pub fn country_attach_effect_types(&self, id: &str) -> &[String] {
         self.country_rules(id)
             .map_or(&[], |country| country.attach_effect_attach_types.as_slice())
+    }
+
+    /// Phobos `AttachEffect.DurationOverrides` authored on a country.
+    pub fn country_attach_effect_duration_overrides(&self, id: &str) -> &[i32] {
+        self.country_rules(id).map_or(&[], |country| {
+            country.attach_effect_duration_overrides.as_slice()
+        })
+    }
+
+    /// Phobos `AttachEffect.Delays` authored on a country.
+    pub fn country_attach_effect_delays(&self, id: &str) -> &[i32] {
+        self.country_rules(id)
+            .map_or(&[], |country| country.attach_effect_delays.as_slice())
+    }
+
+    /// Phobos `AttachEffect.InitialDelays` authored on a country.
+    pub fn country_attach_effect_initial_delays(&self, id: &str) -> &[i32] {
+        self.country_rules(id).map_or(&[], |country| {
+            country.attach_effect_initial_delays.as_slice()
+        })
+    }
+
+    /// Phobos `AttachEffect.RecreationDelays` authored on a country.
+    pub fn country_attach_effect_recreation_delays(&self, id: &str) -> &[i32] {
+        self.country_rules(id).map_or(&[], |country| {
+            country.attach_effect_recreation_delays.as_slice()
+        })
+    }
+
+    /// Phobos `AttachEffect.AttachOnOwnerChange` authored on a country.
+    pub fn country_attach_effect_attach_on_owner_change(&self, id: &str) -> Option<bool> {
+        self.country_rules(id)
+            .and_then(|country| country.attach_effect_attach_on_owner_change)
     }
 
     /// Phobos DigitalDisplay globals (`[AudioVisual]`).
@@ -318,7 +360,6 @@ impl RuleSet {
     }
 
     /// Phobos placement preview globals (`[AudioVisual]`).
-    #[cfg(feature = "phobos")]
     pub fn placement_preview_globals(
         &self,
     ) -> &crate::rules::phobos_placement_preview::PlacementPreviewGlobals {

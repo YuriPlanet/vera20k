@@ -119,7 +119,7 @@ impl WindowUi {
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: renderer.depth_target.view(),
+                view: renderer.depth_target.surface_view(),
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(1.0),
                     store: wgpu::StoreOp::Discard,
@@ -439,8 +439,8 @@ pub(crate) fn frame_rect(
         (
             0,
             0,
-            renderer.render_width(screen),
-            renderer.render_height(screen),
+            renderer.window_chrome_width(screen),
+            renderer.window_chrome_height(screen),
         ),
     )
 }

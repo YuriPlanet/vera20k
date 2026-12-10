@@ -29,6 +29,8 @@ VERA20K هو إعادة تنفيذ مفتوحة المصدر بلغة Rust لم�
 
 هل واجهتك مشكلة؟ راجع [صفحة المساعدة](https://vera20k.org/ar/help).
 
+هل تلعب على هاتف أو جهاز لوحي بنظام Android بمعالج ARM ‏64 بت؟ بدءًا من الإصدار v0.4.8، نزّل ملف APK من [صفحة إصدارات Android](https://github.com/YuriPlanet/vera20k-shell/releases).
+
 هل تلعب على Nintendo Switch؟ جرّب [نسخة homebrew غير رسمية](https://gitee.com/chumenzuoguai/vera20k-switch/releases) من chumenzuoguai.
 
 هل تلعب على حاسوب بنظام HarmonyOS؟ جرّب [نسخة HRA20K غير الرسمية](https://github.com/IChuJianI/HRA20K/releases) من IChuJianI.
@@ -45,7 +47,9 @@ VERA20K هو إعادة تنفيذ مفتوحة المصدر بلغة Rust لم�
 
 سيساعد القائمون على المشروع في المراجعة والتكامل والدمج، وسيُنسب إليك الفضل كاملًا في مساهمتك. راجع [CONTRIBUTING.md](../../CONTRIBUTING.md) لمعرفة شروط المساهمة.
 
-المشرفون: [Halvor Nikolai Rusten](https://github.com/hrusten)، [风雨声](https://github.com/996666925)، [Kironix](https://github.com/EncoreAlpha)، [Randerion(HaoJun0823)](https://github.com/HaoJun0823)، [libi](https://github.com/libi)، [zzzzzzh123](https://github.com/zzzzzzh123)، [八音盒](https://github.com/1372704087)
+المديرون: [Halvor Nikolai Rusten](https://github.com/hrusten)، [Randerion(HaoJun0823)](https://github.com/HaoJun0823)، [libi](https://github.com/libi)، [Norrapat Nimmanee](https://github.com/icharge)
+
+القائمون على المشروع: [风雨声](https://github.com/996666925)، [Kironix](https://github.com/EncoreAlpha)، [zzzzzzzh321](https://github.com/zzzzzzzh321)، [八音盒](https://github.com/1372704087)، [hathlife](https://github.com/hathlife)، [IronShock](https://github.com/IronShock)
 
 النقاش يجري على [Discord](https://discord.gg/kmjRUn5m5F) وفي مجموعة QQ (1097193563).
 
@@ -62,6 +66,15 @@ VERA20K هو إعادة تنفيذ مفتوحة المصدر بلغة Rust لم�
 توضح الأسهم تدفق البيانات:
 
 ![يرسل التطبيق الأوامر إلى المحاكاة التي تعيد حالة العالم، ويرسل بيانات الرسم إلى التصيير.](../images/architecture.ar.png)
+
+### المحرك وأغلفة المنصات
+
+هذا المستودع هو المحرك. لكل منصة يحتوي فقط على نقطة الدخول المكتوبة بلغة Rust والنصف الأصلي (native) من الجسر مع المنصة، ولا يحتوي على تطبيق المنصة. يبني غلاف المنصة التطبيق حول المحرك: مشروع المنصة، والشيفرة بلغة المنصة التي يستدعيها المحرك (Kotlin وSwift وArkTS وغيرها)، والأيقونات وموارد التطبيق الأخرى، والتحزيم، والتوقيع، وإصدارات التطبيق.
+
+- يضم [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) الأغلفة الرسمية: Android حاليًا، مع خطط لدعم iOS وHarmonyOS وNintendo Switch وLinux على ARM.
+- التطبيقات الأخرى التي تضمّن المحرك، مثل تطبيق Android لمشغّل VERA20K، أغلفة مستقلة تُبنى مباشرةً على هذا المستودع.
+
+لا تزال مثبّتات سطح المكتب لأنظمة Windows وmacOS وLinux تُبنى هنا.
 
 ## البناء والتشغيل
 

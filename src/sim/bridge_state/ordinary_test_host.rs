@@ -3,12 +3,12 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Cell {
+pub enum Cell {
     Real(CellCoord),
     Dummy,
 }
 
-pub(crate) struct Host {
+pub struct Host {
     pub cells: BTreeMap<CellCoord, i32>,
     pub dummy: (CellCoord, i32),
     pub variant: u8,

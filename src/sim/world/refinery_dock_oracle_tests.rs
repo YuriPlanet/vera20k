@@ -161,16 +161,7 @@ fn native_income_controls_reach_unit_and_slave_payment_callers() {
                     .sim
                     .spawn_object("SLAV", "Americans", 14, 14, 0, &scene.rules)
                     .unwrap();
-                let cargo = scene
-                    .sim
-                    .substrate
-                    .entities
-                    .get(scene.miner)
-                    .unwrap()
-                    .miner()
-                    .unwrap()
-                    .cargo()
-                    .to_vec();
+                let cargo = scene.sim.miner(scene.miner).unwrap().cargo().to_vec();
                 *scene
                     .sim
                     .substrate
@@ -216,7 +207,7 @@ fn native_income_controls_reach_unit_and_slave_payment_callers() {
                     &mut super::FrameEffects::default(),
                 );
                 let entity = scene.sim.entities().get(scene.miner).unwrap();
-                assert!(entity.miner().unwrap().cargo().is_empty());
+                assert!(scene.sim.miner_of(entity).unwrap().cargo().is_empty());
                 assert_eq!(
                     i64::from(scene.sim.entities().stage(scene.miner).unwrap().value()),
                     row["output"]["stage"].as_i64().unwrap()
@@ -326,6 +317,7 @@ fn virtual_purifier_wrap_and_saved_payment_use_native_inputs() {
             scene.refinery,
             slot,
             bales,
+            None,
         );
         let owner = sim.interner.get("Americans").unwrap();
         assert_eq!(
@@ -624,6 +616,7 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
         mission_queue_exact(
             &s.sim.substrate.occupancy,
             &mut s.sim.substrate.entities,
+            &mut s.sim.substrate.miners,
             &s.sim.interner,
             &s.sim.houses,
             s.sim.map.resolved_terrain.as_ref(),
@@ -956,7 +949,7 @@ fn ares_mission_unload_faces_the_dock_exactly() {
             &mut crate::sim::world::FrameEffects::default(),
         );
         let miner = s.sim.substrate.entities.get(s.miner).unwrap();
-        let unloading = miner.miner().unwrap().unload_active();
+        let unloading = s.sim.miner_of(miner).unwrap().unload_active();
         assert_eq!((delay == 5, unloading), (waits, !waits), "{name}");
     }
 }

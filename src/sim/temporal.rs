@@ -128,6 +128,7 @@ use crate::rules::warhead_type::WarheadType;
 use crate::sim::anim_class::AnimWorldCoord;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::spawn_anim_at_world;
+use crate::sim::attach_effect::{AttachEffectAnimOwners, update_phobos_attach_effects_temporal};
 use crate::sim::combat::building_death_announcement;
 use crate::sim::combat::gattling::gattling_update;
 use crate::sim::combat::in_range::assign_target_fire_teardown;
@@ -293,6 +294,7 @@ impl GameEntity {
     /// parts of that AI in their own frame phases; each consults this. The
     /// Unit (7362FB) and Aircraft (414CCC) also hold while warping in under
     /// an erase head. Infantry (51BBD1) tests only the shared +270 byte.
+    #[inline]
     pub fn ai_frozen(&self) -> bool {
         self.is_warped_out()
             || (matches!(
@@ -304,12 +306,14 @@ impl GameEntity {
 
     /// The native class visits the erase head even after +270 clears. A quiet
     /// turn may skip this prologue only when it has no warp work at all.
+    #[inline]
     pub(crate) fn needs_warp_ai(&self) -> bool {
         self.temporal.chain_head().is_some() || self.is_warped_out() || self.is_warping_in()
     }
 
     /// `TechnoClass+0x271` (vtable `+0x1D8`, `0x0070C5C0`): the teleport's
     /// warp-in.
+    #[inline]
     pub fn is_warping_in(&self) -> bool {
         self.teleport_state()
             .is_some_and(|teleport| teleport.warp_in_active())
@@ -428,7 +432,7 @@ impl Simulation {
                                 requested,
                                 stored,
                                 rules.ares_form(),
-                                rules.npatch_fixes(),
+                                rules.keeps_interrupted_burst(),
                             )
                         {
                             assign_target_fire_teardown(&self.substrate.occupancy, &mut self.substrate.entities, &self.interner, &self.terrain_objects, &self.house_alliances, self.map.resolved_terrain.as_ref(), self.map.overlay_grid.as_ref(), self.session.binary_frame(), firer, rules, registry);
@@ -924,6 +928,37 @@ impl Simulation {
                 target,
                 self.session.binary_frame() as i32,
             );
+            let scope_depth = self.object_placement_scope_depth();
+            update_phobos_attach_effects_temporal(
+                target,
+                rules,
+                &mut AttachEffectAnimOwners {
+                    object_placement_scope_depth: scope_depth,
+                    substrate: &mut self.substrate,
+                    interner: &mut self.interner,
+                    building_upgrade_art_names: &self.building_upgrade_art_names,
+                    terrain_objects: &mut self.terrain_objects,
+                    ore_growth_config: &self.ore_growth_config,
+                    ore_growth_state: &mut self.ore_growth_state,
+                    houses: &self.houses,
+                    session: &self.session,
+                    rng: &mut self.scenario_rng,
+                    native_unique_ids: &mut self.native_unique_ids,
+                    fog: &mut self.fog,
+                    lifecycle_test_events: &mut self.lifecycle_test_events,
+                    sounds: &mut self.sound_events,
+                    projectiles: &mut self.projectiles,
+                    waves: &mut self.waves,
+                    expiry_listeners: &mut self.expiry_listeners,
+                    resolved_terrain: &mut self.map.resolved_terrain,
+                    shared_cell_dummy: &self.map.shared_cell_dummy,
+                    overlay_grid: &mut self.map.overlay_grid,
+                    smudge_grid_slot: &mut self.map.smudge_grid,
+                    dirty_cells: &mut self.dirty_cells,
+                    power_states: &self.power_states,
+                    alpha_shapes: &mut self.alpha_shapes,
+                },
+            );
         }
         if remaining > 0 {
             return;
@@ -1076,7 +1111,7 @@ impl Simulation {
             // still pay, and enemy victims pay twice. Skipping it leaves the
             // single, alliance-gated Record_The_Kill award as the whole
             // payment.
-            if !rules.npatch_fixes() {
+            if !rules.pays_temporal_erase_once() {
                 temporal_veterancy(
                     &mut self.substrate.entities,
                     &self.interner,
@@ -2051,7 +2086,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,

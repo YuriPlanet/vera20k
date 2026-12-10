@@ -95,7 +95,7 @@ pub(crate) fn remove_exploding_overlay(
 /// already looked up, as Mark (0x005FC570), DestroyOverlay (0x00480CB0),
 /// ore growth and the bridge writers leave them during play. OverlayGrid
 /// owns a real cell's; the shared dummy keeps its own index and data.
-pub(crate) fn cell_overlay(
+pub fn cell_overlay(
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
     cell: NativeCellIdentity,
@@ -197,7 +197,7 @@ pub fn first_ground_cell_object(
     cell_objects(occupancy, terrain_objects, cell, MovementLayer::Ground).next()
 }
 
-pub(crate) fn cell_object_list_location(
+pub fn cell_object_list_location(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
@@ -236,8 +236,8 @@ impl Simulation {
     /// Read Object+30 at the caller's before/after-hit continuation. Movement
     /// replaces the link; a found removal clears it. Never retain a snapshot
     /// of all targets across a synchronous receiver.
-    #[cfg(test)]
-    pub(crate) fn next_cell_object(&self, object: CellObjectMember) -> Option<CellObjectMember> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn next_cell_object(&self, object: CellObjectMember) -> Option<CellObjectMember> {
         next_cell_object(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -253,7 +253,7 @@ impl Simulation {
 /// Read Object+30 at the caller's before/after-hit continuation. Movement
 /// replaces the link; a found removal clears it. Never retain a snapshot
 /// of all targets across a synchronous receiver.
-pub(crate) fn next_cell_object(
+pub fn next_cell_object(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,

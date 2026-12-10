@@ -1,7 +1,8 @@
-//! The player's own rule switches: Terrain Deformation and the Superweapon
-//! Limit of the skirmish page's Game Options and the Options page's Building
-//! Production Queue, which a network room's host shares, and the Options
-//! page's Original AI, which only offline games play. VERA-only.
+//! The player's own rule switches: Terrain Deformation, the Superweapon
+//! Limit and Fix Original Gameplay Bugs of the skirmish page's Game Options
+//! and the Options page's Building Production Queue, which a network room's
+//! host shares, and the Options page's Original AI, which only offline games
+//! play. VERA-only.
 //!
 //! VERARULES.INI, a file of the player's own rule keys, was read here until
 //! it was retired for New Mod (docs/en/modding.md); `persistence::rules_profile`
@@ -30,6 +31,15 @@ pub struct PersonalRules {
     /// reads it from the rules every peer, save and replay reads. A network
     /// room shares its host's ([`HostRules`](crate::skirmish_launch::HostRules)).
     building_production_queue: bool,
+    /// VERA experimental: the Experimental page's per-factory production
+    /// queues box (`[VERA] PerFactoryQueues=` under `ExperimentalMaster=` in
+    /// VERA.INI). Every factory building has its own production queue: it
+    /// sets `[General] PerFactoryQueues=yes` in the scenario root, which saves
+    /// and replays read. Offline games only, as Original AI is: a network
+    /// room and a launcher's match share none of it, since its orders have no
+    /// native event record to travel in.
+    #[serde(default)]
+    per_factory_queues: bool,
     /// `[VERA] WasmBudget=` in VERA.INI: the Wasm mod module's operations
     /// per frame in place of the mod's `[VeraWasm] Budget=` (RFC 0001
     /// 15.4); 0 for none. A network room plays its host's.
@@ -48,6 +58,17 @@ pub struct PersonalRules {
     /// launcher's match share none of it and play VERA AI.
     #[serde(default)]
     original_ai: bool,
+    /// VERA improvement: the skirmish Game Options' Fix Original Gameplay
+    /// Bugs box (`[VERA] FixOriginalBugs=` in VERA.INI). It sets `[General]
+    /// FixOriginalBugs=yes` in the scenario root, which the engine fixes read
+    /// (`RuleSet::fixes_original_bugs`), and corrects the retail rules data
+    /// slips [`original_data_fixes`] names, so the simulation reads both from
+    /// the rules every peer, save and replay reads. A network room plays its
+    /// host's ([`HostRules`](crate::skirmish_launch::HostRules));
+    /// docs/en/original-bug-fixes.md. Left out while off, so a replay
+    /// recorded without it reads in a build from before the switch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    fix_original_bugs: bool,
 }
 
 impl PersonalRules {
@@ -101,6 +122,22 @@ impl PersonalRules {
         self.original_ai
     }
 
+    pub fn set_fix_original_bugs(&mut self, on: bool) {
+        self.fix_original_bugs = on;
+    }
+
+    pub fn fix_original_bugs(&self) -> bool {
+        self.fix_original_bugs
+    }
+
+    pub fn set_per_factory_queues(&mut self, on: bool) {
+        self.per_factory_queues = on;
+    }
+
+    pub fn per_factory_queues(&self) -> bool {
+        self.per_factory_queues
+    }
+
     /// A switch changes the game: [`Self::scenario_root`] composes it and
     /// [`Self::compatibility_crc`] adds it to the network rules digest.
     pub fn in_effect(&self) -> bool {
@@ -113,6 +150,8 @@ impl PersonalRules {
             || self.superweapon_limit != 0
             || self.building_production_queue
             || self.original_ai
+            || self.fix_original_bugs
+            || self.per_factory_queues
     }
 
     /// The selected root as each scenario reads it: the switches' rules
@@ -128,10 +167,14 @@ impl PersonalRules {
     /// `NUKE` (0x0081AF98), and retail sets none of them. Superweapon
     /// Limit gives each building [`superweapon_limit`] picks its
     /// `BuildLimit=` and `SuperWeaponPerBuilding=yes`. Building Production
-    /// Queue sets `[General] BuildingProductionQueue=yes` and Original AI
-    /// `[General] VeraAI=no`, in one `[General]`: a merge reads only a
-    /// section's first copy. Map and mode rules still read after it and can
-    /// turn any of them off.
+    /// Queue sets `[General] BuildingProductionQueue=yes`, Original AI
+    /// `[General] VeraAI=no` and the experimental per-factory queues
+    /// `[General] PerFactoryQueues=yes`. Fix Original Gameplay Bugs sets
+    /// `[General] FixOriginalBugs=yes` and gives the keys
+    /// [`original_data_fixes`] finds still holding retail's slips their
+    /// corrected values. The `[General]` keys share one `[General]`: a merge
+    /// reads only a section's first copy. Map and mode rules still read after
+    /// it and can turn any of them off.
     pub(crate) fn scenario_root<'a>(&self, root: &'a IniFile) -> Cow<'a, IniFile> {
         if !self.changes_rules() {
             return Cow::Borrowed(root);
@@ -143,12 +186,21 @@ impl PersonalRules {
         if self.terrain_deformation {
             options.push_str(&terrain_deformation(root));
         }
+        if self.fix_original_bugs {
+            options.push_str(&original_data_fixes(root));
+        }
         let mut general = String::new();
         if self.building_production_queue {
             general.push_str("BuildingProductionQueue=yes\n");
         }
         if self.original_ai {
             general.push_str("VeraAI=no\n");
+        }
+        if self.fix_original_bugs {
+            general.push_str("FixOriginalBugs=yes\n");
+        }
+        if self.per_factory_queues {
+            general.push_str("PerFactoryQueues=yes\n");
         }
         if !general.is_empty() {
             options.push_str("[General]\n");
@@ -176,6 +228,9 @@ impl PersonalRules {
         if self.building_production_queue {
             header.push_str("BuildingProductionQueue=yes\n");
         }
+        if self.per_factory_queues {
+            header.push_str("PerFactoryQueues=yes\n");
+        }
         if self.wasm_budget != 0 {
             header.push_str(&format!("WasmBudget={}\n", self.wasm_budget));
         }
@@ -184,6 +239,9 @@ impl PersonalRules {
         }
         if self.original_ai {
             header.push_str("OriginalAI=yes\n");
+        }
+        if self.fix_original_bugs {
+            header.push_str("FixOriginalBugs=yes\n");
         }
         Some(IniFile::from_str(&header).native_crc())
     }
@@ -209,6 +267,86 @@ fn terrain_deformation(root: &IniFile) -> String {
         }
     }
     options
+}
+
+/// Fix Original Gameplay Bugs' rules data fixes: the retail slips YR's
+/// `rulesmd.ini` and RA2's `rules.ini` share, each corrected only where
+/// `root` still holds retail's value, so a mod's own value stays
+/// (docs/en/original-bug-fixes.md lists the evidence):
+/// - The anti-air elite weapons, slips where the elite form is weaker than
+///   the rookie or veteran form of the same weapon: an elite Flak Trooper's
+///   anti-air gun (`[FlakGuyAAGunE]`, Damage 8 twice) does less than a
+///   veteran's, and an elite Flak Track's (`[FlakTrackAAGunE]`, Range 8)
+///   reaches less far than a rookie's (`[FlakTrackAAGun]`, Range 10).
+///   `[FlakGuyAAGunE]` Damage 8 to 16 (retail's 8 looks like 16 with its
+///   × 2 left out, a guess), so the elite trooper also modestly outdoes a
+///   veteran once the burst's gap, the random reload frames and the rounded
+///   firepower bonus count; `[FlakTrackAAGunE]` Range 8 to 10 and
+///   `[FlakWeaponE]` Range 10 to 12 (the rookie's). Despite its comment,
+///   `[FlakWeaponE]` is the elite Sea Scorpion's anti-air gun
+///   (`[HYD] EliteSecondary=`): the Flak Cannon names no elite weapon. The
+///   others keep their Damage; all keep `Burst=2`.
+/// - `[SquidPunchE]`, whose `Projectile=InvisibleAll` lets an elite Giant
+///   Squid attack aircraft, which `[SquidPunch]`'s comment fixed for the
+///   rookie ("This gives the squid an anti-air weapon! --> was
+///   InvisibleAll"): it takes `InvisibleLow`.
+///
+/// `[MGTK]`'s missing `ElitePrimary=` (a veteran Mirage Tank keeps firing
+/// `MirageGun`) stays as retail has it, on purpose: an elite Mirage Tank is
+/// strong enough already.
+fn original_data_fixes(root: &IniFile) -> String {
+    let mut fixes: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
+    let mut fix = |section: &'static str, key: &'static str, value: &'static str| match fixes
+        .iter_mut()
+        .find(|(name, _)| *name == section)
+    {
+        Some((_, keys)) => keys.push((key, value)),
+        None => fixes.push((section, vec![(key, value)])),
+    };
+    let damage = |section: &str, retail: i32| {
+        root.section(section)
+            .is_some_and(|weapon| weapon.read_int_value("Damage") == Some(retail))
+    };
+    let range = |section: &str, retail: f64| {
+        root.section(section).is_some_and(|weapon| {
+            weapon.is_present("Range") && weapon.read_double("Range", f64::NAN) == retail
+        })
+    };
+    // (weapon, (retail Damage, fix), (retail Range, fix))
+    let flak: [(&str, Option<(i32, &str)>, Option<(f64, &str)>); 3] = [
+        ("FlakWeaponE", None, Some((10.0, "12"))),
+        ("FlakTrackAAGunE", None, Some((8.0, "10"))),
+        ("FlakGuyAAGunE", Some((8, "16")), None),
+    ];
+    for (weapon, damage_fix, range_fix) in flak {
+        if let Some((retail, value)) = damage_fix
+            && damage(weapon, retail)
+        {
+            fix(weapon, "Damage", value);
+        }
+        if let Some((retail, value)) = range_fix
+            && range(weapon, retail)
+        {
+            fix(weapon, "Range", value);
+        }
+    }
+    if root
+        .section("SquidPunchE")
+        .and_then(|squid| squid.read_name("Projectile", 0x20))
+        .is_some_and(|projectile| projectile.eq_ignore_ascii_case("InvisibleAll"))
+    {
+        fix("SquidPunchE", "Projectile", "InvisibleLow");
+    }
+    fixes
+        .into_iter()
+        .map(|(section, keys)| {
+            let keys: String = keys
+                .into_iter()
+                .map(|(key, value)| format!("{key}={value}\n"))
+                .collect();
+            format!("[{section}]\n{keys}")
+        })
+        .collect()
 }
 
 /// The most of each superweapon building Superweapon Limit allows.
@@ -426,6 +564,148 @@ mod tests {
         assert!(vera_ai(mod_rules(b"[General]\nVeraAI=yes\n")));
         // An art-only mod plays the installation's rules.
         assert!(vera_ai(Some(("artmd.ini", b"[TEST]\nImage=TEST\n"))));
+    }
+
+    /// Retail's anti-air elite weapons, Mirage Tank and Giant Squid, as YR's
+    /// `rulesmd.ini` and RA2's `rules.ini` both write them (comments kept).
+    const RETAIL_SLIPS: &str = "[InfantryTypes]\n0=FLAKT\n[VehicleTypes]\n0=HTK\n1=MGTK\n2=SQD\n3=HYD\n\
+        [FLAKT]\nPrimary=FlakGuyGun\nSecondary=FlakGuyAAGun\nElitePrimary=FlakGuyGunE\n\
+        EliteSecondary=FlakGuyAAGunE\n\
+        [HTK]\nPrimary=FlakTrackGun\nSecondary=FlakTrackAAGun\nElitePrimary=FlakTrackGunE\n\
+        EliteSecondary=FlakTrackAAGunE\n\
+        [HYD]\nPrimary=FlakTrackGun\nSecondary=FlakWeapon\nElitePrimary=FlakTrackGunE\n\
+        EliteSecondary=FlakWeaponE\n\
+        [MGTK]\nPrimary=MirageGun\n;Primary=TankMakeupKit\n;Secondary=MirageGun\n\
+        EliteSecondary=MirageGunE\n\
+        [SQD]\nPrimary=SquidPunch\nElitePrimary=SquidPunchE\n\
+        [FlakWeapon]\t\t; This belongs to Flak Cannon\nDamage=40\nRange=12\nBurst=1\n\
+        [FlakTrackAAGun]\nDamage=35\nRange=10\n\
+        [FlakGuyAAGun]\nDamage=20\nRange=8\n\
+        [FlakTrackGunE]\t\t; Anti-surface gun\nDamage=25\nRange=5\nBurst=2\n\
+        [FlakWeaponE]\t\t; This belongs to Flak Cannon\nDamage=35\nROF=20\nRange=10\nBurst=2\n\
+        [FlakTrackAAGunE]\t; Separate from Flak Cannon weapon so that stats may be tweaked\n\
+        Damage=20\nROF=25\nRange=8\nBurst=2\n\
+        [FlakGuyAAGunE]\t; Separate from Flak Cannon weapon so that stats may be tweaked\n\
+        Damage=8\nROF=25\nRange=8\nBurst=2\n\
+        [MirageGun]\nDamage=100\nRange=7\n[MirageGunE]\nDamage=150\nRange=9\n\
+        [SquidPunch]\nDamage=100;50\nProjectile=InvisibleLow ;gs ! Dude!  This gives the squid an anti-air weapon! --> was InvisibleAll\n\
+        [SquidPunchE]\nDamage=200\nRange=1.83\nProjectile=InvisibleAll\n";
+
+    /// Fix Original Gameplay Bugs gives the retail slips their corrected
+    /// values in the scenario root and turns the engine fixes on through
+    /// `[General] FixOriginalBugs=yes`; the network digest covers it. Off,
+    /// every value reads as retail writes it. The Mirage Tank stays as retail
+    /// has it on purpose.
+    #[test]
+    fn fix_original_bugs_corrects_the_retail_rules_slips() {
+        let scenario = |root: &[u8], on: bool| {
+            let mut owner = sources(root)
+                .into_owner(Default::default(), Default::default())
+                .unwrap();
+            let digests = owner.multiplayer_source_digests();
+            owner.set_fix_original_bugs(on);
+            let (rules, _, _, _) = owner
+                .load_scenario(
+                    NativeScenarioRulesPrefix::NonCampaign(None),
+                    &IniFile::empty(),
+                )
+                .unwrap()
+                .into_parts();
+            let weapon = |name: &str| {
+                let weapon = rules.weapon(name).unwrap();
+                (weapon.damage, weapon.range_leptons / 256, weapon.burst)
+            };
+            let mgtk = rules.object("MGTK").unwrap();
+            (
+                [
+                    weapon("FlakWeaponE"),
+                    weapon("FlakTrackAAGunE"),
+                    weapon("FlakGuyAAGunE"),
+                ],
+                rules.weapon("SquidPunchE").unwrap().projectile.clone(),
+                (
+                    mgtk.elite_primary().map(str::to_owned),
+                    mgtk.elite_secondary().map(str::to_owned),
+                ),
+                rules.fixes_original_bugs(),
+                digests != owner.multiplayer_source_digests(),
+                owner.personal_rules_compatibility_crc().is_some(),
+            )
+        };
+        let off = scenario(RETAIL_SLIPS.as_bytes(), false);
+        assert_eq!(off.0, [(35, 10, 2), (20, 8, 2), (8, 8, 2)]);
+        assert_eq!(off.1.as_deref(), Some("InvisibleAll"));
+        assert_eq!((off.3, off.4, off.5), (false, false, false));
+        let on = scenario(RETAIL_SLIPS.as_bytes(), true);
+        // No elite Flak burst hits less hard or reaches less far than the
+        // rookie's shot; Burst=2 stays.
+        assert_eq!(on.0, [(35, 12, 2), (20, 10, 2), (16, 8, 2)]);
+        assert_eq!(on.1.as_deref(), Some("InvisibleLow"));
+        assert_eq!(on.2, off.2, "the Mirage Tank keeps retail's weapons");
+        assert_eq!((on.3, on.4, on.5), (true, true, true));
+
+        // A mod that set its own value keeps it; the fixes touch only what
+        // still reads as retail.
+        let modded = RETAIL_SLIPS
+            .replace("Damage=8\nROF=25", "Damage=11\nROF=25")
+            .replace("Damage=20\nROF=25\nRange=8", "Damage=20\nROF=25\nRange=9")
+            .replace("Projectile=InvisibleAll", "Projectile=InvisibleHigh");
+        let on = scenario(modded.as_bytes(), true);
+        assert_eq!(on.0, [(35, 12, 2), (20, 9, 2), (11, 8, 2)]);
+        assert_eq!(on.1.as_deref(), Some("InvisibleHigh"));
+    }
+
+    /// The experimental per-factory queues reach the simulation as the
+    /// scenario's `[General] PerFactoryQueues=yes` and join the network rules
+    /// digest (docs/en/multi-factory-production.md).
+    #[test]
+    fn per_factory_queues_box_sets_the_scenarios_general_key() {
+        let scenario = |on: bool| {
+            let mut owner = sources(b"[General]\nMaximumQueuedObjects=5\n")
+                .into_owner(Default::default(), Default::default())
+                .unwrap();
+            let mut rules = PersonalRules::default();
+            rules.set_per_factory_queues(on);
+            owner.use_personal_rules(rules);
+            let (rules, _, _, _) = owner
+                .load_scenario(
+                    NativeScenarioRulesPrefix::NonCampaign(None),
+                    &IniFile::empty(),
+                )
+                .unwrap()
+                .into_parts();
+            (
+                rules.general.per_factory_queues,
+                rules.general.maximum_queued_objects,
+                owner.personal_rules_compatibility_crc().is_some(),
+            )
+        };
+        assert_eq!(scenario(false), (false, 5, false));
+        assert_eq!(scenario(true), (true, 5, true));
+    }
+
+    /// With the Building Production Queue on too, both keys share the one
+    /// `[General]` a merge reads, under a mode's own `[General]`.
+    #[test]
+    fn building_production_queue_and_per_factory_queues_both_apply_together() {
+        let mut owner = sources(b"[General]\nMaximumQueuedObjects=5\n")
+            .into_owner(Default::default(), Default::default())
+            .unwrap();
+        let mut personal = PersonalRules::default();
+        personal.set_building_production_queue(true);
+        personal.set_per_factory_queues(true);
+        owner.use_personal_rules(personal);
+        let mode_override = IniFile::from_str("[General]\nMaximumQueuedObjects=10\n");
+        let (rules, _, _, _) = owner
+            .load_scenario(
+                NativeScenarioRulesPrefix::NonCampaign(Some(&mode_override)),
+                &IniFile::empty(),
+            )
+            .unwrap()
+            .into_parts();
+        assert!(rules.general.building_production_queue);
+        assert!(rules.general.per_factory_queues);
+        assert_eq!(rules.general.maximum_queued_objects, 10);
     }
 
     #[test]

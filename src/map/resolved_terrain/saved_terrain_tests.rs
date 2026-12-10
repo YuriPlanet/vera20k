@@ -264,7 +264,7 @@ fn saved_terrain_load_selector_matches_executed_native_cells_and_main_continuati
         } else {
             TileVariantSelectorCache::default()
         };
-        let mut main = SimRng::new(input["seed"].as_u64().unwrap());
+        let mut main = TestStream::new(input["seed"].as_u64().unwrap());
         for _ in 0..input["advance"].as_u64().unwrap() {
             main.next_u32();
         }
@@ -362,7 +362,7 @@ fn saved_terrain_cold_load_then_runtime_selection_shares_process_authority() {
     let mut loaded = snapshot.restore_values(SharedCellDummy::fresh()).unwrap();
     let mut process = TileVariantSelectorCache::default();
     let mut candidate = process.detached();
-    let mut main = SimRng::new(0);
+    let mut main = TestStream::new(0);
     let before = main.native_state_hex();
     {
         let mut draw = || main.next_u32();
@@ -453,7 +453,7 @@ fn saved_terrain_cold_load_then_runtime_selection_shares_process_authority() {
         restored.cells[7].tube_index,
     );
     let mut process = TileVariantSelectorCache::default();
-    let mut main = SimRng::new(0);
+    let mut main = TestStream::new(0);
     {
         let mut draw = || main.next_u32();
         let mut selector = process.begin_load(&mut draw);

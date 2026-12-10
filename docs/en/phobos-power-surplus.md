@@ -43,9 +43,9 @@ original's `AI_Choose_Building` takes off the output at 0x4FE6FC..0x4FE71D.
 
 ## Residuals
 
-- Phobos' `AI.Power` keys and its unit power drain (`UnitPowerDrain`) are not
-  ported. Without them Phobos counts the original's drain and makes the
-  original's check, as VERA does.
+- Phobos' `AI.Power` keys are not ported. Without them Phobos counts the
+  original's drain and makes the original's check, as VERA does. Unit power
+  drain is separate and is documented in [Unit power](phobos-unit-power.md).
 - `HouseClass::ComputerTakeover` (0x50A5C0) also reads the spare amount. Only
   the original's null-modem disconnect calls it (0x5F031A), and VERA has no
   port of it.

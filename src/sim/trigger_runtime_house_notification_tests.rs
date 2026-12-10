@@ -176,7 +176,7 @@ fn house_notification_predicates_replay_twenty_original_controls() {
                     &sim.substrate.entities,
                     &sim.interner,
                     &sim.session,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     &sim.houses,
                     sim.map.resolved_terrain.as_ref(),
                     &sim.power_states,
@@ -238,7 +238,7 @@ fn discovered_house_event_runs_from_real_discovery_poll_and_saved_notification()
 
     // TechnoDiscovered6F4A25 writes the object's owner, independently of
     // the Trigger's incoming House0. No new discovery writer is introduced.
-    assert!(sim.discover_techno(
+    assert!(sim.discover_techno_for_test(
         building,
         houses[0],
         crate::sim::world::UninitContext::new(&rules)
@@ -372,7 +372,7 @@ fn captured_house_event_uses_engineer_notification_and_keeps_the_original_raise_
         &sim.substrate.entities,
         &sim.interner,
         &sim.session,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         &sim.power_states,
@@ -418,7 +418,7 @@ fn captured_house_event_uses_engineer_notification_and_keeps_the_original_raise_
         &restored.substrate.entities,
         &restored.interner,
         &restored.session,
-        &restored.team_script_vm,
+        &*restored.team_script_vm,
         &restored.houses,
         restored.map.resolved_terrain.as_ref(),
         &restored.power_states,

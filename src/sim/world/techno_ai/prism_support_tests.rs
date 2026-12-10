@@ -999,14 +999,14 @@ fn ares_prism_master_recruits_its_whole_network_in_one_visit() {
 /// native's supporter walk (`0x0044B357..0x0044B4BD`) never asks it. The
 /// oracle's `x_range` row recruits tower `a`; the same tower in its
 /// Construction body does not.
-#[test]
-fn npatch_a_tower_in_its_construction_body_supplies_no_support_beam() {
+fn npatch_a_tower_in_its_construction_body_supplies_no_support_beam_with(npatch: bool, fix: bool) {
     let row = rows(golden(), "recruit")
         .iter()
         .find(|row| row["input"]["name"] == "x_range")
         .unwrap();
     let mut fixture = Fixture::new(&row["input"], "master");
-    fixture.rules.set_npatch_for_test(true);
+    fixture.rules.set_npatch_for_test(npatch);
+    fixture.rules.general.fix_original_bugs = fix;
     let master = fixture.id("master");
     let tower = fixture.id("a");
     let supporter = |fixture: &Fixture| {
@@ -1033,6 +1033,17 @@ fn npatch_a_tower_in_its_construction_body_supplies_no_support_beam() {
         FRAME,
     );
     assert_eq!(supporter(&fixture), None);
+}
+
+#[test]
+fn npatch_a_tower_in_its_construction_body_supplies_no_support_beam() {
+    npatch_a_tower_in_its_construction_body_supplies_no_support_beam_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_a_tower_in_its_construction_body_supplies_no_support_beam() {
+    npatch_a_tower_in_its_construction_body_supplies_no_support_beam_with(false, true);
 }
 
 /// NPatch (NPExt bug-fix changelog item 5, issue #2928): a `[General]` pass
@@ -1069,4 +1080,33 @@ fn npatch_prism_modifier_stays_stable_across_keyless_general_passes() {
         "[General]\nNPatch=yes\nName=No prism key anywhere\nVehicleParachute=VEHCHUTE\n",
     )));
     assert_eq!(never_named, 100);
+}
+
+/// VERA's Fix Original Gameplay Bugs (`[General] FixOriginalBugs=yes`, which
+/// the Game Options box composes into the scenario root) plays NPATCH's
+/// retained modifier without NPatch: retail's `PrismSupportModifier=150%`
+/// stays 150 through a mode and a map whose `[General]` omit the key, where
+/// the original compounds it by 100 per pass (the "150 times" towers).
+#[test]
+fn fix_original_bugs_keeps_the_prism_modifier_across_keyless_general_passes() {
+    let modifier = |fix: bool| {
+        let mut layers = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[General]\nPrismSupportModifier=150%\nFixOriginalBugs={}\n",
+            if fix { "yes" } else { "no" }
+        )));
+        layers.push(
+            RulesLayerKind::GameMode,
+            IniFile::from_str("[General]\nName=Mode without a prism override\n"),
+        );
+        layers.push(
+            RulesLayerKind::Scenario,
+            IniFile::from_str("[General]\nDefaultMirageDisguises=TREE01\n"),
+        );
+        let rules = RuleSet::from_processed_rules(&layers.process().unwrap()).unwrap();
+        assert!(!rules.npatch_fixes() && !rules.ares());
+        assert_eq!(rules.fixes_original_bugs(), fix);
+        rules.prism_support_modifier()
+    };
+    assert_eq!(modifier(false), 1_500_000, "two keyless passes compound it");
+    assert_eq!(modifier(true), 150);
 }

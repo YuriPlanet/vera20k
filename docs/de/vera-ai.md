@@ -8,7 +8,7 @@ lang: de
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Computerspieler in einem Scharmützel oder einer Netzwerkpartie spielen VERA-KI: die KI des Originalspiels mit VERAs eigenen Werten für einige der Regelschlüssel, die sie liest. Sie schickt Teams häufiger aus, baut mehr Basisverteidigungen, repariert früher und entdeckt einen feuernden Mirage-Panzer häufiger. Außerdem baut sie mehr Kriegsfabriken, wenn sie Geld übrig hat. In neuen Partien gelten für den brutalen VERA-Kommandanten dieselben Regeln für Startgeld, Erzertrag, Kampfwerte und Produktion wie für einen Spieler desselben Landes.
+Computerspieler in einem Scharmützel oder einer Netzwerkpartie spielen VERA-KI: die KI des Originalspiels mit VERAs eigenen Werten für einige der Regelschlüssel, die sie liest. Sie schickt Teams häufiger aus, baut mehr Basisverteidigungen, repariert früher und entdeckt einen feuernden Mirage-Panzer häufiger. Außerdem baut sie mehr Kriegsfabriken, wenn sie Geld übrig hat. In neuen Partien gelten für den brutalen VERA-Kommandanten dieselben Regeln für Startgeld, Verkaufserstattung, Kampfwerte und Produktion wie für einen Spieler desselben Landes, plus 1 virtueller Erzläuterer (`VirtualPurifiers=1`, +25 % auf Erz und Edelsteine bei `PurifierBonus=.25`, statt 4 bei der Original-KI).
 
 VERA-KI ist eine VERA-Verbesserung und der Standard. Die KI des Originalspiels ist nur einen Schalter entfernt.
 

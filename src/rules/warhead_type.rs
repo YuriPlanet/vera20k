@@ -243,6 +243,9 @@ pub struct WarheadType {
     ///
     /// [`resolve_installed_kind`]: crate::rules::locomotor_type::resolve_installed_kind
     pub locomotor: crate::rules::locomotor_type::LocomotorKind,
+    /// Whether a Phobos semantic alias selected [`Self::locomotor`]. The
+    /// `RuleSet` clears it to the constructor seed when Phobos is off.
+    pub locomotor_alias: bool,
     /// Terror drone / attack dog / squid attach. `WarheadTypeClass+0x159`
     /// (ReadINI `0x0075D84E`, key string `0x0081717C`), tested by the
     /// detonation chain at `BulletClass::DetonateAtCoord @ 0x004693d3`.
@@ -377,15 +380,16 @@ pub struct WarheadType {
     /// `MapClass_DamageArea_AirDamageSelfFix @ 0x00489416` applies the same
     /// rule to the airborne phase. `None` falls back to
     /// [`crate::rules::ruleset::RuleSet::allow_damage_on_self_for`]'s
-    /// `[General] AllowDamageOnSelf` value.
-    #[cfg(feature = "phobos")]
+    /// `[General] AllowDamageOnSelf` value. The key is read in every build
+    /// and only applied while the Phobos switch is on.
     allow_damage_on_self: Option<bool>,
     /// Phobos `WarheadTypeExt::DecloakDamagedTargets` (`Nullable<bool>`): a
     /// surviving object this warhead damages calls native
     /// `StartUncloaking(0)` (`TechnoClass::ReceiveDamage @ 0x0070281D`) only
     /// when this is true. `None` falls back to
     /// [`crate::rules::ruleset::RuleSet::decloak_damaged_targets_for`]'s
-    /// `[General] DecloakDamagedTargets` value.
+    /// `[General] DecloakDamagedTargets` value. The key is read in every build
+    /// and only applied while the Phobos switch is on.
     decloak_damaged_targets: Option<bool>,
     /// Phobos warhead shield overrides (`Shield.Penetrate`,
     /// `Shield.AffectTypes`, `Shield.Penetrate.Types`, absorb/pass and
@@ -393,7 +397,6 @@ pub struct WarheadType {
     /// stock keys; a build without the capability carries only the defaults.
     pub shield: crate::rules::phobos_shields::ShieldWarheadRules,
     /// Phobos `WarheadTypeExt`'s `Crit.*` block, read in `LoadFromINI` order.
-    #[cfg(feature = "phobos")]
     pub crit: crate::rules::phobos_crit::CritRules,
     /// Phobos `WarheadTypeExt::Jumpjet*`: overrides for an `IsLocomotor=`
     /// warhead whose installed locomotor is Jumpjet.
@@ -406,21 +409,16 @@ pub struct WarheadType {
     pub mind_control_anim: Option<String>,
     /// Phobos AttachEffect attach/remove lists and the reflected-damage
     /// suppressor this warhead carries.
-    #[cfg(feature = "phobos")]
     pub attach_effect: WarheadAttachEffectRules,
     /// Phobos `WarheadTypeExt::AffectsGround`/`AffectsAir` (`Body.cpp:413..414`,
     /// `Valueable<bool>` default true): `CanAffectTarget`'s air/ground split.
-    #[cfg(feature = "phobos")]
     pub affects_ground: bool,
-    #[cfg(feature = "phobos")]
     pub affects_air: bool,
     /// Phobos `EffectsRequireVerses` (`Body.cpp:501`, default true): the
     /// per-target pass skips a target whose armor this warhead's Verses zero.
-    #[cfg(feature = "phobos")]
     pub effects_require_verses: bool,
     /// Phobos `ApplyPerTargetEffectsOnDetonate` (`Body.cpp:442`,
     /// `Nullable<bool>`); `None` inherits `[CombatDamage]`.
-    #[cfg(feature = "phobos")]
     pub apply_per_target_effects_on_detonate: Option<bool>,
     /// Phobos animation-list enhancement settings (`AnimList.*`,
     /// `SplashList.*`, `CreateAnimsOnZeroDamage`, `Conventional.IgnoreUnits`).
@@ -485,28 +483,11 @@ impl WarheadType {
 /// detonation applies to every target it reaches, the attach parameters its
 /// `Attach` call passes (`hasDelay = false`, so the delay lists never apply),
 /// and the reflect suppressor.
-#[cfg(feature = "phobos")]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WarheadAttachEffectRules {
-    /// `AttachEffect.AttachTypes`.
-    pub attach_types: Vec<String>,
-    /// `AttachEffect.DurationOverrides`, paired with `attach_types`.
-    pub duration_overrides: Vec<i32>,
-    /// `AttachEffect.CumulativeSourceMaxCount`; negative means no cap.
-    pub cumulative_source_max_count: i32,
-    pub cumulative_refresh_all: bool,
-    pub cumulative_refresh_all_on_attach: bool,
-    pub cumulative_refresh_same_source_only: bool,
-    /// `AttachEffect.ReplaceLongerDuration`; `None` inherits `[General]`.
-    pub replace_longer_duration: Option<bool>,
-    /// `AttachEffect.RemoveTypes`.
-    pub remove_types: Vec<String>,
-    /// `AttachEffect.RemoveGroups`.
-    pub remove_groups: Vec<String>,
-    /// `AttachEffect.CumulativeRemoveMinCounts`, paired by list position.
-    pub cumulative_remove_min_counts: Vec<i32>,
-    /// `AttachEffect.CumulativeRemoveMaxCounts`, paired by list position.
-    pub cumulative_remove_max_counts: Vec<i32>,
+    /// The shared `AEAttachInfoTypeClass` keys; `Attach` passes
+    /// `hasDelay = false`.
+    pub info: crate::rules::attach_effect::AttachEffectAttachInfo,
     /// `SuppressReflectDamage`: the warhead turns reflection off. With
     /// `.Types`/`.Groups` listed it suppresses only those effects; alone it
     /// suppresses every effect's reflection.
@@ -515,22 +496,11 @@ pub struct WarheadAttachEffectRules {
     pub suppress_reflect_damage_groups: Vec<String>,
 }
 
-#[cfg(feature = "phobos")]
 impl Default for WarheadAttachEffectRules {
     /// `AEAttachInfoTypeClass`'s constructor defaults.
     fn default() -> Self {
         Self {
-            attach_types: Vec::new(),
-            duration_overrides: Vec::new(),
-            cumulative_source_max_count: -1,
-            cumulative_refresh_all: false,
-            cumulative_refresh_all_on_attach: false,
-            cumulative_refresh_same_source_only: true,
-            replace_longer_duration: None,
-            remove_types: Vec::new(),
-            remove_groups: Vec::new(),
-            cumulative_remove_min_counts: Vec::new(),
-            cumulative_remove_max_counts: Vec::new(),
+            info: crate::rules::attach_effect::AttachEffectAttachInfo::default(),
             suppress_reflect_damage: false,
             suppress_reflect_damage_types: Vec::new(),
             suppress_reflect_damage_groups: Vec::new(),
@@ -538,48 +508,28 @@ impl Default for WarheadAttachEffectRules {
     }
 }
 
-#[cfg(feature = "phobos")]
 impl WarheadAttachEffectRules {
     fn from_section(section: &IniSection) -> Self {
-        let list = |key: &str| {
-            section
-                .read_list(key, 0x800)
-                .map(|tokens| tokens.into_iter().map(str::to_string).collect())
-                .unwrap_or_default()
-        };
+        // Every key below belongs to Phobos AttachEffect, so a warhead that
+        // carries one turns the runtime switch on.
+        let _phobos = crate::rules::ares_switch::phobos_reads();
         Self {
-            attach_types: list("AttachEffect.AttachTypes"),
-            duration_overrides: section
-                .read_int_list("AttachEffect.DurationOverrides")
-                .unwrap_or_default(),
-            cumulative_source_max_count: section
-                .read_int("AttachEffect.CumulativeSourceMaxCount", -1),
-            cumulative_refresh_all: section.read_bool("AttachEffect.CumulativeRefreshAll", false),
-            cumulative_refresh_all_on_attach: section
-                .read_bool("AttachEffect.CumulativeRefreshAll.OnAttach", false),
-            cumulative_refresh_same_source_only: section
-                .read_bool("AttachEffect.CumulativeRefreshSameSourceOnly", true),
-            replace_longer_duration: section
-                .read_phobos_nullable_bool("AttachEffect.ReplaceLongerDuration", None),
-            remove_types: list("AttachEffect.RemoveTypes"),
-            remove_groups: list("AttachEffect.RemoveGroups"),
-            cumulative_remove_min_counts: section
-                .read_int_list("AttachEffect.CumulativeRemoveMinCounts")
-                .unwrap_or_default(),
-            cumulative_remove_max_counts: section
-                .read_int_list("AttachEffect.CumulativeRemoveMaxCounts")
-                .unwrap_or_default(),
+            info: crate::rules::attach_effect::AttachEffectAttachInfo::from_section(section),
             suppress_reflect_damage: section.read_bool("SuppressReflectDamage", false),
-            suppress_reflect_damage_types: list("SuppressReflectDamage.Types"),
-            suppress_reflect_damage_groups: list("SuppressReflectDamage.Groups"),
+            suppress_reflect_damage_types: section
+                .read_list("SuppressReflectDamage.Types", 0x800)
+                .map(|tokens| tokens.into_iter().map(str::to_string).collect())
+                .unwrap_or_default(),
+            suppress_reflect_damage_groups: section
+                .read_list("SuppressReflectDamage.Groups", 0x800)
+                .map(|tokens| tokens.into_iter().map(str::to_string).collect())
+                .unwrap_or_default(),
         }
     }
 
     /// The detonation applies nothing to its targets.
     pub fn is_empty(&self) -> bool {
-        self.attach_types.is_empty()
-            && self.remove_types.is_empty()
-            && self.remove_groups.is_empty()
+        self.info.is_empty()
     }
 }
 
@@ -620,6 +570,7 @@ impl WarheadType {
 
     /// A warhead read the Ares way holds the retained Ares verses; a stock
     /// read leaves them `None` and uses the original WH+A0 array.
+    #[inline]
     pub fn interaction(&self, armor: ArmorId) -> ArmorInteraction {
         match &self.ares_verses {
             Some(verses) => verses.interaction(armor),
@@ -633,6 +584,7 @@ impl WarheadType {
     /// installed Ares75DDCC hook skips its native derivation and clears it;
     /// effective extension entries must never reintroduce that shortcut, so
     /// a warhead read the Ares way (it holds Ares verses) never uses it.
+    #[inline]
     pub fn uses_medium_wood_target_mask(&self) -> bool {
         self.ares_verses.is_none() && self.verses_f64[4] == 0.0 && self.verses_f64[6] == 0.0
     }
@@ -647,7 +599,6 @@ impl WarheadType {
 
     /// Phobos `AllowDamageOnSelf`: `Some` is the authored per-warhead value;
     /// `None` falls back to the `[General]` global.
-    #[cfg(feature = "phobos")]
     pub fn allow_damage_on_self(&self) -> Option<bool> {
         self.allow_damage_on_self
     }
@@ -660,6 +611,10 @@ impl WarheadType {
 
     /// Parse a WarheadType from a rules.ini section.
     pub fn from_ini_section(id: &str, section: &IniSection) -> Self {
+        let (locomotor, locomotor_alias) =
+            crate::rules::locomotor_type::resolve_installed_kind_with_alias(
+                section.read_name("Locomotor", 0x80),
+            );
         let verses_f64 = read_verses(section, [1.0; 11]);
 
         // Float fields (`FSTP dword` at `0x0075D3E6`, `0x0075D424`, `0x0075D477`).
@@ -760,9 +715,8 @@ impl WarheadType {
             wall_absolute_destroyer: section.read_bool("WallAbsoluteDestroyer", false),
             temporal: section.read_bool("Temporal", false),
             is_locomotor: section.read_bool("IsLocomotor", false),
-            locomotor: crate::rules::locomotor_type::resolve_installed_kind(
-                section.read_name("Locomotor", 0x80),
-            ),
+            locomotor,
+            locomotor_alias,
             parasite: section.read_bool("Parasite", false),
             psychedelic: section.read_bool("Psychedelic", false),
             ivan_bomb: section.read_bool("IvanBomb", false),
@@ -795,25 +749,27 @@ impl WarheadType {
             show_me_the_money: crate::rules::kratos_switch::kratos_read(|| {
                 section.read_int("ShowMeTheMoney", 0)
             }),
-            #[cfg(feature = "phobos")]
-            allow_damage_on_self: section.read_phobos_nullable_bool("AllowDamageOnSelf", None),
+            allow_damage_on_self: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("AllowDamageOnSelf", None)
+            }),
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_phobos_nullable_bool("DecloakDamagedTargets", None)
             }),
             shield: crate::rules::phobos_shields::ShieldWarheadRules::from_section(section),
-            #[cfg(feature = "phobos")]
             crit: crate::rules::phobos_crit::CritRules::from_section(section),
-            #[cfg(feature = "phobos")]
             attach_effect: WarheadAttachEffectRules::from_section(section),
-            #[cfg(feature = "phobos")]
-            affects_ground: section.read_bool("AffectsGround", true),
-            #[cfg(feature = "phobos")]
-            affects_air: section.read_bool("AffectsAir", true),
-            #[cfg(feature = "phobos")]
-            effects_require_verses: section.read_bool("EffectsRequireVerses", true),
-            #[cfg(feature = "phobos")]
-            apply_per_target_effects_on_detonate: section
-                .read_phobos_nullable_bool("ApplyPerTargetEffectsOnDetonate", None),
+            affects_ground: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("AffectsGround", true)
+            }),
+            affects_air: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("AffectsAir", true)
+            }),
+            effects_require_verses: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("EffectsRequireVerses", true)
+            }),
+            apply_per_target_effects_on_detonate: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool("ApplyPerTargetEffectsOnDetonate", None)
+            }),
             #[cfg(feature = "phobos")]
             phobos_anim: crate::rules::phobos_warhead_anim::PhobosWarheadAnimRules::from_section(
                 section,
@@ -920,7 +876,6 @@ mod tests {
     /// Phobos `AEAttachInfoTypeClass` and `SuppressReflectDamage` on a
     /// warhead, through the production Rules reader, plus the `ReflectDamage`
     /// warhead the AttachEffect catalog alone names.
-    #[cfg(feature = "phobos")]
     #[test]
     fn attach_effect_lists_and_reflect_suppressor_read_through_rules() {
         use crate::rules::ruleset::RuleSet;
@@ -933,6 +888,7 @@ mod tests {
              AttachEffect.AttachTypes=AE1,AE2\nAttachEffect.RemoveTypes=AE3\n\
              AttachEffect.RemoveGroups=tag\n\
              AttachEffect.DurationOverrides=40,60\n\
+             AttachEffect.InitialDelays=7,8\n\
              AttachEffect.CumulativeSourceMaxCount=2\n\
              AttachEffect.CumulativeRefreshAll=yes\n\
              AttachEffect.CumulativeRefreshAll.OnAttach=yes\n\
@@ -948,18 +904,30 @@ mod tests {
         ))
         .expect("rules");
         let warhead = rules.warhead("HIT").expect("warhead");
-        assert_eq!(warhead.attach_effect.attach_types, vec!["AE1", "AE2"]);
-        assert_eq!(warhead.attach_effect.duration_overrides, vec![40, 60]);
-        assert_eq!(warhead.attach_effect.cumulative_source_max_count, 2);
-        assert!(warhead.attach_effect.cumulative_refresh_all);
-        assert!(warhead.attach_effect.cumulative_refresh_all_on_attach);
-        assert!(!warhead.attach_effect.cumulative_refresh_same_source_only);
-        assert_eq!(warhead.attach_effect.replace_longer_duration, Some(true));
-        assert_eq!(warhead.attach_effect.remove_types, vec!["AE3"]);
-        assert_eq!(warhead.attach_effect.remove_groups, vec!["tag"]);
-        assert_eq!(warhead.attach_effect.cumulative_remove_min_counts, vec![2]);
+        assert_eq!(warhead.attach_effect.info.attach_types, vec!["AE1", "AE2"]);
+        assert_eq!(warhead.attach_effect.info.duration_overrides, vec![40, 60]);
+        assert_eq!(warhead.attach_effect.info.initial_delays, vec![7, 8]);
+        assert_eq!(warhead.attach_effect.info.cumulative_source_max_count, 2);
+        assert!(warhead.attach_effect.info.cumulative_refresh_all);
+        assert!(warhead.attach_effect.info.cumulative_refresh_all_on_attach);
+        assert!(
+            !warhead
+                .attach_effect
+                .info
+                .cumulative_refresh_same_source_only
+        );
         assert_eq!(
-            warhead.attach_effect.cumulative_remove_max_counts,
+            warhead.attach_effect.info.replace_longer_duration,
+            Some(true)
+        );
+        assert_eq!(warhead.attach_effect.info.remove_types, vec!["AE3"]);
+        assert_eq!(warhead.attach_effect.info.remove_groups, vec!["tag"]);
+        assert_eq!(
+            warhead.attach_effect.info.cumulative_remove_min_counts,
+            vec![2]
+        );
+        assert_eq!(
+            warhead.attach_effect.info.cumulative_remove_max_counts,
             vec![3, 4]
         );
         assert!(warhead.attach_effect.suppress_reflect_damage);
@@ -976,17 +944,79 @@ mod tests {
         let plain = rules.warhead("PLAIN").expect("plain warhead");
         assert!(plain.attach_effect.is_empty());
         // `AEAttachInfoTypeClass`'s constructor defaults.
-        assert_eq!(plain.attach_effect.cumulative_source_max_count, -1);
-        assert!(!plain.attach_effect.cumulative_refresh_all);
-        assert!(!plain.attach_effect.cumulative_refresh_all_on_attach);
-        assert!(plain.attach_effect.cumulative_refresh_same_source_only);
-        assert_eq!(plain.attach_effect.replace_longer_duration, None);
-        assert!(plain.attach_effect.duration_overrides.is_empty());
+        assert_eq!(plain.attach_effect.info.cumulative_source_max_count, -1);
+        assert!(!plain.attach_effect.info.cumulative_refresh_all);
+        assert!(!plain.attach_effect.info.cumulative_refresh_all_on_attach);
+        assert!(plain.attach_effect.info.cumulative_refresh_same_source_only);
+        assert_eq!(plain.attach_effect.info.replace_longer_duration, None);
+        assert!(plain.attach_effect.info.duration_overrides.is_empty());
+        assert!(plain.attach_effect.info.initial_delays.is_empty());
         assert!(!plain.attach_effect.suppress_reflect_damage);
         assert!(plain.attach_effect.suppress_reflect_damage_types.is_empty());
         assert!(
             rules.warhead("SPIKE").is_some(),
             "the AttachEffect catalog keeps the warhead it alone names"
+        );
+    }
+
+    /// Phobos `AllowDamageOnSelf` is read in every build: the key opens the
+    /// Phobos switch, the global falls back to the warhead, and the master
+    /// switch still wins over both.
+    #[test]
+    fn allow_damage_on_self_reads_through_phobos_switch() {
+        use crate::rules::ruleset::RuleSet;
+
+        fn rules(general: &str, warhead: &str) -> RuleSet {
+            RuleSet::from_ini(&IniFile::from_str(&format!(
+                "[General]\n{general}\n[Warheads]\n0=W\n[W]\n{warhead}\n\
+                 Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+            )))
+            .expect("self-damage fixture")
+        }
+
+        let stock = rules("FixtureOnly=1", "");
+        assert!(!stock.phobos());
+        assert!(!stock.allow_damage_on_self_for(stock.warhead("W").unwrap()));
+
+        let mut global = rules("AllowDamageOnSelf=yes", "");
+        assert!(global.phobos(), "the global key opens the switch");
+        assert!(global.allow_damage_on_self_for(global.warhead("W").unwrap()));
+
+        let mut global_off = rules("AllowDamageOnSelf=no", "");
+        assert!(global_off.phobos());
+        // `source_ini_hash` already distinguishes the two fixtures by their
+        // text. Equalize it so this assertion covers the feature's own digest
+        // entries, not just the source-file hash.
+        global.source_ini_hash = 0;
+        global_off.source_ini_hash = 0;
+        assert_ne!(
+            global.simulation_config_hash(),
+            global_off.simulation_config_hash(),
+            "the global value is part of the rules digest"
+        );
+
+        let warhead = rules("FixtureOnly=1", "AllowDamageOnSelf=yes");
+        assert!(warhead.phobos(), "the warhead key opens the switch");
+        assert!(warhead.allow_damage_on_self_for(warhead.warhead("W").unwrap()));
+
+        let mut override_no = rules("AllowDamageOnSelf=yes", "AllowDamageOnSelf=no");
+        assert!(override_no.phobos());
+        assert!(
+            !override_no.allow_damage_on_self_for(override_no.warhead("W").unwrap()),
+            "the warhead's no overrides the global yes"
+        );
+        override_no.source_ini_hash = 0;
+        assert_ne!(
+            global.simulation_config_hash(),
+            override_no.simulation_config_hash(),
+            "a per-warhead override is part of the rules digest"
+        );
+
+        let master_off = rules("Phobos=no\nAllowDamageOnSelf=yes", "AllowDamageOnSelf=yes");
+        assert!(!master_off.phobos(), "[General] Phobos=no keeps it off");
+        assert!(
+            !master_off.allow_damage_on_self_for(master_off.warhead("W").unwrap()),
+            "the master switch overrides the self-damage keys"
         );
     }
 

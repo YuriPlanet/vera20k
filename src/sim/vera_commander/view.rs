@@ -10,111 +10,18 @@
 //!
 //! [`BrainTuning::memory_frames`]: crate::rules::vera_ai::BrainTuning
 
-use std::collections::BTreeMap;
-
-use serde::{Deserialize, Serialize};
-
 use super::model::{Force, Kind, Profile, Profiles, distance_sq};
 use crate::map::entities::EntityCategory;
 use crate::rules::mission_data::MissionType;
 use crate::sim::intern::InternedId;
 use crate::sim::world::Simulation;
 
-/// Cells per side of an exploration block.
-pub(crate) const BLOCK: u16 = 8;
+pub(crate) use crate::sim::commander_state::{BLOCK, Memory, Remembered};
 
-/// One enemy object the commander remembers.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct Remembered {
-    pub owner: InternedId,
-    pub type_id: InternedId,
-    pub cell: (u16, u16),
-    pub hp: i32,
-    /// The last frame it was seen.
-    pub seen: u32,
-    pub building: bool,
-    /// A unit whose last cell the house has seen since without it: still
-    /// counted, but where it is now is not known.
-    #[serde(default)]
-    pub lost: bool,
-    /// Who fired out of it when last seen, by type: a building occupied
-    /// (`RateGarrisons=`).
-    #[serde(default)]
-    pub cargo: Vec<InternedId>,
-}
-
-/// What the commander remembers of the match.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct Memory {
-    /// Enemy objects by id.
-    pub objects: BTreeMap<u64, Remembered>,
-    /// The exploration blocks it has seen, one bit each, row by row.
-    pub explored: Vec<u64>,
-    /// Blocks per row of [`Self::explored`].
-    pub explored_width: u16,
-    /// The start places one of its objects has had in sight.
-    #[serde(default)]
-    pub seen_starts: Vec<(u16, u16)>,
-    /// What the enemy objects it saw destroyed cost.
-    #[serde(default)]
-    pub destroyed: i64,
-    /// What the enemy units (not buildings) it saw destroyed cost.
-    #[serde(default)]
-    pub destroyed_units: i64,
-    /// The last frame one of its objects had each exploration block in
-    /// sight, row by row as [`Self::explored`]; 0: never. Looking again does
-    /// not clear it.
-    #[serde(default)]
-    pub seen_at: Vec<u32>,
-}
-
-impl Remembered {
-    /// Whether it is a building infantry fired out of when last seen.
-    pub(crate) fn garrisoned(&self, profile: &Profile) -> bool {
-        profile.occupy_fire && !self.cargo.is_empty()
-    }
-}
-
-impl Memory {
-    fn block_index(&self, cell: (u16, u16)) -> Option<usize> {
-        let (bx, by) = (cell.0 / BLOCK, cell.1 / BLOCK);
-        (bx < self.explored_width && by < self.explored_width)
-            .then(|| usize::from(by) * usize::from(self.explored_width) + usize::from(bx))
-    }
-
-    /// Whether one of its objects has had start place `cell` in sight.
-    pub(crate) fn start_seen(&self, cell: (u16, u16)) -> bool {
-        self.seen_starts.contains(&cell)
-    }
-
-    pub(crate) fn is_explored(&self, cell: (u16, u16)) -> bool {
-        self.block_index(cell).is_some_and(|index| {
-            self.explored
-                .get(index / 64)
-                .is_some_and(|word| word & (1 << (index % 64)) != 0)
-        })
-    }
-
-    fn mark_explored(&mut self, cell: (u16, u16), frame: u32) {
-        if let Some(index) = self.block_index(cell) {
-            if self.explored.len() <= index / 64 {
-                self.explored.resize(index / 64 + 1, 0);
-            }
-            self.explored[index / 64] |= 1 << (index % 64);
-            if self.seen_at.len() <= index {
-                self.seen_at.resize(index + 1, 0);
-            }
-            self.seen_at[index] = frame.max(1);
-        }
-    }
-
-    /// The last frame one of its objects had `cell`'s block in sight; 0:
-    /// never.
-    pub(crate) fn seen_frame(&self, cell: (u16, u16)) -> u32 {
-        self.block_index(cell)
-            .and_then(|index| self.seen_at.get(index).copied())
-            .unwrap_or(0)
-    }
+/// Whether `object` is a building infantry fired out of when last seen.
+#[inline]
+pub(crate) fn is_garrisoned(object: &Remembered, profile: &Profile) -> bool {
+    profile.occupy_fire && !object.cargo.is_empty()
 }
 
 /// `Doing` of infantry undeploying (`Infantry522510`'s Undeploy31).
@@ -188,7 +95,7 @@ pub(crate) struct Seen {
 pub(super) struct Sight {
     sources: Sources,
     satellite: bool,
-    hostile_gaps: Vec<crate::sim::vision::GapGeneratorSource>,
+    hostile_gaps: Vec<crate::sim::commander_bridge::HostileGap>,
 }
 
 impl Sight {
@@ -211,17 +118,40 @@ impl Sight {
 /// [`Sources::BUCKET`] cells a side. A cell asks only the sources in its
 /// own bucket and the eight around it, so a source of a radius up to the
 /// bucket's side is never missed.
-#[derive(Default)]
+///
+/// An inline 32x32-bucket bitmask (`active_buckets`, covering maps up to
+/// 512x512 cells) rejects out-of-sight cells in two instructions without
+/// touching the bucket vectors.
 struct Sources {
     /// The sources in each bucket, in the order they came: `rows[by][bx]`,
     /// each row as long as its furthest bucket with one.
     rows: Vec<Vec<Vec<((u16, u16), i32)>>>,
+    /// Bit `(ny * 32 + nx)` is set whenever a source exists within 1 bucket of
+    /// `(nx, ny)` (for `nx < 32 && ny < 32`).
+    active_buckets: [u64; 16],
+    /// Set if any source landed with `bx >= 31 || by >= 31` (maps larger than
+    /// 496x496 cells), disabling the bitmask shortcut.
+    mask_overflow: bool,
+}
+
+impl Default for Sources {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            active_buckets: [0; 16],
+            mask_overflow: false,
+        }
+    }
 }
 
 impl Sources {
     const BUCKET: u16 = 16;
+    const MASK_SIDE: usize = 32;
 
     fn add(&mut self, cell: (u16, u16), radius: i32) {
+        if radius < 0 {
+            return;
+        }
         let (bx, by) = (
             usize::from(cell.0 / Self::BUCKET),
             usize::from(cell.1 / Self::BUCKET),
@@ -233,16 +163,45 @@ impl Sources {
         if row.len() <= bx {
             row.resize_with(bx + 1, Vec::new);
         }
-        row[bx].push((cell, radius));
+        let bucket = &mut row[bx];
+        // Deduplicate sources sharing an exact cell (e.g. stacked units or
+        // garrisoned structures), keeping the widest sight radius.
+        if let Some(existing) = bucket.iter_mut().find(|(c, _)| *c == cell) {
+            if radius > existing.1 {
+                existing.1 = radius;
+            }
+            return;
+        }
+        bucket.push((cell, radius));
+        if bx + 1 >= Self::MASK_SIDE || by + 1 >= Self::MASK_SIDE {
+            self.mask_overflow = true;
+        } else {
+            for ny in by.saturating_sub(1)..=(by + 1) {
+                for nx in bx.saturating_sub(1)..=(bx + 1) {
+                    let bit = ny * Self::MASK_SIDE + nx;
+                    self.active_buckets[bit / 64] |= 1u64 << (bit % 64);
+                }
+            }
+        }
     }
 
     /// Whether a source in `cell`'s bucket or one beside it has `cell`
     /// within its radius.
+    #[inline]
     fn reach(&self, cell: (u16, u16)) -> bool {
         let (bx, by) = (
             usize::from(cell.0 / Self::BUCKET),
             usize::from(cell.1 / Self::BUCKET),
         );
+        if !self.mask_overflow {
+            if bx >= Self::MASK_SIDE || by >= Self::MASK_SIDE {
+                return false;
+            }
+            let bit = by * Self::MASK_SIDE + bx;
+            if self.active_buckets[bit / 64] & (1u64 << (bit % 64)) == 0 {
+                return false;
+            }
+        }
         self.rows
             .iter()
             .take(by + 2)
@@ -313,29 +272,24 @@ impl View {
         multi_tactics: bool,
         memory: Option<&Memory>,
     ) -> Option<Self> {
-        let interner = &sim.interner;
-        let houses = &sim.houses;
+        let interner = sim.interner();
+        let houses = sim.houses();
         let house = houses.get(&owner)?;
         let relations = Relations::new(sim, owner);
         // Heights above the ground, read without touching the map's shared
         // query state.
         let cells = sim
-            .map
-            .resolved_terrain
-            .as_ref()
+            .resolved_terrain()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-        let fog_of_war = sim.session.game_options().fog_of_war;
+        let fog_of_war = sim.session().game_options().fog_of_war;
         let mut sight = Sight {
             satellite: house.spy_sat_active() && !fog_of_war,
             ..Sight::default()
         };
         let mut own = Vec::new();
         let mut allies = Vec::new();
-        // The other objects a list below could take, in walk order. Which it
-        // takes waits for the sight, which the walk finds.
-        let mut others = Vec::new();
         let civilian_owner = if garrisons {
-            crate::sim::world::civilian_side_house(interner, houses, rules).filter(|id| {
+            crate::sim::commander_bridge::civilian_house(sim, rules).filter(|id| {
                 houses
                     .get(id)
                     .is_some_and(|house| house.multiplay_passive())
@@ -343,7 +297,35 @@ impl View {
         } else {
             None
         };
-        for entity in sim.substrate.entities.values() {
+        let entities = sim.entities();
+        let slot_count = entities.slot_count();
+        // Pass 1 (dense slot columns): collect `owner`'s own objects (building
+        // `sight`) and non-owner Structure gap generators without loading cold
+        // `GameEntity` records for the ~90% of non-owner mobile entities.
+        for object in entities.live_slots() {
+            let ent_owner = object.owner();
+            if ent_owner != owner {
+                if !fog_of_war && object.category() == EntityCategory::Structure {
+                    let Some(entity) = object.entity() else {
+                        continue;
+                    };
+                    if !entity.is_alive()
+                        || entity.in_limbo()
+                        || profiles.get(entity.type_ref()).is_none()
+                    {
+                        continue;
+                    }
+                    if let Some(gap) =
+                        crate::sim::commander_bridge::hostile_gap(sim, entity, owner, rules)
+                    {
+                        sight.hostile_gaps.push(gap);
+                    }
+                }
+                continue;
+            }
+            let Some(entity) = object.entity() else {
+                continue;
+            };
             if !entity.is_alive() || entity.in_limbo() {
                 continue;
             }
@@ -351,38 +333,13 @@ impl View {
                 continue;
             };
             let cell = (entity.position.rx(), entity.position.ry());
-            if entity.owner() != owner {
-                let allied = relations.allied(entity.owner());
-                if allied {
-                    allies.push(AlliedObject {
-                        cell,
-                        category: entity.category(),
-                        type_id: entity.type_ref(),
-                    });
-                }
-                if !fog_of_war
-                    && entity.category() == EntityCategory::Structure
-                    && let Some(gap) = sim.hostile_gap_for_viewer(entity, owner, rules)
-                {
-                    sight.hostile_gaps.push(gap);
-                }
-                let enemy = relations.enemy(entity.owner());
-                if enemy
-                    || (profile.capturable_tech && !allied)
-                    || profile.bridge_hut
-                    || (profile.occupy_fire && Some(entity.owner()) == civilian_owner)
-                {
-                    others.push((entity, profile, cell, allied, enemy));
-                }
-                continue;
-            }
             sight.add_source(cell, profile.sight);
-            let simple_deployer = multi_tactics
-                && crate::sim::unit_simple_deploy::is_simple_deployer(interner, entity, rules);
+            let simple_deployer =
+                multi_tactics && crate::sim::commander_bridge::deploys_in_place(sim, entity, rules);
             own.push(Own {
                 id: entity.stable_id(),
                 type_id: entity.type_ref(),
-                kind: if entity.is_harvester() {
+                kind: if entity.is_harvester(sim.miner(entity.stable_id())) {
                     Kind::Harvester
                 } else if multi_tactics && profile.spy {
                     Kind::Other
@@ -392,7 +349,7 @@ impl View {
                 cell,
                 hp: entity.health.current(),
                 mission: entity.mission.effective().known(),
-                in_team: sim.team_script_vm.team_of(entity.stable_id()).is_some(),
+                in_team: crate::sim::commander_bridge::in_team(sim, entity.stable_id()),
                 category: entity.category(),
                 ammo_full: entity
                     .ammo()
@@ -415,13 +372,13 @@ impl View {
                                 .passengers()
                                 .iter()
                                 .rev()
-                                .filter_map(|&id| sim.substrate.entities.get(id))
+                                .filter_map(|&id| entities.get(id))
                                 .map(|passenger| passenger.type_ref())
                                 .collect()
                         })
                         .unwrap_or_default()
                 } else if garrisons && profile.occupy_fire {
-                    occupants(sim, entity).collect()
+                    occupants(entities, entity).collect()
                 } else {
                     Vec::new()
                 },
@@ -431,7 +388,7 @@ impl View {
                             .seldom
                             .radio_contacts
                             .slot(0)
-                            .and_then(|contact| sim.substrate.entities.get(contact))
+                            .and_then(|contact| entities.get(contact))
                             .is_some_and(|contact| {
                                 contact.category() == EntityCategory::Structure
                             })),
@@ -441,8 +398,13 @@ impl View {
                         .as_infantry()
                         .is_some_and(|leaf| leaf.doing() == UNDEPLOY_DOING)
                     || (simple_deployer && entity.is_fully_deployed()),
-                deploy_transitioning: simple_deployer
-                    && (entity.unit_deploying() || entity.landing_for_deploy()),
+                deploy_transitioning: (simple_deployer
+                    && (entity.unit_deploying() || entity.landing_for_deploy()))
+                    || crate::sim::commander_bridge::infantry_deploying(entity)
+                    || entity
+                        .mission_leaf
+                        .as_infantry()
+                        .is_some_and(|leaf| leaf.doing() == UNDEPLOY_DOING),
                 disguised_as_enemy: entity.seldom.disguise.as_ref().is_some_and(|d| {
                     d.is_disguised()
                         && d.house()
@@ -450,100 +412,153 @@ impl View {
                 }),
                 invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
                     entity.invulnerability.as_ref(),
-                    sim.session.binary_frame(),
+                    sim.session().binary_frame(),
                 ),
             });
         }
-        let mut tech = Vec::new();
-        let mut huts = Vec::new();
-        let mut neutral_garrisons = Vec::new();
-        let mut seen = Vec::new();
-        for (entity, profile, cell, allied, enemy) in others {
-            // The sight first: whether the object shows itself to the house
-            // matters only where the house has it in sight, or knows the
-            // ground of a tech building or hut.
+        // Pass 2 (parallel read-only scan in exact ascending slot/stable_id
+        // order): filter non-owner entities directly against the built `sight`
+        // without allocating an intermediate `others` vector.
+        struct OtherHit {
+            allied: Option<AlliedObject>,
+            tech: Option<(u64, (u16, u16))>,
+            hut_candidate: Option<(u64, (u16, u16))>,
+            neutral_garrison: Option<(u64, (u16, u16))>,
+            seen: Option<Seen>,
+        }
+        let session = sim.session();
+        let fog = sim.fog();
+        let alliances = sim.house_alliances();
+        let binary_frame = session.binary_frame();
+        let hits = crate::sim::parallel::filter_map_indices(slot_count, |idx| {
+            let object = entities.live_slot(idx)?;
+            let ent_owner = object.owner();
+            if ent_owner == owner {
+                return None;
+            }
+            let entity = object.entity()?;
+            if !entity.is_alive() || entity.in_limbo() {
+                return None;
+            }
+            let cell = (entity.position.rx(), entity.position.ry());
+            let allied = relations.allied(ent_owner);
             let in_sight = sight.sees(cell);
+            let explored_landmark_possible = !fog_of_war
+                && memory.is_some_and(|mem| mem.is_explored(cell) || mem.seen_frame(cell) > 0)
+                && !sight.in_hostile_gap(cell);
+            if !allied && !in_sight && !explored_landmark_possible {
+                return None;
+            }
+            let profile = profiles.get(entity.type_ref())?;
+            let allied_obj = allied.then(|| AlliedObject {
+                cell,
+                category: entity.category(),
+                type_id: entity.type_ref(),
+            });
+            let enemy = relations.enemy(ent_owner);
             let landmark = (profile.capturable_tech && !allied) || profile.bridge_hut;
-            let known = in_sight
-                || (landmark
-                    && !fog_of_war
-                    && memory.is_some_and(|mem| mem.is_explored(cell) || mem.seen_frame(cell) > 0)
-                    && !sight.in_hostile_gap(cell));
+            let civilian_garrison = profile.occupy_fire && Some(ent_owner) == civilian_owner;
+            if !(enemy || landmark || civilian_garrison) {
+                return allied_obj.map(|allied| OtherHit {
+                    allied: Some(allied),
+                    tech: None,
+                    hut_candidate: None,
+                    neutral_garrison: None,
+                    seen: None,
+                });
+            }
+            let known = in_sight || (landmark && explored_landmark_possible);
             if !known
-                || !crate::sim::world::object_visible_on_known_cell(
-                    interner,
-                    &sim.session,
-                    &sim.fog,
-                    &sim.house_alliances,
-                    entity,
-                    rules,
-                    owner,
+                || !crate::sim::commander_bridge::object_visible_on_known_cell(
+                    sim, entity, rules, owner,
                 )
-                || entity.is_disguised_to(
-                    owner,
-                    Some(&sim.fog),
-                    Some(&sim.house_alliances),
-                    interner,
-                )
+                || entity.is_disguised_to(owner, Some(fog), Some(alliances), interner)
             {
-                continue;
+                return allied_obj.map(|allied| OtherHit {
+                    allied: Some(allied),
+                    tech: None,
+                    hut_candidate: None,
+                    neutral_garrison: None,
+                    seen: None,
+                });
             }
-            if profile.capturable_tech && !allied {
-                tech.push((entity.stable_id(), cell));
-            }
-            if profile.bridge_hut
-                && crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(sim, cell)
-            {
-                huts.push((entity.stable_id(), cell));
-            }
-            if in_sight
-                && Some(entity.owner()) == civilian_owner
-                && profile.occupy_fire
+            let sid = entity.stable_id();
+            let tech = (profile.capturable_tech && !allied).then_some((sid, cell));
+            let hut_candidate = profile.bridge_hut.then_some((sid, cell));
+            let neutral_garrison = (in_sight
+                && civilian_garrison
                 && entity.passenger_role().occupants().is_empty()
                 && interner
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|ty| {
-                        crate::sim::passenger::uses_civilian_garrison_ownership(
-                            &sim.type_tech_levels,
-                            entity,
-                            ty,
-                        )
-                    })
-            {
-                neutral_garrisons.push((entity.stable_id(), cell));
+                        crate::sim::commander_bridge::garrison_passes_ownership(sim, entity, ty)
+                    }))
+            .then_some((sid, cell));
+            let seen = (in_sight && enemy).then(|| Seen {
+                id: sid,
+                owner: ent_owner,
+                type_id: entity.type_ref(),
+                kind: profile.kind,
+                cell,
+                hp: entity.health.current(),
+                on_bridge: entity.on_bridge(),
+                cargo: if profile.occupy_fire
+                    && garrisons
+                    && interner
+                        .object_type(entity.type_ref(), rules)
+                        .is_some_and(|ty| {
+                            ty.show_occupant_pips
+                                && ty.pip_scale != crate::rules::object_type::PipScale::Tiberium
+                        })
+                {
+                    occupants(entities, entity)
+                        .filter_map(|rider| {
+                            let pip = interner.object_type(rider, rules)?.occupy_pip();
+                            profiles.occupant_by_pip.get(&pip).copied()
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+                invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
+                    entity.invulnerability.as_ref(),
+                    binary_frame,
+                ),
+            });
+            (allied_obj.is_some()
+                || tech.is_some()
+                || hut_candidate.is_some()
+                || neutral_garrison.is_some()
+                || seen.is_some())
+            .then_some(OtherHit {
+                allied: allied_obj,
+                tech,
+                hut_candidate,
+                neutral_garrison,
+                seen,
+            })
+        });
+        let mut tech = Vec::new();
+        let mut huts = Vec::new();
+        let mut neutral_garrisons = Vec::new();
+        let mut seen = Vec::new();
+        for hit in hits {
+            if let Some(a) = hit.allied {
+                allies.push(a);
             }
-            if in_sight && enemy {
-                seen.push(Seen {
-                    id: entity.stable_id(),
-                    owner: entity.owner(),
-                    type_id: entity.type_ref(),
-                    kind: profile.kind,
-                    cell,
-                    hp: entity.health.current(),
-                    on_bridge: entity.on_bridge(),
-                    cargo: if profile.occupy_fire
-                        && garrisons
-                        && interner
-                            .object_type(entity.type_ref(), rules)
-                            .is_some_and(|ty| {
-                                ty.show_occupant_pips
-                                    && ty.pip_scale != crate::rules::object_type::PipScale::Tiberium
-                            })
-                    {
-                        occupants(sim, entity)
-                            .filter_map(|rider| {
-                                let pip = interner.object_type(rider, rules)?.occupy_pip();
-                                profiles.occupant_by_pip.get(&pip).copied()
-                            })
-                            .collect()
-                    } else {
-                        Vec::new()
-                    },
-                    invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
-                        entity.invulnerability.as_ref(),
-                        sim.session.binary_frame(),
-                    ),
-                });
+            if let Some(t) = hit.tech {
+                tech.push(t);
+            }
+            if let Some((sid, cell)) = hit.hut_candidate
+                && crate::sim::world::bridge_orchestrator::bridge_hut_can_repair(sim, cell)
+            {
+                huts.push((sid, cell));
+            }
+            if let Some(g) = hit.neutral_garrison {
+                neutral_garrisons.push(g);
+            }
+            if let Some(s) = hit.seen {
+                seen.push(s);
             }
         }
         let starts = start_places(sim);
@@ -568,10 +583,10 @@ impl View {
             let mine = starts.remove(index);
             starts.insert(0, mine);
         }
-        let map_size = (sim.fog.width(), sim.fog.height());
+        let map_size = (sim.fog().width(), sim.fog().height());
         Some(Self {
             sight,
-            frame: sim.session.binary_frame(),
+            frame: sim.session().binary_frame(),
             owner,
             enemies: relations.enemies,
             own,
@@ -724,16 +739,17 @@ impl View {
             // unit was captured or mind-controlled into our own/visible-allied
             // force, drop the stale enemy sighting without crediting a
             // permanent kill (temporary mind control can revert).
-            if let Some(entity) = sim.substrate.entities.get(id)
+            if let Some(entity) = sim.entities().get(id)
                 && entity.is_alive()
                 && !entity.in_limbo()
                 && (entity.owner() == self.owner
-                    || (sim
-                        .house_alliances
-                        .is_allied(&sim.interner, self.owner, entity.owner())
-                        && self
-                            .sight
-                            .sees((entity.position.rx(), entity.position.ry()))))
+                    || (sim.house_alliances().is_allied(
+                        sim.interner(),
+                        self.owner,
+                        entity.owner(),
+                    ) && self
+                        .sight
+                        .sees((entity.position.rx(), entity.position.ry()))))
             {
                 return false;
             }
@@ -764,7 +780,7 @@ impl View {
                 Kind::Defense => defenses.add(object.type_id, profile, object.hp),
                 kind if kind.fights() => units.add(object.type_id, profile, object.hp),
                 // A building infantry fires out of defends.
-                _ if object.garrisoned(profile) => {
+                _ if is_garrisoned(object, profile) => {
                     defenses.add_loaded(profiles, object.type_id, object.hp, &object.cargo);
                 }
                 _ => {}
@@ -777,7 +793,7 @@ impl View {
 /// The map's start places: waypoints 0 to 7 that are set.
 fn start_places(sim: &Simulation) -> Vec<(u16, u16)> {
     (0..8)
-        .filter_map(|index| sim.session.waypoint_cell(index))
+        .filter_map(|index| sim.session().waypoint_cell(index))
         .filter(|&(x, y)| x > 0 && y > 0)
         .map(|(x, y)| (x as u16, y as u16))
         .collect()
@@ -786,7 +802,7 @@ fn start_places(sim: &Simulation) -> Vec<(u16, u16)> {
 /// The types of the infantry in `entity` that fire out of it, in its
 /// occupant order.
 fn occupants<'a>(
-    sim: &'a Simulation,
+    entities: &'a crate::sim::entity_store::EntityStore,
     entity: &'a crate::sim::game_entity::GameEntity,
 ) -> impl Iterator<Item = InternedId> + 'a {
     entity
@@ -794,14 +810,15 @@ fn occupants<'a>(
         .occupants()
         .ids()
         .iter()
-        .filter_map(|&id| sim.substrate.entities.get(id))
+        .filter_map(|&id| entities.get(id))
         .map(|occupant| occupant.type_ref())
 }
 
 /// How a house stands to every house, asked once a think rather than of
 /// every object's owner.
 struct Relations<'a> {
-    sim: &'a Simulation,
+    alliances: &'a crate::sim::house_diplomacy::HouseAlliances,
+    interner: &'a crate::sim::intern::StringInterner,
     owner: InternedId,
     /// The houses it fights, in house order ([`View::enemies`]).
     enemies: Vec<InternedId>,
@@ -818,8 +835,8 @@ impl<'a> Relations<'a> {
     fn new(sim: &'a Simulation, owner: InternedId) -> Self {
         let mut enemies = Vec::new();
         let mut by_house = Vec::new();
-        for (&id, other) in sim.houses.iter() {
-            let allied = sim.house_alliances.is_allied(&sim.interner, owner, id);
+        for (&id, other) in sim.houses().iter() {
+            let allied = sim.house_alliances().is_allied(sim.interner(), owner, id);
             let enemy =
                 id != owner && !other.multiplay_passive() && !other.is_defeated() && !allied;
             if enemy {
@@ -834,7 +851,8 @@ impl<'a> Relations<'a> {
                 | if enemy { Self::ENEMY } else { 0 };
         }
         Self {
-            sim,
+            alliances: sim.house_alliances(),
+            interner: sim.interner(),
             owner,
             enemies,
             by_house,
@@ -852,11 +870,7 @@ impl<'a> Relations<'a> {
     /// Whether the house counts `house` its ally (`HouseClass::IsAlliedWith`).
     fn allied(&self, house: InternedId) -> bool {
         self.known(house).map_or_else(
-            || {
-                self.sim
-                    .house_alliances
-                    .is_allied(&self.sim.interner, self.owner, house)
-            },
+            || self.alliances.is_allied(self.interner, self.owner, house),
             |bits| bits & Self::ALLIED != 0,
         )
     }
@@ -870,7 +884,7 @@ impl<'a> Relations<'a> {
     }
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_commander))]
 mod tests {
     use super::*;
 
@@ -906,5 +920,19 @@ mod tests {
         assert!(far.reach((20, 20)));
         assert!(!far.reach((32, 0)), "two buckets over");
         assert!(!Sources::default().reach((0, 0)));
+
+        // Same-cell dedup keeps the maximum radius even when added in
+        // ascending order, and cells beyond the 32x32 bitmask window
+        // (cell >= 496) fall back cleanly via `mask_overflow`.
+        let mut dedup = Sources::default();
+        dedup.add((50, 50), 2);
+        dedup.add((50, 50), 6);
+        assert!(dedup.reach((56, 50)));
+        assert!(!dedup.reach((57, 50)));
+
+        let mut overflow = Sources::default();
+        overflow.add((500, 500), 5);
+        assert!(overflow.reach((503, 504)));
+        assert!(!overflow.reach((506, 500)));
     }
 }

@@ -37,27 +37,14 @@
 //! a Foot whose new route is blocked at its first step by a moving friendly
 //! re-paths a frame later.
 //!
-//! A refused step's recursion never waits. Native retries a refused step by
-//! running the movement code again within the same call: Walk's admission
-//! retry runs Process with argument 0 (0x75B716, 0x75BABB, 0x75BC04), Drive
-//! and Ship's retries run Process_Movement(0, 0) (Drive 0x4B397F, 0x4B4480,
-//! 0x4B4552; Ship 0x6A2FCE, 0x6A3AAC, 0x6A3B7E), and their second stage's
-//! code-4/5 re-entry clears the path and runs it again (Drive
-//! 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823). The no-queue request such a
-//! recursion makes runs when the Foot's timer has run out, as native's does
-//! (Walk's retry and Drive's 0x4B4541 tail expire it first), and searches
-//! there and then, at the Foot's own turn and in native order, as without
-//! batching. Like any request that runs, it takes this frame's answer when
-//! one is left that fits its search. So a Foot whose next cell refuses it
-//! re-paths and goes on along the new route in that call, turning first
-//! when the route needs it, as native does, instead of standing a frame with
-//! its head cleared. Beside cliffs and hills that is common: the corner cuts
-//! that finish a route (0x0042B420) check each cell after the first at that
-//! cell's own level, so a route can cross a step its Foot then refuses.
-//!
-//! A waiting recursion comes only from a save of a build whose recursions
-//! waited. It registered as that recursion, and the request that takes its
-//! answer resumes with the recursion's arguments, as the recursion runs:
+//! A refused step's recursion also waits for the next frame's batch (except
+//! when heading for the Foot's own cell, below): Walk's admission retry
+//! (`Process(0)` at 0x75B716, 0x75BABB, 0x75BC04), Drive/Ship's retries
+//! (`Process_Movement(0, 0)` at Drive 0x4B397F, 0x4B4480, 0x4B4552; Ship
+//! 0x6A2FCE, 0x6A3AAC, 0x6A3B7E), and their second stage's code-4/5 re-entry
+//! (Drive 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823). Each registers as
+//! that recursion, and the request that takes its answer resumes with the
+//! recursion's arguments, as the recursion runs:
 //! - A retry's recursion ([`WaitingRequest::RetryRecursion`]) resumes with
 //!   the retry spent: a step refused again takes the argument-0 arms, such
 //!   as code 6's stop within CloseEnough of the destination (Walk
@@ -276,7 +263,7 @@ use crate::sim::pathfinding::zone_search::PathSearchFailure;
 use crate::sim::pathfinding::{BlockerNeighborCounts, PathGrid, search_steps};
 use crate::sim::radio::Contacts;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::gated::DebugTools;
@@ -476,7 +463,7 @@ impl PassWindow {
 
 /// The path searches waiting for the next frame, and this frame's answers.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PathBatch {
+pub struct PathBatch {
     /// Foots whose request waited this frame, and which request each repeats.
     pending: Vec<(u64, WaitingRequest)>,
     /// The urgency of each code-2 re-path the last pass left out, which the
@@ -583,16 +570,14 @@ pub(crate) enum WaitingRequest {
     /// (`WalkLocomotionClass::Process(0)` at 0x75B716, 0x75BABB and
     /// 0x75BC04) or Drive/Ship's (`Process_Movement(0, 0)` at 0x4B397F,
     /// 0x4B4480 and 0x4B4552; Ship 0x6A2FCE, 0x6A3AAC and 0x6A3B7E): the
-    /// request that takes its answer resumes with the retry spent. A
-    /// recursion searches in its own call, so only a save of a build whose
-    /// recursions waited holds one; see the module docs.
+    /// request waits for the next frame's batch and resumes with the retry
+    /// spent; see the module docs.
     RetryRecursion,
     /// The no-queue request of Drive/Ship's second-stage code-4/5 re-entry,
     /// `Process_Movement(allow_retry, 1)` once it cleared the path (Drive
-    /// 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823): the request that takes
-    /// its answer resumes with those arguments. Like
-    /// [`Self::RetryRecursion`], only a save of a build whose recursions
-    /// waited holds one; see the module docs.
+    /// 0x4B41B3..0x4B41F7, Ship 0x6A37DF..0x6A3823): the request waits for the
+    /// next frame's batch and resumes with those arguments; see the module
+    /// docs.
     StraightReentry { allow_retry: bool },
 }
 
@@ -864,12 +849,11 @@ impl Simulation {
     /// Whether `id`'s `request` waits for the next frame's batch, as if its
     /// movement timer still ran. It does, and registers, when batching is
     /// on, the batch can search this map, `id` has no unclaimed answer this
-    /// frame, and the request is no refused step's recursion and heads for a
-    /// cell other than the Foot's own (see the module docs); otherwise it
-    /// does not wait, and claims the unclaimed answer if there is one. A
-    /// code-2 re-path the last pass left out registers at the urgency it had,
-    /// and a no-queue request of a Foot whose recursion it left out registers
-    /// as that recursion.
+    /// frame, and the request heads for a cell other than the Foot's own
+    /// (see the module docs); otherwise it does not wait, and claims the
+    /// unclaimed answer if there is one. A code-2 re-path the last pass left
+    /// out registers at the urgency it had, and a no-queue request of a Foot
+    /// whose recursion it left out registers as that recursion.
     pub(super) fn defer_path_search(
         path_batch: &mut Option<PathBatch>,
         resolved_terrain: &Option<ResolvedTerrainGrid>,
@@ -911,10 +895,9 @@ pub(super) fn defer_path_search_in(
         slot.claimed = true;
         return false;
     }
-    if request.is_recursion()
-        || entities
-            .get(id)
-            .is_some_and(|foot| heads_for_own_cell(foot, request, resolved_terrain))
+    if entities
+        .get(id)
+        .is_some_and(|foot| heads_for_own_cell(foot, request, resolved_terrain))
     {
         return false;
     }
@@ -963,7 +946,26 @@ pub(super) fn deferred_path_request(
     if batch.ready.get(&id).is_some_and(|slot| !slot.claimed) {
         return None;
     }
-    (!request.is_recursion() && !heads_for_own_cell(entity, request, resolved_terrain))
+    (!heads_for_own_cell(entity, request, resolved_terrain))
+        .then(|| batch.registered_request(id, request))
+}
+
+/// Like [`deferred_path_request`], for a follow-up request made by a Foot in
+/// the same tick after claiming its ready batched route (so the ready slot is
+/// about to be marked claimed).
+pub(super) fn deferred_path_request_after_claim(
+    path_batch: Option<&PathBatch>,
+    resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlay_grid: Option<&OverlayGrid>,
+    entity: &GameEntity,
+    id: u64,
+    request: WaitingRequest,
+) -> Option<WaitingRequest> {
+    if overlay_grid.is_none() || resolved_terrain.is_none() {
+        return None;
+    }
+    let batch = path_batch?;
+    (!heads_for_own_cell(entity, request, resolved_terrain))
         .then(|| batch.registered_request(id, request))
 }
 
@@ -1021,7 +1023,7 @@ pub(super) fn take_batched_search(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     path_batch_slot: &mut Option<crate::sim::movement::path_batch::PathBatch>,
     terrain: Option<&ResolvedTerrainGrid>,
     request: &FootPathRequest,
@@ -1064,6 +1066,70 @@ pub(super) fn take_batched_search(
         batch.used[slot.request.kind()] += 1;
     }
     Some(answer.found)
+}
+
+/// Read-only check for parallel movement workers: if `request`'s Foot has an
+/// unclaimed ready batched route (`Ok(directions)`, non-empty) whose search key
+/// still matches the live world toward `goal`, returns `(waiting_request, directions)`.
+pub(super) fn peek_ready_batched_route<'a>(
+    playfield_bounds: Option<PlayfieldBounds>,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    session: &ScenarioSession,
+    teams: &dyn TeamRoster,
+    path_batch: Option<&'a PathBatch>,
+    terrain: Option<&ResolvedTerrainGrid>,
+    request: &FootPathRequest,
+    goal: DriveCoord,
+    rules: &RuleSet,
+) -> Option<(WaitingRequest, &'a [i32])> {
+    if request.retain_head {
+        return None;
+    }
+    let batch = path_batch?;
+    let slot = batch.ready.get(&request.entity_id)?;
+    if slot.claimed {
+        return None;
+    }
+    let answer = slot.answer.as_ref()?;
+    let Ok(directions) = answer.found.as_ref() else {
+        return None;
+    };
+    if directions.is_empty() {
+        return None;
+    }
+    let key = foot_search_key(
+        playfield_bounds,
+        entities,
+        interner,
+        session,
+        teams,
+        terrain,
+        request,
+        goal,
+        rules,
+    )?;
+    (answer.key == key).then_some((slot.request, directions.as_slice()))
+}
+
+/// Deterministically claim and take the ready batched route verified by
+/// [`peek_ready_batched_route`].
+pub(super) fn claim_and_take_ready_batched_route(
+    path_batch: &mut Option<PathBatch>,
+    id: u64,
+) -> Option<Vec<i32>> {
+    let batch = path_batch.as_mut()?;
+    let slot = batch.ready.get_mut(&id)?;
+    if slot.claimed {
+        return None;
+    }
+    slot.claimed = true;
+    let answer = slot.answer.take()?;
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        batch.used[slot.request.kind()] += 1;
+    }
+    answer.found.ok()
 }
 
 impl Simulation {
@@ -1250,25 +1316,41 @@ pub fn pending_path_search_actor_ids(
         .flat_map(|batch| batch.pending.iter().map(|&(id, _)| id))
 }
 
-/// Empty the batch's entry-fact tables ([`EntryFacts`]) before a batch of
-/// core searches, or one a Foot runs at its own turn, reads the world:
-/// until the world changes, the searches keep the facts they read there
-/// ([`Self::entry_facts`]). `chains` also empties the code-2 chains,
-/// which only a batch's searches share ([`EntryFacts::code2_chain`]).
-/// Nothing while batching is off.
-pub(crate) fn empty_entry_facts(
-    entities: &EntityStore,
+/// Reconcile the batch's entry-fact tables ([`EntryFacts`]) incrementally
+/// against mutations since the last batch or search, invalidating only
+/// modified cells, touched entities, and (on frame advance) frame-sensitive
+/// blockers. `chains` resets the code-2 chains, which only a batch's searches
+/// share ([`EntryFacts::code2_chain`]). Nothing while batching is off.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sync_entry_facts(
+    entities: &mut EntityStore,
+    occupancy: &mut crate::sim::occupancy::OccupancyGrid,
+    raw_occupation: &mut crate::sim::occupancy::RawCellOccupationGrid,
+    terrain_objects: &crate::sim::terrain_object::TerrainObjectStore,
     path_batch_slot: &mut Option<crate::sim::movement::path_batch::PathBatch>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
+    overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
+    playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
+    binary_frame: u32,
+    rules: &RuleSet,
     chains: bool,
 ) {
     let (Some(terrain), Some(batch)) = (resolved_terrain, path_batch_slot.as_mut()) else {
         return;
     };
-    let cells = terrain.cells().len();
-    batch.entry_facts.reset(cells, entities.slot_count());
+    batch.entry_facts.sync_for_pass(
+        entities,
+        occupancy,
+        raw_occupation,
+        terrain_objects,
+        terrain,
+        overlays,
+        playfield_bounds,
+        binary_frame,
+        rules,
+    );
     if chains {
-        batch.entry_facts.reset_chains(cells);
+        batch.entry_facts.reset_chains(terrain.cells().len());
     }
 }
 
@@ -1317,17 +1399,62 @@ impl Simulation {
             &self.interner,
             rules,
         );
-        // Every search reads the same world, so a cell's or blocker's entry
-        // facts and a cell's code-2 chain are read once a batch and shared.
-        empty_entry_facts(
-            &self.substrate.entities,
+        // Every search reads the same world, so unchanged cell/blocker entry
+        // facts persist incrementally across batches and ticks; code-2 chains
+        // reset per batch.
+        let playfield_bounds = self.playfield_bounds();
+        sync_entry_facts(
+            &mut self.substrate.entities,
+            &mut self.substrate.occupancy,
+            &mut self.substrate.raw_cell_occupation,
+            &self.terrain_objects,
             &mut self.path_batch,
             self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            playfield_bounds,
+            self.session.binary_frame(),
+            rules,
             true,
         );
+        // Pre-insert pass-scoped threat-weighted zone precheck memos for active
+        // threat `(owner, threat_gen, movement_zone, threat_coeff)` tuples
+        // present in this batch so parallel path searches share coarse corridor
+        // results (and subsequent `ApproachBatch` calls reuse the same warmed
+        // memos). Zero/below-threshold movers use `ZoneHierarchy::memo` directly.
+        if let Some(zones) = self.map.zone_grid.as_ref() {
+            let hierarchy_gen = zones.hierarchy_generation();
+            let mut memo_keys = Vec::new();
+            for &(id, _) in turn {
+                let Some(actor) = self.substrate.entities.get(id) else {
+                    continue;
+                };
+                let coeff = actor
+                    .navigation
+                    .path_threat_coefficient_for_team(self.team_script_vm.member_avoids_threats(id));
+                if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
+                    continue;
+                }
+                let owner = actor.owner();
+                let threat_gen = self
+                    .houses
+                    .get(&owner)
+                    .map_or(0, |h| h.spatial_threat_generation());
+                let mz = actor
+                    .locomotor
+                    .as_ref()
+                    .map_or(MovementZone::Normal, |l| l.movement_zone());
+                let key = (owner, threat_gen, mz, coeff.bits());
+                if !memo_keys.contains(&key) {
+                    memo_keys.push(key);
+                }
+            }
+            self.approach_threat_memos
+                .prepare_keys(hierarchy_gen, memo_keys);
+        }
         let sim = &*self;
         let counts = sim.movement_pass_cache.current_blocker_plane();
         let facts = entry_facts(&sim.path_batch).expect("batching is on");
+        let threat_memos = &sim.approach_threat_memos;
         let dummy = sim
             .map
             .resolved_terrain
@@ -1372,14 +1499,14 @@ impl Simulation {
                         sim.object_placement_scope_depth(),
                         &sim.substrate.occupancy,
                         &sim.substrate.raw_cell_occupation,
-                        &sim.substrate.entities,
+                        &sim.substrate.entities, &sim.substrate.slave_managers,
                         &sim.interner,
                         &sim.terrain_objects,
                         &sim.session,
                         &sim.debug_tools,
                         &sim.fog,
                         &sim.house_alliances,
-                        &sim.team_script_vm,
+                        &*sim.team_script_vm,
                         &sim.houses,
                         sim.map.zone_grid.as_ref(),
                         sim.map.path_grid.as_deref(),
@@ -1392,6 +1519,7 @@ impl Simulation {
                         grid,
                         counts,
                         Some(facts),
+                        threat_memos,
                         keep_searching,
                         &mut redirected_at,
                     )
@@ -1504,13 +1632,14 @@ fn batched_search(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&PathGrid>,
@@ -1523,6 +1652,7 @@ fn batched_search(
     grid: &PathGrid,
     counts: &BlockerNeighborCounts,
     facts: Option<&EntryFacts>,
+    threat_memos: &super::ApproachThreatMemoCache,
     keep_searching: Option<&dyn Fn(u32) -> bool>,
     redirected_at: &mut Option<u64>,
 ) -> Option<BatchedSearch> {
@@ -1542,7 +1672,7 @@ fn batched_search(
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1593,12 +1723,25 @@ fn batched_search(
         }
     };
     let keep_searching = keep_searching.filter(|_| redirected_at.is_none());
+    let threat_memo = zone_grid.and_then(|zones| {
+        let coeff = foot_path_threat_coefficient(entities, teams, id);
+        if !crate::sim::pathfinding::zone_hierarchy::is_active_threat_coefficient(coeff) {
+            return None;
+        }
+        let actor = entities.get(id)?;
+        let owner = actor.owner();
+        let threat_gen = houses
+            .get(&owner)
+            .map_or(0, |h| h.spatial_threat_generation());
+        let key = (owner, threat_gen, request.snapshot().movement_zone, coeff.bits());
+        threat_memos.get_prepared(zones.hierarchy_generation(), &key)
+    });
     let (found, read_own_cell) = foot_core_search(
         playfield_bounds,
         object_placement_scope_depth,
         occupancy,
         raw_occupation,
-        entities,
+        entities, slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1618,6 +1761,7 @@ fn batched_search(
         counts,
         MoverLift::Emulated,
         facts,
+        threat_memo,
         keep_searching,
     );
     if read_own_cell
@@ -1684,7 +1828,7 @@ fn foot_search_key(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     terrain: Option<&ResolvedTerrainGrid>,
     request: &FootPathRequest,
     goal: DriveCoord,

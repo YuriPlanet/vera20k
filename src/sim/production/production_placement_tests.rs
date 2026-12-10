@@ -469,6 +469,168 @@ fn a_completed_building_waits_in_its_factory_for_placement() {
     assert_eq!(sim.scenario_rng.logical_state(), rng);
 }
 
+/// A second PLACE of one ready building in the same frame (a same-team player
+/// placed that product first) has nothing left to hold or retry. It must
+/// resolve the pending foundation, or its red cells stay marked on the terrain.
+#[test]
+fn a_second_place_of_one_ready_building_resolves_the_pending_foundation() {
+    let mut sim = placement_sim();
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    let rules = stock_power_contract_rules();
+    spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
+    let americans = sim.interner.intern("Americans");
+
+    ready_building(&mut sim, &rules, "Americans", "GAPOWR");
+    let before = sim.lifecycle_outputs.as_slice().len();
+
+    assert!(place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "GAPOWR",
+        (12, 10),
+        None
+    ));
+    assert!(!place_building(
+        &mut sim,
+        &rules,
+        "Americans",
+        "GAPOWR",
+        (12, 10),
+        None
+    ));
+
+    let placement: Vec<_> = sim.lifecycle_outputs.as_slice()[before..]
+        .iter()
+        .copied()
+        .filter(|fact| {
+            matches!(
+                fact,
+                crate::sim::world::LifecycleOutput::BuildingPlacementSucceeded { .. }
+                    | crate::sim::world::LifecycleOutput::BuildingPlacementRefused { .. }
+            )
+        })
+        .collect();
+    assert_eq!(
+        placement,
+        vec![
+            crate::sim::world::LifecycleOutput::BuildingPlacementSucceeded { owner: americans },
+            crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+                owner: americans,
+                category: ProductionCategory::Building,
+                cell: (12, 10),
+            },
+        ]
+    );
+}
+
+/// Mobile unit PLACE refusals (including duplicate shared-House auto-exit
+/// `PlaceRecord`s at `(0, 0)`) and sentinel-cell building PLACE refusals must
+/// never emit `BuildingPlacementRefused` or disturb active building placement.
+#[test]
+fn mobile_and_sentinel_not_ready_places_never_emit_building_placement_refused() {
+    let mut sim = placement_sim();
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    let rules = stock_power_contract_rules();
+    spawn_structure(&mut sim, &rules, 1, "Americans", "GACNST", 10, 10);
+    let before = sim.lifecycle_outputs.as_slice().len();
+
+    for category in [ProductionCategory::Infantry, ProductionCategory::Vehicle] {
+        let res = place_production_with_overlays(
+            &mut sim,
+            &rules,
+            "Americans",
+            ProductionPlacement::Mobile { category },
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(res, Err(crate::sim::command::CommandRefusal::NotReady));
+    }
+
+    for sentinel in [(0, 0), (u16::MAX, u16::MAX)] {
+        let res = place_production_with_overlays(
+            &mut sim,
+            &rules,
+            "Americans",
+            ProductionPlacement::Building {
+                type_id: "GAPOWR".into(),
+                cell: sentinel,
+            },
+            None,
+            &mut crate::sim::world::FrameEffects::default(),
+        );
+        assert_eq!(res, Err(crate::sim::command::CommandRefusal::NotReady));
+    }
+
+    let refused_count = sim.lifecycle_outputs.as_slice()[before..]
+        .iter()
+        .filter(|fact| {
+            matches!(
+                fact,
+                crate::sim::world::LifecycleOutput::BuildingPlacementRefused { .. }
+            )
+        })
+        .count();
+    assert_eq!(refused_count, 0);
+}
+
+/// When no active Construction Yard exists at execution time (`object_find_factory`
+/// returns `None`, e.g. yard selling or lost), PLACE returns `CannotPlace` early
+/// without Unlimbo or retry and must still emit `BuildingPlacementRefused` so
+/// the saved pending foundation drops its cells while the ready object stays held.
+#[test]
+fn missing_construction_yard_emits_building_placement_refused() {
+    let mut sim = placement_sim();
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
+    let rules = stock_power_contract_rules();
+    let americans = sim.interner.intern("Americans");
+    ready_building(&mut sim, &rules, "Americans", "GAPOWR");
+    let before = sim.lifecycle_outputs.as_slice().len();
+
+    let res = place_production_with_overlays(
+        &mut sim,
+        &rules,
+        "Americans",
+        ProductionPlacement::Building {
+            type_id: "GAPOWR".into(),
+            cell: (12, 10),
+        },
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(res, Err(crate::sim::command::CommandRefusal::CannotPlace));
+
+    let refused: Vec<_> = sim.lifecycle_outputs.as_slice()[before..]
+        .iter()
+        .copied()
+        .filter(|fact| {
+            matches!(
+                fact,
+                crate::sim::world::LifecycleOutput::BuildingPlacementRefused { .. }
+            )
+        })
+        .collect();
+    assert_eq!(
+        refused,
+        vec![crate::sim::world::LifecycleOutput::BuildingPlacementRefused {
+            owner: americans,
+            category: ProductionCategory::Building,
+            cell: (12, 10),
+        }]
+    );
+    assert!(
+        sim.production
+            .factories()
+            .view(americans, ProductionCategory::Building)
+            .and_then(|f| f.complete_object())
+            .is_some(),
+        "held building remains ready in factory"
+    );
+}
+
 #[test]
 fn stock_gapowr_placement_restores_power_and_radar_during_buildup() {
     let mut sim = placement_sim();
@@ -986,11 +1148,11 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
 /// NPatch bug-fix item 49 (#2954): a manual PLACE from a war factory that is
 /// still constructing is refused before the selector's accept/refund tail,
 /// so the finished vehicle remains held instead of being released.
-#[test]
-fn npatch_manual_place_holds_an_unfinished_war_factory_product() {
+fn npatch_manual_place_holds_an_unfinished_war_factory_product_with(npatch: bool, fix: bool) {
     let mut sim = placement_sim();
     let mut rules = super::tests::factory_rules();
-    rules.set_npatch_fixes_for_test(true);
+    rules.set_npatch_fixes_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     let grid = PathGrid::new(64, 64);
     sim.install_fixture_path_grid(Some(&grid));
 
@@ -1043,4 +1205,15 @@ fn npatch_manual_place_holds_an_unfinished_war_factory_product() {
             .in_limbo(),
         "the finished vehicle stays held"
     );
+}
+
+#[test]
+fn npatch_manual_place_holds_an_unfinished_war_factory_product() {
+    npatch_manual_place_holds_an_unfinished_war_factory_product_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_manual_place_holds_an_unfinished_war_factory_product() {
+    npatch_manual_place_holds_an_unfinished_war_factory_product_with(false, true);
 }

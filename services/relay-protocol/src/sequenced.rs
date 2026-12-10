@@ -3319,11 +3319,13 @@ impl RelayServer {
                 }
                 self.closed_startups.close(message.ticket.room, now);
             }
-            if let Some(peer) = room
-                .peers
-                .iter_mut()
-                .find(|peer| peer.ticket == message.ticket)
-            {
+            if let Some(peer) = room.peers.iter_mut().find(|peer| {
+                peer.ticket == message.ticket
+                    || peer
+                        .pending_renewal
+                        .as_ref()
+                        .is_some_and(|pending| pending.ticket == message.ticket)
+            }) {
                 peer.push = None;
             }
             self.outgoing.charge_part(&mut room.outgoing, cost);

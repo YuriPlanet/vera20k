@@ -169,6 +169,52 @@ fn a_native_readable_map_keeps_the_original_wrapped_distance() {
     assert_eq!(found, Some(far));
 }
 
+/// VERA's Fix Original Gameplay Bugs squares the distance in 64 bits, as
+/// Ares hooks `0x5F6515` to (`RuleSet::squares_distance_wide`): on the same
+/// map the original reads, the miner takes the truly nearest refinery.
+#[test]
+fn fix_original_bugs_picks_the_true_nearest_refinery_on_an_original_map() {
+    let Some((mut sim, mut rules, _)) = scene_with_size(256) else {
+        return;
+    };
+    rules.general.fix_original_bugs = true;
+    assert!(!rules.ares() && rules.squares_distance_wide());
+    sim.session.set_map_width_for_test(512);
+    sim.session.set_map_height_for_test(512);
+    sim.set_playfield_bounds_for_test(Some(crate::map::playfield::PlayfieldBounds {
+        base: 0,
+        off_fc: -1000,
+        off_100: -1000,
+        off_104: 2000,
+        off_108: 2000,
+    }));
+    let near = spawn(&mut sim, &rules, "NAREFN", "Russians", 20, 20);
+    let _far = spawn(&mut sim, &rules, "NAREFN", "Russians", 251, 251);
+    let miner = spawn(&mut sim, &rules, "HARV", "Russians", 5, 5);
+    assert!(sim.rebuild_dynamic_navigation(&rules));
+    let found = find_docking_bay(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.interner,
+        &sim.production,
+        &sim.terrain_objects,
+        &sim.session,
+        &sim.house_alliances,
+        &mut sim.lifecycle_test_events,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.resolved_terrain.as_ref(),
+        &sim.ares_tunnels,
+        &rules,
+        miner,
+        &rules.object("HARV").unwrap().dock,
+        false,
+        false,
+    );
+    assert_eq!(found, Some(near));
+}
+
 /// #4997's reported game: a 512x512 random map. The loaded War Miner sits on
 /// the near refinery's pad while another refinery is 176 cells away; at that
 /// separation the native 32-bit squared distance wraps negative, so the
@@ -246,7 +292,12 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
             !entity.seldom.radio_contacts.contains(far),
             "the miner contacted the far refinery at tick {tick}"
         );
-        if entity.miner().expect("miner component").cargo.is_empty() {
+        if sim
+            .miner_of(entity)
+            .expect("miner component")
+            .cargo
+            .is_empty()
+        {
             deposited_at = Some(tick);
             break;
         }
@@ -261,7 +312,7 @@ fn a_512_map_war_miner_returns_to_the_near_refinery_and_deposits() {
         .substrate
         .entities
         .get(miner)
-        .and_then(|entity| entity.miner())
+        .and_then(|entity| sim.miner_of(entity))
         .expect("miner component")
         .capacity_bales;
     assert_eq!(
@@ -353,7 +404,12 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
             }
         }
         let entity = sim.substrate.entities.get(miner).expect("miner");
-        if entity.miner().expect("miner component").cargo.is_empty() {
+        if sim
+            .miner_of(entity)
+            .expect("miner component")
+            .cargo
+            .is_empty()
+        {
             deposited = true;
             break;
         }
@@ -368,7 +424,7 @@ fn a_512_map_chrono_miner_warps_to_the_near_refinery_and_deposits() {
         .substrate
         .entities
         .get(miner)
-        .and_then(|entity| entity.miner())
+        .and_then(|entity| sim.miner_of(entity))
         .expect("miner component")
         .capacity_bales;
     assert_eq!(
@@ -388,7 +444,7 @@ fn arm_full_ore_return(sim: &mut Simulation, miner: u64, rules: &crate::rules::r
         .substrate
         .entities
         .get(miner)
-        .and_then(|entity| entity.miner())
+        .and_then(|entity| sim.miner_of(entity))
         .expect("miner component")
         .capacity_bales;
     let bales = (0..capacity)

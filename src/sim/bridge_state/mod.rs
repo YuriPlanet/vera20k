@@ -38,17 +38,17 @@
 //!   0x004AF4A0 is a one-shot constant initializer and is bound in
 //!   `sim::movement::movement_bridge`; this one cannot be bound without a
 //!   reference.
-pub(crate) mod damage_dispatch;
-pub(crate) mod gap_restamp;
-pub(crate) mod occupants;
+pub mod damage_dispatch;
+pub mod gap_restamp;
+pub mod occupants;
 pub mod ordinary;
-pub(crate) mod ordinary_damage;
-pub(crate) mod ordinary_repair;
-pub(crate) mod publication;
+pub mod ordinary_damage;
+pub mod ordinary_repair;
+pub mod publication;
 pub mod ramp_repair;
 mod record_scan;
-pub(crate) mod repair_query;
-pub(crate) mod rim;
+pub mod repair_query;
+pub mod rim;
 mod zone_activation;
 
 use crate::map::bridge_facts::{BRIDGE_FLAG_DESTROYED_OR_RAMP, BRIDGE_FLAG_STRUCTURAL};
@@ -62,6 +62,7 @@ const HIGH_BRIDGE_END_SUBTILE: [i32; 16] = [-1, -1, 4, -1, -1, 2, 4, 4, 4, 4, 4,
 // Static bridge axis/anchor vocabulary is map-owned (map::bridge_facts, F05);
 // sim re-exports so runtime and serialized consumers keep their paths.
 pub use crate::map::bridge_facts::Axis;
+pub use ramp_repair::Rect;
 
 /// Stateless decode of the CellClass+0x11E bridge state byte.
 ///
@@ -90,6 +91,7 @@ impl DamageState {
     /// Decode from binary state byte. Returns `None` for bytes outside the
     /// defined ranges (NS: 0..=8; EW: 9..=0x11). Byte 0 always decodes to
     /// `Healthy{variant: 0}`; [`cell_render_state`] adds the flag context.
+    #[inline]
     pub fn from_state_byte(byte: u8) -> Option<Self> {
         match byte {
             0..=5 => Some(DamageState::Healthy { variant: byte }),
@@ -120,6 +122,7 @@ impl DamageState {
 /// Healthy NS. This is not a structural-presence query: native
 /// constructor5FC380 leaves nonanchor structural cells at overlay -1
 /// (constructor corpus cases8..11), and the anchor supplies their sprite.
+#[inline]
 pub fn cell_render_state(
     overlay: &crate::sim::overlay_grid::OverlayCell,
     raw_flags: u32,
@@ -228,43 +231,7 @@ impl DispatchPath {
     }
 }
 
-/// Binary bridge record kind (`BridgeRecord+0x0C`).
-///
-/// Verified against `MapClass__ComputeBridgeZones @ 0x0056D6E0`:
-/// high bridges write `0`, accepted Tube endpoints write `1`. The historical
-/// `Low` Rust name is retained for compatibility. `MapClass__FindBridgeRecord`
-/// skips non-zero kinds, so callers must choose high-only vs all-record use.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Default,
-)]
-pub enum BridgeRecordKind {
-    #[default]
-    High,
-    Low,
-}
-
-/// A bridge's map-load endpoint pair for zone connectivity.
-/// High records retain the matching theater tiles found by the map-load walk;
-/// low records retain their tube-span endpoints.
-/// Mirrors gamemd.exe BridgeRecord at MapClass+0x54 (16 bytes each).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct BridgeEndpointRecord {
-    /// First endpoint discovered by the record builder.
-    pub endpoint_a: (u16, u16),
-    /// Matching far endpoint discovered by the record builder.
-    pub endpoint_b: (u16, u16),
-    /// Whether the bridge is traversable (false = destroyed).
-    pub active: bool,
-    /// High vs low bridge record kind.
-    #[serde(default)]
-    pub bridge_kind: BridgeRecordKind,
-}
-
-impl BridgeEndpointRecord {
-    pub fn is_high(&self) -> bool {
-        self.bridge_kind == BridgeRecordKind::High
-    }
-}
+pub use crate::sim::sim_geo::{BridgeEndpointRecord, BridgeRecordKind};
 
 /// Map-wide bridge state that CellClass does not hold: the MapClass+0x54
 /// record vector, its source Map Size, and the two rules/scenario constants
@@ -332,7 +299,7 @@ impl BridgeRuntimeState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn test_set_endpoint_records(&mut self, records: Vec<BridgeEndpointRecord>) {
+    pub fn test_set_endpoint_records(&mut self, records: Vec<BridgeEndpointRecord>) {
         self.endpoint_records = records;
     }
 
@@ -342,10 +309,67 @@ impl BridgeRuntimeState {
         &self.endpoint_records
     }
 
-    pub(crate) fn native_zone_source_size(&self) -> Option<(i32, i32)> {
+    pub fn native_zone_source_size(&self) -> Option<(i32, i32)> {
         self.native_zone_source_size
     }
 }
 
-#[cfg(all(test, tests_sim_a_b))]
+#[cfg(all(test, tests_sim_bridge))]
 mod tests;
+
+#[cfg(all(test, tests_sim_bridge))]
+#[path = "bridge_repair_zones_tests.rs"]
+mod bridge_repair_zones_tests;
+
+#[cfg(all(test, tests_sim_bridge))]
+mod tube_hierarchy_native_tests {
+    use crate::map::resolved_terrain::{ResolvedTerrainCell, ResolvedTerrainGrid, zone_class};
+    use crate::rules::locomotor_type::MovementZone;
+    use crate::rules::terrain_rules::LandType;
+    use crate::sim::bridge_state::{BridgeEndpointRecord, BridgeRecordKind};
+    use crate::sim::pathfinding::PathGrid;
+    use crate::sim::pathfinding::zone_build::hierarchy::*;
+    use crate::sim::pathfinding::zone_build::*;
+    use crate::sim::pathfinding::zone_hierarchy::{ZoneHierarchy, ZoneLevelGraph};
+    use crate::sim::pathfinding::zone_map::ZoneId;
+
+    fn redirect_terrain(
+        width: u16,
+        height: u16,
+        bridge_set_start: Option<u16>,
+        wood_bridge_set_start: Option<u16>,
+        mut configure: impl FnMut(&mut ResolvedTerrainCell),
+    ) -> ResolvedTerrainGrid {
+        let mut cells = Vec::with_capacity(usize::from(width) * usize::from(height));
+        for ry in 0..height {
+            for rx in 0..width {
+                let mut cell = ResolvedTerrainCell {
+                    tileset_index: None,
+                    land_type: LandType::Clear.as_index(),
+                    zone_type: zone_class::GROUND,
+                    base_land_type: LandType::Clear.as_index(),
+                    ..crate::map::resolved_terrain::test_flat_cell(rx, ry)
+                };
+                configure(&mut cell);
+                cells.push(cell);
+            }
+        }
+        let mut grid = ResolvedTerrainGrid::from_cells(width, height, cells);
+        grid.test_set_high_bridge_set_starts(bridge_set_start, wood_bridge_set_start);
+        grid
+    }
+
+    fn assert_zero_edge(graph: &ZoneLevelGraph, a: (u16, u16), b: (u16, u16)) {
+        let za = graph.zone_at(a.0, a.1);
+        let zb = graph.zone_at(b.0, b.1);
+        assert!(
+            graph
+                .edges(za)
+                .iter()
+                .any(|edge| edge.neighbor == zb && edge.flag == 0),
+            "missing flag-0 edge {a:?} zone {za} -> {b:?} zone {zb}"
+        );
+    }
+
+    include!("tube_hierarchy_native_tests.rs");
+}

@@ -283,6 +283,11 @@ pub(crate) struct FirerFacts {
     /// (`ext_modules::modifiers`), read where Phobos' DisableWeapons hook
     /// 0x6FC0C5 answers.
     pub module_weapons_disabled: bool,
+    /// Phobos `OpenTopped.CheckTransportDisableWeapons`: the firer is in an
+    /// open-topped transport whose own weapons are disabled (AttachEffect
+    /// `DisableWeapons`, a Wasm module or the Ares timer). The hook answers
+    /// OutOfRange after T32/T33 and before T34.
+    pub transporter_weapons_disabled: bool,
     /// `+0x504` and, for a Unit, `+0x6D8` DeathFrameCounter (vt+0x37C).
     pub emp_remaining: i32,
     pub death_frame_counter: i32,
@@ -374,6 +379,7 @@ impl Default for FirerFacts {
             z: 0,
             weapons_disabled: false,
             module_weapons_disabled: false,
+            transporter_weapons_disabled: false,
             emp_remaining: 0,
             death_frame_counter: -1,
             webbed: false,
@@ -487,8 +493,13 @@ impl Default for FirerTypeFacts {
 /// Ares TechnoClass_CanFire_IvanBomb (Ares.dll 10056C60, hook 0x6FCBAD,
 /// between the two stock bomb gates): a BombDisarm warhead may not fire at a
 /// bomb that is not `IvanBomb.Detachable` (ILLEGAL, `0x6FCBBE`).
-fn ares_bomb_fixed(ares: bool, bomb_disarm: bool, target: &TargetFacts) -> bool {
-    ares && bomb_disarm && target.bomb_fixed
+fn ares_bomb_fixed(
+    ares: bool,
+    bomb_disarm: bool,
+    target: &TargetFacts,
+    query: &mut impl FireQuery,
+) -> bool {
+    ares && bomb_disarm && query.target_bomb_fixed(target.bomb_fixed)
 }
 
 /// The target's fields (techno fields are read only for a techno target).
@@ -584,8 +595,12 @@ impl Default for TargetTypeFacts {
 pub(crate) struct FireFacts {
     /// [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
     pub ares: bool,
-    /// [`RuleSet::npatch`](crate::rules::ruleset::RuleSet::npatch).
-    pub npatch: bool,
+    /// [`RuleSet::refuses_shore_trees_to_submerged`](crate::rules::ruleset::RuleSet::refuses_shore_trees_to_submerged).
+    pub refuses_shore_trees: bool,
+    /// [`RuleSet::refuses_naval_targeting_on_water`](crate::rules::ruleset::RuleSet::refuses_naval_targeting_on_water).
+    pub refuses_naval_targeting_cells: bool,
+    /// [`RuleSet::refuses_crashing_techno`](crate::rules::ruleset::RuleSet::refuses_crashing_techno).
+    pub refuses_crashing: bool,
     /// [`RuleSet::kratos`](crate::rules::ruleset::RuleSet::kratos).
     pub kratos: bool,
     /// [`RuleSet::phobos`](crate::rules::ruleset::RuleSet::phobos).
@@ -669,6 +684,59 @@ pub(crate) trait FireQuery {
     fn occupants(&mut self) -> i32;
     /// Building vt+0x350 Is_Operational_For_Output (B5).
     fn operational(&mut self) -> bool;
+    /// Whether the firer's owner house is human (`T16`, only asked when target
+    /// is Iron Curtained). Defaults to `fallback` for synthetic test queries.
+    fn firer_owner_is_human(&mut self, fallback: bool) -> bool {
+        fallback
+    }
+    /// Whether the firer has a live active wave link (`T37`/`T42`/`T46`, only
+    /// asked for sonic weapons or active Magnetron beams).
+    fn firer_wave_live(&mut self, fallback: bool) -> bool {
+        fallback
+    }
+    /// Whether an Ares Prism supporter breaks support (`B6`, only asked when
+    /// `facts.ares && firer.delayed_fire_counter > 0`).
+    fn firer_prism_breaks_support(&mut self, fallback: bool) -> bool {
+        fallback
+    }
+    /// Whether an Ares turreted non-Gattling unit's `SelectWeapon(NULL)` has a
+    /// `Temporal=` warhead (`U10`, only asked when `facts.ares && firer.navcom`).
+    fn firer_temporal_gunner_weapon(&mut self, fallback: bool) -> bool {
+        fallback
+    }
+    /// `Damage + AmbientDamage` of `GetWeapon(index)` ([`weapon_value`]),
+    /// letting the world read the damage fields directly without building full
+    /// `WeaponFacts` (warhead/projectile/armor interaction) for slots only
+    /// inspected by `GetWeaponDamageValue(-1)`.
+    fn weapon_damage(&mut self, index: i32) -> Option<i32> {
+        self.weapon(index)
+            .map(|weapon| weapon.damage.wrapping_add(weapon.ambient_damage))
+    }
+    /// `|firer.z - target.z|` in leptons (`T59`, only asked for `Parasite=`
+    /// warheads across different bridge levels).
+    fn bridge_parasite_z_gap(&mut self, firer_z: i32, target_z: i32) -> i32 {
+        firer_z.wrapping_sub(target_z).wrapping_abs()
+    }
+    /// Whether the target is tethered (`T18`, only asked when
+    /// `target_type.balloon_hover`).
+    fn target_tethered(&mut self, fallback: bool) -> bool {
+        fallback
+    }
+    /// Whether the target is immune to psionics (`T26`/`T27`, only asked for
+    /// `Psychedelic=` warheads).
+    fn target_immune_to_psionics(&mut self, fallback: bool) -> bool {
+        fallback
+    }
+    /// Whether the target carries an Ivan bomb (`I9`, `T56`, only asked for
+    /// `IvanBomb=` or `BombDisarm=` warheads).
+    fn target_bomb(&mut self, fallback: bool) -> bool {
+        fallback
+    }
+    /// Whether an Ares `BombDisarm=` weapon faces an undetachable bomb (`T56`,
+    /// only asked when `facts.ares && warhead.bomb_disarm`).
+    fn target_bomb_fixed(&mut self, fallback: bool) -> bool {
+        fallback
+    }
 }
 
 /// GetFireError through the firer's class override.
@@ -768,7 +836,7 @@ fn unit(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> Fir
     // a `Temporal=` warhead (0x00741210), so an IFV moves and fires its other
     // gunner weapons.
     let warping = if facts.ares {
-        firer.temporal_gunner_weapon
+        firer.navcom && query.firer_temporal_gunner_weapon(firer.temporal_gunner_weapon)
     } else {
         firer.temporal.is_some()
     };
@@ -863,7 +931,7 @@ fn infantry(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) ->
         // I9 `0x0051CB2E`: any bombed object, not only a techno (T56).
         if weapon.warhead.is_some_and(|warhead| warhead.ivan_bomb)
             && target.kind.is_object()
-            && target.bomb
+            && query.target_bomb(target.bomb)
         {
             return FireError::Illegal;
         }
@@ -901,7 +969,8 @@ fn building(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) ->
     // countdown signed, and spares a charging BreakSupport supporter, which
     // may still turn master.
     let counting_down = if facts.ares {
-        firer.delayed_fire_counter > 0 && !firer.prism_breaks_support
+        firer.delayed_fire_counter > 0
+            && !query.firer_prism_breaks_support(firer.prism_breaks_support)
     } else {
         firer.delayed_fire_counter != 0
     };
@@ -960,11 +1029,11 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     if kind == FireTargetKind::None || firer.enslaved {
         return Illegal;
     }
-    // Phobos TechnoClass_GetFireError_DisableWeapons (hook 0x6FC0C5) answers
-    // Rearm for its effects' `DisableWeapons`; VERA reads only the Wasm
-    // module modifier there (the Phobos flag's residual is in
-    // `attach_effect::stats`). Its `IsAttackedByLocomotor` exception has no
-    // producer in VERA, so it never applies.
+    // Phobos `TechnoClass_GetFireError_DisableWeapons` (hook 0x6FC0C5) answers
+    // Rearm for its effects' `DisableWeapons`; the world turns the active Phobos
+    // stat into this fact beside the Wasm module modifier. The
+    // `IsAttackedByLocomotor` exception has no producer in VERA, so it never
+    // applies.
     if firer.module_weapons_disabled {
         return Rearm;
     }
@@ -999,12 +1068,12 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         if target.in_limbo
             // NPATCH (#2963): a crash-latched wreck stays IsAlive until its
             // impact, but it is no target for a new shot.
-            || (facts.npatch && target.crashing)
+            || (facts.refuses_crashing && target.crashing)
             || (firer.berserk && target_type.berserk_friendly)
             || (firer_type.natural && target_type.unnatural)
             || target.chrono_warp_latch
             // T16: a computer house never fires at the Iron Curtain.
-            || (!firer.owner_is_human && target.iron_curtained)
+            || (target.iron_curtained && !query.firer_owner_is_human(firer.owner_is_human))
         {
             return Illegal;
         }
@@ -1017,13 +1086,16 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
             return Cant;
         }
         // T18 `0x006FC2A3`: a tethered balloon.
-        if target.tethered && target_type.balloon_hover && !query.high_flying() {
+        if target_type.balloon_hover
+            && query.target_tethered(target.tethered)
+            && !query.high_flying()
+        {
             return Illegal;
         }
     }
     // T19 `0x006FC2D2`. NPATCH (#2963) also refuses while the crash latch is
     // still held; native tests `+0x8D` (falling) alone.
-    if firer.falling || (facts.npatch && firer.crashing) {
+    if firer.falling || (facts.refuses_crashing && firer.crashing) {
         return Illegal;
     }
     // T20 `0x006FC2E0`: EMP (vt+0x37C; a Unit also while its death frames
@@ -1108,7 +1180,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     // T26/T27 `0x006FC3F4`: gas.
     if warhead.psychedelic
         && kind.is_techno()
-        && (target_type.immune_to_psionics || target.bunkered)
+        && (query.target_immune_to_psionics(target_type.immune_to_psionics) || target.bunkered)
     {
         return Illegal;
     }
@@ -1139,6 +1211,13 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     {
         return Illegal;
     }
+    // Phobos `TechnoClass_CanFire_OpenTopped` (`Hooks.Firing.cpp:502`, hook
+    // `0x6FC5C7`): an open-topped passenger cannot fire while the transport's
+    // weapons are disabled. The hook runs after T32/T33 and before T34, so it
+    // answers OutOfRange rather than the earlier Illegal.
+    if firer.in_open_transport && firer.transporter_weapons_disabled && weapon.warhead.is_some() {
+        return Range;
+    }
     // T34 `0x006FC5D5`: only Chrono shots join an erase.
     if kind.is_techno() && weapon.warhead.is_some() && target.warped_out && !warhead.temporal {
         return Illegal;
@@ -1164,7 +1243,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     let other_index = if facts.weapon_index == 0 { 1 } else { 0 };
     if query
         .weapon(other_index)
-        .is_some_and(|other| effect_live(&other, firer))
+        .is_some_and(|other| effect_live(&other, firer, query))
     {
         return Cant;
     }
@@ -1216,7 +1295,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         // Object target, so the Cell-only refusal never reached it and a
         // submerged LandTargeting=1 unit shelled shore trees. Native T41 reads
         // the cell's land type only for a Cell target.
-        if facts.npatch
+        if facts.refuses_shore_trees
             && kind == FireTargetKind::Object
             && query
                 .target_cell()
@@ -1232,7 +1311,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         // LandTargeting (`+0x604`), so the force-attack was admitted. The
         // type is read, not the selector: the selector answers -1 for every
         // non-Techno target, whatever the firer.
-        if facts.npatch
+        if facts.refuses_naval_targeting_cells
             && kind == FireTargetKind::Cell
             && (target.land_type == LAND_WATER || target.land_type == LAND_BEACH)
             && firer_type.naval_targeting == 6
@@ -1245,7 +1324,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     if weapon.is_mag_beam
         && kind != FireTargetKind::Building
         && (firer.locomotor_target == Link::Target
-            || (firer.locomotor_target == Link::Other && firer.wave_live))
+            || (firer.locomotor_target == Link::Other && query.firer_wave_live(firer.wave_live)))
     {
         return Rearm;
     }
@@ -1277,7 +1356,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         return Rearm;
     }
     // T46 `0x006FC981`: this slot's own continuous effect.
-    if effect_live(&weapon, firer) {
+    if effect_live(&weapon, firer, query) {
         return Rearm;
     }
     // T47 `0x006FCA0D`: -1 is unlimited.
@@ -1323,9 +1402,9 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         if (warhead.parasite && target.iron_curtained)
             || (warhead.mind_control && !query.can_capture())
             || warhead.armor_rejects_fire
-            || (warhead.bomb_disarm && !target.bomb)
-            || ares_bomb_fixed(facts.ares, warhead.bomb_disarm, &target)
-            || (warhead.ivan_bomb && target.bomb)
+            || (warhead.bomb_disarm && !query.target_bomb(target.bomb))
+            || ares_bomb_fixed(facts.ares, warhead.bomb_disarm, &target, query)
+            || (warhead.ivan_bomb && query.target_bomb(target.bomb))
             || target.sinking
         {
             return Illegal;
@@ -1355,7 +1434,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
                 return Illegal;
             }
             if warhead.parasite
-                && firer.z.wrapping_sub(target.z).wrapping_abs()
+                && query.bridge_parasite_z_gap(firer.z, target.z)
                     > 2 * crate::util::lepton::GROUND_LEVEL_HEIGHT_LEPTONS
             {
                 return Illegal;
@@ -1392,11 +1471,11 @@ fn bridge_cells_between(query: &mut impl FireQuery) -> bool {
 }
 
 /// A weapon's continuous effect is still alive on the firer (T37, T46).
-fn effect_live(weapon: &WeaponFacts, firer: &FirerFacts) -> bool {
+fn effect_live(weapon: &WeaponFacts, firer: &FirerFacts, query: &mut impl FireQuery) -> bool {
     (weapon.use_fire_particles && firer.fire_particles_live)
         || (weapon.is_railgun && firer.railgun_particles_live)
         || (weapon.use_spark_particles && firer.spark_particles_live)
-        || (weapon.is_sonic && firer.wave_live)
+        || (weapon.is_sonic && query.firer_wave_live(firer.wave_live))
 }
 
 /// `0x006F3970` with -1, through GetFireError's weapon query (a garrison
@@ -1406,11 +1485,7 @@ pub(crate) fn weapon_value(facts: &FireFacts, query: &mut impl FireQuery) -> i32
         facts.firer_type.turret_count,
         facts.firer_type.is_gattling,
         facts.firer.current_weapon,
-        |slot| {
-            query
-                .weapon(slot)
-                .map(|weapon| weapon.damage.wrapping_add(weapon.ambient_damage))
-        },
+        |slot| query.weapon_damage(slot),
     )
 }
 

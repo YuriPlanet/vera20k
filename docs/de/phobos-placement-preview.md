@@ -2,15 +2,21 @@
 layout: default
 title: "Optionale Phobos-Platzierungsvorschau"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optionale Phobos-Platzierungsvorschau
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, um die Grafik eines Gebäudes auf dem Platzierungsraster zu zeichnen. Die Funktion folgt den Phobos `BuildingTypeExt`-Platzierungsfeldern und ihren beiden Hooks: `TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A` (`src/Ext/BuildingType/Hooks.cpp`) und `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`.
+Dieses Phobos-Merkmal ist in jedem Build enthalten. Mit seinen Schlüsseln in
+den Regeln des Spiels zeichnet es die Grafik eines Gebäudes auf dem
+Platzierungsraster. Die Funktion folgt den Phobos `BuildingTypeExt`-Platzierungsfeldern und ihren beiden Hooks: `TacticalClass_DrawPlacement_PlacementPreview @ 0x6D528A` (`src/Ext/BuildingType/Hooks.cpp`) und `CellClass_Draw_It_SetPlacementGridTranslucency @ 0x47EFAE`.
 
-Die Vorschau benötigt drei Schalter gleichzeitig: den globalen Regel `[AudioVisual] PlacementPreview=yes`, den Client `[Phobos] ShowPlacementPreview=yes` und den eigenen Gebäudetyp `PlacementPreview=yes` (Standard: ja).
+Die Vorschau benötigt drei Schalter gleichzeitig: den globalen Regel `[AudioVisual] PlacementPreview=yes`, den Client `[Phobos] ShowPlacementPreview=yes` und den eigenen Gebäudetyp `PlacementPreview=yes` (Standard: ja), in einem Spiel, in dem Phobos läuft ([Phobos](phobos.md#the-phobos-switch)).
 
 ```ini
 [Phobos]                          ; RA2MD.INI, imported into VERA.INI
@@ -33,6 +39,10 @@ PlacementPreview.Translucency=          ; 0|25|50|75; unset inherits the global
 ```
 
 Die oben genannten b36-Namen ersetzen die älteren `BuildingPlacementGrid.TranslucentLevel`, `BuildingPlacementPreview.DefaultTranslucentLevel`, `PlacementPreview.Show` und `PlacementPreview.TranslucentLevel`. Es werden nur die b36-Schlüssel gelesen. `ShowBuildingPlacementPreview` wird ebenfalls durch `ShowPlacementPreview` ersetzt.
+
+## Testszenario
+
+`tests/maps/phobos-placement-preview.map` ist eine interaktive Szene mit einem menschlichen MCV und einer `GAPOWR`-Ausnahme `PlacementPreview.Translucency=25`. MCV entfalten, dann einen `GAPOWR` platzieren: Der Geist hat 75 % Deckkraft (global 50 %), und das Raster hat bei aktivem Client-Schalter 75 % Deckkraft. Die Karte stammt aus der Tint-Szene und wird nicht von `tools.scale_map` erzeugt; siehe `tests/maps/phobos-placement-preview.md`.
 
 ## Bild und Palette
 

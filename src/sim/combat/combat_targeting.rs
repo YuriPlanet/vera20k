@@ -50,7 +50,7 @@ use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -64,7 +64,7 @@ use crate::util::native_x87::{
 /// ([`super::combat_weapon::is_occupied`]), read in Phase 1. Its weapon is
 /// GetWeapon's, read live ([`super::combat_weapon::get_weapon`]).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct GarrisonSnapshot {
+pub struct GarrisonSnapshot {
     /// `+0x69C`, the firing occupant's index: the shot's muzzle port.
     pub fire_index: i32,
     /// GetROF's divisor: all occupants (+0x694), or just the anti-air crew
@@ -75,7 +75,7 @@ pub(crate) struct GarrisonSnapshot {
 /// Snapshot of an attacker's state for target scanning.
 /// Extracted to avoid borrow conflicts during entity iteration.
 #[derive(Clone, Copy)]
-pub(crate) struct AttackerSnapshot {
+pub struct AttackerSnapshot {
     pub stable_id: u64,
     pub owner: InternedId,
     pub category: EntityCategory,
@@ -278,6 +278,7 @@ pub(crate) fn retaliation_weapon_index(
 pub(crate) fn should_retaliate(
     occupancy: &crate::sim::occupancy::OccupancyGrid,
     entity_store: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     string_interner: &StringInterner,
@@ -286,7 +287,7 @@ pub(crate) fn should_retaliate(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -327,7 +328,7 @@ pub(crate) fn should_retaliate(
     }
     if !victim_type.can_retaliate
         || victim.seldom.slave.owner().is_some()
-        || victim.slave_manager().is_some()
+        || slave_managers.get(victim_id).is_some()
     {
         return false;
     }
@@ -506,7 +507,11 @@ pub(crate) fn should_retaliate(
         .is_none_or(|warhead| {
             // Ares 3.0 hook100543E0 replaces only this original threshold
             // with the independently retained Retaliate flag.
-            warhead.interaction(source_type.armor_id()).can_retaliate()
+            warhead
+                .interaction(crate::sim::shield::warhead_armor_for_target(
+                    interner, rules, source, warhead,
+                ))
+                .can_retaliate()
         })
 }
 

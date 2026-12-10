@@ -274,6 +274,7 @@ fn transferred_held_infantry_uses_its_owner_for_rates_and_survives_restore() {
     restored.resolve_type_handles(&rules);
     crate::sim::production::validate_restored_factory_state(
         &restored.substrate.entities,
+        &restored.substrate.slave_managers,
         &restored.interner,
         &restored.production,
         &rules,

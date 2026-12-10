@@ -45,11 +45,7 @@ pub(crate) fn manager_state_fixture() -> (Simulation, u64) {
     let spawn_type = sim.intern("HORNET");
     let id = sim.substrate.allocate_stable_id();
     let mut entity = GameEntity::test_default(id, "SMIN", "Americans", 4, 5);
-    entity.install_miner(Box::new(Miner::new(
-        MinerKind::War,
-        &MinerConfig::default(),
-        40,
-    )));
+    let miner = Miner::new(MinerKind::War, &MinerConfig::default(), 40);
     entity.install_capture_manager(Box::new(CaptureManagerState::with_victims_for_test(
         3,
         false,
@@ -59,15 +55,11 @@ pub(crate) fn manager_state_fixture() -> (Simulation, u64) {
         spawn_type,
         Vec::new(),
     )));
-    entity.install_slave_manager(Box::new(SlaveManager::new(
-        slave_type,
-        [None, None],
-        500,
-        25,
-        7,
-    )));
     entity.install_cloak(Some(Box::new(CloakRuntime::new(0))));
     sim.substrate.entities.insert(entity);
+    sim.substrate.install_miner_record(id, miner);
+    sim.substrate
+        .install_slave_manager_record(id, SlaveManager::new(slave_type, [None, None], 500, 25, 7));
     sim.bombs
         .insert_for_test(id, Bomb::for_test(Some(id), house, 5, 50));
     super::adopt_manager_caches_for_test(&mut sim);
@@ -117,5 +109,4 @@ mod house_state_tests;
 mod lifecycle_and_occupancy_tests;
 mod map_restore_tests;
 mod object_state_tests;
-mod player_load_retail_tests;
 mod references_tests;

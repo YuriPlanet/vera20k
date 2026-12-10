@@ -94,13 +94,16 @@ artwork and future files in `art/branding/` — is **All Rights Reserved** and i
 under the GPLv3 (or CC BY-NC-SA 4.0). Copyright © 2026 Halvor Nikolai Rusten. This covers:
 
 - `docs/images/new-conscirpt-hero-image.png` and `docs/images/social-preview.jpg` (project banners);
-- `android/vera-activity/src/main/res/mipmap-*/ic_launcher_vera*.png` (Android VERA launcher icons);
-- `android/vera-activity/src/main/res/drawable-nodpi/splash_hero.jpg` (Android splash hero image);
+- in the [Android shell](https://github.com/YuriPlanet/vera20k-shell), its
+  `android/vera-activity/src/main/res/mipmap-*/ic_launcher_vera*.png` (Android VERA launcher
+  icons) and `android/vera-activity/src/main/res/drawable-nodpi/splash_hero.jpg` (Android splash
+  hero image);
 - any future standalone VERA20K branding artwork placed in `art/branding/`.
 
 Without asking, you may:
 
-- keep these standalone files in verbatim copies of this repository;
+- keep these standalone files in verbatim copies of this repository or of the Android shell
+  repository;
 - keep them in unchanged official VERA20K builds shared free of charge;
 - display them in news, reviews, videos, streams, guides and mod pages that refer truthfully to
   VERA20K.
@@ -110,14 +113,18 @@ standalone branding files in any fork, modified build, repack, commercial produc
 website or third-party service. **Forks and modified builds must replace these files with their
 own artwork (or remove references to them) before distributing.**
 
-The three desktop branding PNGs compiled directly into the Rust executable —
+The desktop branding PNGs and icons compiled into the Rust executables —
 `src/app/title_bar_logo.png` and `src/app/title_bar_logo@2x.png` (copyright © 2026 Halvor
-Nikolai Rusten), and `src/app/vera_icon.png` (contributed by jamesulip, incorporating VERA20K's
-brand artwork) — remain part of the GPLv3 source tree so the desktop program stays cleanly
-self-contained under the GPLv3. **However, the GPLv3 grants no trademark or branding rights**
-(see [The VERA20K name](#the-vera20k-name) and [Additional terms](#additional-terms)): forks and
-modified desktop builds must replace those PNGs with their own artwork (or remove their use)
-before distributing so the build is not presented as VERA20K.
+Nikolai Rusten), `src/app/vera_icon.png` (contributed by jamesulip, incorporating VERA20K's
+brand artwork), and the desktop launcher's `integrations/launcher/public/assets/title_logo.png`,
+`integrations/launcher/public/assets/vera_icon.png` and `integrations/launcher/src-tauri/icons/*`
+(copyright © 2026 Halvor Nikolai Rusten) — remain part of the GPLv3 source tree so the desktop
+programs stay cleanly self-contained under the GPLv3. **However, the GPLv3 grants no trademark or
+branding rights** (see [The VERA20K name](#the-vera20k-name) and
+[Additional terms](#additional-terms)): forks and modified desktop builds must replace those files
+with their own artwork (or remove their use) before distributing so the build is not presented as
+VERA20K. Third-party media and libraries bundled in the desktop launcher are credited in
+[integrations/launcher/THIRD_PARTY_NOTICES.md](integrations/launcher/THIRD_PARTY_NOTICES.md).
 
 ## VERA20K's own art
 
@@ -132,8 +139,8 @@ GPLv3:
 - It gives you no right to the VERA20K name or logo as trademarks.
 
 Art you contribute to `art/` (outside `art/branding/`) is licensed on the same terms. The retail
-red-star app icon (`.github/release/icon.png`, `.github/release/windows/vera20k.ico` and
-`android/vera-activity/src/main/res/mipmap-*/ic_launcher_retail*.png`) and game screenshots show
+red-star app icon (`.github/release/icon.png`, `.github/release/windows/vera20k.ico` and the
+Android shell's `ic_launcher_retail*.png`) and game screenshots show
 Electronic Arts' game art and are separate from VERA20K's own branding and art.
 
 ## Code from Ares

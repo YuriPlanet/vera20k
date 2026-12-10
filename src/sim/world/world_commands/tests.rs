@@ -211,12 +211,15 @@ fn stop_admits_a_live_actor_at_zero_strength() {
         "HARV",
         &rules,
     );
+    sim.substrate.install_miner_record(
+        42,
+        crate::sim::miner::Miner::new(
+            crate::sim::miner::MinerKind::War,
+            &crate::sim::miner::MinerConfig::default(),
+            40,
+        ),
+    );
     let miner = sim.substrate.entities.get_mut(42).unwrap();
-    miner.install_miner(Box::new(crate::sim::miner::Miner::new(
-        crate::sim::miner::MinerKind::War,
-        &crate::sim::miner::MinerConfig::default(),
-        40,
-    )));
     miner.health = crate::sim::combat::Health::new(0);
     sim.substrate
         .mission_assign_exact(42, MissionId::from_known(MissionType::Harvest), 0)
@@ -474,4 +477,57 @@ fn idle_record_rejects_unmapped_issuer_and_out_of_range_identifier() {
         .register(HouseState::new(issuer, 0, None, true, 0, 10));
     assert!(encode_stop_record(&sim.session, &sim.houses, issuer, i32::MAX as u64).is_some());
     assert!(encode_stop_record(&sim.session, &sim.houses, issuer, i32::MAX as u64 + 1).is_none());
+}
+
+/// ARCHIVE (`0x004C6DAA`, event 0x1E) natively stores an archive on an
+/// object already Selling, so a Construction Yard sold and then undeployed
+/// goes both ways. VERA's Fix Original Gameplay Bugs refuses it as Ares's
+/// `Networking_RespondToEvent_Selling` (hook `0x4C6DDB`) does; off, the
+/// archive is stored as natively.
+#[test]
+fn fix_original_bugs_refuses_an_archive_to_an_object_being_sold() {
+    use crate::sim::house_state::HouseState;
+    use crate::sim::mission::MissionType;
+    for (fix, stored) in [(false, true), (true, false)] {
+        let ini = IniFile::from_str(&format!(
+            "[General]\nFixOriginalBugs={}\n[VehicleTypes]\n0=AMCV\n\
+             [AMCV]\nStrength=1000\nSpeed=4\n",
+            if fix { "yes" } else { "no" }
+        ));
+        let rules = RuleSet::from_ini(&ini).expect("amcv rules");
+        assert_eq!(rules.refuses_selling_archive(), fix);
+        let mut sim = Simulation::new();
+        let owner = sim.intern("Americans");
+        sim.houses
+            .register(HouseState::new(owner, 0, None, true, 0, 10));
+        for sid in [42, 43] {
+            spawn_rule_backed_unit(
+                &mut sim.substrate.entities,
+                &mut sim.interner,
+                sim.session.binary_frame(),
+                sid,
+                "AMCV",
+                &rules,
+            );
+        }
+        sim.substrate
+            .entities
+            .get_mut(42)
+            .unwrap()
+            .mission
+            .set_current_for_test(MissionId::from_known(MissionType::Selling), 0);
+        sim.apply_command(
+            "Americans",
+            &Command::ArchiveObject {
+                entity_id: 42,
+                target_id: 43,
+            },
+            Some(&rules),
+        );
+        assert_eq!(
+            sim.substrate.entities.get(42).unwrap().archive_target(),
+            stored.then_some(combat::TargetKind::Entity(43)),
+            "fix={fix}"
+        );
+    }
 }

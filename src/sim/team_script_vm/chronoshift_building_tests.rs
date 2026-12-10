@@ -2,6 +2,8 @@
 //! Adapted from the author's ra2-mono action-56 primary-House/building-selector
 //! scenario and charge/pair tests, contributed under VERA's GPLv3.
 
+use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use serde_json::{Value, json};
 
 use super::{OWNER, Replay, replay};
@@ -10,7 +12,7 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::{TeamAiDefinitionSource, TeamAiIniRegistry};
 use crate::sim::house_state::HouseState;
 use crate::sim::superweapon::SuperWeaponInstance;
-use crate::sim::superweapon::ai_fire::{AI_FIRE_LOG, AiFireEvent};
+use crate::sim::superweapon::ai_fires_during_for_test;
 use crate::sim::team_script_vm::{
     TeamScriptAction, TeamScriptDefinition, TeamScriptVm, TeamTarget,
 };
@@ -31,26 +33,24 @@ fn action56_paid_pair_settles_the_shared_wallet_once_after_destination() {
             .find(|sw| sw.kind == crate::rules::superweapon_type::SuperWeaponKind::ChronoSphere)
             .unwrap()
             .money_amount = amount;
-        let owner = scene.sim.interner.get(OWNER).unwrap();
-        let source_id = scene.sim.interner.get("SW3").unwrap();
-        crate::sim::superweapon::trigger_grant_super(
-            &scene.sim.interner,
-            &scene.sim.session,
-            &mut scene.sim.substrate,
-            &scene.sim.houses,
-            &mut scene.sim.super_weapons,
-            &scene.rules,
-            owner,
-            source_id,
-            false,
-        );
-        crate::sim::credit_income::add_credits(&mut scene.sim.houses, owner, 1000);
+        let owner = scene.sim.interner().get(OWNER).unwrap();
+        let source_id = scene.sim.interner().get("SW3").unwrap();
+        scene
+            .sim
+            .trigger_grant_super_for_test(&scene.rules, owner, source_id, false);
+        crate::sim::credit_income::add_credits(scene.sim.houses_mut_for_test(), owner, 1000);
         assert_eq!(step(&mut scene).len(), 2);
-        assert_eq!(scene.sim.houses[&owner].economy().credits(), 1000 + amount);
+        assert_eq!(
+            scene.sim.houses()[&owner].economy().credits(),
+            1000 + amount
+        );
         assert!(scene.sim.paid_super_weapon_selection(owner).is_none());
         assert!(!source(&mut scene).is_ready());
         step(&mut scene);
-        assert_eq!(scene.sim.houses[&owner].economy().credits(), 1000 + amount);
+        assert_eq!(
+            scene.sim.houses()[&owner].economy().credits(),
+            1000 + amount
+        );
     }
 }
 
@@ -86,10 +86,11 @@ fn scene_with_members(argument: i32, plant: bool, members: Value) -> Replay {
     let parsed =
         TeamAiIniRegistry::from_sources(&ini, &IniFile::from_str(""), RulePolicy::stock_campaign());
     assert!(parsed.diagnostics.is_empty());
-    let script = scene.sim.team_script_vm.teams[&scene.team].script_id;
+    let script = scene.sim.team_script_vm().vm().teams[&scene.team].script_id;
     scene
         .sim
-        .team_script_vm
+        .team_script_vm_mut()
+        .vm_mut()
         .register_script(TeamScriptDefinition {
             id: script,
             source: TeamAiDefinitionSource::Scenario,
@@ -104,7 +105,8 @@ fn scene_with_members(argument: i32, plant: bool, members: Value) -> Replay {
         });
     scene
         .sim
-        .team_script_vm
+        .team_script_vm_mut()
+        .vm_mut()
         .teams
         .get_mut(&scene.team)
         .unwrap()
@@ -113,28 +115,23 @@ fn scene_with_members(argument: i32, plant: bool, members: Value) -> Replay {
 }
 
 fn step(scene: &mut Replay) -> Vec<(String, (u16, u16))> {
-    AI_FIRE_LOG.set(Some(Vec::new()));
-    scene
-        .sim
-        .team_step_script(scene.team, &scene.rules, None, &mut FrameEffects::default());
-    AI_FIRE_LOG
-        .take()
-        .unwrap()
+    let fired = ai_fires_during_for_test(|| {
+        scene
+            .sim
+            .team_step_script(scene.team, &scene.rules, None, &mut FrameEffects::default())
+    });
+    fired
         .into_iter()
-        .filter_map(|event| match event {
-            AiFireEvent::Fire(id, cell) => Some((scene.sim.interner.resolve(id).to_string(), cell)),
-            _ => None,
-        })
+        .map(|(id, cell)| (scene.sim.interner().resolve(id).to_string(), cell))
         .collect()
 }
 
 fn source(scene: &mut Replay) -> &mut SuperWeaponInstance {
-    let owner = scene.sim.interner.get(OWNER).unwrap();
-    let id = scene.sim.interner.get("SW3").unwrap();
+    let owner = scene.sim.interner().get(OWNER).unwrap();
+    let id = scene.sim.interner().get("SW3").unwrap();
     scene
         .sim
-        .super_weapons
-        .map_mut_for_test()
+        .super_weapons_mut_for_test()
         .get_mut(&owner)
         .unwrap()
         .get_mut(&id)
@@ -142,10 +139,10 @@ fn source(scene: &mut Replay) -> &mut SuperWeaponInstance {
 }
 
 fn add_house(scene: &mut Replay, name: &str) -> crate::sim::intern::InternedId {
-    let id = scene.sim.interner.intern(name);
+    let id = scene.sim.interner_mut_for_test().intern(name);
     scene
         .sim
-        .houses
+        .houses_mut_for_test()
         .register(HouseState::new(id, 2, None, false, 0, 10));
     id
 }
@@ -158,14 +155,15 @@ fn plant(scene: &mut Replay, owner: &str, at: (u16, u16)) -> u64 {
 }
 
 fn set_only_enemy(scene: &mut Replay, only_enemy: bool) {
-    let team_type = scene.sim.team_script_vm.teams[&scene.team]
+    let team_type = scene.sim.team_script_vm().vm().teams[&scene.team]
         .team_type_id
         .unwrap();
     scene
         .sim
-        .team_script_vm
-        .team_type_ini
-        .get_mut(&team_type)
+        .team_script_vm_mut()
+        .vm_mut()
+        .definitions
+        .team_type_ini_mut_for_test(team_type)
         .unwrap()
         .only_target_house_enemy = only_enemy;
 }
@@ -177,7 +175,7 @@ fn action56_runs_from_parsed_script_through_the_real_chrono_pair() {
         step(&mut scene),
         vec![("SW3".into(), (12, 13)), ("SW4".into(), (20, 21))]
     );
-    let state = &scene.sim.team_script_vm.teams[&scene.team];
+    let state = &scene.sim.team_script_vm().vm().teams[&scene.team];
     assert!(state.refusal.is_none());
     assert!(state.advance_pending);
     assert_eq!(state.mission_target, scene.plant.map(TeamTarget::Object));
@@ -185,21 +183,21 @@ fn action56_runs_from_parsed_script_through_the_real_chrono_pair() {
         !source(&mut scene).is_ready(),
         "only the source charge is consumed"
     );
-    let owner = scene.sim.interner.get(OWNER).unwrap();
-    let warp = scene.sim.interner.get("SW4").unwrap();
+    let owner = scene.sim.interner().get(OWNER).unwrap();
+    let warp = scene.sim.interner().get("SW4").unwrap();
     assert!(
-        !scene.sim.super_weapons[&owner][&warp].is_ready(),
+        !scene.sim.super_weapon_store()[&owner][&warp].is_ready(),
         "an uncharged PostClick still executes"
     );
     assert_eq!(
-        scene.sim.super_weapons[&owner][&warp].chrono_cell(),
+        scene.sim.super_weapon_store()[&owner][&warp].chrono_cell(),
         (12, 13)
     );
     assert!(
         step(&mut scene).is_empty(),
         "the next step must not fire the pair again"
     );
-    assert_eq!(scene.sim.team_script_vm.teams[&scene.team].cursor, 1);
+    assert_eq!(scene.sim.team_script_vm().vm().teams[&scene.team].cursor, 1);
 }
 
 #[test]
@@ -210,7 +208,8 @@ fn action56_uses_the_leaders_house_for_both_supers_and_primary_enemy() {
     plant(&mut scene, "Third", (14, 15));
     scene
         .sim
-        .team_script_vm
+        .team_script_vm_mut()
+        .vm_mut()
         .teams
         .get_mut(&scene.team)
         .unwrap()
@@ -219,7 +218,7 @@ fn action56_uses_the_leaders_house_for_both_supers_and_primary_enemy() {
     let events = step(&mut scene);
     assert_eq!(events.last(), Some(&("SW4".into(), (20, 21))));
     assert_eq!(
-        scene.sim.team_script_vm.teams[&scene.team].mission_target,
+        scene.sim.team_script_vm().vm().teams[&scene.team].mission_target,
         scene.plant.map(TeamTarget::Object)
     );
     assert!(!source(&mut scene).is_ready());
@@ -242,13 +241,13 @@ fn action56_missing_building_type_target_or_super_finishes_without_spending() {
                 .super_weapons
                 .retain(|_, sw| sw.kind.native_index() != absent);
         }
-        let rng = scene.sim.scenario_rng.native_state_hex();
+        let rng = scene.sim.scenario_rng().native_state_hex();
         assert!(step(&mut scene).is_empty(), "case {case}");
-        let state = &scene.sim.team_script_vm.teams[&scene.team];
+        let state = &scene.sim.team_script_vm().vm().teams[&scene.team];
         assert!(state.advance_pending, "case {case}");
         assert!(state.refusal.is_none());
         assert!(source(&mut scene).is_ready());
-        assert_eq!(scene.sim.scenario_rng.native_state_hex(), rng);
+        assert_eq!(scene.sim.scenario_rng().native_state_hex(), rng);
     }
 }
 
@@ -259,17 +258,17 @@ fn action56_a_waiting_script_roundtrips_without_extra_action_state() {
     source(&mut scene).set_charge_start_tick_for_test(5000);
     source(&mut scene).set_charge_duration_for_test(100);
     assert!(step(&mut scene).is_empty());
-    assert!(!scene.sim.team_script_vm.teams[&scene.team].advance_pending);
-    let bytes = save_codec::serialize(&scene.sim.team_script_vm).unwrap();
+    assert!(!scene.sim.team_script_vm().vm().teams[&scene.team].advance_pending);
+    let bytes = save_codec::serialize(scene.sim.team_script_vm().vm()).unwrap();
     let restored: TeamScriptVm = save_codec::deserialize(&bytes).unwrap();
     assert_eq!(
         restored.team(scene.team),
-        scene.sim.team_script_vm.team(scene.team)
+        scene.sim.team_script_vm().vm().team(scene.team)
     );
-    scene.sim.team_script_vm = restored;
+    *scene.sim.team_script_vm_mut().vm_mut() = restored;
     source(&mut scene).set_is_ready_for_test(true);
     assert_eq!(step(&mut scene).len(), 2);
-    assert!(scene.sim.team_script_vm.teams[&scene.team].advance_pending);
+    assert!(scene.sim.team_script_vm().vm().teams[&scene.team].advance_pending);
 }
 
 #[test]
@@ -279,10 +278,10 @@ fn action56_does_not_require_a_weapon_or_revealed_target() {
         true,
         json!([{"live": true, "joined": true, "aircraft": false, "rating": 0, "unarmed": true}]),
     );
-    scene.sim.fog = crate::sim::vision::FogState::new(32, 32);
+    *scene.sim.fog_mut_for_test() = crate::sim::vision::FogState::new(32, 32);
     assert_eq!(step(&mut scene).last(), Some(&("SW4".into(), (20, 21))));
     assert_eq!(
-        scene.sim.team_script_vm.teams[&scene.team].mission_target,
+        scene.sim.team_script_vm().vm().teams[&scene.team].mission_target,
         scene.plant.map(TeamTarget::Object)
     );
 }
@@ -294,23 +293,24 @@ fn action56_missing_centre_or_primary_enemy_finishes_safely() {
         if missing_centre {
             scene
                 .sim
-                .team_script_vm
+                .team_script_vm_mut()
+                .vm_mut()
                 .teams
                 .get_mut(&scene.team)
                 .unwrap()
                 .zone = None;
         } else {
-            let owner = scene.sim.interner.get(OWNER).unwrap();
+            let owner = scene.sim.interner().get(OWNER).unwrap();
             scene
                 .sim
-                .houses
+                .houses_mut_for_test()
                 .get_mut(&owner)
                 .unwrap()
                 .set_enemy_house_for_test(None);
             set_only_enemy(&mut scene, true);
         }
         assert!(step(&mut scene).is_empty());
-        assert!(scene.sim.team_script_vm.teams[&scene.team].advance_pending);
+        assert!(scene.sim.team_script_vm().vm().teams[&scene.team].advance_pending);
         assert!(source(&mut scene).is_ready());
     }
 }

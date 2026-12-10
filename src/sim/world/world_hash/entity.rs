@@ -97,6 +97,8 @@ fn hash_mission_leaf(leaf: &crate::sim::mission::MissionLeafState, hasher: &mut 
 pub(super) fn hash_entity_owed(
     entity: &GameEntity,
     hot: crate::sim::entity_store::HotRow,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     frame: u32,
     owed_visits: u32,
@@ -276,7 +278,7 @@ pub(super) fn hash_entity_owed(
         latches.hash(hasher);
     }
     entity.native_unique_id().hash(hasher);
-    if let Some(manager) = entity.slave_manager() {
+    if let Some(manager) = slave_managers.get(entity.stable_id()) {
         b"slave-manager-v209".hash(hasher);
         manager.hash(hasher);
     }
@@ -483,7 +485,6 @@ pub(super) fn hash_entity_owed(
         entity.seldom.ares.ares_self_heal_combat.hash(hasher);
     }
     entity.hash_attach_effects(hasher);
-    #[cfg(feature = "phobos")]
     entity.hash_phobos_attach_effects(hasher);
     // Infantry gameplay reads its class-owned Doing/Stage fields.
     // A restored presentation component is not a second state owner.
@@ -584,6 +585,7 @@ pub(super) fn hash_entity_owed(
     if entity.seldom.crate_multipliers.has_levels() {
         b"upgrade-crate-levels-v1".hash(hasher);
         entity.seldom.crate_multipliers.levels().hash(hasher);
+        entity.seldom.crate_multipliers.extra_levels().hash(hasher);
     }
     entity.berserk.hash(hasher);
     entity
@@ -885,7 +887,7 @@ pub(super) fn hash_entity_owed(
         0u8.hash(hasher);
     }
 
-    if let Some(miner) = entity.miner() {
+    if let Some(miner) = miners.get(entity.stable_id()) {
         1u8.hash(hasher);
         // The FSM cursor retired from this block at the substate-
         // authority flip: it is MissionCom.handler_state, folded by

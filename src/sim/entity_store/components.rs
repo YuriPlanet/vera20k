@@ -276,7 +276,7 @@ impl HotRow {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn clear_move_sound_for_test(&mut self) {
+    pub fn clear_move_sound_for_test(&mut self) {
         self.move_sound = MoveSoundState::default();
     }
 }

@@ -14,7 +14,11 @@ use crate::sim::world::retain_process_state_for_load;
 /// Experience awards an erase gives a Trainable head: the Update's
 /// (`0x0071A917`) and Record_The_Kill's; Ares 1004BBC0 replaces the first.
 fn erase_awards(rules: &RuleSet) -> usize {
-    if rules.ares_form() { 1 } else { 2 }
+    if rules.ares_form() || rules.pays_temporal_erase_once() {
+        1
+    } else {
+        2
+    }
 }
 
 const RULES: &str = "\
@@ -697,13 +701,27 @@ fn native_open_topped_boundary_is_distance_3d() {
 /// victim's House (`0x00702D61`), which also prices the kill's score.
 #[test]
 fn erase_awards_price_each_cost_by_its_house() {
-    let rules = rules_from(
+    erase_awards_scene(false);
+}
+
+/// NPATCH's single award (issue #2942) under Fix Original Gameplay Bugs
+/// without NPatch: the Update's `Add` (`0x0071A917`, no alliance test) is
+/// skipped, and Record_The_Kill's award, priced by the victim's House, is
+/// the whole payment.
+#[test]
+fn fix_original_bugs_pays_a_temporal_erase_once() {
+    erase_awards_scene(true);
+}
+
+fn erase_awards_scene(fix: bool) {
+    let mut rules = rules_from(
         &format!(
             "{RULES}[Countries]\n0=Americans\n1=Russians\n\
          [Americans]\nCostUnitsMult=.5\n[Russians]\nCostInfantryMult=.5\n"
         ),
         ART,
     );
+    rules.general.fix_original_bugs = fix;
     let mut sim = sim(9);
     for house in sim.houses.values_mut() {
         house.project_country_mults(&rules, &sim.interner);
@@ -718,6 +736,8 @@ fn erase_awards_price_each_cost_by_its_house() {
     // its own House, so the remaining award is again Russian and American.
     let awards = if rules.ares_form() {
         &[(750, 450)][..]
+    } else if fix {
+        &[(1500, 450)][..]
     } else {
         &[(750, 450), (1500, 450)][..]
     };

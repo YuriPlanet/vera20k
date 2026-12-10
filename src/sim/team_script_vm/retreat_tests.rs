@@ -1,15 +1,13 @@
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::super::*;
 use super::*;
 use crate::rules::retail_ini_fixture::{retail_battle_rules_for_map, retail_ini};
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
 use crate::sim::components::NavTargetRef;
-use crate::sim::find_nearby_cell::foot_nearby_location;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::snapshot::GameSnapshot;
-use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::FrameEffects;
-use crate::sim::world::retain_process_state_for_load;
 use serde_json::Value;
 
 /// The stock six-member Allied base guard loses four members, then reaches
@@ -43,19 +41,13 @@ fn retail_guard_retreat(ramp: bool) {
         RulePolicy::stock_multiplayer(),
     );
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1302);
-    let owner = sim.interner.intern("Americans");
-    sim.houses
+    let owner = sim.interner_mut_for_test().intern("Americans");
+    sim.houses_mut_for_test()
         .insert_for_test(crate::sim::house_state::HouseState::new(
             owner, 0, None, false, 0, 10,
         ));
-    install_team_ai_registry(
-        &mut sim.interner,
-        &mut sim.team_script_vm,
-        &mut sim.trigger_runtime,
-        &registry,
-        &rules,
-    );
-    sim.session.set_binary_frame_for_test(100);
+    sim.install_team_ai_registry(&registry, &rules);
+    sim.session_mut_for_test().set_binary_frame_for_test(100);
     sim.spawn_object("GAPOWR", "Americans", 5, 5, 0, &rules)
         .unwrap();
     // A nearer armed building must not become the retreat anchor.
@@ -72,29 +64,16 @@ fn retail_guard_retreat(ramp: bool) {
         )
         .unwrap();
     }
-    let definition = sim.interner.get("08DA30EC-G").unwrap();
-    let team = create_team(
-        sim.object_placement_scope_depth(),
-        &sim.interner,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.team_script_vm,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        &mut sim.trigger_runtime,
-        definition,
-        Some(owner),
-        &rules,
-    )
-    .unwrap();
+    let definition = sim.interner().get("08DA30EC-G").unwrap();
+    let team = sim.create_team(definition, Some(owner), &rules).unwrap();
     for _ in 0..6 {
         sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
-        let state = &sim.team_script_vm.teams[&team];
+        let state = &sim.team_script_vm().vm().teams[&team];
         if state.members.len() == 6 && state.formed {
             break;
         }
     }
-    let state = &sim.team_script_vm.teams[&team];
+    let state = &sim.team_script_vm().vm().teams[&team];
     assert_eq!(state.members.len(), 6, "stock TaskForce must be recruited");
     assert!(state.formed && state.has_been_full);
     let casualties: Vec<_> = state
@@ -114,15 +93,15 @@ fn retail_guard_retreat(ramp: bool) {
     }
     // Exercise the production restore seam on its documented seed-zero
     // Scenario cursor and freshly published map hierarchy (native load rebuilds it).
-    sim.map.overlay_grid = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
+    *sim.overlay_grid_mut_for_test() = Some(crate::sim::overlay_grid::OverlayGrid::new(32, 32));
     sim.restore_map_authority_after_snapshot_load(&rules, &overlays, None)
         .unwrap();
-    sim.scenario_rng = crate::sim::rng::SimRng::new(0);
+    *sim.scenario_rng_mut_for_test() = crate::sim::rng::SimRng::new(0);
     // Player load discards active planning (ClearScene6370B0 / TechnoLoad70BF79).
-    sim.reset_planning_after_player_load();
+    sim.reset_planning_after_player_load_for_test();
     let before_rng = rng(&sim);
     let timers = {
-        let state = &sim.team_script_vm.teams[&team];
+        let state = &sim.team_script_vm().vm().teams[&team];
         (state.guard_timer, state.suspend_timer)
     };
     let mut restored = snapshot_copy(&sim, &rules, &overlays);
@@ -130,11 +109,11 @@ fn retail_guard_retreat(ramp: bool) {
     for world in [&mut sim, &mut restored] {
         world.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
         assert_eq!(rng(world), before_rng, "retreat must not draw RNG");
-        let state = &world.team_script_vm.teams[&team];
+        let state = &world.team_script_vm().vm().teams[&team];
         assert_eq!((state.guard_timer, state.suspend_timer), timers);
     }
     assert_same_hash(&sim, &restored);
-    let state = &sim.team_script_vm.teams[&team];
+    let state = &sim.team_script_vm().vm().teams[&team];
     assert_eq!(state.members.len(), 2);
     assert!(state.under_strength && !state.formed);
     let Some(TeamTarget::Cell { x, y }) = state.focus else {
@@ -147,7 +126,7 @@ fn retail_guard_retreat(ramp: bool) {
             "survivors must fall back to their unarmed base: ({x},{y})"
         );
         for member in &state.members {
-            let entity = sim.substrate.entities.get(member.id).unwrap();
+            let entity = sim.entities().get(member.id).unwrap();
             assert_eq!(
                 entity.mission.effective(),
                 MissionId::from_known(MissionType::Move)
@@ -157,7 +136,11 @@ fn retail_guard_retreat(ramp: bool) {
                 Some(NavTargetRef::cell(x as u16, y as u16))
             );
             assert_eq!(
-                sim.team_script_vm.member_team.get(&member.id).copied(),
+                sim.team_script_vm()
+                    .vm()
+                    .member_team
+                    .get(&member.id)
+                    .copied(),
                 Some(team)
             );
         }
@@ -168,7 +151,7 @@ fn retail_guard_retreat(ramp: bool) {
     let mut restored = snapshot_copy(&sim, &rules, &overlays);
     assert_same_hash(&sim, &restored);
     for world in [&mut sim, &mut restored] {
-        let session = &mut world.session;
+        let session = world.session_mut_for_test();
         session.set_binary_frame_for_test(session.binary_frame() + 1);
         world.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
     }
@@ -181,21 +164,14 @@ fn snapshot_copy(
     overlays: &crate::rules::overlay_types::OverlayTypeRegistry,
 ) -> Simulation {
     let bytes = GameSnapshot::save_validated(sim, 0, 0, "retail-guard-retreat", 0);
-    let mut restored = GameSnapshot::load_validated(&bytes, 0, 0, sim.session.map_name())
+    let mut restored = GameSnapshot::load_validated(&bytes, 0, 0, sim.session().map_name())
         .unwrap()
         .sim;
-    retain_process_state_for_load(
-        &mut restored.substrate.raw_cell_occupation,
-        &mut restored.session,
-        &mut restored.main_rng,
-        &mut restored.mapgen_rng,
-        &mut restored.map.resolved_terrain,
-        &mut restored.map.shared_cell_dummy,
-        crate::sim::world::SnapshotProcessState::Live(sim),
-    );
+    restored
+        .retain_player_load_process_for_test(crate::sim::world::SnapshotProcessState::Live(sim));
     restored.restore_after_snapshot_load().unwrap();
     restored.rebuild_caches_after_load(
-        sim.map.resolved_terrain.as_ref().unwrap().clone(),
+        sim.resolved_terrain().unwrap().clone(),
         sim.terrain_speed_config().clone(),
         rules,
     );
@@ -218,14 +194,14 @@ fn assert_same_hash(first: &Simulation, second: &Simulation) {
 
 fn rng(sim: &Simulation) -> [String; 3] {
     [
-        sim.scenario_rng.native_state_hex(),
-        sim.main_rng.native_state_hex(),
-        sim.mapgen_rng.native_state_hex(),
+        sim.scenario_rng().native_state_hex(),
+        sim.main_rng().native_state_hex(),
+        sim.mapgen_rng().native_state_hex(),
     ]
 }
 
 fn set_slopes(sim: &mut Simulation, slope: u8) {
-    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.resolved_terrain_mut_for_test().as_mut().unwrap();
     for y in 0..32 {
         for x in 0..32 {
             terrain.cell_mut_for_test(x, y).unwrap().slope_type = slope;
@@ -273,23 +249,7 @@ fn foot_nearby_matches_original_whole_infantry_and_unit_admission() {
             .unwrap();
         set_slopes(&mut sim, row["slope"].as_u64().unwrap() as u8);
         let before_rng = rng(&sim);
-        let result = foot_nearby_location(
-            sim.playfield_bounds(),
-            sim.object_placement_scope_depth(),
-            &sim.substrate.occupancy,
-            &sim.substrate.raw_cell_occupation,
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.terrain_objects,
-            &sim.session,
-            &sim.debug_tools,
-            &sim.fog,
-            &sim.house_alliances,
-            &sim.team_script_vm,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            sim.map.overlay_grid.as_ref(),
-            &sim.ares_firestorm,
+        let result = sim.foot_nearby_location(
             member,
             pair(&row["source"]),
             pair(&row["target"]),
@@ -314,15 +274,14 @@ fn retreat_building_selection_matches_original_controls() {
     let corpus = crate::test_fixture::json("tools/team_retreat.json");
     for row in corpus["selections"].as_array().unwrap() {
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1302);
-        sim.session.set_binary_frame_for_test(100);
-        let owner = sim.interner.intern("Russians");
+        sim.session_mut_for_test().set_binary_frame_for_test(100);
+        let owner = sim.interner_mut_for_test().intern("Russians");
         let mut members = Vec::new();
         for i in 0..2 {
             let id = sim
                 .spawn_object("SOLDIER", "Russians", 20 + i, 20, 0, &rules)
                 .unwrap();
-            sim.substrate
-                .entities
+            sim.entities_mut_for_test()
                 .get_mut(id)
                 .unwrap()
                 .position
@@ -333,16 +292,21 @@ fn retreat_building_selection_matches_original_controls() {
                 });
             members.push(id);
         }
-        let script = sim.interner.intern("RETREAT");
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::Scenario,
-            actions: vec![TeamScriptAction {
-                action_id: 58,
-                argument: 0,
-            }],
-        });
-        let team = sim.team_script_vm.create_team(owner, script, members, 100);
+        let script = sim.interner_mut_for_test().intern("RETREAT");
+        sim.team_script_vm_mut()
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::Scenario,
+                actions: vec![TeamScriptAction {
+                    action_id: 58,
+                    argument: 0,
+                }],
+            });
+        let team = sim
+            .team_script_vm_mut()
+            .vm_mut()
+            .create_team(owner, script, members, 100);
         for building in row["buildings"]
             .as_array()
             .unwrap()
@@ -372,7 +336,7 @@ fn retreat_building_selection_matches_original_controls() {
                     &rules,
                 )
                 .unwrap();
-            let entity = sim.substrate.entities.get_mut(id).unwrap();
+            let entity = sim.entities_mut_for_test().get_mut(id).unwrap();
             entity.position.put_location(DriveCoord {
                 x: coords[0],
                 y: coords[1],
@@ -382,10 +346,10 @@ fn retreat_building_selection_matches_original_controls() {
                 entity.lifecycle.set_in_limbo_for_test(true);
             }
             let actual = team_target_coord(
-                &sim.substrate.entities,
-                &sim.substrate.voxel_anims,
-                &sim.terrain_objects,
-                sim.map.resolved_terrain.as_ref(),
+                sim.entities(),
+                sim.voxel_anims(),
+                sim.terrain_objects(),
+                sim.resolved_terrain(),
                 TeamTarget::Object(id),
             )
             .unwrap();
@@ -396,19 +360,21 @@ fn retreat_building_selection_matches_original_controls() {
             );
             let threat = building["threat"].as_i64().unwrap_or(0) as i32;
             if threat != 0 {
-                sim.houses.get_mut(&owner).unwrap().adjust_spatial_threat(
-                    ((coords[0] / 256) as i16, (coords[1] / 256) as i16),
-                    threat,
-                    rules.ares_form(),
-                );
+                sim.houses_mut_for_test()
+                    .get_mut(&owner)
+                    .unwrap()
+                    .adjust_spatial_threat(
+                        ((coords[0] / 256) as i16, (coords[1] / 256) as i16),
+                        threat,
+                        rules.ares_form(),
+                    );
             }
         }
         set_slopes(&mut sim, 1);
         for blocked in row["blocked"].as_array().unwrap() {
             let (x, y) = pair(blocked);
             let cell = sim
-                .map
-                .resolved_terrain
+                .resolved_terrain_mut_for_test()
                 .as_mut()
                 .unwrap()
                 .cell_mut_for_test(x as u16, y as u16)
@@ -419,7 +385,7 @@ fn retreat_building_selection_matches_original_controls() {
         let before_rng = rng(&sim);
         sim.team_under_strength_retreat(team, &rules, None, &mut FrameEffects::default());
         let (x, y) = pair(&row["focus"]);
-        let state = &sim.team_script_vm.teams[&team];
+        let state = &sim.team_script_vm().vm().teams[&team];
         assert_eq!(
             state.focus,
             Some(TeamTarget::Cell { x, y }),

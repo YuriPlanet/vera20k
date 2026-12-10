@@ -165,7 +165,7 @@ fn completed_corner_keeps_heading_until_next_head_is_accepted() {
             sim.substrate.raw_cell_occupation.clear_ground(6, 6, 0x20);
         }
         let accepted = walk_head::prepare_step_head(
-            &mut sim.substrate.entities,
+            &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
             id,
             &sim.substrate.occupancy,
             &mut sim.substrate.raw_cell_occupation,

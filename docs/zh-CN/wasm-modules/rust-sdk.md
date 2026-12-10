@@ -22,7 +22,8 @@ lang: zh-CN
   [变量](#变量)、[搜索](#搜索)、[动作](#动作)、
   [任务与所属方指令](#任务与所属方指令)、[规则](#规则)、
   [触发器](#触发器)、[事件](#事件)、[可决定事件](#可决定事件)、
-  [INI 注册](#ini-注册)、[通知与消息](#通知与消息)
+  [INI 注册](#ini-注册)、[通知与消息](#通知与消息)、
+  [机器人](#机器人)
 - 客户端模块：[概述](#客户端模块)、[客户端导出](#客户端导出)、
   [客户端调用](#客户端调用)、[读取游戏状态](#读取游戏状态)、
   [节点](#节点)、[玩家、镜头与光标](#玩家镜头与光标)、
@@ -516,6 +517,38 @@ vera20k_sdk::on_message!(ping);
 `Notify::id()` 是名字的 FNV-1a 哈希，每台机器上都相同；`notify::send_raw(to, id, data)` 是原始调用。发送通知的模块必须用 `notify_names!` 声明每一个名字。
 
 ---
+
+## 机器人
+
+机器人是玩家安排在电脑座位上的模拟模块（[RFC 0001 第 6j 节](../rfcs/0001-wasm-extension-modules.md#6j-机器人座位)；[机器人教程](bot-tutorial.md)完整讲了一个）。它和普通 `rules.wasm` 的写法一样，像玩家一样操控座位的阵营。对局开始时，这个阵营的四个 `ControlDomains` 位都归机器人，游戏 AI 不再为它运行。
+
+**它的阵营。** 全局属性 `SeatHouse`（240）就是机器人操控的阵营，mod 和地图的模块读到 0。0.5.0 之前的 SDK 没有这个常量：按名字查。
+
+```rust
+let seat = Prop::named("SeatHouse").and_then(|prop| get(Global, prop));
+let me = House(seat.unwrap_or(0)); // House(0) 表示没有座位
+```
+
+**机器人能做什么。** 其他一切都返回 `Refused`：
+
+| 调用 | 允许 | `Refused` |
+| --- | --- | --- |
+| 读取：`get`、`get_many`、`find`、`var_get`、`rules_get`、名字、`has_kind`、`random`、`log` | 总是 | |
+| `order` | 自己的阵营 | 其他任何阵营 |
+| `set` | 自己阵营的 `ControlDomains`、自己单位的 `Mission`、自己触发器的 `Enabled` | 其他所有属性和对象 |
+| `trigger_create` | 所有动作都是 `Module` 投递、且不做决策的触发器 | 带其他动作，或带决策（`decide_key`） |
+| `trigger_remove`、`trigger_bind`、`trigger_unbind` | 自己的触发器 | 其他模块的触发器 |
+| `action`、`modify`、`unmodify`、`var_set`、`rules_set`、`ini_register`、`send_notify` | | 总是 |
+
+mod 和地图的模块不能给机器人的阵营下指令、设置任务或认领领域。机器人可以在自己的阵营上写 `ControlDomains`，把某个领域交还给游戏 AI。
+
+**预算和内存。** 每个机器人每帧有 500,000 次运算，`[VeraWasm]` 的键和 `WasmBudget` 都改不了它；内存 32 MiB。`vera_init` 和 `on_scenario_start` 的一次性预算是 5,000,000。导出 `on_rules` 或声明了变量（`vera.vars`）的机器人不会被安排上座位，对局不会开始。
+
+**机器人停止时。** 陷阱、超出预算或无效调用会让这个机器人单独停止，所有机器在同一帧停止它。每名玩家都会看到机器人的文件、座位和原因。它的阵营保留全部四个领域并闲置：单位仍会自卫，但游戏 AI 不会接管。
+
+**日志。** 机器人显示在聊天栏里的行会标明它：`first-bot.wasm (seat 2): ...`。它们和所有模块共用每帧 8 行的显示上限；日志文件全部保留。
+
+**每台机器字节相同。** 启动信息用文件名和 SHA-256 指明每个机器人，每个游戏从自己的 `Bots` 文件夹读取文件，缺失或不同就拒绝这局。存档带着机器人；回放记下它们的名字。
 
 # 客户端模块
 

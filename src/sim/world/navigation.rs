@@ -287,13 +287,15 @@ impl NavigationCaches<'_> {
                 self.playfield_bounds,
             )
         } else {
-            ZoneGrid::build_with_native_map_context(
+            let mut built = ZoneGrid::build_with_native_map_context(
                 &path_grid,
                 terrain,
                 records,
                 source_size,
                 self.playfield_bounds,
-            )
+            );
+            built.advance_hierarchy_replaces_from(self.zones.as_ref());
+            built
         };
         *self.zones = Some(rebuilt);
         *self.path = Some(path_grid);

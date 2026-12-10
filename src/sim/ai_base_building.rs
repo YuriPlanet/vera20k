@@ -95,7 +95,7 @@ use crate::sim::production::find_factory;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::slave_manager::slave_manager_hand_off;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::FrameEffects;
@@ -295,11 +295,11 @@ impl HouseAiProduction {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn mode(&self) -> i32 {
+    pub const fn mode(&self) -> i32 {
         self.mode
     }
 
-    pub(crate) const fn building_choice(&self) -> i32 {
+    pub const fn building_choice(&self) -> i32 {
         self.building_choice
     }
 
@@ -311,7 +311,7 @@ impl HouseAiProduction {
 
     /// `BuildingClass::Factory_AI`'s refused naval building (`0x00450220`).
     /// Whether the house still chooses naval buildings.
-    pub(crate) const fn naval_allowed(&self) -> bool {
+    pub const fn naval_allowed(&self) -> bool {
         self.naval_allowed
     }
 
@@ -319,6 +319,8 @@ impl HouseAiProduction {
         self.naval_allowed = false;
     }
 
+    /// The house chooses naval buildings again, as VERA AI's commander lets
+    /// it once a Construction Yard can place a Naval Yard.
     pub(crate) fn allow_naval(&mut self) {
         self.naval_allowed = true;
     }
@@ -439,7 +441,7 @@ pub(crate) fn update_production_choices(
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     rng: &mut SimRng,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&PathGrid>,
@@ -468,7 +470,7 @@ pub(crate) fn update_production_choices(
         &*houses,
         ext_modules,
         owner,
-        vera20k_wasm_ext::DOMAIN_PRODUCTION,
+        vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
     ) {
         return;
     }
@@ -479,7 +481,7 @@ pub(crate) fn update_production_choices(
                         session: &ScenarioSession,
                         debug_tools: &DebugTools,
                         rng: &mut SimRng,
-                        teams: &TeamScriptVm,
+                        teams: &dyn TeamRoster,
                         houses: &mut Houses,
                         triggers: &TriggerRuntime,
                         ext_modules: &ExtModules,
@@ -1526,7 +1528,7 @@ fn ares_power_plant(
 /// What the Construction Yard's exit answers `Factory_AI`
 /// (`BuildingClass::Exit_Object @ 0x00443C60`'s return value).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BuildingExit {
+pub enum BuildingExit {
     /// 0: nothing was placed; the yard abandons the object.
     Failed,
     /// 1: units were told to clear the site; the yard tries again later.

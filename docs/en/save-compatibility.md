@@ -42,7 +42,7 @@ Keep the published writers' inputs in the
 frozen file from the new writer whenever the envelope or layout changes.
 Record the release or pre-release revision, build configuration and
 reproduction command. Register that file and its wire identity in
-[the matrix](../../src/app/persistence/release_save_tests.rs). Keep the older rows
+[the matrix](../../src/sim/snapshot/release_save_tests.rs). Keep the older rows
 and verify each against the new build. Give each release its own row even
 when its writer shares a layout with a previous release.
 
@@ -196,10 +196,44 @@ how often each object took each upgrade crate under it. A `0xE22F31C7` save
 converts with the option off, gamemd's own, and no counts, as those games
 played.
 
+Layout `0xCC5E136F` stores VERA's Extra Upgrade Crates: the match option and
+how often each object took the Range, Rate of Fire, HP and Healing crates. A
+`0xECEBF24E` save converts with the option off and no counts, as those games
+played.
+
+Layout `0xB868EF26` combines the Phobos AttachEffect list with the Extra
+Upgrade Crates writer. Layout `0xE0D664DC` adds the Phobos superweapon
+sidebar's collapsed flag (`SavedSidebarOrder::sw_sidebar_expanded`). A
+`0xB868EF26` save, or any older layout that stored a sidebar order, converts
+with the column expanded; the converter inserts the missing flag instead of
+guessing a collapsed state. A save without a retained sidebar order keeps
+starting a new scenario's column expanded.
+
+Layout `0xF7DB4561` combines the Phobos PipScale house weed store and the
+custom insignia with each jumpjet's `CrashROT=`: the saved
+`JumpjetFlightParams.crash_rot` replaces the stock `0x2D00` per-frame crash
+spin when it is non-negative. The custom-insignia writer `0xF14A5A5B`, the
+PipScale writer `0xB79B9874`, the ore-spawner writer `0xCD11912E` and every
+older save lack it; conversion reads `-1`, so those jumpjets keep the stock
+spin. New saves preserve the weed store, the insignia and the crash rotation
+across load.
+
+[Fix Original Gameplay Bugs](original-bug-fixes.md) now decides three
+corrections VERA used to play in every game: a War Factory captured while it
+lets a vehicle out (#3593), a `Crashable=` transport destroyed on the ground
+(#2958) and a two-barrelled vehicle's single shots (#2949). The save layout
+and the stock rules digest are unchanged, so older saves and replays load as
+before but play these three as the original game unless their rules turn the
+box on. A replay that relied on the old behavior goes out of sync from the
+frame where one of them first matters; such replays are not converted. Rules
+that set `[General] AlternateSingleBurstUnitSides=yes` keep their digest and
+play that key as before, and `=no` already had its own.
+
 Run the menu and compatibility tests with this command.
 
 ```sh
-python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::resource_load::release_save_tests:: -- app::persistence::save_write_tests::
+python -m tools.cargo_run -- test --locked -p vera20k-sim --no-default-features --features test-support --lib sim::snapshot::release_save_tests::
+python -m tools.cargo_run -- test --locked -p vera20k --no-default-features --lib app::persistence::save_write_tests::
 python -m tools.cargo_run -- test --locked -p vera20k-ui -p vera20k-i18n --lib -- ui::shell::saved_file_input:: i18n::tests::shipped_languages_are_complete
 ```
 

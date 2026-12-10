@@ -1,0 +1,47 @@
+[package]
+name = "vera20k-skirmish-launch"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k skirmish/multiplayer launch session contract shared by the shell, network, simulation and headless loader"
+publish = false
+# The manifest sits in `src/skirmish_launch/` and declares `skirmish_launch`
+# from `mod.rs`, keeping `skirmish_launch::...` module and test paths.
+build = "../test_groups_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+skirmish-launch = ["skirmish_launch"]
+
+[features]
+wasm = ["vera20k-util/wasm", "vera20k-rules/wasm", "vera20k-map/wasm", "vera20k-sim-base/wasm"]
+test-support = ["vera20k-util/test-support", "vera20k-rules/test-support", "vera20k-map/test-support", "vera20k-sim-base/test-support"]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-skirmish-launch = []
+
+[dependencies]
+vera20k-util = { path = "../util" }
+vera20k-rules = { path = "../rules" }
+vera20k-map = { path = "../map" }
+vera20k-sim-base = { path = "../sim/base" }
+vera20k-relay-protocol = { path = "../../services/relay-protocol" }
+serde = { workspace = true }
+
+[dev-dependencies]
+vera20k-util = { path = "../util", features = ["test-support"] }
+vera20k-rules = { path = "../rules", features = ["test-support"] }
+vera20k-map = { path = "../map", features = ["test-support"] }
+vera20k-sim-base = { path = "../sim/base", features = ["test-support"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

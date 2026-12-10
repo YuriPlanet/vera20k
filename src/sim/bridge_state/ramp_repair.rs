@@ -12,10 +12,10 @@ pub enum Family {
     Low,
 }
 
-pub(crate) type Rect = [i32; 4];
+pub type Rect = [i32; 4];
 
 /// The cell reads of [`hut_anchor`].
-pub(crate) trait HutCells {
+pub trait HutCells {
     type Cell: Copy;
     type Error;
     fn lookup(&mut self, requested: CellCoord) -> Self::Cell;
@@ -24,7 +24,7 @@ pub(crate) trait HutCells {
     fn anchor(&self, cell: Self::Cell) -> Result<Self::Cell, Self::Error>;
 }
 
-pub(crate) trait RepairHost: HutCells {
+pub trait RepairHost: HutCells {
     fn tiles(&self, family: Family) -> HighBridgeRimTiles;
     fn tile(&self, cell: Self::Cell) -> i32;
     fn subtile(&self, cell: Self::Cell) -> u8;
@@ -89,7 +89,7 @@ fn append_footprint(cells: &mut Vec<CellCoord>, center: CellCoord, direction: u8
 /// Native span primitive. The forward scan mutates terrain even when distance30
 /// later aborts. Reconstruction starts at the retained input and excludes the
 /// terminating endpoint; constructor callbacks can change following cells.
-pub(crate) fn restore_span<H: RepairHost>(
+pub fn restore_span<H: RepairHost>(
     host: &mut H,
     family: Family,
     start: H::Cell,
@@ -191,7 +191,7 @@ pub(crate) fn restore_span<H: RepairHost>(
 /// lies two steps back from the first cell without 0x400. Returns the anchor
 /// and the walk direction, 6 for a 0x800 starter and 0 otherwise; `None`
 /// where native returns (no starter, or a fourth 0x400 cell, `0x005742FE`).
-pub(crate) fn hut_anchor<H: HutCells>(
+pub fn hut_anchor<H: HutCells>(
     host: &mut H,
     input: CellCoord,
 ) -> Result<Option<(CellCoord, u8)>, H::Error> {
@@ -246,7 +246,7 @@ pub(crate) fn hut_anchor<H: HutCells>(
 
 /// Family entry's overlay scan is x-major; engineer's earlier family scan is
 /// y-major. Keeping both passes distinct is observable with competing strips.
-pub(crate) fn repair<H: RepairHost>(
+pub fn repair<H: RepairHost>(
     host: &mut H,
     input: CellCoord,
     family: Family,
@@ -326,6 +326,6 @@ pub(crate) fn repair<H: RepairHost>(
     Ok(())
 }
 
-#[cfg(all(test, tests_sim_a_b))]
+#[cfg(all(test, tests_sim_bridge))]
 #[path = "ramp_repair_tests.rs"]
 mod tests;

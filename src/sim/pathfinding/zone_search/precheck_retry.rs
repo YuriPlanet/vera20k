@@ -20,7 +20,7 @@ use super::PathSearchFailure;
 use super::native_path_entry::live_mode_one;
 use crate::map::resolved_terrain::{NativeCellQuery, ResolvedTerrainGrid};
 use crate::rules::locomotor_type::MovementZone;
-use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::sim_geo::PlayfieldBounds;
 use crate::util::direction::DIRECTION_DELTAS;
 
 /// What one retry reads, all fixed for the path search.
@@ -231,6 +231,6 @@ fn invalidate_zone_edge(
     true
 }
 
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
+#[cfg(all(test, tests_sim_pathfinding))]
 #[path = "precheck_retry_tests.rs"]
 mod precheck_retry_tests;

@@ -429,7 +429,7 @@ pub(crate) fn commit_unit_firing_counter(counter: &mut UnitFiringCounter, firing
 /// Aircraft414DA3. Only the HoverAttack arm asks for a Unit; the ordinary
 /// moving/idle/DeployToLand arms serve every Foot. Original concrete-class
 /// controls: tools/spatial_oracle/unit_simple_deploy.json.
-pub(crate) fn tick_foot_body_frame_counter(counter: &mut BodyFrameCounter, due: bool) {
+pub fn tick_foot_body_frame_counter(counter: &mut BodyFrameCounter, due: bool) {
     if due {
         counter.advance();
     }
@@ -444,7 +444,7 @@ pub(crate) fn tick_foot_body_frame_counter(counter: &mut BodyFrameCounter, due: 
 /// division.
 ///
 /// `air_rate` is the type's Ares `AirRate` (0 in a stock game).
-pub(crate) fn foot_body_frame_due(
+pub fn foot_body_frame_due(
     entity: &crate::sim::game_entity::GameEntity,
     rules: crate::sim::movement::SpeedRules<'_>,
     cadence: FootBodyCadence,
@@ -695,9 +695,11 @@ fn tick_animations_impl(
                 .all(|entity| entity.animation.is_none()),
         "a Structure holds an Animation the frame-end step would not advance"
     );
-    entities.for_each_entry_mut(
-        |category| tick_dying || animated(category),
-        |entry| {
+    #[cfg(debug_assertions)]
+    if !tick_dying {
+        entities.debug_assert_animation_column_matches(animated);
+    }
+    let visit = |entry: crate::sim::entity_store::EntryMut<'_>| {
             let id = entry.id();
             let entity = entry.get();
             if entity.death.is_dying() && !tick_dying {
@@ -782,8 +784,12 @@ fn tick_animations_impl(
                 }
                 anim.switch_to(next);
             }
-        },
-    );
+    };
+    if tick_dying {
+        entities.for_each_entry_mut(|_| true, visit);
+    } else {
+        entities.for_each_animated_entry_mut(animated, visit);
+    }
 
     dying_finished
 }

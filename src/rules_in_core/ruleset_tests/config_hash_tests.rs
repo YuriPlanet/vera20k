@@ -619,7 +619,7 @@ fn simulation_config_hash_covers_effective_projectile_launch_art_and_load() {
             &bytes,
             11,
             reordered.simulation_config_hash(),
-            &sim.session.map_name()
+            sim.session().map_name()
         )
         .is_ok()
     );
@@ -629,7 +629,7 @@ fn simulation_config_hash_covers_effective_projectile_launch_art_and_load() {
                 &bytes,
                 11,
                 changed.simulation_config_hash(),
-                &sim.session.map_name()
+                sim.session().map_name()
             ),
             Err(SnapshotError::RulesMismatch { .. })
         ));
@@ -932,4 +932,63 @@ fn simulation_config_hash_covers_health_bar_switches() {
             "{key}"
         );
     }
+}
+/// AttachEffect and critical-hit rules change what a match plays, so their
+/// authored values join the config digest while the switch is on.
+#[test]
+fn simulation_config_hash_covers_attach_effect_and_crit_rules() {
+    let make = |duration: &str, chance: &str| {
+        let ini = IniFile::from_str(&format!(
+            "[Countries]\n0=Americans\n[WarheadTypes]\n0=WH\n[WH]\nCrit.Chance={chance}\n\
+             [AttachEffectTypes]\n0=AE\n[AE]\nDuration={duration}\n"
+        ));
+        let processed = crate::rules::native_processing::RulesLayerStack::new(ini)
+            .process()
+            .expect("rules process");
+        let rules = RuleSet::from_processed_rules(&processed).expect("rules");
+        assert!(rules.phobos(), "AttachEffect keys turn the switch on");
+        rules
+    };
+    let original = make("100", "5%");
+    assert_ne!(
+        original.simulation_config_hash(),
+        make("200", "5%").simulation_config_hash(),
+        "Duration changes the digest"
+    );
+    assert_ne!(
+        original.simulation_config_hash(),
+        make("100", "10%").simulation_config_hash(),
+        "Crit.Chance changes the digest"
+    );
+}
+
+/// The weapon-side attach list and the per-type open-topped check join the
+/// digest; two peers that differ only there must refuse the start.
+#[test]
+fn simulation_config_hash_covers_weapon_attach_effect_and_open_topped_checks() {
+    let make = |weapon_extra: &str, object_extra: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[Countries]\n0=Americans\n[VehicleTypes]\n0=UNIT\n\
+             [UNIT]\nStrength=100\nPrimary=W\n{object_extra}\
+             [W]\nDamage=1\n{weapon_extra}\
+             [AttachEffectTypes]\n0=AE\n[AE]\nDuration=10\n"
+        )))
+        .expect("rules")
+    };
+    let base = make("", "");
+    assert!(
+        base.phobos(),
+        "the AttachEffect catalog turns the switch on"
+    );
+
+    assert_ne!(
+        base.simulation_config_hash(),
+        make("AttachEffect.AttachTypes=AE\n", "").simulation_config_hash(),
+        "a weapon's AttachEffect list changes the digest"
+    );
+    assert_ne!(
+        base.simulation_config_hash(),
+        make("", "OpenTopped.CheckTransportDisableWeapons=yes\n").simulation_config_hash(),
+        "the per-type open-topped check changes the digest"
+    );
 }

@@ -125,6 +125,7 @@ RULES = [
     (("lightning-storm-concurrency",), "gameplay/world", "gameplay"),
     (("movie-subtitles", "opus-audio", "widescreen", "hd-art", "zoom-one-pass"), "ui", "ui"),
     (("replay-video",), "architecture", "architecture"),
+    (("telemetry-dashboard",), "architecture", "architecture"),
     (("behavior-rule-engine-roadmap",), "architecture", "architecture"),
     (("modding", "dormant-stock-rules", "personal-rules"), "rules", "rules"),
     (("interface-layout", "menu-reference", "skirmish-colors"), "ui", "ui"),
@@ -252,6 +253,13 @@ ANCHOR = re.compile(r'<a\s+[^>]*id="([^"]+)"', re.I)
 FENCE = re.compile(r"^```", re.M)
 LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 HEAD = re.compile(r"^#{1,6}\s+", re.M)
+# A section that records unfinished scope: residuals, or the synonyms pages
+# use for the same thing ("Not included", "Not covered", "尚未支持", ...).
+RESIDUAL_HEADING = re.compile(
+    r"(?i)residual|not\s+included|not\s+covered|not\s+ported|"
+    r"out\s+of\s+scope|content\s+not\s+in\s+this\s+document|remaining|"
+    r"残留|残渣|遗留|未包含|未覆盖|未移植|未完成|未列入|不在本文|尚未"
+)
 
 
 def strip_front(text: str) -> str:
@@ -371,6 +379,29 @@ def clean_inline(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def residual_headings(body: str) -> list[str]:
+    """Section headings that record unfinished or out-of-scope work.
+
+    Titles are deliberately ignored: a draft can say "尚未提交" without
+    listing a residual section.
+    """
+    headings = []
+    in_fence = False
+    for raw in body.splitlines():
+        line = raw.strip()
+        if line.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        match = re.match(r"^#{2,6}\s+(.*?)\s*$", line)
+        if match:
+            title = clean_inline(match.group(1))
+            if title and RESIDUAL_HEADING.search(title):
+                headings.append(title)
+    return headings
+
+
 def plain_summary(md: str) -> str:
     """The Atlas app's plainSummary(), used for translated row snippets."""
     lines = md.replace("\r\n", "\n").split("\n")
@@ -422,6 +453,78 @@ def plain_summary(md: str) -> str:
         out = out[:220]
         out = re.sub(r"\s+\S*$", "", out) + "…"
     return out
+
+
+DRIFT_PATH = re.compile(r"`((?:src|tools|docs|ini|assets|\.agents)/[A-Za-z0-9_.\-/]+)`")
+DRIFT_SYMBOL = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+)`")
+# Files a page may cite from this repository. Phobos and the TypeScript SDK are
+# other trees: their `src/Ext/...` and `src/index.ts` are not ours to keep.
+DRIFT_SUFFIX = (".rs", ".py", ".md", ".toml", ".json", ".ini")
+# Crate paths a doc may quote without the code being ours to keep.
+DRIFT_EXTERNAL = (
+    "std::", "core::", "alloc::", "serde", "cargo::", "rustc::", "wasm",
+    "wgpu", "winit", "glam", "bytemuck", "anyhow", "thiserror", "log::",
+    "tracing", "http::", "url::",
+)
+
+
+def drift_path_ok(ref: str) -> bool:
+    """Only this repository's own files: .rs under src/, and known suffixes."""
+    if ref.endswith("/"):
+        return not ref.startswith("src/")
+    if not ref.endswith(DRIFT_SUFFIX):
+        return False
+    if ref.startswith("src/") and not ref.endswith(".rs") and ref != "src/Cargo.toml":
+        return False
+    return True
+
+
+def src_identifiers(repo: Path) -> set[str]:
+    """Every identifier in src/, so a cited Rust path can be looked up."""
+    ids = set()
+    src = repo / "src"
+    if not src.is_dir():
+        return ids
+    for p in src.rglob("*.rs"):
+        ids.update(re.findall(
+            r"[A-Za-z_][A-Za-z0-9_]*",
+            p.read_text(encoding="utf-8", errors="replace"),
+        ))
+    return ids
+
+
+def drift_of_doc(rel: str, title: str, text: str, repo: Path, ids: set[str]):
+    """References this page makes to code in the repository, and whether they resolve.
+
+    Native addresses are evidence about gamemd, not about this repository, so
+    they are not drift candidates; a repository path or a Rust path is.
+    """
+    bad = []
+    seen = set()
+    if not (repo / "src").is_dir():
+        # A docs-only checkout cannot judge code references, so it reports none
+        # rather than every `src/...` mention as missing.
+        return bad
+    for ref in DRIFT_PATH.findall(text):
+        if not drift_path_ok(ref) or ref.startswith("docs/atlas"):
+            continue
+        if (repo / ref).exists() or (ROOT / ref).exists():
+            continue
+        if ref not in seen:
+            seen.add(ref)
+            bad.append({"path": rel, "title": title, "kind": "path", "ref": ref})
+    for ref in DRIFT_SYMBOL.findall(text):
+        if ref.startswith(DRIFT_EXTERNAL) or ref.startswith("docs/"):
+            continue
+        if not ids:
+            break
+        last = ref.split("::")[-1]
+        if not last.isidentifier() or last in ids:
+            continue
+        if ref not in seen:
+            seen.add(ref)
+            bad.append({"path": rel, "title": title, "kind": "symbol", "ref": ref})
+    return bad
 
 
 def is_lang_line(line: str) -> bool:
@@ -496,6 +599,7 @@ def analyse(path: Path):
         "fm": text.startswith("---\n"),
         "updated": updated,
         "support": parse_support(text),
+        "residuals": residual_headings(body),
     }
 
 
@@ -538,6 +642,8 @@ def main():
         key=lambda p: p.relative_to(ROOT).as_posix(),
     )
     git_dates = git_updated(ROOT)
+    drift_ids = src_identifiers(ROOT.parent)
+    drift_items = []
 
     # A content digest keeps unchanged rebuilds byte-identical, while a docs or
     # generator change gets a new cache key for every served asset.
@@ -570,10 +676,13 @@ def main():
     docs = []
     by_rel = {}
     support_by_base = {}
+    residual_by_base = {}
     for rel, p in canon:
         meta = analyse(p)
         target, pillar = target_of(rel)
-        broken, bad_anchor = check_links(p, p.read_text(encoding="utf-8", errors="replace"), ROOT)
+        text = p.read_text(encoding="utf-8", errors="replace")
+        broken, bad_anchor = check_links(p, text, ROOT)
+        drift_items.extend(drift_of_doc(rel, meta["title"], text, ROOT.parent, drift_ids))
         base = rel[3:] if rel.startswith("en/") else rel
         src_lang = "zh-CN" if is_chinese_source(p) else "en"
         langs = {}
@@ -597,6 +706,9 @@ def main():
                     break
         if support:
             support_by_base[base] = support
+        residuals = meta["residuals"]
+        if residuals:
+            residual_by_base[base] = residuals
         doc = {
             "id": len(docs),
             "path": rel,
@@ -617,6 +729,7 @@ def main():
             "langs": langs,
             "defaultLang": src_lang,
             "support": support,
+            "residuals": residuals,
         }
         docs.append(doc)
         by_rel[rel] = doc
@@ -674,6 +787,7 @@ def main():
             "headings": meta["headings"], "outlinks": 0, "content": None,
             "inbound": 0, "inboundFrom": [], "langs": family, "defaultLang": lang,
             "support": support,
+            "residuals": residual_by_base.get(base, []),
         })
         by_rel[rel] = docs[-1]
 
@@ -730,6 +844,7 @@ def main():
         entry = baseline.get(rel) if lang != "en" else None
         base = info[1] if info else (rel[3:] if rel.startswith("en/") else rel)
         support = meta["support"] or support_by_base.get(base, [])
+        residuals = residual_by_base.get(base, [])
         stale = False
         if entry and src_path:
             src_file = ROOT / "en" / src_path
@@ -759,7 +874,9 @@ def main():
             "fileHash": file_sha(p),
             "role": "canonical" if lang == "en" else "translation",
             "docId": doc_id,
-            "docLang": None,
+            # A row for a translation opens that translation; the English
+            # canonical page keeps following the UI language as before.
+            "docLang": lang if lang != "en" else None,
             "support": support,
             "health": {
                 "fm": meta["fm"],
@@ -772,6 +889,8 @@ def main():
                 "structDetail": struct_detail,
                 "stale": stale,
                 "baseline": bool(entry),
+                "residual": len(residuals),
+                "residualHeadings": residuals,
                 "sourceHash": entry.get("sourceHash", "") if entry else "",
                 "warnStruct": False,
                 "issues": issues,
@@ -925,8 +1044,19 @@ def main():
             "english": sum(1 for r in records if r["lang"] == "en"),
             "translations": sum(1 for r in records if r["lang"] != "en"),
             "stale": sum(1 for r in records if r["health"]["stale"]),
+            "residual": sum(1 for r in records if r["health"]["residual"]),
             "baseline": TODAY,
             "baselineEntries": len(baseline),
+        },
+        "drift": {
+            "generated": TODAY,
+            "items": drift_items,
+            "stats": {
+                "paths": sum(1 for i in drift_items if i["kind"] == "path"),
+                "symbols": sum(1 for i in drift_items if i["kind"] == "symbol"),
+                "docs": len({i["path"] for i in drift_items}),
+                "srcIdentifiers": len(drift_ids),
+            },
         },
     }
 
@@ -1036,6 +1166,8 @@ def main():
 
     print(f"docs {len(docs)} canonical {len(canonical)} translations {len(docs)-len(canonical)}")
     print(f"files {len(records)} stale {payload['reviewMeta']['stale']} baseline {len(baseline)}")
+    print(f"drift {len(drift_items)} "
+          f"({payload['drift']['stats']['paths']} paths, {payload['drift']['stats']['symbols']} symbols)")
     print(f"index {DATA.stat().st_size/1048576:.2f} MB, html {HTML.stat().st_size/1048576:.2f} MB, "
           f"search {SEARCH.stat().st_size/1024/1024:.2f} MB, "
           f"bodies {sum(p.stat().st_size for p in CONTENT_DIR.glob('*.json'))/1024/1024:.2f} MB")

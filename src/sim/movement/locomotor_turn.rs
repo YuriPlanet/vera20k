@@ -55,3 +55,9 @@ pub(crate) fn locomotor_do_turn(entity: &mut GameEntity, desired: u16, frame: u3
 pub(super) fn walk_do_turn(entity: &mut GameEntity, desired: u16, frame: u32) {
     entity.body_facing.snap(desired, frame);
 }
+
+/// [`locomotor_do_turn`] for a fixture's object.
+#[cfg(any(test, feature = "test-support"))]
+pub fn locomotor_do_turn_for_test(entity: &mut GameEntity, desired: u16, frame: u32) -> bool {
+    locomotor_do_turn(entity, desired, frame)
+}

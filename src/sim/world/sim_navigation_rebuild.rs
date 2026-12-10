@@ -45,7 +45,7 @@ use crate::sim::world::sim_construction::resolve_rule_animation_lists;
 /// Frame-end structure publication reconciles the union of this set and
 /// the current one, skipping cells already current.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct StructureNavigationCells(BTreeSet<(u16, u16)>);
+pub struct StructureNavigationCells(BTreeSet<(u16, u16)>);
 
 impl StructureNavigationCells {
     /// A full navigation rebuild's cells.
@@ -87,7 +87,7 @@ impl Simulation {
     /// `restore_map_authority_after_snapshot_load` once rules and the overlay
     /// registry are bound. Rule animation lists are re-interned from names:
     /// an outgoing simulation's numeric IDs do not belong to this saved world.
-    pub(crate) fn rebuild_caches_after_load(
+    pub fn rebuild_caches_after_load(
         &mut self,
         resolved_terrain: ResolvedTerrainGrid,
         terrain_speed_config: terrain_speed::TerrainSpeedConfig,
@@ -121,7 +121,7 @@ impl Simulation {
 /// `restore_map_authority_after_snapshot_load` once rules and the overlay
 /// registry are bound. Rule animation lists are re-interned from names:
 /// an outgoing simulation's numeric IDs do not belong to this saved world.
-pub(crate) fn rebuild_caches_after_load(
+pub fn rebuild_caches_after_load(
     interner: &mut StringInterner,
     terrain_objects: &TerrainObjectStore,
     resolved_terrain_grid: &mut Option<ResolvedTerrainGrid>,
@@ -455,7 +455,7 @@ fn publish_structure_navigation(
 /// completes, which also reports the bridge and structure changes in the
 /// tick's result. Derived frame output, never saved or hashed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct NavigationRequests {
+pub struct NavigationRequests {
     pub(super) land: bool,
     pub(super) bridges: bool,
     pub(super) structures: bool,
@@ -492,7 +492,7 @@ impl NavigationRequests {
 /// *without* a recalc arrive separately through `take_removed_render_cells`
 /// and cross the boundary as removals, since an upsert list cannot express
 /// one.
-pub(super) fn finalize_frame_overlays_and_navigation(
+pub fn finalize_frame_overlays_and_navigation(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &EntityStore,
     interner: &StringInterner,
@@ -789,7 +789,7 @@ pub fn rebuild_zone_grid(
 /// live OccupationBits=0 terrain object changing Building to Ground).
 ///
 /// Publishes `path_grid` as it is.
-pub(super) fn rebuild_zone_grid_full(
+pub fn rebuild_zone_grid_full(
     playfield_bounds: Option<PlayfieldBounds>,
     zone_grid_slot: &mut Option<ZoneGrid>,
     path_grid_slot: &mut Option<std::sync::Arc<PathGrid>>,
@@ -993,8 +993,8 @@ impl Simulation {
     /// Direct Cell480CB0 caller, retaining its receiver across synchronous
     /// callbacks. Unit73B056 uses the same transaction host as AreaDamage;
     /// the latter's additional outer detach belongs to its own caller.
-    #[cfg(test)]
-    pub(crate) fn apply_wall_damage(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn apply_wall_damage(
         &mut self,
         target: crate::sim::overlay_grid::WallPointerTarget,
         damage: i32,

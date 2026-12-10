@@ -3,9 +3,9 @@
 //! its own current tile; the parent retains its membership tile across callbacks.
 
 pub const DAMAGED_PAVEMENT: u32 = 0x2000;
-pub(crate) type Coord = (i16, i16);
+pub type Coord = (i16, i16);
 
-pub(crate) trait PavementHost {
+pub trait PavementHost {
     type Cell: Copy;
     fn lookup(&mut self, requested: Coord) -> Self::Cell;
     fn tile(&self, cell: Self::Cell) -> i32;
@@ -32,7 +32,7 @@ enum Frame {
 
 /// All established native callers pass0/1. Preserve depth-first order without
 /// tying a large connected pavement footprint to Rust's call-stack limit.
-pub(crate) fn set_connected<H: PavementHost>(host: &mut H, requested: Coord, state: bool) {
+pub fn set_connected<H: PavementHost>(host: &mut H, requested: Coord, state: bool) {
     let mut frames = vec![Frame::Enter {
         requested,
         kickoff: true,

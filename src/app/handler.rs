@@ -53,6 +53,25 @@ fn release_held_key(input: &mut MatchInputState, event: &KeyEvent) {
     }
 }
 
+/// Report a failed frame, at most once a second.
+///
+/// A surface that lost its configuration fails every redraw, so an unthrottled
+/// error line buries the one failure that explains the rest and everything
+/// logged before it. The first failure of a run always gets through.
+fn log_render_error(err: &anyhow::Error) {
+    const REPEAT_WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let now = Instant::now();
+    if last.is_some_and(|previous| now.duration_since(previous) < REPEAT_WINDOW) {
+        return;
+    }
+    *last = Some(now);
+    log::error!("Render: {err:#}");
+}
+
 fn capture_render_continues(deadline: &mut Option<Instant>, outcome: FrameRenderOutcome) -> bool {
     if outcome == FrameRenderOutcome::Deferred {
         *deadline = None;
@@ -243,6 +262,17 @@ impl App {
         renderer: &mut RendererState,
         profile: &RetailOptionsProfile,
     ) {
+        // The whole-map spectator composes the match in one target at its own
+        // 1080p size (`telemetry_map_view`); a zoom pass would compose it
+        // again against the window and hand the window passes frame-pixel
+        // rects. The stream never starts over one (`refresh`), and the paths
+        // that re-sync the pass mid-match (the pause menu, a resize) keep it
+        // off while the spectator holds the frame.
+        #[cfg(feature = "telemetry-dashboard")]
+        if renderer.spectator_view_size.is_some() {
+            renderer.upscale_pass = None;
+            return;
+        }
         let (width, height) = (renderer.gpu.config().width, renderer.gpu.config().height);
         let geometry = Self::match_zoom_geometry(platform, &renderer.gpu, profile);
         if geometry.is_whole_window(width, height) {
@@ -2625,7 +2655,7 @@ impl App {
 }
 
 /// Camera displacement in screen pixels. The normal camera clamp runs per frame.
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "android")]
 fn pan_touch_camera(input: &mut MatchInputState, dx: f32, dy: f32) {
     let zoom = input.zoom_level.max(0.01);
     let position = (input.camera_x + dx / zoom, input.camera_y + dy / zoom);
@@ -2773,6 +2803,9 @@ impl ApplicationHandler for App {
                         .as_ref()
                         .and_then(super::hidden_run::HiddenRun::ares_setting)
                 }),
+            self.spawn_request
+                .as_ref()
+                .and_then(crate::app::frontend::cncnet_spawn::SpawnRequest::room_ra2_mode),
         );
         let result = if capture_dimensions.is_some() {
             result.and_then(super::initialize::InitializationStep::finish_synchronously)
@@ -3006,35 +3039,29 @@ impl ApplicationHandler for App {
                     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
                 ))]
                 let output = crate::app::mobile_hud::aim_touch(state, touch, output);
-                if let Some((dx, dy)) = output.pan
+                if let Some(pinch) = output.pinch
                     && in_game
                 {
-                    pan_touch_camera(&mut state.match_state.input, dx, dy);
+                    // The map follows the fingers and, where the player
+                    // zooms on Android, their spread zooms it; the camera
+                    // clamp keeps the view on the playable area.
+                    crate::app::input::camera::apply_touch_pinch(
+                        &state.platform,
+                        &state.renderer,
+                        &state.frontend.screen,
+                        &mut state.match_state,
+                        &state.settings,
+                        pinch,
+                    );
                 }
                 #[cfg(any(
                     target_os = "android",
                     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
                 ))]
                 let (held, tapped) = (output.held, output.tapped);
-                #[cfg(target_os = "android")]
-                let pinch = output.pinch;
                 self.dispatching_touch = true;
                 for event in output.events.into_iter().flatten() {
                     self.window_event(event_loop, _id, event);
-                }
-                #[cfg(target_os = "android")]
-                if let Some(factor) = pinch
-                    && let Some(state) = self.state.as_mut()
-                    && crate::app::mobile_hud::gestures(state)
-                    && crate::app::input::camera::cursor_over_battlefield(
-                        &state.platform,
-                        &state.renderer,
-                        &state.frontend.screen,
-                        &state.match_state,
-                        &state.settings,
-                    )
-                {
-                    crate::app::input::camera::pinch_zoom(&mut state.match_state.input, factor);
                 }
                 // The touch HUD's long press shows what is under the finger
                 // or draws the select box; its taps pair into double taps.
@@ -3859,7 +3886,7 @@ impl ApplicationHandler for App {
                     }
                     Ok(_) => {}
                     Err(err) => {
-                        log::error!("Render: {:#}", err);
+                        log_render_error(&err);
                         if state
                             .match_state
                             .match_diagnostics
@@ -4456,7 +4483,34 @@ impl ApplicationHandler for App {
                 event_loop.set_control_flow(ControlFlow::Poll);
                 state.platform.window.request_redraw();
             } else if state.platform.focus.window_hidden() {
-                if Self::match_runs_while_hidden(
+                // A subscribed whole-map viewer reads its picture from the
+                // frame this loop draws, not from the window. Draw it although
+                // nobody sees the window, so a minimised match keeps
+                // streaming; the GPU context renders that frame offscreen
+                // because a minimised window has no surface to acquire.
+                #[cfg(feature = "telemetry-dashboard")]
+                let spectator_draws = {
+                    crate::app::telemetry_map_view::sync(state);
+                    crate::app::telemetry_map_view::wants_frames_while_hidden(state)
+                };
+                #[cfg(not(feature = "telemetry-dashboard"))]
+                let spectator_draws = false;
+                if spectator_draws {
+                    match Self::render_frame(state, event_loop, None, None, FramePass::Draw) {
+                        Ok(FrameRenderOutcome::Deferred) => {
+                            event_loop.set_control_flow(ControlFlow::Poll);
+                            state.platform.window.request_redraw();
+                        }
+                        outcome => {
+                            if let Err(err) = outcome {
+                                log::error!("Spectator render: {err:#}");
+                            }
+                            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                                Instant::now() + std::time::Duration::from_millis(8),
+                            ));
+                        }
+                    }
+                } else if Self::match_runs_while_hidden(
                     &state.platform,
                     &state.frontend,
                     &state.movie_player,

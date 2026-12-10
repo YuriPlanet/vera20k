@@ -102,6 +102,13 @@ pub struct GameOptions {
     /// [`ScenarioSession::upgrade_crate_limit`](crate::sim::scenario_session::ScenarioSession::upgrade_crate_limit).
     #[serde(default)]
     pub upgrade_crate_limit: u16,
+    /// VERA's Extra Upgrade Crates, an option gamemd never had: Range, Rate
+    /// of Fire, HP and Healing upgrade crates take the crate slots retail
+    /// weights 0 (Explosion, Napalm, Gas, Tiberium), at Firepower's weight.
+    /// Read through
+    /// [`ScenarioSession::extra_upgrade_crates`](crate::sim::scenario_session::ScenarioSession::extra_upgrade_crates).
+    #[serde(default)]
+    pub extra_upgrade_crates: bool,
     /// Alliances can be changed mid-game. Rules+0x14BB (YR addition). VERA's
     /// room sets it per match with its In-game Allying checkbox.
     pub ally_change_allowed: bool,
@@ -160,6 +167,7 @@ impl Default for GameOptions {
             harvester_truce: false,
             no_harvester_auto_attack: false,
             upgrade_crate_limit: 0,
+            extra_upgrade_crates: false,
             ally_change_allowed: true,
             bans: RoomBans::default(),
             starting_credits: 10000,
@@ -228,7 +236,7 @@ impl GameOptions {
     /// Full_Init686BA2 clears FogOfWar before Read_SpecialFlags6B8E69..6B8E89
     /// reads the map key. A multiplayer launch installs its option instead
     /// (0x00686BE3..0x00686C0E).
-    pub(super) fn install_campaign_startup(
+    pub fn install_campaign_startup(
         &mut self,
         launch_options: Option<&Self>,
         authored_fog_of_war: Option<bool>,
@@ -254,7 +262,7 @@ impl GameOptions {
     /// only the offline ingress timing and rejects values the dialog cannot
     /// emit rather than fabricating a clamp. VERA additionally admits its
     /// 90-tick preset through this same command owner.
-    pub(crate) fn apply_in_game_speed(&mut self, speed: u8) -> bool {
+    pub fn apply_in_game_speed(&mut self, speed: u8) -> bool {
         if !is_selectable_game_speed(speed) {
             return false;
         }
@@ -353,7 +361,7 @@ impl GameOptions {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_base))]
 mod tests {
     use super::{GameOptions, RoomBans};
     use crate::rules::ini_parser::IniFile;

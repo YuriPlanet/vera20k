@@ -76,7 +76,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -265,7 +265,7 @@ fn hover_drop_track(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -539,6 +539,30 @@ impl Simulation {
             }
         }
         if speed > 0 {
+            let refusal = if rules.blocks_hover_slide_into_impassable() {
+                Self::hover_slide_refusal(
+                    self.playfield_bounds(),
+                    self.object_placement_scope_depth(),
+                    &self.substrate,
+                    &self.interner,
+                    &self.terrain_objects,
+                    &self.session,
+                    &self.debug_tools,
+                    &self.fog,
+                    &self.house_alliances,
+                    &*self.team_script_vm,
+                    &self.houses,
+                    self.map.resolved_terrain.as_ref(),
+                    self.map.overlay_grid.as_ref(),
+                    &self.ares_firestorm,
+                    id,
+                    start.z,
+                    speed,
+                    rules,
+                )?
+            } else {
+                None
+            };
             hover_step(
                 self.playfield_bounds(),
                 self.object_placement_scope_depth(),
@@ -558,11 +582,213 @@ impl Simulation {
                 id,
                 start.z,
                 speed,
+                refusal.map(|refusal| refusal.kept),
                 rules,
                 registry,
             );
+            if refusal.is_some_and(|refusal| refusal.pinned) {
+                Self::hover_stop_at_refused_cell(
+                    &self.session,
+                    &mut self.substrate,
+                    &self.map.path_grid,
+                    &self.map.resolved_terrain,
+                    id,
+                    rules,
+                );
+            }
         }
         Ok(true)
+    }
+
+    /// Fix Original Gameplay Bugs
+    /// ([`RuleSet::blocks_hover_slide_into_impassable`]): whether this
+    /// frame's step (the facing step of 0x00514803..0x00514860 from the
+    /// Location) leaves the Foot's cell for one other than its head's that
+    /// Unit `Can_Enter_Cell` (0x0073F0A0) refuses outright. The head's cell
+    /// is the one ProcessMovement (0x00514F70) has already admitted, so the
+    /// path's own steps are never asked twice. Refused outright: a closed
+    /// gate (3), a wall or building the Foot could only enter by destroying
+    /// it (4, 5) or no entry at all (7: impassable terrain, the playfield's
+    /// edge, a tube crossing, a crate for a computer's Foot), when no Unit or
+    /// Infantry stands in the cell on the Foot's layer (deck or ground).
+    /// Moving objects keep overlapping as natively (a cell is refused for its
+    /// occupants as well: 1, 2 and 6 always, 4, 5 and 7 for some), so only
+    /// walls, the terrain, buildings and the map stop the step. The answer keeps the step inside the Foot's cell: each axis
+    /// that would leave it is clamped to the cell's edge, so the Foot slides
+    /// along the edge (round the corner of a wall to a diagonal head) and is
+    /// pinned when neither axis moves.
+    fn hover_slide_refusal(
+        playfield_bounds: Option<PlayfieldBounds>,
+        object_placement_scope_depth: u32,
+        substrate: &ObjectSubstrate,
+        interner: &StringInterner,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        debug_tools: &DebugTools,
+        fog: &FogState,
+        alliances: &HouseAlliances,
+        teams: &dyn TeamRoster,
+        houses: &Houses,
+        resolved_terrain: Option<&ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
+        ares_firestorm: &FirestormHouses,
+        id: u64,
+        z: i32,
+        speed: i32,
+        rules: &RuleSet,
+    ) -> Result<Option<SlideRefusal>, FrameAdvanceError> {
+        let frame = session.binary_frame();
+        let Some(location) = hover_location(&substrate.entities, id) else {
+            return Ok(None);
+        };
+        let Some(hover) = self::hover(&substrate.entities, id) else {
+            return Ok(None);
+        };
+        let [x, y] = crate::util::native_trig::facing_step_world_xy(
+            [location.x, location.y],
+            hover.facing.current(frame),
+            speed,
+        );
+        let next = DriveCoord { x, y, z };
+        let from = coord_cell(location);
+        let to = coord_cell(next);
+        if to == from || hover.head.is_some_and(|head| coord_cell(head) == to) {
+            return Ok(None);
+        }
+        let Some(direction) = crate::util::direction::direction_from_delta(
+            i32::from(to.0.wrapping_sub(from.0).signum()),
+            i32::from(to.1.wrapping_sub(from.1).signum()),
+        ) else {
+            return Ok(None);
+        };
+        let code = hover_can_enter(
+            playfield_bounds,
+            object_placement_scope_depth,
+            &substrate.occupancy,
+            &substrate.raw_cell_occupation,
+            &substrate.entities,
+            &substrate.slave_managers,
+            interner,
+            terrain_objects,
+            session,
+            debug_tools,
+            fog,
+            alliances,
+            teams,
+            houses,
+            resolved_terrain,
+            overlays,
+            ares_firestorm,
+            id,
+            to,
+            direction,
+            rules,
+        )?;
+        if !matches!(code, 3 | 4 | 5 | 7) {
+            return Ok(None);
+        }
+        let layer = if substrate
+            .entities
+            .get(id)
+            .is_some_and(|entity| entity.on_bridge())
+        {
+            super::super::locomotor::MovementLayer::Bridge
+        } else {
+            super::super::locomotor::MovementLayer::Ground
+        };
+        let occupied = u16::try_from(to.0)
+            .ok()
+            .zip(u16::try_from(to.1).ok())
+            .and_then(|(rx, ry)| substrate.occupancy.get(rx, ry))
+            .is_some_and(|cell| {
+                cell.iter()
+                    .any(|object| object.layer == layer && !object.is_building)
+            });
+        if occupied {
+            return Ok(None);
+        }
+        let edge = |value: i32, cell: i16| {
+            let low = i32::from(cell) * 256;
+            value.clamp(low, low + 255)
+        };
+        let kept = DriveCoord {
+            x: edge(next.x, from.0),
+            y: edge(next.y, from.1),
+            z,
+        };
+        Ok(Some(SlideRefusal {
+            kept,
+            pinned: kept.x == location.x && kept.y == location.y,
+        }))
+    }
+
+    /// Fix Original Gameplay Bugs: a Foot pinned against a refused cell
+    /// ([`Self::hover_slide_refusal`]) loses its speed, so it no longer
+    /// coasts (+0x48 and +0x50 zeroed; `Set_Speed` is left, so the next
+    /// SpeedUpdate accelerates it again once its facing allows). A head
+    /// beside its cell stays: the step toward it crosses only that cell, or
+    /// slides round the corner of a diagonal one. A head farther away (the
+    /// Foot coasted off its path) may lie behind the refused cell, so the
+    /// Foot drops it as ProcessMovement's retry drops a refused head (Unit
+    /// vt+0xF4 and head null, then [`Self::hover_restart_path`]): the next
+    /// SpeedUpdate (0x005162BA, moving with no head) asks for a new route
+    /// from where the Foot is. Without a destination it stops there, as an
+    /// arrival with neither path nor destination does (0x00514519..0x00514581),
+    /// and marks its Location as an arrival without a head does (0x00514698).
+    fn hover_stop_at_refused_cell(
+        session: &ScenarioSession,
+        substrate: &mut ObjectSubstrate,
+        path_grid: &Option<Arc<PathGrid>>,
+        resolved_terrain: &Option<ResolvedTerrainGrid>,
+        id: u64,
+        rules: &RuleSet,
+    ) {
+        let Some(entity) = substrate.entities.get(id) else {
+            return;
+        };
+        let cell = coord_cell(ground_pose::position_world_coord(&entity.position));
+        let Some(hover) = runtime(entity) else {
+            return;
+        };
+        let head_beside = hover.head.is_some_and(|head| {
+            let head = coord_cell(head);
+            head.0.abs_diff(cell.0) <= 1 && head.1.abs_diff(cell.1) <= 1
+        });
+        let has_destination = hover.destination.is_some();
+        if let Some(hover) = substrate.hover_mut(id) {
+            hover.zero_speeds();
+        }
+        if head_beside {
+            return;
+        }
+        Self::hover_release_head(
+            substrate,
+            path_grid,
+            resolved_terrain,
+            id,
+            rules.ares_form(),
+        );
+        if has_destination {
+            Self::hover_restart_path(session, substrate, id);
+        } else {
+            substrate.entities.resume_foot_occupation(id);
+            if let Some(entity) = substrate.entities.get_mut(id) {
+                entity.navigation.path_runtime_mut().clear_blockage();
+            }
+            //As 0x00514698 on an arrival without a head: mark the Location,
+            //whose claim the first moving frame released (0x00514775).
+            if let Some(location) = hover_location(&substrate.entities, id) {
+                Self::track_raw_mark_at(
+                    substrate,
+                    path_grid,
+                    resolved_terrain,
+                    id,
+                    location,
+                    true,
+                    rules.ares_form(),
+                );
+            }
+        }
     }
 
     /// The arrival arm 0x00514519..0x00514740.
@@ -675,7 +901,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,
@@ -726,6 +952,7 @@ fn hover_step(
     id: u64,
     z: i32,
     speed: i32,
+    refused: Option<DriveCoord>,
     rules: &RuleSet,
     registry: Option<&OverlayTypeRegistry>,
 ) {
@@ -765,6 +992,9 @@ fn hover_step(
     let [x, y] =
         crate::util::native_trig::facing_step_world_xy([location.x, location.y], facing, speed);
     let next = DriveCoord { x, y, z };
+    //Fix Original Gameplay Bugs: a refused cell keeps the Foot in its own,
+    //stepped there as within it (Simulation::hover_slide_refusal).
+    let next = refused.unwrap_or(next);
     if coord_cell(next) == coord_cell(location) {
         //5149F7..514A1E: SetCoords and SetZ with +74 cleared, so without
         //a Mark; VERA's SetCoords never marks.
@@ -1199,7 +1429,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,
@@ -1273,7 +1503,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,
@@ -1303,7 +1533,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &mut self.team_script_vm,
+            &mut *self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_firestorm,
@@ -1333,7 +1563,7 @@ fn hover_found_path(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -1364,6 +1594,7 @@ fn hover_found_path(
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
             &substrate.entities,
+            &substrate.slave_managers,
             &*interner,
             terrain_objects,
             session,
@@ -1436,7 +1667,7 @@ fn hover_ally_cell(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -1557,7 +1788,7 @@ fn hover_failed_path(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &mut TeamScriptVm,
+    teams: &mut dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -1717,6 +1948,7 @@ fn hover_failed_path(
             playfield_bounds,
             &substrate.occupancy,
             &mut substrate.entities,
+            &substrate.miners,
             &mut substrate.call_follow_ups,
             &substrate.voxel_anims,
             &*interner,
@@ -1752,13 +1984,14 @@ fn hover_can_enter(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &EntityStore,
+    slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -1796,6 +2029,7 @@ fn hover_can_enter(
         occupancy,
         raw_occupation,
         entities,
+        slave_managers,
         interner,
         terrain_objects,
         session,
@@ -1892,7 +2126,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -1920,7 +2154,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -2000,7 +2234,7 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &self.houses,
                         self.map.zone_grid.as_ref(),
                         &self.map.path_grid,
@@ -2037,13 +2271,14 @@ impl Simulation {
             &self.substrate.occupancy,
             &self.substrate.raw_cell_occupation,
             &self.substrate.entities,
+            &self.substrate.slave_managers,
             &self.interner,
             &self.terrain_objects,
             &self.session,
             &self.debug_tools,
             &self.fog,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
@@ -2240,7 +2475,7 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &self.houses,
                         self.map.zone_grid.as_ref(),
                         &self.map.path_grid,
@@ -2318,6 +2553,16 @@ impl crate::sim::world::ObjectSubstrate {
     }
 }
 
+/// A step [`Simulation::hover_slide_refusal`] keeps out of a refused cell.
+#[derive(Debug, Clone, Copy)]
+struct SlideRefusal {
+    /// The step's end with each axis that would leave the Foot's cell
+    /// clamped to the cell's edge.
+    kept: DriveCoord,
+    /// Neither axis moved: the Foot is pinned against the refused cell.
+    pinned: bool,
+}
+
 enum Arrival {
     /// Process returns before its tail.
     Return,
@@ -2326,6 +2571,10 @@ enum Arrival {
     /// Take the step, then the tail.
     Step,
 }
+
+#[cfg(all(test, tests_sim_movement))]
+#[path = "hover_wall_slide_tests.rs"]
+mod wall_slide_tests;
 
 #[cfg(all(test, tests_sim_movement))]
 mod tests {
@@ -2410,6 +2659,7 @@ mod tests {
             1,
             9 * 104,
             256,
+            None,
             &rules,
             None,
         );

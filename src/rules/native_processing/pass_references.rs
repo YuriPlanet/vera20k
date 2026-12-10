@@ -691,8 +691,8 @@ impl RulesPassProcessor {
     }
 
     /// Phobos `InsigniaTypeClass::LoadFromINIList` + each type's
-    /// `LoadFromINI`, reached on every Rules pass.
-    #[cfg(feature = "phobos")]
+    /// `LoadFromINI`, reached on every Rules pass. The readers open the
+    /// per-game switch; a retail pass adds no entry.
     pub(super) fn allocate_insignia_types(&mut self, pass: &IniFile) {
         if let Some(catalog) = self.phobos_insignia_types.as_mut() {
             catalog.apply_pass(pass);
@@ -715,7 +715,6 @@ impl RulesPassProcessor {
     /// The `Read<true>` type factories of `AttachEffectTypeClass::LoadFromINI`
     /// (`ExpireWeapon`, `RevengeWeapon`, `ReflectDamage.Warhead`), run ahead of
     /// the type-body pass so those types are constructed and read this pass.
-    #[cfg(feature = "phobos")]
     pub(super) fn allocate_attach_effect_references(&mut self, pass: &IniFile) {
         let Some(list) = pass.section("AttachEffectTypes") else {
             return;
@@ -746,7 +745,6 @@ impl RulesPassProcessor {
 
     /// Phobos `AttachEffectTypeClass::LoadFromINIList` + each type's
     /// `LoadFromINI`, reached on every Rules pass.
-    #[cfg(feature = "phobos")]
     pub(super) fn allocate_attach_effect_types(&mut self, pass: &IniFile) {
         let Some(mut catalog) = self.phobos_attach_effect_types.take() else {
             return;

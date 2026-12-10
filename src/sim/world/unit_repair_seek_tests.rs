@@ -1,3 +1,4 @@
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::arena_fixture::{flood, rival_arena_with_size};
 use crate::sim::mission::authority::mission_queue_exact;
@@ -209,14 +210,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
         None,
         &mut FrameEffects::default(),
     );
-    let _ = crate::sim::team_script_vm::join_team_for_test(
-        &sim.substrate.entities,
-        &mut sim.interner,
-        &mut sim.team_script_vm,
-        &[harvester],
-        false,
-        false,
-    );
+    let _ = crate::sim::team_script_vm::join_team_for_test(&mut sim, &[harvester], false, false);
     assert!(
         sim.assign_target_represented(
             targeter,
@@ -335,6 +329,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
     );
     assert!(
         sim.team_script_vm()
+            .vm()
             .teams_in_order()
             .all(|team| !team.members().any(|member| member == harvester)),
         "Foot UnInit removes the sold object from its team"
@@ -458,6 +453,7 @@ fn an_archive_destination_clears_a_stale_useless_latch_after_a_scan_miss() {
     mission_queue_exact(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+        &mut sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -923,6 +919,7 @@ fn only_a_damaged_idle_computer_vehicle_seeks_repair() {
     let _ = mission_queue_exact(
         &sim.substrate.occupancy,
         &mut sim.substrate.entities,
+        &mut sim.substrate.miners,
         &sim.interner,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
@@ -1039,6 +1036,26 @@ fn a_refusing_naval_yard_nearer_than_the_depot_is_the_pick() {
             &rules
         ),
         Some(expected)
+    );
+    // Fix Original Gameplay Bugs plays Ares's ROGER half without Ares: the
+    // refusing yard is passed over (Ares's type filter is off here).
+    let mut fixed = rules.clone();
+    fixed.general.fix_original_bugs = true;
+    assert_eq!(
+        nearest_unit_repair_station(
+            &mut sim.substrate,
+            &sim.interner,
+            &sim.terrain_objects,
+            &sim.house_alliances,
+            &mut sim.lifecycle_test_events,
+            &sim.houses,
+            sim.map.resolved_terrain.as_ref(),
+            &sim.ares_tunnels,
+            sim.session.binary_frame(),
+            tank,
+            &fixed
+        ),
+        Some(depot)
     );
 
     // Beyond 7240 leptons of both, nothing is chosen.

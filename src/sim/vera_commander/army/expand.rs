@@ -21,15 +21,12 @@
 use super::{
     ArmyState, Orders, Reach, army_way, ore_fields, reach_at, reach_of, reaches, turns_before_end,
 };
-use crate::rules::locomotor_type::{MovementZone, SpeedType};
+use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::{ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::terrain_rules::LandType;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::build_site::{LiftedUnit, can_place_building_at};
-use crate::sim::find_nearby_cell::{
-    NearbyArgs, NearbyFootprint, PassabilityArgs, nearby_passable_cell,
-};
 use crate::sim::intern::InternedId;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::pathfinding::zone_map::ZONE_INVALID;
@@ -61,45 +58,20 @@ const START_MCV_COAST_MAX_DIST: i32 = 16;
 
 /// Whether any standing Construction Yard of `owner` can currently place a
 /// Naval Yard via the engine's exact placement check.
-pub(crate) fn yard_can_build_naval(
-    sim: &Simulation,
-    rules: &RuleSet,
-    owner: InternedId,
-) -> bool {
+pub(crate) fn yard_can_build_naval(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> bool {
     if sim
-        .houses
+        .houses()
         .get(&owner)
         .is_none_or(|house| house.build_const_order().is_empty())
     {
         return false;
     }
-    crate::sim::naval_base_placement::find_naval_base_placement(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.houses,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        rules,
-        owner,
-    )
-    .is_some()
+    crate::sim::commander_bridge::naval_base_placement(sim, rules, owner).is_some()
 }
 
 /// Counts live ore (`LandType::Tiberium`) cells within `radius` cells of `center`.
-pub(crate) fn count_ore_near(
-    sim: &Simulation,
-    center: (u16, u16),
-    radius: u16,
-) -> u32 {
-    let Some(terrain) = sim.map.resolved_terrain.as_ref() else {
+pub(crate) fn count_ore_near(sim: &Simulation, center: (u16, u16), radius: u16) -> u32 {
+    let Some(terrain) = sim.resolved_terrain() else {
         return 0;
     };
     let ore = LandType::Tiberium.as_index();
@@ -134,7 +106,7 @@ pub(crate) fn mcv_deploy_building<'r>(
     rules: &'r RuleSet,
     mcv_type: InternedId,
 ) -> Option<&'r ObjectType> {
-    let mcv = sim.interner.object_type(mcv_type, rules)?;
+    let mcv = sim.interner().object_type(mcv_type, rules)?;
     let target = mcv.deploys_into.as_deref()?;
     rules.object_in_category(ObjectCategory::Building, target)
 }
@@ -150,17 +122,17 @@ fn house_yard_type<'r>(
     if let Some(yard) = view.own.iter().find(|object| {
         object.kind.building()
             && sim
-                .interner
+                .interner()
                 .object_type(object.type_id, rules)
                 .is_some_and(|ty| ty.construction_yard)
     }) {
-        return sim.interner.object_type(yard.type_id, rules);
+        return sim.interner().object_type(yard.type_id, rules);
     }
     if let Some(mcv) = view.own.iter().find(|object| object.kind == Kind::Mcv) {
         return mcv_deploy_building(sim, rules, mcv.type_id);
     }
-    let house = sim.houses.get(&view.owner)?;
-    let country_bit = rules.country_owner_mask(sim.interner.resolve(house.house_type_id()));
+    let house = sim.houses().get(&view.owner)?;
+    let country_bit = rules.country_owner_mask(sim.interner().resolve(house.house_type_id()));
     let mcv = crate::sim::ai_buildable::first_owner_compatible(
         rules,
         &rules.general.base_unit_types,
@@ -186,16 +158,16 @@ pub(crate) fn can_deploy_at(
     can_place_building_at(
         sim.playfield_bounds(),
         sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
+        sim.occupancy(),
+        sim.raw_cell_occupation(),
+        sim.entities(),
+        sim.interner(),
+        sim.terrain_objects(),
+        sim.session(),
+        sim.debug_tools(),
+        sim.houses(),
+        sim.resolved_terrain(),
+        sim.overlay_grid(),
         rules,
         None,
         building_ty,
@@ -218,17 +190,10 @@ pub(crate) fn deployable_mcv_cell(
     min_radius: i32,
     max_radius: i32,
 ) -> Option<(u16, u16)> {
-    let terrain = sim.map.resolved_terrain.as_ref()?;
+    let terrain = sim.resolved_terrain()?;
     let width = terrain.width();
     let height = terrain.height();
-    let lifted = mcv_id.map(|id| {
-        LiftedUnit::read(
-            &sim.substrate,
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            id,
-        )
-    });
+    let lifted = mcv_id.map(|id| LiftedUnit::of(sim, id));
     let mut best: Option<(i32, u16, u16)> = None;
     let min_sq = min_radius * min_radius;
     let max_sq = max_radius * max_radius;
@@ -262,23 +227,21 @@ pub(crate) fn deployable_mcv_cell(
 /// Shipyard footprint dimensions `(width + 2, height + 2)` matching
 /// `naval_base_placement::find_naval_base_placement`.
 fn shipyard_footprint(sim: &Simulation, rules: &RuleSet, owner: InternedId) -> Option<(i32, i32)> {
-    let house = sim.houses.get(&owner)?;
+    let house = sim.houses().get(&owner)?;
     let country = house.country().unwrap_or_else(|| house.house_type_id());
     let shipyard = crate::sim::ai_buildable::first_buildable_from_array(
         rules,
         &rules.shipyard_types,
-        sim.interner.resolve(country),
+        sim.interner().resolve(country),
         house.side_index(),
-        sim.session.game_options().super_weapons,
+        sim.session().game_options().super_weapons,
     )?;
     let (w, h) = shipyard.foundation.dimensions();
     Some((i32::from(w).wrapping_add(2), i32::from(h).wrapping_add(2)))
 }
 
 fn water_zone_at(sim: &Simulation, cell: (u16, u16)) -> Option<u32> {
-    sim.map
-        .zone_grid
-        .as_ref()
+    sim.zone_grid()
         .and_then(|grid| grid.map_for(MovementZone::Water))
         .map(|map| map.zone_at(cell.0, cell.1, MovementLayer::Ground))
         .filter(|&zone| zone != ZONE_INVALID)
@@ -293,28 +256,11 @@ fn shipyard_water_near(
     footprint: (i32, i32),
 ) -> Option<(u16, u16)> {
     let adj = rules.ai_naval_yard_adjacency.saturating_sub(2).max(1);
-    let candidate = nearby_passable_cell(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &sim.substrate.entities,
-        &sim.terrain_objects,
-        sim.map.zone_grid.as_ref(),
-        sim.map.path_grid.as_deref(),
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        sim.session.binary_frame(),
+    let candidate = crate::sim::commander_bridge::nearby_floating_cell(
+        sim,
         (i32::from(land_cell.0), i32::from(land_cell.1)),
-        NearbyArgs::plain(
-            PassabilityArgs {
-                speed_type: SpeedType::Float,
-                required_zone_id: None,
-                movement_zone: MovementZone::Normal,
-                bridge_aware_zone: false,
-            },
-            NearbyFootprint::new(footprint.0, footprint.1),
-        ),
+        footprint.0,
+        footprint.1,
     )?;
     (candidate != (0, 0) && distance_sq(land_cell, candidate) <= adj * adj).then_some(candidate)
 }
@@ -375,15 +321,13 @@ pub(crate) fn coastal_mcv_site(
     max_radius: i32,
     enemy_home: Option<(u16, u16)>,
 ) -> Option<(u16, u16)> {
-    let terrain = sim.map.resolved_terrain.as_ref()?;
+    let terrain = sim.resolved_terrain()?;
     let footprint = shipyard_footprint(sim, rules, view.owner)?;
     let width = terrain.width();
     let height = terrain.height();
     let adj = rules.ai_naval_yard_adjacency.saturating_sub(2).max(1);
     let water_map = sim
-        .map
-        .zone_grid
-        .as_ref()
+        .zone_grid()
         .and_then(|grid| grid.map_for(MovementZone::Water));
     if let Some(water_map) = water_map
         && !box_has_water(water_map, width, height, anchor, max_radius + adj + 4, 4)
@@ -391,45 +335,22 @@ pub(crate) fn coastal_mcv_site(
         return None;
     }
 
-    let lifted = mcv_id.map(|id| {
-        LiftedUnit::read(
-            &sim.substrate,
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            id,
-        )
-    });
+    let lifted = mcv_id.map(|id| LiftedUnit::of(sim, id));
 
     // Prefer water reachable toward the enemy if a water zone near the enemy
     // base or start place is known; fall back to any navigable water footprint.
-    let enemy_water_zone = enemy_home
-        .or_else(|| view.starts.get(1).copied())
-        .and_then(|enemy_start| {
-            let water_cell = nearby_passable_cell(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                &sim.substrate.occupancy,
-                &sim.substrate.raw_cell_occupation,
-                &sim.substrate.entities,
-                &sim.terrain_objects,
-                sim.map.zone_grid.as_ref(),
-                sim.map.path_grid.as_deref(),
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                sim.session.binary_frame(),
-                (i32::from(enemy_start.0), i32::from(enemy_start.1)),
-                NearbyArgs::plain(
-                    PassabilityArgs {
-                        speed_type: SpeedType::Float,
-                        required_zone_id: None,
-                        movement_zone: MovementZone::Normal,
-                        bridge_aware_zone: false,
-                    },
-                    NearbyFootprint::new(footprint.0, footprint.1),
-                ),
-            )?;
-            water_zone_at(sim, water_cell)
-        });
+    let enemy_water_zone =
+        enemy_home
+            .or_else(|| view.starts.get(1).copied())
+            .and_then(|enemy_start| {
+                let water_cell = crate::sim::commander_bridge::nearby_floating_cell(
+                    sim,
+                    (i32::from(enemy_start.0), i32::from(enemy_start.1)),
+                    footprint.0,
+                    footprint.1,
+                )?;
+                water_zone_at(sim, water_cell)
+            });
 
     let max_sq = max_radius * max_radius;
     let min_x = 2i32;
@@ -536,14 +457,15 @@ pub(crate) fn expansion_ore_site(
         .iter()
         .filter(|object| {
             object.kind.building()
-                && sim.interner.object_type(object.type_id, rules).is_some_and(|ty| {
-                    ty.construction_yard || model::is_refinery(rules, ty)
-                })
+                && sim
+                    .interner()
+                    .object_type(object.type_id, rules)
+                    .is_some_and(|ty| ty.construction_yard || model::is_refinery(rules, ty))
         })
         .map(|object| object.cell)
         .collect();
     let fallback_ore: Vec<(u16, u16)> = if state.ore.is_empty() {
-        let Some(terrain) = sim.map.resolved_terrain.as_ref() else {
+        let Some(terrain) = sim.resolved_terrain() else {
             return None;
         };
         let ore = LandType::Tiberium.as_index();
@@ -613,7 +535,7 @@ pub(crate) fn enemy_home_hint(
         .values()
         .filter(|object| object.building)
         .filter(|object| {
-            sim.interner
+            sim.interner()
                 .object_type(object.type_id, rules)
                 .is_some_and(|ty| !ty.wall && !ty.insignificant)
         })
@@ -697,7 +619,7 @@ pub(crate) fn wants_expansion_mcv(
             .filter(|object| {
                 object.kind.building()
                     && sim
-                        .interner
+                        .interner()
                         .object_type(object.type_id, rules)
                         .is_some_and(|ty| ty.construction_yard)
             })
@@ -755,7 +677,7 @@ pub(super) fn manage_mcv(
         .filter(|object| {
             object.kind.building()
                 && sim
-                    .interner
+                    .interner()
                     .object_type(object.type_id, rules)
                     .is_some_and(|ty| ty.construction_yard)
         })
@@ -785,24 +707,24 @@ pub(super) fn manage_mcv(
         let yard = yards[0];
         let has_war_factory = view.own.iter().any(|object| {
             object.kind.building()
-                && sim.interner.object_type(object.type_id, rules).is_some_and(|ty| {
-                    ty.factory_type() == Some(crate::rules::object_type::FactoryType::UnitType)
-                        && !ty.naval
-                })
+                && sim
+                    .interner()
+                    .object_type(object.type_id, rules)
+                    .is_some_and(|ty| {
+                        ty.factory_type() == Some(crate::rules::object_type::FactoryType::UnitType)
+                            && !ty.naval
+                    })
         });
         let has_refinery = view.own.iter().any(|object| {
             object.kind.building()
                 && sim
-                    .interner
+                    .interner()
                     .object_type(object.type_id, rules)
                     .is_some_and(|ty| model::is_refinery(rules, ty))
         });
-        let has_harvester = view
-            .own
-            .iter()
-            .any(|object| object.kind == Kind::Harvester);
+        let has_harvester = view.own.iter().any(|object| object.kind == Kind::Harvester);
         let building_busy = sim
-            .production
+            .production()
             .factories()
             .iter_insertion_ordered()
             .into_iter()
@@ -815,8 +737,8 @@ pub(super) fn manage_mcv(
                     )
                     && factory.object().is_some()
             });
-        let money = crate::sim::credit_income::available_money(&sim.houses, view.owner);
-        let yard_ty = sim.interner.object_type(yard.type_id, rules);
+        let money = crate::sim::credit_income::available_money(sim.houses(), view.owner);
+        let yard_ty = sim.interner().object_type(yard.type_id, rules);
         let can_undeploy = yard_ty.is_some_and(|ty| ty.undeploys_into.is_some());
         if has_war_factory
             && has_refinery
@@ -856,12 +778,7 @@ pub(super) fn manage_mcv(
             continue;
         };
         let reach = reach_of(sim, profiles, mcv);
-        let lifted = LiftedUnit::read(
-            &sim.substrate,
-            sim.map.path_grid.as_deref(),
-            sim.map.resolved_terrain.as_ref(),
-            mcv.id,
-        );
+        let lifted = LiftedUnit::of(sim, mcv.id);
         let can_here = can_deploy_at(sim, rules, building_ty, mcv.cell, Some(&lifted));
         let here_reaches_water = shipyard_footprint(sim, rules, view.owner)
             .is_some_and(|fp| shipyard_water_near(sim, rules, mcv.cell, fp).is_some());

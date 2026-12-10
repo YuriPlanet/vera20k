@@ -42,7 +42,7 @@ fn walks(setup: impl Fn(&RuleSet, &mut Simulation)) -> Option<(usize, usize)> {
                 &mut sim.house_alliances,
                 &mut sim.sound_events,
                 &sim.projectiles,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &mut sim.houses,
                 &mut sim.reveal_viewers,
                 &sim.map,

@@ -214,7 +214,9 @@ fn facts(input: &Value, ares: bool) -> FireFacts {
     });
     FireFacts {
         ares,
-        npatch: false,
+        refuses_shore_trees: false,
+        refuses_naval_targeting_cells: false,
+        refuses_crashing: false,
         kratos: flag(&input["kratos"]),
         phobos: false,
         class,
@@ -243,6 +245,7 @@ fn facts(input: &Value, ares: bool) -> FireFacts {
             // The native rows run without Ares: no DisableWeaponTimer.
             weapons_disabled: false,
             module_weapons_disabled: false,
+            transporter_weapons_disabled: false,
             transporter_gunner_open_topped: false,
             transporter_cloaked: false,
             emp_remaining: int(&f["emp_remaining"]),

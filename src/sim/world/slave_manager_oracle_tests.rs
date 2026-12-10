@@ -139,19 +139,17 @@ impl SlaveScene {
     /// Slave Miner's deploy made of it.
     fn holder(&self) -> u64 {
         let sim = &self.scene.sim;
-        if sim
-            .substrate
-            .entities
-            .get(self.master)
-            .is_some_and(|entity| entity.slave_manager().is_some())
-        {
+        if sim.substrate.slave_managers.get(self.master).is_some() {
             return self.master;
         }
         sim.substrate
             .entities
             .values()
             .find(|entity| {
-                entity.slave_manager().is_some()
+                sim.substrate
+                    .slave_managers
+                    .get(entity.stable_id())
+                    .is_some()
                     && entity.stable_id() != self.refinery
                     && entity.stable_id() != self.master
             })
@@ -376,6 +374,7 @@ fn place_slave(
         mission_queue_exact(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &mut sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -469,13 +468,7 @@ fn compare_state(s: &SlaveScene, row: &Value, context: &str) {
     let native = &row["state"];
     let sim = &s.scene.sim;
     let holder = s.holder();
-    let manager = sim
-        .substrate
-        .entities
-        .get(holder)
-        .unwrap()
-        .slave_manager()
-        .unwrap();
+    let manager = sim.substrate.slave_managers.get(holder).unwrap();
     let frame = sim.session.binary_frame() as i64;
     let nodes: Vec<Value> = manager
         .nodes()
@@ -775,7 +768,7 @@ fn slave_mission_harvest_matches_the_original_dig() {
             &s.scene.sim.house_alliances,
             &mut s.scene.sim.lifecycle_test_events,
             &mut s.scene.sim.sound_events,
-            &s.scene.sim.team_script_vm,
+            &*s.scene.sim.team_script_vm,
             &s.scene.sim.houses,
             &mut s.scene.sim.map,
             &mut s.scene.sim.dirty_cells,
@@ -792,6 +785,7 @@ fn slave_mission_harvest_matches_the_original_dig() {
             mission_queue_exact(
                 &s.scene.sim.substrate.occupancy,
                 &mut s.scene.sim.substrate.entities,
+                &mut s.scene.sim.substrate.miners,
                 &s.scene.sim.interner,
                 &s.scene.sim.houses,
                 s.scene.sim.map.resolved_terrain.as_ref(),
@@ -861,7 +855,7 @@ fn slave_miner_kick_matches_the_original_guard_and_area_guard() {
             &sim.object_placement_scope,
             &sim.fog,
             &sim.house_alliances,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             &sim.map,
             &sim.ares_firestorm,

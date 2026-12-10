@@ -4,7 +4,7 @@
 use super::BridgeEndpointRecord;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 
-pub(crate) fn restamp_inactive_high_records(
+pub fn restamp_inactive_high_records(
     terrain: &mut ResolvedTerrainGrid,
     records: &[BridgeEndpointRecord],
     mut publish: impl FnMut((i16, i16), Option<usize>, u32),

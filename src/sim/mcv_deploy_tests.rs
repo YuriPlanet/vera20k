@@ -368,6 +368,7 @@ fn continuation_result_and_rotation_edge_match_original_blocks() {
             finish_initial_attempt(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+            &sim.substrate.miners,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,

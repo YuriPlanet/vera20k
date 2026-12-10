@@ -1,14 +1,14 @@
 //! Original input controls for the bridge path-finishing consumer.
-//! These pin reader/getter values, not whole A* or AI selection equivalence.
+//! These pin the coefficient reader's values, not whole A* or AI selection equivalence.
 
 use super::*;
 use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::object_type::ObjectCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::retail_ini_fixture;
 use crate::rules::rule_policy::RulePolicy;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::team_ai_ini::TeamAiIniRegistry;
-use crate::sim::components::NavigationState;
 use crate::sim::intern::StringInterner;
 use serde_json::Value;
 
@@ -26,7 +26,7 @@ fn stored_bits(value: &Value) -> NativeF64Bits {
 }
 
 #[test]
-fn original_coefficient_reader_and_nullable_team_getter_controls() {
+fn original_coefficient_reader_controls() {
     let packet = packet();
     for row in packet["type_readers"].as_array().unwrap() {
         let mut section = IniSection::new("MTNK".into());
@@ -55,29 +55,6 @@ fn original_coefficient_reader_and_nullable_team_getter_controls() {
         default.threat_avoidance_coefficient,
         NativeF64Bits::POSITIVE_ZERO
     );
-    let mut nav = NavigationState::at_frame(37);
-    assert_eq!(nav.path_threat_coefficient(), NativeF64Bits::POSITIVE_ZERO);
-    let rows = packet["getter"].as_array().unwrap();
-    assert_eq!(rows.len(), 12);
-    for row in rows {
-        let retained = NativeF64Bits::from_bits(
-            u64::from_str_radix(row["coefficient_bits"].as_str().unwrap(), 16).unwrap(),
-        );
-        nav.retain_threat_avoidance_after_unlimbo(retained);
-        let expected = NativeF64Bits::from_bits(
-            u64::from_str_radix(row["returned_bits"].as_str().unwrap(), 16).unwrap(),
-        );
-        assert_eq!(
-            nav.path_threat_coefficient_for_team(row["team_flag"] == 1),
-            expected,
-            "{row}"
-        );
-        assert_eq!(
-            nav.path_threat_coefficient(),
-            retained,
-            "the Team override must not overwrite Foot+530"
-        );
-    }
 }
 
 #[test]
@@ -109,7 +86,11 @@ fn original_team_avoid_threats_defaults_survive_production_fixed_map_reads() {
         let (vm, diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
         assert!(diagnostics.is_empty(), "{row}: {diagnostics:?}");
         let id = interner.intern("FINISH_TEAM");
-        assert_eq!(vm.team_type_ini[&id].avoid_threats, expected, "{row}");
+        assert_eq!(
+            vm.definitions.team_type_ini(id).unwrap().avoid_threats(),
+            expected,
+            "{row}"
+        );
         assert_eq!(
             registry
                 .team_type_read_sequence()
@@ -180,12 +161,16 @@ fn retail_hills_battle_mtnk_and_all_stock_team_overrides_match_original_readers(
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let rows = packet["retail_aimd"]["teams"].as_array().unwrap();
     assert_eq!(rows.len(), 163);
-    assert_eq!(vm.team_type_ini.len(), rows.len());
+    assert_eq!(vm.definitions.team_types().len(), rows.len());
     let mut enabled = 0;
     for row in rows {
         let id = interner.intern(row["name"].as_str().unwrap());
         let expected = row["native"].as_u64().unwrap() != 0;
-        assert_eq!(vm.team_type_ini[&id].avoid_threats, expected, "{row}");
+        assert_eq!(
+            vm.definitions.team_type_ini(id).unwrap().avoid_threats(),
+            expected,
+            "{row}"
+        );
         enabled += usize::from(expected);
     }
     assert_eq!(enabled, 51);

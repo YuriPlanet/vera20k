@@ -5,7 +5,7 @@ use super::*;
 use crate::map::authored_overlay::NativeOverlayMapShape;
 use crate::map::bridge_facts::BRIDGE_FLAG_STRUCTURAL;
 use crate::map::resolved_terrain::ResolvedTerrainCell;
-use crate::sim::cell_rect::{CellRef, get_cellclass_fallback};
+use crate::sim::sim_geo::{CellRef, get_cellclass_fallback};
 
 pub(super) fn compute_bridge_endpoints(
     terrain: &ResolvedTerrainGrid,

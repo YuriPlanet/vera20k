@@ -4,7 +4,8 @@
 //! War, Multi-Engineer and Harvester Truce), with VERA's No Harvester
 //! Auto-Attack and Upgrade Crate Limit, back to the page, which keeps them
 //! with its other options.
-//! Superweapon Limit and Terrain Deformation also seed a host's network room.
+//! Superweapon Limit, Terrain Deformation and Fix Original Gameplay Bugs also
+//! seed a host's network room.
 //! Allow cheat codes applies only to typed commands during offline skirmish.
 
 use vera20k_gui::{NodeId, NodeKind, NodeSpec, Prop, Value};
@@ -25,6 +26,9 @@ pub const GAME_OPTIONS_HELP: &str = "VERA:SkirmishGameOptionsHelp";
 /// `docs/en/terrain-deformation.md`.
 pub const TERRAIN_DEFORMATION_LABEL: &str = "VERA:TerrainDeformation";
 pub const TERRAIN_DEFORMATION_HELP: &str = "VERA:TerrainDeformationHelp";
+/// `docs/en/original-bug-fixes.md`.
+pub const FIX_ORIGINAL_BUGS_LABEL: &str = "VERA:FixOriginalBugs";
+pub const FIX_ORIGINAL_BUGS_HELP: &str = "VERA:FixOriginalBugsHelp";
 pub const SKIRMISH_CHEATS_LABEL: &str = "VERA:SkirmishCheats";
 pub const SKIRMISH_CHEATS_HELP: &str = "VERA:SkirmishCheatsHelp";
 /// `docs/en/superweapon-limit.md`.
@@ -53,6 +57,9 @@ pub const UPGRADE_CRATE_LIMIT_LABEL: &str = "VERA:UpgradeCrateLimit";
 pub const UPGRADE_CRATE_LIMIT_HELP: &str = "VERA:UpgradeCrateLimitHelp";
 /// The slider's plaque at its left end: gamemd's own, once.
 pub const UPGRADE_CRATE_LIMIT_OFF: &str = "VERA:UpgradeCrateLimitOff";
+/// VERA's Extra Upgrade Crates (`GameOptions::extra_upgrade_crates`).
+pub const EXTRA_UPGRADE_CRATES_LABEL: &str = "VERA:ExtraUpgradeCrates";
+pub const EXTRA_UPGRADE_CRATES_HELP: &str = "VERA:ExtraUpgradeCratesHelp";
 
 /// The Tech Level slider of this box and of the room's Game Options, over
 /// the levels `[MultiplayerDialogSettings] TechLevel` holds in retail (10)
@@ -121,6 +128,7 @@ pub struct MatchRules {
     /// 0 while off, else 2 up ([`admitted_superweapon_limit`]).
     pub superweapon_limit: u8,
     pub terrain_deformation: bool,
+    pub fix_original_bugs: bool,
     pub skirmish_cheats: bool,
     /// `SkirmishShellState::session`.
     pub session: SessionOptions,
@@ -139,7 +147,9 @@ impl MatchRules {
             GameOptionsControl::NoHarvesterAutoAttack => {
                 Some(&mut self.session.no_harvester_auto_attack)
             }
+            GameOptionsControl::ExtraUpgradeCrates => Some(&mut self.session.extra_upgrade_crates),
             GameOptionsControl::TerrainDeformation => Some(&mut self.terrain_deformation),
+            GameOptionsControl::FixOriginalBugs => Some(&mut self.fix_original_bugs),
             GameOptionsControl::SkirmishCheats => Some(&mut self.skirmish_cheats),
             GameOptionsControl::Slider(_) | GameOptionsControl::Ok => None,
         }
@@ -186,11 +196,13 @@ pub enum GameOptionsControl {
     NoHarvesterAutoAttack,
     TerrainDeformation,
     SkirmishCheats,
+    ExtraUpgradeCrates,
+    FixOriginalBugs,
     Ok,
 }
 
 /// Every control in paint order: the sliders, the checkboxes, then OK.
-const CONTROLS: [GameOptionsControl; 11] = [
+const CONTROLS: [GameOptionsControl; 13] = [
     GameOptionsControl::Slider(GameOptionsSlider::SuperweaponLimit),
     GameOptionsControl::Slider(GameOptionsSlider::TechLevel),
     GameOptionsControl::Slider(GameOptionsSlider::UpgradeCrateLimit),
@@ -201,6 +213,8 @@ const CONTROLS: [GameOptionsControl; 11] = [
     GameOptionsControl::NoHarvesterAutoAttack,
     GameOptionsControl::TerrainDeformation,
     GameOptionsControl::SkirmishCheats,
+    GameOptionsControl::ExtraUpgradeCrates,
+    GameOptionsControl::FixOriginalBugs,
     GameOptionsControl::Ok,
 ];
 
@@ -228,6 +242,8 @@ impl GameOptionsControl {
             Self::HarvesterTruce => 10,
             Self::NoHarvesterAutoAttack => 12,
             Self::Slider(GameOptionsSlider::UpgradeCrateLimit) => 14,
+            Self::ExtraUpgradeCrates => 15,
+            Self::FixOriginalBugs => 16,
         }
     }
 
@@ -241,7 +257,7 @@ impl GameOptionsControl {
     }
 
     /// The checkboxes, in the order the box lays them out.
-    pub const CHECKBOXES: [Self; 7] = [
+    pub const CHECKBOXES: [Self; 9] = [
         Self::Bases,
         Self::FogOfWar,
         Self::MultiEngineer,
@@ -249,6 +265,8 @@ impl GameOptionsControl {
         Self::NoHarvesterAutoAttack,
         Self::TerrainDeformation,
         Self::SkirmishCheats,
+        Self::ExtraUpgradeCrates,
+        Self::FixOriginalBugs,
     ];
 
     /// The text beside it; OK draws its own.
@@ -264,6 +282,8 @@ impl GameOptionsControl {
             Self::NoHarvesterAutoAttack => NO_HARVESTER_AUTO_ATTACK_LABEL,
             Self::TerrainDeformation => TERRAIN_DEFORMATION_LABEL,
             Self::SkirmishCheats => SKIRMISH_CHEATS_LABEL,
+            Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_LABEL,
+            Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_LABEL,
             Self::Ok => return None,
         })
     }
@@ -282,6 +302,8 @@ impl GameOptionsControl {
             Self::NoHarvesterAutoAttack => NO_HARVESTER_AUTO_ATTACK_HELP,
             Self::TerrainDeformation => TERRAIN_DEFORMATION_HELP,
             Self::SkirmishCheats => SKIRMISH_CHEATS_HELP,
+            Self::ExtraUpgradeCrates => EXTRA_UPGRADE_CRATES_HELP,
+            Self::FixOriginalBugs => FIX_ORIGINAL_BUGS_HELP,
             Self::Ok => return None,
         })
     }
@@ -545,7 +567,7 @@ pub struct GameOptionsLayout {
     pub upgrade_crate_limit_label: RectPx,
     pub upgrade_crate_limit: RectPx,
     /// [`GameOptionsControl::CHECKBOXES`]' rects, in that order.
-    pub checkboxes: [RectPx; 7],
+    pub checkboxes: [RectPx; GameOptionsControl::CHECKBOXES.len()],
     pub ok: RectPx,
     pub scale: ShellScale,
 }
@@ -556,9 +578,9 @@ impl GameOptionsLayout {
     /// shell's 451x326 menu box on the page's content, the sliders' labels
     /// and sliders in the room's two columns, gamemd's session checkboxes
     /// under them on the left, VERA's own on the right (No Harvester
-    /// Auto-Attack first, in the wider column its label needs), VERA's
-    /// Upgrade Crate Limit slider below both columns, and OK in the room's
-    /// place.
+    /// Auto-Attack first, in the wider column its label needs, and Fix
+    /// Original Gameplay Bugs last), the Upgrade Crate Limit slider below
+    /// both columns, and OK in the room's place.
     pub fn over(page: &SkirmishShellLayout) -> Self {
         let scale = page.content_scale();
         // The retail page sits in its own window; a fitted one is the
@@ -590,6 +612,8 @@ impl GameOptionsLayout {
                 right(0),
                 right(1),
                 right(2),
+                right(3),
+                right(4),
             ],
             ok: popup(276, 292, 124, 24),
             scale,
@@ -692,6 +716,18 @@ mod tests {
             [PageCue::Checkbox]
         );
         assert!(open.rules().terrain_deformation);
+
+        let check = checkbox_icon_rect(rect(GameOptionsControl::FixOriginalBugs), layout.scale);
+        let (x, y) = (check.x + 2, check.y + 2);
+        open.at(Pointer::Move, x, y);
+        assert_eq!(
+            hovered(open.0.gui()).and_then(GameOptionsControl::status_help_key),
+            Some(FIX_ORIGINAL_BUGS_HELP),
+        );
+        assert!(!open.rules().fix_original_bugs);
+        open.mouse_down(x, y);
+        open.mouse_up(x, y);
+        assert!(open.rules().fix_original_bugs);
 
         let check = checkbox_icon_rect(rect(GameOptionsControl::SkirmishCheats), layout.scale);
         let (x, y) = (check.x + 2, check.y + 2);

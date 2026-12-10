@@ -776,6 +776,7 @@ impl Simulation {
             if rules.ares()
                 && let Some(blast) = ares_unit_tiberium_explosive(
                     &self.substrate.entities,
+                    &self.substrate.miners,
                     &mut self.interner,
                     &self.session,
                     &self.map,
@@ -858,7 +859,7 @@ impl Simulation {
 /// allocation, one Scenario `Next()` (`0x00416649`) picks an `Explosion=`
 /// anim at the aircraft's coordinate (vt+0xA4 `0x0041BDD0` returns
 /// GetCoords), then its constructor runs inline. Aircraft play no `DestroyAnim=`.
-pub(crate) fn aircraft_death_explosion(
+pub fn aircraft_death_explosion(
     object_placement_scope_depth: u32,
     substrate: &mut ObjectSubstrate,
     interner: &mut StringInterner,
@@ -1381,10 +1382,6 @@ pub(crate) fn pick_death_anim<'r>(rng: &mut SimRng, list: &'r [String]) -> &'r s
     let index = (rng.next_u32() % list.len() as u32) as usize;
     &list[index]
 }
-
-#[cfg(all(test, tests_sim_combat_d_z))]
-#[path = "destruction_effects_tests.rs"]
-mod tests;
 
 /// `BuildingClass::DestructionEffects`' centre mark for a destroyed building.
 pub(super) fn building_center_smudge_request(

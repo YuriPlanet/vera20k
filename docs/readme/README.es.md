@@ -29,6 +29,8 @@ palabra sobre su rumbo.
 
 ¿Algo no funciona? Consulta la [página de ayuda](https://vera20k.org/es/help).
 
+¿Juegas en un móvil o tableta Android con chip ARM de 64 bits? A partir de la v0.4.8, descarga el APK desde las [versiones para Android](https://github.com/YuriPlanet/vera20k-shell/releases).
+
 ¿Juegas en una Nintendo Switch? Prueba la [versión homebrew no oficial](https://gitee.com/chumenzuoguai/vera20k-switch/releases) de chumenzuoguai.
 
 ¿Juegas en un PC con HarmonyOS? Prueba la [versión HRA20K no oficial](https://github.com/IChuJianI/HRA20K/releases) de IChuJianI.
@@ -47,7 +49,9 @@ cambios que hagan avanzar VERA20K.
 Los mantenedores te ayudarán con la revisión, la integración y la fusión. Conservarás todo el
 mérito de tu contribución. Consulta [CONTRIBUTING.md](../../CONTRIBUTING.md) para los términos de contribución.
 
-Administradores: [Halvor Nikolai Rusten](https://github.com/hrusten), [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [zzzzzzh123](https://github.com/zzzzzzh123), [八音盒](https://github.com/1372704087)
+Administradores: [Halvor Nikolai Rusten](https://github.com/hrusten), [Randerion(HaoJun0823)](https://github.com/HaoJun0823), [libi](https://github.com/libi), [Norrapat Nimmanee](https://github.com/icharge)
+
+Mantenedores: [风雨声](https://github.com/996666925), [Kironix](https://github.com/EncoreAlpha), [zzzzzzzh321](https://github.com/zzzzzzzh321), [八音盒](https://github.com/1372704087), [hathlife](https://github.com/hathlife), [IronShock](https://github.com/IronShock)
 
 Hablamos en [Discord](https://discord.gg/kmjRUn5m5F) y en el grupo de QQ (1097193563).
 
@@ -66,6 +70,15 @@ Esta separación favorece una jugabilidad determinista.
 Las flechas muestran el flujo de datos:
 
 ![La aplicación envía comandos a la simulación, que devuelve el estado del mundo; la aplicación envía datos de dibujado al renderizado.](../images/architecture.es.png)
+
+### Motor y shells de plataforma
+
+Este repositorio es el motor. Para cada plataforma solo contiene el punto de entrada en Rust y la mitad nativa del puente con la plataforma, no una aplicación de la plataforma. Un shell de plataforma construye la aplicación alrededor del motor: el proyecto de la plataforma, el código en el lenguaje de la plataforma al que llama el motor (Kotlin, Swift, ArkTS, etc.), los iconos y demás recursos de la aplicación, el empaquetado, la firma y las versiones publicadas de la aplicación.
+
+- [vera20k-shell](https://github.com/YuriPlanet/vera20k-shell) contiene los shells oficiales: Android por ahora; iOS, HarmonyOS, Nintendo Switch y Linux en ARM están previstos.
+- Otras aplicaciones que integran el motor, como la app de Android del lanzador de VERA20K, son shells propios y se compilan directamente a partir de este repositorio.
+
+Los instaladores de escritorio para Windows, macOS y Linux se siguen compilando aquí.
 
 ## Compilar y ejecutar
 

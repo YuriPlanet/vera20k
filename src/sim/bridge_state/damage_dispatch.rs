@@ -8,12 +8,12 @@ use super::DispatchPath;
 use super::ordinary;
 use super::ramp_repair::Family;
 
-#[cfg(all(test, tests_sim_a_b))]
+#[cfg(all(test, tests_sim_bridge))]
 #[path = "damage_dispatch_tests.rs"]
 mod tests;
 
 #[derive(Clone, Copy)]
-pub(crate) struct CellFields {
+pub struct CellFields {
     pub flags: u32,
     pub tile: i32,
     pub overlay: i32,
@@ -22,7 +22,7 @@ pub(crate) struct CellFields {
 }
 
 /// The live cell reads ApplyDamageToCell's driver selection makes.
-pub(crate) trait CellReader {
+pub trait CellReader {
     type Cell: Copy;
     fn fields(&self, cell: Self::Cell) -> CellFields;
     /// Read self/+2C's current coordinate, then perform the native GetCell.
@@ -31,7 +31,7 @@ pub(crate) trait CellReader {
     fn middle_tiles(&self) -> Option<[i32; 2]>;
 }
 
-pub(crate) trait DamageHost: CellReader {
+pub trait DamageHost: CellReader {
     fn roll_strength(&mut self) -> i32;
     fn apply(&mut self, path: DispatchPath) -> bool;
     fn detach(&mut self, cell: Self::Cell);
@@ -60,7 +60,7 @@ fn in_height_window(fields: CellFields, impact_z_leptons: i32) -> bool {
 
 /// The caller has already admitted SpecialFlags::DestroyableBridges and Wall.
 /// Damage remains a signed dword. IonCannon identity bypasses every ranged draw.
-pub(crate) fn dispatch<H: DamageHost>(
+pub fn dispatch<H: DamageHost>(
     host: &mut H,
     cell: H::Cell,
     damage: i32,
@@ -119,7 +119,7 @@ pub(crate) fn dispatch<H: DamageHost>(
 
 /// ApplyDamageToCell 00587180 chooses its driver again on every invocation;
 /// the caller's A/B block does not force the concrete/wooden family.
-pub(crate) fn select_driver<H: CellReader>(host: &mut H, cell: H::Cell) -> Option<DispatchPath> {
+pub fn select_driver<H: CellReader>(host: &mut H, cell: H::Cell) -> Option<DispatchPath> {
     let fields = host.fields(cell);
     if ordinary::standing(fields.overlay, Family::Low) {
         return Some(DispatchPath::LowDirect);

@@ -35,14 +35,70 @@ fn parse_tibtre_section_defaults() {
 }
 
 #[test]
-#[cfg(feature = "phobos")]
+fn spawns_tiberium_extension_defaults_and_phobos_reads() {
+    use crate::rules::native_processing::RulesLayerStack;
+    use crate::rules::ruleset::RuleSet;
+
+    let stock = IniFile::from_str("[TerrainTypes]\n0=TIBTRE01\n[TIBTRE01]\nSpawnsTiberium=yes\n");
+    let stock_rules =
+        RuleSet::from_rules_layers(&RulesLayerStack::new(stock)).expect("stock terrain rules");
+    let stock_tree = stock_rules
+        .terrain_object_type_case_insensitive("TIBTRE01")
+        .expect("stock terrain type");
+    assert!(!stock_rules.phobos());
+    assert_eq!(
+        stock_tree.spawns_tiberium_ext,
+        PhobosSpawnsTiberium::ctor(),
+        "the extension is always present with Phobos' constructor defaults"
+    );
+
+    let custom = IniFile::from_str(
+        "[Tiberiums]\n0=Riparius\n1=Cruentus\n\
+         [Riparius]\nValue=25\n[Cruentus]\nValue=50\n\
+         [TerrainTypes]\n0=TIBTRE01\n[TIBTRE01]\nSpawnsTiberium=yes\n\
+         SpawnsTiberium.Type=1\nSpawnsTiberium.Range=-5\n\
+         SpawnsTiberium.GrowthStage=4,8\nSpawnsTiberium.CellsPerAnim=2,2\n",
+    );
+    let custom_rules =
+        RuleSet::from_rules_layers(&RulesLayerStack::new(custom)).expect("custom spawner rules");
+    assert!(
+        custom_rules.phobos(),
+        "a SpawnsTiberium.* key is a Phobos read and opens the switch"
+    );
+    let ext = &custom_rules
+        .terrain_object_type_case_insensitive("TIBTRE01")
+        .expect("custom terrain type")
+        .spawns_tiberium_ext;
+    assert_eq!(ext.tiberium_type, 1);
+    assert_eq!(ext.range, -5);
+    assert_eq!((ext.growth_stage.low, ext.growth_stage.high), (4, 8));
+    assert_eq!((ext.cells_per_anim.low, ext.cells_per_anim.high), (2, 2));
+
+    let particle = IniFile::from_str(
+        "[TerrainTypes]\n0=TIBTRE01\n[TIBTRE01]\nSpawnsTiberium=yes\n\
+         SpawnsTiberium.Particle=UnknownParticle\n",
+    );
+    let particle_rules =
+        RuleSet::from_rules_layers(&RulesLayerStack::new(particle)).expect("particle rules");
+    assert!(
+        particle_rules.phobos(),
+        "the particle key alone is a Phobos read"
+    );
+    let ext = &particle_rules
+        .terrain_object_type_case_insensitive("TIBTRE01")
+        .expect("particle terrain type")
+        .spawns_tiberium_ext;
+    assert_eq!(
+        ext.particle, None,
+        "an unknown particle retains the constructor's None"
+    );
+}
+
+#[test]
 fn spawns_tiberium_retained_process_state_changes_compatibility_hash() {
     use crate::rules::native_processing::RulesLayerStack;
     use crate::rules::ruleset::RuleSet;
-    let current = RulesLayerStack::new(IniFile::from_str(
-        "[TerrainTypes]\n0=TIBTRE01\n[TIBTRE01]\nSpawnsTiberium=yes\n",
-    ));
-    let continued = |cells| {
+    let continued = |phobos: bool, cells| {
         let earlier = RulesLayerStack::new(IniFile::from_str(&format!(
             "[TerrainTypes]\n0=TIBTRE01\n[TIBTRE01]\nSpawnsTiberium.CellsPerAnim={cells}\n",
         )))
@@ -50,17 +106,37 @@ fn spawns_tiberium_retained_process_state_changes_compatibility_hash() {
         .unwrap();
         let (_, trace) = earlier.into_ini_and_native_type_construction_trace();
         let registry = trace.into_registry_state_discarding_events();
+        let current = RulesLayerStack::new(IniFile::from_str(&format!(
+            "[General]\n{}\n[TerrainTypes]\n0=TIBTRE01\n[TIBTRE01]\nSpawnsTiberium=yes\n",
+            if phobos { "Phobos=yes" } else { "" },
+        )));
         let next = current
             .process_with_fixed_art_and_registry_state(&IniFile::empty(), registry)
             .unwrap();
         RuleSet::from_processed_rules(&next).unwrap()
     };
-    let first = continued(1);
-    let second = continued(2);
-    assert_eq!(first.source_ini_hash(), second.source_ini_hash());
+    let stock_first = continued(false, 1);
+    let stock_second = continued(false, 2);
+    assert_eq!(
+        stock_first.source_ini_hash(),
+        stock_second.source_ini_hash()
+    );
+    assert_eq!(
+        stock_first.simulation_config_hash(),
+        stock_second.simulation_config_hash(),
+        "retained extension values stay out of the hash while Phobos is off"
+    );
+
+    let phobos_first = continued(true, 1);
+    let phobos_second = continued(true, 2);
+    assert_eq!(
+        phobos_first.source_ini_hash(),
+        phobos_second.source_ini_hash()
+    );
     assert_ne!(
-        first.simulation_config_hash(),
-        second.simulation_config_hash()
+        phobos_first.simulation_config_hash(),
+        phobos_second.simulation_config_hash(),
+        "with Phobos on the retained cells per anim changes the hash"
     );
 }
 
@@ -227,7 +303,7 @@ fn retained_tree_strength_survives_saved_rules_and_damaged_snapshot_continuation
     let hit = |sim: &mut Simulation, rules: &crate::rules::ruleset::RuleSet| {
         let weapon = rules.weapon("105mm").unwrap();
         let warhead = rules.warhead(weapon.warhead.as_deref().unwrap()).unwrap();
-        let warhead_ref = sim.interner.intern(&warhead.id);
+        let warhead_ref = sim.interner_mut_for_test().intern(&warhead.id);
         apply_area_damage(
             sim,
             rules,

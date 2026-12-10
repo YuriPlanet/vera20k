@@ -184,6 +184,14 @@ pub(super) fn controls(
             heading(&mut row, "VERA:ExperimentalFeaturesHeading", 224);
             check_with_width(&mut row, Check::ExperimentalMaster, x, 250, 420);
             check_with_width(&mut row, Check::SidebarSixTabs, x, 276, 420);
+            #[cfg(target_os = "android")]
+            check_with_width(&mut row, Check::TouchHudCompactDrawers, x, 302, 420);
+            let below = if cfg!(target_os = "android") {
+                328
+            } else {
+                302
+            };
+            check_with_width(&mut row, Check::PerFactoryQueues, x, below, 420);
         }
         Category::Extensions => {
             let upper = 50;

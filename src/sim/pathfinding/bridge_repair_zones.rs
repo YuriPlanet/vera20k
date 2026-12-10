@@ -5,8 +5,8 @@
 use super::{ZoneGrid, ZoneId, cell_is_in_native_map_diamond};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::MovementZone;
-use crate::sim::bridge_state::BridgeEndpointRecord;
-use crate::sim::cell_rect::{
+use crate::sim::sim_geo::BridgeEndpointRecord;
+use crate::sim::sim_geo::{
     CellRef, PlayfieldBounds, cell_is_in_playfield_height_aware, get_cellclass_fallback,
 };
 use crate::sim::pathfinding::zone_build::hierarchy::HIGH_BRIDGE_HIERARCHY_DIRECTIONS;
@@ -60,7 +60,8 @@ fn lane_zones(
     })
 }
 
-fn append_repaired_bridge_edges(
+#[doc(hidden)]
+pub fn append_repaired_bridge_edges(
     hierarchy: &mut ZoneHierarchy,
     record: &BridgeEndpointRecord,
     direction: u8,
@@ -89,7 +90,7 @@ fn append_repaired_bridge_edges(
 
 impl ZoneGrid {
     /// InvalidateBridgeZones calls 0x584E50 while this record is still active.
-    pub(crate) fn remove_bridge_zone_edges(
+    pub fn remove_bridge_zone_edges(
         &mut self,
         terrain: &ResolvedTerrainGrid,
         record: &BridgeEndpointRecord,
@@ -111,7 +112,7 @@ impl ZoneGrid {
     /// Called after the record's native active byte is set. The return value
     /// requests the separate56C510 base connectivity pass; this operation never
     /// changes base cluster IDs or any of the13 raw movement rows.
-    pub(crate) fn activate_repaired_bridge(
+    pub fn activate_repaired_bridge(
         &mut self,
         terrain: &ResolvedTerrainGrid,
         record: &BridgeEndpointRecord,
@@ -147,7 +148,7 @@ impl ZoneGrid {
 
     /// Synchronize the retained source records after native record mutation.
     /// Replacing the hierarchy here would erase5851B0's ordered append history.
-    pub(crate) fn retain_bridge_records(
+    pub fn retain_bridge_records(
         &mut self,
         path: &crate::sim::pathfinding::PathGrid,
         terrain: &ResolvedTerrainGrid,
@@ -179,6 +180,4 @@ impl ZoneGrid {
     }
 }
 
-#[cfg(all(test, any(tests_sim_pathfinding, tests_sim_movement)))]
-#[path = "bridge_repair_zones_tests.rs"]
-mod tests;
+

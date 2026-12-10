@@ -125,7 +125,7 @@ use crate::sim::world::{FrameAdvanceError, FrameEffects, Simulation, UninitConte
 /// expired latch if the forced receiver unexpectedly leaves them alive;
 /// BridgeRepairHut owns the separate consume-and-clear branch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct PendingC4Detonation {
+pub struct PendingC4Detonation {
     /// Native Building timer (`+0x528` start, `+0x530` duration), signed and
     /// unclamped; its remaining time drives the shorten test, the Building
     /// Update expiry and the checksum.
@@ -145,12 +145,12 @@ impl PendingC4Detonation {
     }
 
     /// The fuse (`+0x528` start, `+0x530` duration).
-    pub(crate) fn timer(&self) -> CdTimer {
+    pub fn timer(&self) -> CdTimer {
         self.timer
     }
 
     /// C4AppliedBy (`+0x540`).
-    pub(crate) fn source_entity_id(&self) -> Option<u64> {
+    pub fn source_entity_id(&self) -> Option<u64> {
         self.source_entity_id
     }
 }
@@ -165,13 +165,13 @@ impl PendingC4Detonation {
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(transparent)]
-pub(crate) struct C4Detonation {
+pub struct C4Detonation {
     pending: Option<PendingC4Detonation>,
 }
 
 impl C4Detonation {
     /// The armed latch.
-    pub(crate) fn pending(self) -> Option<PendingC4Detonation> {
+    pub fn pending(self) -> Option<PendingC4Detonation> {
         self.pending
     }
 
@@ -361,7 +361,7 @@ impl Simulation {
             )
             // NPatch (NPExt item 30, #2973): a building captured by an ally
             // must not take a fresh charge from that ally's demolition unit.
-            || (rules.npatch_fixes()
+            || (rules.capture_clears_stale_targets()
                 && self.substrate.entities.get(id).is_some_and(|planter| {
                     crate::sim::combat::combat_weapon::is_ally_by_object(
                         Some(&self.house_alliances),
@@ -386,7 +386,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -614,7 +614,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -660,6 +660,7 @@ impl Simulation {
         let _ = mission_queue_exact(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &mut self.substrate.miners,
             &self.interner,
             &self.houses,
             self.map.resolved_terrain.as_ref(),

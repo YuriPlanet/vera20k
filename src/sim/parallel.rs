@@ -18,19 +18,136 @@
 //! whose waiting workers take other work already.
 
 use std::cell::Cell;
+use std::mem::{ManuallyDrop, MaybeUninit};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use rayon::prelude::*;
 
+/// Raw pointer to a pre-allocated `Vec<MaybeUninit<R>>` shared across workers
+/// that each write strictly disjoint index ranges handed out by `Takes`.
+struct DenseOutPtr<R>(*mut MaybeUninit<R>);
+
+// SAFETY: Workers write strictly disjoint index ranges from an atomic counter;
+// each index is written at most once and read only after all workers join.
+unsafe impl<R: Send> Sync for DenseOutPtr<R> {}
+// SAFETY: Same disjoint-range write invariant as `Sync`.
+unsafe impl<R: Send> Send for DenseOutPtr<R> {}
+
+impl<R> Clone for DenseOutPtr<R> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<R> Copy for DenseOutPtr<R> {}
+
+/// Per-worker drop guard owning the initialized index ranges written by one
+/// worker into a [`DenseOutPtr`]. If any worker panics before the parallel
+/// call completes, every `WorkerWritten` drops its own initialized slots
+/// before the backing `Vec<MaybeUninit<R>>` is freed. On normal completion
+/// the caller disarms every guard before converting the `Vec` to `Vec<R>`.
+struct WorkerWritten<R> {
+    ptr: DenseOutPtr<R>,
+    ranges: Vec<Range<usize>>,
+    active: Range<usize>,
+    armed: bool,
+}
+
+impl<R> WorkerWritten<R> {
+    fn new(ptr: DenseOutPtr<R>) -> Self {
+        Self {
+            ptr,
+            ranges: Vec::new(),
+            active: 0..0,
+            armed: true,
+        }
+    }
+
+    #[inline]
+    fn begin_range(&mut self, start: usize) {
+        self.active = start..start;
+    }
+
+    #[inline]
+    fn write(&mut self, index: usize, value: R) {
+        debug_assert_eq!(index, self.active.end);
+        // SAFETY: `index` lies inside this worker's exclusively claimed
+        // `Takes` range, strictly within the pre-allocated output `Vec`.
+        unsafe {
+            (*self.ptr.0.add(index)).write(value);
+        }
+        self.active.end = index + 1;
+    }
+
+    #[inline]
+    fn finish_range(&mut self) {
+        if !self.active.is_empty() {
+            self.ranges.push(self.active.clone());
+            self.active = 0..0;
+        }
+    }
+}
+
+impl<R> Drop for WorkerWritten<R> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if !self.active.is_empty() {
+            for index in self.active.clone() {
+                // SAFETY: Every slot in `self.active` was initialized by this
+                // worker and ownership was not transferred to the output Vec.
+                unsafe {
+                    (*self.ptr.0.add(index)).assume_init_drop();
+                }
+            }
+        }
+        for range in &self.ranges {
+            for index in range.clone() {
+                // SAFETY: Every slot in `self.ranges` was initialized by this
+                // worker and ownership was not transferred to the output Vec.
+                unsafe {
+                    (*self.ptr.0.add(index)).assume_init_drop();
+                }
+            }
+        }
+    }
+}
+
+/// Convert a fully initialized `Vec<MaybeUninit<R>>` into `Vec<R>` after
+/// disarming every worker's [`WorkerWritten`] guard.
+fn finalize_dense_out<R>(
+    out: Vec<MaybeUninit<R>>,
+    mut written: Vec<WorkerWritten<R>>,
+) -> Vec<R> {
+    #[cfg(debug_assertions)]
+    {
+        let total: usize = written
+            .iter()
+            .map(|w| w.ranges.iter().map(ExactSizeIterator::len).sum::<usize>())
+            .sum();
+        debug_assert_eq!(total, out.len(), "dense parallel output missed an element");
+    }
+    for guard in &mut written {
+        guard.armed = false;
+    }
+    drop(written);
+    let mut out = ManuallyDrop::new(out);
+    let (ptr, len, cap) = (out.as_mut_ptr(), out.len(), out.capacity());
+    // SAFETY: Every index in `0..len` was written exactly once before all
+    // workers joined, `MaybeUninit<R>` has identical layout to `R`, and
+    // `ManuallyDrop` prevents double-freeing `out`.
+    unsafe { Vec::from_raw_parts(ptr.cast::<R>(), len, cap) }
+}
+
 /// `work` over every item, results in item order. Threads take the items a
 /// few at a time, so slower cores (efficiency cores, a busy host) take fewer.
 /// A worker's panic resumes on the caller.
 pub fn map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
     if caller_takes() {
-        return pulled(Takes::chunked(items.len()), (), |(), index| {
-            Some(work(&items[index]))
+        return pulled_dense(Takes::chunked(items.len()), (), |(), index| {
+            work(&items[index])
         });
     }
     // A shared reference to a `Sync` closure is `Send`.
@@ -44,32 +161,75 @@ pub fn map<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<
 /// items first keeps the slowest from running alone at the end, the indices
 /// do not wait for it, and a thread whose items were short is not idle while
 /// another's is long. `work` also gets the item's index.
-pub(crate) fn map_in_order_then_filter_map_indices<T: Sync, A: Send, B: Send>(
+pub fn map_in_order_then_filter_map_indices<T: Sync, A: Send, B: Send>(
     items: &[T],
     work: impl Fn(usize, &T) -> A + Sync,
     len: usize,
     pick: impl Fn(usize) -> Option<B> + Sync,
 ) -> (Vec<A>, Vec<B>) {
-    enum Answer<A, B> {
-        Item(A),
-        Index(B),
+    let item_count = items.len();
+    let takes = Takes::one_by_one(item_count).then_chunked(len);
+    let next = AtomicUsize::new(0);
+    let worker_est = (rayon::current_num_threads() + 1).max(1);
+    let index_cap = (len / (worker_est * 4)).min(512);
+    let mut out_a: Vec<MaybeUninit<A>> = Vec::with_capacity(item_count);
+    // SAFETY: `MaybeUninit<A>` requires no initialization.
+    unsafe {
+        out_a.set_len(item_count);
     }
-    let takes = Takes::one_by_one(items.len()).then_chunked(len);
-    let answers = pulled(takes, (), |(), index| {
-        match index.checked_sub(items.len()) {
-            None => Some(Answer::Item(work(index, &items[index]))),
-            Some(index) => pick(index).map(Answer::Index),
+    let out_a_ptr = DenseOutPtr(out_a.as_mut_ptr());
+    let pull = |(): &mut ()| {
+        let mut written_a = WorkerWritten::new(out_a_ptr);
+        let mut taken_b = Taken {
+            answers: Vec::with_capacity(index_cap),
+            takes: Vec::new(),
+        };
+        while let Some(range) = takes.range(next.fetch_add(1, Ordering::Relaxed)) {
+            if range.start < item_count {
+                written_a.begin_range(range.start);
+                for index in range {
+                    written_a.write(index, work(index, &items[index]));
+                }
+                written_a.finish_range();
+            } else {
+                let start = range.start - item_count;
+                let before = taken_b.answers.len();
+                for index in range {
+                    if let Some(val) = pick(index - item_count) {
+                        taken_b.answers.push(val);
+                    }
+                }
+                let count = taken_b.answers.len() - before;
+                if count > 0 {
+                    taken_b.takes.push((start, count));
+                }
+            }
         }
-    });
-    let mut of_items = Vec::with_capacity(items.len());
-    let mut of_indices = Vec::with_capacity(answers.len() - items.len());
-    for answer in answers {
-        match answer {
-            Answer::Item(answer) => of_items.push(answer),
-            Answer::Index(answer) => of_indices.push(answer),
+        (written_a, taken_b)
+    };
+    let pairs: Vec<(WorkerWritten<A>, Taken<B>)> = if caller_takes() {
+        side_by_side(
+            takes.count(),
+            (),
+            || takes.left_from(next.load(Ordering::Relaxed)),
+            pull,
+        )
+    } else {
+        (0..rayon::current_num_threads().min(takes.count()))
+            .into_par_iter()
+            .with_max_len(1)
+            .map_with((), |scratch, _| pull(scratch))
+            .collect()
+    };
+    let mut all_a = Vec::with_capacity(pairs.len());
+    let mut all_b = Vec::with_capacity(pairs.len());
+    for (a, b) in pairs {
+        all_a.push(a);
+        if !b.answers.is_empty() {
+            all_b.push(b);
         }
     }
-    (of_items, of_indices)
+    (finalize_dense_out(out_a, all_a), in_index_order(all_b))
 }
 
 /// [`map`] with scratch: each thread takes its own clone of `init` and keeps
@@ -81,8 +241,8 @@ pub fn map_with<T: Sync, S: Clone + Send, R: Send>(
     work: impl Fn(&mut S, &T) -> R + Sync,
 ) -> Vec<R> {
     if caller_takes() {
-        return pulled(Takes::chunked(items.len()), init, |scratch, index| {
-            Some(work(scratch, &items[index]))
+        return pulled_dense(Takes::chunked(items.len()), init, |scratch, index| {
+            work(scratch, &items[index])
         });
     }
     items
@@ -92,13 +252,41 @@ pub fn map_with<T: Sync, S: Clone + Send, R: Send>(
 }
 
 /// The indices below `len` that `keep` selects, in ascending order.
-pub(crate) fn select_indices(len: usize, keep: impl Fn(usize) -> bool + Sync) -> Vec<usize> {
+pub fn select_indices(len: usize, keep: impl Fn(usize) -> bool + Sync) -> Vec<usize> {
     filter_map_indices(len, |index| keep(index).then_some(index))
+}
+
+/// `work`'s answers for every index `0..len`, in ascending index order,
+/// writing directly into one pre-allocated output vector.
+#[cfg(test)]
+pub fn map_indices<R: Send>(len: usize, work: impl Fn(usize) -> R + Sync) -> Vec<R> {
+    if caller_takes() {
+        return pulled_dense(Takes::chunked(len), (), |(), index| work(index));
+    }
+    (0..len).into_par_iter().map(&work).collect()
+}
+
+/// `work`'s answers for every index `0..len` in ascending order, with
+/// per-worker local initialization `init` invoked once on each participating
+/// thread (supporting `!Send` guards such as `SharedCellDummy::detach` held
+/// across a worker's items).
+pub fn map_indices_with_worker_init<S, R: Send>(
+    len: usize,
+    init: impl Fn() -> S + Sync,
+    work: impl Fn(&mut S, usize) -> R + Sync,
+) -> Vec<R> {
+    if caller_takes() {
+        return pulled_dense_with_init(Takes::chunked(len), &init, &work);
+    }
+    (0..len)
+        .into_par_iter()
+        .map_init(&init, |state, index| work(state, index))
+        .collect()
 }
 
 /// `pick`'s answers for the indices below `len` it answers, in ascending
 /// index order.
-pub(crate) fn filter_map_indices<R: Send>(
+pub fn filter_map_indices<R: Send>(
     len: usize,
     pick: impl Fn(usize) -> Option<R> + Sync,
 ) -> Vec<R> {
@@ -110,7 +298,7 @@ pub(crate) fn filter_map_indices<R: Send>(
 }
 
 /// `work` on every item in place.
-pub(crate) fn for_each_mut<T: Send>(items: &mut [T], work: impl Fn(&mut T) + Sync) {
+pub fn for_each_mut<T: Send>(items: &mut [T], work: impl Fn(&mut T) + Sync) {
     if !caller_takes() {
         return items.par_iter_mut().for_each(&work);
     }
@@ -135,7 +323,7 @@ pub(crate) fn for_each_mut<T: Send>(items: &mut [T], work: impl Fn(&mut T) + Syn
 }
 
 /// Whether `test` holds for any index below `len`.
-pub(crate) fn any_index(len: usize, test: impl Fn(usize) -> bool + Sync) -> bool {
+pub fn any_index(len: usize, test: impl Fn(usize) -> bool + Sync) -> bool {
     if !caller_takes() {
         return (0..len).into_par_iter().any(&test);
     }
@@ -300,6 +488,85 @@ struct Taken<R> {
     takes: Vec<(usize, usize)>,
 }
 
+/// Dense version of [`pulled`] for 1:1 index-to-answer maps: allocates a
+/// single output vector of length `takes.len` and writes each worker's
+/// disjoint ranges straight into place, avoiding per-worker reallocs and
+/// `in_index_order` copies/merges.
+fn pulled_dense<S: Clone + Send, R: Send>(
+    takes: Takes,
+    init: S,
+    work: impl Fn(&mut S, usize) -> R + Sync,
+) -> Vec<R> {
+    if takes.len == 0 {
+        return Vec::new();
+    }
+    let next = AtomicUsize::new(0);
+    let mut out: Vec<MaybeUninit<R>> = Vec::with_capacity(takes.len);
+    // SAFETY: `MaybeUninit<R>` requires no initialization.
+    unsafe {
+        out.set_len(takes.len);
+    }
+    let out_ptr = DenseOutPtr(out.as_mut_ptr());
+    let pull = |scratch: &mut S| {
+        let mut written = WorkerWritten::new(out_ptr);
+        while let Some(range) = takes.range(next.fetch_add(1, Ordering::Relaxed)) {
+            written.begin_range(range.start);
+            for index in range {
+                written.write(index, work(scratch, index));
+            }
+            written.finish_range();
+        }
+        written
+    };
+    debug_assert!(caller_takes(), "pulled_dense is called only off-pool");
+    let written: Vec<WorkerWritten<R>> = side_by_side(
+        takes.count(),
+        init,
+        || takes.left_from(next.load(Ordering::Relaxed)),
+        pull,
+    );
+    finalize_dense_out(out, written)
+}
+
+/// Variant of [`pulled_dense`] that constructs per-worker state on the worker
+/// thread itself, allowing `!Send` thread-local guards.
+fn pulled_dense_with_init<S, R: Send>(
+    takes: Takes,
+    init: impl Fn() -> S + Sync,
+    work: impl Fn(&mut S, usize) -> R + Sync,
+) -> Vec<R> {
+    if takes.len == 0 {
+        return Vec::new();
+    }
+    let next = AtomicUsize::new(0);
+    let mut out: Vec<MaybeUninit<R>> = Vec::with_capacity(takes.len);
+    // SAFETY: `MaybeUninit<R>` requires no initialization.
+    unsafe {
+        out.set_len(takes.len);
+    }
+    let out_ptr = DenseOutPtr(out.as_mut_ptr());
+    let pull = |(): &mut ()| {
+        let mut scratch = init();
+        let mut written = WorkerWritten::new(out_ptr);
+        while let Some(range) = takes.range(next.fetch_add(1, Ordering::Relaxed)) {
+            written.begin_range(range.start);
+            for index in range {
+                written.write(index, work(&mut scratch, index));
+            }
+            written.finish_range();
+        }
+        written
+    };
+    debug_assert!(caller_takes(), "pulled_dense is called only off-pool");
+    let written: Vec<WorkerWritten<R>> = side_by_side(
+        takes.count(),
+        (),
+        || takes.left_from(next.load(Ordering::Relaxed)),
+        pull,
+    );
+    finalize_dense_out(out, written)
+}
+
 /// `work`'s answers for the indices of `takes` it answers, in index order,
 /// each thread with its own clone of `init`. Off the pool the caller takes
 /// indices beside the workers it enlists ([`side_by_side`]); on it, a puller
@@ -311,9 +578,11 @@ fn pulled<S: Clone + Send, R: Send>(
     work: impl Fn(&mut S, usize) -> Option<R> + Sync,
 ) -> Vec<R> {
     let next = AtomicUsize::new(0);
+    let worker_est = (rayon::current_num_threads() + 1).max(1);
+    let init_cap = (takes.len / (worker_est * 4)).min(512);
     let pull = |scratch: &mut S| {
         let mut taken = Taken {
-            answers: Vec::new(),
+            answers: Vec::with_capacity(init_cap),
             takes: Vec::new(),
         };
         while let Some(range) = takes.range(next.fetch_add(1, Ordering::Relaxed)) {
@@ -470,7 +739,7 @@ fn enlist<'scope, S, T, L, P>(
     });
 }
 
-#[cfg(all(test, tests_sim_p_s))]
+#[cfg(all(test, tests_sim_base))]
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
@@ -667,5 +936,154 @@ mod tests {
         let mut ran = false;
         pool.install(|| super::alongside(|| ran = true, || ()));
         assert!(ran);
+    }
+
+    #[test]
+    fn dense_map_drops_initialized_items_cleanly_on_panic() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicUsize;
+
+        struct Counted(Arc<AtomicUsize>);
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let created = Arc::new(AtomicUsize::new(0));
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let created_c = Arc::clone(&created);
+        let dropped_c = Arc::clone(&dropped);
+        let res = std::panic::catch_unwind(move || {
+            super::map_indices(256, |idx| {
+                assert_ne!(idx, 123, "boom 123");
+                created_c.fetch_add(1, Ordering::SeqCst);
+                Counted(Arc::clone(&dropped_c))
+            });
+        });
+        assert!(res.is_err());
+        assert_eq!(
+            created.load(Ordering::SeqCst),
+            dropped.load(Ordering::SeqCst),
+            "every initialized element must be dropped exactly once on panic"
+        );
+    }
+
+    #[test]
+    fn dense_joined_map_and_zst_drop_cleanly_across_modes() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicUsize;
+
+        struct ZstDrop(Arc<AtomicUsize>);
+        impl Drop for ZstDrop {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        // 1. Asymmetric empties and map_indices ordering.
+        let (a_empty, b_full) =
+            super::map_in_order_then_filter_map_indices::<u8, u8, usize>(&[], |_, &x| x, 32, |i| {
+                (i % 3 == 0).then_some(i)
+            });
+        assert!(a_empty.is_empty());
+        assert!(b_full.into_iter().eq((0..32).step_by(3)));
+
+        let items: Vec<usize> = (0..24).collect();
+        let (a_full, b_empty) =
+            super::map_in_order_then_filter_map_indices(&items, |i, &v| i + v, 0, |_| None::<u8>);
+        assert!(a_full.into_iter().eq((0..24).map(|i| i * 2)));
+        assert!(b_empty.is_empty());
+
+        let idx_out = super::map_indices(64, |i| i * 5);
+        assert!(idx_out.into_iter().eq((0..64).map(|i| i * 5)));
+
+        // 2. ZST with Drop via map_indices (normal completion + panic).
+        let zst_drops = Arc::new(AtomicUsize::new(0));
+        let zst_c = Arc::clone(&zst_drops);
+        let zsts = super::map_indices(40, |_| ZstDrop(Arc::clone(&zst_c)));
+        drop(zsts);
+        assert_eq!(zst_drops.load(Ordering::SeqCst), 40);
+
+        // 3. Panic in `pick` after `work` populated `out_a`, both off-pool and on-pool.
+        for on_pool in [false, true] {
+            let created = Arc::new(AtomicUsize::new(0));
+            let dropped = Arc::new(AtomicUsize::new(0));
+            let created_c = Arc::clone(&created);
+            let dropped_c = Arc::clone(&dropped);
+            let run = move || {
+                let items: Vec<usize> = (0..16).collect();
+                let _ = super::map_in_order_then_filter_map_indices(
+                    &items,
+                    |_, _| {
+                        created_c.fetch_add(1, Ordering::SeqCst);
+                        ZstDrop(Arc::clone(&dropped_c))
+                    },
+                    64,
+                    |i| {
+                        assert_ne!(i, 37, "pick boom");
+                        Some(i)
+                    },
+                );
+            };
+            let res = if on_pool {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(2)
+                    .build()
+                    .expect("pool");
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pool.install(run)))
+            } else {
+                std::panic::catch_unwind(run)
+            };
+            assert!(res.is_err());
+            assert_eq!(
+                created.load(Ordering::SeqCst),
+                dropped.load(Ordering::SeqCst),
+                "on_pool={on_pool}: all out_a items must drop on pick panic"
+            );
+        }
+
+        // 4. `map_indices_with_worker_init` supports `!Send` per-worker state,
+        // empty inputs, exact index order, and panic drop safety.
+        assert!(super::map_indices_with_worker_init(0, || std::rc::Rc::new(0usize), |_, i| i).is_empty());
+        let ordered = super::map_indices_with_worker_init(
+            128,
+            || std::rc::Rc::new(7usize),
+            |rc, i| i * 3 + **rc,
+        );
+        assert!(ordered.into_iter().eq((0..128).map(|i| i * 3 + 7)));
+
+        for on_pool in [false, true] {
+            let created = Arc::new(AtomicUsize::new(0));
+            let dropped = Arc::new(AtomicUsize::new(0));
+            let created_c = Arc::clone(&created);
+            let dropped_c = Arc::clone(&dropped);
+            let run = move || {
+                let _ = super::map_indices_with_worker_init(
+                    64,
+                    || std::rc::Rc::new(1usize),
+                    |_, i| {
+                        assert_ne!(i, 19, "worker_init boom");
+                        created_c.fetch_add(1, Ordering::SeqCst);
+                        ZstDrop(Arc::clone(&dropped_c))
+                    },
+                );
+            };
+            let res = if on_pool {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(2)
+                    .build()
+                    .expect("pool");
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pool.install(run)))
+            } else {
+                std::panic::catch_unwind(run)
+            };
+            assert!(res.is_err());
+            assert_eq!(
+                created.load(Ordering::SeqCst),
+                dropped.load(Ordering::SeqCst),
+                "on_pool={on_pool}: all initialized items must drop on panic"
+            );
+        }
     }
 }

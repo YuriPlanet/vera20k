@@ -1112,14 +1112,13 @@ fn dispatch_retail_hotkey(
             &mut sounds,
             settings,
         ),
-        #[cfg(feature = "phobos")]
         HotkeyCommand::FireTacticalSw(index) => {
             if crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
                 &match_state.sim_runtime,
             )
-            .is_some_and(|rules| rules.sw_sidebar.keys_enabled)
+            .is_some_and(|rules| rules.phobos() && rules.sw_sidebar.keys_enabled)
                 && let Some(entry) = crate::app::presentation::sw_sidebar::positional_entry(
                     &match_state.match_presentation,
                     index,
@@ -1154,14 +1153,13 @@ fn dispatch_retail_hotkey(
                 );
             }
         }
-        #[cfg(feature = "phobos")]
         HotkeyCommand::ToggleSwSidebar => {
             if crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
                 &match_state.sim_runtime,
             )
-            .is_some_and(|rules| rules.sw_sidebar.toggle_key_enabled)
+            .is_some_and(|rules| rules.phobos() && rules.sw_sidebar.toggle_key_enabled)
                 && crate::app::presentation::sw_sidebar::toggle(&mut match_state.match_presentation)
             {
                 play_ui_sounds(
@@ -1312,7 +1310,10 @@ fn dispatch_retail_hotkey(
         HotkeyCommand::Ferry => crate::app::input::ferry::hotkey_pressed(match_state),
         // VERA: the next left click names the guard zone (ground defense / air patrol).
         HotkeyCommand::GuardZone => crate::app::input::guard_zone::hotkey_pressed(match_state),
-        // VERA: the selected factories take turns being primary.
+        // VERA: the selected factories take turns being primary; with
+        // `PerFactoryQueues=yes` there is no primary factory.
+        HotkeyCommand::RotatePrimary
+            if crate::app::input::per_factory::is_enabled(&match_state.sim_runtime) => {}
         HotkeyCommand::RotatePrimary => {
             let mut sounds = UiSounds::default();
             crate::app::input::primary_rotation::hotkey_pressed(

@@ -36,7 +36,7 @@ const _: () = assert!(
 /// `64` up to `1024`, so small fixtures and 256-cell retail battles keep a
 /// tight L2 footprint with zero strip indirection. Keys outside the largest
 /// array, which no real cell produces, keep a sorted map of their own.
-pub(crate) struct CellMap<V> {
+pub struct CellMap<V> {
     own: Cells<V>,
     mark: crate::util::synced::SyncMark,
 }
@@ -113,7 +113,7 @@ fn note_slot(changed_cells: &mut Vec<u64>, side: usize, slot: usize) {
 /// that owns a `Vec` (the occupancy lists) an ordinary `clone_from` would drop
 /// and reallocate the destination's storage on every sync. This lets the value
 /// reuse it instead.
-pub(crate) trait CellValue: Clone {
+pub trait CellValue: Clone {
     fn copy_cell_from(&mut self, source: &Self);
 }
 
@@ -151,12 +151,13 @@ fn merge_by_key<T>(
 }
 
 impl<V: Clone> CellMap<V> {
-    pub(crate) fn new() -> Self {
+    #[inline]
+    pub fn new() -> Self {
         Self::default()
     }
 
     #[inline]
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.own.len()
     }
 }
@@ -165,7 +166,8 @@ impl<V: Clone + CellValue> CellMap<V> {
     /// Bring `mirror`, the presentation copy, up to this map: the cells
     /// written since the last sync into it, or all of it when it is another
     /// copy or the layout changed.
-    pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
+    #[inline]
+    pub fn sync_into(&mut self, mirror: &mut Self) {
         let (cells, copy) = (&mut self.own, &mut mirror.own);
         let full = cells.reshaped || !self.mark.knows(&mirror.mark);
         if full {
@@ -196,18 +198,18 @@ impl<V: Clone + CellValue> CellMap<V> {
 
 impl<V: Clone> CellMap<V> {
     #[inline]
-    pub(crate) fn get(&self, key: &(u16, u16)) -> Option<&V> {
+    pub fn get(&self, key: &(u16, u16)) -> Option<&V> {
         self.own.get(key)
     }
 
     #[inline]
-    pub(crate) fn get_mut(&mut self, key: &(u16, u16)) -> Option<&mut V> {
+    pub fn get_mut(&mut self, key: &(u16, u16)) -> Option<&mut V> {
         self.own.get_mut(key)
     }
 
     /// The value at `key`, inserting `make()` first when the cell is empty.
     #[inline]
-    pub(crate) fn get_or_insert_with(
+    pub fn get_or_insert_with(
         &mut self,
         key: (u16, u16),
         make: impl FnOnce() -> V,
@@ -216,17 +218,18 @@ impl<V: Clone> CellMap<V> {
     }
 
     #[inline]
-    pub(crate) fn insert(&mut self, key: (u16, u16), value: V) -> Option<V> {
+    pub fn insert(&mut self, key: (u16, u16), value: V) -> Option<V> {
         self.own.insert(key, value)
     }
 
     #[inline]
-    pub(crate) fn remove(&mut self, key: &(u16, u16)) -> Option<V> {
+    pub fn remove(&mut self, key: &(u16, u16)) -> Option<V> {
         self.own.remove(key)
     }
 
     /// Entries in ascending `(x, y)` order.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = ((u16, u16), &V)> + '_ {
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = ((u16, u16), &V)> + '_ {
         self.own.iter()
     }
 
@@ -235,12 +238,50 @@ impl<V: Clone> CellMap<V> {
         self.own.iter_mut()
     }
 
-    pub(crate) fn values(&self) -> impl Iterator<Item = &V> + '_ {
+    #[inline]
+    pub fn values(&self) -> impl Iterator<Item = &V> + '_ {
         self.iter().map(|(_, value)| value)
     }
 
-    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut V> + '_ {
+    #[inline]
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> + '_ {
         self.iter_mut().map(|(_, value)| value)
+    }
+
+    /// Visit every occupied entry mutably to refresh derived transient hints
+    /// (such as cached `EntitySlot`s) without marking cells changed for
+    /// presentation sync.
+    #[inline]
+    pub fn for_each_value_mut_transient(&mut self, mut visit: impl FnMut(&mut V)) {
+        for (word, &bits) in self.own.filled.iter().enumerate() {
+            if bits == 0 {
+                continue;
+            }
+            let base = word * 64;
+            for bit in SetBits(bits) {
+                if let Some(value) = self.own.slots[base + bit].as_mut() {
+                    visit(value);
+                }
+            }
+        }
+        for value in self.own.outside.values_mut() {
+            visit(value);
+        }
+    }
+
+    /// Expose the dense L1-resident occupancy bitset `(side, side_shift, filled)`
+    /// when every entry lives in the dense x-major array (`outside` is empty).
+    #[inline]
+    pub fn dense_filled(&self) -> Option<(usize, u8, &[u64])> {
+        (self.own.outside.is_empty() && !self.own.filled.is_empty())
+            .then_some((self.own.side, self.own.side_shift, &self.own.filled))
+    }
+
+    /// Read a dense slot `(x << side_shift) | y` whose bit in `dense_filled()`
+    /// was already tested nonzero.
+    #[inline]
+    pub fn get_dense_slot(&self, slot: usize) -> Option<&V> {
+        self.own.slots.get(slot)?.as_ref()
     }
 }
 
@@ -321,6 +362,13 @@ impl<V: Clone> Cells<V> {
         let (x, y) = (usize::from(key.0), usize::from(key.1));
         if (x | y) < self.side {
             let slot = (x << self.side_shift) | y;
+            if self
+                .filled
+                .get(slot >> 6)
+                .is_none_or(|&word| word & (1u64 << (slot & 63)) == 0)
+            {
+                return None;
+            }
             return self.slots.get(slot)?.as_ref();
         }
         if (x | y) < SIDE {
@@ -334,6 +382,13 @@ impl<V: Clone> Cells<V> {
         let (x, y) = (usize::from(key.0), usize::from(key.1));
         if (x | y) < self.side {
             let slot = (x << self.side_shift) | y;
+            if self
+                .filled
+                .get(slot >> 6)
+                .is_none_or(|&word| word & (1u64 << (slot & 63)) == 0)
+            {
+                return None;
+            }
             let value = self.slots.get_mut(slot)?.as_mut()?;
             note_slot(&mut self.changed_cells, self.side, slot);
             return Some(value);
@@ -504,7 +559,7 @@ impl<'de, V: Clone + Deserialize<'de>> Deserialize<'de> for CellMap<V> {
     }
 }
 
-#[cfg(all(test, tests_sim_c_g))]
+#[cfg(all(test, tests_sim_base))]
 mod tests {
     use super::CellMap;
     use std::collections::BTreeMap;

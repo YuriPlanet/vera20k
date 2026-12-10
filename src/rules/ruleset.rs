@@ -103,30 +103,26 @@ pub struct CountryRules {
     pub wall_owner: bool,
     /// Phobos `AttachEffect.AttachTypes` on a country.
     ///
-    /// RESIDUAL: read but not attached. Phobos `TechnoExt::InitializeAttachEffects`
-    /// (`Body.Internal.cpp:157`) attaches the owner country's list to every
-    /// created techno as an outside effect whose source is the techno itself,
-    /// and `HouseClass` owner change (`House/Hooks.cpp:353`) attaches the new
-    /// country's list under `AttachEffect.AttachOnOwnerChange`. VERA's
-    /// `AttachSource` holds only a warhead source, so a country that sets
-    /// the list gives its objects none of those effects.
-    #[cfg(feature = "phobos")]
+    /// Phobos `TechnoExt::InitializeAttachEffects` (`Body.Internal.cpp:157`)
+    /// attaches the owner country's list to every created techno as the type's
+    /// own list is (a self-owned effect), and `HouseClass` owner change
+    /// (`House/Hooks.cpp:353`) attaches the new country's list under
+    /// `AttachEffect.AttachOnOwnerChange`.
     pub attach_effect_attach_types: Vec<String>,
     /// `AttachEffect.DurationOverrides`, paired by index.
-    #[cfg(feature = "phobos")]
     pub attach_effect_duration_overrides: Vec<i32>,
     /// `AttachEffect.Delays`, paired by index.
-    #[cfg(feature = "phobos")]
     pub attach_effect_delays: Vec<i32>,
     /// `AttachEffect.InitialDelays`, paired by index.
-    #[cfg(feature = "phobos")]
     pub attach_effect_initial_delays: Vec<i32>,
     /// `AttachEffect.RecreationDelays`, paired by index.
-    #[cfg(feature = "phobos")]
     pub attach_effect_recreation_delays: Vec<i32>,
     /// `AttachEffect.AttachOnOwnerChange`; `None` inherits `[General]`.
-    #[cfg(feature = "phobos")]
     pub attach_effect_attach_on_owner_change: Option<bool>,
+    /// Phobos `HouseTypeExt::DisguiseBlinkingVisibility`: `None` inherits
+    /// `[General] DisguiseBlinkingVisibility`; `Some(AffectedHouse::NONE)`
+    /// is an explicit `none` audience. Read only through the Phobos switch.
+    pub disguise_blinking_visibility: Option<crate::rules::phobos_shields::AffectedHouse>,
     /// HouseType+148: ReadDouble511D0B -> FSTP float511D10, default1.0.
     /// Both base and purifier deposits read these exact retained float bits.
     pub income_mult: NativeF32Bits,
@@ -274,18 +270,13 @@ impl Default for CountryRules {
             multiplay: false,
             multiplay_passive: false,
             wall_owner: true,
-            #[cfg(feature = "phobos")]
             attach_effect_attach_types: Vec::new(),
-            #[cfg(feature = "phobos")]
             attach_effect_duration_overrides: Vec::new(),
-            #[cfg(feature = "phobos")]
             attach_effect_delays: Vec::new(),
-            #[cfg(feature = "phobos")]
             attach_effect_initial_delays: Vec::new(),
-            #[cfg(feature = "phobos")]
             attach_effect_recreation_delays: Vec::new(),
-            #[cfg(feature = "phobos")]
             attach_effect_attach_on_owner_change: None,
+            disguise_blinking_visibility: None,
             income_mult: NativeF32Bits::ONE,
             armor_infantry_mult: 1.0,
             armor_units_mult: 1.0,
@@ -323,37 +314,60 @@ impl CountryRules {
             multiplay: section.read_bool("Multiplay", Self::default().multiplay),
             multiplay_passive: section.read_bool("MultiplayPassive", false),
             wall_owner: section.read_bool("WallOwner", true),
-            #[cfg(feature = "phobos")]
-            attach_effect_attach_types: section
-                .read_list("AttachEffect.AttachTypes", 0x800)
-                .map(|tokens| {
-                    tokens
-                        .into_iter()
-                        .map(|token| token.trim().to_owned())
-                        .collect()
-                })
-                .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            attach_effect_duration_overrides: section
-                .read_int_list("AttachEffect.DurationOverrides")
-                .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            attach_effect_delays: section
-                .read_int_list("AttachEffect.Delays")
-                .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            attach_effect_initial_delays: section
-                .read_int_list("AttachEffect.InitialDelays")
-                .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            attach_effect_recreation_delays: section
-                .read_int_list("AttachEffect.RecreationDelays")
-                .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            attach_effect_attach_on_owner_change: section.read_phobos_nullable_bool(
-                "AttachEffect.AttachOnOwnerChange",
-                Self::default().attach_effect_attach_on_owner_change,
-            ),
+            attach_effect_attach_types: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_list("AttachEffect.AttachTypes", 0x800)
+                    .map(|tokens| {
+                        tokens
+                            .into_iter()
+                            .map(|token| token.trim().to_owned())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }),
+            attach_effect_duration_overrides: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_int_list("AttachEffect.DurationOverrides")
+                    .unwrap_or_default()
+            }),
+            attach_effect_delays: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_int_list("AttachEffect.Delays")
+                    .unwrap_or_default()
+            }),
+            attach_effect_initial_delays: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_int_list("AttachEffect.InitialDelays")
+                    .unwrap_or_default()
+            }),
+            attach_effect_recreation_delays: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_int_list("AttachEffect.RecreationDelays")
+                    .unwrap_or_default()
+            }),
+            attach_effect_attach_on_owner_change: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_bool(
+                    "AttachEffect.AttachOnOwnerChange",
+                    Self::default().attach_effect_attach_on_owner_change,
+                )
+            }),
+            // Phobos `HouseTypeExt::DisguiseBlinkingVisibility` is
+            // `Nullable<AffectedHouse>` read with allowNone=true: `<default>`
+            // clears it, while `none` is an explicit AffectedHouse::NONE.
+            disguise_blinking_visibility: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_string_with(
+                    "DisguiseBlinkingVisibility",
+                    0x40,
+                    None,
+                    |current, raw| {
+                        if raw.eq_ignore_ascii_case("<default>") {
+                            None
+                        } else {
+                            crate::rules::phobos_shields::AffectedHouse::parse(raw).or(current)
+                        }
+                    },
+                )
+            }),
             // IncomeMult is a raw multiplier (NOT a percent). Round in f64 to avoid f32
             // drift; absent -> the neutral 1.0 (stock).
             // HouseTypeClass::ReadINI stores these as floats (`FSTP dword` at
@@ -862,7 +876,6 @@ pub struct RuleSet {
     side_gdi_positions: Vec<bool>,
     /// Phobos `[GlobalControls]`/`[AudioVisual]` switches for the left
     /// superweapon sidebar.
-    #[cfg(feature = "phobos")]
     pub sw_sidebar: crate::rules::phobos_sw_sidebar::SuperWeaponSidebarGlobals,
     /// Phobos `[AudioVisual] SelectionFlashDuration=`: frames a newly selected
     /// Techno flashes for; 0 disables it.
@@ -875,14 +888,12 @@ pub struct RuleSet {
     fly_no_wobbles: Option<bool>,
     /// Phobos `[AudioVisual] ShowPowerPlantEnhancerRange=`: the rules switch
     /// for the placement-time enhancer rings.
-    #[cfg(feature = "phobos")]
     pub power_plant_enhancer: crate::rules::phobos_power_plant_enhancer::PowerPlantEnhancerGlobals,
     /// Phobos `[CombatDamage]` airburst/splits defaults, consumed by the
     /// projectile emitter's nullable type keys.
     #[cfg(feature = "phobos")]
     pub phobos_airburst: crate::rules::phobos_airburst::PhobosAirburstGlobals,
     /// Phobos `[SIDE] SuperWeaponSidebar.*PCX=` names, in `[Sides]` order.
-    #[cfg(feature = "phobos")]
     side_sw_sidebar_art: Vec<crate::rules::phobos_sw_sidebar::SuperWeaponSidebarSideArt>,
     /// Effective side for each country after `[Sides]` membership and the
     /// per-country `Side=` override have both run.
@@ -1101,17 +1112,14 @@ pub struct RuleSet {
     /// Process owner. Empty in builds without the capability.
     pub(crate) shield_types: crate::rules::phobos_shields::ShieldTypeCatalog,
     /// Phobos `[InsigniaTypes]` catalog.
-    #[cfg(feature = "phobos")]
     pub insignia_types: crate::rules::insignia_type::InsigniaTypeCatalog,
     /// Phobos `[General]`/`[AudioVisual]` insignia settings.
-    #[cfg(feature = "phobos")]
     pub phobos_draw_globals: crate::rules::insignia_type::PhobosDrawGlobals,
     /// Phobos shield globals: `[CombatDamage] ShieldApplyArmorMult` and
     /// `[AudioVisual] Shield.ConditionYellow/ConditionRed`.
     pub shield_globals: crate::rules::phobos_shields::ShieldGlobals,
     /// Phobos crit defaults: `[CombatDamage] Crit.*` and `[General]
     /// VeteranCritChance`.
-    #[cfg(feature = "phobos")]
     pub crit_globals: crate::rules::phobos_crit::CritGlobals,
     /// Phobos Iron Curtain / Force Shield organics, tint and deploy settings.
     #[cfg(feature = "phobos")]
@@ -1126,13 +1134,12 @@ pub struct RuleSet {
     /// default lists and `DigitalDisplay.Health.FakeAtDisguise`.
     pub digital_display_globals: crate::rules::digital_display::DigitalDisplayGlobals,
     /// Phobos `[AttachEffectTypes]` catalog, retained across Rules passes.
-    #[cfg(feature = "phobos")]
     pub attach_effect_types: crate::rules::attach_effect::AttachEffectTypeCatalog,
     /// Phobos AttachEffect globals (`[General]`).
-    #[cfg(feature = "phobos")]
     pub attach_effect_globals: crate::rules::attach_effect::AttachEffectGlobals,
     /// Phobos placement preview globals (`[AudioVisual] PlacementPreview*`).
-    #[cfg(feature = "phobos")]
+    /// Read in every build as Phobos keys; they act only while
+    /// [`Self::phobos`] is on.
     pub placement_preview_globals: crate::rules::phobos_placement_preview::PlacementPreviewGlobals,
     /// The player-colour conversion every launcher and loading-screen consumer
     /// reads, and the colours a lobby lists: `[SkirmishColors]` and Phobos
