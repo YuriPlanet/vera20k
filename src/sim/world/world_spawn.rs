@@ -100,26 +100,7 @@ use crate::sim::world::world_spawn::construction::construct_resolved_runtime_tec
 use crate::sim::world::world_spawn::construction::construct_runtime_techno;
 use crate::util::fixed_math::SimFixed;
 pub use construction::entity_object_type;
-pub(crate) use construction::is_evacuation_civilian;
-pub(crate) use construction::structure_start_facing_applies;
-
-/// The direction a ruled structure keeps through Unlimbo: its constructor
-/// already holds Phobos' `BuildingStartFacing` value in the body facing, so
-/// Unlimbo's `0x006F6D9E` AH is that value instead of the placement caller's
-/// direction. `None` leaves the caller's direction in place (a stock game, a
-/// laser fence and every non-structure).
-fn ruled_structure_facing(
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    entities: &EntityStore,
-    stable_id: u64,
-    rules: &RuleSet,
-) -> Option<u8> {
-    let entity = entities.get(stable_id)?;
-    let obj = entity_object_type(interner, entity, rules)?;
-    structure_start_facing_applies(obj, entity.category(), rules)
-        .then(|| entity.body_facing_dir(session.binary_frame()))
-}
+pub(crate) use construction::{is_evacuation_civilian, structure_start_facing_applies};
 
 #[derive(Clone, Copy)]
 enum MapEntityOwner {
@@ -2315,14 +2296,8 @@ impl Simulation {
             return None;
         }
 
-        let unlimbo_facing = ruled_structure_facing(
-            &self.interner,
-            &self.session,
-            &self.substrate.entities,
-            stable_id,
-            rules,
-        )
-        .unwrap_or(facing);
+        let unlimbo_facing =
+            construction::ruled_structure_facing(self, stable_id, rules).unwrap_or(facing);
         let outcome = self.try_reveal_entity_with_context(
             stable_id,
             RevealRequest {

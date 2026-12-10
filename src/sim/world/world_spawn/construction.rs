@@ -124,6 +124,22 @@ pub(crate) fn structure_start_facing_applies(
     rules.phobos() && category == EntityCategory::Structure && !obj.laser_fence
 }
 
+/// The direction a ruled structure carries into Unlimbo (`0x006F6D9E`): the
+/// constructor already holds Phobos' `BuildingStartFacing` in the body facing,
+/// so Unlimbo's AH is that value instead of the placement caller's direction.
+/// `None` leaves the caller's direction in place (a stock game, a laser fence
+/// and every non-structure).
+pub(super) fn ruled_structure_facing(
+    sim: &Simulation,
+    stable_id: u64,
+    rules: &RuleSet,
+) -> Option<u8> {
+    let entity = sim.substrate.entities.get(stable_id)?;
+    let obj = entity_object_type(&sim.interner, entity, rules)?;
+    structure_start_facing_applies(obj, entity.category(), rules)
+        .then(|| entity.body_facing_dir(sim.session.binary_frame()))
+}
+
 /// Phobos `[General] BuildingStartFacing[.Random]` with a BuildingType's
 /// `StartFacing[.Random]` override (`src/Ext/Building/Hooks.cpp`,
 /// `BuildingStartFacing`). gamemd takes a building's start direction from the
