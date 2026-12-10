@@ -109,6 +109,7 @@ pub(crate) mod match_audio;
 pub(crate) mod match_hold;
 pub mod match_bootstrap;
 pub(crate) mod match_diagnostics;
+pub(crate) mod match_protocol;
 pub(crate) mod match_runtime;
 pub(crate) use vera20k_app_leaf::app::mod_additions;
 pub(crate) use vera20k_app_leaf::app::mod_files;

@@ -67,7 +67,7 @@ pub(crate) enum NetworkRoomReturn {
     },
     Wol {
         cooperative: Option<CooperativeResume>,
-        campaign: Option<Box<crate::app::shell_network_setup::campaign_room::CampaignRoom>>,
+        campaign: Option<Box<crate::app::match_protocol::campaign_room::CampaignRoom>>,
     },
 }
 
@@ -336,7 +336,7 @@ struct NetworkSession {
     official_ruleset: Option<crate::rules::room_inis::OfficialRuleset>,
     room_inis: Option<crate::rules::room_inis::RoomIniManifest>,
     verified_inis: Option<std::sync::Arc<crate::rules::room_inis::RoomIniPack>>,
-    campaign_room: Option<crate::app::shell_network_setup::campaign_room::CampaignRoom>,
+    campaign_room: Option<crate::app::match_protocol::campaign_room::CampaignRoom>,
     /// The WOL game channel's kind (`0x0077D940`/`0x0077D970`), fixed for
     /// the setup it hosts.
     room: NetworkRoom,

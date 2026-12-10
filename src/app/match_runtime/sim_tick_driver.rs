@@ -4,18 +4,17 @@
 
 #[cfg(feature = "telemetry-dashboard")]
 use crate::util::time::Instant;
-use std::path::Path;
 
 use super::movie_owns_the_audio_pump;
 use super::sim_tick::{
     self, ExactStepError, ExactStepReceipt, FoundationCentre, FrameResume, InterruptedFrame,
-    REPLAYS_DIR, RuntimePassDecision, RuntimePassInputs, audio_pump_follows_main_tick,
+    RuntimePassDecision, RuntimePassInputs, audio_pump_follows_main_tick,
     build_campaign_score_screen_model_from_sources, debug_speed_allowed, decide_runtime_pass,
     frame_ticks_inline, house_laser_rgb, house_rgb, local_end_game_entry, local_pacing_inputs,
     pending_network_wait, pending_trigger_movie, play_hash_interval, play_outcome_eva,
-    recent_replay_map, record_replay_frame, replay_flush_time, resolve_campaign_score_label,
-    score_title_key, seal_replay_log, start_verdict_theme, stop_failed_frame,
-    validate_exact_step_receipt, write_replay_log,
+    recent_replay_map, record_replay_frame, resolve_campaign_score_label, score_title_key,
+    seal_replay_log, start_verdict_theme, stop_failed_frame, validate_exact_step_receipt,
+    write_replay_log,
 };
 #[cfg(test)]
 use super::sim_tick::{

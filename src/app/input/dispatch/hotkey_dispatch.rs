@@ -220,9 +220,10 @@ pub(crate) fn handle_hotkey_pressed(
     resolution: HotkeyResolution,
     physical_code: winit::keyboard::KeyCode,
 ) {
-    if crate::app::match_runtime::network_failure::pending(
+    if crate::app::match_runtime::sim_tick::network_failure_pending(
         &state.frontend.screen,
-        &state.match_state,
+        state.match_state.frame_stopped,
+        &state.match_state.sim_runtime,
     ) {
         return;
     }

@@ -300,13 +300,13 @@ impl MatchSession {
 
     pub(crate) fn campaign_room(
         &self,
-    ) -> Option<&crate::app::shell_network_setup::campaign_room::CampaignRoom> {
+    ) -> Option<&crate::app::match_protocol::campaign_room::CampaignRoom> {
         self.network.as_ref()?.campaign_room.as_ref()
     }
 
     pub(crate) fn accept_campaign_room(
         &mut self,
-        room: Option<crate::app::shell_network_setup::campaign_room::CampaignRoom>,
+        room: Option<crate::app::match_protocol::campaign_room::CampaignRoom>,
         game_speed: i32,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(

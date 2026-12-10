@@ -783,6 +783,21 @@ pub(crate) fn pending_trigger_movie(sim_runtime: &SimHost) -> bool {
         .is_some_and(|rt| rt.simulation.trigger_movie_waiting())
 }
 
+/// Whether the running match is blocked on a network failure, interruption, or
+/// fatal frame stop (`network_failure::pending` delegates here).
+pub(crate) fn network_failure_pending(
+    screen: &crate::ui::game_screen::GameScreen,
+    frame_stopped: bool,
+    sim_runtime: &SimHost,
+) -> bool {
+    *screen == crate::ui::game_screen::GameScreen::InGame
+        && (frame_stopped
+            || sim_runtime.runtime().is_some_and(|rt| {
+                rt.simulation.pending_network_failure().is_some()
+                    || rt.simulation.pending_network_interruption().is_some()
+            }))
+}
+
 /// Where `DisplayClass::UpdateFoundationCenter @ 0x004A91B0` takes an armed
 /// building's foundation centre from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
