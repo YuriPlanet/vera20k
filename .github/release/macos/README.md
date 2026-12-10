@@ -17,7 +17,7 @@ credentials, does not run the app and does not modify or re-notarize the install
 
 ```sh
 python3 .github/release/macos/notarize.py verify <installer.dmg>
-python3 .github/release/macos/notarize.py verify <launcher.dmg> --app "VERA 20 000 LAUNCHER.app"
+python3 .github/release/macos/notarize.py verify <launcher.dmg> --app "VERA 20000 LAUNCHER.app"
 ```
 
 The `macos-signing` GitHub environment must allow **only the exact `main` branch**
