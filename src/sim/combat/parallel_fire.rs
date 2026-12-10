@@ -1185,8 +1185,8 @@ fn compute_pure_unit(
                         // @ 0x00736F78`: `Turret && !HasTurret` writes only
                         // SecondaryFacing and returns; otherwise off
                         // Cruising the locomotor turns, Grounded also turns
-                        // the body, and any turret turns its secondary
-                        // facing.
+                        // the body, and the secondary turns with that same
+                        // non-Cruising branch.
                         let secondary_only = obj.has_turret && entity.barrel_facing.is_none();
                         if !secondary_only {
                             let phase = entity
@@ -1196,21 +1196,24 @@ fn compute_pure_unit(
                                 .map(|runtime| runtime.phase());
                             if phase != Some(STATE_TRANSLATE) {
                                 jumpjet_facing = Some(dir);
-                            }
-                            if phase == Some(STATE_GROUND) {
-                                fire_hull = Some(dir);
+                                if phase == Some(STATE_GROUND) {
+                                    fire_hull = Some(dir);
+                                }
+                                if entity.barrel_facing.is_some() {
+                                    pre_barrel_dest = Some(dir);
+                                }
                             }
                         }
+                    } else if entity.navigation.nav_com().is_none()
+                        && is_moving(entity) != Some(true)
+                    {
+                        // The non-locomotor arm of the same hook writes the
+                        // body and the secondary only while stationary with
+                        // no destination; it applies to ordinary turrets too.
+                        fire_hull = Some(dir);
                         if entity.barrel_facing.is_some() {
                             pre_barrel_dest = Some(dir);
                         }
-                    } else if entity.barrel_facing.is_some() {
-                        pre_barrel_dest = Some(dir);
-                    } else if !obj.has_turret
-                        && entity.navigation.nav_com().is_none()
-                        && is_moving(entity) != Some(true)
-                    {
-                        fire_hull = Some(dir);
                     }
                 }
                 FireError::Ammo
@@ -1993,7 +1996,7 @@ mod tests {
              [Cannon]\nSpeed=40\n\
              [Weapons]\n0=105mm\n\
              [105mm]\nDamage=50\nROF=60\nRange=6\nProjectile=Cannon\nWarhead=AP\nSpeed=40\n\
-             [VehicleTypes]\n0=MTNK\n1=SEC_ONLY\n2=NO_TURR\n3=INVIS\n4=FAST_HULL\n5=JET\n\
+             [VehicleTypes]\n0=MTNK\n1=SEC_ONLY\n2=NO_TURR\n3=INVIS\n4=FAST_HULL\n5=JET\n6=JETT\n\
              [InfantryTypes]\n0=E1\n\
              [BuildingTypes]\n0=GAPOWR\n\
              [GAPOWR]\nStrength=750\nArmor=wood\nFoundation=2x2\nPower=100\n\
@@ -2008,6 +2011,8 @@ mod tests {
              [FAST_HULL]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=10\nTurret=no\nPrimary=105mm\n\
              SpeedType=Track\nMovementZone=Normal\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n\
              [JET]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=no\nPrimary=105mm\n\
+             SpeedType=Hover\nMovementZone=Normal\nLocomotor={92612C46-F71F-11D1-AC9F-006008055BB5}\n\
+             [JETT]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nTurret=yes\nPrimary=105mm\n\
              SpeedType=Hover\nMovementZone=Normal\nLocomotor={92612C46-F71F-11D1-AC9F-006008055BB5}\n\
              [E1]\nStrength=125\nArmor=none\nSpeed=4\nLocomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\n",
         );
@@ -2951,8 +2956,9 @@ mod tests {
     }
 
     /// Phobos `0x00736F78`: a grounded Jumpjet on `FireError::Facing` turns
-    /// both its locomotor and its body (PrimaryFacing); a cruising one turns
-    /// only the locomotor.
+    /// both its locomotor and its body (PrimaryFacing). A holding jumpjet
+    /// (state 2, which is not native `Cruising`) turns its locomotor and its
+    /// secondary, while a true `Cruising` jumpjet is left alone.
     #[test]
     fn grounded_jumpjet_on_facing_turns_its_body() {
         let rules = combat_rules();
@@ -3011,7 +3017,7 @@ mod tests {
     /// A jumpjet off the ground but not translating keeps its body and aims
     /// the locomotor on `FireError::Facing`.
     #[test]
-    fn cruising_jumpjet_on_facing_aims_its_locomotor() {
+    fn holding_jumpjet_on_facing_aims_its_locomotor() {
         let rules = combat_rules();
         let mut sim = rival_arena(&rules, 0x4E);
         let shooter = sim
@@ -3073,11 +3079,11 @@ mod tests {
         assert_eq!(
             jumpjet_facing,
             Some(dir),
-            "a cruising jumpjet on FireError::Facing must aim its locomotor"
+            "a holding jumpjet on FireError::Facing must aim its locomotor"
         );
         assert!(
             facing_write.is_none(),
-            "a cruising jumpjet must not also turn its body"
+            "a holding jumpjet must not also turn its body"
         );
         assert_eq!(
             sim.substrate
@@ -3088,6 +3094,213 @@ mod tests {
                 .destination(),
             0,
             "the body destination stays unchanged before the plan is applied"
+        );
+    }
+
+    /// The same non-`Cruising` arm writes `SecondaryFacing` for a jumpjet that
+    /// carries a turret, through the same B36 hook.
+    #[test]
+    fn holding_turreted_jumpjet_on_facing_aims_both_locomotor_and_barrel() {
+        let rules = combat_rules();
+        let mut sim = rival_arena(&rules, 0x4F);
+        let shooter = sim
+            .spawn_object("JETT", "Americans", 10, 10, 0, &rules)
+            .expect("spawn turreted jumpjet");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn victim");
+        let dir = facing_toward_lepton(
+            10,
+            10,
+            SimFixed::ZERO,
+            SimFixed::ZERO,
+            12,
+            10,
+            SimFixed::ZERO,
+            SimFixed::ZERO,
+        );
+        if let Some(entity) = sim.substrate.entities.get_mut(shooter) {
+            entity
+                .attack_target
+                .set_for_test(Some(TargetKind::Entity(victim)));
+            entity.body_facing = FacingClass::new(0, 5);
+            if let Some(barrel) = entity.barrel_facing.as_mut() {
+                barrel.snap(0, 0);
+            }
+            if let Some(runtime) = entity
+                .locomotor
+                .as_mut()
+                .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+            {
+                *runtime = runtime.clone().with_phase_for_test(
+                    crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD,
+                );
+            }
+        }
+        let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
+        let candidate = MoveCandidate {
+            id: shooter,
+            slot,
+            entered_quiet: false,
+            body_frame_before_process: Some(0),
+        };
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let custom_sounds = BTreeMap::new();
+        let planning = PlanningState::default();
+        let plans = {
+            let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
+            compute_post_turn_batch(&view, &[candidate], &[true])
+        };
+        let PostTurnPlan::PureUnit {
+            jumpjet_facing,
+            facing_write,
+            ..
+        } = plans[0]
+        else {
+            panic!("expected PureUnit, got {:?}", plans[0]);
+        };
+        assert_eq!(
+            jumpjet_facing,
+            Some(dir),
+            "a holding turreted jumpjet must aim its locomotor"
+        );
+        let write = facing_write.expect("the same branch must write the secondary");
+        assert_eq!(
+            write.barrel().map(|barrel| barrel.destination()),
+            Some(dir),
+            "the secondary destination must be the same facing"
+        );
+        assert_eq!(
+            write.hull().destination(),
+            0,
+            "the body only turns in Grounded, not while holding"
+        );
+    }
+
+    /// A true `Cruising` jumpjet (`STATE_TRANSLATE`) writes no facing on
+    /// `FireError::Facing`; B36's secondary writer is inside the
+    /// non-`Cruising` arm.
+    #[test]
+    fn cruising_jumpjet_on_facing_is_left_alone() {
+        let rules = combat_rules();
+        let mut sim = rival_arena(&rules, 0x4F);
+        let shooter = sim
+            .spawn_object("JET", "Americans", 10, 10, 0, &rules)
+            .expect("spawn jumpjet");
+        let victim = sim
+            .spawn_object("MTNK", "Russians", 12, 10, 0, &rules)
+            .expect("spawn victim");
+        if let Some(entity) = sim.substrate.entities.get_mut(shooter) {
+            entity
+                .attack_target
+                .set_for_test(Some(TargetKind::Entity(victim)));
+            entity.body_facing = FacingClass::new(0, 5);
+            if let Some(runtime) = entity
+                .locomotor
+                .as_mut()
+                .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
+            {
+                *runtime = runtime.clone().with_phase_for_test(
+                    crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_TRANSLATE,
+                );
+            }
+        }
+        let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
+        let candidate = MoveCandidate {
+            id: shooter,
+            slot,
+            entered_quiet: false,
+            body_frame_before_process: Some(0),
+        };
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let custom_sounds = BTreeMap::new();
+        let planning = PlanningState::default();
+        let plans = {
+            let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
+            compute_post_turn_batch(&view, &[candidate], &[true])
+        };
+        let PostTurnPlan::PureUnit {
+            jumpjet_facing,
+            facing_write,
+            ..
+        } = plans[0]
+        else {
+            panic!("expected PureUnit, got {:?}", plans[0]);
+        };
+        assert!(
+            jumpjet_facing.is_none(),
+            "a cruising jumpjet must not turn its locomotor"
+        );
+        assert!(
+            facing_write.is_none(),
+            "a cruising jumpjet must not turn its body or secondary"
+        );
+    }
+
+    /// The normal-unit arm of B36 also turns a stationary turret's body, not
+    /// just its barrel, when there is no destination.
+    #[test]
+    fn normal_turret_on_facing_turns_hull_and_barrel() {
+        let rules = combat_rules();
+        let mut sim = rival_arena(&rules, 0x50);
+        let shooter = sim
+            .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
+            .expect("spawn turreted unit");
+        let victim = sim
+            .spawn_object("NO_TURR", "Russians", 12, 12, 0, &rules)
+            .expect("spawn victim");
+        if let Some(entity) = sim.substrate.entities.get_mut(shooter) {
+            entity
+                .attack_target
+                .set_for_test(Some(TargetKind::Entity(victim)));
+            entity.body_facing = FacingClass::new(0, 5);
+            if let Some(barrel) = entity.barrel_facing.as_mut() {
+                barrel.snap(0, 0);
+            }
+        }
+        let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
+        let candidate = MoveCandidate {
+            id: shooter,
+            slot,
+            entered_quiet: false,
+            body_frame_before_process: Some(0),
+        };
+        let dummy = crate::sim::world::effective_shared_cell_dummy(
+            sim.map.resolved_terrain.as_ref(),
+            &sim.map.shared_cell_dummy,
+        );
+        let custom_sounds = BTreeMap::new();
+        let planning = PlanningState::default();
+        let plans = {
+            let view = make_view(&sim, &rules, &dummy, &custom_sounds, &planning, false);
+            compute_post_turn_batch(&view, &[candidate], &[true])
+        };
+        assert!(matches!(plans[0], PostTurnPlan::PureUnit { .. }));
+        let (deferred, _sound_updates, _) = apply_pure_post_turn_batch(
+            &mut sim.substrate.entities,
+            sim.session.binary_frame(),
+            false,
+            true,
+            &[candidate],
+            &plans,
+        );
+        assert!(deferred.is_empty());
+        let body = sim.substrate.entities.get(shooter).unwrap();
+        assert_ne!(
+            body.body_facing.destination(),
+            0,
+            "a stationary ordinary turret must turn its hull"
+        );
+        assert!(
+            body.barrel_facing
+                .is_some_and(|barrel| barrel.destination() != 0),
+            "the same branch must turn the secondary"
         );
     }
 

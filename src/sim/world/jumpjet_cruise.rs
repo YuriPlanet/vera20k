@@ -496,6 +496,10 @@ impl JumpjetFlightHost for CruiseHost<'_> {
     fn piggyback_active(&self) -> bool {
         self.owner().lift.swap_active()
     }
+    /// `Foot+0x2B0`: the Magnetron holding the owner.
+    fn locomotor_source(&self) -> bool {
+        self.owner().lift.source().is_some()
+    }
     fn piggyback_arrival(&mut self, runtime: &mut JumpjetRuntime) {
         let Some(holder) = self.owner().lift.source() else {
             return;

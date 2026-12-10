@@ -31,7 +31,7 @@ NoTurret.TrackTarget=false         ; let REARM turn a turretless/OmniFire hull t
 JumpjetClimbIgnoreBuilding=        ; boolean, defaults to [General]
 JumpjetRotateOnCrash=true          ; spin during the crash fall
 JumpjetAllowLayerDeviation=        ; boolean, defaults to [JumpjetControls]
-CrashROT=-1                        ; per-frame crash spin, -1 keeps stock 0x2D00
+CrashROT=-1                        ; crash turn rate, -1 keeps stock 0x2D00
 NoTurret.TrackTarget=              ; boolean, defaults to [General]
 
 [JumpjetControls]                  ; rulesmd.ini, Phobos only
@@ -80,11 +80,11 @@ animated facing every frame. With Phobos on and the key `no`, the crash falls
 straight down without the uncontrolled spin. The key is also readable from
 `[JumpjetControls]` as the per-type default.
 
-`CrashROT=` overrides that per-frame spin for a type. `-1`, the constructor
-default, keeps `0x2D00`; `0` stops rotation without disabling the rest of State
-5; a positive value rotates by that many facing units per frame. Phobos calls
-`LocomotionFacing.SetROT` only when `CrashROT >= 0`, so `JumpjetRotateOnCrash=no`
-still wins and suppresses all rotation.
+`CrashROT=` overrides the facing controller's turn rate for a type. `-1`, the
+constructor default, keeps the stock rate and target `0x2D00`; a non-negative
+value is passed to `LocomotionFacing.SetROT` (which clamps values at 127 and
+shifts the low byte), while the stock `0x2D00` target offset remains. The
+`JumpjetRotateOnCrash=no` gate still wins and suppresses all rotation.
 
 `JumpjetAllowLayerDeviation=no` locks an airborne Jumpjet to the Air display
 layer. Stock switches between Air and Top by comparing the current height with
@@ -119,9 +119,10 @@ alone.
 
 A non-`OmniFire` Jumpjet is separate: when `GetFireError` answers
 `Facing`, it turns its locomotor toward the target, as Phobos's removed B36 fix
-did, without any key. When the Jumpjet is `Ground` it also turns
-`PrimaryFacing`, and a unit with a turret turns `SecondaryFacing`; while
-`Cruising` only the locomotor turns.
+did, without any key. That happens only while it is not `Cruising`; when it is
+`Ground` it also turns `PrimaryFacing`, and a unit with a turret turns
+`SecondaryFacing` in the same non-Cruising branch. A `Cruising` Jumpjet is left
+alone.
 
 ## Where VERA20K owns it
 

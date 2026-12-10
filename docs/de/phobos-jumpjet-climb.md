@@ -36,7 +36,7 @@ NoTurret.TrackTarget=false         ; auch REARM dreht einen turmlosen/OmniFire-R
 JumpjetClimbIgnoreBuilding=        ; Boolean, Vorgabe aus [General]
 JumpjetRotateOnCrash=true          ; beim Absturz rotieren
 JumpjetAllowLayerDeviation=        ; Boolean, Vorgabe aus [JumpjetControls]
-CrashROT=-1                        ; Rotation pro Frame, -1 behält 0x2D00
+CrashROT=-1                        ; Absturz-Drehrate, -1 behält 0x2D00
 NoTurret.TrackTarget=              ; Boolean, Vorgabe aus [General]
 
 [JumpjetControls]                  ; rulesmd.ini, nur mit Phobos
@@ -87,12 +87,12 @@ Schlüssel `no` fällt der Absturz gerade nach unten, ohne unkontrollierte
 Drehung. Der Schlüssel ist auch aus `[JumpjetControls]` als Vorgabe je Typ
 lesbar.
 
-`CrashROT=` ersetzt diese Rotation pro Frame für einen Typ. `-1`, der
-Konstruktorwert, behält `0x2D00`; `0` stoppt die Drehung, ohne den Rest von
-State 5 abzuschalten; ein positiver Wert dreht pro Frame um so viele
-Ausrichtungseinheiten. Phobos ruft `LocomotionFacing.SetROT` nur bei
-`CrashROT >= 0` auf, daher gewinnt `JumpjetRotateOnCrash=no` weiterhin und
-unterdrückt jede Drehung.
+`CrashROT=` überschreibt die Drehrate des Facing-Controllers für einen Typ.
+`-1`, der Konstruktorwert, behält die ursprüngliche Rate und den Zielversatz
+`0x2D00`; ein nichtnegativer Wert wird an `LocomotionFacing.SetROT` übergeben
+(dort auf 127 begrenzt und das niedrige Byte um acht verschoben), während der
+ursprüngliche Zielversatz `0x2D00` erhalten bleibt. `JumpjetRotateOnCrash=no`
+gewinnt weiterhin und unterdrückt jede Drehung.
 
 `JumpjetAllowLayerDeviation=no` sperrt einen luftgestützten Jumpjet in die
 Air-Anzeigeeebene. Das Original wechselt zwischen Air und Top, indem es die
@@ -129,9 +129,10 @@ bereits passendes `GetRealFacing` bleibt unangetastet.
 
 Ein Jumpjet ohne `OmniFire` ist getrennt: Wenn `GetFireError` `Facing` antwortet,
 dreht er seinen Locomotor zum Ziel, wie Phobos' entfernte B36-Korrektur, ohne
-einen Schlüssel. Im Zustand `Ground` setzt er außerdem `PrimaryFacing`; eine
-Einheit mit Turm setzt `SecondaryFacing`; während `Cruising` dreht nur der
-Locomotor.
+einen Schlüssel. Das geschieht nur außerhalb von `Cruising`; im Zustand `Ground`
+setzt er außerdem `PrimaryFacing`, und eine Einheit mit Turm setzt
+`SecondaryFacing` im selben Nicht-`Cruising`-Zweig. Ein `Cruising`-Jumpjet
+bleibt unverändert.
 
 ## Wo VERA20K es besitzt
 

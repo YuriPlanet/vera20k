@@ -96,6 +96,10 @@ impl RuleSet {
             // constructor seeds; restore them after the switch is known.
             for object in &mut rules.object_list {
                 object.jumpjet_params = object.jumpjet_params_stock.clone();
+                // The type `CrashROT=` is a Phobos-only field. With the
+                // switch off, keep the constructor/absence value so no
+                // saved or partially read type can retain a Phobos rate.
+                object.jumpjet_crash_rot = -1;
             }
         }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();
@@ -2510,7 +2514,7 @@ mod tests {
                 "[General]\nPhobos={phobos}\n\
                  [JumpjetControls]\nSpeed=20\n\
                  [VehicleTypes]\n0=ZEP\n\
-                 [ZEP]\nJumpJet=yes\n"
+                 [ZEP]\nJumpJet=yes\nCrashROT=256\n"
             ))
         };
         let on = RuleSet::from_rules_layers(&RulesLayerStack::new(ini("yes")))
@@ -2520,6 +2524,7 @@ mod tests {
             zep.jumpjet_params.speed,
             crate::util::fixed_math::SimFixed::from_num(20)
         );
+        assert_eq!(zep.jumpjet_crash_rot, 256);
 
         let off = RuleSet::from_rules_layers(&RulesLayerStack::new(ini("no")))
             .expect("the stock rules read");
@@ -2528,6 +2533,10 @@ mod tests {
             zep.jumpjet_params.speed,
             crate::util::fixed_math::SimFixed::from_num(14),
             "gamemd keeps its constructor seed when Phobos is off"
+        );
+        assert_eq!(
+            zep.jumpjet_crash_rot, -1,
+            "a Phobos-off type keeps the absence value for CrashROT"
         );
     }
 

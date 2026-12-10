@@ -541,6 +541,12 @@ pub(crate) trait JumpjetFlightHost {
     fn has_target(&self) -> bool;
     /// Foot `+0x6AD`: a Magnetron lifted the owner (`sim::locomotor_lift`).
     fn piggyback_active(&self) -> bool;
+    /// `Foot+0x2B0`, LocomotorSource. This is the holder pointer, not the
+    /// `+0x6AD` swap latch: Phobos' 54D820 predicate clears
+    /// `JumpjetClimbIgnoreBuilding` whenever it is non-null.
+    fn locomotor_source(&self) -> bool {
+        false
+    }
     /// A lifted owner's arrival (`0x0054C1BD..0x0054C1CB`): the Magnetron
     /// still holding it (`+0x2B0`) lets it go (`0x0070FEE0(1)`), which drops
     /// it. The callback runs on the published instance.
@@ -827,7 +833,7 @@ fn predicted_reference_height(
     let step_x = check_x / check_steps;
     let step_y = check_y / check_steps;
 
-    let ignore = params.climb_ignore_building() && host.phobos();
+    let ignore = params.climb_ignore_building() && host.phobos() && !host.locomotor_source();
     let mut coord = [location[0], location[1]];
     let mut cell = host.cell_of(coord);
     let mut max_height = phobos_cell_height(host, coord, ignore);
@@ -841,8 +847,9 @@ fn predicted_reference_height(
             return None;
         }
         let mut height = phobos_cell_height(host, *coord, ignore);
-        if let Some(side) = predictor_side_height(host, *coord, from, next, step_x, step_y, ignore)
-        {
+        if let Some(side) = predictor_side_height(
+            host, *coord, from, next, step_x, step_y, check_x, check_y, ignore,
+        ) {
             height = height.max(side);
         }
         *cell = next;
@@ -874,6 +881,8 @@ fn predictor_side_height(
     to: (i16, i16),
     step_x: i32,
     step_y: i32,
+    check_x: i32,
+    check_y: i32,
     ignore_building: bool,
 ) -> Option<i32> {
     if from.0 == to.0 || from.1 == to.1 {
@@ -882,7 +891,10 @@ fn predictor_side_height(
     let side = if step_x.abs() > step_y.abs() {
         let offset_x = coord[0] & 0xFF;
         let delta_x = if step_x > 0 { offset_x } else { offset_x - 256 };
-        let projected_y = coord[1].wrapping_sub(delta_x.wrapping_mul(step_y).wrapping_div(step_x));
+        // Phobos `getAntiAliasingCell` projects with the full `checkCoord`
+        // vector, while the sign and branch use the stepped `stepCoord`.
+        let projected_y =
+            coord[1].wrapping_sub(delta_x.wrapping_mul(check_y).wrapping_div(check_x));
         let last_x = ((projected_y ^ coord[1]) >> 8) == 0;
         if last_x {
             (from.0, to.1)
@@ -892,7 +904,8 @@ fn predictor_side_height(
     } else {
         let offset_y = coord[1] & 0xFF;
         let delta_y = if step_y > 0 { offset_y } else { offset_y - 256 };
-        let projected_x = coord[0].wrapping_sub(delta_y.wrapping_mul(step_x).wrapping_div(step_y));
+        let projected_x =
+            coord[0].wrapping_sub(delta_y.wrapping_mul(check_x).wrapping_div(check_y));
         let last_x = ((projected_x ^ coord[0]) >> 8) != 0;
         if last_x {
             (from.0, to.1)
@@ -1847,14 +1860,19 @@ pub(crate) fn state5_crash(runtime: &mut JumpjetRuntime, host: &mut impl Jumpjet
         ))
         .bits();
     } else if runtime.params.rotate_on_crash || !host.phobos() {
-        // Phobos `CrashROT=`: SetROT decides the per-frame spin. `-1`
-        // leaves the stock `0x2D00` rotation.
-        let spin = if runtime.params.crash_rot >= 0 {
-            runtime.params.crash_rot as u16
-        } else {
-            CRASH_SPIN
-        };
-        let facing = runtime.flight.facing.current(frame).wrapping_add(spin);
+        // Phobos `CrashROT=` (`0x0054CB0E`): `LocomotionFacing.SetROT`
+        // changes the facing controller's turn rate; it does not replace the
+        // stock `0x2D00` target offset. `SetROT` is native and clamped even
+        // when the type key is absent. A negative `CrashROT` keeps the stock
+        // rate; a Phobos-off game must not apply a type key at all.
+        if host.phobos() && runtime.params.crash_rot >= 0 {
+            runtime.flight.facing.set_rot(runtime.params.crash_rot);
+        }
+        let facing = runtime
+            .flight
+            .facing
+            .current(frame)
+            .wrapping_add(CRASH_SPIN);
         runtime.flight.facing.set(facing, frame);
     }
 
@@ -1988,6 +2006,8 @@ mod tests {
         /// Cells carrying a high bridge.
         bridges: Vec<(i16, i16)>,
         piggyback: bool,
+        /// `Foot+0x2B0` LocomotorSource, separate from the `+0x6AD` swap latch.
+        locomotor_source: bool,
         simple_deployer: bool,
         deploy_to_land: bool,
         /// LandType of fixture cell (10,10).
@@ -2137,6 +2157,9 @@ mod tests {
         }
         fn piggyback_active(&self) -> bool {
             self.piggyback
+        }
+        fn locomotor_source(&self) -> bool {
+            self.locomotor_source
         }
         fn piggyback_arrival(&mut self, _runtime: &mut JumpjetRuntime) {}
         fn simple_deployer(&self) -> bool {
@@ -2323,6 +2346,7 @@ mod tests {
                 tops: Vec::new(),
                 bridges: Vec::new(),
                 piggyback: input["piggyback"].as_bool().expect("flag"),
+                locomotor_source: false,
                 simple_deployer: input["simple_deployer"].as_bool().expect("flag"),
                 deploy_to_land: input["deploy_to_land"].as_bool().expect("flag"),
                 destination_land_type: int(&input["destination_land_type"]) as u8,
@@ -2400,6 +2424,8 @@ mod tests {
         balloon_hover: bool,
         has_target: bool,
         piggyback: bool,
+        /// `Foot+0x2B0` LocomotorSource, separate from the `+0x6AD` swap latch.
+        locomotor_source: bool,
         simple_deployer: bool,
         deploy_to_land: bool,
         body_facing: u16,
@@ -2613,6 +2639,9 @@ mod tests {
         }
         fn piggyback_active(&self) -> bool {
             self.piggyback
+        }
+        fn locomotor_source(&self) -> bool {
+            self.locomotor_source
         }
         fn piggyback_arrival(&mut self, _runtime: &mut JumpjetRuntime) {}
         fn simple_deployer(&self) -> bool {
@@ -2837,6 +2866,7 @@ mod tests {
                 balloon_hover: input["balloon_hover"].as_bool().expect("flag"),
                 has_target: input["tarcom"].as_bool().expect("flag"),
                 piggyback: input["piggyback"].as_bool().expect("flag"),
+                locomotor_source: false,
                 simple_deployer: input["simple_deployer"].as_bool().expect("flag"),
                 deploy_to_land: input["deploy_to_land"].as_bool().expect("flag"),
                 body_facing: 0,
@@ -3076,6 +3106,7 @@ mod tests {
                 balloon_hover: input["balloon_hover"].as_bool().expect("flag"),
                 has_target: input["tarcom"].as_bool().expect("flag"),
                 piggyback: false,
+                locomotor_source: false,
                 simple_deployer: false,
                 deploy_to_land: false,
                 body_facing: int(&killed["body_facing"]) as u16,
@@ -3244,6 +3275,7 @@ mod tests {
             tops,
             bridges,
             piggyback: false,
+            locomotor_source: false,
             simple_deployer: false,
             deploy_to_land: false,
             destination_land_type: 0,
@@ -3511,9 +3543,10 @@ mod tests {
         }
     }
 
-    /// Phobos `CrashROT=` replaces the stock `0x2D00` per-frame spin.
+    /// Phobos `CrashROT=` calls `LocomotionFacing.SetROT`, which changes the
+    /// turn rate. It does not replace the stock `0x2D00` target offset.
     #[test]
-    fn crash_rot_replaces_the_stock_spin() {
+    fn crash_rot_sets_the_facing_rate_not_an_offset() {
         let trig = TrigTable::embedded();
         let mut host = edge_host(trig, Vec::new(), Vec::new());
         host.location[2] = 500;
@@ -3532,9 +3565,85 @@ mod tests {
         };
         state5_crash(&mut runtime, &mut host);
         assert_eq!(
-            runtime.flight.facing.current(host.frame),
-            0x4000u16.wrapping_add(0x100)
+            runtime.flight.facing.destination(),
+            0x4000u16.wrapping_add(CRASH_SPIN)
         );
+        // `SetROT` clamps 0x100 to 127, then shifts its low byte by eight.
+        assert_eq!(runtime.flight.facing.rot_per_frame(), 0x7F00);
+    }
+
+    /// A `CrashROT=` key must not affect a game where the Phobos switch is
+    /// off: stock State 5 still uses its `0x2D00` target and rate.
+    #[test]
+    fn phobos_off_ignores_the_type_crash_rot() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(trig, Vec::new(), Vec::new());
+        host.location[2] = 500;
+        host.phobos = false;
+        let mut params = JumpjetFlightParams::default();
+        params.crash_rot = 0;
+        let mut flight = eastbound_flight(0.0);
+        flight.facing.snap(0x4000, 0);
+        let mut runtime = JumpjetRuntime {
+            destination: DriveCoord { x: 0, y: 0, z: 0 },
+            moving: true,
+            phase: STATE_CRASH,
+            params,
+            flight,
+            landing_latched: false,
+        };
+        state5_crash(&mut runtime, &mut host);
+        assert_eq!(
+            runtime.flight.facing.destination(),
+            0x4000u16.wrapping_add(CRASH_SPIN)
+        );
+    }
+
+    /// Phobos `getAntiAliasingCell` projects with the full `checkCoord`, not the
+    /// per-step `stepCoord`; after more than one step the two quotients can pick
+    /// different side cells.
+    #[test]
+    fn phobos_predictor_side_uses_the_full_check_vector() {
+        let trig = TrigTable::embedded();
+        let host = edge_host(trig, vec![((32, 16), 700), ((31, 17), 300)], Vec::new());
+        let side = predictor_side_height(
+            &host,
+            [8309, 4380],
+            (31, 16),
+            (32, 17),
+            231,
+            57,
+            1159,
+            289,
+            false,
+        );
+        assert_eq!(
+            side,
+            Some(700),
+            "the full check vector selects (32,16), not the stepped vector's (31,17)"
+        );
+    }
+
+    /// `0x0054D820`: a held jumpjet has a `LocomotorSource`, so even with
+    /// `JumpjetClimbIgnoreBuilding=yes` the predictor must use the building
+    /// top, not the bare floor.
+    #[test]
+    fn lifting_disables_the_building_ignore() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(trig, vec![((3, 3), 300)], Vec::new());
+        host.location[2] = 500;
+        host.phobos = true;
+        host.locomotor_source = true;
+        let mut params = JumpjetFlightParams::default();
+        params.climb_ignore_building = true;
+        let predicted = predicted_reference_height(
+            &params,
+            &eastbound_flight(4.0),
+            [0, 0, 0],
+            &host,
+            host.location,
+        );
+        assert_eq!(predicted.0, 300);
     }
 
     /// `0x0054D820`: both bridge tests add the deck to the *current* cell's

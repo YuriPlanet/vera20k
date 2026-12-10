@@ -31,7 +31,7 @@ NoTurret.TrackTarget=false         ; 允许 REARM 也转动无炮塔/OmniFire �
 JumpjetClimbIgnoreBuilding=        ; 布尔值，默认继承 [General]
 JumpjetRotateOnCrash=true          ; 坠毁下落时旋转
 JumpjetAllowLayerDeviation=        ; 布尔值，默认继承 [JumpjetControls]
-CrashROT=-1                        ; 逐帧坠毁旋转，-1 保持原版 0x2D00
+CrashROT=-1                        ; 坠毁转向速率，-1 保持原版 0x2D00
 NoTurret.TrackTarget=              ; 布尔值，默认继承 [General]
 
 [JumpjetControls]                  ; rulesmd.ini，仅 Phobos 开启时
@@ -75,9 +75,9 @@ techno 加 85 leptons，若该格含桥再相加 `CellClass::BridgeHeight`。对
 Phobos 开启且该键为 `no` 时，坠毁会直落，不再发生不可控旋转。该键也可从
 `[JumpjetControls]` 读取，作为逐类型默认值。
 
-`CrashROT=` 可覆盖该类型的逐帧旋转。构造器默认值 `-1` 保持 `0x2D00`；
-`0` 停止旋转但不关闭 State 5 的其余行为；正数表示每帧旋转这么多朝向单位。
-Phobos 仅在 `CrashROT >= 0` 时调用 `LocomotionFacing.SetROT`，因此
+`CrashROT=` 覆盖该类型朝向控制器的转向速率。构造器默认值 `-1` 保持原版
+速率和 `0x2D00` 目标偏移；非负值传给 `LocomotionFacing.SetROT`（会截断到
+127 并对低字节左移 8），原版 `0x2D00` 目标偏移仍然保留。
 `JumpjetRotateOnCrash=no` 仍然优先，完全禁止旋转。
 
 `JumpjetAllowLayerDeviation=no` 会把空中的 Jumpjet 锁定在 Air 显示图层。
@@ -108,8 +108,9 @@ locomotor 朝向，正常朝向更新会带着车身一起转；非 Jumpjet 直�
 
 非 `OmniFire` 的 Jumpjet 是另一条路径：当 `GetFireError` 返回 `Facing` 时，
 它会把 locomotor 转向目标，相当于 Phobos 已移除的 B36 修复，且无需任何键。
-Jumpjet 处于 `Ground` 时还会同时设置 `PrimaryFacing`；有炮塔的单位设置
-`SecondaryFacing`；处于 `Cruising` 时只转 locomotor。
+该转向只在 `State != Cruising` 时发生；处于 `Ground` 时还会同时设置
+`PrimaryFacing`，有炮塔的单位也在同一个非 `Cruising` 分支设置
+`SecondaryFacing`；`Cruising` 中不写任何朝向。
 
 ## VERA20K 中的归属
 
