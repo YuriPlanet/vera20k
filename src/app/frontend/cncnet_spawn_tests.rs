@@ -102,6 +102,41 @@ fn client_campaign_uses_human_difficulty_and_not_catalog_index() {
     );
 }
 
+/// A single-player launch whose one human watches, as the Skirmish page's
+/// Observer: two AI or more play each other, and the spectator takes the
+/// observer's colour and no start. One AI alone is no match to watch.
+#[test]
+fn a_lone_spectator_watches_two_ai_offline() {
+    let watching = SKIRMISH
+        .replace("[SpawnLocations]\nMulti1=3\n", "[SpawnLocations]\n")
+        .replace(
+            "[Multi1_Alliances]\nHouseAllyOne=1\n[Multi2_Alliances]\nHouseAllyOne=0\n",
+            "",
+        )
+        + "[IsSpectator]\nMulti1=yes\n";
+    let request = SpawnRequest::parse(&watching).unwrap();
+    let SpawnGame::Skirmish(session) = request.game else {
+        panic!("expected an offline skirmish")
+    };
+    assert!(session.local_player().is_observer());
+    assert_eq!(
+        session.local_slot().color_index,
+        crate::rules::skirmish_colors::OBSERVER_PRIORITY
+    );
+    assert_eq!(
+        session.local_slot().start_position,
+        LaunchStartPosition::Auto
+    );
+    assert_eq!(session.opponents.len(), 2);
+    let lone_ai = watching
+        .replace("AIPlayers=2", "AIPlayers=1")
+        .replace("Multi3=2\n", "")
+        .replace("Multi3=9\n", "")
+        .replace("Multi3=5\n", "");
+    let error = SpawnRequest::parse(&lone_ai).unwrap_err().to_string();
+    assert!(error.contains("at least two AI players"), "{error}");
+}
+
 /// `[MPColors] Color=` carries the client's colour index: YR's eight
 /// priorities and VERA's extra lobby colours 9..30, or a `[Colors]` entry
 /// when a Phobos build admits SkirmishUnlimitedColors. Priority 8 is the
@@ -495,6 +530,75 @@ fn a_room_file_puts_the_rooms_rules_in_the_launch() {
     }
 }
 
+/// A room's bot seats play (RFC 0001 6j), as its seats do: a launcher's
+/// spawn.ini may leave `[HouseBots]` out, or name the room's bots on its
+/// computer players in order, which it numbers after its people where the
+/// room's host seated the computer player first. Other bots are refused.
+#[test]
+fn a_room_file_seats_the_rooms_bots() {
+    use crate::map::source::test_support::TestDirectory;
+    let fixture: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tests/fixtures/lobby/official_ruleset.json",
+    ))
+    .unwrap();
+    let example: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
+        "tools/map_observation.command-bar.example.json",
+    ))
+    .unwrap();
+    let mut launch = example["launch"].clone();
+    let person = |name: &str, row: u8, color: u8| {
+        let mut human = example["launch"]["humans"][0].clone();
+        human["name"] = name.into();
+        human["raw_slot_index"] = row.into();
+        human["slot"]["color_index"] = color.into();
+        human["slot"]["start_position"] = "Auto".into();
+        human
+    };
+    launch["humans"] = serde_json::json!([person("P0", 0, 0), person("P1", 2, 2)]);
+    launch["opponents"][0]["raw_slot_index"] = 1.into();
+    launch["selected_map_file"] = "Room Map.map".into();
+    let digest = "ab".repeat(32);
+    launch["bot_seats"] =
+        serde_json::json!([{"raw_slot_index": 1, "file": "alpha.wasm", "sha256": digest}]);
+    let room = serde_json::json!({
+        "official_ruleset": fixture["pin"],
+        "revision": 3,
+        "options": {"launch": launch},
+    });
+    let directory = TestDirectory::new("spawn-room-bots");
+    directory.write("room.json", room.to_string().as_bytes());
+    directory.write("spawnmap.ini", b"[Basic]\nName=Test\n");
+    let base = network_spawn(2, 1, &relay_section(1, 0b11))
+        .replacen("[Settings]\n", "[Settings]\nAIPlayers=1\n", 1)
+        .replacen("[Relay]\n", "[Relay]\nRoom=room.json\n", 1);
+    let read = |extra: &str| {
+        directory.write("spawn.ini", (base.clone() + extra).as_bytes());
+        SpawnRequest::read(&directory.path().join("spawn.ini"))
+    };
+    let bots = |request: SpawnRequest| match request.game {
+        SpawnGame::Network(network) => network.session.bot_seats().to_vec(),
+        _ => panic!("network spawn"),
+    };
+    let room_bots = [BotSeat {
+        raw_slot_index: 1,
+        file: "alpha.wasm".into(),
+        sha256: digest.clone(),
+    }];
+    // spawn.ini's computer player, after its two people.
+    let computer =
+        "[HouseHandicaps]\nMulti3=1\n[HouseCountries]\nMulti3=0\n[HouseColors]\nMulti3=4\n";
+    assert_eq!(bots(read(computer).unwrap()), room_bots);
+    let same =
+        format!("{computer}[HouseBots]\nMulti3=alpha.wasm\n[HouseBotDigests]\nMulti3={digest}\n");
+    assert_eq!(bots(read(&same).unwrap()), room_bots);
+    let other = same.replace(&digest, &"cd".repeat(32));
+    let error = format!("{:#}", read(&other).unwrap_err());
+    assert!(
+        error.contains("Room seats the bots Computer1 alpha.wasm"),
+        "{error}"
+    );
+}
+
 /// A launcher writes the room's people in SourceIndex order and its
 /// computer players after them, as `spawn.ini` can (docs/en/spawn.md).
 /// The room's host seated them otherwise: a computer player on row 1
@@ -705,7 +809,10 @@ fn a_room_file_allows_bare_retail_map_name_without_staged_file() {
     let SpawnGame::Network(network) = request.game else {
         panic!("network spawn")
     };
-    assert_eq!(network.session.selected_map_file.as_deref(), Some("HECK.MAP"));
+    assert_eq!(
+        network.session.selected_map_file.as_deref(),
+        Some("HECK.MAP")
+    );
 
     // A missing staged spawnmap.ini or an unrelated map name is still refused.
     for bad in ["spawnmap.ini", "OTHER.MAP"] {
@@ -716,4 +823,49 @@ fn a_room_file_allows_bare_retail_map_name_without_staged_file() {
             .to_string();
         assert!(err.contains("client map not found"), "{bad}: {err}");
     }
+}
+
+/// `[HouseBots]` seats a bot module on a computer player, with its digest
+/// from `[HouseBotDigests]` (RFC 0001 6j); the launch carries both, so every
+/// network peer's launch names the same bytes. A human's seat, or a bot
+/// without its digest, is refused.
+#[test]
+fn house_bots_seat_a_bot_with_its_digest() {
+    let digest = "AB".repeat(32);
+    let bots = format!("[HouseBots]\nMulti3=alpha.wasm\n[HouseBotDigests]\nMulti3={digest}\n");
+    let request = SpawnRequest::parse(&(SKIRMISH.to_owned() + &bots)).unwrap();
+    let SpawnGame::Skirmish(session) = request.game else {
+        panic!("expected skirmish")
+    };
+    assert_eq!(
+        session.bot_seats(),
+        [BotSeat {
+            raw_slot_index: 2,
+            file: "alpha.wasm".into(),
+            sha256: "ab".repeat(32),
+        }]
+    );
+    let json = serde_json::to_value(&*session).unwrap();
+    assert_eq!(json["bot_seats"][0]["file"], "alpha.wasm");
+    assert_eq!(
+        serde_json::from_value::<SkirmishLaunchSession>(json).unwrap(),
+        *session
+    );
+    let SpawnGame::Skirmish(plain) = SpawnRequest::parse(SKIRMISH).unwrap().game else {
+        panic!("expected skirmish")
+    };
+    assert!(
+        serde_json::to_value(&*plain)
+            .unwrap()
+            .get("bot_seats")
+            .is_none()
+    );
+
+    let human = bots.replace("Multi3", "Multi1");
+    assert!(SpawnRequest::parse(&(SKIRMISH.to_owned() + &human)).is_err());
+    let no_digest = "[HouseBots]\nMulti3=alpha.wasm\n";
+    assert!(SpawnRequest::parse(&(SKIRMISH.to_owned() + no_digest)).is_err());
+    // A key in another case is refused, not read as no bot.
+    let lower = bots.replace("Multi3", "multi3");
+    assert!(SpawnRequest::parse(&(SKIRMISH.to_owned() + &lower)).is_err());
 }

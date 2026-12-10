@@ -43,6 +43,7 @@ fn previous_layout_reads_the_marker_as_none_and_keeps_the_manager() {
     }));
     let previous = crate::util::save_codec::PreviousLayout {
         absent_fields: &[("AirstrikeState", &["marker_owner"])],
+        common_absent_fields: &[],
         absent_fills: &[],
         removed_fields: &[],
         absent_variants: &[],

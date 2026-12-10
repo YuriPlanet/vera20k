@@ -808,6 +808,7 @@ MinLowPowerProductionSpeed=0.4\nMaxLowPowerProductionSpeed=0.85\n\n\
 fn queue_mission(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -818,6 +819,7 @@ fn queue_mission(
     mission_queue_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -919,6 +921,7 @@ fn host_promotes_before_the_shared_native_mission_counter() {
         queue_mission(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
@@ -1179,7 +1182,7 @@ fn an_unarmed_mover_in_the_reach_block_drops_its_target_and_walks_toward_it() {
             &sim.interner,
             &sim.terrain_objects,
             &sim.session,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             sim.map.zone_grid.as_ref(),
             sim.map.resolved_terrain.as_ref(),
             mcv,

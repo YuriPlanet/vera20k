@@ -357,10 +357,7 @@ impl App {
         presentation.beacon_art = None;
         presentation.shroud_buffer = None;
         presentation.sw_sidebar_art = None;
-        #[cfg(feature = "phobos")]
-        {
-            presentation.placement_preview_art.borrow_mut().reset();
-        }
+        presentation.placement_preview_art.borrow_mut().reset();
         if let Some(modules) = state.match_state.ui_modules.as_mut() {
             modules.forget_art();
         }

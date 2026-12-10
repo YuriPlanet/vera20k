@@ -118,9 +118,7 @@ use crate::sim::projectile::{ProjectileDetonation, ProjectileTarget};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::leave_team;
-use crate::sim::team_script_vm::team_add_member;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -201,7 +199,7 @@ impl Clone for CaptureManagerState {
 /// World-owned controller managers. The entity's manager box is a derived
 /// read/save cache; this table is the only gameplay writer.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct CaptureManagerStore {
+pub struct CaptureManagerStore {
     records: BTreeMap<u64, CaptureManagerState>,
 }
 
@@ -779,7 +777,7 @@ impl MindControlLink {
     }
 
     /// `+0x2C4` alone, which All_To_Hunt's Dominator arm reads (`0x0050144B`).
-    pub(crate) fn permanent(&self) -> bool {
+    pub fn permanent(&self) -> bool {
         self.permanent
     }
 
@@ -1552,7 +1550,7 @@ impl Simulation {
             &self.fog,
             &self.house_alliances,
             &mut self.lifecycle_test_events,
-            &mut self.team_script_vm,
+            &mut *self.team_script_vm,
             &mut self.houses,
             &self.map,
             &mut self.power_states,
@@ -2360,12 +2358,12 @@ impl Simulation {
             target.seldom.mind_control.controller = Some(controller_id);
         }
         if foot {
-            leave_team(
+            crate::sim::teams::leave_team(
                 self.object_placement_scope.depth(),
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 &self.session,
-                &mut self.team_script_vm,
+                &mut *self.team_script_vm,
                 &self.houses,
                 &mut self.trigger_runtime,
                 target_id,
@@ -2387,7 +2385,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_firestorm,
@@ -2412,7 +2410,7 @@ impl Simulation {
     /// game.exe's release (`0x004681E0`, RA2 Mode) only clears the victim's
     /// controller and gives it back to its house (announce 1): no ring, no
     /// MindClearedSound, no DecideUnitFate.
-    pub(crate) fn free_unit(
+    pub fn free_unit(
         &mut self,
         controller_id: u64,
         victim_id: u64,
@@ -2565,7 +2563,7 @@ impl Simulation {
                 &self.fog,
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
-                &mut self.team_script_vm,
+                &mut *self.team_script_vm,
                 &mut self.houses,
                 &self.map,
                 &mut self.power_states,
@@ -2644,7 +2642,7 @@ fn decide_unit_fate(
     fog: &FogState,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    teams: &mut TeamScriptVm,
+    teams: &mut dyn TeamRoster,
     houses: &mut Houses,
     map: &WorldMap,
     power_states: &mut PowerStates,
@@ -2661,7 +2659,7 @@ fn decide_unit_fate(
     };
     if unit.category() != EntityCategory::Structure {
         let left = substrate.call_follow_ups.len();
-        leave_team(
+        crate::sim::teams::leave_team(
             object_placement_scope.depth(),
             &mut substrate.entities,
             &mut substrate.call_follow_ups,
@@ -2734,7 +2732,7 @@ impl Simulation {
             &self.fog,
             &self.house_alliances,
             &mut self.lifecycle_test_events,
-            &mut self.team_script_vm,
+            &mut *self.team_script_vm,
             &mut self.houses,
             &self.map,
             &mut self.power_states,
@@ -2776,7 +2774,7 @@ pub(crate) fn decide_unit_fate_tail(
     fog: &FogState,
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
-    teams: &mut TeamScriptVm,
+    teams: &mut dyn TeamRoster,
     houses: &mut Houses,
     map: &WorldMap,
     power_states: &mut PowerStates,
@@ -2836,6 +2834,7 @@ pub(crate) fn decide_unit_fate_tail(
         let _ = mission_queue_exact(
             &substrate.occupancy,
             &mut substrate.entities,
+            &mut substrate.miners,
             interner,
             &*houses,
             map.resolved_terrain.as_ref(),
@@ -2871,7 +2870,7 @@ pub(crate) fn decide_unit_fate_tail(
         &*houses,
         ext_modules,
         unit_owner,
-        vera20k_wasm_ext::DOMAIN_FORCES,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
     ) {
         return;
     }
@@ -2894,11 +2893,12 @@ pub(crate) fn decide_unit_fate_tail(
         && !changed_house
         && unit_is_foot
         && let Some(team_id) = controller_team
-        && team_add_member(
+        && teams.team_add_member(
             playfield_bounds,
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
-            &mut substrate.entities, &mut substrate.slave_managers,
+            &mut substrate.entities,
+            &mut substrate.slave_managers,
             &mut substrate.call_follow_ups,
             &substrate.voxel_anims,
             interner,
@@ -2909,7 +2909,6 @@ pub(crate) fn decide_unit_fate_tail(
             object_placement_scope,
             fog,
             alliances,
-            &mut *teams,
             &*houses,
             map,
             ares_firestorm,
@@ -2970,6 +2969,7 @@ pub(crate) fn decide_unit_fate_tail(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         &*houses,
         map.resolved_terrain.as_ref(),

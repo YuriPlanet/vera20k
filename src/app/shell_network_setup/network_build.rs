@@ -53,10 +53,10 @@ pub fn add_features(
 pub fn add_source(input: &mut Vec<u8>, path: &str, bytes: &[u8]) {
     input.extend_from_slice(path.replace('\\', "/").as_bytes());
     input.push(0);
-    // `read_until` finds each CR with std's optimized search. Cargo compiles
-    // build.rs unoptimized, where a loop over every byte of the ~100 MB of
-    // sources took 0.7 s on each rerun and this under 0.1 s (measured on
-    // 2026-11-18).
+    // `read_until` finds each CR with std's optimized search. Release-based
+    // profiles compile build.rs unoptimized (dev and test builds optimize it,
+    // Cargo.toml), where a loop over every byte of the ~100 MB of sources took
+    // 0.7 s on each rerun and this under 0.1 s (measured on 2026-11-18).
     let mut lf = Vec::with_capacity(bytes.len());
     let mut rest = bytes;
     while !rest.is_empty() {

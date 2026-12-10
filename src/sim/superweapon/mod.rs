@@ -11,9 +11,11 @@
 //! - sim/ NEVER depends on render/, ui/, audio/, net/.
 
 pub(crate) mod ai_fire;
+#[cfg(any(test, feature = "test-support"))]
+pub use ai_fire::ai_fires_during_for_test;
 pub mod cell_grid;
 pub mod chrono_screen;
-mod chronosphere;
+pub mod chronosphere;
 pub(crate) use chronosphere::AresChronoWarps;
 pub use chronosphere::CHRONO_WARP_SELECTION_INDEX;
 pub use chronosphere::ares_chrono_warp_for;
@@ -44,8 +46,6 @@ mod charge_drain_tests;
 #[cfg(all(test, tests_sim_superweapon))]
 mod charge_native_tests;
 #[cfg(any(test, feature = "test-support"))]
-mod chronosphere_lunar_retail_tests;
-#[cfg(any(test, feature = "test-support"))]
 pub mod chronosphere_tests;
 pub(crate) mod drop_pod;
 #[cfg(all(test, tests_sim_superweapon))]
@@ -70,7 +70,7 @@ pub mod lightning_storm;
 #[cfg(all(test, any(tests_sim_superweapon, tests_sim_trigger)))]
 pub(crate) mod lightning_storm_tests;
 mod money;
-pub(crate) mod nuke;
+pub mod nuke;
 #[cfg(all(test, tests_sim_superweapon))]
 mod nuke_tests;
 pub mod paradrop;
@@ -90,7 +90,7 @@ pub use two_stage::PaidSuperWeaponSelection;
 /// CanFireAt/preference path. In particular preferred/no-target results are
 /// not passed through a second, different target-policy decision.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SuperWeaponTargetSource {
+pub enum SuperWeaponTargetSource {
     Manual,
     Automatic,
     SelectedAutomatic,
@@ -143,8 +143,8 @@ use crate::util::native_x87::{MaskedX87Chop53, MaskedX87Ordering, NativeF32Bits,
 #[cfg(test)]
 pub(crate) use chronosphere::super_placement_anims;
 pub(crate) use targeting::ares_house_relation;
-#[cfg(test)]
-pub(crate) use targeting::super_weapon_target_check;
+#[cfg(any(test, feature = "test-support"))]
+pub use targeting::super_weapon_target_check;
 pub(crate) use two_stage::validate_paid_super_weapon_selections;
 pub(crate) use two_stage::validate_paid_super_weapon_selections_for_load;
 
@@ -424,12 +424,12 @@ pub(crate) type HouseSuperWeapons = std::collections::BTreeMap<InternedId, Super
 /// operations.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub(crate) struct SuperWeapons {
+pub struct SuperWeapons {
     by_house: std::collections::BTreeMap<InternedId, HouseSuperWeapons>,
 }
 
 impl SuperWeapons {
-    pub(crate) fn get(&self, house: &InternedId) -> Option<&HouseSuperWeapons> {
+    pub fn get(&self, house: &InternedId) -> Option<&HouseSuperWeapons> {
         self.by_house.get(house)
     }
 
@@ -493,7 +493,7 @@ impl SuperWeapons {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn map_mut_for_test(
+    pub fn map_mut_for_test(
         &mut self,
     ) -> &mut std::collections::BTreeMap<InternedId, HouseSuperWeapons> {
         &mut self.by_house
@@ -786,7 +786,7 @@ impl SuperWeaponInstance {
 
     /// `SuperClass::GetRechargeTime @ 0x006CC260`: the Super's own charge
     /// time (`+0x24`) unless it is -1, else its type's `RechargeTime=`.
-    pub(crate) fn recharge_time(&self, sw: &SuperWeaponType) -> i32 {
+    pub fn recharge_time(&self, sw: &SuperWeaponType) -> i32 {
         if self.custom_recharge_time == -1 {
             sw.recharge_time_frames
         } else {
@@ -1047,7 +1047,7 @@ impl SuperWeaponInstance {
     }
 
     /// `SuperClass+0x62`, the Chronosphere's source cell.
-    pub(crate) fn chrono_cell(&self) -> (u16, u16) {
+    pub fn chrono_cell(&self) -> (u16, u16) {
         self.chrono_cell
     }
 
@@ -1554,10 +1554,7 @@ fn is_charged(
 /// `type_value`, in the order of a house's Supers (`HouseClass+0x258`),
 /// which hold one Super per entry from the house's constructor
 /// (`0x004F620E..0x004F6290`).
-pub(crate) fn super_types_with_type(
-    rules: &RuleSet,
-    type_value: i32,
-) -> impl Iterator<Item = &str> {
+pub fn super_types_with_type(rules: &RuleSet, type_value: i32) -> impl Iterator<Item = &str> {
     rules
         .super_weapon_order
         .iter()
@@ -1594,7 +1591,7 @@ pub fn first_super_type_with_action<'a>(rules: &'a RuleSet, action: &str) -> Opt
 /// [`SuperWeaponInstance::recharge_time`]; game.exe's conditions
 /// (`0x0041D330`, `0x0041D3E0`) and script actions read the type's
 /// `RechargeTime=` itself (no `GetRechargeTime`).
-pub(crate) fn super_nearly_ready(
+pub fn super_nearly_ready(
     interner: &StringInterner,
     super_weapons: &crate::sim::superweapon::SuperWeapons,
     binary_frame: u32,
@@ -2378,7 +2375,7 @@ fn owned_building_present(
 /// and Phobos closes with `SW.AuxTechnos`/`SW.NegTechnos`. Presence is owned,
 /// present or limboed, not power. A game Ares doesn't play in keeps the stock
 /// Aux-only gate in its place.
-pub(crate) fn super_weapon_available(
+pub fn super_weapon_available(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
@@ -3201,12 +3198,7 @@ pub(crate) fn step_owned_supers_walk(
     if let Some(selection) = walk.paid_before
         && super_weapons.paid_selection(walk.owner) != Some(selection)
     {
-        Simulation::release_super_anim(
-            substrate,
-            super_weapons,
-            walk.owner,
-            selection.source,
-        );
+        Simulation::release_super_anim(substrate, super_weapons, walk.owner, selection.source);
         sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
             owner: walk.owner,
             sw_type: selection.destination,
@@ -3498,12 +3490,36 @@ pub(crate) fn spy_grant_super(
     granted
 }
 
+impl crate::sim::world::Simulation {
+    /// [`trigger_grant_super`] of `type_id` to `owner` in this world.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn trigger_grant_super_for_test(
+        &mut self,
+        rules: &RuleSet,
+        owner: InternedId,
+        type_id: InternedId,
+        one_time: bool,
+    ) -> bool {
+        trigger_grant_super(
+            &self.interner,
+            &self.session,
+            &mut self.substrate,
+            &self.houses,
+            &mut self.super_weapons,
+            rules,
+            owner,
+            type_id,
+            one_time,
+        )
+    }
+}
+
 /// Execute33/34 at6DE925/6DE98E: use the incoming House's retained Super.
 /// The repeat action clears +60 even if Grant rejected an already-active
 /// instance; it does not convert that instance's existing one-time flag.
 /// Native local Sidebar Add/Recalc is projected by the existing active views,
 /// not by StatusChanged (whose distinct hold/revoke consumer clears selection).
-pub(crate) fn trigger_grant_super(
+pub fn trigger_grant_super(
     interner: &StringInterner,
     session: &ScenarioSession,
     substrate: &mut ObjectSubstrate,
@@ -3539,4 +3555,18 @@ pub(crate) fn trigger_grant_super(
             .can_lose = false;
     }
     true
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl SuperWeaponInstance {
+    /// [`Self::set_recharge_time`] for a fixture's instance.
+    pub fn set_recharge_time_for_test(&mut self, frames: i32) {
+        self.set_recharge_time(frames)
+    }
+}
+
+/// [`charge_nearly_full`] for the AI's charge rows.
+#[cfg(any(test, feature = "test-support"))]
+pub fn charge_nearly_full_for_test(remaining: i32, recharge: i32, percent: NativeF32Bits) -> bool {
+    charge_nearly_full(remaining, recharge, percent)
 }

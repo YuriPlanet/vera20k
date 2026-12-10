@@ -308,7 +308,7 @@ impl PhobosTargetType {
     /// `Mission_Attack`'s `node.Argument` as a target type. Values outside
     /// 1–37 select nothing; Phobos' `EvaluateObjectWithMask` falls through to
     /// `false` for them.
-    pub(crate) const fn from_argument(argument: i32) -> Option<Self> {
+    pub const fn from_argument(argument: i32) -> Option<Self> {
         Some(match argument {
             1 => Self::Anything,
             2 => Self::Structures,

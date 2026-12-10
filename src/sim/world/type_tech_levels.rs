@@ -26,7 +26,7 @@ const CATEGORIES: [ObjectCategory; 4] = [
 /// case-insensitive name lookup. Maps give canonical save/hash order and allow
 /// allocation-free reads; only the trigger and retirement owners mutate them.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct TypeTechLevels {
+pub struct TypeTechLevels {
     changed: [BTreeMap<String, i32>; 4],
 }
 
@@ -40,7 +40,7 @@ impl TypeTechLevels {
         }
     }
 
-    pub(crate) fn get(&self, object: &ObjectType) -> i32 {
+    pub fn get(&self, object: &ObjectType) -> i32 {
         self.changed[Self::category_index(object.category)]
             .get(object.id.as_str())
             .copied()

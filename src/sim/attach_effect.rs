@@ -1058,7 +1058,7 @@ pub(crate) fn range_modifier_source<'a>(
 /// weapon: their multiplier after the effects' multipliers, their leptons
 /// beside the summed extra range, then the same floor. With the Phobos switch
 /// off and no modules, the range reads as before.
-pub(crate) fn range_with_attach_effects(
+pub fn range_with_attach_effects(
     entity: &crate::sim::game_entity::GameEntity,
     weapon: &str,
     range: i32,

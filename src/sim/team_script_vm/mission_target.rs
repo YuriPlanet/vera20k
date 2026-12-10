@@ -3,44 +3,6 @@
 
 use super::*;
 
-impl Simulation {
-    /// `Assign_Mission_Target @ 0x006E9050`: a changed mission target
-    /// releases the members that aimed or moved at the old one (Guard, then
-    /// their destination and target cleared); the move target follows the
-    /// mission target unless it had moved off it; a cell target off the
-    /// playfield (`0x00578540`) sets leaving-map and clears every member's
-    /// destination, one on it clears leaving-map.
-    /// Sim-scale deviation (notes wait for the world caller): the members'
-    /// setters apply in member order when the world caller's call returns,
-    /// after the team's own writes; each later member's preflight answers
-    /// before the earlier members' setters ran.
-    pub(crate) fn team_assign_mission_target(
-        &mut self,
-        team_id: u64,
-        target: Option<TeamTarget>,
-        rules: &RuleSet,
-    ) {
-        team_assign_mission_target(
-            self.playfield_bounds(),
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &mut self.team_script_vm,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            team_id,
-            target,
-            rules,
-        )
-    }
-}
-
 /// `Assign_Mission_Target @ 0x006E9050`: a changed mission target
 /// releases the members that aimed or moved at the old one (Guard, then
 /// their destination and target cleared); the move target follows the
@@ -51,10 +13,11 @@ impl Simulation {
 /// setters apply in member order when the world caller's call returns,
 /// after the team's own writes; each later member's preflight answers
 /// before the earlier members' setters ran.
-pub(crate) fn team_assign_mission_target(
+pub fn team_assign_mission_target(
     playfield_bounds_owner: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -98,6 +61,7 @@ pub(crate) fn team_assign_mission_target(
                     team_member_queue_mission(
                         occupancy,
                         &mut *entities,
+                        miners,
                         interner,
                         houses,
                         resolved_terrain,
@@ -204,9 +168,7 @@ pub(crate) fn team_assign_mission_target(
                 // Every visit of an infantry member in the playfield sets the
                 // byte again (`InfantryClass::AI @ 0x0051BE3E`); a sleeping
                 // one must take that visit (`world::idle_sleep`).
-                for &member in &members {
-                    entities.wake(member);
-                }
+                crate::sim::teams::team_members_wake(entities, &members);
             }
         }
     }
@@ -223,6 +185,7 @@ pub(crate) fn team_fire_once_complete(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -243,6 +206,7 @@ pub(crate) fn team_fire_once_complete(
         playfield_bounds,
         occupancy,
         entities,
+        miners,
         call_follow_ups,
         voxel_anims,
         interner,
@@ -280,6 +244,7 @@ pub(crate) fn team_scan_limit(
     playfield_bounds: Option<PlayfieldBounds>,
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -297,6 +262,7 @@ pub(crate) fn team_scan_limit(
         playfield_bounds,
         occupancy,
         entities,
+        miners,
         call_follow_ups,
         voxel_anims,
         interner,
@@ -331,11 +297,6 @@ pub(crate) fn team_scan_limit(
             member,
             rules,
         );
-        if let Some(entity) = entities.get_mut(member) {
-            entity
-                .seldom
-                .foot_retarget_after_stop
-                .mark_stopped_cannot_fire();
-        }
+        crate::sim::teams::team_member_stopped_cannot_fire(entities, member);
     }
 }

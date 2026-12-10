@@ -87,7 +87,7 @@ impl Simulation {
     /// VERA answer: native Fire_SW returns 1 either way.
     /// Manual commands and AI share this transaction; `automatic` selects
     /// the extension target requirements before any charge is consumed.
-    pub(crate) fn fire_super_weapon(
+    pub fn fire_super_weapon(
         &mut self,
         rules: &RuleSet,
         owner: InternedId,
@@ -113,7 +113,7 @@ impl Simulation {
         )
     }
 
-    pub(crate) fn fire_super_weapon_selected(
+    pub fn fire_super_weapon_selected(
         &mut self,
         rules: &RuleSet,
         owner: InternedId,

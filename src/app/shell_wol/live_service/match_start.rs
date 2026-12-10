@@ -555,7 +555,14 @@ pub(crate) fn begin_spawned_match(
         relay.room.as_ref().and_then(|room| room.map_name()),
     )?;
     // Refused before the lobby hears from this game, as a launch file is.
+    let wol_terms = relay.room.as_ref().map(|room| room.wol_start.clone());
     if let Some(room) = &relay.room {
+        state.match_state.session.set_network_room(
+            crate::app::match_runtime::session::NetworkRoom {
+                tournament: room.wol_start.tournament != 0,
+                clan: false,
+            },
+        );
         play_room_rules(
             state.config.game_config(),
             &mut state.match_state.session,
@@ -614,6 +621,13 @@ pub(crate) fn begin_spawned_match(
             resume_pings,
         },
     );
+    if admitted.is_ok()
+        && let Some(terms) = wol_terms
+    {
+        // The room's own terms (e.g. Quick Match `tournament: 1`), not the
+        // absent in-game lobby's default.
+        state.match_state.session.set_wol_start(terms);
+    }
     // Keep this visit's own worker even on failure: no lobby worker may
     // take its place while the process exits.
     put_service(&mut state.frontend, service);

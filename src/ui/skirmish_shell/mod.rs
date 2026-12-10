@@ -32,6 +32,7 @@ pub use layout::{
 };
 pub use state::CountryMenuCatalog;
 pub use state::status_help_key_for_hover_with_catalog;
+pub use state::BotChoices;
 pub use state::{
     ADVANCED_RANGE, AcceptOutcome, CUSTOM_PRESET_SLOTS, ChooseMapContext, ChooseMapHoverTarget,
     ChooseMapModalState, ChooseMapPrompt, ChooseMapPromptAnswer, ChooseMapPromptButton,

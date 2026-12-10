@@ -34,7 +34,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::pathfinding::zone_map::ZoneQueryCell;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -168,7 +168,7 @@ pub(crate) fn search_for_tiberium(
     object_placement_scope: &ObjectPlacementScope,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -292,7 +292,7 @@ pub(crate) fn search_for_tiberium_and_move_for_test(
         &sim.object_placement_scope,
         &sim.fog,
         &sim.house_alliances,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         &sim.map,
         &sim.ares_firestorm,
@@ -359,7 +359,7 @@ pub(crate) fn scan_for_tiberium(
     object_placement_scope: &ObjectPlacementScope,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -429,7 +429,7 @@ fn foot_scan_for_tiberium(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -695,7 +695,7 @@ fn is_cell_harvestable(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,

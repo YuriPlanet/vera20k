@@ -46,7 +46,7 @@ fn overlay_identity(
 
 /// Entire587410 Boolean (AL), including Y-major last-match selection and
 /// tile-before-overlay precedence. No RNG draws, timers, detach or rebuild.
-pub(crate) fn can_repair(
+pub fn can_repair(
     query: &NativeCellQuery<'_>,
     overlays: Option<&OverlayGrid>,
     records: &[BridgeEndpointRecord],
@@ -184,6 +184,6 @@ fn walk_overlays(
     false
 }
 
-#[cfg(all(test, tests_sim_a_b))]
+#[cfg(all(test, tests_sim_bridge))]
 #[path = "repair_query_tests.rs"]
 mod tests;

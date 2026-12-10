@@ -481,6 +481,7 @@ impl RuleSet {
                             &country.attach_effect_initial_delays,
                             &country.attach_effect_recreation_delays,
                             country.attach_effect_attach_on_owner_change,
+                            country.disguise_blinking_visibility,
                         ),
                     )
                 })
@@ -551,12 +552,29 @@ impl RuleSet {
             b"phobos-decloak-damaged-targets-v1".hash(&mut hasher);
             false.hash(&mut hasher);
         }
-        #[cfg(feature = "phobos")]
-        {
+        // Placement preview is drawing-only, but its authored rules are part
+        // of the match's identity while Phobos plays. Keep a stock game out of
+        // the digest: only hash a non-default global or a building that
+        // authored one of the per-type keys.
+        let placement_preview_changed = !self.placement_preview_globals.is_default()
+            || self.object_list.iter().any(|object| {
+                object.category == crate::rules::object_type::ObjectCategory::Building
+                    && (object.placement_preview() != true
+                        || object.placement_preview_shape().is_some()
+                        || object.placement_preview_shape_frame().is_some()
+                        || object.placement_preview_offset() != [0, -15, 1]
+                        || !object.placement_preview_remap()
+                        || object.placement_preview_palette().is_some()
+                        || object.placement_preview_translucency().is_some())
+            });
+        if self.phobos && placement_preview_changed {
             b"phobos-placement-preview-v1".hash(&mut hasher);
             self.placement_preview_globals.hash(&mut hasher);
             self.object_list
                 .iter()
+                .filter(|object| {
+                    object.category == crate::rules::object_type::ObjectCategory::Building
+                })
                 .map(|object| {
                     (
                         &object.id,
@@ -841,11 +859,10 @@ impl RuleSet {
                 .map(|(name, terrain)| (name, terrain.armor_id())),
         )
         .hash(&mut hasher);
-        #[cfg(feature = "phobos")]
-        {
+        if self.phobos() {
             // TerrainTypeExt::LoadFromINI retains these across Process calls.
             // They change spawner placement, particle births and RNG draws.
-            b"phobos-retained-ore-spawners-v1".hash(&mut hasher);
+            b"phobos-retained-ore-spawners-v2".hash(&mut hasher);
             Self::by_upper_id(
                 self.terrain_object_types
                     .iter()
@@ -1808,6 +1825,7 @@ impl RuleSet {
             self.general.ai_fire_sale_delay.hash(&mut hasher);
             self.general.ai_all_to_hunt.hash(&mut hasher);
             self.general.gather_when_mcv_deploy.hash(&mut hasher);
+            self.general.unit_power_drain.hash(&mut hasher);
             self.general.art_image_swap.hash(&mut hasher);
             b"phobos-alternate-flh-v1".hash(&mut hasher);
             self.general.alternate_flh_on_turret.hash(&mut hasher);
@@ -2283,6 +2301,14 @@ impl RuleSet {
             .filter(|object| object.category == ObjectCategory::Building)
             .map(|object| (object.id.to_ascii_uppercase(), object))
             .collect::<BTreeMap<_, _>>();
+        // Phobos `Refinery.UseNormalActiveAnim=` changes the opening slots and
+        // the storage update, and ART is not part of `source_ini_hash`. Present,
+        // it adds a tag; absent, nothing is added, so older saves keep theirs.
+        let plays_refinery_normal = buildings.values().any(|object| {
+            self.art_registry
+                .resolve_metadata_entry(&object.id, &object.image)
+                .is_some_and(|entry| entry.refinery_use_normal_active_anim)
+        });
         for (name, object) in buildings {
             name.hash(hasher);
             object.powered.hash(hasher);
@@ -2312,6 +2338,9 @@ impl RuleSet {
                 .unwrap_or_default();
             slots.sort_by_key(|config| config.native_slot);
             slots.hash(hasher);
+        }
+        if self.phobos() && plays_refinery_normal {
+            b"phobos-refinery-normal-active-anim-v1".hash(hasher);
         }
     }
 

@@ -95,7 +95,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -161,6 +161,7 @@ impl Simulation {
                 self.playfield_size_height(),
                 &self.substrate.occupancy,
                 &self.substrate.entities,
+                &self.substrate.miners,
                 &self.bombs,
                 &self.substrate.voxel_anims,
                 &self.interner,
@@ -171,7 +172,7 @@ impl Simulation {
                 &self.house_alliances,
                 &self.unit_voice_visit_interest,
                 &self.active_wave_links,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 self.map.resolved_terrain.as_ref(),
@@ -310,6 +311,7 @@ pub(super) fn steady_visit_acts(
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     bombs: &crate::sim::bomb::BombList,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
@@ -320,7 +322,7 @@ pub(super) fn steady_visit_acts(
     alliances: &HouseAlliances,
     unit_voice_visit_interest: &std::collections::BTreeSet<u64>,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -426,7 +428,8 @@ pub(super) fn steady_visit_acts(
         // `0x0051BC51`) when the object is ready to commence it.
         || (entity.mission.queued() != MissionId::NONE
             && crate::sim::mission::authority::queued_mission_commences(
-                occupancy, entities, interner, houses, terrain, frame, id, rules,
+                occupancy, entities,
+            miners, interner, houses, terrain, frame, id, rules,
             ))
 }
 
@@ -444,7 +447,7 @@ pub(super) fn passive_block_due(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,

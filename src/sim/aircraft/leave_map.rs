@@ -21,8 +21,7 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::intern::StringInterner;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::map_cell_in_bounds;
@@ -99,7 +98,7 @@ pub(crate) fn remove_aircraft_off_map(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
@@ -161,7 +160,7 @@ pub(crate) fn aircraft_may_leave_map(
     entities: &EntityStore,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
 ) -> bool {
@@ -185,7 +184,7 @@ pub(crate) fn aircraft_may_leave_map(
     }
     match teams.team_of(id) {
         Some(_) => {
-            member_team_is_moving_outside_playfield(playfield_bounds, session, teams, terrain, id)
+            teams.member_team_is_moving_outside_playfield(playfield_bounds, session, terrain, id)
         }
         None => entity.is_mission_only(),
     }

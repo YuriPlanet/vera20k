@@ -75,7 +75,7 @@ impl DeferredDeleteQueue {
             .contains_key(&DeferredDeleteTicket::Object(*id))
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn contains_overlay(&self, id: u64) -> bool {
+    pub fn contains_overlay(&self, id: u64) -> bool {
         self.positions
             .contains_key(&DeferredDeleteTicket::Overlay(id))
     }
@@ -96,14 +96,14 @@ impl DeferredDeleteQueue {
         self.entries[position]
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.live_count
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.live_count == 0
     }
-    pub(crate) fn retained_tickets(&self) -> impl Iterator<Item = DeferredDeleteTicket> + '_ {
+    pub fn retained_tickets(&self) -> impl Iterator<Item = DeferredDeleteTicket> + '_ {
         self.entries.iter().flatten().copied()
     }
     pub fn object_tickets(&self) -> impl Iterator<Item = u64> + '_ {
@@ -199,7 +199,7 @@ impl DeferredDeleteQueue {
         self.rebuild_prefix();
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn tickets(&self) -> Vec<DeferredDeleteTicket> {
+    pub fn tickets_for_test(&self) -> Vec<DeferredDeleteTicket> {
         self.entries.iter().flatten().copied().collect()
     }
     /// Check every derived index against the sole serialized order source.
@@ -224,11 +224,11 @@ impl DeferredDeleteQueue {
         assert_eq!(self.ticket(self.live_count), None);
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn object_ids(&self) -> Vec<u64> {
+    pub fn object_ids(&self) -> Vec<u64> {
         self.object_tickets().collect()
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn overlay_count(&self) -> usize {
+    pub fn overlay_count(&self) -> usize {
         self.entries
             .iter()
             .flatten()
@@ -388,7 +388,7 @@ macro_rules! object_kinds {
         ///
         /// [`Simulation::classify_object`]: super::Simulation::classify_object
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub(crate) enum ObjectKind {
+        pub enum ObjectKind {
             $($(#[$doc])* $kind,)+
         }
 
@@ -478,7 +478,7 @@ pub struct ObjectSubstrate {
     pub(crate) base_reservations: CellReservationGrid,
     /// Plain-struct entity storage (dense, in stable_id order, + infantry registry).
     /// The authoritative object store — serialized verbatim (NOT skipped).
-    pub(in crate::sim) entities: EntityStore,
+    pub(crate) entities: EntityStore,
     /// Authoritative controller→CaptureManagerClass records. Entity manager
     /// boxes are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]

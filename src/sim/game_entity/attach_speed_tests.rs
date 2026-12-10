@@ -50,6 +50,52 @@ fn scene() -> (Simulation, RuleSet, u64, u64) {
     (sim, rules, target, source)
 }
 
+/// The Ares `AttachEffect` a warhead names travels with area damage too, not
+/// only with a bullet's detonation (Ares `WarheadTypeExt::Detonate`): a
+/// `Type=GenericWarhead` superweapon's payload exists only as its
+/// `AttachEffect.Animation` and `AttachEffect.Duration`, and the area path
+/// never recorded it.
+#[test]
+fn area_damage_attaches_the_warheads_ares_effect() {
+    let _ares = crate::rules::ares_switch::read_ares_way(true);
+    let (mut sim, rules, target, source) = scene();
+    let coord = crate::sim::movement::ground_pose::position_world_coord(
+        &sim.entities().get(target).unwrap().position,
+    );
+    let impact = ProjectileCoord::new(coord.x, coord.y, coord.z);
+    let house = sim.entities().get(source).unwrap().owner();
+    let warhead_ref = sim.interner.intern("SLOW");
+    let warhead = rules.warhead("SLOW").unwrap();
+    assert_eq!(
+        sim.entities().get(target).unwrap().effect_speed_multiplier(),
+        1.0,
+        "nothing is attached before the detonation"
+    );
+    crate::sim::combat::world_receiver::apply_area_damage(
+        &mut sim,
+        &rules,
+        None,
+        impact,
+        10,
+        warhead,
+        true,
+        (source, Some(house), warhead_ref),
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        sim.entities()
+            .get(target)
+            .unwrap()
+            .seldom
+            .ares
+            .attach_effects
+            .entries
+            .len(),
+        1,
+        "the area detonation recorded the warhead's AttachEffect"
+    );
+}
+
 fn hit(sim: &mut Simulation, rules: &RuleSet, target: u64, source: u64, wh: &str) {
     let coord = crate::sim::movement::ground_pose::position_world_coord(
         &sim.entities().get(target).unwrap().position,

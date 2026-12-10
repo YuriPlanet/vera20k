@@ -37,7 +37,6 @@ use crate::sim::command::{
 };
 use crate::sim::control_authority::CommandCapability;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::receive_module_message;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_diplomacy::make_enemy;
@@ -92,9 +91,9 @@ pub(crate) use records::encode_cheer_record;
 pub(crate) use records::encode_destruct_record;
 #[cfg(test)]
 pub(crate) use records::encode_detonate_record;
-pub(crate) use records::encode_megamission_record;
-#[cfg(test)]
-pub(crate) use records::encode_module_message_record;
+pub use records::encode_megamission_record;
+#[cfg(any(test, feature = "test-support"))]
+pub use records::encode_module_message_record;
 pub(crate) use records::encode_options_record;
 #[cfg(test)]
 pub(crate) use records::encode_place_building_record;
@@ -103,13 +102,13 @@ pub(crate) use records::encode_place_mobile_record;
 pub(crate) use records::encode_place_record;
 #[cfg(test)]
 pub(crate) use records::encode_production_record;
-#[cfg(test)]
-pub(crate) use records::encode_scatter_record;
+#[cfg(any(test, feature = "test-support"))]
+pub use records::encode_scatter_record;
 pub(crate) use records::encode_selected_production_record;
 #[cfg(test)]
 pub(crate) use records::encode_sell_wall_at_cell_record;
-#[cfg(test)]
-pub(crate) use records::encode_stop_record;
+#[cfg(any(test, feature = "test-support"))]
+pub use records::encode_stop_record;
 pub(crate) use records::house_cheer;
 pub(in crate::sim::world) use records::house_command_record;
 pub(crate) use records::house_record_command;
@@ -388,7 +387,7 @@ impl Simulation {
     /// ([`CommandRefusal`], VERA-only: the reason a Wasm module's
     /// `OrderRefused` carries; a refusal changes nothing a refusal changed
     /// before the reason existed).
-    pub(crate) fn apply_command_with_overlays<'k>(
+    pub fn apply_command_with_overlays<'k>(
         &mut self,
         sender: CommandSender,
         command_owner: impl Into<InternKey<'k>>,
@@ -630,6 +629,7 @@ impl Simulation {
                 CommandRefusal::Other.unless(apply_planning_record(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
+                    &self.substrate.miners,
                     &self.substrate.voxel_anims,
                     &self.interner,
                     &self.terrain_objects,
@@ -939,7 +939,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -997,7 +997,7 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &self.houses,
                         self.map.zone_grid.as_ref(),
                         &self.map.path_grid,
@@ -1663,7 +1663,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -1686,14 +1686,7 @@ impl Simulation {
                 let Some(owner) = self.interner.key_id(command_owner) else {
                     return Err(CommandRefusal::Other);
                 };
-                receive_module_message(
-                    &self.session,
-                    &self.houses,
-                    &mut self.ext_modules,
-                    owner,
-                    *source,
-                    data,
-                )
+                self.receive_ext_module_message(owner, *source, data)
             }
             Command::Destruct => {
                 let Some(owner) = self.interner.key_id(command_owner) else {
@@ -1828,7 +1821,7 @@ impl Simulation {
                         &mut self.house_alliances,
                         &mut self.sound_events,
                         &self.projectiles,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &mut self.houses,
                         &mut self.reveal_viewers,
                         &self.map.path_grid,
@@ -1856,7 +1849,7 @@ impl Simulation {
                         &mut self.house_alliances,
                         &mut self.sound_events,
                         &self.projectiles,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &mut self.houses,
                         &mut self.reveal_viewers,
                         &self.map,
@@ -2016,7 +2009,7 @@ impl Simulation {
                             &self.object_placement_scope,
                             &self.house_alliances,
                             &mut self.lifecycle_test_events,
-                            &mut self.team_script_vm,
+                            &mut *self.team_script_vm,
                             &self.houses,
                             &self.map,
                             &self.ares_tunnels,
@@ -2549,8 +2542,8 @@ impl Simulation {
     ///   and in its shared prefix; the Event9 DEPLOY route and the dormant
     ///   aircraft Unload arm bypass that prefix and keep a team member in
     ///   its team.
-    #[cfg(test)]
-    pub(crate) fn order_actor_admits(&self, stable_id: u64) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn order_actor_admits(&self, stable_id: u64) -> bool {
         order_actor_admits(&self.substrate.entities, stable_id)
     }
 }
@@ -2843,7 +2836,7 @@ impl Simulation {
             &self.object_placement_scope,
             &self.house_alliances,
             &mut self.lifecycle_test_events,
-            &mut self.team_script_vm,
+            &mut *self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_tunnels,

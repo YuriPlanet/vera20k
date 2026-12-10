@@ -48,7 +48,7 @@ mod tests;
 /// Foot+68E, initially clear (constructor4D33CC). It records an automatically
 /// acquired charging target, not whether a shot has reached the building.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct TeslaCharger {
+pub struct TeslaCharger {
     active: bool,
 }
 
@@ -58,7 +58,7 @@ impl TeslaCharger {
         Self { active }
     }
 
-    pub(crate) fn is_active(self) -> bool {
+    pub fn is_active(self) -> bool {
         self.active
     }
 
@@ -82,6 +82,13 @@ impl TeslaCharger {
 pub(crate) struct BuildingCharge {
     chargers: Vec<u64>,
     overpowered: bool,
+}
+
+impl crate::sim::game_entity::GameEntity {
+    /// Whether this object is charging a coil ([`TeslaCharger::is_active`]).
+    pub fn tesla_charger_active(&self) -> bool {
+        self.seldom.tesla_charger.is_active()
+    }
 }
 
 impl BuildingCharge {
@@ -211,7 +218,7 @@ impl Simulation {
 /// Target, sets the charge latch and queues Attack without commencing it,
 /// all left for the world caller, in that order, which applies them
 /// before that cadence.
-pub(crate) fn acquire_adjacent_tesla_coil(
+pub fn acquire_adjacent_tesla_coil(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,

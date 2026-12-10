@@ -49,13 +49,13 @@ fn native_stage_frames(stage: &str) -> Vec<usize> {
 #[ignore = "physical retail map, rules and art; natural ORCA strike, return and rearm"]
 fn stock_harrier_ammo_pips_follow_real_strike_return_reload_and_selection() {
     let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").expect("retail root"));
-    let crate::sim::arena_fixture::RetailHarrierDockScene {
+    let crate::headless_scenario::RetailHarrierDockScene {
         mut runtime,
         player,
         airfield,
         harriers,
         target,
-    } = crate::sim::arena_fixture::retail_harrier_dock_scene(&retail).expect("retail scene");
+    } = crate::headless_scenario::retail_harrier_dock_scene(&retail).expect("retail scene");
     let full = native_stage_frames("full_a127");
     let spent = native_stage_frames("depleted");
     let rearmed = native_stage_frames("rearmed");

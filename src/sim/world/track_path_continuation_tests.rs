@@ -744,6 +744,7 @@ fn after_active_rows_gate_the_same_call_continuation() {
         let continued = !aborted
             && begin_track_end_continuation(
                 &mut sim.substrate.entities,
+            &sim.substrate.miners,
                 &mut sim.substrate.call_follow_ups,
                 &sim.substrate.voxel_anims,
                 &sim.interner,

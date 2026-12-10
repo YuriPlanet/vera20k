@@ -58,8 +58,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::sensor_lifecycle::refresh_unit_sensor_at_per_cell;
 use crate::sim::slave_manager::begin_slave_hunt;
 use crate::sim::superweapon::SuperWeapons;
-use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::visceroid::ares_visceroid_merge;
@@ -99,7 +98,7 @@ fn nav_com_is(entity: &crate::sim::game_entity::GameEntity, object: u64) -> bool
 
 /// The reason a `Per_Cell_Process` call passes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PerCellReason {
+pub enum PerCellReason {
     /// Drive/Ship turn completion: the Foot body and Techno tail skip it
     /// (`0x004D85DE`, `0x006F509D`).
     TurnComplete,
@@ -118,7 +117,7 @@ fn foot_is_leaving_map(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
@@ -128,10 +127,9 @@ fn foot_is_leaving_map(
     };
     if !entity.in_playfield()
         || teams.team_for_member(id).is_some()
-            && !member_team_is_moving_outside_playfield(
+            && !teams.member_team_is_moving_outside_playfield(
                 playfield_bounds,
                 session,
-                teams,
                 terrain,
                 id,
             )
@@ -164,7 +162,7 @@ fn foot_is_leaving_map(
 impl Simulation {
     /// The virtual call: the Unit or Infantry override, else the Foot body.
     /// Returns whether the Infantry override changed a bridge.
-    pub(crate) fn per_cell_process(
+    pub fn per_cell_process(
         &mut self,
         id: u64,
         reason: PerCellReason,
@@ -271,7 +269,7 @@ impl Simulation {
                 &self.session,
                 &mut self.scenario_rng,
                 &mut self.lifecycle_test_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 self.map.path_grid.as_deref(),
@@ -394,7 +392,7 @@ impl Simulation {
             &self.debug_tools,
             &self.fog,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
@@ -657,11 +655,12 @@ impl Simulation {
         // repeat the object AI prefix. mission_host_promote retains its
         // documented unavailable locomotor/height fallback for other inputs.
         let promote = reason == PerCellReason::Arrival
-            && self
+            && self.substrate.entities.get(id).is_some()
+            && !self
                 .substrate
-                .entities
+                .miners
                 .get(id)
-                .is_some_and(|entity| !entity.unload_active());
+                .is_some_and(|miner| miner.unload_active());
         if promote {
             self.mission_host_promote(id, self.session.binary_frame(), rules);
         }
@@ -1231,6 +1230,7 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
                     &mut self.substrate.entities,
+                    &self.substrate.miners,
                     &mut self.substrate.call_follow_ups,
                     &self.interner,
                     &self.terrain_objects,
@@ -1351,6 +1351,7 @@ fn unit_factory_post(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -1393,6 +1394,7 @@ fn unit_factory_post(
     let _ = mission_queue_exact(
         occupancy,
         &mut *entities,
+        miners,
         interner,
         houses,
         terrain,
@@ -1988,7 +1990,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -2212,7 +2214,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -2495,7 +2497,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -2574,7 +2576,7 @@ impl Simulation {
                         &self.substrate.entities,
                         &self.terrain_objects,
                         &self.session,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         self.map.resolved_terrain.as_ref(),
                         id,
                     ),
@@ -2585,7 +2587,7 @@ impl Simulation {
                         &self.interner,
                         &self.terrain_objects,
                         &self.session,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         self.map.resolved_terrain.as_ref(),
                         id,
                         rules,
@@ -2760,7 +2762,7 @@ fn per_cell_range_stop(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,

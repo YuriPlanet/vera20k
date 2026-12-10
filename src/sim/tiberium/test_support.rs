@@ -78,7 +78,7 @@ impl NoLiveObjects {
 /// `Value=25`) on `TIB01..TIB20` at the native overlay indices 102..=121, and
 /// Cruentus (gems, `Value=50`) on `GEM01..GEM12` at 27..=38. Append it to a
 /// test's rules text so `RuleSet::tiberium_types` is populated.
-pub(crate) fn tiberium_rules_text() -> String {
+pub fn tiberium_rules_text() -> String {
     let mut text = String::from(
         "\n[Tiberiums]\n0=Riparius\n1=Cruentus\n\
          [Riparius]\nImage=1\nValue=25\nGrowth=2200\nGrowthPercentage=0\n\
@@ -105,7 +105,7 @@ pub(crate) fn tiberium_rules_text() -> String {
 }
 
 /// The overlay registry matching [`tiberium_rules_text`].
-pub(crate) fn overlay_registry() -> &'static OverlayTypeRegistry {
+pub fn overlay_registry() -> &'static OverlayTypeRegistry {
     static REGISTRY: OnceLock<OverlayTypeRegistry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
         OverlayTypeRegistry::from_ini(&IniFile::from_str(&tiberium_rules_text()), None)

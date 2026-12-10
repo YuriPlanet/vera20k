@@ -23,6 +23,8 @@ fn the_draw_record_stays_under_its_ceiling() {
 // 832 since the modules' looks and status amounts (`ModuleFacts`):
 // one pointer, the facts themselves boxed for the few objects that have any.
 // The Phobos shield (#5835) and AttachEffects (#5880) share one boxed record.
+// Custom insignia's current weapon slot and transport cargo also live in
+// `ModuleFacts`, so an object without them keeps the record's old size.
 const CEILING: usize = 832;
 
 /// A record is found by its stable id and a missing id is not.

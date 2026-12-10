@@ -594,7 +594,7 @@ pub fn type_build_time(
 }
 
 /// A factory category's bit in a Wasm module's factory-kind mask, the
-/// `Factory.<Kind>` order of [`vera20k_wasm_ext::FACTORY_KINDS`] (Building,
+/// `Factory.<Kind>` order of [`vera20k_wasm_ext_abi::FACTORY_KINDS`] (Building,
 /// Defense, Infantry, Vehicle, Naval, Aircraft).
 pub(crate) const fn factory_kind_bit(category: ProductionCategory) -> u8 {
     1 << match category {
@@ -609,7 +609,7 @@ pub(crate) const fn factory_kind_bit(category: ProductionCategory) -> u8 {
 
 /// Every factory kind: [`FactoryEdit::complete_now`] for all of a house's
 /// builds.
-pub(crate) const ALL_FACTORY_KINDS: u8 = 0b11_1111;
+pub const ALL_FACTORY_KINDS: u8 = 0b11_1111;
 
 /// Resume4C9EEF and GetRate4C9FC0 share the signed total/54 clamp.
 fn build_step_rate(time_to_build: i32) -> u16 {
@@ -1150,7 +1150,7 @@ impl FactoryRegistry {
     /// player's production), else the first factory a building of that
     /// owner holds for the category in construction order (a computer
     /// house's, `BuildingClass+0x524`).
-    pub(crate) fn owner_view(
+    pub fn owner_view(
         &self,
         owner: InternedId,
         category: ProductionCategory,
@@ -1189,7 +1189,7 @@ impl FactoryRegistry {
     /// `FactoryClass::CountTotal @ 0x004CA670` on `owner`'s factory for
     /// `category`: one for its object if that is `type_id`, finished or not,
     /// and one per queued copy; zero without that factory.
-    pub(crate) fn count_total(
+    pub fn count_total(
         &self,
         owner: InternedId,
         category: ProductionCategory,
@@ -1225,7 +1225,7 @@ impl FactoryRegistry {
 
     /// [`Self::iter_insertion_ordered`] with each factory's holder, read from
     /// the stored construction order.
-    pub(crate) fn holders_insertion_ordered(
+    pub fn holders_insertion_ordered(
         &self,
     ) -> impl DoubleEndedIterator<Item = (FactoryHolder, &Factory)> {
         debug_assert_eq!(self.construction_order.len(), self.factories.len());
@@ -1258,7 +1258,7 @@ impl FactoryRegistry {
             })
     }
 
-    pub(super) fn factory(&self, holder: FactoryHolder) -> Option<&Factory> {
+    pub fn factory(&self, holder: FactoryHolder) -> Option<&Factory> {
         self.factories.get(&holder)
     }
 
@@ -1828,7 +1828,7 @@ impl FactoryEdit<'_> {
     /// Instant production, VERA-only (the developer trainer's Instant Build
     /// and a Wasm module's `InstantProduction`, RFC 0001 appendix 7.5): the
     /// owner's running builds of the factory kinds in `kinds` (bits in
-    /// [`vera20k_wasm_ext::FACTORY_KINDS`] order, [`factory_kind_bit`])
+    /// [`vera20k_wasm_ext_abi::FACTORY_KINDS`] order, [`factory_kind_bit`])
     /// finish this frame, every remaining step paid through the existing
     /// payment/completion owner (`advance_one_step`). Held/paused factories
     /// stay held, a short wallet puts the build on hold as a step would, and

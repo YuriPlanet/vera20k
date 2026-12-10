@@ -388,6 +388,16 @@ export interface SessionContext {
   local_outcome: "Victory" | "Defeat" | null;
   /** The running binary's version stamp. */
   build_stamp: string;
+  /** Loaded but waiting for this console to release the start. */
+  held: boolean;
+  /** Paused by this console (`vera-match.pause`), not by the game's menu. */
+  paused: boolean;
+  /** The world is not advancing for any reason: this console's pause, the
+   *  game's own menu, a debug pause or a network hold. Recording follows this. */
+  world_paused: boolean;
+  /** The match is the screen (in game). False on the score page and in the
+   *  shell, which the retained runtime outlives. */
+  live: boolean;
 }
 
 export interface TelemetrySnapshot {

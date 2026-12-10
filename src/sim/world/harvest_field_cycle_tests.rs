@@ -528,6 +528,8 @@ fn guard_key_harvester_arm_asks_the_issuing_house_under_the_fix() {
             s.sim.playfield_size_height(),
             &s.sim.substrate.occupancy,
             &s.sim.substrate.entities,
+            &s.sim.substrate.miners,
+            &s.sim.substrate.slave_managers,
             &s.sim.bombs,
             &s.sim.substrate.voxel_anims,
             &s.sim.interner,

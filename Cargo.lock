@@ -3854,7 +3854,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "vera20k"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3913,7 +3913,7 @@ dependencies = [
 
 [[package]]
 name = "vera20k-android"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "android-activity",
  "anyhow",
@@ -3939,8 +3939,10 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
- "vera20k-core",
+ "vera20k-map",
  "vera20k-render",
+ "vera20k-rules",
+ "vera20k-util",
  "vera20k-wasm-ext",
 ]
 
@@ -3974,28 +3976,27 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
- "vera20k-core",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-util",
  "wasm-bindgen",
  "web-sys",
 ]
 
 [[package]]
 name = "vera20k-core"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "anyhow",
  "bitflags 2.11.0",
  "bytemuck",
  "chacha20",
- "fixed",
  "flate2",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
- "glam",
  "half",
  "hashbrown 0.16.1",
  "hashbrown 0.17.1",
- "js-sys",
  "libc",
  "libm",
  "log",
@@ -4004,26 +4005,25 @@ dependencies = [
  "once_cell",
  "rayon",
  "rustix 1.1.6",
- "same-file",
  "serde",
  "serde_json",
  "simd-adler32",
  "smallvec",
  "syn 3.0.9",
- "tempfile",
- "thiserror 2.0.18",
  "typenum",
  "unicode-ident",
  "vera20k-assets",
+ "vera20k-headless",
  "vera20k-map",
- "vera20k-relay-protocol",
+ "vera20k-net",
+ "vera20k-play-cli",
  "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-sim-base",
+ "vera20k-sim-commander",
+ "vera20k-sim-ext",
+ "vera20k-skirmish-launch",
  "vera20k-util",
- "vera20k-wasm-ext",
- "wasm-bindgen",
- "wasm_sync",
- "wat",
- "web-time",
  "windows-sys 0.61.2",
 ]
 
@@ -4035,6 +4035,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-headless"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fixed",
+ "flate2",
+ "glam",
+ "log",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "vera20k-assets",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-sim-base",
+ "vera20k-sim-commander",
+ "vera20k-sim-ext",
+ "vera20k-skirmish-launch",
+ "vera20k-util",
+ "vera20k-wasm-ext",
+ "wat",
+]
+
+[[package]]
 name = "vera20k-i18n"
 version = "0.1.0"
 dependencies = [
@@ -4043,7 +4070,8 @@ dependencies = [
  "log",
  "sys-locale",
  "vera20k-assets",
- "vera20k-core",
+ "vera20k-map",
+ "vera20k-rules",
  "vera20k-util",
 ]
 
@@ -4066,7 +4094,7 @@ dependencies = [
 
 [[package]]
 name = "vera20k-mappic"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "anyhow",
  "jni 0.21.1",
@@ -4074,6 +4102,41 @@ dependencies = [
  "log",
  "ndk-context",
  "vera20k",
+]
+
+[[package]]
+name = "vera20k-net"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "js-sys",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "vera20k-map",
+ "vera20k-relay-protocol",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-skirmish-launch",
+ "vera20k-util",
+ "wasm-bindgen",
+ "web-time",
+]
+
+[[package]]
+name = "vera20k-play-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "vera20k-headless",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-skirmish-launch",
+ "vera20k-util",
 ]
 
 [[package]]
@@ -4117,10 +4180,14 @@ dependencies = [
  "smol_str",
  "swash",
  "thiserror 2.0.18",
- "vera20k-core",
  "vera20k-gui",
+ "vera20k-headless",
  "vera20k-i18n",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim",
  "vera20k-ui",
+ "vera20k-util",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -4146,6 +4213,126 @@ dependencies = [
 ]
 
 [[package]]
+name = "vera20k-sim"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fixed",
+ "flate2",
+ "getrandom 0.3.4",
+ "glam",
+ "libc",
+ "libm",
+ "log",
+ "rayon",
+ "same-file",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "vera20k-assets",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
+ "vera20k-skirmish-launch",
+ "vera20k-util",
+ "vera20k-wasm-ext-abi",
+ "wasm_sync",
+ "web-time",
+]
+
+[[package]]
+name = "vera20k-sim-base"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "rayon",
+ "serde",
+ "serde_json",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-sim-bridge"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-sim-pathfinding",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-sim-commander"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
+ "vera20k-util",
+ "vera20k-wasm-ext-abi",
+]
+
+[[package]]
+name = "vera20k-sim-ext"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+ "vera20k-assets",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-sim-base",
+ "vera20k-sim-bridge",
+ "vera20k-sim-pathfinding",
+ "vera20k-skirmish-launch",
+ "vera20k-util",
+ "vera20k-wasm-ext",
+ "vera20k-wasm-ext-abi",
+ "wat",
+]
+
+[[package]]
+name = "vera20k-sim-pathfinding"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-util",
+]
+
+[[package]]
+name = "vera20k-skirmish-launch"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vera20k-map",
+ "vera20k-relay-protocol",
+ "vera20k-rules",
+ "vera20k-sim-base",
+ "vera20k-util",
+]
+
+[[package]]
 name = "vera20k-ui"
 version = "0.1.0"
 dependencies = [
@@ -4153,9 +4340,13 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
- "vera20k-core",
  "vera20k-gui",
  "vera20k-i18n",
+ "vera20k-map",
+ "vera20k-rules",
+ "vera20k-sim",
+ "vera20k-skirmish-launch",
+ "vera20k-util",
  "wgpu",
  "winit",
 ]
@@ -4186,12 +4377,20 @@ version = "0.1.0"
 dependencies = [
  "js-sys",
  "serde",
+ "vera20k-wasm-ext-abi",
  "wasm-bindgen",
  "wasm-encoder 0.245.1",
  "wasmi",
  "wasmparser 0.245.1",
  "wasmtime",
  "wat",
+]
+
+[[package]]
+name = "vera20k-wasm-ext-abi"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

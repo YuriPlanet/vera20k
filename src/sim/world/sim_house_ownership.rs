@@ -49,7 +49,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::sensor_lifecycle::add_unit_sensors_at_current;
 use crate::sim::sensor_lifecycle::ares_sensor_array_dispatch;
 use crate::sim::sensor_lifecycle::remove_unit_sensors_at_current;
-use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::gap_generator::reapply_building_gap_after_owner_change;
@@ -154,7 +153,7 @@ pub(crate) fn remove_house_self_heal(
 /// written the new owner by then, which is why an earlier version that read
 /// the entity's current owner back never took the counters off the house
 /// that lost the building.
-pub(crate) fn remove_old_owner_self_heal(
+pub fn remove_old_owner_self_heal(
     entities: &EntityStore,
     interner: &StringInterner,
     houses: &mut Houses,
@@ -199,8 +198,8 @@ fn structure_self_heal_gain(
 
 /// `HouseClass::Added_To_Game @ 0x00502A80` for an object on its owner's
 /// house, priced with that house's current `Cost_Of` factors. It counts
-/// no powered center and invalidates no power; the first GrandOpening
-/// owns that invalidation.
+/// no powered center; the first GrandOpening owns a building's invalidation,
+/// while Phobos' Add/Remove_Tracking hook invalidates for counted units.
 ///
 /// Building registration502B48..502B52 also adds GetPowerDrain44E880
 /// immediately via5018C0. Earlier Houses may query the retained totals
@@ -216,14 +215,19 @@ pub(crate) fn house_added_to_game(
     let Some(entity) = entities.get(stable_id) else {
         return;
     };
-    if let Some(house) = houses.get_mut(&entity.owner()) {
+    let owner = entity.owner();
+    let category = entity.category();
+    if let Some(house) = houses.get_mut(&owner) {
         house.add_to_game_tracking(entity);
-        if entity.category() == EntityCategory::Structure {
+        if category == EntityCategory::Structure {
             let drain = power_system::building_power_drain(entity, rules, interner);
-            power_states
-                .house_mut(entity.owner())
-                .add_building_drain(drain);
+            power_states.house_mut(owner).add_building_drain(drain);
         }
+    }
+    // Phobos Add/Remove_Tracking hooks (0x00502A80 / 0x005025F0) set
+    // RecheckPower for a counted Infantry/Unit/Aircraft type.
+    if power_system::unit_power_counts(category) && power_system::unit_power_enabled(rules) {
+        Simulation::invalidate_house_power(houses, power_states, owner, false);
     }
     // When the money takes its Ares form (`RuleSet::ares_form`, the one
     // switch of Ares' stores): the building's store joins the House's
@@ -250,14 +254,20 @@ pub(crate) fn begin_house_removed_from_game(
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     houses: &mut Houses,
+    power_states: &mut PowerStates,
     stable_id: u64,
     rules: &RuleSet,
 ) -> Option<(InternedId, bool)> {
     let entity = entities.get(stable_id)?;
     let owner = entity.owner();
     let structure = entity.category() == EntityCategory::Structure;
+    let unit_power = power_system::unit_power_counts(entity.category());
     if let Some(house) = houses.get_mut(&owner) {
         house.remove_from_game_tracking_prefix(entity);
+    }
+    // Phobos' Remove_Tracking hook sets RecheckPower for a counted unit type.
+    if unit_power && power_system::unit_power_enabled(rules) {
+        Simulation::invalidate_house_power(houses, power_states, owner, false);
     }
     powered_center_removed(
         entities,
@@ -390,6 +400,8 @@ impl Simulation {
         }
         let require_discovery =
             building_services_require_discovery(&self.session, &self.houses[&owner]);
+        let unit_power =
+            power_system::unit_power_totals_for_house(&self.houses[&owner], rules, &self.interner);
         #[cfg(feature = "debug-tools")]
         let debug_full_power =
             debug_flags_for(&self.session, &self.debug_tools, &self.houses, owner).infinite_power;
@@ -407,6 +419,7 @@ impl Simulation {
             &self.interner,
             self.session.binary_frame(),
             require_discovery,
+            unit_power,
         );
         if assessed {
             production::refresh_factory_rates_for_house(
@@ -620,7 +633,7 @@ impl Simulation {
 
 /// Original House502D30: first matching registration, not owner-name order.
 /// Country identity remains RuleSet-owned; duplicate-Country Houses are valid.
-pub(crate) fn house_by_country_index(
+pub fn house_by_country_index(
     interner: &StringInterner,
     houses: &Houses,
     country: crate::rules::ruleset::CountryIdx,
@@ -660,7 +673,7 @@ pub(crate) fn house_by_country_index(
 /// player selectors use the start-slot mapping; VERA extends A..H to
 /// A..AD for thirty players, with the same session-owned mapping.
 /// Executed Steam gamemd controls: trigger_all_change_house.json.
-pub(crate) fn house_by_trigger_selector(
+pub fn house_by_trigger_selector(
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -697,7 +710,7 @@ impl Simulation {
         );
     }
 
-    pub(crate) fn change_owner_with_rules(
+    pub fn change_owner_with_rules(
         &mut self,
         stable_id: u64,
         new_owner: InternedId,
@@ -713,7 +726,7 @@ impl Simulation {
     /// FreeUnit (`0x004720D5`), PsyDom's permanent capture, Ares'
     /// ApplyPermaMC and Dominator transfer. The transfer is the same; only
     /// the Wasm module `HouseTransferred` record says why (`value` 1).
-    pub(crate) fn change_owner_by_mind_control(
+    pub fn change_owner_by_mind_control(
         &mut self,
         stable_id: u64,
         new_owner: InternedId,
@@ -1139,7 +1152,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -1223,6 +1236,7 @@ impl Simulation {
                 &mut self.substrate.call_follow_ups,
                 &self.interner,
                 &mut self.houses,
+                &mut self.power_states,
                 stable_id,
                 rules,
             )
@@ -1284,6 +1298,19 @@ impl Simulation {
             stable_id,
             new_owner,
         );
+        // Phobos' Add/Remove_Tracking hooks dirty both houses for a counted
+        // unit. The on-map Removed_From_Game above already dirtied the old
+        // one; repeating it is harmless, and this also covers a limbo transfer
+        // that never leaves the map counters.
+        let unit_power_transfer = self
+            .substrate
+            .entities
+            .get(stable_id)
+            .is_some_and(|entity| power_system::unit_power_counts(entity.category()));
+        if unit_power_transfer && power_system::unit_power_enabled(rules) {
+            Self::invalidate_house_power(&self.houses, &mut self.power_states, old_owner, false);
+            Self::invalidate_house_power(&self.houses, &mut self.power_states, new_owner, false);
+        }
         crate::sim::ra2_all02_diagnostic::on_owner_change(
             &self.substrate.entities,
             &self.interner,
@@ -1694,12 +1721,13 @@ impl Simulation {
                 .get(&new_owner)
                 .is_some_and(|house| house.is_human())
         {
-            leave_team(
-                self.object_placement_scope_depth(),
+            let placement_scope_depth = self.object_placement_scope_depth();
+            crate::sim::teams::leave_team(
+                placement_scope_depth,
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 &self.session,
-                &mut self.team_script_vm,
+                &mut *self.team_script_vm,
                 &self.houses,
                 &mut self.trigger_runtime,
                 stable_id,
@@ -2159,7 +2187,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,

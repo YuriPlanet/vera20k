@@ -25,7 +25,7 @@ use crate::sim::intern::{InternedId, StringInterner};
 /// alliances and interner. Debug builds check each remembered answer against
 /// a fresh one. Never saved or hashed.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct RevealViewers {
+pub struct RevealViewers {
     /// The pass's client maps, from `begin` to `end`; answers are remembered
     /// while it is set.
     pass_clients: Option<Arc<[InternedId]>>,
@@ -71,6 +71,11 @@ impl RevealViewers {
     /// The client maps [`Self::begin`] remembered, while the pass runs.
     pub(crate) fn pass_clients(&self) -> Option<Arc<[InternedId]>> {
         self.pass_clients.clone()
+    }
+
+    /// Whether the object pass runs ([`Self::begin`] to [`Self::end`]).
+    pub(crate) fn in_pass(&self) -> bool {
+        self.pass_clients.is_some()
     }
 
     /// The [`VisionConfig`] remembered for this pass, if `houses_len` matches.

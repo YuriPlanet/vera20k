@@ -1,3 +1,4 @@
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::house_diplomacy::install_house_alliances;
 use crate::sim::movement::infantry_entry::InfantryEntryArgs;
@@ -100,7 +101,7 @@ fn a_closed_gate_asks_its_own_house_about_the_mover() {
             debug_tools: &sim.debug_tools,
             fog: &sim.fog,
             alliances: &sim.house_alliances,
-            teams: &sim.team_script_vm,
+            teams: &*sim.team_script_vm,
             houses: &sim.houses,
             terrain: sim.map.resolved_terrain.as_ref(),
             overlays: sim.map.overlay_grid.as_ref(),
@@ -312,7 +313,7 @@ fn unit_post_walk_tail_matches_original_crush_controls() {
             debug_tools: &sim.debug_tools,
             fog: &sim.fog,
             alliances: &sim.house_alliances,
-            teams: &sim.team_script_vm,
+            teams: &*sim.team_script_vm,
             houses: &sim.houses,
             terrain: sim.map.resolved_terrain.as_ref(),
             overlays: sim.map.overlay_grid.as_ref(),
@@ -416,7 +417,7 @@ fn an_unarmed_train_answers_five_where_an_unarmed_unit_answers_seven() {
                     debug_tools: &sim.debug_tools,
                     fog: &sim.fog,
                     alliances: &sim.house_alliances,
-                    teams: &sim.team_script_vm,
+                    teams: &*sim.team_script_vm,
                     houses: &sim.houses,
                     terrain: sim.map.resolved_terrain.as_ref(),
                     overlays: sim.map.overlay_grid.as_ref(),
@@ -629,17 +630,19 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
         }
         if let Some(team) = input.get("team") {
             let script_id = sim.intern("ENTRY_TEAM_SCRIPT");
-            sim.team_script_vm
-                .register_script(crate::sim::team_script_vm::TeamScriptDefinition {
+            sim.team_script_vm.vm_mut().register_script(
+                crate::sim::team_script_vm::TeamScriptDefinition {
                     id: script_id,
                     actions: vec![crate::sim::team_script_vm::TeamScriptAction {
                         action_id: team["action"].as_i64().unwrap() as i32,
                         argument: 4,
                     }],
                     source: crate::rules::team_ai_ini::TeamAiDefinitionSource::FixedAimd,
-                });
+                },
+            );
             let id = sim
                 .team_script_vm
+                .vm_mut()
                 .create_team(ours, script_id, vec![90], 100);
             // Supplied retained Script cursor, independent of the unported
             // Team activation lifecycle. Non-action3 is false for either7F.
@@ -912,7 +915,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                     debug_tools: &sim.debug_tools,
                     fog: &sim.fog,
                     alliances: &sim.house_alliances,
-                    teams: &sim.team_script_vm,
+                    teams: &*sim.team_script_vm,
                     houses: &sim.houses,
                     terrain: sim.map.resolved_terrain.as_ref(),
                     overlays: sim.map.overlay_grid.as_ref(),

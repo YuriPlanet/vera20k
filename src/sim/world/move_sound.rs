@@ -37,7 +37,7 @@ impl MoveSoundState {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn from_raw_for_test(active: bool, countdown: i32) -> Self {
+    pub fn from_raw_for_test(active: bool, countdown: i32) -> Self {
         Self { active, countdown }
     }
 }
@@ -119,7 +119,7 @@ impl Simulation {
     /// Held locomotor routes retain their existing moving-now/cadence limits.
     /// The Main stream and the sound channel are written only by a draw or
     /// an event (`util::forked`).
-    pub(super) fn tick_move_sound_after_process(
+    pub fn tick_move_sound_after_process(
         interner: &StringInterner,
         session: &ScenarioSession,
         main_rng: &mut SimRng,

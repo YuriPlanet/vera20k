@@ -77,8 +77,8 @@ pub(crate) fn owner_current_speed_from_native_fraction(
 
 /// Fixed-input adapter for older component fixtures; production reads the
 /// authoritative double through `owner_current_speed_from_native_fraction`.
-#[cfg(test)]
-pub(crate) fn owner_current_speed_from_fraction(
+#[cfg(any(test, feature = "test-support"))]
+pub fn owner_current_speed_from_fraction(
     adjusted_speed_per_second: SimFixed,
     current_speed_fraction: SimFixed,
 ) -> i32 {

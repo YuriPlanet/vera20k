@@ -87,8 +87,8 @@ impl RulesPassProcessor {
                 // runs later in the same type read: `InsigniaType=` resolves
                 // against the `[InsigniaTypes]` state this pass allocated, and
                 // its weapon loop uses this pass's native `WeaponCount` and
-                // `Gunner` values.
-                #[cfg(feature = "phobos")]
+                // `Gunner` values. The readers open the per-game switch, so a
+                // retail type adds no name.
                 if self.phobos_insignia_types.is_some() {
                     let catalog = self.phobos_insignia_types.take();
                     let member = &self.families[&family][index];

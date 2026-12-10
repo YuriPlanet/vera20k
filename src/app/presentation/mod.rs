@@ -36,7 +36,6 @@ pub(crate) mod overlay_index;
     expect(dead_code, reason = "only the Android touch HUD and the Phobos placement ghost use it")
 )]
 pub(crate) mod placement_geometry;
-#[cfg(feature = "phobos")]
 pub(crate) mod placement_preview;
 pub(crate) mod radial_indicators;
 pub(crate) mod radiation_beams;

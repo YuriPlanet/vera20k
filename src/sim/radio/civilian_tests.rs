@@ -85,7 +85,7 @@ fn civilian_scatter_into_gate_requests_aircraft_retreat_without_boarding() {
                 &sim.interner,
                 &sim.session,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 &sim.ares_tunnels,
                 man,

@@ -71,7 +71,7 @@ use std::hash::{Hash, Hasher};
 use crate::util::lookup_hash::LookupMap;
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct PlanningState {
+pub struct PlanningState {
     next_node: u64,
     nodes: BTreeMap<u64, PlanningNode>,
     // Derived coordinate index; mutations are centralized in insert/remove_node.
@@ -2668,6 +2668,7 @@ pub(super) fn planning_acknowledge_generated(
 pub(super) fn apply_planning_record(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
@@ -2724,6 +2725,7 @@ pub(super) fn apply_planning_record(
                     planning_start_actor(
                         occupancy,
                         &mut *entities,
+                        miners,
                         interner,
                         session,
                         houses,
@@ -3330,6 +3332,7 @@ impl Simulation {
         planning_enter_idle(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &self.substrate.miners,
             &self.interner,
             &self.session,
             &self.houses,
@@ -3351,6 +3354,7 @@ impl Simulation {
 pub(crate) fn planning_enter_idle(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -3370,13 +3374,14 @@ pub(crate) fn planning_enter_idle(
     };
     admitted
         && planning_start_actor(
-            occupancy, entities, interner, session, houses, terrain, planning, actor, rules,
+            occupancy, entities, miners, interner, session, houses, terrain, planning, actor, rules,
         )
 }
 
 pub(crate) fn planning_start_actor(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,
@@ -3441,6 +3446,7 @@ pub(crate) fn planning_start_actor(
     let _ = mission_queue_exact(
         occupancy,
         entities,
+        miners,
         interner,
         houses,
         terrain,

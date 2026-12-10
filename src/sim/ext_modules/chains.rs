@@ -28,37 +28,42 @@
 //!
 //! The numbers are this engine's proposal for open question 17.
 
-use vera20k_wasm_ext::{EventRecord, Export, Fault};
+use vera20k_wasm_ext::{Export, Fault};
 
-use super::ModuleEvent;
+use super::triggers::{SimExtTriggersExtra, module_trigger_house};
+use super::{ModuleEvent, disable_ext_module, ext_slots};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::ext_modules::disable_ext_module;
-use crate::sim::ext_modules::triggers::module_trigger_house;
-use crate::sim::trigger_runtime::DeferredFiring;
-use crate::sim::trigger_runtime::TriggerRuntime;
-use crate::sim::trigger_runtime::trigger_difficulty;
+use crate::sim::trigger_runtime::{MAX_DEFERRED, trigger_difficulty};
 use crate::sim::world::{FrameEffects, Simulation};
 
 /// Module-trigger firings nested inside one chain before the next waits.
 pub const MAX_CHAIN_DEPTH: u32 = 8;
 /// Chained module-trigger firings per frame before the rest wait.
 pub const MAX_CHAIN_FIRINGS: u32 = 256;
-/// Waiting firings one module's triggers may have before it is stopped.
-pub const MAX_DEFERRED: usize = 4096;
 
 /// The chain on the stack. Not saved: it is empty between frames.
 #[derive(Debug, Default)]
-pub(super) struct ChainState {
+pub(crate) struct ChainState {
     /// Module-trigger action runs on the stack.
-    pub(super) depth: u32,
+    depth: u32,
     /// The frame `firings` counts.
     frame: u32,
     firings: u32,
 }
 
 impl ChainState {
+    /// A module trigger's actions start running.
+    pub(crate) fn enter(&mut self) {
+        self.depth += 1;
+    }
+
+    /// A module trigger's actions finished.
+    pub(crate) fn leave(&mut self) {
+        self.depth -= 1;
+    }
+
     /// Whether a firing raised now runs at once; a chained one is counted.
-    pub(super) fn admit(&mut self, frame: u32) -> bool {
+    pub(crate) fn admit(&mut self, frame: u32) -> bool {
         if self.depth == 0 {
             return true;
         }
@@ -74,77 +79,58 @@ impl ChainState {
     }
 }
 
-/// Keeps a firing past the caps for the next module phase. One past
-/// [`MAX_DEFERRED`] is kept so the phase sees the overflow; more are
-/// dropped, the module being stopped anyway.
-pub(super) fn defer_module_firing(
-    trigger_runtime: &mut TriggerRuntime,
-    trigger: u64,
-    holder: u64,
-    record: EventRecord,
-) {
-    let triggers = trigger_runtime.module_triggers_mut();
-    let Some(source) = triggers.get(trigger).map(|t| t.source) else {
-        return;
-    };
-    if triggers.deferred_of(source) > MAX_DEFERRED {
-        return;
-    }
-    log::debug!(target: "ext_module", "trigger {trigger} chain capped; fires next frame");
-    triggers.defer(DeferredFiring {
-        trigger,
-        holder,
-        record,
-    });
+pub(crate) trait SimExtChains {
+    fn fire_deferred_module_triggers(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    );
 }
 
-impl Simulation {
+impl SimExtChains for Simulation {
     /// The start of the module phase: stops a module with too many waiting
     /// firings, then fires the others in raise order.
-    pub(super) fn fire_deferred_module_triggers(
+    fn fire_deferred_module_triggers(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        for index in 0..self.ext_modules.slots.len() {
-            let source = self.ext_modules.slots[index].source;
-            let waiting = self.trigger_runtime.module_triggers().deferred_of(source);
-            if waiting > MAX_DEFERRED && self.ext_modules.slots[index].disabled.is_none() {
-                disable_ext_module(
-                    &mut self.trigger_effects,
-                    &mut self.trigger_runtime,
-                    &mut self.ext_modules,
-                    index,
-                    Export::Events,
-                    Fault::Backlog(waiting),
-                );
+        for index in 0..ext_slots(self.ext_modules()).len() {
+            let source = ext_slots(self.ext_modules())[index].source;
+            let waiting = self.trigger_runtime().module_triggers().deferred_of(source);
+            if waiting > MAX_DEFERRED && ext_slots(self.ext_modules())[index].disabled.is_none() {
+                disable_ext_module(self, index, Export::Events, Fault::Backlog(waiting));
             }
         }
-        let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
-        for firing in self.trigger_runtime.module_triggers_mut().take_deferred() {
-            let Some(trigger) = self.trigger_runtime.module_triggers().get(firing.trigger) else {
+        let difficulty = trigger_difficulty(self.session(), self.trigger_runtime());
+        for firing in self.module_triggers_mut().take_deferred() {
+            let Some(trigger) = self
+                .trigger_runtime()
+                .module_triggers()
+                .get(firing.trigger())
+            else {
                 continue;
             };
-            if !trigger.enabled || !trigger.admits_difficulty(difficulty) {
+            if !trigger.enabled() || !trigger.admits_difficulty(difficulty) {
                 continue;
             }
-            let (source, fixed_house) = (trigger.source, trigger.house);
+            let (source, fixed_house) = (trigger.source(), trigger.house());
             let clauses: Vec<_> = trigger
-                .events
+                .events()
                 .iter()
-                .filter(|def| def.kind == firing.record.kind)
+                .filter(|def| def.kind == firing.record().kind)
                 .map(|def| def.clauses.clone())
                 .collect();
-            let record = firing.record;
+            let record = firing.record();
             let event = ModuleEvent {
                 other: u64::try_from(record.other).unwrap_or(0),
                 ..ModuleEvent::new(record.kind, u64::try_from(record.subject).unwrap_or(0))
             };
             let house = fixed_house.or_else(|| {
                 module_trigger_house(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.houses,
+                    self.entities(),
+                    self.interner(),
+                    self.houses(),
                     rules,
                     event.subject,
                 )
@@ -156,7 +142,7 @@ impl Simulation {
                 self.run_module_trigger_actions(
                     rules,
                     frame_effects,
-                    firing.trigger,
+                    firing.trigger(),
                     record,
                     house,
                     house,

@@ -63,6 +63,10 @@ def main():
     commits["2fa56e65bf4c326eaf4edca735c5bf4587a7028f"] = "main-2fa56e65b"
     commits["ccccbcf1d3f08fb2113e16feb81e25d2de94d451"] = "main-ccccbcf1d"
     commits["26715e34eadf4c5208c984889543874c96f15e32"] = "main-26715e34e"
+    commits["05756bb86518e32593226bae5eed36f3e841c4eb"] = "bot-seats-05756bb86"
+    commits["c6e403ccd7272aac5c3c93f7dd0407f3fa4a9d4f"] = "phobos-shields-c6e403ccd"
+    commits["0e5acfe8e393bc43b8098d1cb69963083f4a1adc"] = "phobos-ore-spawners-0e5acfe8e"
+    commits["b6e9c163db0a0e254b301c56b4de178c8296e827"] = "phobos-pip-scale-b6e9c163d"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):
         raise SystemExit("Run in a clean, detached checkout of a listed fixture revision.")

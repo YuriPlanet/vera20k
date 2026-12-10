@@ -391,7 +391,7 @@ impl Simulation {
             }
         }
         self.team_script_vm
-            .detach_target(target.into(), self.map.resolved_terrain.as_ref());
+            .detach_target(target, self.map.resolved_terrain.as_ref());
         TargetingSweepReceipt {
             #[cfg(any(test, feature = "test-support"))]
             cell_detaches,
@@ -414,8 +414,8 @@ impl Simulation {
     /// The sweep ([`Self::stop_all_targeting_target`]) for the cell
     /// `(rx, ry)`, as the area-damage, cliff, bridge, foundation and
     /// wall-sale callers make it.
-    #[cfg(test)]
-    pub(crate) fn stop_all_targeting_cell(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stop_all_targeting_cell(
         &mut self,
         rx: u16,
         ry: u16,

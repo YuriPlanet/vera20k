@@ -120,7 +120,6 @@ use crate::sim::occupancy::RawCellKey;
 use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::team_add_member;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
 use crate::sim::world::foot_can_enter;
@@ -211,17 +210,7 @@ impl NoSurvivor {
 
 /// The building's foundation cells in `vt+0x108(0)` list order (the order
 /// Phase B walks), from its origin cell.
-pub(crate) fn foundation_cells(
-    rx: u16,
-    ry: u16,
-    foundation: &crate::rules::foundation::Foundation,
-) -> impl Iterator<Item = (u16, u16)> + '_ {
-    foundation.cell_offsets().filter_map(move |(dx, dy)| {
-        let x = u16::try_from(i32::from(rx) + i32::from(dx)).ok()?;
-        let y = u16::try_from(i32::from(ry) + i32::from(dy)).ok()?;
-        Some((x, y))
-    })
-}
+pub(crate) use crate::sim::sim_geo::foundation_cells;
 
 /// The unit gate against `CrewEscape=` (`0x00738218..0x0073822D`: FILD,
 /// FMUL `0x007E3570`, FCOMP `Rules+0x5C0`, `TEST AH,1`). For the stock 50% it
@@ -1113,7 +1102,7 @@ impl Simulation {
                     &self.debug_tools,
                     &self.fog,
                     &self.house_alliances,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
                     self.map.overlay_grid.as_ref(),
@@ -1250,11 +1239,13 @@ impl Simulation {
             if !owner_is_human(&self.session, &self.houses, passenger_owner) {
                 match self.team_script_vm.team_of(unit_id) {
                     Some(team_id) => {
-                        team_add_member(
-                            self.playfield_bounds(),
+                        let playfield_bounds = self.playfield_bounds();
+                        self.team_script_vm.team_add_member(
+                            playfield_bounds,
                             &self.substrate.occupancy,
                             &self.substrate.raw_cell_occupation,
-                            &mut self.substrate.entities, &mut self.substrate.slave_managers,
+                            &mut self.substrate.entities,
+                            &mut self.substrate.slave_managers,
                             &mut self.substrate.call_follow_ups,
                             &self.substrate.voxel_anims,
                             &self.interner,
@@ -1265,7 +1256,6 @@ impl Simulation {
                             &self.object_placement_scope,
                             &self.fog,
                             &self.house_alliances,
-                            &mut self.team_script_vm,
                             &self.houses,
                             &self.map,
                             &self.ares_firestorm,

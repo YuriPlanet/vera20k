@@ -24,9 +24,11 @@
 pub mod asset_tools;
 
 // The layers below, as `crate::...` the way the client names them.
-use vera20k_core::{assets, map, rules, skirmish_modes, util};
+use vera20k_map::{map, rules, skirmish_modes};
 use vera20k_render::render;
+use vera20k_rules::assets;
+use vera20k_util::util;
 
 // Fixture files that library tests read from the checkout.
 #[cfg(test)]
-use vera20k_core::test_fixture;
+use vera20k_rules::test_fixture;

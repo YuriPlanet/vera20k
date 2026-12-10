@@ -22,7 +22,7 @@ use crate::sim::movement::air_movement;
 use crate::sim::movement::locomotor::MovementLayer;
 use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::world::Simulation;
 use crate::sim::world::house_base::house_outside_zones;
 use crate::sim::world::sim_house_ownership::owner_is_human;
@@ -48,7 +48,7 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.session,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             id,
@@ -76,7 +76,7 @@ impl Simulation {
             &self.substrate.entities,
             &self.interner,
             &self.session,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             id,
@@ -98,7 +98,7 @@ fn aircraft_guard_facts(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,

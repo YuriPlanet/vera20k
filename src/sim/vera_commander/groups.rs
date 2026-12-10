@@ -10,8 +10,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize};
-
 use super::army::{ArmyState, Orders, force_of, unit_reaches};
 use super::model::{Force, Kind, Profiles, distance_sq, isqrt, ratio, toward};
 use super::route::Dangers;
@@ -42,37 +40,7 @@ pub(crate) const AWAY_PERCENT: i64 = 40;
 const AWAY_CELLS: i32 = 30;
 const AWAY_MARGIN: i32 = 12;
 
-/// An enemy group.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct EnemyGroup {
-    /// Its units, by id, in order.
-    pub members: Vec<u64>,
-    /// The middle of its units.
-    pub cell: (u16, u16),
-    /// What it is worth.
-    pub value: i64,
-    /// The last frame it was seen.
-    pub seen: u32,
-    /// Where it stood before, the oldest first, each with its frame.
-    pub trail: Vec<((u16, u16), u32)>,
-}
-
-impl EnemyGroup {
-    /// How many cells closer to `cell` it came since the oldest place on
-    /// its trail.
-    pub(crate) fn closing_on(&self, cell: (u16, u16)) -> i32 {
-        self.trail.first().map_or(0, |&(from, _)| {
-            isqrt(distance_sq(from, cell)) - isqrt(distance_sq(self.cell, cell))
-        })
-    }
-
-    /// How many cells it moved since the oldest place on its trail.
-    pub(crate) fn moved(&self) -> i32 {
-        self.trail
-            .first()
-            .map_or(0, |&(from, _)| isqrt(distance_sq(from, self.cell)))
-    }
-}
+pub(crate) use crate::sim::commander_state::{EnemyGroup, Hunt};
 
 /// The groups the enemy units it sees form now, each followed on from the
 /// group of `old` most of its units were in. A group it no longer sees
@@ -284,18 +252,6 @@ pub(crate) fn split_army(
     (there, gone)
 }
 
-/// A hunt (`HuntExposed=`): fast units after an enemy miner, refinery or
-/// small group caught far from the enemy army and defenses.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct Hunt {
-    pub units: Vec<u64>,
-    /// The enemy object it goes after, and where it was last seen.
-    pub target: u64,
-    pub cell: (u16, u16),
-    /// When it set out.
-    pub frame: u32,
-}
-
 /// The slowest unit that hunts (`Speed=`): faster than any miner.
 const HUNT_SPEED: i32 = 6;
 /// The fewest and most units of a hunt, and the most of the worth of the
@@ -362,9 +318,9 @@ fn exposed_prey(
         Some(dangers) => dangers.defended(cell),
         None => memory.objects.values().any(|object| {
             distance_sq(object.cell, cell) <= HUNT_GUARD * HUNT_GUARD
-                && profiles
-                    .get(object.type_id)
-                    .is_some_and(|p| p.kind == Kind::Defense || object.garrisoned(p))
+                && profiles.get(object.type_id).is_some_and(|p| {
+                    p.kind == Kind::Defense || super::view::is_garrisoned(object, p)
+                })
         }),
     };
     let guard_of = |cell: (u16, u16)| {
@@ -605,7 +561,7 @@ pub(crate) fn hunt(
                         log.push(format!(
                             "hunt goes on: {} hunters after {} at {:?}",
                             hunters.len(),
-                            sim.interner.resolve(prey.type_id),
+                            sim.interner().resolve(prey.type_id),
                             prey.cell
                         ));
                         hunt.target = prey.id;
@@ -746,7 +702,7 @@ pub(crate) fn hunt(
         "hunt: {} fast units worth {} go after {} at {:?} (worth {}), guarded by {}, out of the defenses' reach and far from the enemy army",
         chosen.len(),
         force.value,
-        sim.interner.resolve(prey.type_id),
+        sim.interner().resolve(prey.type_id),
         prey.cell,
         prey.worth,
         prey.guard.value
@@ -782,6 +738,6 @@ pub(crate) fn hunt(
     ids
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_commander))]
 #[path = "groups_tests.rs"]
 mod tests;

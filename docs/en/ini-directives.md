@@ -2,9 +2,11 @@
 
 VERA expands includes in its existing INI source-selection path. Ares
 `[#include]` runs in every build in a game read the Ares way ([Ares](ares.md)),
-as a selected mod that ships `ares.mix` makes it; Phobos `[$Include]` is
-unported code that no build has yet. Other games treat them as
-ordinary, unused INI content. These are extension directives, not native YR syntax. Files
+as a selected mod that ships `ares.mix` makes it. Phobos `[$Include]` and
+`$Inherits=` also run in every build: natively `-Include` and `-Inheritance` are
+launch switches, and VERA has no launch switch, so the document's own data is
+the switch. Other INIs without those keys treat them as ordinary, unused INI
+content. These are extension directives, not native YR syntax. Files
 without directives keep their native parsed representation, duplicate-section
 behavior, content hash and saved encoding. The raw `IniFile` byte parser and
 deserializer never load other files.
@@ -25,12 +27,13 @@ Strength=250
 
 ## Precedence and boundaries
 
-- In the unported Phobos code, a document's `[$Include]` runs and takes over from
-  its `[#include]`, as Phobos `-Include` does by restoring the vanilla bytes at
-  the Ares hooks (gamemd `0x474200`/`0x474314`). In a game read the Ares way, a
-  document without `[$Include]` expands its `[#include]`, with that Phobos
-  code too: VERA has no `-Include` launch switch, while natively one launch runs one
-  dialect.
+- A document's `[$Include]` runs and takes over from its `[#include]`, as
+  Phobos `-Include` does by restoring the vanilla bytes at the Ares hooks
+  (gamemd `0x474200`/`0x474314`). In a game read the Ares way, a document
+  without `[$Include]` expands its `[#include]`. Natively one launch runs one
+  dialect; VERA has no `-Include` launch switch, so the section's presence
+  selects the Phobos dialect in every build, and a `$Inherits=` entry alone
+  expands inheritance without touching an `[#include]`.
 - Include lists are read in stored entry order, as Ares walks them with
   `INIClass::GetKeyName` (`0x00526CC0`). Phobos iterates the section's
   `EntryIndex`, gamemd's CRC lookup index; VERA keeps stored order for it too.
@@ -64,8 +67,15 @@ Strength=250
   depth-first instead, so for nested Phobos lists a parent's remaining
   entries are read after the child's list.
 - Inheritance runs after the complete Include expansion. `$Inherits=A,B` copies
-  only missing keys: child-authored values win, then the first supplying parent.
-  Parent section names remain case-sensitive. Directive keys are not inherited.
+  only missing keys: child-authored values win, then the first supplying parent,
+  so a left parent wins over a right one. Inheritance is recursive and
+  depth-first per parent. A parent may sit anywhere in the document, not only
+  above the child, because the copy walks the whole store. A parent resolves
+  through the native CRC lookup, which ignores ASCII case, as Phobos does; empty
+  list items are skipped. Directive keys are not inherited.
+- Phobos documents that `-Inheritance` disables Ares's `[A]:[B]` inheritance,
+  but its code does not remove that hook; VERA keeps both, as Phobos actually
+  runs. A document that uses both gets both.
 - Missing files, callback failures, missing parents, cycles and depth limits
   produce structured diagnostics with the source and reference chain. The
   default policy warns and skips the failed reference; independent references
@@ -86,6 +96,9 @@ Strength=250
   casing independently of host OS/cwd. File lookup stays with the existing VFS.
   All Include references use that same resource root, not the including file's
   host directory. This adds neither arbitrary host-path access nor new MIX mounts.
+- Every composed INI pays one section scan for `$Inherits=` even when it holds
+  none; the depth, reference and text limits bound the expansion that follows,
+  and retail data holds no such entry.
 
 Native lexical rules still apply, including exact section/key casing, omitted
 empty values and entry-less sections, byte widening and the physical line limit.
@@ -105,15 +118,17 @@ expansion apply only to selected mods.
 
 ## Production integration
 
-In a game read the Ares way or a `phobos` build, `rules::retail_sources::select_ini`
-expands directives before transferring the selected physical snapshots to the existing
-ordered Rules owner. `DirectiveOptions::production` enables Ares' dialect in a game
-read the Ares way and Phobos' in a `phobos` build, and a document's `[$Include]` takes over from its `[#include]` when the
-Phobos capability is present. That shared entry serves Rules, fixed Art, AI,
-mode/campaign definitions, sound and EVA. The theme catalog uses the same entry
-while retaining its separate YR/RA2 playlist handling. Asset-backed map gameplay
-and metadata expand the decoded map INI before reading its fields; maps retain
-the existing physical root source identity, including MMX wrapper bytes.
+Every build's `rules::retail_sources::select_ini` expands directives before
+transferring the selected physical snapshots to the existing ordered Rules
+owner. `DirectiveOptions::production` enables Ares' dialect in a game read the
+Ares way, and the Phobos dialect from the document's own data: a `[$Include]`
+section takes over from its `[#include]`, and a `$Inherits=` entry expands
+inheritance, with no build capability involved. That shared entry serves Rules,
+fixed Art, AI, mode/campaign definitions, sound and EVA. The theme catalog uses
+the same entry while retaining its separate YR/RA2 playlist handling.
+Asset-backed map gameplay and metadata expand the decoded map INI before
+reading its fields; maps retain the existing physical root source identity,
+including MMX wrapper bytes.
 
 The root `IniSourceIdentity` still hashes the exact root bytes. `SelectedIni`
 additionally exposes the included physical sources, in traversal order, and
@@ -122,6 +137,26 @@ hash and stored processed INI. Loading a snapshot reads that stored content; it
 does not open Include files again. The saved Rules owner and snapshot header retain
 the build capability; a build with a different capability rejects the save before
 admitting its simulation.
+
+## Online rooms and maps
+
+A custom LAN room's snapshot packs the host's resolved `[$Include]` files in
+every build, and a `$Inherits=` expansion enters the snapshot's effective rules
+digest. A released build that did not expand those directives therefore
+computes a different digest from the same mod, and the room refuses Start as a
+rules difference, naming what differs; a rollback returns to that build's own
+expansion. Both sides keep the ordinary per-file verification, so a tampered or
+partial pack is still rejected before loading.
+
+A map whose `[$Include]` names a file the installation lacks fails to load, as
+Phobos exits on a missing include. The same read also produces the map's
+metadata, so such a map can drop out of a map list instead of appearing with
+different values. Retail maps and retail rules carry neither key, so a retail
+game is unchanged.
+
+VERA has no `-Include`/`-Inheritance` launch switch: a document that ships
+`[$Include]` always takes the Phobos dialect in place of its `[#include]`, and a
+player cannot select Ares' dialect for that document at run time.
 
 The change does not select other game roots, configure an arbitrary archive
 stack, port other Ares/Phobos gameplay tags, or establish compatibility with any
@@ -166,7 +201,7 @@ commit. This contribution is under VERA's GPLv3; no Ares/Phobos C++ is imported.
 | Ares.dll `CCINIClass_ReadCCFile1`/`2` hooks (gamemd `0x474200`/`0x474314`, `ReadCCFile` `0x4741F0`) | Ares dialect in `rules/ini_directives.rs`: one walk over the shared stored-order list, once-per-root-load skip, missing file skipped, merge after load |
 | Ares `INIClass::GetKeyCount` `0x526960`, `GetKeyName` `0x526CC0`, `ReadString` `0x528A10` | `IniSection::physical_entries` walk plus `read_name` with the native `0x80` buffer capacity |
 | Phobos `src/Misc/Hooks.INIInheritance.cpp` (`CCINIClass_Load_Inheritance` `0x474230`) | Phobos dialect: `$Include`, `SavedIncludes` once-per-file, fatal missing file, merge after load |
-| Phobos `src/Phobos.cpp` `-Include` (`0x474200`/`0x474314` restored) | A document's `$Include` takes over from its `[#include]`; selected by `DirectiveOptions::production` |
+| Phobos `src/Phobos.cpp` `-Include` (`0x474200`/`0x474314` restored) | A document's `$Include` takes over from its `[#include]` in every build; the section is the switch, since VERA has no launch argument |
 | ra2-mono `IniFile.cs` (`InheritFromParent`, `DirectiveTraversal`), `IniDirectiveProcessingOptions.cs` | `$Inherits` policy, structured diagnostics, strict mode and the VERA depth/work limits |
 | `Ra2.Tests/IniDirectiveTests.cs` | `rules/ini_directives_tests.rs`, plus VERA VFS, typed processing, map, hash and restore regressions |
 

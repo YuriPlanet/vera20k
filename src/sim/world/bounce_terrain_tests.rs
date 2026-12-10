@@ -7,9 +7,6 @@ use crate::sim::world::sim_object_admission::emit_debris_voxel;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 use serde_json::Value;
 
-#[path = "bounce_cliff_tests.rs"]
-mod cliff_tests;
-
 fn terrain_cell(rx: u16, ry: u16) -> ResolvedTerrainCell {
     ResolvedTerrainCell {
         tileset_index: None,

@@ -24,7 +24,7 @@ pub struct MissionTimer {
 
 impl MissionTimer {
     /// See the field.
-    pub(crate) const fn start_frame(&self) -> u32 {
+    pub const fn start_frame(&self) -> u32 {
         self.start_frame
     }
 
@@ -35,7 +35,7 @@ impl MissionTimer {
     }
 
     /// See the field.
-    pub(crate) const fn duration(&self) -> u32 {
+    pub const fn duration(&self) -> u32 {
         self.duration
     }
 }
@@ -136,7 +136,7 @@ impl MissionTimer {
     }
 
     /// Disarm → always due.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn clear(&mut self) {
         self.start_frame = SENTINEL;

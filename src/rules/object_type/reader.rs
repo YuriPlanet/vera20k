@@ -7,7 +7,7 @@ use glam::IVec3;
 
 use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
-use crate::rules::jumpjet_params::JumpjetParams;
+use crate::rules::jumpjet_params::{JumpjetDefaults, JumpjetParams};
 use crate::rules::locomotor_type::{MovementZone, SpeedType};
 use crate::rules::phobos_switch::phobos_read;
 use crate::rules::terrain_rules::LandType;
@@ -49,7 +49,22 @@ impl ObjectType {
     /// owner (`native_processing`) reads keep their constructor values here;
     /// `RuleSet::from_processed_rules` publishes that owner's retained result.
     pub fn from_ini_section(id: &str, section: &IniSection, category: ObjectCategory) -> Self {
+        Self::from_ini_section_with_defaults(id, section, category, &JumpjetDefaults::default())
+    }
+
+    /// Phobos: the same reader with the game's `[JumpjetControls]` defaults
+    /// for every absent per-type jumpjet key.
+    pub fn from_ini_section_with_defaults(
+        id: &str,
+        section: &IniSection,
+        category: ObjectCategory,
+        jumpjet_defaults: &JumpjetDefaults,
+    ) -> Self {
         let armor = section.read_string("Armor", "none", 0x80);
+        let (locomotor, locomotor_alias) =
+            crate::rules::locomotor_type::resolve_installed_kind_with_alias(
+                section.read_name("Locomotor", 0x80),
+            );
         // `TechnoTypeClass::ReadINI` reads `Organic=` into `+0xD97`; the
         // InfantryType constructor stores 1 and the other classes 0.
         let organic = section.read_bool("Organic", category == ObjectCategory::Infantry);
@@ -316,45 +331,46 @@ impl ObjectType {
                     .read_phobos_nullable_double("OpenTransport.DamageMultiplier", None)
                     .map(|value| value as f32)
             }),
-            #[cfg(feature = "phobos")]
             placement_preview: category == ObjectCategory::Building
-                && section.read_bool("PlacementPreview", true),
-            #[cfg(feature = "phobos")]
+                && phobos_read(|| section.read_bool("PlacementPreview", true)),
             placement_preview_shape: if category == ObjectCategory::Building {
-                section
-                    .read_name("PlacementPreview.Shape", 0x100)
-                    .map(str::to_owned)
+                phobos_read(|| {
+                    section
+                        .read_name("PlacementPreview.Shape", 0x100)
+                        .map(str::to_owned)
+                })
             } else {
                 None
             },
-            #[cfg(feature = "phobos")]
             placement_preview_shape_frame: if category == ObjectCategory::Building {
-                section.read_phobos_nullable_int("PlacementPreview.ShapeFrame", None)
+                phobos_read(|| {
+                    section.read_phobos_nullable_int("PlacementPreview.ShapeFrame", None)
+                })
             } else {
                 None
             },
-            #[cfg(feature = "phobos")]
             placement_preview_offset: if category == ObjectCategory::Building {
-                section.read_coord3("PlacementPreview.Offset", [0, -15, 1])
+                phobos_read(|| section.read_coord3("PlacementPreview.Offset", [0, -15, 1]))
             } else {
                 [0, -15, 1]
             },
-            #[cfg(feature = "phobos")]
             placement_preview_remap: category != ObjectCategory::Building
-                || section.read_bool("PlacementPreview.Remap", true),
-            #[cfg(feature = "phobos")]
+                || phobos_read(|| section.read_bool("PlacementPreview.Remap", true)),
             placement_preview_palette: if category == ObjectCategory::Building {
-                section
-                    .read_name("PlacementPreview.Palette", 0x100)
-                    .map(str::to_owned)
+                phobos_read(|| {
+                    section
+                        .read_name("PlacementPreview.Palette", 0x100)
+                        .map(str::to_owned)
+                })
             } else {
                 None
             },
-            #[cfg(feature = "phobos")]
             placement_preview_translucency: if category == ObjectCategory::Building {
-                section
-                    .read_phobos_nullable_int("PlacementPreview.Translucency", None)
-                    .map(crate::rules::phobos_placement_preview::Translucency::from_int)
+                phobos_read(|| {
+                    section
+                        .read_phobos_nullable_int("PlacementPreview.Translucency", None)
+                        .map(crate::rules::phobos_placement_preview::Translucency::from_int)
+                })
             } else {
                 None
             },
@@ -510,10 +526,8 @@ impl ObjectType {
             pixel_selection_bracket_delta: section.read_int("PixelSelectionBracketDelta", 0),
             // Constructor default; the ordered retained TechnoType reader
             // accumulates these keys over every reached pass.
-            #[cfg(feature = "phobos")]
             phobos_insignia: crate::rules::insignia_type::PhobosInsignia::default(),
             ares_insignia: crate::rules::insignia_type::AresInsignia::default(),
-            #[cfg(feature = "phobos")]
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),
@@ -735,6 +749,27 @@ impl ObjectType {
             gap_generator: section.read_bool("GapGenerator", false),
             radar: section.read_bool("Radar", false),
             radar_invisible: section.read_bool("RadarInvisible", false),
+            radar_invisible_to_house: crate::rules::phobos_switch::phobos_read(|| {
+                // Phobos `Nullable<AffectedHouse>` (`allowNone=false`): every
+                // rules pass replaces the value; an empty pass keeps it,
+                // `<default>` resets it and an unknown token is ignored.
+                // Phobos also resets on a whitespace-only pass, which VERA's
+                // INI parser trims to empty. With no value the use site asks
+                // for enemies, as stock `RadarInvisible` plays.
+                section.read_string_with(
+                    "RadarInvisibleToHouse",
+                    2048,
+                    crate::rules::phobos_shields::AffectedHouse::ENEMIES,
+                    |current, raw| {
+                        if raw.eq_ignore_ascii_case("<default>") {
+                            crate::rules::phobos_shields::AffectedHouse::ENEMIES
+                        } else {
+                            crate::rules::phobos_shields::AffectedHouse::parse(raw)
+                                .unwrap_or(current)
+                        }
+                    },
+                )
+            }),
             radar_visible: section.read_bool("RadarVisible", false),
             insignificant: section.read_bool("Insignificant", false),
             to_protect: section.read_bool("ToProtect", false),
@@ -823,9 +858,8 @@ impl ObjectType {
             // here and not a per-category table.
             // `INIClass::ReadCLSID @ 0x00527920` copies `char[128]` and trims
             // before `CLSIDFromString`.
-            locomotor: crate::rules::locomotor_type::resolve_installed_kind(
-                section.read_name("Locomotor", 0x80),
-            ),
+            locomotor,
+            locomotor_alias,
             // InfantryType5236A0 and BuildingType45DD9D pass Foot0 to
             // TechnoType710AF0, stored7110E0. Original Infantry constructor and
             // ENGINEER retail-layer reads: rules_oracle/infantry_speed_type.
@@ -918,7 +952,34 @@ impl ObjectType {
             // the parameter copy at `0x0054AD30` reads `+0xD70`..`+0xD8C` off
             // the type — so carrying them on every `ObjectType`, as
             // `TechnoTypeClass` does, changes nothing for other locomotors.
-            jumpjet_params: JumpjetParams::from_ini_section(section),
+            jumpjet_params: JumpjetParams::from_ini_section_with_defaults(
+                section,
+                &jumpjet_defaults.params,
+            ),
+            jumpjet_params_stock: JumpjetParams::from_ini_section(section),
+            jumpjet_climb_ignore_building: phobos_read(|| {
+                section
+                    .read_phobos_nullable_bool("JumpjetClimbIgnoreBuilding", None)
+                    .unwrap_or(jumpjet_defaults.climb_ignore_building)
+            }),
+            jumpjet_rotate_on_crash: phobos_read(|| {
+                section
+                    .read_phobos_nullable_bool("JumpjetRotateOnCrash", None)
+                    .unwrap_or(jumpjet_defaults.rotate_on_crash)
+            }),
+            jumpjet_allow_layer_deviation: phobos_read(|| {
+                section
+                    .read_phobos_nullable_bool("JumpjetAllowLayerDeviation", None)
+                    .unwrap_or(jumpjet_defaults.allow_layer_deviation)
+            }),
+            jumpjet_crash_rot: phobos_read(|| {
+                section
+                    .read_phobos_nullable_int("CrashROT", None)
+                    .unwrap_or(-1)
+            }),
+            no_turret_track_target: phobos_read(|| {
+                section.read_phobos_nullable_bool("NoTurret.TrackTarget", None)
+            }),
 
             // Crush properties. `Crushable=` is the one key whose default is
             // category-dependent: the ObjectTypeClass constructor clears the
@@ -1088,6 +1149,26 @@ impl ObjectType {
                 .unwrap_or_default(),
             pips_draw_for_all: section.read_bool("PipsDrawForAll", false),
             pip_wrap: section.read_int("PipWrap", 0),
+            ammo_pip_frame: phobos_read(|| section.read_phobos_int("AmmoPipFrame", 13)),
+            empty_ammo_pip_frame: phobos_read(|| section.read_phobos_int("EmptyAmmoPipFrame", -1)),
+            ammo_pip_wrap_start_frame: phobos_read(|| {
+                section.read_phobos_int("AmmoPipWrapStartFrame", 14)
+            }),
+            ammo_pip_size: phobos_read(|| {
+                section.read_phobos_nullable_int_pair("AmmoPipSize", None)
+            }),
+            ammo_pip_offset: phobos_read(|| section.read_phobos_int_pair("AmmoPipOffset", [0, 0])),
+            show_spawns_pips: phobos_read(|| section.read_bool("ShowSpawnsPips", true)),
+            spawns_pip_frame: phobos_read(|| section.read_phobos_int("SpawnsPipFrame", 1)),
+            empty_spawns_pip_frame: phobos_read(|| {
+                section.read_phobos_int("EmptySpawnsPipFrame", 0)
+            }),
+            spawns_pip_size: phobos_read(|| {
+                section.read_phobos_nullable_int_pair("SpawnsPipSize", None)
+            }),
+            spawns_pip_offset: phobos_read(|| {
+                section.read_phobos_int_pair("SpawnsPipOffset", [0, 0])
+            }),
             unit_absorb: section.read_bool("UnitAbsorb", false),
             infantry_absorb: section.read_bool("InfantryAbsorb", false),
             grinding: section.read_bool("Grinding", false),
@@ -1199,8 +1280,14 @@ impl ObjectType {
             // The constructor's value; ART supplies the key (`project_art_data`).
             can_be_hidden: true,
             silo_damage: false,
+            refinery_use_normal_active_anim: false,
             custom_palette: None,
             reveal_to_all: section.read_bool("RevealToAll", false),
+            reveal_to_all_radius: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_int("RevealToAll.Radius", None))
+            } else {
+                None
+            },
 
             // Naval flags
             water_bound: {
@@ -1305,31 +1392,32 @@ impl ObjectType {
             cloak_radius_in_cells: section.read_int("CloakRadiusInCells", 20) as i8,
             cloak_generator: section.read_bool("CloakGenerator", false),
             // Phobos `BuildingTypeExt::ExtData::LoadFromINIFile` reads these
-            // through INI_EX and its 2048-byte buffer.
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_power_plants: section
-                .read_list("PowerPlantEnhancer.PowerPlants", 0x800)
-                .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
-                .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_range: (section
-                .read_phobos_double("PowerPlantEnhancer.Range", 0.0)
-                * crate::util::lepton::LEPTONS_PER_CELL_I32 as f64)
+            // through INI_EX and its 2048-byte buffer. A value found here turns
+            // Phobos on for the game (`rules::phobos_switch`), so a mod that
+            // sets one of these keys gets the enhancer without a special build.
+            power_plant_enhancer_power_plants: phobos_read(|| {
+                section
+                    .read_list("PowerPlantEnhancer.PowerPlants", 0x800)
+                    .map(|tokens| tokens.into_iter().map(str::to_owned).collect())
+                    .unwrap_or_default()
+            }),
+            power_plant_enhancer_range: (phobos_read(|| {
+                section.read_phobos_double("PowerPlantEnhancer.Range", 0.0)
+            }) * crate::util::lepton::LEPTONS_PER_CELL_I32 as f64)
                 as i32,
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_amount: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_int("PowerPlantEnhancer.Amount", 0)
+            power_plant_enhancer_amount: phobos_read(|| {
+                section.read_phobos_int("PowerPlantEnhancer.Amount", 0)
             }),
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_factor: section
-                .read_phobos_nullable_double("PowerPlantEnhancer.Factor", Some(1.0))
-                .map_or(0.0, |factor| factor as f32),
-            #[cfg(feature = "phobos")]
-            power_plant_enhancer_max_count: crate::rules::ares_switch::not_ares_read(|| {
-                section.read_ares_int("PowerPlantEnhancer.MaxCount", -1)
+            power_plant_enhancer_factor: phobos_read(|| {
+                section.read_phobos_nullable_double("PowerPlantEnhancer.Factor", Some(1.0))
+            })
+            .map_or(0.0, |factor| factor as f32),
+            power_plant_enhancer_max_count: phobos_read(|| {
+                section.read_phobos_int("PowerPlantEnhancer.MaxCount", -1)
             }),
-            #[cfg(feature = "phobos")]
-            power_plant_damage_factor: section.read_phobos_double("PowerPlant.DamageFactor", 1.0),
+            power_plant_damage_factor: phobos_read(|| {
+                section.read_phobos_double("PowerPlant.DamageFactor", 1.0)
+            }),
         }
     }
 }

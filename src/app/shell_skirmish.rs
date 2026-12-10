@@ -1496,9 +1496,12 @@ impl App {
                     .any(|ai| i32::from(ai.raw_slot_index) >= limit.max(0))
             });
         }
+        // VERA: an observing player takes no start, so the map seats one
+        // more computer row.
+        let shell = &frontend.skirmish_shell_state;
         crate::ui::skirmish_shell::ai_rows_beyond_limit_occupied(
-            &frontend.skirmish_shell_state.opponents,
-            limit,
+            &shell.opponents,
+            limit.saturating_add(i32::from(shell.player_observer)),
         )
     }
 

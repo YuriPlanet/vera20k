@@ -16,7 +16,6 @@ use crate::rules::error::RulesError;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_parser::is_native_none_type_name;
-#[cfg(feature = "phobos")]
 use crate::rules::insignia_type::InsigniaTypeCatalog;
 use crate::rules::object_image::ImageTheater;
 use crate::rules::object_image::ObjectImageKind;
@@ -121,7 +120,6 @@ impl ProcessedRulesLayers {
 
     /// Phobos `[InsigniaTypes]` catalog with the same retained process
     /// lifetime as Types.
-    #[cfg(feature = "phobos")]
     pub fn insignia_types(&self) -> Option<&InsigniaTypeCatalog> {
         self.native_type_construction_trace
             .registry_state

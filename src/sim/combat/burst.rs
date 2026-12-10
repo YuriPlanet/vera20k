@@ -37,7 +37,7 @@ impl Hash for WeaponBurst {
 }
 
 impl WeaponBurst {
-    pub(crate) fn index(self) -> i32 {
+    pub fn index(self) -> i32 {
         self.index
     }
 
@@ -47,7 +47,7 @@ impl WeaponBurst {
 
     /// Store the signed INC before GetROF. Gunner handover keeps this value;
     /// a completed FireAt also applies its weapon's remainder below.
-    pub(crate) fn advance(&mut self) -> i32 {
+    pub fn advance(&mut self) -> i32 {
         self.index = self.next_index();
         self.index
     }
@@ -327,7 +327,7 @@ mod tests {
             sim.substrate
                 .entities
                 .insert(GameEntity::test_default(2, "GAPILE", "Soviet", 5, 8));
-            *sim.interner = crate::sim::intern::test_interner();
+            sim.interner = crate::sim::intern::test_interner();
             for id in [1, 2] {
                 assert!(matches!(
                     sim.reveal(id),

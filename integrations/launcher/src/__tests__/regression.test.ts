@@ -201,6 +201,7 @@ const mocks = vi.hoisted(() => ({
   onLobbySnapshot: vi.fn(async () => () => {}),
   onLobbyUpgradeRequired: vi.fn(async () => () => {}),
   onLobbyMaintenance: vi.fn(async () => () => {}),
+  revealMainWindow: vi.fn(async () => {}),
 }));
 
 const mockEarthCtrl = {
@@ -208,6 +209,7 @@ const mockEarthCtrl = {
   setMode: vi.fn(),
   isPaused: vi.fn(() => false),
   getMode: vi.fn(() => 'full' as const),
+  whenFirstFrame: vi.fn(() => Promise.resolve()),
 };
 
 vi.mock('../backend/tauriBridge', () => mocks);
@@ -278,6 +280,10 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   mountFreshDom();
+  // The startup reveal runs once per page; tests start from a launcher that has shown itself.
+  app.setAppRevealState('revealed');
+  document.documentElement.classList.remove('app-booting', 'app-revealing');
+  app.menuMusicController.setPaused('booting', false);
   app.closeModal();
   app.state.lang = 'en';
   app.state.topSection = 'multiplayer';
@@ -924,11 +930,12 @@ describe('Frontend regression suite', () => {
 
     document.querySelector<HTMLButtonElement>('[data-ui-scale="110"]')!.click();
     expect(app.state.engine.uiScale).toBe(110);
-    expect(document.documentElement.style.fontSize).toBe(`${(110 / 100) * 16}px`);
+    expect(document.documentElement.style.fontSize).toBe('22.88px');
 
-    // Restore 100% scale so other tests stay clean
+    // Restore 100% scale so other tests stay clean; 100% is 1.3 × the 16px browser default
     document.querySelector<HTMLButtonElement>('[data-ui-scale="100"]')!.click();
     expect(app.state.engine.uiScale).toBe(100);
+    expect(document.documentElement.style.fontSize).toBe('20.8px');
   });
 
   it('omits top-bar engine version pill clutter and tracks preflight status cleanly via stage banners and running bar', () => {
@@ -1560,6 +1567,20 @@ describe('Frontend regression suite', () => {
     // Bulk Seat Actions: Fill with Brutal AI fills up to the map's 12-player capacity
     const seatMenu = document.querySelector<HTMLSelectElement>('#sk-seat-menu')!;
     expect(seatMenu).not.toBeNull();
+    // Both lists show their full names, as VERA's own Skirmish page does
+    expect(seatMenu.options[0].textContent).toBe('Bulk Seat Actions');
+    expect(document.querySelector<HTMLSelectElement>('#sk-team-menu')!.options[0].textContent).toBe('Quick Team Setup');
+    // and the bar wraps onto a second row rather than hide them past its right edge
+    const skBar = document.getElementById('sk-team-bar')!;
+    expect(skBar.contains(seatMenu)).toBe(true);
+    expect(skBar.classList.contains('flex-wrap')).toBe(true);
+    expect(skBar.classList.contains('overflow-x-auto')).toBe(false);
+    // Each list is as wide as its name, not its longest action, so the bar keeps its size as seats change
+    for (const [id, name] of [['sk-team-menu', 'Quick Team Setup'], ['sk-seat-menu', 'Bulk Seat Actions']]) {
+      const sizer = document.getElementById(id)!.parentElement!;
+      expect(sizer.classList.contains('name-sized-select')).toBe(true);
+      expect(sizer.querySelector('.name-sized-select-name')!.textContent).toBe(name);
+    }
     seatMenu.value = 'fill-hard';
     seatMenu.dispatchEvent(new Event('change'));
     expect(app.state.skirmish.seats.length).toBe(12);
@@ -1694,6 +1715,20 @@ describe('Frontend regression suite', () => {
 
     // Close All Open Seats
     const roomSeatMenu = document.querySelector<HTMLSelectElement>('#room-seat-menu')!;
+    // Both lists show their full names, as VERA's own rooms do
+    expect(roomSeatMenu.options[0].textContent).toBe('Bulk Seat Actions');
+    expect(document.querySelector<HTMLSelectElement>('#room-team-menu')!.options[0].textContent).toBe('Quick Team Setup');
+    // and the bar wraps onto a second row rather than hide them past its right edge
+    const roomBar = document.getElementById('room-team-bar')!;
+    expect(roomBar.contains(roomSeatMenu)).toBe(true);
+    expect(roomBar.classList.contains('flex-wrap')).toBe(true);
+    expect(roomBar.classList.contains('overflow-x-auto')).toBe(false);
+    // Each list is as wide as its name, not its longest action, so the bar keeps its size as seats change
+    for (const [id, name] of [['room-team-menu', 'Quick Team Setup'], ['room-seat-menu', 'Bulk Seat Actions']]) {
+      const sizer = document.getElementById(id)!.parentElement!;
+      expect(sizer.classList.contains('name-sized-select')).toBe(true);
+      expect(sizer.querySelector('.name-sized-select-name')!.textContent).toBe(name);
+    }
     roomSeatMenu.value = 'close-all';
     roomSeatMenu.dispatchEvent(new Event('change'));
     expect(app.state.activeRoom.closedSeats).toBe(app.state.activeRoom.maxUsers - initialHumans);
@@ -2260,16 +2295,17 @@ describe('Frontend regression suite', () => {
     const updatedSeat = app.state.skirmish.seats.find((s) => s.id === seatId)!;
     expect(updatedSeat.start).toBe(2);
 
-    // Action menus (Setup) hide the empty disabled placeholder title and close cleanly on Escape
+    // Action menus (Quick Team Setup) hide the empty disabled placeholder title and close cleanly on Escape
     const setupSel = document.getElementById('sk-team-menu') as HTMLSelectElement;
     expect(setupSel).not.toBeNull();
+    expect(setupSel.options[0].textContent).toBe('Quick Team Setup');
     setupSel.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
     expect(menu.classList.contains('hidden')).toBe(false);
     const setupTexts = Array.from(menu.querySelectorAll<HTMLButtonElement>('[data-select-opt-idx]')).map(
       (b) => b.textContent?.trim() || ''
     );
     expect(setupTexts.length).toBeGreaterThan(0);
-    expect(setupTexts).not.toContain('Setup');
+    expect(setupTexts).not.toContain('Quick Team Setup');
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(menu.classList.contains('hidden')).toBe(true);
@@ -3053,7 +3089,8 @@ describe('Frontend regression suite', () => {
       expect.any(Object),
       [24, 38],
       '/maps/heck.map',
-      true
+      true,
+      0
     );
 
     // Custom room game_started passes backToRoom=true and stays in room after clean finish (for room_reopened);
@@ -3086,9 +3123,11 @@ describe('Frontend regression suite', () => {
       expect.objectContaining({ match_id: '22222222-2222-3333-4444-555555555555' }),
       expect.any(Object),
       '/maps/heck.map',
-      true
+      true,
+      undefined
     );
     expect(app.state.online.resumableMatch?.backToRoom).toBe(true);
+    expect(app.state.online.resumableMatch?.tournament).toBe(0);
     app.handleEngineExit({
       pid: 7778,
       mode: 'online',
@@ -3108,6 +3147,7 @@ describe('Frontend regression suite', () => {
     expect(mocks.sendLobbyCommand).not.toHaveBeenCalledWith('join', { channel: 'Lob_41_2', key: '' });
 
     app.state.online.room.isQuickMatch = true;
+    app.state.online.room.tournament = 1;
     app.applyLobbyEvents({
       cursor: 911,
       events: [
@@ -3129,9 +3169,11 @@ describe('Frontend regression suite', () => {
       expect.objectContaining({ match_id: '33333333-2222-3333-4444-555555555555' }),
       expect.any(Object),
       '/maps/heck.map',
-      false
+      false,
+      1
     );
     expect(app.state.online.resumableMatch?.backToRoom).toBe(false);
+    expect(app.state.online.resumableMatch?.tournament).toBe(1);
     app.handleEngineExit({
       pid: 7779,
       mode: 'online',
@@ -4506,7 +4548,8 @@ describe('Frontend regression suite', () => {
     const menuItems = Array.from(document.querySelectorAll<HTMLButtonElement>('#vera-select-menu [data-select-opt-idx]')).map(
       (b) => b.textContent?.trim()
     );
-    expect(menuItems).not.toContain('Presets');
+    expect(menuItems.length).toBeGreaterThan(0);
+    expect(menuItems).not.toContain('Quick Team Setup');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
     const creditsSel = document.getElementById('room-credits-sel') as HTMLSelectElement;
@@ -8639,7 +8682,7 @@ describe('Frontend regression suite', () => {
     }
   });
 
-  it('wires the Orbital Credits Roll into empty Watch Live, Orbit View, Settings, and Command Palette', async () => {
+  it('hides Orbital Credits Roll UI entry points by default while keeping all wiring intact when enabled', async () => {
     const prevTauri = mocks.isTauriRuntime();
     const prevMatches = app.state.online.liveMatches;
     try {
@@ -8649,11 +8692,92 @@ describe('Frontend regression suite', () => {
       app.setUiLang('en');
       app.setTopSection('multiplayer', 'watch');
 
-      // 1. Empty Watch Live state renders the Orbital Credits Broadcast showcase & Replays shortcut
-      expect(document.getElementById('watch-credits-showcase')).not.toBeNull();
+      // 0. Default hidden state (CREDITS_UI_ENABLED = false): every visible credits entry point is hidden
+      expect(document.getElementById('watch-empty-panel')).not.toBeNull();
+      expect(document.getElementById('watch-credits-showcase')).toBeNull();
+      expect(document.getElementById('watch-header-credits-btn')).toBeNull();
+      const hiddenOrbitBtn = document.getElementById('orbit-credits-btn') as HTMLButtonElement | null;
+      expect(hiddenOrbitBtn).not.toBeNull();
+      expect(hiddenOrbitBtn!.classList.contains('hidden')).toBe(true);
+      expect(hiddenOrbitBtn!.classList.contains('inline-flex')).toBe(false);
+      expect(hiddenOrbitBtn!.innerHTML).toBe('');
+      expect(hiddenOrbitBtn!.onclick).toBeNull();
+      app.togglePlanetView();
+      expect(document.getElementById('orbit-view-actions')!.getAttribute('aria-hidden')).toBe('false');
+      (document.getElementById('orbit-show-ui-btn') as HTMLButtonElement).click();
+      expect(app.state.planetView).toBe(false);
+      app.openAccountModal('launcher');
+      expect(document.getElementById('ln-open-credits-btn')).toBeNull();
+      expect(document.getElementById('modal-root')?.textContent).not.toContain('VERA20K Credits & Contributors');
+      app.closeModal();
+      app.openCommandPalette();
+      const hiddenCmdBtns = [...document.querySelectorAll<HTMLButtonElement>('#cmd-list [data-cmd-pos]')];
+      expect(hiddenCmdBtns.some((b) => b.textContent?.includes('Orbital Credits Roll'))).toBe(false);
+      app.closeModal();
+
+      // Enable Credits UI to verify all wiring remains intact in code
+      app.setCreditsUiEnabled(true);
+      app.setTopSection('multiplayer', 'watch');
+
+      // 1. Empty Watch Live state embeds the Orbital Credits showcase & Replays shortcut inside the single empty panel box
+      const emptyPanel = document.getElementById('watch-empty-panel');
+      const creditsShowcase = document.getElementById('watch-credits-showcase');
+      expect(emptyPanel).not.toBeNull();
+      expect(emptyPanel!.classList.contains('floating-glass')).toBe(true);
+      expect(creditsShowcase).not.toBeNull();
+      expect(emptyPanel!.contains(creditsShowcase)).toBe(true);
+      expect(creditsShowcase!.classList.contains('floating-glass')).toBe(false);
+      expect(document.querySelectorAll('#main-stage .floating-glass').length).toBe(1);
       expect(document.getElementById('watch-open-credits-btn')).not.toBeNull();
       expect(document.getElementById('watch-open-replays-btn')).not.toBeNull();
       expect(document.getElementById('watch-header-credits-btn')).not.toBeNull();
+      assertNoDuplicateIds('empty watch live unified panel (connected)');
+
+      // Background renderAll() while staying on Watch Live keeps the current 6 spotlight cards steady,
+      // while clicking Refresh or leaving & returning to Watch Live draws a fresh random spotlight.
+      const readWatchSpotlight = () =>
+        Array.from(document.querySelectorAll('#watch-credits-showcase .grid > div > div:first-child')).map(
+          (el) => el.textContent?.trim() || ''
+        );
+      const spotlightBeforePoll = readWatchSpotlight();
+      expect(spotlightBeforePoll.length).toBe(6);
+      app.renderAll();
+      expect(readWatchSpotlight()).toEqual(spotlightBeforePoll);
+
+      let randSeed = 12345;
+      const randomSpy = vi.spyOn(Math, 'random').mockImplementation(() => {
+        randSeed = (Math.imul(1664525, randSeed) + 1013904223) >>> 0;
+        return randSeed / 0x100000000;
+      });
+      try {
+        document.getElementById('watch-empty-refresh')!.click();
+        const spotlightAfterRefresh = readWatchSpotlight();
+        expect(spotlightAfterRefresh.length).toBe(6);
+        expect(spotlightAfterRefresh).not.toEqual(spotlightBeforePoll);
+        // Controls stay wired after Refresh re-render
+        expect(document.getElementById('watch-open-credits-btn')).not.toBeNull();
+
+        app.setTopSection('replays', 'replays');
+        app.setTopSection('multiplayer', 'watch');
+        const spotlightAfterRevisit = readWatchSpotlight();
+        expect(spotlightAfterRevisit.length).toBe(6);
+        expect(spotlightAfterRevisit).not.toEqual(spotlightAfterRefresh);
+      } finally {
+        randomSpy.mockRestore();
+      }
+
+      // Signed-out empty Watch Live also keeps sign-in/guest actions and credits inside the single panel
+      app.state.online.connected = false;
+      app.setTopSection('multiplayer', 'watch');
+      const signedOutPanel = document.getElementById('watch-empty-panel');
+      expect(signedOutPanel).not.toBeNull();
+      expect(signedOutPanel!.contains(document.getElementById('watch-empty-signin'))).toBe(true);
+      expect(signedOutPanel!.contains(document.getElementById('watch-empty-guest'))).toBe(true);
+      expect(signedOutPanel!.contains(document.getElementById('watch-credits-showcase'))).toBe(true);
+      expect(document.querySelectorAll('#main-stage .floating-glass').length).toBe(1);
+      assertNoDuplicateIds('empty watch live unified panel (signed out)');
+      app.state.online.connected = true;
+      app.setTopSection('multiplayer', 'watch');
 
       document.getElementById('watch-open-credits-btn')!.click();
       expect(app.creditsRollController.isOpen()).toBe(true);
@@ -8728,6 +8852,7 @@ describe('Frontend regression suite', () => {
         } as any,
       ];
       app.setTopSection('multiplayer', 'watch');
+      expect(document.getElementById('watch-empty-panel')).toBeNull();
       expect(document.getElementById('watch-credits-showcase')).toBeNull();
       const headerCreditsBtn = document.getElementById('watch-header-credits-btn') as HTMLButtonElement | null;
       expect(headerCreditsBtn).not.toBeNull();
@@ -8735,6 +8860,7 @@ describe('Frontend regression suite', () => {
       expect(app.creditsRollController.isOpen()).toBe(true);
       app.closeCreditsRoll();
     } finally {
+      app.setCreditsUiEnabled(false);
       app.closeCreditsRoll();
       app.closeModal();
       if (app.state.planetView) app.togglePlanetView();
@@ -9545,6 +9671,371 @@ describe('Frontend regression suite', () => {
     }
   });
 
+  it('picks from engine-probed official retail 2P Quick Match maps and publishes probe.mapDigest for in-game WOL parity', async () => {
+    const prevTauri = mocks.isTauriRuntime();
+    const prevBin = app.state.engine.veraBin;
+    const prevRa2 = app.state.engine.ra2Dir;
+    const prevProbe = app.state.engine.liveProbeJson;
+    const prevLocalMaps = [...app.state.localMaps];
+    const prevConn = app.state.online.connected;
+    const prevRoom = { ...app.state.online.room };
+    const prevPaired = app.state.online.qm.paired;
+    const prevSeats = [...app.state.activeRoom.seats];
+    try {
+      mocks.isTauriRuntime.mockReturnValue(true);
+      app.state.engine.veraBin = '/bin/vera20k';
+      app.state.engine.ra2Dir = '/game/ra2';
+      app.state.online.connected = true;
+      app.state.engine.liveProbeJson = {
+        version: '0.4.8:abc',
+        rules_digest: 'r'.repeat(64),
+        quick_match_maps: [
+          { file: 'XMP29U2.MAP', name: 'Urban Rush (2)' },
+          { file: 'XMP02T2.MAP', name: 'Dustbowl (2)' },
+        ],
+      };
+      // Even with a loose custom 2P map on disk, Quick Match prefers the official retail pool.
+      app.state.localMaps = [
+        {
+          name: 'Custom Loose 2P',
+          filename: 'custom2p.map',
+          path: '/maps/custom2p.map',
+          theater: 'Temperate',
+          maxPlayers: 2,
+          sizeBytes: 90_000,
+          modifiedEpochMs: 1,
+          source: 'custom',
+          quickMatchEligible: true,
+        },
+      ];
+      app.state.online.room.inRoom = true;
+      app.state.online.room.isHost = true;
+      app.state.online.room.isQuickMatch = true;
+      // Stale previous-room metadata for a different official map must NOT leak onto the picked QM map.
+      app.state.online.room.hostOptions = {
+        launch: { selected_map_file: 'XMP03T4.MAP' },
+        map_metadata: { official: true, display_name: 'Anytown, Amerika (2-4)', digest: 'stale-digest' },
+      };
+      app.state.online.qm.paired = {
+        seed: 42, // 42 % 2 === 0 -> XMP29U2.MAP
+        host: { name: 'LauncherHost', country: 0, color: 0 },
+        guest: { name: 'WolGuest', country: 8, color: 1 },
+      };
+
+      app.applyResolvedQuickMatchSetup();
+      expect(app.state.online.room.localMapPath).toBeNull();
+      expect(app.state.online.room.officialMapFileName).toBe('XMP29U2.MAP');
+
+      const sha = 'a'.repeat(64);
+      const eff = 'b'.repeat(64);
+      mocks.probeRoomMap.mockResolvedValueOnce({
+        version: '0.4.8:abc',
+        rulesDigest: 'r'.repeat(64),
+        sourceSha256: sha,
+        effectiveDigest: eff,
+        mapDigest: 'oq62Q/p53TRlELkqP5Vwc/W87kk=',
+        byteLength: 83573,
+        maxStartWaypoints: 2,
+        displayName: 'XMP29U2.MAP',
+        mapFileName: 'XMP29U2.MAP',
+        officialRulesVersion: '',
+        officialRulesDigest: '',
+      });
+      mocks.sendLobbyCommand.mockResolvedValueOnce({ events: [] });
+      mocks.uploadRoomMap.mockClear();
+
+      await app.publishHostOptions(true);
+
+      expect(mocks.probeRoomMap).toHaveBeenCalledWith(
+        '/bin/vera20k',
+        '/game/ra2',
+        app.state.user.activeMod,
+        'XMP29U2.MAP',
+        1
+      );
+      expect(mocks.uploadRoomMap).not.toHaveBeenCalled();
+      const sent = (mocks.sendLobbyCommand.mock.calls as unknown as [string, unknown][]).find(
+        ([op]) => op === 'options'
+      )?.[1] as {
+        options: {
+          launch: { selected_map_file: string };
+          map_metadata: { official: boolean; digest: string; display_name: string; source_sha256: string };
+        };
+      };
+      expect(sent.options.launch.selected_map_file).toBe('XMP29U2.MAP');
+      expect(sent.options.map_metadata.official).toBe(true);
+      expect(sent.options.map_metadata.digest).toBe('oq62Q/p53TRlELkqP5Vwc/W87kk=');
+      expect(sent.options.map_metadata.display_name).toBe('Urban Rush (2)');
+      expect(sent.options.map_metadata.source_sha256).toBe(sha);
+
+      // Stale previous-room metadata WITHOUT launch.selected_map_file must also NOT leak onto the new map.
+      app.state.online.room.hostOptions = {
+        map_metadata: { official: true, display_name: 'Stale Missing Launch', digest: 'stale-no-launch' },
+      };
+      const built = app.buildHostOptionsPayload() as {
+        map_metadata: { display_name: string; digest: string };
+      };
+      expect(built.map_metadata.display_name).toBe('Urban Rush (2)');
+      expect(built.map_metadata.digest).toBe('oq62Q/p53TRlELkqP5Vwc/W87kk=');
+
+      // Entering a custom room (game_flags: 0) must clear any stale isQuickMatch flag.
+      app.state.online.room.isQuickMatch = true;
+      app.applyLobbyEvents({
+        cursor: 9999,
+        events: [
+          {
+            sequence: 9999,
+            kind: 'joined',
+            payload: {
+              channel: { id: 'c-custom', name: 'Custom Room', kind: 41, max_users: 4, tournament: 0, game_flags: 0 },
+              members: [{ player_id: 'p1', name: 'LauncherHost', flags: 1 }],
+            },
+          },
+        ],
+      });
+      expect(app.state.online.room.isQuickMatch).toBe(false);
+      expect(app.state.online.room.tournament).toBe(0);
+
+      // Quick Match refuses queueing when a mod is active (matching Native WOL VERA:QuickMatchNoMod),
+      // and awaits an initial --probe when liveProbeJson is null before calling startQuickMatchQueue.
+      const prevMod = app.state.user.activeMod;
+      const prevSearching = app.state.qm.searching;
+      const prevInQueue = app.state.online.qm.inQueue;
+      try {
+        app.state.online.room.inRoom = false;
+        app.state.qm.searching = false;
+        app.state.online.qm.inQueue = false;
+        app.state.user.activeMod = 'mo336';
+        mocks.startQuickMatchQueue.mockClear();
+        app.setTopSection('multiplayer', 'quickmatch');
+        document.getElementById('qm-start-btn')!.click();
+        expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+        expect(app.state.qm.searching).toBe(false);
+
+        // Even if a mod is toggled after pairing, Quick Match launches with modFolder=null (--no-mod).
+        mocks.launchOnlineMatch.mockClear();
+        app.state.online.room.inRoom = true;
+        app.state.online.room.isQuickMatch = true;
+        app.state.online.room.tournament = 1;
+        app.applyLobbyEvents({
+          cursor: 10001,
+          events: [
+            {
+              sequence: 10001,
+              kind: 'game_started',
+              payload: {
+                match_id: '44444444-2222-3333-4444-555555555555',
+                users: [{ name: 'LauncherHost' }, { name: 'WolGuest' }],
+              },
+            },
+          ],
+        });
+        await flushAsync();
+        expect(mocks.launchOnlineMatch).toHaveBeenLastCalledWith(
+          '/bin/vera20k',
+          '/game/ra2',
+          null,
+          expect.objectContaining({ match_id: '44444444-2222-3333-4444-555555555555' }),
+          expect.any(Object),
+          null,
+          false,
+          1
+        );
+
+        // When liveProbeJson is null, Start Quick Match runs --probe first and only then queues.
+        app.state.user.activeMod = null;
+        app.state.online.room.inRoom = false;
+        app.state.online.room.isQuickMatch = false;
+        app.state.engine.liveProbeJson = null;
+        let resolveProbe!: (v: Record<string, unknown>) => void;
+        mocks.runVeraProbe.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveProbe = resolve as (v: Record<string, unknown>) => void;
+            })
+        );
+        mocks.startQuickMatchQueue.mockResolvedValueOnce({ events: [] });
+        app.setTopSection('multiplayer', 'quickmatch');
+        document.getElementById('qm-start-btn')!.click();
+        expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+        resolveProbe({
+          version: '0.4.8:abc',
+          rules_digest: 'r'.repeat(64),
+          quick_match_maps: [{ file: 'XMP29U2.MAP', name: 'The Alamo (2)' }],
+        });
+        await flushAsync();
+        await flushAsync();
+        expect(mocks.startQuickMatchQueue).toHaveBeenCalledTimes(1);
+        expect(
+          (app.state.engine.liveProbeJson as { quick_match_maps?: unknown[] } | null)?.quick_match_maps?.length
+        ).toBe(1);
+
+        // Cancelling while --probe is still in flight aborts before startQuickMatchQueue is called.
+        app.state.qm.searching = false;
+        app.state.online.qm.inQueue = false;
+        app.state.engine.liveProbeJson = null;
+        mocks.startQuickMatchQueue.mockClear();
+        mocks.cancelQuickMatchQueue.mockResolvedValueOnce({ events: [] });
+        let resolveCanceledProbe!: (v: Record<string, unknown>) => void;
+        mocks.runVeraProbe.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveCanceledProbe = resolve as (v: Record<string, unknown>) => void;
+            })
+        );
+        app.setTopSection('multiplayer', 'quickmatch');
+        document.getElementById('qm-start-btn')!.click();
+        // Click Cancel while probe is still pending
+        document.getElementById('qm-cancel-btn')!.click();
+        resolveCanceledProbe({
+          version: '0.4.8:abc',
+          rules_digest: 'r'.repeat(64),
+          quick_match_maps: [{ file: 'XMP29U2.MAP', name: 'The Alamo (2)' }],
+        });
+        await flushAsync();
+        await flushAsync();
+        expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+        // Quick Co-op rooms (game_flags: 0x800, tournament: 0) preserve tournament=0 (never clobbered to 1).
+        mocks.launchOnlineMatch.mockClear();
+        app.applyLobbyEvents({
+          cursor: 10002,
+          events: [
+            {
+              sequence: 10002,
+              kind: 'joined',
+              payload: {
+                channel: { id: 'c-coop', name: "CoopHost's_game", kind: 41, max_users: 2, tournament: 0, game_flags: 0x800 },
+                members: [{ player_id: 'p1', name: 'CoopHost', flags: 1 }],
+              },
+            },
+          ],
+        });
+        expect(app.state.online.room.isQuickMatch).toBe(true);
+        expect(app.state.online.room.tournament).toBe(0);
+        app.applyLobbyEvents({
+          cursor: 10003,
+          events: [
+            {
+              sequence: 10003,
+              kind: 'game_started',
+              payload: {
+                match_id: '55555555-2222-3333-4444-555555555555',
+                users: [{ name: 'CoopHost' }, { name: 'LauncherHost' }],
+              },
+            },
+          ],
+        });
+        await flushAsync();
+        expect(mocks.launchOnlineMatch).toHaveBeenLastCalledWith(
+          '/bin/vera20k',
+          '/game/ra2',
+          null,
+          expect.objectContaining({ match_id: '55555555-2222-3333-4444-555555555555' }),
+          expect.any(Object),
+          null,
+          false,
+          undefined
+        );
+        expect(app.state.online.resumableMatch?.tournament).toBe(0);
+
+        // Activating a mod while queued in Quick Match cancels the queue cleanly (no stranded searching state).
+        app.state.user.activeMod = null;
+        app.state.online.room.inRoom = false;
+        app.state.online.room.isQuickMatch = false;
+        app.state.online.room.tournament = null;
+        app.state.qm.searching = true;
+        app.state.online.qm.inQueue = true;
+        app.state.localMods = {
+          mods: [{ folder: 'mo336', title: 'Mental Omega', path: '/mods/mo336' }],
+        } as unknown as typeof app.state.localMods;
+        mocks.cancelQuickMatchQueue.mockClear();
+        mocks.cancelQuickMatchQueue.mockResolvedValueOnce({ events: [] });
+        mocks.runVeraProbe.mockResolvedValueOnce({ version: '0.4.8:abc', rules_digest: 'r'.repeat(64) });
+        app.setTopSection('library', 'mods');
+        const modBtn = document.querySelector<HTMLButtonElement>('[data-select-mod="mo336"]');
+        expect(modBtn).not.toBeNull();
+        modBtn!.click();
+        expect(app.state.user.activeMod).toBe('mo336');
+        expect(app.state.qm.searching).toBe(false);
+        expect(app.state.online.qm.inQueue).toBe(false);
+        expect(mocks.cancelQuickMatchQueue).toHaveBeenCalledTimes(1);
+        await flushAsync();
+        await flushAsync();
+
+        // Selecting a mod while QM --probe is still in flight stops searching instead of stranding timer.
+        app.state.user.activeMod = null;
+        app.state.qm.searching = false;
+        app.state.online.qm.inQueue = false;
+        app.state.engine.liveProbeJson = null;
+        mocks.startQuickMatchQueue.mockClear();
+        let resolveModRaceProbe!: (v: Record<string, unknown>) => void;
+        mocks.runVeraProbe.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveModRaceProbe = resolve as (v: Record<string, unknown>) => void;
+            })
+        );
+        app.setTopSection('multiplayer', 'quickmatch');
+        document.getElementById('qm-start-btn')!.click();
+        expect(app.state.qm.searching).toBe(true);
+        app.state.user.activeMod = 'mo336';
+        resolveModRaceProbe({ version: '0.4.8:abc', rules_digest: 'r'.repeat(64) });
+        await flushAsync();
+        await flushAsync();
+        expect(app.state.qm.searching).toBe(false);
+        expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+
+        // Awaiting an already-running refreshEngineProbe() reuses it instead of launching a second probe.
+        app.state.user.activeMod = null;
+        app.state.qm.searching = false;
+        app.state.online.qm.inQueue = false;
+        app.state.engine.liveProbeJson = null;
+        mocks.startQuickMatchQueue.mockClear();
+        mocks.runVeraProbe.mockClear();
+        let resolveExistingProbe!: (v: Record<string, unknown>) => void;
+        mocks.runVeraProbe.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveExistingProbe = resolve as (v: Record<string, unknown>) => void;
+            })
+        );
+        app.setTopSection('library', 'mods');
+        document.getElementById('rerun-probe-btn')!.click();
+        await flushAsync();
+        mocks.startQuickMatchQueue.mockResolvedValueOnce({ events: [] });
+        app.setTopSection('multiplayer', 'quickmatch');
+        document.getElementById('qm-start-btn')!.click();
+        expect(mocks.runVeraProbe).toHaveBeenCalledTimes(1);
+        expect(mocks.startQuickMatchQueue).not.toHaveBeenCalled();
+        resolveExistingProbe({
+          version: '0.4.8:abc',
+          rules_digest: 'r'.repeat(64),
+          quick_match_maps: [{ file: 'XMP29U2.MAP', name: 'The Alamo (2)' }],
+        });
+        await flushAsync();
+        await flushAsync();
+        expect(mocks.runVeraProbe).toHaveBeenCalledTimes(1);
+        expect(mocks.startQuickMatchQueue).toHaveBeenCalledTimes(1);
+      } finally {
+        app.state.user.activeMod = prevMod;
+        app.state.qm.searching = prevSearching;
+        app.state.online.qm.inQueue = prevInQueue;
+      }
+    } finally {
+      mocks.probeRoomMap.mockReset();
+      mocks.sendLobbyCommand.mockReset();
+      app.state.engine.veraBin = prevBin;
+      app.state.engine.ra2Dir = prevRa2;
+      app.state.engine.liveProbeJson = prevProbe;
+      app.state.localMaps = prevLocalMaps;
+      app.state.online.connected = prevConn;
+      Object.assign(app.state.online.room, prevRoom);
+      app.state.online.qm.paired = prevPaired;
+      app.state.activeRoom.seats = prevSeats;
+      mocks.isTauriRuntime.mockReturnValue(prevTauri);
+    }
+  });
+
   it('showcases 6 accomplishment medallions ahead of Service Record on Commander Profile', () => {
     const prevTauri = mocks.isTauriRuntime();
     const prevAch = app.state.achievements.record;
@@ -9685,6 +10176,242 @@ describe('Frontend regression suite', () => {
       app.state.campaign.medals = prevCampaignMedals;
       mocks.isTauriRuntime.mockReturnValue(prevTauri);
       app.setTopSection('multiplayer', 'profile');
+    }
+  });
+});
+
+describe('Startup reveal', () => {
+  beforeAll(async () => {
+    // Boot creates the globe controller (the mock here) that the reveal waits for. It boots as an
+    // already revealed launcher, so no reveal of its own runs on into the tests.
+    app.setAppRevealState('revealed');
+    mocks.isTauriRuntime.mockReturnValue(false);
+    await app.boot();
+  });
+
+  /** Puts the page back in its startup state, once any reveal an earlier boot started has ended. */
+  async function startCovered(): Promise<HTMLElement> {
+    await vi.waitFor(() => expect(app.appRevealState()).not.toBe('revealing'), { timeout: 2000 });
+    app.setAppRevealState('booting');
+    const root = document.documentElement;
+    root.classList.remove('app-revealing');
+    root.classList.add('app-booting');
+    return root;
+  }
+
+  it('shows the window and lifts the cover only once the globe and the pictures in view are ready', async () => {
+    const root = await startCovered();
+    const art = document.createElement('img');
+    art.setAttribute('src', '/assets/art/lobby.webp');
+    art.getBoundingClientRect = () => ({ top: 10, left: 10, bottom: 210, right: 310, width: 300, height: 200 }) as DOMRect;
+    let artDecoded!: () => void;
+    art.decode = () => new Promise<void>((resolve) => (artDecoded = resolve));
+    document.body.appendChild(art);
+    let globeDrawn!: () => void;
+    mockEarthCtrl.whenFirstFrame.mockReturnValueOnce(new Promise<void>((resolve) => (globeDrawn = resolve)));
+    vi.useFakeTimers();
+    try {
+      const reveal = app.revealWhenReady();
+      await vi.advanceTimersByTimeAsync(200);
+      globeDrawn();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(mocks.revealMainWindow, 'still waiting for the picture').not.toHaveBeenCalled();
+      expect(root.classList.contains('app-booting')).toBe(true);
+
+      artDecoded();
+      await vi.advanceTimersByTimeAsync(200);
+      await reveal;
+      expect(mocks.revealMainWindow).toHaveBeenCalledTimes(1);
+      expect(root.classList.contains('app-booting')).toBe(false);
+      expect(root.classList.contains('app-revealing')).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(400);
+      expect(root.classList.contains('app-revealing')).toBe(false);
+      expect(app.appRevealState()).toBe('revealed');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the launcher after a short cap when the globe never finishes', async () => {
+    const root = await startCovered();
+    mockEarthCtrl.whenFirstFrame.mockReturnValueOnce(new Promise<void>(() => {}));
+    vi.useFakeTimers();
+    try {
+      void app.revealWhenReady();
+      await vi.advanceTimersByTimeAsync(1400);
+      expect(mocks.revealMainWindow).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(800);
+      expect(mocks.revealMainWindow).toHaveBeenCalledTimes(1);
+      expect(root.classList.contains('app-booting')).toBe(false);
+      expect(app.appRevealState()).toBe('revealed');
+
+      // Only the first reveal does anything.
+      await app.revealApp();
+      await app.revealWhenReady();
+      expect(mocks.revealMainWindow).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reveals the launcher once, after the saved settings have rendered', async () => {
+    const root = await startCovered();
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.lang = 'zh-CN';
+    let langAtReveal = '';
+    mocks.revealMainWindow.mockImplementationOnce(async () => {
+      langAtReveal = document.documentElement.lang;
+    });
+    mocks.loadConfig.mockResolvedValue({
+      veraBin: '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+      ra2Dir: '/games/ra2',
+      playerName: 'Halvor',
+      uiLang: 'en',
+      translateLang: 'EN',
+      activeMod: null,
+      customMapsDir: null,
+      hideOnLaunch: false,
+    });
+    mocks.detectInstall.mockResolvedValue({
+      veraBin: '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+      ra2Dir: '/games/ra2',
+      ra2Valid: true,
+      platform: 'macos',
+      isAppBundle: true,
+      veraDataDir: '/opt/vera20k',
+    });
+
+    await app.boot();
+    await vi.waitFor(() => expect(app.appRevealState()).toBe('revealed'), { timeout: 2000 });
+    expect(mocks.revealMainWindow).toHaveBeenCalledTimes(1);
+    expect(langAtReveal).toBe('en');
+    expect(root.classList.contains('app-booting')).toBe(false);
+  });
+
+  it('waits only briefly for a picture whose decode never finishes', async () => {
+    const root = await startCovered();
+    const art = document.createElement('img');
+    art.setAttribute('src', '/assets/art/lobby.webp');
+    art.getBoundingClientRect = () => ({ top: 10, left: 10, bottom: 210, right: 310, width: 300, height: 200 }) as DOMRect;
+    art.decode = () => new Promise<void>(() => {});
+    document.body.appendChild(art);
+    vi.useFakeTimers();
+    try {
+      void app.revealWhenReady();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(mocks.revealMainWindow).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(mocks.revealMainWindow).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(root.classList.contains('app-booting')).toBe(false);
+      expect(app.appRevealState()).toBe('revealed');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lifts the cover even if the window call never answers', async () => {
+    const root = await startCovered();
+    mocks.revealMainWindow.mockReturnValueOnce(new Promise<void>(() => {}));
+    vi.useFakeTimers();
+    try {
+      void app.revealApp();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(root.classList.contains('app-booting')).toBe(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(root.classList.contains('app-booting')).toBe(false);
+      expect(app.appRevealState()).toBe('revealed');
+      expect(app.menuMusicController.shouldPlay() || !app.state.engine.menuMusicEnabled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the launcher with the saved settings while a slow game folder search runs', async () => {
+    const root = await startCovered();
+    mocks.isTauriRuntime.mockReturnValue(true);
+    app.state.lang = 'zh-CN';
+    app.state.engine.ra2Valid = false;
+    let langAtReveal = '';
+    mocks.revealMainWindow.mockImplementationOnce(async () => {
+      langAtReveal = document.documentElement.lang;
+    });
+    mocks.loadConfig.mockResolvedValue({
+      veraBin: null,
+      ra2Dir: null,
+      playerName: 'Halvor',
+      uiLang: 'en',
+      translateLang: 'EN',
+      activeMod: null,
+      customMapsDir: null,
+      hideOnLaunch: false,
+    });
+    let finishSearch!: (found: unknown) => void;
+    mocks.detectInstall.mockReturnValueOnce(new Promise((resolve) => (finishSearch = resolve)));
+    vi.useFakeTimers();
+    try {
+      const booting = app.boot();
+      await vi.advanceTimersByTimeAsync(700);
+      expect(mocks.revealMainWindow, 'still within the short wait for the search').not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(600);
+      expect(mocks.revealMainWindow).toHaveBeenCalledTimes(1);
+      expect(langAtReveal).toBe('en');
+      expect(app.state.engine.ra2Valid).toBe(false);
+
+      finishSearch({
+        veraBin: '/Applications/VERA20k.app/Contents/MacOS/VERA20K',
+        ra2Dir: '/games/ra2',
+        ra2Valid: true,
+        platform: 'macos',
+        isAppBundle: true,
+        veraDataDir: '/opt/vera20k',
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      await booting;
+      expect(app.state.engine.ra2Dir).toBe('/games/ra2');
+      expect(app.state.engine.ra2Valid).toBe(true);
+      expect(mocks.revealMainWindow).toHaveBeenCalledTimes(1);
+      expect(root.classList.contains('app-booting')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still shows the launcher when boot fails or stalls', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      let root = await startCovered();
+      mocks.isTauriRuntime.mockReturnValue(true);
+      mocks.onEngineStarted.mockRejectedValueOnce(new Error('bridge down'));
+      vi.useFakeTimers();
+      try {
+        app.startLauncher();
+        await vi.advanceTimersByTimeAsync(600);
+        expect(mocks.revealMainWindow).toHaveBeenCalledTimes(1);
+        expect(root.classList.contains('app-booting')).toBe(false);
+        expect(app.appRevealState()).toBe('revealed');
+      } finally {
+        vi.useRealTimers();
+      }
+
+      root = await startCovered();
+      mocks.revealMainWindow.mockClear();
+      mocks.onEngineStarted.mockReturnValueOnce(new Promise<() => void>(() => {}));
+      vi.useFakeTimers();
+      try {
+        app.startLauncher();
+        await vi.advanceTimersByTimeAsync(9000);
+        expect(mocks.revealMainWindow).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1600);
+        expect(mocks.revealMainWindow).toHaveBeenCalledTimes(1);
+        expect(root.classList.contains('app-booting')).toBe(false);
+        expect(app.appRevealState()).toBe('revealed');
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      quiet.mockRestore();
     }
   });
 });

@@ -49,7 +49,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -60,7 +60,7 @@ use crate::sim::world::owner_is_human;
 /// The two flags every Scatter call passes after its coordinate, under
 /// Westwood's names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ScatterFlags {
+pub struct ScatterFlags {
     /// Second argument: overrides the current mission's MissionControl
     /// `Scatter=` (Unit `0x00743AD8..0x00743AEA`). Infantry drops it while
     /// its locomotor is moving (`0x0051D172`).
@@ -73,7 +73,7 @@ pub(crate) struct ScatterFlags {
 }
 
 impl ScatterFlags {
-    pub(crate) const fn new(forced: bool, no_kidding: bool) -> Self {
+    pub const fn new(forced: bool, no_kidding: bool) -> Self {
         Self { forced, no_kidding }
     }
 }
@@ -390,7 +390,7 @@ impl Simulation {
     /// Answers whether an Infantry receiver's immediate Process changed bridge
     /// state. Missing map state leaves the receiver where it stands; malformed
     /// live class state is an error.
-    pub(crate) fn scatter(
+    pub fn scatter(
         &mut self,
         id: u64,
         source: Option<DriveCoord>,
@@ -433,6 +433,7 @@ impl Simulation {
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
                     &mut self.substrate.entities,
+                    &self.substrate.miners,
                     &mut self.substrate.slave_managers,
                     &mut self.substrate.call_follow_ups,
                     &self.interner,
@@ -442,7 +443,7 @@ impl Simulation {
                     &mut self.scenario_rng,
                     &self.fog,
                     &self.house_alliances,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
                     self.map.overlay_grid.as_ref(),
@@ -544,7 +545,7 @@ fn unit_scatter_null(
 /// order it refuses:
 /// - the current mission's MissionControl `Paralyzed=` (`+7`,
 ///   `0x00743CA7`; no mission reads it clear);
-/// - a harvester docked for unload (`+0x6D1`, `miner.unload_active`,
+/// - a harvester docked for unload (`miner.unload_active`,
 ///   `0x00743CD7`);
 /// - a NavCom (`+0x5A4`) with the turret rotation latch (`+0x6AF`,
 ///   `0x00743CFD`); a NavCom without no-kidding was refused before;
@@ -564,6 +565,7 @@ pub(super) fn unit_scatter_from(
     occupancy: &OccupancyGrid,
     raw_occupation: &RawCellOccupationGrid,
     entities: &mut EntityStore,
+    miners: &crate::sim::miner::MinerStore,
     slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
@@ -573,7 +575,7 @@ pub(super) fn unit_scatter_from(
     rng: &mut SimRng,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &crate::sim::houses::Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -590,7 +592,7 @@ pub(super) fn unit_scatter_from(
     if !unit_scatter_admitted(interner, unit, flags, rules, session.binary_frame())
         || crate::sim::mission::control::current_control(rules, &unit.mission)
             .is_some_and(|entry| entry.paralyzed)
-        || unit.unload_active()
+        || miners.get(id).is_some_and(|miner| miner.unload_active())
         || (unit.navigation.nav_com().is_some() && turret_latched)
     {
         return Ok(());

@@ -17,7 +17,7 @@ pub(crate) mod ore_scan;
 mod refinery_dock;
 mod store;
 pub(crate) use refinery_dock::UnloadImage;
-pub(crate) use store::MinerStore;
+pub use store::MinerStore;
 
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "outbound_drive_tests.rs"]
@@ -47,7 +47,7 @@ mod refinery_reach_tests;
 #[path = "store_tests.rs"]
 mod store_tests;
 
-pub(crate) use self::harvest_mission::mission_harvest;
+pub use self::harvest_mission::mission_harvest;
 pub(crate) use self::miner_system::extract_bale;
 pub(crate) use self::refinery_dock::{
     clear_unload_anim_for_destination, clear_unload_latch, drain_first_slot, mission_unload,
@@ -219,29 +219,6 @@ impl Default for MinerConfig {
     }
 }
 
-/// Unit `+0x6D1`, the unload latch `miner::refinery_dock` sets while the
-/// harvester unloads. [`Miner`] owns the record and the snapshot/hash bit;
-/// this is the Unit byte the no-store readers consult. Only
-/// [`MinerStore`](store::MinerStore) writes it, together with the record.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct UnloadLatch(bool);
-
-impl UnloadLatch {
-    pub(crate) const fn is_active(self) -> bool {
-        self.0
-    }
-
-    /// Raise Unit `+0x6D1` while the unload runs.
-    pub(crate) fn raise(&mut self) {
-        self.0 = true;
-    }
-
-    /// Drop Unit `+0x6D1` when the unload ends or RUN_AWAY cancels it.
-    pub(crate) fn lower(&mut self) {
-        self.0 = false;
-    }
-}
-
 /// A harvester's hold and latches. [`MinerStore`] owns every record; the
 /// entity carries no copy.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -366,7 +343,7 @@ impl Miner {
 
     /// Install a fixture's hold.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_cargo_for_test(&mut self, cargo: Vec<CargoBale>) {
+    pub fn set_cargo_for_test(&mut self, cargo: Vec<CargoBale>) {
         self.cargo = cargo;
     }
 

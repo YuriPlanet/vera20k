@@ -39,7 +39,7 @@ impl CrateSlot {
 
     /// The slot's timer: its start and duration words. The `aux` word between
     /// them sits where a native timer keeps its unused pointer dword.
-    pub(crate) const fn timer(self) -> CdTimer {
+    pub const fn timer(self) -> CdTimer {
         CdTimer::from_raw(self.start_frame, self.duration)
     }
 }

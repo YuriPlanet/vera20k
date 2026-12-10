@@ -19,13 +19,15 @@
 // --gateway ORIGIN names the WebSocket gateway browser players reach the relay by.
 // --mod FOLDER copies that mod folder into every player's Mods and plays it
 // (config.toml `[paths] mod`; browser players import it, browser.mjs).
+// --bots A,B,... copies bot modules into every player's Bots folder and seats
+// them on the computer houses in order ([HouseBots], docs/en/spawn.md "Bot seats").
 //
 // Both write one directory per player (DIR/p0, DIR/p1, ...) holding spawn.ini,
 // the map as spawnmap.ini and a config.toml pointing at RETAIL with settings
 // kept in that directory. `relay` then serves the match API subset the
 // spawned client uses, signing relay grants in the lobby's format
 // (relay_grant.mjs); it is a test mock, never a deployment.
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -60,6 +62,8 @@ function options(argv) {
   parsed.spectatorSet = new Set(String(parsed.spectators).split(',').filter(Boolean).map(Number));
   parsed.ipList = String(parsed.ips).split(',').filter(Boolean);
   parsed.startList = String(parsed.starts ?? '').split(',').filter(Boolean).map(Number);
+  parsed.botList = String(parsed.bots ?? '').split(',').filter(Boolean).map((file) => resolve(file));
+  if (parsed.botList.length > parsed.ai) throw new Error('--bots names more bots than --ai seats computers');
   return parsed;
 }
 
@@ -95,6 +99,13 @@ function spawnIni(opts, local, extraSettings, otherKeys, relaySection) {
     text += `[HouseHandicaps]\n${keys.map((key) => `${key}=1`).join('\n')}\n`;
     text += `[HouseCountries]\n${keys.map((key, index) => `${key}=${(opts.players + index) % 2}`).join('\n')}\n`;
     text += `[HouseColors]\n${keys.map((key, index) => `${key}=${(opts.players + index) % 8}`).join('\n')}\n`;
+    // Bot seats: the first computers, in order, with each file's digest.
+    if (opts.botList.length) {
+      const bots = opts.botList.map((file, index) => [keys[index], file]);
+      text += `[HouseBots]\n${bots.map(([key, file]) => `${key}=${basename(file)}`).join('\n')}\n`;
+      text += `[HouseBotDigests]\n${bots.map(([key, file]) =>
+        `${key}=${createHash('sha256').update(readFileSync(file)).digest('hex')}`).join('\n')}\n`;
+    }
   }
   return text + (relaySection ?? '');
 }
@@ -111,6 +122,10 @@ function playerDirectory(opts, source, ini, prefix = 'p') {
     rmSync(join(directory, 'Mods', name), { recursive: true, force: true });
     cpSync(resolve(opts.mod), join(directory, 'Mods', name), { recursive: true });
     mod = `mod = ${JSON.stringify(name)}\n`;
+  }
+  for (const file of opts.botList) {
+    mkdirSync(join(directory, 'Bots'), { recursive: true });
+    copyFileSync(file, join(directory, 'Bots', basename(file)));
   }
   writeFileSync(join(directory, 'config.toml'),
     `[paths]\nra2_dir = ${JSON.stringify(resolve(opts.ra2))}\nsettings_dir = "."\n${mod}`);

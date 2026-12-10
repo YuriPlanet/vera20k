@@ -123,9 +123,12 @@ import {
   type QuickMatchPoolItem,
 } from './features/liveHudAndQm';
 import {
+  CREDITS_UI_ENABLED,
   createCreditsRollController,
+  pickWatchLiveCreditsSpotlight,
   renderWatchLiveCreditsShowcaseHtml,
 } from './features/creditsRoll';
+import type { ContributorCredit } from './features/creditsData';
 import {
   buildDropOverlayModel,
   classifyDroppedPaths,
@@ -217,6 +220,7 @@ import {
   resetLobbyPassword,
   resumeLobbyMatch,
   resumeOnlineMatch,
+  revealMainWindow,
   runVeraGenerateMap,
   runVeraProbe,
   saveConfig,
@@ -1020,6 +1024,7 @@ const state = {
       mapPath: string | null;
       mapName: string;
       backToRoom?: boolean;
+      tournament?: number;
     } | null,
     room: {
       inRoom: false,
@@ -1047,6 +1052,7 @@ const state = {
       activeMatchId: null as string | null,
       startPending: false,
       isQuickMatch: false,
+      tournament: null as number | null,
       qmAutoStarted: false,
       stagingDigest: '',
       randomMapMeta: null as Record<string, unknown> | null,
@@ -1763,10 +1769,14 @@ function normalizeBackdropMode(raw: string | undefined): BackdropMode {
   return 'full';
 }
 
+// Root font size at 100% UI scale: 1.3 × the 16px browser default.
+const UI_SCALE_BASE_FONT_PX = 20.8;
+
 function applyUiScale(scale: number): void {
   const clamped = normalizeUiScale(scale);
   state.engine.uiScale = clamped;
-  document.documentElement.style.fontSize = `${(clamped / 100) * 16}px`;
+  // Multiply before dividing so the sizes stay round (18.72px … 24.96px).
+  document.documentElement.style.fontSize = `${(clamped * UI_SCALE_BASE_FONT_PX) / 100}px`;
 }
 
 function syncEarthBackdropState(): void {
@@ -2392,6 +2402,15 @@ const creditsRollController = createCreditsRollController({
     syncOrbitViewActionsVisibility();
   },
 });
+
+let creditsUiEnabled = CREDITS_UI_ENABLED;
+
+function setCreditsUiEnabled(enabled: boolean): void {
+  creditsUiEnabled = enabled;
+  if (!enabled) {
+    watchLiveCreditsSpotlight = null;
+  }
+}
 
 function syncOrbitViewActionsVisibility(): void {
   const el = document.getElementById('orbit-view-actions');
@@ -3677,6 +3696,7 @@ function clearLiveRoomState(): void {
   rm.visitLobbyPending = false;
   rm.startPending = false;
   rm.isQuickMatch = false;
+  rm.tournament = null;
   rm.qmAutoStarted = false;
   rm.stagingDigest = '';
   rm.randomMapMeta = null;
@@ -4070,18 +4090,35 @@ function buildHostOptionsPayload(): Record<string, unknown> {
   const eff = probe?.effectiveDigest || sha;
   const isOfficialMixMap = Boolean(!rm.localMapPath && rm.officialMapFileName);
   const prevHostMeta = (rm.hostOptions?.map_metadata || {}) as Record<string, unknown>;
+  const prevLaunch = (rm.hostOptions?.launch || {}) as Record<string, unknown>;
+  const prevSelectedMap =
+    typeof prevLaunch.selected_map_file === 'string' ? prevLaunch.selected_map_file.trim() : '';
+  const prevOfficialMatches =
+    isOfficialMixMap &&
+    Boolean(
+      prevSelectedMap &&
+        rm.officialMapFileName &&
+        prevSelectedMap.toLowerCase() === rm.officialMapFileName.toLowerCase()
+    );
   const preservedOfficialDigest =
-    isOfficialMixMap && typeof prevHostMeta.digest === 'string' && prevHostMeta.digest.trim()
+    prevOfficialMatches && typeof prevHostMeta.digest === 'string' && prevHostMeta.digest.trim()
       ? prevHostMeta.digest.trim()
       : '';
   const preservedOfficialDisplayName =
-    isOfficialMixMap &&
+    prevOfficialMatches &&
     typeof prevHostMeta.display_name === 'string' &&
     prevHostMeta.display_name.trim()
       ? prevHostMeta.display_name.trim()
       : '';
+  const probedOfficialDisplayName =
+    isOfficialMixMap && rm.officialMapFileName
+      ? getOfficialQuickMatchMaps().find(
+          (m) => m.file.toLowerCase() === rm.officialMapFileName!.toLowerCase()
+        )?.name || ''
+      : '';
   const mapFileName = probe?.mapFileName || rm.officialMapFileName || MAPS[r.mapId]?.scenario || 'HECK.MAP';
-  const mapDisplayName = preservedOfficialDisplayName || probe?.displayName || mapText(r.mapId).name;
+  const mapDisplayName =
+    preservedOfficialDisplayName || probedOfficialDisplayName || probe?.displayName || mapText(r.mapId).name;
 
   const opts: Record<string, unknown> = {
     ally_change_allowed: modeDef.allies_allowed && r.options.allyChangeAllowed,
@@ -4195,6 +4232,10 @@ function buildHostOptionsPayload(): Record<string, unknown> {
   return payload;
 }
 
+function onlineRoomModFolder(isQuickMatch = state.online.room.isQuickMatch): string | null {
+  return isQuickMatch ? null : state.user.activeMod;
+}
+
 async function ensureHostMapProbed(): Promise<RoomMapProbeResult | null> {
   const rm = state.online.room;
   const isOfficialTarget = !rm.localMapPath && Boolean(rm.officialMapFileName);
@@ -4214,12 +4255,13 @@ async function ensureHostMapProbed(): Promise<RoomMapProbeResult | null> {
     return rm.localMapProbe;
   }
   try {
+    const modFolder = onlineRoomModFolder();
     const probeRoom = roomForProbe(rm.hostOptions);
     const probed = probeRoom
       ? await probeRoomMap(
           state.engine.veraBin,
           state.engine.ra2Dir,
-          state.user.activeMod,
+          modFolder,
           mapPath,
           modeDef.id,
           probeRoom
@@ -4227,7 +4269,7 @@ async function ensureHostMapProbed(): Promise<RoomMapProbeResult | null> {
       : await probeRoomMap(
           state.engine.veraBin,
           state.engine.ra2Dir,
-          state.user.activeMod,
+          modFolder,
           mapPath,
           modeDef.id
         );
@@ -4281,12 +4323,13 @@ async function probeRoomAgreement(
   retry = false
 ): Promise<RoomMapProbeResult | null> {
   const rm = state.online.room;
+  const modFolder = onlineRoomModFolder();
   const key = JSON.stringify([
     state.engine.veraBin,
     getInstalledEngineVersionString(),
     state.engine.ra2Dir,
     mapPath,
-    state.user.activeMod,
+    modFolder,
     room,
   ]);
   if (rm.roomProbe?.key === key && (rm.roomProbe.result || !retry)) return rm.roomProbe.result;
@@ -4298,7 +4341,7 @@ async function probeRoomAgreement(
     result = await probeRoomMap(
       state.engine.veraBin,
       state.engine.ra2Dir,
-      state.user.activeMod,
+      modFolder,
       mapPath,
       Number(mode?.id ?? 1),
       room
@@ -4463,7 +4506,7 @@ async function syncGuestMapAndReady(
           : await probeRoomMap(
               state.engine.veraBin,
               state.engine.ra2Dir,
-              state.user.activeMod,
+              onlineRoomModFolder(),
               safeOfficialMapName,
               modeId
             );
@@ -4490,7 +4533,7 @@ async function syncGuestMapAndReady(
         probeRes = await probeRoomMap(
           state.engine.veraBin,
           state.engine.ra2Dir,
-          state.user.activeMod,
+          onlineRoomModFolder(),
           dl.path,
           modeId
         );
@@ -4971,6 +5014,7 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
   const mapName = String(mapMeta.display_name || mapText(state.activeRoom.mapId).name);
   if (rm.localMapPath) recordRecentMap(rm.localMapPath);
   const backToRoom = !rm.isQuickMatch;
+  const tournament = rm.tournament ?? (rm.isQuickMatch ? 1 : 0);
   if (matchId) {
     const usersArr = Array.isArray(payload.users) ? payload.users : [];
     state.online.resumableMatch = {
@@ -4982,6 +5026,7 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
       mapPath: rm.localMapPath,
       mapName,
       backToRoom,
+      tournament,
     };
   }
   showToast(
@@ -5000,11 +5045,12 @@ async function handleGameStartedEvent(payload: Record<string, unknown>): Promise
     const res = await launchOnlineMatch(
       state.engine.veraBin,
       state.engine.ra2Dir,
-      state.user.activeMod,
+      onlineRoomModFolder(rm.isQuickMatch),
       payload,
       hostOpts,
       rm.localMapPath,
-      backToRoom
+      backToRoom,
+      tournament > 0 ? tournament : undefined
     );
     showToast(
       L(
@@ -5070,13 +5116,14 @@ async function triggerResumeOnlineMatch(): Promise<void> {
     const res = await resumeOnlineMatch(
       state.engine.veraBin,
       state.engine.ra2Dir,
-      state.user.activeMod,
+      onlineRoomModFolder(rmMatch.backToRoom === false || state.online.room.isQuickMatch),
       rmMatch.matchId,
       rmMatch.gameStarted,
       rmMatch.hostOptions,
       rmMatch.pings,
       rmMatch.mapPath,
-      rmMatch.backToRoom ?? !state.online.room.isQuickMatch
+      rmMatch.backToRoom ?? !state.online.room.isQuickMatch,
+      rmMatch.tournament ?? (state.online.room.tournament ?? (state.online.room.isQuickMatch ? 1 : 0))
     );
     state.online.room.activeMatchId = rmMatch.matchId;
     showToast(
@@ -5107,6 +5154,21 @@ async function triggerResumeOnlineMatch(): Promise<void> {
       renderAll();
     }
   }
+}
+
+function getOfficialQuickMatchMaps(): { file: string; name: string }[] {
+  if (state.user.activeMod) return [];
+  const raw = state.engine.liveProbeJson?.quick_match_maps;
+  if (!Array.isArray(raw)) return [];
+  const out: { file: string; name: string }[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const file = typeof item.file === 'string' ? item.file.trim() : '';
+    if (!isSafeBareLogicalMapName(file)) continue;
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : file;
+    out.push({ file, name });
+  }
+  return out;
 }
 
 function applyResolvedQuickMatchSetup(): void {
@@ -5144,19 +5206,31 @@ function applyResolvedQuickMatchSetup(): void {
   rm.localMapProbe = null;
   rm.localMapProbeModeId = null;
 
-  // Deterministic 2P map pick (`seed % count`, docs/en/lobby-protocol.md)
+  // Deterministic 2P map pick (`seed % count`, docs/en/lobby-protocol.md):
+  // Prefer the engine-probed official retail 2-player Battle pool (`quick_match_maps`, matching
+  // in-game `official_duel`) so Launcher and in-game WOL players always share retail maps with
+  // zero map transfer; fall back to eligible local 2P loose maps for older engine binaries.
+  const official2p = getOfficialQuickMatchMaps();
   const local2p = selectQuickMatchLocalMaps({
     localMaps: state.localMaps,
     hdPreviews: state.hdPreviews,
     cardPreviews: state.mapCardPreviews,
   });
-  if (local2p.length > 0) {
+  if (official2p.length > 0) {
+    const picked = official2p[pickQuickMatchMapIndex(paired.seed, official2p.length)];
+    rm.localMapPath = null;
+    rm.officialMapFileName = picked.file;
+    rm.localMapProbe = null;
+    r.mapId = guessFeaturedMapId(picked.name || picked.file);
+  } else if (local2p.length > 0) {
     const picked = local2p[pickQuickMatchMapIndex(paired.seed, local2p.length)];
     rm.localMapPath = picked.path;
+    rm.officialMapFileName = null;
     rm.localMapProbe = null;
     r.mapId = guessFeaturedMapId(picked.name || picked.filename);
   } else {
     rm.localMapPath = null;
+    rm.officialMapFileName = null;
     rm.localMapProbe = null;
     const featured2p = Object.values(MAPS).filter((m) => m.capacity === 2 || m.spawns.length === 2);
     if (featured2p.length > 0) {
@@ -5248,8 +5322,11 @@ async function handleQuickMatchPairing(qmData: {
 
   try {
     if (isHost) {
+      if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson && !state.user.activeMod) {
+        await ensureQuickMatchProbeReady();
+      }
       state.online.room.seed = qmData.seed;
-      const ev = await createLobbyRoom(roomName, 2, '', true, 1);
+      const ev = await createLobbyRoom(roomName, 2, '', true, 1, true);
       applyLobbyEvents(ev);
     } else {
       const ev = await joinPairedQuickMatch(roomName);
@@ -5257,6 +5334,7 @@ async function handleQuickMatchPairing(qmData: {
     }
   } catch (err) {
     state.online.room.isQuickMatch = false;
+    state.online.room.tournament = null;
     showToast(
       L(
         `Quick Match join failed: ${String(err)}`,
@@ -5334,6 +5412,10 @@ function applyLobbyEvents(payload: LobbyEventsPayload): void {
         rm.inRoom = true;
         rm.channelName = chName;
         rm.channelId = String(ch?.id || chName);
+        rm.tournament = ch && ch.tournament !== undefined ? Number(ch.tournament) || 0 : null;
+        if (ch && ch.game_flags !== undefined) {
+          rm.isQuickMatch = (Number(ch.game_flags) & 0x1800) !== 0;
+        }
         rm.members = parsedMembers;
         rm.hostName = hostMem?.name || state.online.nickname || state.user.name;
         rm.isHost = rm.hostName.toLowerCase() === myNick;
@@ -7377,8 +7459,7 @@ function renderTeamMenuOptionsHtml(
   seats: readonly TeamSeatView[],
   mustAlly: boolean,
   maxTeams: number,
-  includeCoreTools = true,
-  placeholder?: string
+  includeCoreTools = true
 ): string {
   const tt = tr().teamTools;
   const refusals = getTeamToolRefusals(seats, mustAlly, maxTeams);
@@ -7386,8 +7467,9 @@ function renderTeamMenuOptionsHtml(
     const ref = refusals[tool];
     return `<option value="${tool}" ${ref ? 'disabled' : ''}>${esc(formatTeamToolLabel(tool, ref))}</option>`;
   };
+  // The list shows its full name, as VERA's own Skirmish page and rooms do.
   return `
-    <option value="" selected disabled>${esc(placeholder || tt.quickTeamSetup)}</option>
+    <option value="" selected disabled>${esc(tt.quickTeamSetup)}</option>
     ${includeCoreTools ? `${opt('starts')}${opt('colors')}${opt('balance')}` : ''}
     <optgroup label="${esc(tt.quickTeamsHeading)}">
       ${TEAM_PRESET_IDS.map((p) => opt(p)).join('')}
@@ -7397,7 +7479,6 @@ function renderTeamMenuOptionsHtml(
 
 function renderSeatMenuOptionsHtml(
   counts: SeatCounts,
-  placeholder?: string,
   extraActions: readonly SeatActionItem[] = []
 ): string {
   const tt = tr().teamTools;
@@ -7407,8 +7488,9 @@ function renderSeatMenuOptionsHtml(
     if (removeIdx >= 0) items.splice(removeIdx, 0, ...extraActions);
     else items.push(...extraActions);
   }
+  // The list shows its full name, as VERA's own Skirmish page and rooms do.
   return `
-    <option value="" selected disabled>${esc(placeholder || tt.bulkSeatActions)}</option>
+    <option value="" selected disabled>${esc(tt.bulkSeatActions)}</option>
     ${items
       .map(
         (item) =>
@@ -7416,6 +7498,12 @@ function renderSeatMenuOptionsHtml(
       )
       .join('')}
   `;
+}
+
+// The team bar's lists always show their name, so each is as wide as that name rather than its
+// longest action (see .name-sized-select): the bar keeps its size as seats fill, close and open.
+function renderNameSizedSelectHtml(id: string, name: string, optionsHtml: string): string {
+  return `<span class="name-sized-select"><span class="name-sized-select-name text-xs" aria-hidden="true">${esc(name)}</span><select id="${id}" class="inline-select h-7 pl-2 text-xs text-[#9ac4ec] cursor-pointer" title="${esc(name)}">${optionsHtml}</select></span>`;
 }
 
 function nextAiNumber(existingNames: readonly string[]): number {
@@ -8719,11 +8807,44 @@ async function refreshLocalCatalogs(): Promise<void> {
 }
 
 let activeEngineProbeSeq = 0;
+let activeEngineProbePromise: Promise<void> | null = null;
 let lastVersionProbedBin: string | null = null;
+
+async function ensureQuickMatchProbeReady(): Promise<void> {
+  if (state.engine.liveProbeJson || !state.engine.veraBin || !isTauriRuntime() || state.user.activeMod) {
+    return;
+  }
+  while (
+    !state.engine.liveProbeJson &&
+    state.engine.probing &&
+    activeEngineProbePromise &&
+    !state.user.activeMod
+  ) {
+    await activeEngineProbePromise;
+  }
+  if (state.engine.liveProbeJson || !state.engine.veraBin || !isTauriRuntime() || state.user.activeMod) {
+    return;
+  }
+  const seq = activeEngineProbeSeq;
+  const probeBin = state.engine.veraBin;
+  const probeLang = state.lang;
+  try {
+    const probe = await runVeraProbe(probeBin, state.engine.ra2Dir, null, null, probeLang);
+    if (seq === activeEngineProbeSeq && !state.user.activeMod && state.engine.veraBin === probeBin) {
+      state.engine.liveProbeJson = probe;
+      if (typeof probe.version === 'string' && !state.engine.versionStr) {
+        state.engine.versionStr = probe.version;
+      }
+    }
+  } catch {
+    // Fall back gracefully if the engine binary cannot be probed right now.
+  }
+}
 
 async function refreshEngineProbe(silent = false): Promise<void> {
   if (!state.engine.veraBin || !isTauriRuntime()) {
     activeEngineProbeSeq += 1;
+    activeEngineProbePromise = null;
     const wasProbing = state.engine.probing;
     state.engine.probing = false;
     lastVersionProbedBin = null;
@@ -8748,7 +8869,8 @@ async function refreshEngineProbe(silent = false): Promise<void> {
   const seq = ++activeEngineProbeSeq;
   const probeBin = state.engine.veraBin;
   const probeLang = state.lang;
-  const binChanged = lastVersionProbedBin !== null && lastVersionProbedBin !== probeBin;
+  const run = (async () => {
+    const binChanged = lastVersionProbedBin !== null && lastVersionProbedBin !== probeBin;
   if (binChanged) {
     state.engine.versionStr = null;
   }
@@ -8823,10 +8945,14 @@ async function refreshEngineProbe(silent = false): Promise<void> {
     if (seq === activeEngineProbeSeq && !silent) showToast(String(err), 'warning');
   } finally {
     if (seq === activeEngineProbeSeq) {
+      activeEngineProbePromise = null;
       state.engine.probing = false;
       renderAll();
     }
   }
+  })();
+  activeEngineProbePromise = run;
+  return run;
 }
 
 function buildAchievementEvalContext(): AchievementEvalContext {
@@ -10236,7 +10362,10 @@ function ensureQuickMatchSearchTimerStarted(): void {
   }
 }
 
+let qmQueueStartSeq = 0;
+
 function stopQuickMatchSearchTimer(): void {
+  qmQueueStartSeq += 1;
   state.qm.searching = false;
   state.qm.elapsed = 0;
   if (state.qm.timerHandle) {
@@ -10465,10 +10594,17 @@ function renderChrome(): void {
   }
   const orbitCreditsBtn = document.getElementById('orbit-credits-btn') as HTMLButtonElement | null;
   if (orbitCreditsBtn) {
-    orbitCreditsBtn.innerHTML = `<span aria-hidden="true">▶</span><span>${esc(
-      L('Roll Credits', '播放制作人员名单', 'Abspann starten', 'เล่นเครดิต', 'Chạy Danh Sách Đóng Góp')
-    )}</span>`;
-    orbitCreditsBtn.onclick = () => openCreditsRoll();
+    orbitCreditsBtn.classList.toggle('hidden', !creditsUiEnabled);
+    orbitCreditsBtn.classList.toggle('inline-flex', creditsUiEnabled);
+    if (creditsUiEnabled) {
+      orbitCreditsBtn.innerHTML = `<span aria-hidden="true">▶</span><span>${esc(
+        L('Roll Credits', '播放制作人员名单', 'Abspann starten', 'เล่นเครดิต', 'Chạy Danh Sách Đóng Góp')
+      )}</span>`;
+      orbitCreditsBtn.onclick = () => openCreditsRoll();
+    } else {
+      orbitCreditsBtn.innerHTML = '';
+      orbitCreditsBtn.onclick = null;
+    }
   }
   const orbitShowUiBtn = document.getElementById('orbit-show-ui-btn') as HTMLButtonElement | null;
   if (orbitShowUiBtn) {
@@ -11673,9 +11809,9 @@ function renderRoomStudio(stage: HTMLElement): void {
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
       <div class="lg:col-span-7 floating-glass rounded-[5px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
-        <!-- Quiet, uncluttered single-row header bar -->
-        <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-          <div class="flex items-center gap-1 shrink-0">
+        <!-- Quiet, uncluttered header bar: it wraps onto a second row rather than hide tools in a narrow window -->
+        <div id="room-team-bar" class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <div class="flex flex-wrap items-center gap-1">
             <select id="room-teams-sel" ${roomTeamDisabled ? 'disabled' : ''} class="inline-select h-7 w-auto min-w-[5.8rem] pl-2 text-xs font-semibold text-white shrink-0 cursor-pointer ${roomTeamDisabled ? 'opacity-45' : ''}">
               ${roomTeamOptions
                 .map((n) => {
@@ -11703,19 +11839,20 @@ function renderRoomStudio(stage: HTMLElement): void {
             ${roomSharesBases ? `<span class="ml-1 text-[11px] font-mono text-[#5ef0a2] whitespace-nowrap shrink-0">${esc(t.sharedBases)}</span>` : ''}
             ${roomOverStartCap ? `<span class="ml-1 text-[11px] font-mono text-[#fbbf24] whitespace-nowrap shrink-0">${esc(t.tooManyStarts(startsNeeded, roomMapCap))}</span>` : ''}
           </div>
-          <div class="flex items-center gap-0.5 shrink-0">
+          <div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-auto">
             <button id="room-balance-btn" ${!isHost || roomMode.class === 'Cooperative' ? 'disabled' : ''} title="${esc(t.balanceOs)}" class="ghost-action h-7 px-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${!isHost || roomMode.class === 'Cooperative' ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Balance', '平衡', 'Ausgleich', 'จัดสมดุล', 'Cân bằng'))}</button>
             <button id="room-starts-btn" ${!isHost ? 'disabled' : ''} title="${esc(t.teamStarts)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${!isHost ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Starts', '点位', 'Startpos.', 'จุดเกิด', 'Vị trí'))}</button>
             <button id="room-colors-btn" ${!isHost ? 'disabled' : ''} title="${esc(t.teamColors)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${!isHost ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Colors', '配色', 'Farben', 'สีทีม', 'Màu đội'))}</button>
             ${
               isHost
-                ? `<span class="mx-1 h-3.5 w-px bg-[#52a0f2]/20 shrink-0"></span>
-                  <select id="room-team-menu" class="inline-select h-7 w-auto min-w-[5.6rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.quickTeamSetup)}">
-                    ${renderTeamMenuOptionsHtml(roomSeatViews, roomMode.must_ally, roomMode.class === 'Cooperative' ? 0 : 15, false, L('Presets', '快捷分队', 'Vorlagen', 'จัดทีมด่วน', 'Chia đội'))}
-                  </select>
-                  <select id="room-seat-menu" class="inline-select h-7 w-auto min-w-[4.8rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.bulkSeatActions)}">
-                    ${renderSeatMenuOptionsHtml(roomSeatCounts, L('Seats', '座位', 'Plätze', 'ที่นั่ง', 'Chỗ ngồi'))}
-                  </select>`
+                ? `<div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-2">
+                  ${renderNameSizedSelectHtml(
+                    'room-team-menu',
+                    tr().teamTools.quickTeamSetup,
+                    renderTeamMenuOptionsHtml(roomSeatViews, roomMode.must_ally, roomMode.class === 'Cooperative' ? 0 : 15, false)
+                  )}
+                  ${renderNameSizedSelectHtml('room-seat-menu', tr().teamTools.bulkSeatActions, renderSeatMenuOptionsHtml(roomSeatCounts))}
+                </div>`
                 : ''
             }
           </div>
@@ -13043,6 +13180,8 @@ function renderQuickMatch(stage: HTMLElement): void {
   });
 }
 
+let watchLiveCreditsSpotlight: ContributorCredit[] | null = null;
+
 function renderWatchLive(stage: HTMLElement): void {
   const t = tr().watch;
   const ou = tr().onlineUi;
@@ -13050,61 +13189,82 @@ function renderWatchLive(stage: HTMLElement): void {
     ? state.online.liveMatches.map((m) => mapLiveMatchToRoom(m, 'watch'))
     : state.rooms.filter((r) => r.status === 'watch');
   const watchPreviewIdx = buildCurrentMapPreviewIndex();
+  if (creditsUiEnabled && liveRooms.length === 0) {
+    if (!watchLiveCreditsSpotlight) {
+      watchLiveCreditsSpotlight = pickWatchLiveCreditsSpotlight();
+    }
+  } else {
+    watchLiveCreditsSpotlight = null;
+  }
 
   setHtmlPreservingImages(
     stage,
     `
     <div class="shrink-0 mb-3 flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-xl sm:text-2xl font-bold uppercase text-white title-glow leading-none">${esc(t.title)}</h1>
-      <div class="flex items-center gap-2">
-        <button id="watch-header-credits-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer inline-flex items-center gap-1.5">
-          <span aria-hidden="true">▶</span>
-          <span>${esc(L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'))}</span>
-        </button>
-        ${
-          isLiveOnline()
-            ? `${!state.online.connected ? `<button id="watch-signin-btn" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>` : ''}
-               <button id="watch-refresh-btn" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
-            : ''
-        }
-      </div>
+      ${
+        creditsUiEnabled || isLiveOnline()
+          ? `<div class="flex items-center gap-2">
+              ${
+                creditsUiEnabled
+                  ? `<button id="watch-header-credits-btn" type="button" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer inline-flex items-center gap-1.5">
+                      <span aria-hidden="true">▶</span>
+                      <span>${esc(L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'))}</span>
+                    </button>`
+                  : ''
+              }
+              ${
+                isLiveOnline()
+                  ? `${!state.online.connected ? `<button id="watch-signin-btn" class="btn-amber h-8 px-4 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>` : ''}
+                     <button id="watch-refresh-btn" class="btn-steel h-8 px-3 rounded-[2px] text-xs font-semibold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
+                  : ''
+              }
+            </div>`
+          : ''
+      }
     </div>
     ${
       liveRooms.length === 0
-        ? `<div class="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4">
-            <div class="floating-glass rounded-[4px] p-6 sm:p-7 flex flex-col items-center justify-center text-center gap-3.5">
-              <div class="text-base font-bold text-white">${esc(ou.noWatchMatches)}</div>
-              <p class="text-xs text-[#92b8e2] max-w-md">
-                ${esc(
-                  !state.online.connected && isLiveOnline()
-                    ? L(
-                        'Sign in with a VERA 20 000 Online account or join as a guest to discover and spectate live Cloudflare relay matches.',
-                        '请先登录 VERA 20 000 Online 账号或以访客连接，即可查看并实时观战正在进行的 Cloudflare 中继对局。',
-                        'Melde dich mit einem Konto für VERA 20 000 Online an oder tritt als Gast bei, um laufende Cloudflare-Relay-Partien anzusehen.'
-                      ,
-                        'ลงชื่อเข้าใช้บัญชี VERA 20 000 Online หรือเข้าแบบผู้เยี่ยมชมเพื่อค้นหาและรับชมแมตช์สดผ่านรีเลย์ Cloudflare',
-                        'Đăng nhập tài khoản VERA 20 000 Online hoặc vào với tư cách khách để khám phá và xem trực tiếp các trận đấu qua Cloudflare Relay.'
-                      )
-                    : L(
-                        'Whenever a watchable multiplayer match is running on VERA 20 000 Online, it will appear here with one-click VERA20k relay spectating.',
-                        '当有玩家开启允许观战的多人对局时，这里会实时显示并支持一键启动 VERA20k 观战。',
-                        'Sobald ein Mehrspielermatch mit Zuschauerfunktion auf VERA 20 000 Online läuft, erscheint es hier zum direkten Zuschauen.'
-                      ,
-                        'เมื่อมีแมตช์ออนไลน์ที่เปิดให้เข้าชมกำลังแข่งขัน รายการจะแสดงที่นี่และคลิกเดียวเพื่อเปิดชมผ่าน VERA20k ได้ทันที',
-                        'Khi có trận đấu trực tuyến cho phép khán giả đang diễn ra trên VERA 20 000 Online, trận sẽ hiện tại đây để vào xem chỉ với một cú nhấp.'
-                      )
-                )}
-              </p>
-              <div class="flex items-center gap-2">
-                ${
-                  !state.online.connected && isLiveOnline()
-                    ? `<button id="watch-empty-signin" class="btn-amber h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
-                       <button id="watch-empty-guest" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.playAsGuestBtn)}</button>`
-                    : `<button id="watch-empty-refresh" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
-                }
+        ? `<div class="flex-1 min-h-0 overflow-y-auto pr-1">
+            <div id="watch-empty-panel" class="floating-glass rounded-[4px] overflow-hidden">
+              <div class="p-6 sm:p-7 flex flex-col items-center justify-center text-center gap-3.5">
+                <div class="text-base font-bold text-white">${esc(ou.noWatchMatches)}</div>
+                <p class="text-xs text-[#92b8e2] max-w-md">
+                  ${esc(
+                    !state.online.connected && isLiveOnline()
+                      ? L(
+                          'Sign in with a VERA 20 000 Online account or join as a guest to discover and spectate live Cloudflare relay matches.',
+                          '请先登录 VERA 20 000 Online 账号或以访客连接，即可查看并实时观战正在进行的 Cloudflare 中继对局。',
+                          'Melde dich mit einem Konto für VERA 20 000 Online an oder tritt als Gast bei, um laufende Cloudflare-Relay-Partien anzusehen.'
+                        ,
+                          'ลงชื่อเข้าใช้บัญชี VERA 20 000 Online หรือเข้าแบบผู้เยี่ยมชมเพื่อค้นหาและรับชมแมตช์สดผ่านรีเลย์ Cloudflare',
+                          'Đăng nhập tài khoản VERA 20 000 Online hoặc vào với tư cách khách để khám phá và xem trực tiếp các trận đấu qua Cloudflare Relay.'
+                        )
+                      : L(
+                          'Whenever a watchable multiplayer match is running on VERA 20 000 Online, it will appear here with one-click VERA20k relay spectating.',
+                          '当有玩家开启允许观战的多人对局时，这里会实时显示并支持一键启动 VERA20k 观战。',
+                          'Sobald ein Mehrspielermatch mit Zuschauerfunktion auf VERA 20 000 Online läuft, erscheint es hier zum direkten Zuschauen.'
+                        ,
+                          'เมื่อมีแมตช์ออนไลน์ที่เปิดให้เข้าชมกำลังแข่งขัน รายการจะแสดงที่นี่และคลิกเดียวเพื่อเปิดชมผ่าน VERA20k ได้ทันที',
+                          'Khi có trận đấu trực tuyến cho phép khán giả đang diễn ra trên VERA 20 000 Online, trận sẽ hiện tại đây để vào xem chỉ với một cú nhấp.'
+                        )
+                  )}
+                </p>
+                <div class="flex flex-wrap items-center justify-center gap-2">
+                  ${
+                    !state.online.connected && isLiveOnline()
+                      ? `<button id="watch-empty-signin" class="btn-amber h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.signInBtn)}</button>
+                         <button id="watch-empty-guest" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(ou.playAsGuestBtn)}</button>`
+                      : `<button id="watch-empty-refresh" class="btn-cobalt h-9 px-5 rounded-[2px] text-xs font-bold uppercase cursor-pointer">${esc(tr().engineUi.refreshBtn)}</button>`
+                  }
+                </div>
               </div>
+              ${
+                creditsUiEnabled
+                  ? renderWatchLiveCreditsShowcaseHtml(state.lang, { spotlight: watchLiveCreditsSpotlight ?? undefined })
+                  : ''
+              }
             </div>
-            ${renderWatchLiveCreditsShowcaseHtml(state.lang)}
           </div>`
         : `<div class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-5 overflow-y-auto flex-1 min-h-0 lg:max-h-[860px] pr-1 content-start">
             ${liveRooms
@@ -13207,6 +13367,10 @@ function renderWatchLive(stage: HTMLElement): void {
     void performSignIn({ mode: 'guest', nickname: state.user.name });
   });
   const doRefresh = () => {
+    if (creditsUiEnabled && liveRooms.length === 0) {
+      watchLiveCreditsSpotlight = pickWatchLiveCreditsSpotlight();
+      renderWatchLive(stage);
+    }
     if (state.online.connected) {
       if (!state.online.catalog) {
         state.online.catalogLastFailedMs = 0;
@@ -15841,6 +16005,9 @@ function renderModsProbe(stage: HTMLElement): void {
   stage.querySelectorAll<HTMLButtonElement>('[data-select-mod]').forEach((b) => {
     b.onclick = () => {
       state.user.activeMod = b.dataset.selectMod || null;
+      if (state.user.activeMod && isQuickMatchQueued()) {
+        leaveQuickMatchQueueIfActive(true);
+      }
       state.engine.liveProbeJson = null;
       state.campaign.search = '';
       void persistConfig();
@@ -16561,8 +16728,9 @@ function renderSkirmishPreview(stage: HTMLElement): void {
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
       <!-- LEFT COLUMN: CLEAN ROSTER BOARD (mirrors Active Room) -->
       <div class="lg:col-span-7 floating-glass rounded-[5px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
-        <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-          <div class="flex items-center gap-1 shrink-0">
+        <!-- Wraps onto a second row rather than hide tools in a narrow window, as the room's bar does -->
+        <div id="sk-team-bar" class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <div class="flex flex-wrap items-center gap-1">
             <select id="sk-teams-sel" ${isFfaMode ? 'disabled' : ''} class="inline-select h-7 w-auto min-w-[5.8rem] pl-2 text-xs font-semibold text-white shrink-0 cursor-pointer ${isFfaMode ? 'opacity-45' : ''}">
               ${teamCountOptions
                 .map((n) => {
@@ -16585,17 +16753,18 @@ function renderSkirmishPreview(stage: HTMLElement): void {
             <button id="sk-add-ai" ${sk.seats.length >= maxSeats ? 'disabled' : ''} class="ghost-action h-7 px-2 text-xs font-medium text-[#7ec6ff] whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length >= maxSeats ? 'opacity-35 cursor-not-allowed' : ''}">${esc(eu.addAiBtn)}</button>
             <span class="text-[11px] font-mono ${skExtraSpawns ? 'text-[#5ef0a2]' : 'text-[#6a90b8]'} whitespace-nowrap shrink-0 pl-1" title="${esc(skExtraSpawns ? L(`Beyond ${mapWaypoints} map waypoints — extra AIs auto-spawn across open map space`, `已超出地图 ${mapWaypoints} 个出生点，超出 AI 将由引擎自动分配空地出生`, `Über ${mapWaypoints} Karten-Startpunkte hinaus — zusätzliche KIs starten automatisch auf freiem Gelände`, `เกินจำนวนจุดเกิดของแผนที่ (${mapWaypoints} จุด) — AI ส่วนเกินจะสุ่มเกิดบนพื้นที่ว่างอัตโนมัติ`, `Vượt quá ${mapWaypoints} điểm xuất phát của bản đồ — AI dư sẽ tự xuất hiện ở vùng đất trống`) : '')}">${sk.seats.length}/${maxSeats}</span>
           </div>
-          <div class="flex items-center gap-0.5 shrink-0">
+          <div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-auto">
             <button id="sk-balance-btn" ${sk.seats.length < 2 || isFfaMode ? 'disabled' : ''} title="${esc(tr().teamTools.balanceTeams)}" class="ghost-action h-7 px-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length < 2 || isFfaMode ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Balance', '平衡', 'Ausgleich', 'จัดสมดุล', 'Cân bằng'))}</button>
             <button id="sk-starts-btn" ${sk.seats.length < 2 ? 'disabled' : ''} title="${esc(rTr.teamStarts)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length < 2 ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Starts', '点位', 'Startpos.', 'จุดเกิด', 'Vị trí'))}</button>
             <button id="sk-colors-btn" ${teamsInUse(skSeatViews).length < 2 ? 'disabled' : ''} title="${esc(rTr.teamColors)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${teamsInUse(skSeatViews).length < 2 ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Colors', '配色', 'Farben', 'สีทีม', 'Màu đội'))}</button>
-            <span class="mx-1 h-3.5 w-px bg-[#52a0f2]/20 shrink-0"></span>
-            <select id="sk-team-menu" class="inline-select h-7 w-auto min-w-[5.6rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.quickTeamSetup)}">
-              ${renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true, L('Presets', '快捷分队', 'Vorlagen', 'จัดทีมด่วน', 'Chia đội'))}
-            </select>
-            <select id="sk-seat-menu" class="inline-select h-7 w-auto min-w-[4.8rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.bulkSeatActions)}">
-              ${renderSeatMenuOptionsHtml(skSeatCounts, L('Seats', '座位', 'Plätze', 'ที่นั่ง', 'Chỗ ngồi'), skExtraSeatActions)}
-            </select>
+            <div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-2">
+              ${renderNameSizedSelectHtml(
+                'sk-team-menu',
+                tr().teamTools.quickTeamSetup,
+                renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true)
+              )}
+              ${renderNameSizedSelectHtml('sk-seat-menu', tr().teamTools.bulkSeatActions, renderSeatMenuOptionsHtml(skSeatCounts, skExtraSeatActions))}
+            </div>
           </div>
         </div>
 
@@ -17509,6 +17678,7 @@ async function takeOverBotLobby(): Promise<void> {
     stagingDigest: state.online.room.stagingDigest,
     seed: state.online.room.seed,
     isQuickMatch: state.online.room.isQuickMatch,
+    tournament: state.online.room.tournament,
   };
   const prevActiveRoom = {
     gameModeId: state.activeRoom.gameModeId,
@@ -17540,6 +17710,7 @@ async function takeOverBotLobby(): Promise<void> {
       state.online.room.stagingDigest = prevOnlineRoom.stagingDigest;
       state.online.room.seed = prevOnlineRoom.seed;
       state.online.room.isQuickMatch = prevOnlineRoom.isQuickMatch;
+      state.online.room.tournament = prevOnlineRoom.tournament;
       state.activeRoom.gameModeId = prevActiveRoom.gameModeId;
       state.activeRoom.modeId = prevActiveRoom.modeId;
       state.activeRoom.mode = prevActiveRoom.mode;
@@ -17565,6 +17736,7 @@ async function takeOverBotLobby(): Promise<void> {
   state.activeRoom.queue = [];
   state.activeRoom.spectatorQueue = [];
   state.online.room.isQuickMatch = false;
+  state.online.room.tournament = 0;
   state.online.room.localMapProbe = null;
   state.online.room.localMapProbeModeId = null;
   state.online.room.officialRuleset = null;
@@ -18270,7 +18442,21 @@ function toggleQuickMatch(): void {
         .catch(() => {});
       return;
     }
+    if (state.user.activeMod) {
+      showToast(
+        L(
+          'Quick Match plays the original game. Select Original YR (No Mod) in Mods first, then try again.',
+          '快速匹配仅使用原版游戏。请先在“模组”中选择原版尤里的复仇（无模组），然后重试。',
+          'Schnellspiel spielt das Originalspiel. Wähle zuerst Original-YR (Kein Mod) unter Mods und versuche es erneut.',
+          'จับคู่ด่วนใช้เกมต้นฉบับเท่านั้น กรุณาเลือก YR ต้นฉบับ (ไม่มีม็อด) ในหน้าม็อดก่อนแล้วลองอีกครั้ง',
+          'Đấu Nhanh chỉ chơi bản gốc. Hãy chọn YR Gốc (Không Mod) trong mục Mod trước rồi thử lại.'
+        ),
+        'warning'
+      );
+      return;
+    }
     stopQuickMatchSearchTimer();
+    const startSeq = ++qmQueueStartSeq;
     qm.elapsed = 0;
     state.online.qm.statusLines = [
       L(
@@ -18286,14 +18472,32 @@ function toggleQuickMatch(): void {
     renderAll();
     const cou = countryLabelToIndex(qm.country);
     const col = qm.colorIdx;
-    void startQuickMatchQueue(cou, col)
-      .then((ev) => applyLobbyEvents(ev))
-      .catch((err) => {
+    const enterQueue = (): void => {
+      if (startSeq !== qmQueueStartSeq || !state.qm.searching) return;
+      if (state.user.activeMod) {
         stopQuickMatchSearchTimer();
         state.online.qm.inQueue = false;
-        showToast(String(err), 'warning');
         renderAll();
-      });
+        return;
+      }
+      void startQuickMatchQueue(cou, col)
+        .then((ev) => {
+          if (startSeq !== qmQueueStartSeq) return;
+          applyLobbyEvents(ev);
+        })
+        .catch((err) => {
+          if (startSeq !== qmQueueStartSeq) return;
+          stopQuickMatchSearchTimer();
+          state.online.qm.inQueue = false;
+          showToast(String(err), 'warning');
+          renderAll();
+        });
+    };
+    if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson) {
+      void ensureQuickMatchProbeReady().finally(enterQueue);
+    } else {
+      enterQueue();
+    }
     return;
   }
 
@@ -18799,6 +19003,8 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
         randomMapMeta: state.online.room.randomMapMeta,
         stagingDigest: state.online.room.stagingDigest,
         seed: state.online.room.seed,
+        isQuickMatch: state.online.room.isQuickMatch,
+        tournament: state.online.room.tournament,
       };
       const prevActiveRoom = {
         gameModeId: state.activeRoom.gameModeId,
@@ -18821,6 +19027,8 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
       state.activeRoom.ranked = ranked;
       state.activeRoom.queue = [];
       state.activeRoom.spectatorQueue = [];
+      state.online.room.isQuickMatch = false;
+      state.online.room.tournament = 0;
       state.online.room.localMapProbe = null;
       state.online.room.localMapProbeModeId = null;
       state.online.room.seed = Math.floor(Math.random() * 0x7fffffff);
@@ -18839,6 +19047,8 @@ function openCreateRoomModal(opts?: { preselectedMap?: HostMapDraft | null }): v
         applyLobbyEvents(ev);
       } catch (err) {
         if (state.online.room.channelId === prevChannelId) {
+          state.online.room.isQuickMatch = prevOnlineRoom.isQuickMatch;
+          state.online.room.tournament = prevOnlineRoom.tournament;
           state.online.room.localMapPath = prevOnlineRoom.localMapPath;
           state.online.room.officialMapFileName = prevOnlineRoom.officialMapFileName;
           state.online.room.localMapProbe = prevOnlineRoom.localMapProbe;
@@ -20628,9 +20838,11 @@ function openAccountModal(initialTab: SettingsTab = 'install'): void {
           showToast(String(err), 'warning');
         }
       },
-      onOpenCredits: () => {
-        openCreditsRoll();
-      },
+      onOpenCredits: creditsUiEnabled
+        ? () => {
+            openCreditsRoll();
+          }
+        : undefined,
       onAfterSave: () => {
         if (!state.engine.ra2Dir) {
           state.engine.ra2Valid = false;
@@ -20922,17 +21134,21 @@ function openCommandPalette(): void {
       hint: L('Visual', '视图', 'Ansicht', 'มุมมอง', 'Hiển thị'),
       fn: () => { closeModal(); togglePlanetView(); },
     },
-    {
-      label: L(
-        'Watch VERA20K Orbital Credits Roll',
-        '观看 VERA20K 轨道制作人员滚动名单',
-        'VERA20K Orbitalen Abspann ansehen',
-        'ชมเครดิตผู้พัฒนา VERA20K เหนือวงโคจร',
-        'Xem Danh Sách Đóng Góp Quỹ Đạo VERA20K'
-      ),
-      hint: L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'),
-      fn: () => { openCreditsRoll(); },
-    },
+    ...(creditsUiEnabled
+      ? [
+          {
+            label: L(
+              'Watch VERA20K Orbital Credits Roll',
+              '观看 VERA20K 轨道制作人员滚动名单',
+              'VERA20K Orbitalen Abspann ansehen',
+              'ชมเครดิตผู้พัฒนา VERA20K เหนือวงโคจร',
+              'Xem Danh Sách Đóng Góp Quỹ Đạo VERA20K'
+            ),
+            hint: L('Credits', '制作人员', 'Abspann', 'เครดิต', 'Ghi công'),
+            fn: () => { openCreditsRoll(); },
+          },
+        ]
+      : []),
     {
       label: L(
         'Cycle Language (中文 / EN / DE / ไทย / VI)',
@@ -21160,6 +21376,9 @@ function renderAll(): void {
   }
   if (state.subTab !== 'quickmatch') {
     cleanupQuickMatchObservers();
+  }
+  if (state.subTab !== 'watch') {
+    watchLiveCreditsSpotlight = null;
   }
   renderChrome();
   const stage = document.getElementById('main-stage')!;
@@ -21554,7 +21773,108 @@ function stopTelemetryPoll(): void {
   }
 }
 
+// Startup reveal. index.html starts as <html class="app-booting">, which covers the page
+// (styles.css), and the window starts hidden (tauri.conf.json). Boot shows both at once when the
+// first full frame is ready: the saved settings applied and rendered, the pictures in view decoded
+// and the globe drawn. Every wait is capped, so nothing slow holds the launcher back for long.
+const APP_REVEAL_MEDIA_WAIT_MS = 1500;
+/** Some engines decode pictures only for a page on screen; those then appear with the fade. */
+const APP_REVEAL_PICTURE_WAIT_MS = 400;
+/** A saved, valid game folder is confirmed in milliseconds; a first-run search can take long. */
+const APP_REVEAL_INSTALL_WAIT_MS = 800;
+const APP_REVEAL_WINDOW_WAIT_MS = 500;
+const APP_REVEAL_FAILSAFE_MS = 10_000;
+const APP_REVEAL_FADE_MS = 220;
+let appRevealState: 'booting' | 'revealing' | 'revealed' = 'booting';
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/** Resolves after the page has drawn `count` frames, or after `maxMs` if it is not drawing. */
+function afterFrames(count: number, maxMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    window.setTimeout(finish, maxMs);
+    const step = (left: number) => {
+      if (left <= 0) finish();
+      else requestAnimationFrame(() => step(left - 1));
+    };
+    step(count);
+  });
+}
+
+/** Decodes the pictures in view, so they appear with the page instead of a moment after it. */
+function decodeVisibleImages(): Promise<void> {
+  const viewW = window.innerWidth;
+  const viewH = window.innerHeight;
+  const pending: Promise<void>[] = [];
+  for (const img of Array.from(document.querySelectorAll('img'))) {
+    if (!img.getAttribute('src') || typeof img.decode !== 'function') continue;
+    const r = img.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0 || r.bottom <= 0 || r.right <= 0 || r.top >= viewH || r.left >= viewW) {
+      continue;
+    }
+    pending.push(img.decode().catch(() => undefined));
+  }
+  return Promise.all(pending).then(() => undefined);
+}
+
+/** Shows the window and fades the page in. Only the first call does anything. */
+async function revealApp(): Promise<void> {
+  if (appRevealState !== 'booting') return;
+  appRevealState = 'revealing';
+  performance.mark?.('vera:reveal');
+  // The page reveal goes ahead even if the window call fails or never answers; the app then shows
+  // the window by itself.
+  await Promise.race([revealMainWindow().catch(() => undefined), waitMs(APP_REVEAL_WINDOW_WAIT_MS)]);
+  // Let the shown window draw the still covered page once, so the fade starts from a finished frame.
+  await afterFrames(2, 150);
+  const root = document.documentElement;
+  root.classList.add('app-revealing');
+  root.classList.remove('app-booting');
+  menuMusicController.setPaused('booting', false);
+  window.setTimeout(() => {
+    root.classList.remove('app-revealing');
+    appRevealState = 'revealed';
+  }, APP_REVEAL_FADE_MS + 80);
+}
+
+/** Reveals the launcher once the rendered page's pictures and globe are ready, or after a cap. */
+async function revealWhenReady(): Promise<void> {
+  if (appRevealState !== 'booting') return;
+  performance.mark?.('vera:ui-ready');
+  try {
+    const media = Promise.all([
+      document.fonts?.ready,
+      earthCtrl?.whenFirstFrame(),
+      Promise.race([decodeVisibleImages(), waitMs(APP_REVEAL_PICTURE_WAIT_MS)]),
+    ]);
+    await Promise.race([media.catch(() => undefined), waitMs(APP_REVEAL_MEDIA_WAIT_MS)]);
+  } catch {
+    // Showing the launcher matters more than waiting for its pictures.
+  }
+  await revealApp();
+}
+
+/** Boots the launcher; if boot stalls or fails before its reveal, shows what there is instead. */
+function startLauncher(): void {
+  window.setTimeout(() => void revealApp(), APP_REVEAL_FAILSAFE_MS);
+  boot().catch((err: unknown) => {
+    console.error('[boot]', err);
+    void revealApp();
+  });
+}
+
 async function boot(): Promise<void> {
+  performance.mark?.('vera:boot');
+  // The menu music starts with the page instead of under the startup cover.
+  if (appRevealState === 'booting') menuMusicController.setPaused('booting', true);
   launcherWindowFocused = readDocumentFocused();
   // Optional ?lang=de|zh-CN|en and ?view=skirmish|campaign|mods|replays|maps URL params for preview testing
   const params = new URLSearchParams(window.location.search);
@@ -21607,6 +21927,7 @@ async function boot(): Promise<void> {
     if (urlView === 'credits') {
       openCreditsRoll();
     }
+    void revealWhenReady();
     return;
   }
 
@@ -21766,7 +22087,18 @@ async function boot(): Promise<void> {
     creditsRollController.syncMusicDisplay();
   }
 
-  const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
+  const detecting = detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
+  // Without a valid saved game folder, detection searches the disk (on macOS it may also wait for
+  // a folder-access prompt). The launcher then shows itself with the saved settings meanwhile, and
+  // fills the install in when the search ends.
+  let installKnown = false;
+  window.setTimeout(() => {
+    if (installKnown) return;
+    renderAll();
+    void revealWhenReady();
+  }, APP_REVEAL_INSTALL_WAIT_MS);
+  const det = await detecting;
+  installKnown = true;
   if (det) {
     if (!state.engine.veraBin && det.veraBin) state.engine.veraBin = det.veraBin;
     if (!state.engine.ra2Dir && det.ra2Dir) state.engine.ra2Dir = det.ra2Dir;
@@ -21777,6 +22109,8 @@ async function boot(): Promise<void> {
   }
   syncAchievementsNow({ notify: false });
   renderAll();
+  // The first render with the saved language, scale, name and install; what follows loads data.
+  void revealWhenReady();
 
   if (isLiveOnline()) {
     const existingLobbyStatus = await fetchLobbyStatus(state.online.lobbyUrl).catch(() => null);
@@ -21834,6 +22168,13 @@ async function boot(): Promise<void> {
 export const __test = {
   state,
   boot,
+  startLauncher,
+  revealApp,
+  revealWhenReady,
+  appRevealState: () => appRevealState,
+  setAppRevealState: (next: typeof appRevealState) => {
+    appRevealState = next;
+  },
   stopTelemetryPoll,
   renderAll,
   setTopSection,
@@ -21900,6 +22241,7 @@ export const __test = {
   creditsRollController,
   openCreditsRoll,
   closeCreditsRoll,
+  setCreditsUiEnabled,
   stopQuickMatchSearchTimer,
   cleanupQuickMatchObservers,
   renderLiveActivityHud,
@@ -21917,5 +22259,5 @@ if (
   typeof window !== 'undefined' &&
   !(window as unknown as { __VERA_DISABLE_AUTOBOOT__?: boolean }).__VERA_DISABLE_AUTOBOOT__
 ) {
-  void boot();
+  startLauncher();
 }

@@ -43,7 +43,7 @@ mod wire;
 pub(crate) use distributed_fire::DistributedFireCandidate;
 pub use pip_fill::rounded_pip_quantity;
 pub(in crate::sim) use type_conversion::LiveTypeStore;
-pub(in crate::sim) use wire::{GameEntityWire, GameEntityWireRef};
+pub use wire::{GameEntityWire, GameEntityWireRef};
 
 use crate::sim::object_fall::ObjectFallState;
 
@@ -996,12 +996,6 @@ pub struct Seldom {
     /// [`CrushImmunity`]: crate::sim::deploy::CrushImmunity
     #[serde(default)]
     pub(crate) native_crush_immunity: crate::sim::deploy::CrushImmunity,
-    /// Unit `+0x6D1`, the unload latch `miner::refinery_dock` sets while the
-    /// harvester unloads. [`Miner`](crate::sim::miner::Miner) owns the record
-    /// and the snapshot/hash bit; this is the Unit byte the no-store readers
-    /// consult, written together with the record.
-    #[serde(skip)]
-    pub(crate) unload_active: crate::sim::miner::UnloadLatch,
     /// The image a harvester shows while it unloads, an [`UnloadImage`] that
     /// `miner::refinery_dock` owns.
     ///
@@ -1320,6 +1314,11 @@ pub(crate) fn clear_legacy_miner_decode() {
 }
 
 impl GameEntity {
+    /// The type's signed `Sight=` in cells, as this object carries it.
+    pub fn sight_range(&self) -> i32 {
+        self.seldom.sight.range()
+    }
+
     /// Read-only Phobos shield state for presentation. Construction and the
     /// shield owner retain simulation-side mutation authority.
     pub fn shield(&self) -> Option<&crate::sim::shield::ShieldState> {
@@ -1543,7 +1542,7 @@ impl GameEntity {
     }
 
     /// Mutations remain on the shared ammo owner, rather than a caller's copy.
-    pub(crate) fn ammo_mut(&mut self) -> Option<&mut TechnoAmmo> {
+    pub fn ammo_mut(&mut self) -> Option<&mut TechnoAmmo> {
         self.seldom.ammo.as_mut()
     }
 
@@ -1780,7 +1779,8 @@ impl GameEntity {
             .map_or(0, crate::sim::cloak_disguise::CloakRuntime::building_stage)
     }
 
-    pub(crate) fn door_phase(&self) -> crate::sim::door::DoorPhase {
+    /// The building door's phase.
+    pub fn door_phase(&self) -> crate::sim::door::DoorPhase {
         self.seldom.door.phase()
     }
 
@@ -1793,7 +1793,7 @@ impl GameEntity {
         self.seldom.door.timer_fields()
     }
 
-    pub(crate) fn open_door(&mut self, ticks: u32, frame: u32) {
+    pub fn open_door(&mut self, ticks: u32, frame: u32) {
         self.seldom.door.open(ticks, frame);
     }
 
@@ -2067,7 +2067,7 @@ impl GameEntity {
     }
 
     /// Constructor House identity, preserved across ownership transfers and load.
-    pub(crate) fn initial_owner(&self) -> InternedId {
+    pub fn initial_owner(&self) -> InternedId {
         self.seldom.initial_owner
     }
 
@@ -2285,13 +2285,13 @@ impl GameEntity {
         self.cloak.as_deref_mut()
     }
 
-    pub(crate) fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
+    pub fn install_cloak(&mut self, cloak: Option<Box<CloakRuntime>>) {
         let _ = self.note_names();
         self.cloak = cloak;
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn take_cloak(&mut self) -> Option<Box<CloakRuntime>> {
+    pub fn take_cloak_for_test(&mut self) -> Option<Box<CloakRuntime>> {
         let _ = self.note_names();
         self.cloak.take()
     }
@@ -2339,7 +2339,7 @@ impl GameEntity {
     }
 
     /// AbstractClass+10, the native UniqueID.
-    pub(crate) fn native_unique_id(&self) -> i32 {
+    pub fn native_unique_id(&self) -> i32 {
         self.seldom.native_unique_id
     }
 
@@ -2440,7 +2440,7 @@ impl GameEntity {
         self.mark_nominal_survivor();
     }
 
-    pub(crate) fn set_native_unique_id_for_test(&mut self, native_unique_id: i32) {
+    pub fn set_native_unique_id_for_test(&mut self, native_unique_id: i32) {
         self.seldom.native_unique_id = native_unique_id;
     }
 
@@ -2579,12 +2579,6 @@ impl GameEntity {
     /// zeroed handler state every mission transition writes) — the only
     /// writers are the FSM commit and the zeroing transitions, so anything
     /// else is a logic error surfaced by the dispatch-time debug assert.
-    /// Unit `+0x6D1`: the unload latch, kept in step with the `Miner` record's
-    /// snapshot/hash bit by [`MinerStore`](crate::sim::miner::MinerStore) writes.
-    pub fn unload_active(&self) -> bool {
-        self.seldom.unload_active.is_active()
-    }
-
     pub fn miner_state(
         &self,
         miner: Option<&crate::sim::miner::Miner>,
@@ -2815,7 +2809,6 @@ impl GameEntity {
                 ),
                 crushable_facts: Default::default(),
                 native_crush_immunity: Default::default(),
-                unload_active: crate::sim::miner::UnloadLatch::default(),
                 display_type_override: Default::default(),
                 capture_infantry_type_index: crate::sim::world::CapturedInfantryType::constructed(),
                 idle_wander: Default::default(),
@@ -2919,7 +2912,7 @@ impl GameEntity {
         self.fall.falling()
     }
 
-    pub(crate) fn was_dropped_as_bomb(&self) -> bool {
+    pub fn was_dropped_as_bomb(&self) -> bool {
         self.fall.dropped_as_bomb()
     }
 
@@ -3027,7 +3020,7 @@ impl GameEntity {
     }
 
     /// DropAsBomb5F416A/71 writes neither Location nor FallRate nor +84.
-    pub(crate) fn begin_bomb_fall(&mut self) {
+    pub fn begin_bomb_fall(&mut self) {
         self.fall.begin_bomb();
     }
 
@@ -3043,7 +3036,7 @@ impl GameEntity {
         self.fall.drop_parachute_as_bomb();
     }
 
-    pub(crate) fn finish_fall(&mut self) {
+    pub fn finish_fall(&mut self) {
         if self.fall.falling() {
             self.fall.finish();
         }
@@ -3200,7 +3193,7 @@ impl GameEntity {
 
     /// Wave (0x75F3F3) and area damage (0x4899F1) both require a live,
     /// cell-marked object outside limbo with positive health.
-    pub(crate) fn is_live_on_map(&self) -> bool {
+    pub fn is_live_on_map(&self) -> bool {
         self.lifecycle.object_alive()
             && self.lifecycle.cell_marked()
             && !self.lifecycle.in_limbo()
@@ -3220,7 +3213,7 @@ impl GameEntity {
     /// `TechnoClass::AI_Update`'s `+0xC4` increment (`0x006FA646`) once per
     /// visit. A sleeping building's relight sample (`0x00450A47`) is current
     /// (`BuildingArt::tint_sample_is_current`), which its visits keep as it is.
-    pub(crate) fn settle_sleep(&mut self, owed: u32) {
+    pub fn settle_sleep(&mut self, owed: u32) {
         self.mission.add_owed_ai_visits(owed);
     }
 
@@ -3792,5 +3785,36 @@ mod legacy_manager_cache {
         fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
             Ok(None)
         }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl GameEntity {
+    /// The infantry state (fear, prone) a fixture reads.
+    pub fn infantry_for_test(&self) -> Option<crate::sim::infantry::InfantryRuntime> {
+        self.infantry
+    }
+
+    /// The infantry state a fixture stages.
+    pub fn infantry_mut_for_test(&mut self) -> Option<&mut crate::sim::infantry::InfantryRuntime> {
+        self.infantry.as_mut()
+    }
+
+    /// The scenario line's two recruitment bytes, as the authored object's
+    /// construction stores them.
+    pub fn author_recruitable_for_test(&mut self, recruitable_a: bool, recruitable_b: bool) {
+        self.seldom
+            .base_defense_response
+            .author_recruitable(recruitable_a, recruitable_b)
+    }
+
+    /// The spotlight this carrier keeps, if any.
+    pub fn building_light_for_test(&self) -> Option<u64> {
+        self.building.building_light.light()
+    }
+
+    /// [`Self::firepower_multiplier`] for a fixture's assertion.
+    pub fn firepower_multiplier_for_test(&self) -> crate::util::native_x87::NativeF64Bits {
+        self.firepower_multiplier()
     }
 }

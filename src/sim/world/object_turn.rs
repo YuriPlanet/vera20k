@@ -80,7 +80,7 @@ use crate::sim::world::world_spawn::entity_object_type;
 /// so large per-tick vectors retain heap capacity across ticks instead of
 /// triggering `malloc`/`madvise` churn every frame. Never serialized or hashed.
 #[derive(Default)]
-pub(crate) struct PassScratch {
+pub struct PassScratch {
     initial_logic: Vec<u64>,
     initial_slots: Vec<Option<crate::sim::entity_store::EntitySlot>>,
     non_entities: Vec<u64>,
@@ -629,7 +629,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &mut self.houses,
                 &mut self.map,
                 &mut self.dirty_cells,
@@ -844,7 +844,7 @@ impl Simulation {
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 &sim.map.path_grid,
@@ -918,7 +918,7 @@ impl Simulation {
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 &sim.map.path_grid,
@@ -991,7 +991,7 @@ impl Simulation {
     /// live object turns, or the tube turn that replaces it. This exposes no
     /// alternate physics or callback loop.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn process_ground_locomotor_for_test(
+    pub fn process_ground_locomotor_for_test(
         &mut self,
         id: u64,
         rules: Option<&RuleSet>,
@@ -1374,6 +1374,7 @@ impl Simulation {
             }
             let continued = begin_track_end_continuation(
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &mut sim.substrate.call_follow_ups,
                 &sim.substrate.voxel_anims,
                 &sim.interner,
@@ -1597,7 +1598,7 @@ impl Simulation {
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 &sim.map,
                 &sim.ares_firestorm,
@@ -1669,7 +1670,7 @@ impl Simulation {
                         &world.fog,
                         &world.house_alliances,
                         &world.active_wave_links,
-                        &world.team_script_vm,
+                        &*world.team_script_vm,
                         &world.houses,
                         world.map.zone_grid.as_ref(),
                         world.map.path_grid.as_deref(),
@@ -1709,7 +1710,7 @@ impl Simulation {
                         &world.fog,
                         &world.house_alliances,
                         &world.active_wave_links,
-                        &world.team_script_vm,
+                        &*world.team_script_vm,
                         &world.houses,
                         world.map.zone_grid.as_ref(),
                         world.map.path_grid.as_deref(),
@@ -1889,7 +1890,7 @@ impl Simulation {
                     alliances: &self.house_alliances,
                     object_custom_sounds: &self.object_custom_sounds,
                     active_wave_links: &self.active_wave_links,
-                    teams: &self.team_script_vm,
+                    teams: &*self.team_script_vm,
                     houses: &self.houses,
                     zone_grid: self.map.zone_grid.as_ref(),
                     resolved_terrain: self.map.resolved_terrain.as_ref(),
@@ -1902,7 +1903,7 @@ impl Simulation {
                     ext_modules: &self.ext_modules,
                     module_mission_step_active: self
                         .trigger_runtime
-                        .module_decides(vera20k_wasm_ext::decide::EVENT_MISSION_STEP),
+                        .module_decides(vera20k_wasm_ext_abi::decide::EVENT_MISSION_STEP),
                     overlay_registry,
                     idle_sleep: &self.idle_sleep,
                     scan_batch: self.scan_batch.as_ref(),
@@ -1958,7 +1959,7 @@ impl Simulation {
                 &self.terrain_objects,
                 &self.session,
                 &self.house_alliances,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 &self.map,
                 &self.trigger_runtime,
@@ -2225,7 +2226,7 @@ impl Simulation {
                                             fog: &self.fog,
                                             alliances: &self.house_alliances,
                                             active_wave_links: &self.active_wave_links,
-                                            teams: &self.team_script_vm,
+                                            teams: &*self.team_script_vm,
                                             houses: &self.houses,
                                             scan_batch: &mut self.scan_batch,
                                             terrain: self.map.resolved_terrain.as_ref(),
@@ -2357,7 +2358,7 @@ impl Simulation {
                             debug_tools: &self.debug_tools,
                             fog: &self.fog,
                             alliances: &self.house_alliances,
-                            teams: &self.team_script_vm,
+                            teams: &*self.team_script_vm,
                             houses: &self.houses,
                             resolved_terrain: self.map.resolved_terrain.as_ref(),
                             path_grid: self.map.path_grid.as_deref(),
@@ -2376,7 +2377,7 @@ impl Simulation {
                             ),
                             module_path_found_active: self
                                 .trigger_runtime
-                                .module_decides(vera20k_wasm_ext::decide::EVENT_PATH_FOUND),
+                                .module_decides(vera20k_wasm_ext_abi::decide::EVENT_PATH_FOUND),
                             structure_navigation_cells: &self.map.structure_navigation_cells,
                             rules,
                             dummy: &dummy,
@@ -2502,7 +2503,7 @@ impl Simulation {
                             alliances: &self.house_alliances,
                             active_wave_links: &self.active_wave_links,
                             object_custom_sounds: &self.object_custom_sounds,
-                            teams: &self.team_script_vm,
+                            teams: &*self.team_script_vm,
                             houses: &self.houses,
                             zone_grid: self.map.zone_grid.as_ref(),
                             resolved_terrain: self.map.resolved_terrain.as_ref(),
@@ -2911,7 +2912,7 @@ impl Simulation {
         {
             let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::COMBAT);
             let (kills, fallen) = self.kill_witnesses.take();
-            crate::sim::vera_commander::credit_witnessed_kills(
+            crate::sim::commander_bridge::credit_witnessed_kills(
                 &self.substrate.entities,
                 &self.interner,
                 &self.house_alliances,
@@ -3068,7 +3069,7 @@ fn visit_live_object(
         &sim.house_alliances,
         &sim.active_wave_links,
         &sim.object_custom_sounds,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         &sim.idle_sleep,
         sim.map.resolved_terrain.as_ref(),
@@ -3600,6 +3601,7 @@ impl Simulation {
             try_end_piggyback(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
@@ -3765,7 +3767,7 @@ impl Simulation {
                     &sim.interner,
                     &sim.terrain_objects,
                     &sim.session,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     sim.map.resolved_terrain.as_ref(),
                     stable_id,
                     rules,
@@ -3815,7 +3817,7 @@ impl Simulation {
                     &mut sim.scenario_rng,
                     &sim.fog,
                     &sim.house_alliances,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     &sim.houses,
                     &sim.map,
                     &sim.ares_firestorm,

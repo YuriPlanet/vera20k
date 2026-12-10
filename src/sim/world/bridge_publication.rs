@@ -7,7 +7,7 @@
 //! separately required before the bridge mechanism can close.
 
 use super::*;
-use crate::map::cell_index::NativeCellIdentity as Cell;
+pub use crate::map::cell_index::NativeCellIdentity as Cell;
 use crate::sim::bridge_state::Phase;
 use crate::sim::bridge_state::publication::{self, BridgePublicationHost, CellCoord};
 use crate::sim::bridge_state::ramp_repair::Family;
@@ -34,7 +34,7 @@ mod occupants;
 #[path = "bridge_ordinary_publication.rs"]
 mod ordinary_publication;
 
-pub(crate) use ordinary_publication::repair_from_engineer;
+pub use ordinary_publication::{LiveOrdinary, repair_from_engineer};
 
 use crate::sim::world::cell_content::cell_overlay;
 #[cfg(test)]
@@ -42,15 +42,11 @@ pub(in crate::sim::world) use ordinary_publication::tests::{
     ready_engineer, ready_repair_fixture, repair_frame,
 };
 
-#[cfg(all(test, tests_sim_world_a_b))]
-#[path = "bridge_pavement_publication_tests.rs"]
-mod pavement_tests;
-
 #[cfg(test)] // shared by test groups
 #[path = "bridge_publication_tests.rs"]
 mod tests;
 
-pub(super) struct BodyResult {
+pub struct BodyResult {
     pub returned: bool,
     pub collapsed: bool,
 }
@@ -67,7 +63,7 @@ impl BodyResult {
 impl BridgeDamageDrivers<'_> {
     /// Each damage step reports the collapse it caused, borrowing the driver's
     /// live effects for just that step.
-    pub(super) fn publication(&mut self) -> LivePublication<'_> {
+    pub fn publication(&mut self) -> LivePublication<'_> {
         LivePublication {
             sim: self.sim,
             rules: self.rules,
@@ -145,15 +141,15 @@ impl LivePublication<'_> {
     }
 }
 
-pub(super) struct LivePublication<'a> {
-    sim: &'a mut Simulation,
-    rules: &'a RuleSet,
-    collapsed: bool,
-    frame_effects: FrameEffects<'a>,
+pub struct LivePublication<'a> {
+    pub sim: &'a mut Simulation,
+    pub rules: &'a RuleSet,
+    pub collapsed: bool,
+    pub frame_effects: FrameEffects<'a>,
 }
 
 impl LivePublication<'_> {
-    fn terrain(&self) -> &ResolvedTerrainGrid {
+    pub fn terrain(&self) -> &ResolvedTerrainGrid {
         self.sim
             .map
             .resolved_terrain

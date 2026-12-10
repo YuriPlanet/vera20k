@@ -659,7 +659,7 @@ impl Simulation {
     /// grid beside the simulation seeds it here once; after that the installed
     /// grid (and any republish of it) wins over the fixture's copy.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn install_fixture_path_grid(&mut self, path_grid: Option<&PathGrid>) {
+    pub fn install_fixture_path_grid(&mut self, path_grid: Option<&PathGrid>) {
         install_fixture_path_grid(&mut self.map.path_grid, path_grid)
     }
 }
@@ -668,7 +668,7 @@ impl Simulation {
 /// grid beside the simulation seeds it here once; after that the installed
 /// grid (and any republish of it) wins over the fixture's copy.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn install_fixture_path_grid(
+pub fn install_fixture_path_grid(
     path_grid_slot: &mut Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
     path_grid: Option<&PathGrid>,
 ) {

@@ -201,6 +201,7 @@ pub(crate) fn ares_hunter_seeker_resume(
     let _ = mission_queue_exact(
         &substrate.occupancy,
         &mut substrate.entities,
+        &mut substrate.miners,
         interner,
         houses,
         map.resolved_terrain.as_ref(),
@@ -360,7 +361,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.session,
                 &self.fog,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 self.map.resolved_terrain.as_ref(),
                 id,
                 cell,
@@ -1320,7 +1321,7 @@ mod tests {
                     &sim.substrate.entities,
                     &sim.session,
                     &sim.fog,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     sim.map.resolved_terrain.as_ref(),
                     1,
                     cell

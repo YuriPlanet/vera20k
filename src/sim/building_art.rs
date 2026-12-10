@@ -511,7 +511,11 @@ impl Simulation {
         let first_opening = !entity.building_art.actually_placed;
         let owner = entity.owner();
         let cell = (entity.position.rx(), entity.position.ry());
-        let refinery = object.refinery;
+        // Phobos `Refinery.UseNormalActiveAnim=`: its `Place` hook 0x445FE4
+        // jumps to 0x446183, the ordinary opening fill, so a refinery with the
+        // key takes no storage-tier slot here.
+        let refinery =
+            object.refinery && !(rules.phobos() && object.refinery_use_normal_active_anim(rules));
         let powered = Self::anim_power_policy(object, entity, rules);
         let damaged = requested_damage_state(
             entity.health,
@@ -2821,13 +2825,13 @@ mod body_tests {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn slot_test_fixture() -> (Simulation, RuleSet, u64) {
+pub fn slot_test_fixture() -> (Simulation, RuleSet, u64) {
     slot_test_fixture_with("")
 }
 
 /// [`slot_test_fixture`] with more keys on the building's rules section.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn slot_test_fixture_with(building_rules: &str) -> (Simulation, RuleSet, u64) {
+pub fn slot_test_fixture_with(building_rules: &str) -> (Simulation, RuleSet, u64) {
     use crate::rules::{art_data::ArtRegistry, ini_parser::IniFile};
     let art_ini = IniFile::from_str(
         "[B]\nActiveAnim=N\nActiveAnimDamaged=D\nActiveAnimGarrisoned=G\n[N]\nLoopCount=-1\nRate=150\nRandomRate=450,150\nStopSound=OLDSTOP\n[D]\nLoopCount=-1\nRate=300\nRandomRate=900,300\n[G]\nLoopCount=-1\nRate=450\n",

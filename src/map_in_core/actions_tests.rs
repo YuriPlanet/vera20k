@@ -23,7 +23,7 @@ fn waypoint_cue_retail_beacon_binds_and_constructs_through_the_shared_asset_root
     rules.bind_scheduler_anim_assets(&roots, &assets, "TEM", "TEMPERATE");
     let mut sim = crate::sim::world::Simulation::with_seed(31);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    sim.session
+    sim.session_mut_for_test()
         .install_waypoints(&std::collections::HashMap::from([(
             1,
             crate::map::waypoints::Waypoint {

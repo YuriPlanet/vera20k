@@ -106,7 +106,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::temporal::temporal_release_chain_no_idle;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -494,7 +494,7 @@ impl Simulation {
                     &mut self.trigger_effects,
                     &mut self.sound_events,
                     &self.projectiles,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &mut self.houses,
                     &mut self.reveal_viewers,
                     &mut self.map,
@@ -530,7 +530,7 @@ impl Simulation {
                 &self.session,
                 &self.debug_tools,
                 &mut self.scenario_rng,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &mut self.houses,
                 self.map.zone_grid.as_ref(),
                 self.map.path_grid.as_deref(),
@@ -753,7 +753,7 @@ fn mplayer_defeated(
     trigger_effects: &mut FrameChannel<crate::sim::trigger_runtime::TriggerEffect>,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     reveal_viewers: &mut RevealViewers,
     map: &mut WorldMap,
@@ -1022,11 +1022,13 @@ pub fn network_match_winners(
     )
 }
 
-/// VERA: a network match in which every human watches, as VERA's room
-/// starts while two or more AI play: no House is a human's but an
-/// observer's. gamemd's rooms never start one.
-pub(crate) fn network_ai_alone(session: &ScenarioSession, houses: &Houses) -> bool {
-    session.execution_topology().is_lockstep()
+/// VERA: a match in which every human watches while two or more AI play, as
+/// VERA's network room starts one and the Skirmish page does for a player
+/// who picks Observer: no House is a human's but an observer's. gamemd
+/// never starts one. Offline it takes an observer: a single-player match
+/// whose one human House is no observer's is never one.
+pub(crate) fn only_ai_play(session: &ScenarioSession, houses: &Houses) -> bool {
+    (session.execution_topology().is_lockstep() || !session.observer_houses().is_empty())
         && !houses.order().iter().any(|owner| {
             !session.is_observer_house(*owner)
                 && houses.get(owner).is_some_and(|house| house.is_human())
@@ -1072,8 +1074,7 @@ fn multiplayer_decision(
     });
     // VERA: in a match only AI play, no human's defeat ends it; it ends
     // when one side is left.
-    if !all_allied && alive.len() != 1 && (living_humans != 0 || network_ai_alone(session, houses))
-    {
+    if !all_allied && alive.len() != 1 && (living_humans != 0 || only_ai_play(session, houses)) {
         return None;
     }
     // 0x004FC5DD/5EC: both class virtuals return true only for Cooperative
@@ -1636,7 +1637,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_firestorm,
@@ -1764,7 +1765,7 @@ pub(crate) fn house_type_is_civilian(
 /// `SetOriginalOwnerToCivilian` (`0x00472341`), AnimClass::AI's
 /// MakeInfantry owner (`0x004249A7`), `CheckAutoSellOrCivilian`
 /// (`0x0045823D`) and FreeSlaves (`0x006B0B0B`).
-pub(crate) fn civilian_side_house(
+pub fn civilian_side_house(
     interner: &StringInterner,
     houses: &Houses,
     rules: &RuleSet,
@@ -1779,7 +1780,7 @@ pub(crate) fn civilian_side_house(
 /// The last house in HouseClass::Array order whose type is of the
 /// `Civilian` side: original RA2's AI trigger condition 7 walks the whole
 /// array and keeps the last match (game.exe `0x0041CF13..0x0041CF3A`).
-pub(crate) fn last_civilian_side_house(
+pub fn last_civilian_side_house(
     interner: &StringInterner,
     houses: &Houses,
     rules: &RuleSet,
@@ -1915,3 +1916,57 @@ fn take_blowup_trace() -> Vec<EntityDamageEvent> {
 #[cfg(all(test, tests_sim_world_c_o))]
 #[path = "house_defeat_tests.rs"]
 mod tests;
+
+impl super::Simulation {
+    /// `flag_house_to_win` on the world's owners.
+    pub fn flag_house_to_win(
+        &mut self,
+        owner: InternedId,
+        rules: &RuleSet,
+        skip_timer: bool,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        flag_house_to_win(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.trigger_effects,
+            &mut self.sound_events,
+            &mut self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            owner,
+            rules,
+            skip_timer,
+            effects,
+        )
+    }
+
+    /// `flag_house_to_lose` on the world's owners.
+    pub fn flag_house_to_lose(
+        &mut self,
+        owner: InternedId,
+        rules: &RuleSet,
+        skip_timer: bool,
+        effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        flag_house_to_lose(
+            &self.substrate.entities,
+            &self.interner,
+            &mut self.session,
+            &self.fog,
+            &self.house_alliances,
+            &mut self.trigger_effects,
+            &mut self.sound_events,
+            &mut self.houses,
+            self.map.resolved_terrain.as_ref(),
+            &self.super_weapons,
+            owner,
+            rules,
+            skip_timer,
+            effects,
+        )
+    }
+}

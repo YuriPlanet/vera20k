@@ -29,7 +29,7 @@ use super::{
 /// exact `"GameEntity"` save layout without cloning the entity.
 #[derive(serde::Serialize)]
 #[serde(rename = "GameEntity")]
-pub(in crate::sim) struct GameEntityWireRef<'a> {
+pub struct GameEntityWireRef<'a> {
     #[serde(serialize_with = "legacy_bomb_wire::serialize_stable_id")]
     stable_id: u64,
     emp: &'a Sparse<emp::EmpState>,
@@ -129,7 +129,7 @@ pub(in crate::sim) struct GameEntityWireRef<'a> {
 }
 
 impl<'a> GameEntityWireRef<'a> {
-    pub(in crate::sim) fn from_parts(
+    pub fn from_parts(
         entity: &'a GameEntity,
         hot: HotRow,
         owed_visits: u32,
@@ -228,7 +228,7 @@ impl<'a> GameEntityWireRef<'a> {
 /// cold [`GameEntity`] plus its dense SoA [`HotRow`].
 #[derive(serde::Deserialize)]
 #[serde(rename = "GameEntity")]
-pub(in crate::sim) struct GameEntityWire {
+pub struct GameEntityWire {
     #[serde(deserialize_with = "legacy_bomb_wire::deserialize_stable_id")]
     stable_id: u64,
     #[serde(default)]

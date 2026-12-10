@@ -26,6 +26,44 @@ fn rules_with_phobos(ini: &str, setting: PhobosSetting) -> RuleSet {
     RuleSet::from_processed_rules(&processed).unwrap()
 }
 
+/// The Ares-compatible `Insignia`/`InsigniaFrame` keys do not claim Phobos;
+/// the shorthand and type registry added by Phobos do.
+#[test]
+fn custom_insignia_keys_leave_phobos_to_its_own_inputs() {
+    let direct = rules_with(
+        "[BuildingTypes]\n0=POWR\n[POWR]\nStrength=750\nInsignia=direct\nInsigniaFrame=1\n",
+    );
+    assert!(
+        !direct.phobos(),
+        "Ares reads the same direct insignia keys, so they turn neither on"
+    );
+
+    let shorthand = rules_with(
+        "[BuildingTypes]\n0=POWR\n[POWR]\nStrength=750\nInsignia=direct\nInsigniaFrames=1,2,3\n",
+    );
+    assert!(shorthand.phobos(), "InsigniaFrames is Phobos' own key");
+
+    let registry = rules_with(
+        "[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\n\
+         [BuildingTypes]\n0=POWR\n[POWR]\nStrength=750\nInsigniaType=TYPE\n",
+    );
+    assert!(registry.phobos(), "InsigniaType is Phobos' own key");
+}
+
+/// `[General] EnemyInsignia` and `[AudioVisual] DrawInsignia.*` both belong
+/// to the drawing block; only the latter is Phobos' own key.
+#[test]
+fn the_enemy_insignia_switch_is_shared_but_draw_insignia_is_phobos() {
+    let shared = rules_with("[General]\nEnemyInsignia=no\n");
+    assert!(
+        !shared.phobos(),
+        "Ares owns EnemyInsignia, so it does not turn Phobos on"
+    );
+
+    let draw = rules_with("[AudioVisual]\nDrawInsignia.OnlyOnSelected=yes\n");
+    assert!(draw.phobos(), "DrawInsignia.OnlyOnSelected turns Phobos on");
+}
+
 /// `[General] Ares=`, `Kratos=` and `Phobos=` play their extension with its
 /// default values even where the game holds no key of theirs, and `no` keeps it
 /// off. The key is a plain read: writing it does not make it a detection key.
@@ -299,4 +337,81 @@ fn the_phobos_switch_keeps_art_image_swap_from_leaking_through() {
         Some("SAPC"),
         "On still plays the image swap"
     );
+}
+
+/// A semantic `Locomotor=` alias is a Phobos input value: it turns the
+/// extension on under Auto, and the type keeps the kind it names. A braced
+/// CLSID is stock, so it turns nothing on and keeps its alias flag false.
+#[test]
+fn a_semantic_locomotor_alias_turns_phobos_on() {
+    let drive = rules_with("[VehicleTypes]\n0=TANK\n[TANK]\nLocomotor=Drive\n");
+    assert!(drive.phobos(), "the alias turns Phobos on");
+    let tank = drive.object("TANK").unwrap();
+    assert_eq!(
+        tank.locomotor,
+        crate::rules::locomotor_type::LocomotorKind::Drive
+    );
+    assert!(tank.locomotor_alias);
+
+    let braced = rules_with(
+        "[VehicleTypes]\n0=TANK\n[TANK]\n\
+         Locomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
+    );
+    assert!(!braced.phobos(), "a braced CLSID is not a Phobos input");
+    let tank = braced.object("TANK").unwrap();
+    assert_eq!(
+        tank.locomotor,
+        crate::rules::locomotor_type::LocomotorKind::Drive
+    );
+    assert!(!tank.locomotor_alias);
+}
+
+/// `[General] Phobos=no` and the launch setting Off both keep alias-selected
+/// kinds dormant. The parser still accepts the alias, but the rules owner
+/// restores the constructor's Teleport seed and clears the marker.
+#[test]
+fn the_master_switch_keeps_a_locomotor_alias_off() {
+    let source = "[VehicleTypes]\n0=TANK\n[TANK]\nLocomotor=Drive\n";
+    for rules in [
+        rules_with_phobos(
+            "[General]\nPhobos=no\n[VehicleTypes]\n0=TANK\n[TANK]\nLocomotor=Drive\n",
+            PhobosSetting::Auto,
+        ),
+        rules_with_phobos(source, PhobosSetting::Off),
+    ] {
+        assert!(!rules.phobos());
+        let tank = rules.object("TANK").unwrap();
+        assert_eq!(
+            tank.locomotor,
+            crate::rules::locomotor_type::DEFAULT_INSTALLED_KIND
+        );
+        assert!(!tank.locomotor_alias);
+    }
+}
+
+/// The shared resolver covers a WarheadType's `Locomotor=` too, including its
+/// Phobos input marker and the same Off reset.
+#[test]
+fn a_semantic_warhead_locomotor_alias_turns_phobos_on() {
+    let source = "[Warheads]\n0=WH\n[WH]\nIsLocomotor=yes\nLocomotor=Ship\n";
+    let rules = rules_with(source);
+    assert!(rules.phobos(), "a warhead alias turns Phobos on");
+    let wh = rules.warhead("WH").unwrap();
+    assert_eq!(
+        wh.locomotor,
+        crate::rules::locomotor_type::LocomotorKind::Ship
+    );
+    assert!(wh.locomotor_alias);
+
+    let off = rules_with_phobos(
+        "[General]\nPhobos=no\n[Warheads]\n0=WH\n[WH]\nIsLocomotor=yes\nLocomotor=Ship\n",
+        PhobosSetting::Auto,
+    );
+    assert!(!off.phobos());
+    let wh = off.warhead("WH").unwrap();
+    assert_eq!(
+        wh.locomotor,
+        crate::rules::locomotor_type::DEFAULT_INSTALLED_KIND
+    );
+    assert!(!wh.locomotor_alias);
 }

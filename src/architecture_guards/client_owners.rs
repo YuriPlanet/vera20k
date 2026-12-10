@@ -90,8 +90,6 @@ const OTHER_SOURCES: &[&str] = &[
     "bin/sim_bench_match.rs",
     "bin/snapshot-layout.rs",
     "bin/vera20k-play.rs",
-    "core_build.rs",
-    "headless_scenario/",
     "i18n_build.rs",
     "ice_build.rs",
     "play_cli/",
@@ -242,6 +240,7 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/lan_service/setup_room.rs", 3),
     ("app/loading/pump.rs", 11),
     ("app/loading/transitions.rs", 2),
+    ("app/match_hold.rs", 1),
     ("app/match_runtime/narrative_sync.rs", 3),
     ("app/match_runtime/restore.rs", 1),
     ("app/match_runtime/scenario_pause.rs", 1),
@@ -289,6 +288,8 @@ const APP_STATE_TAKERS: &[(&str, usize)] = &[
     ("app/shell_wol/quick_match.rs", 12),
     ("app/shell_wol/service.rs", 16),
     ("app/shell_wol/test_service.rs", 11),
+    ("app/telemetry_capture.rs", 3),
+    ("app/telemetry_map_view.rs", 8),
     ("app/ui_modules/local.rs", 2),
     ("app/ui_modules/mod.rs", 14),
     ("app/ui_modules/paint.rs", 1),
@@ -668,11 +669,13 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/diagnostics/core_load.rs", "other", 1, FFI_STATIC),
     ("app/diagnostics/debug_overlays.rs", "Once", 1, LOG_ONCE),
     ("app/diagnostics/tactical_capture/manifest.rs", "Atomic*", 1, SERIAL),
+    ("app/handler.rs", "Mutex", 1, LOG_ONCE),
     ("app/input/android_back.rs", "other", 1, NO_RECEIVER),
     ("app/input/android_mouse.rs", "Mutex", 1, NO_RECEIVER),
     ("app/input/chrome_input.rs", "Atomic*", 1, SERIAL),
     ("app/input/cursor.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/input/hotkeys/catalog.rs", "OnceLock", 1, BUILT_ONCE),
+    ("app/match_hold.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/match_runtime/frame_pacer.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/match_runtime/sim_host.rs", "OnceLock", 1, PROCESS_INPUT),
     ("app/match_runtime/sim_tick.rs", "Atomic*", 1, LOG_ONCE),
@@ -685,8 +688,11 @@ const KEPT_STATICS: &[(&str, &str, usize, Why)] = &[
     ("app/system_dialog.rs", "Atomic*", 2, PANIC_HOOK),
     ("app/system_dialog.rs", "Mutex", 1, PANIC_HOOK),
     ("app/system_dialog.rs", "OnceLock", 1, PANIC_HOOK),
+    ("app/telemetry_map_view.rs", "OnceLock", 1, PROCESS_INPUT),
     ("asset_tools/canvas.rs", "OnceLock", 1, BUILT_ONCE),
     ("audio/events.rs", "Once", 1, LOG_ONCE),
+    ("audio/speaker_gate.rs", "Atomic*", 1, PROCESS_OUTPUT),
+    ("audio/tap_output.rs", "OnceLock", 1, PROCESS_OUTPUT),
     ("audio/theme.rs", "Mutex", 1, LOG_ONCE),
     ("entry.rs", "Mutex", 1, ANDROID_WORK_DIR),
     ("main.rs", "other", 1, FFI_STATIC),
@@ -742,6 +748,11 @@ const SERIAL: Why = Why(
 const LOG_ONCE: Why = Why(
     "LOG_ONCE",
     "keeps a warning or diagnostic from repeating in the log, process-wide as the log is",
+);
+const PROCESS_OUTPUT: Why = Why(
+    "PROCESS_OUTPUT",
+    "the process's one audio output: its device callback has no receiver to reach an owner, \
+     and both players plus the dashboard tap read the same mix through it",
 );
 const PANIC_HOOK: Why = Why(
     "PANIC_HOOK",
@@ -904,6 +915,7 @@ fn client_owner_slots_are_owner_types_or_pinned_open() {
 /// owner: (struct, field), sorted.
 #[rustfmt::skip]
 const OPEN_SLOTS: &[(&str, &str)] = &[
+    ("DiagnosticsState", "map_view"),
     ("FrontendState", "campaign_art"),
     ("FrontendState", "campaign_score_art"),
     ("FrontendState", "campaign_score_page"),
@@ -1062,7 +1074,10 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("MatchState", "match_presentation"),
     ("MatchState", "sandbox_full_visibility"),
     ("MatchState", "scenario_restart_requested"),
+    ("MatchState", "spectate_hold"),
+    ("MatchState", "spectate_pause"),
     ("MatchState", "ui_modules"),
+    ("RendererState", "spectator_view_size"),
     ("SkirmishShellState", "build_off_ally"),
     ("SkirmishShellState", "choose_map_modal"),
     ("SkirmishShellState", "crates"),
@@ -1078,6 +1093,7 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("SkirmishShellState", "player_color_index"),
     ("SkirmishShellState", "player_country_random"),
     ("SkirmishShellState", "player_name"),
+    ("SkirmishShellState", "player_observer"),
     ("SkirmishShellState", "player_start_position"),
     ("SkirmishShellState", "player_team"),
     ("SkirmishShellState", "random_map_setup_modal"),
@@ -1086,6 +1102,7 @@ const OPEN_SLOTS: &[(&str, &str)] = &[
     ("SkirmishShellState", "selected_mode"),
     ("SkirmishShellState", "selected_mode_allies_allowed"),
     ("SkirmishShellState", "selected_mode_must_ally"),
+    ("SkirmishShellState", "selected_mode_observers_allowed"),
     ("SkirmishShellState", "session"),
     ("SkirmishShellState", "setups_browser"),
     ("SkirmishShellState", "short_game"),

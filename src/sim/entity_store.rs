@@ -464,9 +464,8 @@ impl SteadySummary {
                 let xy = crate::sim::movement::ground_pose::position_world_xy(&entity.position);
                 // Match `is_high_flying` (`NativeCellQuery::find_world`) without
                 // ever touching or stamping `SharedCellDummy`.
-                let Some(real_index) =
-                    crate::map::resolved_terrain::NativeCellQuery::canonical(t)
-                        .find_world(xy[0], xy[1])
+                let Some(real_index) = crate::map::resolved_terrain::NativeCellQuery::canonical(t)
+                    .find_world(xy[0], xy[1])
                 else {
                     return true;
                 };
@@ -684,6 +683,33 @@ impl Clone for EntityStore {
     }
 }
 
+/// A live object of [`EntityStore::live_slot`].
+#[derive(Clone, Copy)]
+pub struct LiveSlot<'a> {
+    store: &'a EntityStore,
+    slot: EntitySlot,
+}
+
+impl<'a> LiveSlot<'a> {
+    /// The owning house, from the dense owner column.
+    #[inline]
+    pub fn owner(&self) -> InternedId {
+        self.store.owner_at(self.slot)
+    }
+
+    /// The object's category, from the dense category column.
+    #[inline]
+    pub fn category(&self) -> EntityCategory {
+        self.store.category_at(self.slot)
+    }
+
+    /// The object's record.
+    #[inline]
+    pub fn entity(&self) -> Option<&'a GameEntity> {
+        self.store.get_slot(self.slot)
+    }
+}
+
 impl EntityStore {
     /// Take `reader`'s touch log, leaving it empty.
     pub(crate) fn take_touched(&mut self, reader: TouchReader) -> Touched {
@@ -782,12 +808,14 @@ impl EntityStore {
                     }
                     let id = ids[read];
                     let keep = match cols.slot_of.get(&id) {
-                        Some(&slot) => cols.entities[slot.index()]
-                            .as_deref_mut()
-                            .is_some_and(|entity| {
-                                entity.names_unread()
-                                    && entity.take_names_unread(UnreadNamesAuthority(()))
-                            }),
+                        Some(&slot) => {
+                            cols.entities[slot.index()]
+                                .as_deref_mut()
+                                .is_some_and(|entity| {
+                                    entity.names_unread()
+                                        && entity.take_names_unread(UnreadNamesAuthority(()))
+                                })
+                        }
                         None => true,
                     };
                     if keep {
@@ -845,7 +873,7 @@ impl EntityStore {
 
     /// The frame `stable_id` sleeps until and its note, if it is asleep.
     #[inline]
-    pub(crate) fn sleeps_until(&self, stable_id: u64) -> Option<(u32, u8)> {
+    pub fn sleeps_until(&self, stable_id: u64) -> Option<(u32, u8)> {
         let cell = self.cell(stable_id)?;
         (cell.wake_at != 0).then_some((cell.wake_at, cell.note))
     }
@@ -967,7 +995,7 @@ impl EntityStore {
 
     /// The unsettled AI visits `stable_id` is owed in the dense sleep column,
     /// which `MissionCom::ai_counter` does not hold yet ([`GameEntity::settle_sleep`]).
-    pub(crate) fn owed_visits(&self, stable_id: u64) -> u32 {
+    pub fn owed_visits(&self, stable_id: u64) -> u32 {
         self.cell(stable_id).map_or(0, |cell| cell.owed)
     }
 
@@ -1324,7 +1352,7 @@ impl EntityStore {
     /// How many lookups by id the store has answered, and how many of them
     /// through the id index rather than the focused slot (test builds only).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn lookups(&self) -> (u64, u64) {
+    pub fn lookups_for_test(&self) -> (u64, u64) {
         let count = |counter: &std::sync::atomic::AtomicU64| {
             counter.load(std::sync::atomic::Ordering::Relaxed)
         };
@@ -1350,7 +1378,7 @@ impl EntityStore {
     /// Monotonic counter bumped whenever [`Self::change_owner`] transfers an
     /// entity to a different owner.
     #[inline]
-    pub(crate) const fn owner_changes(&self) -> u64 {
+    pub const fn owner_changes(&self) -> u64 {
         self.owner_changes
     }
 
@@ -2220,10 +2248,7 @@ impl EntityStore {
     }
 
     #[inline]
-    pub(super) fn body_frame_counter_mut(
-        &mut self,
-        stable_id: u64,
-    ) -> Option<&mut BodyFrameCounter> {
+    pub fn body_frame_counter_mut(&mut self, stable_id: u64) -> Option<&mut BodyFrameCounter> {
         let slot = self.slot(stable_id)? as usize;
         self.wake_slot(slot);
         Some(self.cols.hot.body_frame_counter_mut(slot))
@@ -2444,7 +2469,7 @@ impl EntityStore {
     }
 
     #[inline]
-    pub(super) fn move_sound_mut(&mut self, stable_id: u64) -> Option<&mut MoveSoundState> {
+    pub fn move_sound_mut(&mut self, stable_id: u64) -> Option<&mut MoveSoundState> {
         let slot = self.slot(stable_id)? as usize;
         self.wake_slot(slot);
         Some(self.cols.hot.move_sound_mut(slot))
@@ -2671,7 +2696,10 @@ impl EntityStore {
                     .mission_leaf
                     .set_infantry_doing_verified(new_doing)
                     .is_ok();
-                debug_assert!(ok, "pure infantry Do_Action wrote invalid Doing {new_doing}");
+                debug_assert!(
+                    ok,
+                    "pure infantry Do_Action wrote invalid Doing {new_doing}"
+                );
                 self.cols
                     .hot
                     .stage_mut(idx)
@@ -2999,16 +3027,31 @@ impl EntityStore {
         self.produce_cash_mut(stable_id)
     }
 
-    /// One more than the highest slot.
-    pub(crate) fn slot_count(&self) -> usize {
+    /// One more than the highest slot: [`Self::live_slot`] reads any below it.
+    pub fn slot_count(&self) -> usize {
         self.cols.entities.len()
+    }
+
+    /// The live object in slot `index`, if any. Its owner and category come
+    /// from dense columns, so a scan that skips most objects by owner or
+    /// category never loads their records.
+    #[inline]
+    pub fn live_slot(&self, index: usize) -> Option<LiveSlot<'_>> {
+        let (slot, _) = self.live_slot_at(index)?;
+        Some(LiveSlot { store: self, slot })
+    }
+
+    /// Every live object in slot order ([`Self::live_slot`]), which is
+    /// deterministic.
+    pub fn live_slots(&self) -> impl Iterator<Item = LiveSlot<'_>> + '_ {
+        (0..self.slot_count()).filter_map(|index| self.live_slot(index))
     }
 
     /// Mutate ordinary entity payload. Indexed identity is read through accessors;
     /// live ownership changes use the world lifecycle and `change_owner` below.
     /// Replacing a stored entity wholesale is unsupported: remove/insert through
     /// the owning lifecycle instead so its indexes and registrations are updated.
-    pub(super) fn get_mut(&mut self, stable_id: u64) -> Option<&mut GameEntity> {
+    pub fn get_mut(&mut self, stable_id: u64) -> Option<&mut GameEntity> {
         let slot = self.slot(stable_id)? as usize;
         self.note_hand_out(stable_id, slot);
         self.wake_slot(slot);
@@ -3283,7 +3326,7 @@ impl EntityStore {
     /// Update an already-stored entity's `animation` field in tests while keeping
     /// the dense `has_animation` column in sync.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_animation_for_test(
+    pub fn set_animation_for_test(
         &mut self,
         stable_id: u64,
         animation: Option<crate::sim::animation::Animation>,
@@ -3306,7 +3349,10 @@ impl EntityStore {
     }
 
     #[cfg(debug_assertions)]
-    pub(super) fn debug_assert_animation_column_matches(&self, keep: impl Fn(EntityCategory) -> bool) {
+    pub(super) fn debug_assert_animation_column_matches(
+        &self,
+        keep: impl Fn(EntityCategory) -> bool,
+    ) {
         for slot in 0..self.cols.entities.len() {
             if let Some(entity) = self.cols.entities[slot].as_deref()
                 && keep(self.cols.categories[slot])
@@ -3587,18 +3633,18 @@ impl EntityStore {
             .filter(|&id| self.category_of(id) == Some(EntityCategory::Unit))
     }
 
-    pub(crate) fn building_registry_at(&self, index: usize) -> Option<u64> {
+    pub fn building_registry_at(&self, index: usize) -> Option<u64> {
         self.cols.building_registry.get(index).copied()
     }
-    pub(crate) fn building_registry_len(&self) -> usize {
+    pub fn building_registry_len(&self) -> usize {
         self.cols.building_registry.len()
     }
 
-    pub(crate) fn foot_registry_at(&self, index: usize) -> Option<u64> {
+    pub fn foot_registry_at(&self, index: usize) -> Option<u64> {
         self.cols.foot_registry.get(index).copied()
     }
 
-    pub(crate) fn foot_registry_len(&self) -> usize {
+    pub fn foot_registry_len(&self) -> usize {
         self.cols.foot_registry.len()
     }
 
@@ -3629,7 +3675,7 @@ impl EntityStore {
 
     /// [`Self::iter_sorted`] from the first id not below `after`, reached
     /// without walking those before it.
-    pub(crate) fn iter_sorted_from(&self, after: u64) -> impl Iterator<Item = (u64, &GameEntity)> {
+    pub fn iter_sorted_from(&self, after: u64) -> impl Iterator<Item = (u64, &GameEntity)> {
         self.check_attached();
         let start = self.cols.ids.partition_point(|&id| id < after);
         self.cols.ids[start..]
@@ -3827,7 +3873,7 @@ impl EntityStore {
     /// a walk of every entity in stable_id order keeps for that owner and
     /// category, without loading the others. Debug builds check them against
     /// that walk (the live-read check).
-    pub(crate) fn owned_ids(&self, owner: InternedId, category: EntityCategory) -> &[u64] {
+    pub fn owned_ids(&self, owner: InternedId, category: EntityCategory) -> &[u64] {
         let ids = self
             .cols
             .owned

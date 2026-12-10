@@ -76,7 +76,7 @@ pub(crate) use pointer_expiry::lose_projectile_targets;
 pub(crate) use pointer_expiry::notify_anim_pointer_expired;
 pub(crate) use pointer_expiry::shorten_passive_scan_timer;
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) use reveal::clear_lifecycle_test_events_for_test;
+pub use reveal::clear_lifecycle_test_events_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use reveal::trace_lifecycle_for_test;
 pub(crate) use uninit::begin_particle_system_retirement;
@@ -211,7 +211,7 @@ impl TechnoDiscoveryHistory {
     /// `+0x41C`. Discovery and Conceal read the field here; tests read it
     /// through this.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn discovered_by_other_house(self) -> bool {
+    pub const fn discovered_by_other_house(self) -> bool {
         self.discovered_by_other_house
     }
 
@@ -513,7 +513,7 @@ impl<'a> UninitContext<'a> {
     }
 
     /// The same context for one nested call.
-    pub(crate) fn reborrow(&mut self) -> UninitContext<'_> {
+    pub fn reborrow(&mut self) -> UninitContext<'_> {
         UninitContext {
             terrain: self.terrain,
             rules: self.rules,
@@ -595,7 +595,7 @@ pub enum PlacementEvidence {
     FootEntryAdmitted,
 }
 
-pub(crate) struct TargetingSweepReceipt {
+pub struct TargetingSweepReceipt {
     #[cfg(any(test, feature = "test-support"))]
     pub cell_detaches: Vec<crate::sim::combat::combat_aoe::CellTargetDetach>,
 }
@@ -607,14 +607,14 @@ pub(crate) struct TargetingSweepReceipt {
 /// and close it in pairs, so it is balanced at frame boundaries; it is not
 /// saved or hashed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ObjectPlacementScope {
+pub struct ObjectPlacementScope {
     depth: u32,
 }
 
 /// The bracket [`ObjectPlacementScope::open`] began, for
 /// [`ObjectPlacementScope::close`] to end.
 #[must_use = "close the placement scope it opened"]
-pub(crate) struct PlacementBracket(());
+pub struct PlacementBracket(());
 
 /// The depth [`ObjectPlacementScope::suspend`] cleared, for
 /// [`ObjectPlacementScope::resume`] to put back.
@@ -639,6 +639,15 @@ impl ObjectPlacementScope {
         self.depth = self.depth.wrapping_sub(1);
     }
 
+    /// `operation` inside an [`Self::open`] bracket; it is given the depth
+    /// inside the bracket.
+    pub fn bracket<R>(&mut self, operation: impl FnOnce(u32) -> R) -> R {
+        let bracket = self.open();
+        let result = operation(self.depth);
+        self.close(bracket);
+        result
+    }
+
     /// Clear the scope until [`Self::resume`] puts it back, so what runs in
     /// between uses ordinary admission even inside an initial-object scope.
     /// Each caller cites the native save, clear and restore it follows.
@@ -653,7 +662,7 @@ impl ObjectPlacementScope {
     }
 
     /// How many placement scopes are open.
-    pub(crate) fn depth(&self) -> u32 {
+    pub fn depth(&self) -> u32 {
         self.depth
     }
 
@@ -665,7 +674,7 @@ impl ObjectPlacementScope {
 impl Simulation {
     /// `operation` inside an [`ObjectPlacementScope::open`] bracket.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn with_object_placement_scope<R>(
+    pub fn with_object_placement_scope<R>(
         &mut self,
         operation: impl FnOnce(&mut Self) -> R,
     ) -> R {
@@ -675,17 +684,18 @@ impl Simulation {
         result
     }
 
-    pub(crate) fn object_placement_scope_active(&self) -> bool {
+    /// Whether an object placement scope is open.
+    pub fn object_placement_scope_active(&self) -> bool {
         self.object_placement_scope.active()
     }
 
     /// How many placement scopes are open (the `0xA8E7AC` nesting dword).
-    pub(crate) fn object_placement_scope_depth(&self) -> u32 {
+    pub fn object_placement_scope_depth(&self) -> u32 {
         self.object_placement_scope.depth()
     }
 }
 
-pub(crate) fn object_placement_scope_active(object_placement_scope_depth: u32) -> bool {
+pub fn object_placement_scope_active(object_placement_scope_depth: u32) -> bool {
     object_placement_scope_depth != 0
 }
 
@@ -710,7 +720,7 @@ impl Simulation {
     /// (`0x005A91E0`); VERA raises it around a convenience spawn's Unlimbo
     /// ([`Self::spawn_object`]), whose buildings stand like a map's. Native's
     /// other readers of the byte keep the clear byte's answer.
-    pub(crate) fn with_buildup_bypass<R>(&mut self, operation: impl FnOnce(&mut Self) -> R) -> R {
+    pub fn with_buildup_bypass<R>(&mut self, operation: impl FnOnce(&mut Self) -> R) -> R {
         let saved = std::mem::replace(&mut self.buildup_bypass, true);
         let result = operation(self);
         self.buildup_bypass = saved;

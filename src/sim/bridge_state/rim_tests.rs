@@ -377,7 +377,7 @@ fn stock_wooden_rim_matches_original_under_its_search_rectangle() {
         let [left, top, width, height]: [u16; 4] =
             serde_json::from_value(case["rect"].clone()).unwrap();
         Some(RimBounds::Rect(
-            crate::sim::scenario_bootstrap::NativeStartBounds {
+            crate::sim::sim_geo::NativeStartBounds {
                 min_rx: left,
                 min_ry: top,
                 width,

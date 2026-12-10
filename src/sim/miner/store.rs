@@ -13,7 +13,7 @@ use super::{Miner, MinerConfig, miner_kind_for_object};
 
 /// Authoritative entity→Miner records.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct MinerStore {
+pub struct MinerStore {
     records: BTreeMap<u64, Miner>,
 }
 
@@ -22,7 +22,8 @@ impl MinerStore {
         &self.records
     }
 
-    pub(crate) fn get(&self, id: u64) -> Option<&Miner> {
+    /// Miner `id`'s record.
+    pub fn get(&self, id: u64) -> Option<&Miner> {
         self.records.get(&id)
     }
 
@@ -75,37 +76,13 @@ impl ObjectSubstrate {
         update: impl FnOnce(&mut Miner) -> T,
     ) -> Option<T> {
         let result = update(self.miners.records.get_mut(&id)?);
-        if let Some(active) = self
-            .miners
-            .records
-            .get(&id)
-            .map(|miner| miner.unload_active)
-        {
-            if let Some(entity) = self.entities.get_mut(id) {
-                if active {
-                    entity.seldom.unload_active.raise();
-                } else {
-                    entity.seldom.unload_active.lower();
-                }
-            }
-        }
         self.entities.wake(id);
         Some(result)
     }
 
-    /// Install the snapshot's records. A load does not wake anything; it only
-    /// puts the Unit+0x6D1 byte back in step with the record.
+    /// Install the snapshot's records. A load does not wake anything.
     pub(crate) fn restore_miners(&mut self, records: BTreeMap<u64, Miner>) {
         self.miners.replace_records(records);
-        for (id, miner) in &self.miners.records {
-            if let Some(entity) = self.entities.get_mut(*id) {
-                if miner.unload_active {
-                    entity.seldom.unload_active.raise();
-                } else {
-                    entity.seldom.unload_active.lower();
-                }
-            }
-        }
     }
 
     /// Install a record built during construction or restored from a snapshot.
@@ -114,15 +91,7 @@ impl ObjectSubstrate {
             return;
         }
         self.entities.wake(id);
-        let active = miner.unload_active;
         self.miners.records.insert(id, miner);
-        if let Some(entity) = self.entities.get_mut(id) {
-            if active {
-                entity.seldom.unload_active.raise();
-            } else {
-                entity.seldom.unload_active.lower();
-            }
-        }
     }
 
     /// Ares10043740 changes the live Type without reconstructing Unit storage.
@@ -146,9 +115,6 @@ impl ObjectSubstrate {
     /// Drop the record with its object; nothing else may outlive the entity.
     pub(crate) fn remove_miner(&mut self, id: u64) {
         if self.miners.records.remove(&id).is_some() {
-            if let Some(entity) = self.entities.get_mut(id) {
-                entity.seldom.unload_active.lower();
-            }
             self.entities.wake(id);
         }
     }
@@ -162,14 +128,10 @@ impl ObjectSubstrate {
     /// Records only reference stored entities.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn assert_miners_consistent_for_test(&self) {
-        for (id, miner) in &self.miners.records {
-            let Some(entity) = self.entities.get(*id) else {
-                panic!("miner table contains a missing entity {id}");
-            };
-            assert_eq!(
-                entity.unload_active(),
-                miner.unload_active,
-                "Unit+0x6D1 and the Miner record diverge for {id}"
+        for id in self.miners.records.keys() {
+            assert!(
+                self.entities.get(*id).is_some(),
+                "miner table contains a missing entity {id}"
             );
         }
     }

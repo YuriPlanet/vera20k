@@ -225,6 +225,53 @@ const PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES: u32 = 0xB868_EF26;
 // no such field: they convert with the column expanded, as Phobos opens it.
 const PHOBOS_SIDEBAR_COLLAPSE: u32 = 0xE0D6_64DC;
 
+// Bot seats (RFC 0001 6j): each claimed house records the bot seat that plays
+// it and that bot's bits (`HouseClaim::bot_seat`, `by_bot`), each module its
+// bot file name (`SavedSlot::name`), and `ModuleSource` gains `Bot`, appended
+// so the older tags keep their places. Older worlds seated no bot: every
+// house converts with none and every module with no name.
+const BOT_SEATS: u32 = 0xDFF2_CD6E;
+
+// Phobos shields keep each object's recovery modifier windows, the idle
+// animation and its chosen name, so a save mid-recovery resumes with the same
+// shield timers. Older worlds held only the timer envelope; they convert with
+// no modifier window, no live idle animation and no chosen name.
+const PHOBOS_SHIELDS: u32 = 0xDCC4_2271;
+
+// The retained TerrainType read state now stores the Phobos ore-spawner
+// extension in every build, where earlier writers compiled it out. It is the
+// last field of `TerrainTypeReadState`, so every earlier layout lacks it.
+const PHOBOS_ORE_SPAWNERS: u32 = 0xCD11_912E;
+// The Phobos PipScale writer stores each House's four weed-storage slots in
+// `Economy::weed_storage`. Every earlier world has no weed store, so it
+// converts with four zero bales, which is how a Weeder house started.
+const PHOBOS_PIP_SCALE: u32 = 0xB79B_9874;
+const WEED_STORAGE: (&str, &[&str]) = ("Economy", &["weed_storage"]);
+const EMPTY_WEED_STORAGE: &[u8] = &[0; 32];
+const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns_tiberium_ext"]);
+// This writer stores Phobos insignia in every build and also includes the
+// PipScale writer's weed store. `ProcessedType.phobos_insignia` is all-zero in
+// its constructor, so the historical decoder's absent-field bytes already read
+// as the value an older world needs.
+const PHOBOS_INSIGNIA: u32 = 0xF14A_5A5B;
+const PROCESSED_TYPE_INSIGNIA: (&str, &[&str]) = ("ProcessedType", &["phobos_insignia"]);
+/// This writer also stores `JumpjetFlightParams.crash_rot`; a crash rotation
+/// of `-1` keeps the stock `0x2D00` spin.
+const PHOBOS_JUMPJET_CLIMB: u32 = 0xF7DB_4561;
+const CRASH_ROT: (&str, &[&str]) = ("JumpjetFlightParams", &["crash_rot"]);
+const NEG_ONE_I32: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF];
+/// `PhobosSpawnsTiberium::ctor()` as the codec writes it: type 0, range 1,
+/// growth stage `{3}`, one cell per animation and no particle. An old stock
+/// save restored with the launch setting On must get these Phobos defaults,
+/// not all zeros.
+const PHOBOS_SPAWNER_CTOR: &[u8] = &[
+    0, 0, 0, 0, // tiberium_type
+    1, 0, 0, 0, // range
+    3, 0, 0, 0, 0, 0, 0, 0, 1, // growth_stage: low 3, high 0, values 1
+    1, 0, 0, 0, 0, 0, 0, 0, 1, // cells_per_anim: low 1, high 0, values 1
+    0, // particle: None
+];
+
 /// An empty `AttachEffectList` as the codec writes it: one zero length.
 const EMPTY_ATTACH_EFFECT_LIST: &[u8] = &[0; 8];
 
@@ -272,7 +319,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_SIDEBAR_COLLAPSE
+        && snapshot_layout() == PHOBOS_JUMPJET_CLIMB
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -451,6 +498,27 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // with the next writer; older worlds start expanded.
     const PHOBOS_SIDEBAR_EXPANDED: (&str, &[&str]) =
         ("SavedSidebarOrder", &["sw_sidebar_expanded"]);
+    // Bot seats joined the module claims and slots after the sidebar writer.
+    const BOT_SEAT_CLAIMS: (&str, &[&str]) = ("HouseClaim", &["by_bot", "bot_seat"]);
+    const BOT_FILE_NAMES: (&str, &[&str]) = ("SavedSlot", &["name"]);
+    // Phobos shield recovery windows and idle animation selection joined
+    // `ShieldState` with the shield writer; older worlds stored only the timer
+    // envelope and convert with no window, no idle animation and no name.
+    // `ShieldTimers` gained the two warhead-modifier clocks after those four
+    // timers; both are absent from older envelopes and read unstarted.
+    const PHOBOS_SHIELD_STATE_FIELDS: (&str, &[&str]) = (
+        "ShieldState",
+        &[
+            "respawn_modifier",
+            "self_healing_modifier",
+            "idle_anim",
+            "idle_anim_name",
+        ],
+    );
+    const PHOBOS_SHIELD_TIMER_FIELDS: (&str, &[&str]) = (
+        "ShieldTimers",
+        &["self_healing_wh_modifier", "respawn_wh_modifier"],
+    );
     let absent_fields: &'static [_] = match source {
         V0_3_8_AND_0_3_9 | V0_4_0 => &[
             STORM_MORE,
@@ -513,6 +581,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         ALPHA_SHAPE_LISTENER => &[
             STORM_MORE,
@@ -574,6 +646,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         ALTERNATE_THEATER_ART => &[
             STORM_MORE,
@@ -634,6 +710,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         BRIDGE_DECK_AND_FLY_SPIN => &[
             STORM_MORE,
@@ -691,6 +771,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         HOUSE_DEGRADES => &[
             STORM_MORE,
@@ -747,6 +831,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         TS_ICE => &[
             STORM_MORE,
@@ -800,6 +888,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         TERRAIN_DENT => &[
             STORM_MORE,
@@ -852,6 +944,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         TS_LIMPETS => &[
             STORM_MORE,
@@ -902,6 +998,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         TS_ANIM_SOUNDS => &[
             STORM_MORE,
@@ -951,6 +1051,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         KRATOS_FLH => &[
             STORM_MORE,
@@ -998,6 +1102,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         TS_WEBS => &[
             STORM_MORE,
@@ -1041,6 +1149,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         WASM_MODULES => &[
             STORM_MORE,
@@ -1085,6 +1197,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         ART_IMAGE_SWAP => &[
             STORM_MORE,
@@ -1127,6 +1243,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         MODULES_AND_IMAGE_SWAP => &[
             STORM_MORE,
@@ -1170,6 +1290,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         CONTROL_POINTS => &[
             STORM_MORE,
@@ -1212,6 +1336,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         NPATCH_INPUTS => &[
             STORM_MORE,
@@ -1255,6 +1383,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         MODULES_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -1298,6 +1430,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         CONTROL_POINTS_SWAP_AND_NPATCH => &[
             STORM_MORE,
@@ -1339,6 +1475,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         CLIENT_MESSAGES => &[
             STORM_MORE,
@@ -1379,6 +1519,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         HELD_ANIMS => &[
             STORM_MORE,
@@ -1419,6 +1563,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         HELD_DOORS => &[
             STORM_MORE,
@@ -1459,6 +1607,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         HELD_IMAGES => &[
             STORM_MORE,
@@ -1498,6 +1650,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         DRIVER_POLICY => &[
             STORM_MORE,
@@ -1536,6 +1692,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1573,6 +1733,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         NPATCH_SETTING => &[
             STORM_MORE,
@@ -1614,6 +1778,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         NPATCH_SETTING_AND_SHARED_WARP_OUT => &[
             STORM_MORE,
@@ -1649,6 +1817,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         HOUSE_PRODUCTION_AND_SENSOR_CENTERS => &[
             STORM_MORE,
@@ -1680,6 +1852,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         NO_HARVESTER_AUTO_ATTACK | SPARSE_BUILDING_FACTS | WORLD_MAP => &[
             STORM_MORE,
@@ -1710,6 +1886,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         STORM_INSTANCES => &[
             NPATCH_DEPOSIT,
@@ -1739,6 +1919,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         NPATCH_SENSOR_DEPOSIT => &[
             HOUSE_AI,
@@ -1767,6 +1951,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         VERA_AI_PROFILE | BUNKER_AIR => &[
             HOUSE_COMMANDER,
@@ -1794,6 +1982,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         VERA_AI_COMMANDER => &[
             PHOBOS_KEYS,
@@ -1820,6 +2012,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         RA2_BUILDING_DROP => &[
             HOUSE_COMMANDER,
@@ -1846,6 +2042,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         COMMANDER_AND_BUILDING_DROP => &[
             PHOBOS_KEYS,
@@ -1871,6 +2071,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         PHOBOS_INPUTS | COMMANDER_FACTORY_ORDERS => &[
             NPATCH_SIDE_FIELDS,
@@ -1895,6 +2099,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         NPATCH_SIDE_FEATURES
         | COMMANDER_ORDERS_AND_NPATCH_SIDES
@@ -1921,6 +2129,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         RA2_BASE_DEFENSE_AND_MANAGER_STORES => &[
             AIRSTRIKE_MARKER,
@@ -1942,6 +2154,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         RA2_BASE_DEFENSE => &[
             AIRSTRIKE_MARKER,
@@ -1963,6 +2179,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         PHOBOS_AIRSTRIKE_MARKER => &[
             PHOBOS_ALTERNATE_FLH_OFFSETS,
@@ -1983,6 +2203,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         RADIATION_SITE_IDS => &[
             AUTO_DEATH_FIELDS,
@@ -1998,6 +2222,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         PHOBOS_ALTERNATE_FLH => &[
             RADIATION_WIRE_FIELDS,
@@ -2017,6 +2245,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         AUTO_DEATH_AND_PASSENGER_DELETION => &[
             PHOBOS_FORCE_FIELDS,
@@ -2027,6 +2259,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         PHOBOS_MOVE_TEAM_STATE => &[
             UPGRADE_LIMIT_OPTION,
@@ -2035,25 +2271,86 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         UPGRADE_CRATE_LIMIT => &[
             EXTRA_CRATES_OPTION,
             EXTRA_LEVELS,
             PHOBOS_ATTACH_EFFECT_FIELDS,
             PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
         ],
-        EXTRA_UPGRADE_CRATES => &[PHOBOS_ATTACH_EFFECT_FIELDS, PHOBOS_SIDEBAR_EXPANDED],
-        PHOBOS_ATTACH_EFFECT => &[EXTRA_CRATES_OPTION, EXTRA_LEVELS, PHOBOS_SIDEBAR_EXPANDED],
-        PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES => &[PHOBOS_SIDEBAR_EXPANDED],
+        EXTRA_UPGRADE_CRATES => &[
+            PHOBOS_ATTACH_EFFECT_FIELDS,
+            PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
+        ],
+        PHOBOS_ATTACH_EFFECT => &[
+            EXTRA_CRATES_OPTION,
+            EXTRA_LEVELS,
+            PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
+        ],
+        PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES => &[
+            PHOBOS_SIDEBAR_EXPANDED,
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
+        ],
+        PHOBOS_SIDEBAR_COLLAPSE => &[
+            BOT_SEAT_CLAIMS,
+            BOT_FILE_NAMES,
+            PHOBOS_SHIELD_STATE_FIELDS,
+            PHOBOS_SHIELD_TIMER_FIELDS,
+        ],
+        BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
+        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE | PHOBOS_INSIGNIA => &[],
         _ => return None,
+    };
+    // The PipScale writer already has the spawner and weed-storage fields;
+    // only the custom-insignia extension is newer.
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_INSIGNIA {
+        &[CRASH_ROT]
+    } else if source == PHOBOS_PIP_SCALE {
+        &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
+    } else if source == PHOBOS_ORE_SPAWNERS {
+        &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
+    } else {
+        &[
+            TERRAIN_READ_SPAWNER,
+            WEED_STORAGE,
+            PROCESSED_TYPE_INSIGNIA,
+            CRASH_ROT,
+        ]
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
+        common_absent_fields,
         absent_fills: &[
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
             ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
             ("Seldom", "phobos_attach_effects", EMPTY_ATTACH_EFFECT_LIST),
             ("SavedSidebarOrder", "sw_sidebar_expanded", &[1]),
+            (
+                "TerrainTypeReadState",
+                "spawns_tiberium_ext",
+                PHOBOS_SPAWNER_CTOR,
+            ),
+            ("Economy", "weed_storage", EMPTY_WEED_STORAGE),
+            ("JumpjetFlightParams", "crash_rot", NEG_ONE_I32),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -2068,7 +2365,11 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_MOVE_TEAM_STATE
             | UPGRADE_CRATE_LIMIT
             | EXTRA_UPGRADE_CRATES
-            | PHOBOS_ATTACH_EFFECT => &[],
+            | PHOBOS_ATTACH_EFFECT
+            | BOT_SEATS
+            | PHOBOS_ORE_SPAWNERS
+            | PHOBOS_PIP_SCALE
+            | PHOBOS_INSIGNIA => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2104,7 +2405,11 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_MOVE_TEAM_STATE
             | UPGRADE_CRATE_LIMIT
             | EXTRA_UPGRADE_CRATES
-            | PHOBOS_ATTACH_EFFECT => &[],
+            | PHOBOS_ATTACH_EFFECT
+            | BOT_SEATS
+            | PHOBOS_ORE_SPAWNERS
+            | PHOBOS_PIP_SCALE
+            | PHOBOS_INSIGNIA => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2135,8 +2440,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_SIDEBAR_COLLAPSE
-    {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_JUMPJET_CLIMB {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2294,7 +2598,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_SIDEBAR_COLLAPSE
+            || snapshot_layout() != PHOBOS_JUMPJET_CLIMB
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2349,6 +2653,20 @@ mod tests {
     use super::*;
     use crate::sim::world::Simulation;
 
+    const SHIELD_FIELDS: (&str, &[&str]) = (
+        "ShieldState",
+        &[
+            "respawn_modifier",
+            "self_healing_modifier",
+            "idle_anim",
+            "idle_anim_name",
+        ],
+    );
+    const SHIELD_TIMER_FIELDS: (&str, &[&str]) = (
+        "ShieldTimers",
+        &["self_healing_wh_modifier", "respawn_wh_modifier"],
+    );
+
     #[test]
     fn old_tunnel_cursor_may_wait_at_the_exit_but_not_pass_it() {
         use crate::map::resolved_terrain::{ResolvedTerrainGrid, test_loader_clear_cell};
@@ -2385,7 +2703,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_SIDEBAR_COLLAPSE);
+        assert_eq!(snapshot_layout(), PHOBOS_JUMPJET_CLIMB);
     }
 
     #[test]
@@ -2393,7 +2711,13 @@ mod tests {
         let previous = previous_layout(PHOBOS_ATTACH_EFFECT_AND_EXTRA_CRATES).unwrap();
         assert_eq!(
             previous.absent_fields,
-            &[("SavedSidebarOrder", &["sw_sidebar_expanded"][..])]
+            &[
+                ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
+                ("HouseClaim", &["by_bot", "bot_seat"][..]),
+                ("SavedSlot", &["name"][..]),
+                SHIELD_FIELDS,
+                SHIELD_TIMER_FIELDS,
+            ]
         );
         assert!(
             previous
@@ -2417,6 +2741,90 @@ mod tests {
         assert!(decoded.sw_sidebar_expanded());
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].1, &[1]);
+    }
+
+    #[test]
+    fn the_previous_bot_seats_writer_lacks_only_the_shield_windows() {
+        let previous = previous_layout(BOT_SEATS).unwrap();
+        assert_eq!(
+            previous.absent_fields,
+            &[SHIELD_FIELDS, SHIELD_TIMER_FIELDS]
+        );
+        assert!(previous.removed_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+    }
+
+    #[test]
+    fn the_shields_writer_lacks_the_later_extensions() {
+        let previous = previous_layout(PHOBOS_SHIELDS).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[
+                TERRAIN_READ_SPAWNER,
+                WEED_STORAGE,
+                PROCESSED_TYPE_INSIGNIA,
+                CRASH_ROT,
+            ]
+        );
+
+        let state = crate::rules::terrain_object_type::TerrainTypeReadState::new();
+        let old = save_codec::serialize_previous(&state, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (_decoded, rest): (crate::rules::terrain_object_type::TerrainTypeReadState, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 1, "only the appended extension is absent");
+        assert_eq!(missing[0].1, PHOBOS_SPAWNER_CTOR);
+    }
+
+    #[test]
+    fn the_ore_spawner_constructor_fill_matches_the_codec() {
+        let encoded =
+            save_codec::serialize(&crate::rules::terrain_object_type::PhobosSpawnsTiberium::ctor())
+                .unwrap();
+        assert_eq!(encoded, PHOBOS_SPAWNER_CTOR);
+    }
+
+    #[test]
+    fn the_ore_spawner_writer_lacks_the_later_house_insignia_and_crash_rotation() {
+        let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
+        );
+
+        let state = crate::sim::economy::Economy::default();
+        let old = save_codec::serialize_previous(&state, &previous).unwrap();
+        let mut missing = Vec::new();
+        let (decoded, rest): (crate::sim::economy::Economy, _) =
+            save_codec::deserialize_previous(&old, previous, &mut missing).unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].1, EMPTY_WEED_STORAGE);
+        assert_eq!(decoded.weed_storage_total(), 0);
+    }
+
+    #[test]
+    fn the_pip_scale_writer_lacks_the_later_insignia_and_crash_rotation() {
+        let previous = previous_layout(PHOBOS_PIP_SCALE).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT]
+        );
+    }
+
+    #[test]
+    fn the_insignia_writer_lacks_only_the_jumpjet_crash_rotation() {
+        let previous = previous_layout(PHOBOS_INSIGNIA).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[CRASH_ROT]);
     }
 
     #[test]
@@ -2480,6 +2888,10 @@ mod tests {
                 ("CrateMultipliers", &["extra_levels"][..]),
                 ("Seldom", &["phobos_attach_effects"][..]),
                 ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
+                ("HouseClaim", &["by_bot", "bot_seat"][..]),
+                ("SavedSlot", &["name"][..]),
+                SHIELD_FIELDS,
+                SHIELD_TIMER_FIELDS,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2499,6 +2911,10 @@ mod tests {
                 ("CrateMultipliers", &["extra_levels"][..]),
                 ("Seldom", &["phobos_attach_effects"][..]),
                 ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
+                ("HouseClaim", &["by_bot", "bot_seat"][..]),
+                ("SavedSlot", &["name"][..]),
+                SHIELD_FIELDS,
+                SHIELD_TIMER_FIELDS,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2517,6 +2933,10 @@ mod tests {
                 ("CrateMultipliers", &["extra_levels"][..]),
                 ("Seldom", &["phobos_attach_effects"][..]),
                 ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
+                ("HouseClaim", &["by_bot", "bot_seat"][..]),
+                ("SavedSlot", &["name"][..]),
+                SHIELD_FIELDS,
+                SHIELD_TIMER_FIELDS,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2533,6 +2953,10 @@ mod tests {
             &[
                 ("Seldom", &["phobos_attach_effects"][..]),
                 ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
+                ("HouseClaim", &["by_bot", "bot_seat"][..]),
+                ("SavedSlot", &["name"][..]),
+                SHIELD_FIELDS,
+                SHIELD_TIMER_FIELDS,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2592,6 +3016,10 @@ mod tests {
                 ("CrateMultipliers", &["extra_levels"][..]),
                 ("Seldom", &["phobos_attach_effects"][..]),
                 ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
+                ("HouseClaim", &["by_bot", "bot_seat"][..]),
+                ("SavedSlot", &["name"][..]),
+                SHIELD_FIELDS,
+                SHIELD_TIMER_FIELDS,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2821,6 +3249,10 @@ mod tests {
                     ("CrateMultipliers", &["extra_levels"][..]),
                     ("Seldom", &["phobos_attach_effects"][..]),
                     ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
+                    ("HouseClaim", &["by_bot", "bot_seat"][..]),
+                    ("SavedSlot", &["name"][..]),
+                    SHIELD_FIELDS,
+                    SHIELD_TIMER_FIELDS,
                 ]
             );
             assert!(previous.removed_fields.is_empty());
@@ -2911,6 +3343,10 @@ mod tests {
                 ("CrateMultipliers", &["extra_levels"][..]),
                 ("Seldom", &["phobos_attach_effects"][..]),
                 ("SavedSidebarOrder", &["sw_sidebar_expanded"][..]),
+                ("HouseClaim", &["by_bot", "bot_seat"][..]),
+                ("SavedSlot", &["name"][..]),
+                SHIELD_FIELDS,
+                SHIELD_TIMER_FIELDS,
             ]
         );
         assert!(previous.removed_fields.is_empty());
@@ -2950,7 +3386,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_SIDEBAR_COLLAPSE);
+            assert_eq!(migrated.layout, PHOBOS_JUMPJET_CLIMB);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -2968,7 +3404,8 @@ mod tests {
         // airstrike marker, Phobos' AlternateFLH weapon offsets, the
         // radiation identities, the projectiles' fallback Houses and #5835's
         // Phobos AutoDeath state, then this branch's house force and team move
-        // tuning. The building facts keep their original bytes.
+        // tuning, the shield recovery windows and idle animation. The building
+        // facts keep their original bytes.
         let owners: Vec<_> = previous
             .absent_fields
             .iter()
@@ -3004,7 +3441,11 @@ mod tests {
                 "GameOptions",
                 "CrateMultipliers",
                 "Seldom",
-                "SavedSidebarOrder"
+                "SavedSidebarOrder",
+                "HouseClaim",
+                "SavedSlot",
+                "ShieldState",
+                "ShieldTimers",
             ]
         );
         // A Building stamps all six facts; nesting them one struct deeper
@@ -3037,7 +3478,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_SIDEBAR_COLLAPSE
+            || snapshot_layout() != PHOBOS_JUMPJET_CLIMB
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
@@ -3151,8 +3592,8 @@ mod tests {
         )
         .unwrap();
         // The AI profile, then the commander and the bench handicap, sit
-        // before the policy; the House's limbo counters and the two Phobos
-        // force fields sit after it.
+        // before the policy; the House's two 32-byte stores, its limbo counters
+        // and the two Phobos force fields sit after it.
         let widths: Vec<(usize, usize)> = added
             .iter()
             .map(|&(offset, fill)| (offset, fill.len()))
@@ -3163,12 +3604,13 @@ mod tests {
             (_, 3),
             (policy_offset, 4),
             (_, 32),
+            (_, 32),
             (_, 1),
             (_, 1),
         ] = widths.as_slice()
         else {
             panic!(
-                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, limbo counters and the two Phobos force fields: {widths:?}"
+                "the old house lacks its AI profile, commander, bench handicap, four neutral policy bytes, two stores, limbo counters and the two Phobos force fields: {widths:?}"
             );
         };
         // The preceding byte was the external controller's ownership flag.

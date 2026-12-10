@@ -709,6 +709,18 @@ impl IniSection {
     /// a present one replaces it, even with no usable token.
     pub fn read_ares_int_list(&self, key: &str) -> Option<Vec<i32>> {
         let _ares = crate::rules::ares_switch::ares_reads();
+        self.read_comma_int_list(key)
+    }
+
+    /// Phobos `ValueableVector<int>` (`detail::parse_values<int>` at
+    /// `Utilities/TemplateDef.h:1799..1814`): the same comma split, valid
+    /// tokens kept, invalid tokens skipped. The caller wraps this read in
+    /// [`crate::rules::phobos_switch::phobos_read`] so the key selects Phobos.
+    pub fn read_phobos_int_list(&self, key: &str) -> Option<Vec<i32>> {
+        self.read_comma_int_list(key)
+    }
+
+    fn read_comma_int_list(&self, key: &str) -> Option<Vec<i32>> {
         Some(
             self.read_list(key, 2048)?
                 .iter()

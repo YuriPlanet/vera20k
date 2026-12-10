@@ -180,12 +180,12 @@ impl TechnoAmmo {
 
     /// Install a fixture's Ammo.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_current_for_test(&mut self, current: i32) {
+    pub fn set_current_for_test(&mut self, current: i32) {
         self.current = current;
     }
 
     /// Aircraft `+0x6CC`.
-    pub(crate) const fn dock(&self) -> Option<u64> {
+    pub const fn dock(&self) -> Option<u64> {
         self.dock
     }
 
@@ -221,6 +221,40 @@ impl TechnoAmmo {
         if std::mem::take(&mut self.pending_release) && (!positive_only || self.current > 0) {
             self.current = self.current.wrapping_sub(1);
         }
+    }
+}
+
+impl crate::sim::world::Simulation {
+    /// A Wasm module's `Ammo` write and `AddAmmo` action: object `id`'s
+    /// count through its ammo owner, clamped to the type's `Ammo=`
+    /// (`TechnoAmmo::set_clamped`), then StartReloading (`0x006FB080`).
+    /// `Refused` for an object without ammo or a positive `Ammo=`.
+    pub fn set_ammo(
+        &mut self,
+        id: u64,
+        count: i64,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> vera20k_wasm_ext_abi::Status {
+        use vera20k_wasm_ext_abi::Status;
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return Status::Gone;
+        };
+        let Some(object) = crate::sim::world::entity_object_type(&self.interner, entity, rules)
+        else {
+            return Status::Refused;
+        };
+        let now = self.session.binary_frame() as i32;
+        let Some(entity) = self.substrate.entities.get_mut(id) else {
+            return Status::Gone;
+        };
+        let written = entity
+            .ammo_mut()
+            .is_some_and(|ammo| ammo.set_clamped(count, object.ammo));
+        if !written {
+            return Status::Refused;
+        }
+        entity.start_reloading_ammo(object, now);
+        Status::Ok
     }
 }
 

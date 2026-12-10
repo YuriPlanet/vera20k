@@ -22,7 +22,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -215,7 +215,7 @@ impl NavigationState {
     }
 
     /// Foot+55C neighbor history.
-    pub(crate) fn neighbor_state(&self) -> &crate::sim::cell_neighbors::FootNeighborState {
+    pub fn neighbor_state(&self) -> &crate::sim::cell_neighbors::FootNeighborState {
         &self.neighbor_state
     }
 
@@ -239,7 +239,7 @@ impl NavigationState {
         &self.path_replay
     }
 
-    pub(crate) fn path_replay_mut(&mut self) -> &mut crate::sim::components::FootPathQueue {
+    pub fn path_replay_mut(&mut self) -> &mut crate::sim::components::FootPathQueue {
         &mut self.path_replay
     }
 
@@ -383,7 +383,7 @@ impl NavigationState {
 
     /// A fixture's NavQueue.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_nav_queue_for_test(&mut self, nav_queue: Vec<NavTargetRef>) {
+    pub fn set_nav_queue_for_test(&mut self, nav_queue: Vec<NavTargetRef>) {
         NameNote::fixture();
         if !nav_queue.is_empty() || self.overflow.is_stored() {
             self.overflow.nav_queue = nav_queue;
@@ -429,7 +429,7 @@ impl NavigationState {
     }
 
     /// `Foot+0x5AC`, the navigation list, oldest first.
-    pub(crate) fn nav_list(&self) -> &[NavTargetRef] {
+    pub fn nav_list(&self) -> &[NavTargetRef] {
         &self.overflow.nav_list
     }
 
@@ -494,7 +494,7 @@ impl NavigationState {
 
     /// A fixture's navigation list and loop flag.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_nav_list_for_test(&mut self, nav_list: Vec<NavTargetRef>, loops: bool) {
+    pub fn set_nav_list_for_test(&mut self, nav_list: Vec<NavTargetRef>, loops: bool) {
         NameNote::fixture();
         if !nav_list.is_empty() || loops || self.overflow.is_stored() {
             self.overflow.nav_list = nav_list;
@@ -650,7 +650,7 @@ fn is_hover_locomotor(entity: &GameEntity) -> bool {
 /// ([`CellRef::get_coords`]).
 ///
 /// [`CellRef::get_coords`]: crate::sim::cell_rect::CellRef::get_coords
-pub(crate) fn target_cell_coord(
+pub fn target_cell_coord(
     rx: u16,
     ry: u16,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,
@@ -758,7 +758,7 @@ pub(super) fn refresh_drive_destination_coord(
 /// `Refinery=` type the coordinate is the foundation centre plus 128 leptons
 /// east, which for the stock 4x3 foundation is the cell NW+(2,1), beside the
 /// pad NW+(3,1) (tools/spatial_oracle/refinery_dock, `nav_on_dock_coord`).
-pub(crate) fn building_dock_cell(
+pub fn building_dock_cell(
     entities: &EntityStore,
     building_id: u64,
     requester: Option<u64>,
@@ -774,7 +774,7 @@ pub(crate) fn building_dock_cell(
 
 /// Live GetDockCoord447B20 output shared by cell projection and Building
 /// service distance447E00. This remains the one retail-offset coordinate owner.
-pub(crate) fn building_dock_coordinate(
+pub fn building_dock_coordinate(
     entities: &EntityStore,
     building_id: u64,
     requester: Option<u64>,
@@ -804,7 +804,7 @@ pub(crate) fn building_dock_coordinate(
 /// Resolve the live receiver behind a non-null NavCom: the object's store and
 /// kind decide its coordinate, as its own virtual does natively. A dangling ID
 /// is not NULL.
-pub(crate) fn nav_target_coordinate(
+pub fn nav_target_coordinate(
     target: NavTargetRef,
     requester: Option<u64>,
     entity_store: &EntityStore,
@@ -1071,7 +1071,7 @@ pub(super) fn track_move_to(
 /// The class-local writes of ILocomotion +0x48 Stop_Moving for Drive, Ship
 /// and Hover. The simulation dispatcher stops linked cars before this point.
 /// NavCom and the committed head are untouched.
-pub(crate) fn track_stop_moving(entity: &mut GameEntity) -> bool {
+pub fn track_stop_moving(entity: &mut GameEntity) -> bool {
     if is_drive_locomotor(entity) {
         drive_stop_moving(entity);
     } else if is_ship_locomotor(entity) {
@@ -1280,7 +1280,7 @@ impl crate::sim::world::Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -1327,7 +1327,7 @@ pub(crate) fn foot_null_destination(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -1441,7 +1441,7 @@ impl crate::sim::world::Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -1492,7 +1492,7 @@ pub(crate) fn locomotor_stop_moving(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -1640,7 +1640,7 @@ fn stop_active_locomotor(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,

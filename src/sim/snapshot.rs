@@ -336,7 +336,7 @@ pub struct GameSnapshot {
     // Core fixtures inspect individual stages of this same wire field.
     #[cfg(any(test, feature = "test-support"))]
     #[serde(deserialize_with = "deserialize_simulation")]
-    pub(crate) sim: Simulation,
+    pub sim: Simulation,
     /// Presentation-owned Techno+3CA waterline shorts by stable entity ID.
     /// Original AbstractLoad410380 reads the raw object, then FootLoad4DB60D
     /// and no-init Foot4D3540 preserve this short (naval_lifetime_controls).
@@ -936,6 +936,13 @@ impl GameSnapshot {
     /// Scenario metadata needed to bind the incoming theater and terrain.
     pub fn session(&self) -> &crate::sim::scenario_session::ScenarioSession {
         self.sim.session()
+    }
+
+    /// Plug in the drivers of the crates above (`vera20k_core::sim_drivers()`)
+    /// before restoring the saved simulation: the restore re-creates the
+    /// save's modules through the module driver.
+    pub fn attach_drivers(&mut self, drivers: crate::sim::drivers::SimDrivers) {
+        self.sim.attach_drivers(drivers);
     }
 
     /// Whether an Options speed input was still queued when the player file was written.

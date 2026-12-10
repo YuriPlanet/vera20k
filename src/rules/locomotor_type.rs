@@ -132,10 +132,9 @@ pub const INSTALLED_CLSID_KIND_TABLE: [(&str, LocomotorKind); 10] = [
 ///
 /// Braces are optional and ASCII case is ignored. Parse failure stays
 /// explicit; [`resolve_installed_kind`] owns the native silent/default
-/// fallback.
-///
-/// With the `phobos` feature, values that do not start with `{` may instead
-/// name a semantic alias (Phobos `Utilities/TemplateDef.h`, `read<CLSID>`).
+/// fallback. A value that does not start with `{` may instead name a semantic
+/// alias (Phobos `Utilities/TemplateDef.h`, `read<CLSID>`); the alias also
+/// counts as a Phobos input (`rules::phobos_switch`).
 pub fn kind_from_clsid(text: &str) -> Option<LocomotorKind> {
     let normalized = text
         .trim()
@@ -151,14 +150,11 @@ pub fn kind_from_clsid(text: &str) -> Option<LocomotorKind> {
         return Some(kind);
     }
 
-    #[cfg(feature = "phobos")]
-    {
-        kind_from_alias(text)
+    if let Some(kind) = kind_from_alias(text) {
+        crate::rules::phobos_switch::note_locomotor_alias();
+        return Some(kind);
     }
-    #[cfg(not(feature = "phobos"))]
-    {
-        None
-    }
+    None
 }
 
 /// Phobos semantic locomotor aliases: a value without a leading `{` matched
@@ -166,7 +162,6 @@ pub fn kind_from_clsid(text: &str) -> Option<LocomotorKind> {
 /// resolves to None for both its alias and its CLSID.
 /// `Chrono` is not an alias either; it falls back to the Teleport constructor
 /// seed.
-#[cfg(feature = "phobos")]
 fn kind_from_alias(text: &str) -> Option<LocomotorKind> {
     let text = text.trim();
     if text.starts_with('{') {
@@ -208,6 +203,17 @@ pub fn resolve_installed_kind(value: Option<&str>) -> LocomotorKind {
     value
         .and_then(kind_from_clsid)
         .unwrap_or(DEFAULT_INSTALLED_KIND)
+}
+
+/// Resolve the kind and whether a semantic alias selected it. The flag lets the
+/// `RuleSet` owner clear alias-selected kinds when Phobos is off, while a
+/// braced CLSID keeps its native value either way.
+pub fn resolve_installed_kind_with_alias(value: Option<&str>) -> (LocomotorKind, bool) {
+    let Some(value) = value else {
+        return (DEFAULT_INSTALLED_KIND, false);
+    };
+    let alias = kind_from_alias(value).is_some();
+    (resolve_installed_kind(Some(value)), alias)
 }
 
 // ---------------------------------------------------------------------------
@@ -582,7 +588,6 @@ mod tests {
 
     /// Phobos `read<CLSID>` semantic aliases: braceless, ASCII
     /// case-insensitive, and equivalent to the CLSID they abbreviate.
-    #[cfg(feature = "phobos")]
     #[test]
     fn phobos_locomotor_aliases_select_their_kinds() {
         for (alias, kind) in [
@@ -595,9 +600,44 @@ mod tests {
             ("Teleport", LocomotorKind::Teleport),
             ("Ship", LocomotorKind::Ship),
             ("tunnel", LocomotorKind::Tunnel),
+            ("Mech", LocomotorKind::Mech),
         ] {
             assert_eq!(kind_from_clsid(alias), Some(kind), "alias {alias}");
             assert_eq!(resolve_installed_kind(Some(alias)), kind, "alias {alias}");
+            assert_eq!(
+                resolve_installed_kind_with_alias(Some(alias)),
+                (kind, true),
+                "alias {alias}"
+            );
+        }
+    }
+
+    /// Only a semantic value is an alias: a braced CLSID, including an
+    /// unparseable one, never takes the alias path or carries its flag.
+    #[test]
+    fn braced_values_are_not_aliases() {
+        let drive = LocomotorKind::Drive.clsid();
+        assert_eq!(
+            resolve_installed_kind_with_alias(Some(drive)),
+            (LocomotorKind::Drive, false)
+        );
+        assert_eq!(
+            resolve_installed_kind_with_alias(Some("{Drive}")),
+            (DEFAULT_INSTALLED_KIND, false)
+        );
+    }
+
+    /// `Chrono` and DropPod are not aliases; an unknown braceless value keeps
+    /// the constructor seed and is not a Phobos input.
+    #[test]
+    fn unknown_braceless_values_are_not_aliases() {
+        for value in ["Chrono", "DropPod", "not-a-guid", ""] {
+            assert_eq!(kind_from_clsid(value), None, "value {value}");
+            assert_eq!(
+                resolve_installed_kind_with_alias(Some(value)),
+                (DEFAULT_INSTALLED_KIND, false),
+                "value {value}"
+            );
         }
     }
 }

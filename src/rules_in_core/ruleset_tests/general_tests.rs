@@ -43,6 +43,60 @@ fn phobos_self_heal_pips_read_from_audio_visual() {
 }
 
 #[test]
+fn phobos_custom_pip_sizes_and_tiberium_pips_read_from_audio_visual() {
+    let rules_ini = IniFile::from_str(
+        "[AudioVisual]\n\
+         Pips.Generic.Size=6,-2\n\
+         Pips.Generic.Buildings.Size=6,1\n\
+         Pips.Ammo.Size=2,3\n\
+         Pips.Ammo.Buildings.Size=2,4\n\
+         Pips.Tiberiums.EmptyFrame=9\n\
+         Pips.Tiberiums.Frames=7,8,-1\n\
+         Pips.Tiberiums.DisplayOrder=3,1,3,9\n\
+         Pips.Tiberiums.WeedEmptyFrame=6\n\
+         Pips.Tiberiums.WeedFrame=5\n",
+    );
+    let audio_visual = rules_ini.section("AudioVisual").expect("AudioVisual");
+    assert_eq!(audio_visual.get_for_test("Pips.Generic.Size"), Some("6,-2"));
+    assert_eq!(
+        audio_visual.read_phobos_int_pair("Pips.Generic.Size", [4, 0]),
+        [6, -2]
+    );
+    let rules = GeneralRules::from_ini(&rules_ini);
+    assert_eq!(rules.pip_generic_size, [6, -2]);
+    assert_eq!(rules.pip_generic_buildings_size, [6, 1]);
+    assert_eq!(rules.pip_ammo_size, [2, 3]);
+    assert_eq!(rules.pip_ammo_buildings_size, [2, 4]);
+    assert_eq!(rules.pip_tiberiums_empty_frame, 9);
+    assert_eq!(
+        rules.pip_tiberiums_frames,
+        [7, 8, -1],
+        "the reader keeps negative entries for the draw fallbacks"
+    );
+    assert_eq!(
+        rules.pip_tiberiums_display_order,
+        [3, 1, 3, 9],
+        "the draw owner drops the duplicate and out-of-range indices"
+    );
+    assert_eq!(rules.pip_tiberiums_weed_empty_frame, 6);
+    assert_eq!(rules.pip_tiberiums_weed_frame, 5);
+}
+
+#[test]
+fn phobos_custom_pip_defaults_match_the_documented_values() {
+    let rules = GeneralRules::default();
+    assert_eq!(rules.pip_generic_size, [4, 0]);
+    assert_eq!(rules.pip_generic_buildings_size, [4, 2]);
+    assert_eq!(rules.pip_ammo_size, [4, 0]);
+    assert_eq!(rules.pip_ammo_buildings_size, [4, 2]);
+    assert_eq!(rules.pip_tiberiums_empty_frame, 0);
+    assert!(rules.pip_tiberiums_frames.is_empty());
+    assert!(rules.pip_tiberiums_display_order.is_empty());
+    assert_eq!(rules.pip_tiberiums_weed_frame, 1);
+    assert_eq!(rules.pip_tiberiums_weed_empty_frame, 0);
+}
+
+#[test]
 fn phobos_self_heal_pip_defaults_match_phobos_body() {
     let rules = GeneralRules::default();
     assert_eq!(rules.self_heal_pips_infantry, [13, 20]);

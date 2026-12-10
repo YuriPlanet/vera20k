@@ -68,7 +68,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::world::EntryFacts;
@@ -104,7 +104,7 @@ pub(crate) struct ParallelMoveView<'a> {
     pub(crate) debug_tools: &'a DebugTools,
     pub(crate) fog: &'a FogState,
     pub(crate) alliances: &'a HouseAlliances,
-    pub(crate) teams: &'a TeamScriptVm,
+    pub(crate) teams: &'a dyn TeamRoster,
     pub(crate) houses: &'a Houses,
     pub(crate) resolved_terrain: Option<&'a ResolvedTerrainGrid>,
     pub(crate) path_grid: Option<&'a PathGrid>,
@@ -3511,7 +3511,7 @@ mod tests {
             debug_tools: &sim.debug_tools,
             fog: &sim.fog,
             alliances: &sim.house_alliances,
-            teams: &sim.team_script_vm,
+            teams: &*sim.team_script_vm,
             houses: &sim.houses,
             zone_grid: sim.map.zone_grid.as_ref(),
             path_grid: sim.map.path_grid.as_deref(),

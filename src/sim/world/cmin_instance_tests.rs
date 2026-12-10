@@ -523,6 +523,7 @@ fn replay(row: &Value) {
                     try_end_piggyback(
                         &scene.sim.substrate.occupancy,
                         &mut scene.sim.substrate.entities,
+            &scene.sim.substrate.miners,
                         &scene.sim.interner,
                         &scene.sim.houses,
                         scene.sim.map.resolved_terrain.as_ref(),

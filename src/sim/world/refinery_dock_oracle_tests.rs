@@ -317,6 +317,7 @@ fn virtual_purifier_wrap_and_saved_payment_use_native_inputs() {
             scene.refinery,
             slot,
             bales,
+            None,
         );
         let owner = sim.interner.get("Americans").unwrap();
         assert_eq!(
@@ -615,6 +616,7 @@ fn dress(mut s: Scene, input: &Value) -> Scene {
         mission_queue_exact(
             &s.sim.substrate.occupancy,
             &mut s.sim.substrate.entities,
+            &mut s.sim.substrate.miners,
             &s.sim.interner,
             &s.sim.houses,
             s.sim.map.resolved_terrain.as_ref(),

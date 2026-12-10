@@ -14,10 +14,10 @@ use crate::sim::world::cell_content::cell_overlay;
 use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(super) struct PendingBridgeCell {
-    pub(super) point: CellCoord,
+pub struct PendingBridgeCell {
+    pub point: CellCoord,
     /// VERA's live deck level before a destructive bridge callback, when corrected.
-    pub(super) corrected_deck_level: Option<i16>,
+    pub corrected_deck_level: Option<i16>,
 }
 
 /// Map+D4's ordered packed-cell vector, independent of optional bridge geometry.
@@ -25,25 +25,25 @@ pub(super) struct PendingBridgeCell {
 /// MouseLoad5BE598..61E retain the count and every coordinate, including duplicates.
 /// Source: original587180..58740E and47DDD5..47DE2B (gamemd).
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub(in crate::sim::world) struct PendingBridgeCells {
+pub struct PendingBridgeCells {
     cells: Vec<PendingBridgeCell>,
 }
 
 impl PendingBridgeCells {
-    pub(super) fn append(&mut self, cell: PendingBridgeCell) {
+    pub fn append(&mut self, cell: PendingBridgeCell) {
         // Native skips this append on allocation failure, then continues debris.
         if self.cells.try_reserve(1).is_ok() {
             self.cells.push(cell);
         }
     }
 
-    pub(in crate::sim::world) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         //42F420 frees native capacity too. Retaining Rust capacity is not
         //observable gameplay state; allocation-failure equivalence is excluded.
         self.cells.clear();
     }
 
-    fn at(&self, index: usize) -> Option<PendingBridgeCell> {
+    pub fn at(&self, index: usize) -> Option<PendingBridgeCell> {
         self.cells.get(index).copied()
     }
 
@@ -56,19 +56,15 @@ impl PendingBridgeCells {
     }
 }
 
-#[cfg(all(test, tests_sim_world_a_b))]
-#[path = "bridge_moving_collapse_tests.rs"]
-mod moving_collapse_tests;
-
 /// The live cell reads behind a driver selection and the CABHUT fallback's
 /// anchor search.
-pub(super) struct LiveCells<'a> {
+pub struct LiveCells<'a> {
     terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
     overlays: Option<&'a OverlayGrid>,
 }
 
 impl<'a> LiveCells<'a> {
-    pub(super) fn new(
+    pub fn new(
         terrain: Option<&'a crate::map::resolved_terrain::ResolvedTerrainGrid>,
         overlays: Option<&'a OverlayGrid>,
     ) -> Self {
@@ -144,16 +140,16 @@ impl CellReader for LiveCells<'_> {
 
 /// The bridge drivers that ApplyDamageToCell and the direct overlay blocks
 /// call. Every driver publishes synchronously through the live host.
-pub(crate) struct BridgeDamageDrivers<'a> {
-    pub(super) sim: &'a mut Simulation,
-    pub(super) rules: &'a RuleSet,
+pub struct BridgeDamageDrivers<'a> {
+    pub sim: &'a mut Simulation,
+    pub rules: &'a RuleSet,
     /// A driver collapsed a span.
-    pub(super) collapsed: bool,
-    pub(super) frame_effects: FrameEffects<'a>,
+    pub collapsed: bool,
+    pub frame_effects: FrameEffects<'a>,
 }
 
 impl<'a> BridgeDamageDrivers<'a> {
-    pub(crate) fn new(
+    pub fn new(
         sim: &'a mut Simulation,
         rules: &'a RuleSet,
         frame_effects: FrameEffects<'a>,
@@ -171,7 +167,7 @@ impl<'a> BridgeDamageDrivers<'a> {
     /// match returns false. The resident Map+D4 vector is cleared on both
     /// boundaries, including no-driver calls. Recursive damage uses this same
     /// owner: never take/copy the vector into a private activation's drain.
-    pub(crate) fn apply_damage_to_cell(&mut self, input: (i16, i16)) -> bool {
+    pub fn apply_damage_to_cell(&mut self, input: (i16, i16)) -> bool {
         self.sim.map.pending_bridge_collapses.clear();
         let cell = self
             .sim

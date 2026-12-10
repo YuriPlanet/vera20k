@@ -2,14 +2,19 @@
 layout: default
 title: "Optional Phobos custom ore spawners"
 lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optional Phobos custom ore spawners
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-read Phobos `TerrainTypeExt`'s five `SpawnsTiberium.*` keys on a `TerrainTypes`
-entry. Default builds keep the stock spawner: one density-3 cell of the source's
-own resource type in one of the eight neighbours.
+This Phobos feature is in every build. Any `SpawnsTiberium.*` key on a
+`TerrainTypes` entry is a Phobos read and opens that game's Phobos switch. With
+the switch off, the stock spawner keeps its own-cell-neighbour spread, its own
+resource type or Riparius fallback, and density 3. With it on, the spawner
+consumes the extension fields below.
 
 In `rulesmd.ini`:
 
@@ -86,9 +91,11 @@ changes the reference.
   emits no cell and no further spread. Only custom data reaches this.
 
 The extension fields are retained per type in the Rules process owner, enter the
-simulation configuration hash with the rest of the type, and cross the save
-boundary with the retained Rules records. A save records the build capability
-and cannot load in the other mode, so a Phobos spawner never replays under the
-stock scan by accident.
+simulation configuration hash only while the Phobos switch is on, and cross the
+save boundary with the retained Rules records. A save now records that runtime
+switch rather than a build capability: older saves convert to the current
+layout, and a save with the switch off replays the stock scan exactly, while a
+save with it on keeps the custom spawner. A Phobos spawner therefore never
+replays under the stock scan by accident.
 
 This feature does not load Phobos DLLs or establish complete mod compatibility.

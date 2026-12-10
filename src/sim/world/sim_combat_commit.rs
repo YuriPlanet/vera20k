@@ -67,8 +67,8 @@ impl Simulation {
     /// The live CellClass level of a cell in the terrain the simulation owns,
     /// or `None` without terrain or off the map. Bridge-body and cliff writes
     /// update it, so readers never see a load-time copy.
-    #[cfg(test)]
-    pub(crate) fn terrain_cell_level(&self, rx: u16, ry: u16) -> Option<u8> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn terrain_cell_level(&self, rx: u16, ry: u16) -> Option<u8> {
         terrain_cell_level(self.map.resolved_terrain.as_ref(), rx, ry)
     }
 }
@@ -76,7 +76,7 @@ impl Simulation {
 /// The live CellClass level of a cell in the terrain the simulation owns,
 /// or `None` without terrain or off the map. Bridge-body and cliff writes
 /// update it, so readers never see a load-time copy.
-pub(crate) fn terrain_cell_level(
+pub fn terrain_cell_level(
     terrain: Option<&ResolvedTerrainGrid>,
     rx: u16,
     ry: u16,
@@ -341,7 +341,9 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> damage_consequences::DamageCommitReceipt {
         let _area = crate::sim::frame_profile::area(crate::sim::frame_profile::phase::FIRING);
-        #[cfg(test)]
+        // The stand-in module's gate: the Gattling oracle tests in
+        // vera20k-headless install it through test-support, not cfg(test).
+        #[cfg(any(test, feature = "test-support"))]
         if let crate::sim::combat::world_fire::FireVisit::Building { id, shot } = &visit
             && crate::sim::combat::receiver_fixture::substitute_building_fire(
                 &self.session,
@@ -471,7 +473,7 @@ impl Simulation {
         );
         let terrain_navigation_changed_cells = run.finish();
 
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(fixture) = self.receiver_fixture.as_mut() {
             let changed = commit.effects.bridge_state_changed;
             fixture
@@ -1317,7 +1319,7 @@ impl Simulation {
     /// Unlike Apply_area_damage, a direct call has no collected area or area-wide
     /// Iron Curtain isolation decision. Nested deaths, world mutations and their
     /// publication finish before a live cell-list caller reads its successor.
-    pub(crate) fn commit_direct_damage_receiver(
+    pub fn commit_direct_damage_receiver(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -1409,7 +1411,7 @@ pub fn receive_own_health_c4(
 impl Simulation {
     /// Terrain counterpart of a direct object receiver. Native bridge fallout
     /// forces Object damage, while Terrain's Wood/Immune gate still applies.
-    pub(crate) fn commit_direct_terrain_damage_receiver(
+    pub fn commit_direct_terrain_damage_receiver(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -1445,7 +1447,7 @@ impl Simulation {
     /// CellClass/object-list order; the combat helper enters a nested
     /// DeathWeapon before advancing to the next hit.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn commit_noncombat_aoe_hits(
+    pub fn commit_noncombat_aoe_hits(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -1462,7 +1464,7 @@ impl Simulation {
 
     /// World-owned entry for a complete non-combat Apply_area_damage receiver
     /// vector, including TerrainClass records in captured object-list order.
-    pub(crate) fn commit_noncombat_aoe_receivers(
+    pub fn commit_noncombat_aoe_receivers(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
@@ -1721,5 +1723,75 @@ pub(crate) fn dispatch_unit_lost_events(
             type_id: event.type_id,
             ares,
         });
+    }
+}
+
+impl Simulation {
+    /// A Wasm module's `FireWeapon`: object `id` fires weapon slot
+    /// `weapon_index` at `target` at once (the direct FireAt visit), when it
+    /// is alive, out of limbo and GetFireError (`0x006FC0B0`) answers
+    /// FIRE_OK for that slot and target. A bridge the shot breaks publishes
+    /// `BridgeStateChanged`, as a trigger action's damage does. `false`,
+    /// and no shot, when it may not fire.
+    pub fn fire_weapon_now(
+        &mut self,
+        id: u64,
+        target: TargetKind,
+        weapon_index: i32,
+        rules: &RuleSet,
+        overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        use crate::sim::combat::fire_error::FireError;
+        use crate::sim::combat::fire_error_world::FireSubject;
+        let sim = &*self;
+        let ready = sim.substrate.entities.get(id).is_some_and(|firer| {
+            firer.lifecycle.object_alive()
+                && !firer.lifecycle.in_limbo()
+                && sim.object_type(firer.type_ref(), rules).is_some_and(|obj| {
+                    FireSubject {
+                        occupancy: &sim.substrate.occupancy,
+                        entities: &sim.substrate.entities,
+                        bombs: &sim.bombs,
+                        voxel_anims: &sim.substrate.voxel_anims,
+                        interner: &sim.interner,
+                        terrain_objects: &sim.terrain_objects,
+                        session: &sim.session,
+                        alliances: &sim.house_alliances,
+                        active_wave_links: &sim.active_wave_links,
+                        houses: &sim.houses,
+                        terrain: sim.map.resolved_terrain.as_ref(),
+                        overlays: sim.map.overlay_grid.as_ref(),
+                        power_states: &sim.power_states,
+                        rules,
+                        fog: None,
+                        firer,
+                        obj,
+                        target: Some(target),
+                        weapon_index,
+                    }
+                    .fire_error(true)
+                        == FireError::Ok
+                })
+        });
+        if !ready {
+            return false;
+        }
+        let receipt = self.commit_fire_visit(
+            crate::sim::combat::world_fire::FireVisit::Direct {
+                id,
+                target,
+                weapon_index,
+            },
+            rules,
+            overlay_registry,
+            frame_effects,
+        );
+        if receipt.bridge_state_changed() {
+            self.publish_trigger_effects([
+                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
+            ]);
+        }
+        true
     }
 }

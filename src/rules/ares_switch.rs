@@ -266,6 +266,14 @@ thread_local! {
     static RECORDER: RefCell<Recorder> = RefCell::default();
 }
 
+/// Note a Phobos input that is not an INI key, such as a semantic `Locomotor=`
+/// alias. It is recorded only inside a [`record`] run, under the Phobos reader
+/// scope, exactly as an INI lookup would be.
+pub(crate) fn note_phobos_key(section: &str, key: &str) {
+    let _phobos = phobos_reads();
+    note_found(section, key);
+}
+
 /// A reader found `key` in `section`. Called by the INI store's reader
 /// lookups only.
 pub(crate) fn note_found(section: &str, key: &str) {

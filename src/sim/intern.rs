@@ -382,7 +382,7 @@ impl StringInterner {
 
     /// Folds every name in ID order, ignoring case, for the diagnostic that
     /// compares two clients' interners. Not part of the state hash.
-    pub(crate) fn fold_names(&self, hasher: &mut impl std::hash::Hasher) {
+    pub fn fold_names(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         for name in self.to_str.iter() {
             name.to_ascii_uppercase().hash(hasher);
@@ -467,7 +467,7 @@ pub fn test_interner() -> StringInterner {
 impl StringInterner {
     /// Bring `mirror`, the presentation copy of the world's interner, up to
     /// this one (docs/en/sim-thread.md).
-    pub(crate) fn sync_into(&mut self, mirror: &mut Self) {
+    pub fn sync_into(&mut self, mirror: &mut Self) {
         let Self {
             to_id,
             to_str,
@@ -481,7 +481,7 @@ impl StringInterner {
     }
 }
 
-#[cfg(all(test, tests_sim_h_o))]
+#[cfg(all(test, tests_sim_base))]
 mod tests {
     use super::*;
 

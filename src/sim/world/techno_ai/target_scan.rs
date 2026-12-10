@@ -44,7 +44,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -119,7 +119,7 @@ impl PassiveScan {
     }
 
     /// The frame of the last scan.
-    pub(crate) const fn last_scan_frame(self) -> u32 {
+    pub const fn last_scan_frame(self) -> u32 {
         self.last_scan_frame
     }
 
@@ -159,19 +159,19 @@ impl PassiveScan {
 
     /// Install a fixture's timer.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_passive_scan_timer_for_test(&mut self, timer: MissionTimer) {
+    pub fn set_passive_scan_timer_for_test(&mut self, timer: MissionTimer) {
         self.timer = timer;
     }
 
     /// A fixture's handle on the timer.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn timer_mut_for_test(&mut self) -> &mut MissionTimer {
+    pub fn timer_mut_for_test(&mut self) -> &mut MissionTimer {
         &mut self.timer
     }
 
     /// Install a fixture's last scan frame.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_last_target_scan_frame_for_test(&mut self, frame: u32) {
+    pub fn set_last_target_scan_frame_for_test(&mut self, frame: u32) {
         self.last_scan_frame = frame;
     }
 
@@ -331,7 +331,7 @@ pub(crate) fn scan(
 ///
 /// The block has no Health gate: an infantry corpse, still IsAlive, scans
 /// too.
-pub(super) fn passive_acquire_step(
+pub fn passive_acquire_step(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,
@@ -404,7 +404,7 @@ pub(in crate::sim::world) fn passive_block_acts(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
@@ -475,7 +475,7 @@ pub(crate) fn passive_target_acquire(
         &sim.fog,
         &sim.house_alliances,
         &sim.active_wave_links,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         sim.map.overlay_grid.as_ref(),
@@ -557,7 +557,7 @@ pub(in crate::sim::world) struct PassiveScanWorld<'a> {
     pub(in crate::sim::world) fog: &'a FogState,
     pub(in crate::sim::world) alliances: &'a HouseAlliances,
     pub(in crate::sim::world) active_wave_links: &'a ActiveWaveLinks,
-    pub(in crate::sim::world) teams: &'a TeamScriptVm,
+    pub(in crate::sim::world) teams: &'a dyn TeamRoster,
     pub(in crate::sim::world) houses: &'a Houses,
     pub(in crate::sim::world) scan_batch: &'a mut Option<ScanBatch>,
     pub(in crate::sim::world) terrain: Option<&'a ResolvedTerrainGrid>,
@@ -667,7 +667,7 @@ pub(super) fn passive_acquire_gate(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&crate::sim::overlay_grid::OverlayGrid>,
@@ -1242,7 +1242,7 @@ pub fn selected_weapon_fire_error(
 /// type's armor (the test SelectWeapon itself makes, `0x006F36E3`,
 /// `0x006F3716`), and CanFireAt's InRange (`0x006F77B0`). Range is asked
 /// apart so that a transient answer (Rearm and the like) cannot hide it.
-pub(crate) fn engage_check(
+pub fn engage_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,
@@ -1295,15 +1295,26 @@ pub(crate) fn engage_check(
         weapon,
         false,
     );
-    let armor = entities
-        .get(target)
-        .and_then(|entity| interner.object_type(entity.type_ref(), rules))
-        .map(|object| object.armor_id());
-    let no_damage = armor.is_some_and(|armor| {
-        let warhead = weapon_at_index(entities, interner, rules, id, weapon)
-            .and_then(|weapon| rules.weapon_warhead(weapon));
-        combat_weapon::verses_is_zero(warhead, armor)
+    let warhead_at_target = || {
+        weapon_at_index(entities, interner, rules, id, weapon)
+            .and_then(|weapon| rules.weapon_warhead(weapon))
+    };
+    let armor = entities.get(target).map(|entity| {
+        warhead_at_target().map_or_else(
+            || {
+                interner
+                    .object_type(entity.type_ref(), rules)
+                    .map_or(crate::rules::armor::ArmorId::NONE, |object| {
+                        object.armor_id()
+                    })
+            },
+            |warhead| {
+                crate::sim::shield::warhead_armor_for_target(interner, rules, entity, warhead)
+            },
+        )
     });
+    let no_damage =
+        armor.is_some_and(|armor| combat_weapon::verses_is_zero(warhead_at_target(), armor));
     (
         error,
         no_damage,
@@ -1334,7 +1345,7 @@ pub(crate) fn engage_check(
 /// `target` (its TarCom), for the slot SelectWeapon (vt+0x2E4) picks:
 /// CanFireAt's InRange (`0x006F77B0`), and whether GetFireError with
 /// range (vt+0x3C0) answers Ok.
-pub(crate) fn target_check(
+pub fn target_check(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     bombs: &crate::sim::bomb::BombList,
@@ -1559,7 +1570,7 @@ impl<'r> ScanHost for WorldScan<'_, 'r> {
             &self.sim.fog,
             &self.sim.house_alliances,
             &self.sim.active_wave_links,
-            &self.sim.team_script_vm,
+            &*self.sim.team_script_vm,
             &self.sim.houses,
             &mut self.sim.scan_batch,
             self.sim.map.zone_grid.as_ref(),
@@ -1674,7 +1685,7 @@ impl Simulation {
             &self.fog,
             &self.house_alliances,
             &self.active_wave_links,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             self.map.path_grid.as_deref(),
@@ -1709,7 +1720,7 @@ pub(crate) fn greatest_threat_represented_with_bridge_state(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
@@ -1773,7 +1784,7 @@ pub(crate) fn greatest_threat_represented(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
@@ -1832,7 +1843,7 @@ fn batched_greatest_threat(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     scan_batch_slot: &mut Option<ScanBatch>,
     zone_grid: Option<&ZoneGrid>,
@@ -1950,7 +1961,7 @@ pub(super) fn threat_scan(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&crate::sim::pathfinding::PathGrid>,
@@ -2044,9 +2055,8 @@ impl Simulation {
         result.target()
     }
 }
-
 impl Simulation {
-    /// [`direct_greatest_threat`] for a test outside the simulation.
+    /// [`Self::direct_greatest_threat`] for a test outside the simulation.
     #[cfg(any(test, feature = "test-support"))]
     pub fn direct_greatest_threat_for_test(
         &mut self,
@@ -2055,33 +2065,7 @@ impl Simulation {
         scanner: u64,
         mask: ScanMission,
     ) -> Option<TargetKind> {
-        direct_greatest_threat(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &mut self.substrate,
-            &self.bombs,
-            &self.interner,
-            &self.type_tech_levels,
-            &self.terrain_objects,
-            &self.session,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &self.active_wave_links,
-            &self.team_script_vm,
-            &self.houses,
-            &mut self.scan_batch,
-            self.map.zone_grid.as_ref(),
-            self.map.path_grid.as_deref(),
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            self.map.bridge_state.as_ref(),
-            &self.power_states,
-            rules,
-            overlay_registry,
-            scanner,
-            mask,
-        )
+        self.direct_greatest_threat(rules, overlay_registry, scanner, mask)
     }
 }
 
@@ -2106,7 +2090,7 @@ pub(crate) fn direct_greatest_threat(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     scan_batch_slot: &mut Option<ScanBatch>,
     zone_grid: Option<&ZoneGrid>,
@@ -2806,7 +2790,7 @@ mod tests {
                     &sim.fog,
                     &sim.house_alliances,
                     &sim.active_wave_links,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     &sim.houses,
                     sim.map.resolved_terrain.as_ref(),
                     sim.map.overlay_grid.as_ref(),

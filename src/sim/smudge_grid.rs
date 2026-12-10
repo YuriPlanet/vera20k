@@ -687,8 +687,8 @@ pub struct SimCoord {
 /// `tools/spatial_oracle/smudge_can_place.json`: native CanPlace, placer and
 /// DestructionEffects step 7 rows over a synthetic MapClass cell table, and
 /// that table rebuilt in the Rust owners.
-#[cfg(all(test, any(tests_sim_p_s, tests_sim_combat_d_z)))]
-pub(crate) mod oracle_fixture {
+#[cfg(any(test, feature = "test-support"))]
+pub mod oracle_fixture {
     use super::*;
     use crate::map::playfield::size_diamond_contains;
     use crate::map::resolved_terrain::{current_tile_permissions, test_flat_cell};
@@ -699,9 +699,9 @@ pub(crate) mod oracle_fixture {
 
     /// The grid around the rows' Size 6x4 diamond (x and y 1..=9): its right
     /// column is allocated, so a cell past it is off the grid.
-    pub(crate) const SIDE: u16 = 10;
+    pub const SIDE: u16 = 10;
 
-    pub(crate) fn corpus() -> &'static Value {
+    pub fn corpus() -> &'static Value {
         static CORPUS: OnceLock<Value> = OnceLock::new();
         CORPUS.get_or_init(|| {
             serde_json::from_str(crate::test_fixture::text(
@@ -711,15 +711,15 @@ pub(crate) mod oracle_fixture {
         })
     }
 
-    pub(crate) fn int(value: &Value) -> i64 {
+    pub fn int(value: &Value) -> i64 {
         value.as_i64().unwrap()
     }
 
-    pub(crate) struct OracleMap {
-        pub(crate) terrain: ResolvedTerrainGrid,
-        pub(crate) overlay: OverlayGrid,
-        pub(crate) smudges: SmudgeGrid,
-        pub(crate) occupancy: OccupancyGrid,
+    pub struct OracleMap {
+        pub terrain: ResolvedTerrainGrid,
+        pub overlay: OverlayGrid,
+        pub smudges: SmudgeGrid,
+        pub occupancy: OccupancyGrid,
     }
 
     /// `maps.<name>`: the allocated Size diamond and each cell's current tile
@@ -727,7 +727,7 @@ pub(crate) mod oracle_fixture {
     /// INI and the production reader; the constructor's 0xFFFF where unset),
     /// slope, overlay, smudge and ground objects; the shared dummy's smudge
     /// slot, its 0xFFFF tile's Morphable and `dummy_coord_before`.
-    pub(crate) fn map(name: &str) -> OracleMap {
+    pub fn map(name: &str) -> OracleMap {
         let spec = &corpus()["maps"][name];
         let size: Vec<i32> = spec["size"]
             .as_array()
@@ -810,7 +810,7 @@ pub(crate) mod oracle_fixture {
 
     /// A map spec's IsoTileType Morphable bits as a theater INI of one tile per
     /// set, through the production reader.
-    pub(crate) fn tile_lookup(spec: &Value) -> crate::map::theater::TilesetLookup {
+    pub fn tile_lookup(spec: &Value) -> crate::map::theater::TilesetLookup {
         let tile_count = int(&spec["tile_count"]) as usize;
         let morphable: Vec<i64> = spec["morphable"]
             .as_array()
@@ -837,7 +837,7 @@ pub(crate) mod oracle_fixture {
 
     /// The rows' [SmudgeTypes] through the production reader; its ids are the
     /// native ArrayIndex (`+0x294`, list order) that Place writes.
-    pub(crate) fn registry() -> SmudgeTypeRegistry {
+    pub fn registry() -> SmudgeTypeRegistry {
         let types = corpus()["smudge_types"].as_array().unwrap();
         let name = |def: &Value| def["name"].as_str().unwrap().to_string();
         let flag = |def: &Value, key: &str| if int(&def[key]) != 0 { "yes" } else { "no" };
@@ -865,7 +865,7 @@ pub(crate) mod oracle_fixture {
     }
 
     /// A row's Scenario RNG as seeded, checked against the native state.
-    pub(crate) fn seeded_rng(row: &Value) -> SimRng {
+    pub fn seeded_rng(row: &Value) -> SimRng {
         let seed = row["input"]["seed"].as_u64().unwrap();
         let rng = SimRng::new(seed);
         assert_eq!(
@@ -876,14 +876,14 @@ pub(crate) mod oracle_fixture {
     }
 
     /// The shared dummy's coordinate as the harness sets it before a row.
-    pub(crate) fn reset_dummy_coord(terrain: &ResolvedTerrainGrid) {
+    pub fn reset_dummy_coord(terrain: &ResolvedTerrainGrid) {
         let coord = corpus()["dummy_coord_before"].as_array().unwrap();
         terrain
             .shared_cell_dummy()
             .stamp_coord(int(&coord[0]) as i32, int(&coord[1]) as i32);
     }
 
-    pub(crate) fn dummy_coord(terrain: &ResolvedTerrainGrid) -> Value {
+    pub fn dummy_coord(terrain: &ResolvedTerrainGrid) -> Value {
         let (x, y) = terrain.shared_cell_dummy().snapshot().coord;
         serde_json::json!([x, y])
     }
@@ -891,7 +891,7 @@ pub(crate) mod oracle_fixture {
     /// Place's writes to real cells as (cell, SmudgeTypeIndex, SmudgeData), in
     /// its y-outer order, against `after`'s marks that `before` lacks; then the
     /// shared dummy's coordinate, SmudgeTypeIndex and SmudgeData afterwards.
-    pub(crate) fn assert_marks(
+    pub fn assert_marks(
         before: &SmudgeGrid,
         after: &SmudgeGrid,
         terrain: &ResolvedTerrainGrid,

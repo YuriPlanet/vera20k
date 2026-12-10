@@ -1,7 +1,7 @@
 {
   "version": 2,
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
-  "generated": "2026-12-06",
+  "generated": "2026-12-10",
   "files": {
     "en/npatch.md": {
       "status": "ok",
@@ -408,6 +408,110 @@
       "note": "AI translation review against the English source; machine-first note kept",
       "hash": "06e96289925a1a77cea63e4b32ec0954bde1847473753022a45f107522469bb4",
       "updated": "2026-12-08T15:24:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-ore-spawners.md": {
+      "status": "ok",
+      "note": "AI review after runtime Phobos ore spawner port and support tags",
+      "hash": "63194dc36778ec74d286a1097c76f89d9badddb93e9282c0ec8d91e05bc2bfd5",
+      "updated": "2026-12-09T17:24:30Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-power-plant-enhancer.md": {
+      "status": "ok",
+      "note": "AI review after Phobos power plant enhancers moved into every build, with support status",
+      "hash": "8f2e7d0891f91973fe52ce5b3048ea2b2348c7c09f993bd3c2839061d8d244a5",
+      "updated": "2026-12-09T17:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-power-plant-enhancer.md": {
+      "status": "ok",
+      "note": "AI translation review after Phobos power plant enhancers moved into every build, with support status",
+      "hash": "8895e2abf54b854415692966cfa7ffaf181153605910760b5fb3832199e60422",
+      "updated": "2026-12-09T17:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-power-plant-enhancer.md": {
+      "status": "ok",
+      "note": "AI translation review after Phobos power plant enhancers moved into every build, with support status",
+      "hash": "cff0be6418fb2b2b28041d3102f1acf2359cfb0821aacc4e68bb16bc9ae517c2",
+      "updated": "2026-12-09T17:10:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-custom-insignia.md": {
+      "status": "ok",
+      "note": "AI review after Phobos nullable/None resets, country visibility and test-map alignment",
+      "hash": "56dad76f44325538ec9139e09b14e750ae89790614ccf2114e15b2d808d073c6",
+      "updated": "2026-12-09T23:15:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-custom-insignia.md": {
+      "status": "ok",
+      "note": "AI translation review against the updated English source; machine translation note kept",
+      "hash": "89840c2ecf8be7844224ecebd0e5707ba3be65dd3323d0bc95f04c6784e13634",
+      "updated": "2026-12-09T23:15:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-custom-insignia.md": {
+      "status": "ok",
+      "note": "AI translation review against the updated English source; machine-first note kept",
+      "hash": "5129748ed8f4a8787f03884587b06b156d0411e0ad55c658beef81e26d86df06",
+      "updated": "2026-12-09T23:15:00Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-pip-scale.md": {
+      "status": "ok",
+      "note": "AI review after the runtime custom PipScale port, the Weeder house store, Ares admission and support tags",
+      "hash": "0e3258c8dc85b403bd5621fc6bd7ff566ead617b7b4b4e8d1b1a5f8ccd428f01",
+      "updated": "2026-12-09T23:16:28Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-pip-scale.md": {
+      "status": "ok",
+      "note": "AI review after the runtime custom PipScale port, the Weeder house store, Ares admission and support tags",
+      "hash": "50cbb4b8a247134634d122727c5c3e00be89e2457b99924578c51aeabb980708",
+      "updated": "2026-12-09T23:16:28Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-pip-scale.md": {
+      "status": "ok",
+      "note": "AI review after the runtime custom PipScale port, the Weeder house store, Ares admission and support tags",
+      "hash": "d398e63307981897a244fc0832bbf0c1fd9722739975a76b656acdfd5b6d66a9",
+      "updated": "2026-12-09T23:16:28Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-decloak-damaged-targets.md": {
+      "status": "ok",
+      "note": "AI review after warhead decloaking moved into every build behind the Phobos switch, including the shield path",
+      "hash": "1706f658732aad2a26521ca7dadd6ac1224a94ad99e8e08a9a42a35707e75b31",
+      "updated": "2026-12-10T01:56:06Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-decloak-damaged-targets.md": {
+      "status": "ok",
+      "note": "AI review after warhead decloaking moved into every build behind the Phobos switch, including the shield path",
+      "hash": "3df29f3cdf64ad125a7c3b66728f1b407146813e8b2237c40c33501dd290d07b",
+      "updated": "2026-12-10T01:56:06Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-decloak-damaged-targets.md": {
+      "status": "ok",
+      "note": "AI review after warhead decloaking moved into every build behind the Phobos switch, including the shield path",
+      "hash": "af8ca6279bc6ac95689b753521c28d0e5179aee1094b288293f15530e8856e1e",
+      "updated": "2026-12-10T01:56:06Z",
       "ai": true,
       "human": false
     }

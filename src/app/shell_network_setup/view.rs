@@ -37,6 +37,7 @@ pub(crate) fn choice(
         SkirmishComboItem::Country(SkirmishCountryChoice::Country(country)) => {
             side_item_data_for_country(country)
         }
+        SkirmishComboItem::Country(SkirmishCountryChoice::Observer) => -3,
         SkirmishComboItem::ColorSentinel(value) => value,
         SkirmishComboItem::Color(value) => value as i32,
         SkirmishComboItem::Start(start) => start.shell_value(),

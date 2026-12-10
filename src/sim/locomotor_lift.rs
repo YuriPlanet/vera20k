@@ -80,7 +80,6 @@ use crate::sim::movement::locomotor_owner::locomotor_mark_all_occupation_bits;
 use crate::sim::movement::navcom::locomotor_stop_moving;
 use crate::sim::occupancy::CellObjectMember;
 use crate::sim::production::unit_in_contact_war_factory;
-use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::begin_living_ship_sinking;
@@ -106,7 +105,7 @@ fn shot_strength_exceeds_size(strength: i32, size: f64) -> bool {
 /// The bullet's `+0x10C` as the locomotor arm reads it: an object, a cell
 /// (a real one or the dummy cell) or nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LocomotorShotTarget {
+pub enum LocomotorShotTarget {
     Object(u64),
     Cell,
     None,
@@ -153,22 +152,22 @@ impl crate::util::sparse::SparseDefault for LocomotorLift {
 
 impl LocomotorLift {
     /// `+0x6AD`: a Magnetron lifted this object.
-    pub(crate) const fn swap_active(self) -> bool {
+    pub const fn swap_active(self) -> bool {
         self.swap_active
     }
 
     /// `+0x6AE`: the lift may end.
-    pub(crate) const fn may_end(self) -> bool {
+    pub const fn may_end(self) -> bool {
         self.may_end
     }
 
     /// `+0x2AC`: the object this Magnetron holds aloft.
-    pub(crate) const fn target(self) -> Option<u64> {
+    pub const fn target(self) -> Option<u64> {
         self.target
     }
 
     /// `+0x2B0`: the Magnetron holding this object.
-    pub(crate) const fn source(self) -> Option<u64> {
+    pub const fn source(self) -> Option<u64> {
         self.source
     }
 
@@ -194,20 +193,20 @@ impl LocomotorLift {
 
     /// Install a fixture's end latch.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_may_end_for_test(&mut self, may_end: bool) {
+    pub fn set_may_end_for_test(&mut self, may_end: bool) {
         self.may_end = may_end;
     }
 
     /// Install a fixture's held object.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_target_for_test(&mut self, target: Option<u64>) {
+    pub fn set_target_for_test(&mut self, target: Option<u64>) {
         crate::sim::game_entity::NameNote::fixture();
         self.target = target;
     }
 
     /// Install a fixture's holder.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_source_for_test(&mut self, source: Option<u64>) {
+    pub fn set_source_for_test(&mut self, source: Option<u64>) {
         crate::sim::game_entity::NameNote::fixture();
         self.source = source;
     }
@@ -227,7 +226,7 @@ impl LocomotorLift {
 /// `+0x42C` ([`Self::forget`]); pointer expiry drops the Magnetron
 /// (`0x0070783B`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct DropCredit {
+pub struct DropCredit {
     #[serde(default)]
     being_manipulated: bool,
     #[serde(default)]
@@ -238,17 +237,17 @@ pub(crate) struct DropCredit {
 
 impl DropCredit {
     /// `+0x427`: a Magnetron let this object go in the air.
-    pub(crate) const fn being_manipulated(self) -> bool {
+    pub const fn being_manipulated(self) -> bool {
         self.being_manipulated
     }
 
     /// `+0x428`: the Magnetron that dropped this object.
-    pub(crate) const fn manipulated_by(self) -> Option<u64> {
+    pub const fn manipulated_by(self) -> Option<u64> {
         self.manipulated_by
     }
 
     /// `+0x42C`: the house credited with this object's death on landing.
-    pub(crate) const fn warped_by_house(self) -> Option<crate::sim::intern::InternedId> {
+    pub const fn warped_by_house(self) -> Option<crate::sim::intern::InternedId> {
         self.warped_by_house
     }
 
@@ -270,20 +269,20 @@ impl DropCredit {
 
     /// Install a fixture's drop latch.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_being_manipulated_for_test(&mut self, being_manipulated: bool) {
+    pub fn set_being_manipulated_for_test(&mut self, being_manipulated: bool) {
         self.being_manipulated = being_manipulated;
     }
 
     /// Install a fixture's dropping Magnetron.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_manipulated_by_for_test(&mut self, manipulated_by: Option<u64>) {
+    pub fn set_manipulated_by_for_test(&mut self, manipulated_by: Option<u64>) {
         crate::sim::game_entity::NameNote::fixture();
         self.manipulated_by = manipulated_by;
     }
 
     /// Install a fixture's credited house.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_warped_by_house_for_test(
+    pub fn set_warped_by_house_for_test(
         &mut self,
         warped_by_house: Option<crate::sim::intern::InternedId>,
     ) {
@@ -315,7 +314,7 @@ impl Simulation {
     /// strength 1 vs Size 1.5 refuses; strength 2 vs 1.5 accepts; equality
     /// and unordered comparisons refuse. The `ReadDouble` owner preserves
     /// Size, and this arm uses the shared masked x87 compare.
-    pub(crate) fn locomotor_detonation(
+    pub fn locomotor_detonation(
         &mut self,
         owner: u64,
         target: LocomotorShotTarget,
@@ -475,6 +474,7 @@ impl Simulation {
                 end_admitted_piggyback(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
+                    &self.substrate.miners,
                     &self.interner,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
@@ -497,7 +497,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -519,6 +519,7 @@ impl Simulation {
                 let _ = mission_queue_exact(
                     &self.substrate.occupancy,
                     &mut self.substrate.entities,
+                    &mut self.substrate.miners,
                     &self.interner,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
@@ -586,7 +587,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_firestorm,
@@ -663,12 +664,13 @@ impl Simulation {
             &mut self.lifecycle_outputs,
             target,
         );
-        leave_team(
-            self.object_placement_scope_depth(),
+        let placement_scope_depth = self.object_placement_scope_depth();
+        crate::sim::teams::leave_team(
+            placement_scope_depth,
             &mut self.substrate.entities,
             &mut self.substrate.call_follow_ups,
             &self.session,
-            &mut self.team_script_vm,
+            &mut *self.team_script_vm,
             &self.houses,
             &mut self.trigger_runtime,
             target,
@@ -704,6 +706,7 @@ impl Simulation {
         let _ = mission_queue_exact(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
+            &mut self.substrate.miners,
             &self.interner,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
@@ -723,6 +726,7 @@ impl Simulation {
             let _ = mission_queue_exact(
                 &self.substrate.occupancy,
                 &mut self.substrate.entities,
+                &mut self.substrate.miners,
                 &self.interner,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
@@ -813,7 +817,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -843,7 +847,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -874,7 +878,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -1283,10 +1287,6 @@ impl crate::sim::world::ObjectSubstrate {
         entity.lift.may_end = true;
     }
 }
-
-#[cfg(all(test, tests_sim_h_o))]
-#[path = "locomotor_lift_tests.rs"]
-mod tests;
 
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "locomotor_lift_native_tests.rs"]

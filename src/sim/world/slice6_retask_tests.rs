@@ -647,6 +647,7 @@ fn replay_hash_stable_through_slice6() {
                 !mission_ready_to_commence(
                     &sim.substrate.occupancy,
                     &sim.substrate.entities,
+                    &sim.substrate.miners,
                     &sim.interner,
                     &sim.houses,
                     sim.map.resolved_terrain.as_ref(),

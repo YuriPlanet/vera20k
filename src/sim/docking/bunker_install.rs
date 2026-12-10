@@ -125,6 +125,7 @@ pub(crate) fn update_bunker(
         bunker_link::queue_guard(
             &sim.substrate.occupancy,
             &mut sim.substrate.entities,
+            &sim.substrate.miners,
             &sim.interner,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),

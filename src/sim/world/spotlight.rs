@@ -82,7 +82,7 @@ impl Spotlight {
     }
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(crate) struct SpotlightStore {
+pub struct SpotlightStore {
     objects: BTreeMap<u64, Spotlight>,
     order: Vec<u64>,
 }

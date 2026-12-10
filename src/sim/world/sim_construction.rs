@@ -13,7 +13,6 @@ use crate::sim::pathfinding::terrain_speed;
 use crate::sim::production::ProductionState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 
@@ -190,7 +189,7 @@ pub fn rule_handles(
 
 impl Simulation {
     /// The rule handles, or `None` before `resolve_type_handles` has run.
-    pub(crate) fn resolved_rule_handles(
+    pub fn resolved_rule_handles(
         &self,
     ) -> Option<crate::sim::type_handle_table::ResolvedRuleHandles> {
         self.rule_handles
@@ -255,6 +254,8 @@ impl Simulation {
             kill_witnesses: Default::default(),
             fire_answers: Default::default(),
             commander_profiles: Default::default(),
+            commander_driver: Default::default(),
+            ext_driver: Default::default(),
             expiry_listeners: Default::default(),
             path_batch: None,
             idle_sleep: Default::default(),
@@ -313,7 +314,7 @@ impl Simulation {
             object_custom_sounds: BTreeMap::new(),
             bale_events: Default::default(),
             bunker_wall_events: Default::default(),
-            team_script_vm: TeamScriptVm::default(),
+            team_script_vm: Default::default(),
             auto_death_objects: Default::default(),
             houses: crate::sim::houses::Houses::default(),
             map: WorldMap::new(),
@@ -453,6 +454,22 @@ impl Simulation {
     /// The entity store. Read access for systems above sim/.
     pub fn entities(&self) -> &EntityStore {
         &self.substrate.entities
+    }
+
+    /// The raw per-cell occupation bits. Read access for systems above sim/.
+    pub fn raw_cell_occupation(&self) -> &crate::sim::occupancy::RawCellOccupationGrid {
+        &self.substrate.raw_cell_occupation
+    }
+
+    /// The miners' harvest state. Read access for systems above sim/.
+    pub fn miners(&self) -> &crate::sim::miner::MinerStore {
+        &self.substrate.miners
+    }
+
+    /// A fresh stable object id from the world's one identity source
+    /// (`AbstractClass::Create_ID @ 0x00410230`).
+    pub fn allocate_stable_id(&mut self) -> u64 {
+        self.substrate.allocate_stable_id()
     }
 
     /// The authoritative bomb records. Read access for systems above sim/.

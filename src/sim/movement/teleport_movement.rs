@@ -56,7 +56,7 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -544,7 +544,7 @@ impl crate::sim::game_entity::GameEntity {
     }
 
     /// Techno `+0x27C`, the Chronosphere's warp latch.
-    pub(crate) fn chrono_warp_latch(&self) -> bool {
+    pub fn chrono_warp_latch(&self) -> bool {
         self.chrono_warp().is_some_and(ChronoWarp::latched)
     }
 
@@ -669,7 +669,7 @@ impl crate::sim::world::Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -702,7 +702,7 @@ pub(crate) fn teleport_move_to(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -940,6 +940,7 @@ pub(crate) fn teleport_move_to(
         if mission_ready_to_commence(
             &substrate.occupancy,
             &substrate.entities,
+            &substrate.miners,
             &*interner,
             houses,
             resolved_terrain.as_ref(),
@@ -1023,7 +1024,8 @@ pub(crate) fn teleport_move_to(
             object_placement_scope_depth,
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
-            &substrate.entities, &substrate.slave_managers,
+            &substrate.entities,
+            &substrate.slave_managers,
             &*interner,
             terrain_objects,
             session,
@@ -1417,7 +1419,7 @@ fn teleport_unit_marked(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -1442,7 +1444,8 @@ fn teleport_unit_marked(
             object_placement_scope_depth,
             &substrate.occupancy,
             &substrate.raw_cell_occupation,
-            &substrate.entities, &substrate.slave_managers,
+            &substrate.entities,
+            &substrate.slave_managers,
             interner,
             terrain_objects,
             session,

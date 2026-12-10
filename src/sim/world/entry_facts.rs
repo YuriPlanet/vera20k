@@ -117,7 +117,7 @@ impl<T: Copy> GenSlot<T> {
 /// One batch's [`CellFacts`], [`PlainCell`] and code-2 chains by real cell
 /// index and [`BlockerFacts`] by entity slot, each kept incrementally across
 /// batches and ticks while its underlying world state is unchanged.
-pub(crate) struct EntryFacts {
+pub struct EntryFacts {
     /// Current even generation (>= 2) for `cells` and `plain`.
     cells_generation: u32,
     cells: Vec<GenSlot<CellFacts>>,

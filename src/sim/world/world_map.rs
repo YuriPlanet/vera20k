@@ -15,7 +15,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 /// walks its cells with. Field paths are `Simulation.map.*`. The fields keep the
 /// order they had on the world, so a save writes the same bytes.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct WorldMap {
+pub struct WorldMap {
     /// Retained native navigation base plane/raw movement rows plus the live
     /// derived hierarchy. ZoneGrid saves only its own retained base state;
     /// LoadContent67E8CD rebuilds hierarchy after bound Cell/object restoration.
@@ -48,7 +48,7 @@ pub(crate) struct WorldMap {
     /// (`allocated_map_cells`) steps it, a cell's work may move it, and a
     /// nested walk overwrites it. Scratch, not saved or hashed.
     #[serde(skip)]
-    pub(in crate::sim) native_allocated_cell_cursor:
+    pub(crate) native_allocated_cell_cursor:
         Option<crate::map::resolved_terrain::NativeAllocatedCellCursor>,
     /// Serialized value authority for allocated real CellClass bridge bits.
     /// The derived terrain grid is skipped; load installs its pristine map
@@ -72,7 +72,7 @@ pub(crate) struct WorldMap {
     /// Resident Map+D4 ordered collapse coordinates. Independent of optional
     /// geometry so even standalone fallout/save retains its native publication.
     /// The bridge damage controller owns its mutations and synchronous drain.
-    pub(super) pending_bridge_collapses: super::bridge_orchestrator::PendingBridgeCells,
+    pub(crate) pending_bridge_collapses: super::bridge_orchestrator::PendingBridgeCells,
     /// Per-cell mutable overlay state (ore density, wall damage, bridge frames).
     /// Seeded from map [OverlayPack] at init, mutated during gameplay.
     pub(crate) overlay_grid: Option<crate::sim::overlay_grid::OverlayGrid>,
@@ -85,6 +85,16 @@ pub(crate) struct WorldMap {
 }
 
 impl WorldMap {
+    /// The resolved terrain grid, once a scenario bound one.
+    pub fn resolved_terrain(&self) -> Option<&ResolvedTerrainGrid> {
+        self.resolved_terrain.as_ref()
+    }
+
+    /// The live overlay grid, once a scenario bound one.
+    pub fn overlay_grid(&self) -> Option<&crate::sim::overlay_grid::OverlayGrid> {
+        self.overlay_grid.as_ref()
+    }
+
     /// A world's map before a scenario binds one.
     pub(super) fn new() -> Self {
         Self {
@@ -105,5 +115,10 @@ impl WorldMap {
             crate_authority: crate::sim::crates::CrateAuthority::default(),
             smudge_grid: None,
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn ice_cracks_for_test(&self) -> &[super::ice::CrackedIce] {
+        &self.ice_cracks
     }
 }

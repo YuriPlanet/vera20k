@@ -48,7 +48,7 @@ use crate::sim::world::building_operational_state;
 use crate::sim::world::shared_owned_by_current_house;
 
 /// One firer, target and weapon slot, as GetFireError sees them.
-pub(crate) struct FireSubject<'a> {
+pub struct FireSubject<'a> {
     pub occupancy: &'a OccupancyGrid,
     pub entities: &'a EntityStore,
     pub bombs: &'a BombList,
@@ -147,7 +147,7 @@ struct ResolvedTarget<'a> {
 
 impl<'a> FireSubject<'a> {
     /// GetFireError for this subject.
-    pub(crate) fn fire_error(&self, check_range: bool) -> FireError {
+    pub fn fire_error(&self, check_range: bool) -> FireError {
         self.fire_error_with(&self.firer_part(), check_range)
     }
 

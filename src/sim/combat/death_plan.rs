@@ -39,7 +39,7 @@
 //! deterministic, not a native computation replaced (control-point list
 //! 4.4 asks that only of the latter).
 
-use vera20k_wasm_ext::triggers::EVENT_FATAL_DAMAGE;
+use vera20k_wasm_ext_abi::triggers::EVENT_FATAL_DAMAGE;
 
 use super::EntityDamageEvent;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
