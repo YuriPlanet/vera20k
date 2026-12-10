@@ -305,6 +305,38 @@ impl Simulation {
                 type_index: event.type_index,
                 naval: event.naval != 0,
             };
+            // VERA `PerFactoryQueues=yes`: a native production event names
+            // its type for any of the house's factories (ALL), as a
+            // per-factory order with nothing selected does.
+            if rules.general.per_factory_queues
+                && let Some(object) = selection.object_type(rules)
+            {
+                let type_id = object.id.as_str();
+                return match event.event {
+                    ProductionEvent::Produce => {
+                        production::queue_demand(self, rules, owner, type_id, &[], false, effects)
+                    }
+                    ProductionEvent::Suspend => {
+                        CommandRefusal::Other.unless(production::suspend_at_factory(
+                            self,
+                            owner,
+                            production::category_for_object(object),
+                            &[],
+                            None,
+                        ))
+                    }
+                    ProductionEvent::Abandon | ProductionEvent::AbandonAll => CommandRefusal::Other
+                        .unless(production::cancel_demand(
+                            self,
+                            rules,
+                            owner,
+                            type_id,
+                            &[],
+                            event.event == ProductionEvent::AbandonAll,
+                            effects,
+                        )),
+                };
+            }
             return match event.event {
                 ProductionEvent::Produce => {
                     production::enqueue_selected(self, rules, owner, selection, effects, false)

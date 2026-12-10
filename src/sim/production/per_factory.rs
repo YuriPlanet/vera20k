@@ -1321,6 +1321,55 @@ mod tests {
         assert_eq!(active(&sim, off, ProductionCategory::Vehicle), Some(mtnk));
     }
 
+    /// A native PRODUCE, SUSPEND or ABANDON event (a stock sidebar's, a
+    /// replay's) orders for any factory, as a per-factory order with nothing
+    /// selected does; the house keeps no stock factory beside the slots.
+    #[test]
+    fn native_production_events_order_for_any_factory() {
+        use crate::sim::command::{Command, ProductionEvent};
+        let (mut sim, rules, owner) = setup_sim();
+        place_building(&mut sim, &rules, 1, "GACNST", (6, 6));
+        let wf = place_building(&mut sim, &rules, 2, "GAWEAP", (10, 10));
+        let mtnk = sim.intern("MTNK");
+        let event = |sim: &mut Simulation, kind| {
+            let record = crate::sim::world::encode_production_record(
+                &sim.interner,
+                &sim.session,
+                &sim.houses,
+                owner,
+                kind,
+                mtnk,
+                &rules,
+            )
+            .expect("a production record");
+            sim.apply_command(
+                "carrier",
+                &Command::SynchronizedRecord { record },
+                Some(&rules),
+            )
+        };
+        assert!(event(&mut sim, ProductionEvent::Produce));
+        assert!(event(&mut sim, ProductionEvent::Produce));
+        assert_eq!(active(&sim, wf, ProductionCategory::Vehicle), Some(mtnk));
+        assert_eq!(sim.production.demands().len(), 1, "the second waits");
+        assert!(
+            sim.production
+                .factories()
+                .view(owner, ProductionCategory::Vehicle)
+                .is_none()
+        );
+        assert!(event(&mut sim, ProductionEvent::Suspend));
+        assert!(
+            sim.production
+                .factories()
+                .player_building_view(wf, ProductionCategory::Vehicle)
+                .is_some_and(|view| !view.is_running())
+        );
+        assert!(event(&mut sim, ProductionEvent::AbandonAll));
+        assert_eq!(active(&sim, wf, ProductionCategory::Vehicle), None);
+        assert!(sim.production.demands().is_empty());
+    }
+
     #[test]
     fn without_a_building_queue_each_yard_builds_one_structure() {
         let (mut sim, rules, owner) = setup_sim();
