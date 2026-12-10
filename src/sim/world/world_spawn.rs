@@ -98,10 +98,10 @@ use crate::sim::world::sim_house_ownership::owner_is_human;
 use crate::sim::world::spotlight::set_spotlight_behavior;
 use crate::sim::world::world_spawn::construction::construct_resolved_runtime_techno;
 use crate::sim::world::world_spawn::construction::construct_runtime_techno;
-use crate::sim::world::world_spawn::construction::structure_start_facing_applies;
 use crate::util::fixed_math::SimFixed;
 pub use construction::entity_object_type;
 pub(crate) use construction::is_evacuation_civilian;
+pub(crate) use construction::structure_start_facing_applies;
 
 /// The direction a ruled structure keeps through Unlimbo: its constructor
 /// already holds Phobos' `BuildingStartFacing` value in the body facing, so

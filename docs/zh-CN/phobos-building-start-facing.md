@@ -38,6 +38,7 @@ StartFacing.Random=               ; 布尔，默认取 [General]
 - `rules/object_type.rs` 与 `rules/object_type/reader.rs`：按建筑类型的 `StartFacing` 与 `StartFacing.Random`，作为可空覆盖；非建筑类型从不读取它们。
 - `sim/world/world_spawn/construction.rs`：`structure_start_facing` 在实体构造时决定一次方向，并保留在躯干朝向里，对应 Phobos 的 `ConstructionStartFacing`。
 - `sim/world/world_spawn.rs`：`ruled_structure_facing` 让该方向穿过 Unlimbo，而不取放置调用方的方向；地图自带的建筑保留地图给的方向，激光栅栏被排除。
+- `sim/world/techno_ai/building_missions.rs`：建造任务的就绪步骤在 `0x00449AFE` 的移植点上写回同一方向，而不是该类型休眠的北方。
 - `rules/ruleset/config_hash.rs`：Phobos 开启时，全局值与按类型值进入多人规则摘要。
 
-VERA20K 在构造时定下方向，而不是等第一次 Unlimbo 尝试，因此放置前取消的工厂产品会消耗一次 Phobos 不会消耗的场景抽样。已放置的建筑不会在建造或出售任务上再写一次该值，因为 VERA20K 的建筑任务不旋转躯干；玩家在放置后看到的方向相同。
+VERA20K 在构造时定下方向，而不是等第一次 Unlimbo 尝试，因此放置前取消的工厂产品会消耗一次 Phobos 不会消耗的场景抽样。建造任务的就绪步骤会重写构造时保留的值，所以建筑建成后仍朝规则给定的方向；VERA20K 的出售不写躯干朝向，Phobos 的两个出售 hook 无从替换。

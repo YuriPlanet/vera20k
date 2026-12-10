@@ -62,11 +62,15 @@ Source: `src/Ext/Building/Hooks.cpp`, `src/Ext/Building/Body.h`,
 - `sim/world/world_spawn.rs`: `ruled_structure_facing` keeps that direction
   through Unlimbo instead of the placement caller's; a map-authored building
   keeps its authored direction and a laser fence is excluded.
+- `sim/world/techno_ai/building_missions.rs`: the construction mission's ready
+  step writes the same direction back at the port of `0x00449AFE` instead of
+  the type's dormant north.
 - `rules/ruleset/config_hash.rs`: the global and per-type values enter the
   multiplayer rules digest while Phobos plays.
 
 VERA20K settles the direction at construction instead of at the first Unlimbo
 attempt, so a factory product cancelled before placement consumes one scenario
-draw that Phobos would not. A placed building does not re-apply the value on its
-construction or selling mission, because VERA20K's building missions do not
-rotate the body; the direction a player sees after placement is the same.
+draw that Phobos would not. The construction mission's ready step repeats the
+value the constructor kept, so a building holds the ruled direction after its
+build-up; VERA20K's sale writes no body facing, so Phobos' two selling hooks
+have nothing to replace.

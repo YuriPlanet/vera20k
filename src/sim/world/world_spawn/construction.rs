@@ -116,7 +116,7 @@ pub(super) fn construct_runtime_techno<'k>(
 /// fence. Phobos skips `AbstractFlags::Foot` and a `LaserFence` type and reads
 /// the value through `BuildingClass`; these keys describe a building, so only a
 /// structure takes them.
-pub(super) fn structure_start_facing_applies(
+pub(crate) fn structure_start_facing_applies(
     obj: &ObjectType,
     category: EntityCategory,
     rules: &RuleSet,
@@ -139,7 +139,8 @@ pub(super) fn structure_start_facing_applies(
 ///
 /// The value is decided once here, at construction, and cached in the
 /// entity's body facing, as Phobos caches it in `ConstructionStartFacing`:
-/// Unlimbo keeps it, and a refused placement's retry draws no second time.
+/// Unlimbo keeps it, the construction mission's ready step writes it back, and
+/// a refused placement's retry draws no second time.
 fn structure_start_facing(
     obj: &ObjectType,
     category: EntityCategory,
