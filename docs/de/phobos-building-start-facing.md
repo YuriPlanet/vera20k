@@ -29,8 +29,8 @@ Eine zufällige Startausrichtung zieht einmal pro Gebäude `RandomRanged(0, 255)
 ## Native Websites
 
 - `BuildingClass::Mission_Construction` schreibt die Rumpfausrichtung bei `0x00449AFE` aus dem ruhenden Byte `BuildingType+0xED8` (`mov ch,[eax+0xED8]`), das Retail-Daten auf 0 lassen. Phobos `BuildingClass_Mission_Construction_StartFacing` ersetzt dieses Byte durch die geregelte Richtung und setzt bei `0x00449B04` fort.
-- `Mission_Selling` vergleicht dasselbe Byte bei `0x00449DAA` (`mov ebx,[eax+0xED8]`) und schreibt es bei `0x00449DE9` (`mov ch,[eax+0xED8]`). Phobos `BuildingClass_Mission_Selling_StartFacing_Compare` und `..._Set` ersetzen beides und setzen bei `0x00449DB0` und `0x00449DEF` fort.
-- `TechnoClass::Unlimbo` übernimmt den `DirType` des Aufrufers (`0x006F6D9A mov ah,[esp+0x30]`) und dreht den Rumpf bei `0x006F6DAA` (`FacingClass::Set_Desired`) dorthin. Phobos `TechnoClass_Unlimbo_BuildingStartFacing` (`0x006F6D9E`) ersetzt AH durch die geregelte Richtung und überspringt `AbstractFlags::Foot`, einen `LaserFence`-Typ und ein Gebäude, das das Szenario aus einer Kartendatei erstellt hat.
+- `Mission_Selling` liest dasselbe Byte bei `0x00449DAA` für den Vergleich (`mov ebx,[eax+0xED8]`) und schreibt es bei `0x00449DE9` (`mov ch,[eax+0xED8]`). Phobos `BuildingClass_Mission_Selling_StartFacing_Compare` und `..._Set` ersetzen beides und setzen bei `0x00449DB0` und `0x00449DEF` fort.
+- `TechnoClass::Unlimbo` übernimmt den `DirType` des Aufrufers (`0x006F6D9A mov ah,[esp+0x30]`, gespeichert bei `0x006F6DA5`) und dreht den Rumpf bei `0x006F6DAA` (`FacingClass::Snap`, `0x004C9300`) dorthin. Phobos `TechnoClass_Unlimbo_BuildingStartFacing` (`0x006F6D9E`, ersetzt `push ecx` und `lea ecx,[esi+0x388]`) ersetzt AH durch die geregelte Richtung und überspringt `AbstractFlags::Foot`, einen `LaserFence`-Typ und ein Gebäude, das das Szenario aus einer Kartendatei erstellt hat.
 
 Quelle: `src/Ext/Building/Hooks.cpp`, `src/Ext/Building/Body.h`, `src/Ext/BuildingType/Body.cpp` und `src/Ext/Rules/Body.cpp` (von Noble Fish).
 

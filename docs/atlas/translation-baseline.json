@@ -669,8 +669,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "c8b1247401d93269d80e78180982a015bed45d8c756eb355fd43b3faf189cac3",
-      "translationHash": "d20b6d53915342a3827b0d90c55877507feaccceee1f410e76fd7b8331101015"
+      "sourceHash": "98d4838ad2aeabbc009a60e41fb86447bed663935829f9d2401e1cdbaed7d2bf",
+      "translationHash": "44178e26055a274c0bf95b6bb3ad24b500ac7d8057230680fefc949c694b9fc4"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1549,8 +1549,8 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "c8b1247401d93269d80e78180982a015bed45d8c756eb355fd43b3faf189cac3",
-      "translationHash": "73c692f02f5efb209ec612ee120cdc96166f0a306d2a40a290515f024df5930d"
+      "sourceHash": "98d4838ad2aeabbc009a60e41fb86447bed663935829f9d2401e1cdbaed7d2bf",
+      "translationHash": "5d4b5a2ccac1f1c73e4f2a1b916e3e6ed0eb59983427e2ce62c8cd25fe7b9bbe"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",
@@ -1849,13 +1849,13 @@
     },
     "de/phobos-building-start-facing.md": {
       "source": "en/phobos-building-start-facing.md",
-      "sourceHash": "7a76daecc3f3a84ba0de5d17c5fc87e70d592ad67bbfbf79d0706b76b7974717",
-      "translationHash": "2a1e9f269a47a2559124e0e84488c72453c64267b241cc7638a564736b84b1e8"
+      "sourceHash": "21e3c73577731707322210d6aa36dfc6aa61468afd4e8a8c784287ffd060033b",
+      "translationHash": "5acd3084a4cb281f2317e95bd8b3d5339b8ae446da2c71784dde212be1b5fcc4"
     },
     "zh-CN/phobos-building-start-facing.md": {
       "source": "en/phobos-building-start-facing.md",
-      "sourceHash": "7a76daecc3f3a84ba0de5d17c5fc87e70d592ad67bbfbf79d0706b76b7974717",
-      "translationHash": "be3463de3dd0b1c4c5843a4bad388f06eb9767b9a69bb0b3e9417368201168ec"
+      "sourceHash": "21e3c73577731707322210d6aa36dfc6aa61468afd4e8a8c784287ffd060033b",
+      "translationHash": "34a530c129c735494dc692588b73872c8ebf081ab50c1091721a6edf44a70104"
     }
   }
 }

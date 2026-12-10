@@ -27,8 +27,8 @@ StartFacing.Random=               ; 布尔，默认取 [General]
 ## 原生位置
 
 - `BuildingClass::Mission_Construction` 在 `0x00449AFE` 从休眠的 `BuildingType+0xED8` 字节写入躯干朝向（`mov ch,[eax+0xED8]`），原版数据把它保持在 0。Phobos 的 `BuildingClass_Mission_Construction_StartFacing` 用规则给定的方向替换该字节，并从 `0x00449B04` 继续。
-- `Mission_Selling` 在 `0x00449DAA` 比较同一字节（`mov ebx,[eax+0xED8]`），并在 `0x00449DE9` 写入它（`mov ch,[eax+0xED8]`）。Phobos 的 `BuildingClass_Mission_Selling_StartFacing_Compare` 与 `..._Set` 分别替换这两处，并从 `0x00449DB0`、`0x00449DEF` 继续。
-- `TechnoClass::Unlimbo` 取调用方的 `DirType`（`0x006F6D9A mov ah,[esp+0x30]`），并在 `0x006F6DAA`（`FacingClass::Set_Desired`）把躯干转向它。Phobos 的 `TechnoClass_Unlimbo_BuildingStartFacing`（`0x006F6D9E`）把 AH 换成规则给定的方向，并跳过 `AbstractFlags::Foot`、`LaserFence` 类型以及场景从地图文件创建的建筑。
+- `Mission_Selling` 在 `0x00449DAA` 为比较读取同一字节（`mov ebx,[eax+0xED8]`），并在 `0x00449DE9` 写入它（`mov ch,[eax+0xED8]`）。Phobos 的 `BuildingClass_Mission_Selling_StartFacing_Compare` 与 `..._Set` 分别替换这两处，并从 `0x00449DB0`、`0x00449DEF` 继续。
+- `TechnoClass::Unlimbo` 取调用方的 `DirType`（`0x006F6D9A mov ah,[esp+0x30]`，在 `0x006F6DA5` 存入），并在 `0x006F6DAA`（`FacingClass::Snap`，`0x004C9300`）把躯干转向它。Phobos 的 `TechnoClass_Unlimbo_BuildingStartFacing`（`0x006F6D9E`，替换 `push ecx` 与 `lea ecx,[esi+0x388]`）把 AH 换成规则给定的方向，并跳过 `AbstractFlags::Foot`、`LaserFence` 类型以及场景从地图文件创建的建筑。
 
 来源：`src/Ext/Building/Hooks.cpp`、`src/Ext/Building/Body.h`、`src/Ext/BuildingType/Body.cpp` 与 `src/Ext/Rules/Body.cpp`（作者 Noble Fish）。
 

@@ -127,8 +127,9 @@ pub(super) fn structure_start_facing_applies(
 /// Phobos `[General] BuildingStartFacing[.Random]` with a BuildingType's
 /// `StartFacing[.Random]` override (`src/Ext/Building/Hooks.cpp`,
 /// `BuildingStartFacing`). gamemd takes a building's start direction from the
-/// caller's `DirType` at `TechnoClass::Unlimbo` (`0x006F6D9E` `mov ah,[esp+0x30]`
-/// feeds the `0x006F6DA5` store), and the construction and selling missions
+/// caller's `DirType` at `TechnoClass::Unlimbo` (`0x006F6D9A` `mov ah,[esp+0x30]`
+/// feeds the `0x006F6DA5` store; Phobos' hook at `0x006F6D9E` replaces AH), and
+/// the construction and selling missions
 /// reset it from the dormant `BuildingType+0xED8` byte, which retail data
 /// leaves at 0; the three Phobos hooks feed this value there instead
 /// (`0x449AFE`, `0x449DAA`, `0x449DE9`). `None` leaves the caller's `facing`
