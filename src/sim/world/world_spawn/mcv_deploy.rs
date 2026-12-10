@@ -1,5 +1,3 @@
-use super::*;
-
 /// Where a deploying unit's building lands, given the cell the unit is standing on.
 ///
 /// gamemd takes a single step north-west, gated on the foundation being larger
