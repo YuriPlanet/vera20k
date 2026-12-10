@@ -99,9 +99,10 @@ fn nav_com_is(entity: &crate::sim::game_entity::GameEntity, object: u64) -> bool
 /// The reason a `Per_Cell_Process` call passes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PerCellReason {
-    /// Reason 0: the common Unit/Foot tail without an arrival's cell entry,
-    /// tiberium or mine arms. Phobos' landing hook calls
-    /// `UnitClass::UpdatePosition(PCPType::During)` with it.
+    /// Reason 1: the common Unit/Foot tail without an arrival's cell entry,
+    /// tiberium or mine arms, and without the MCV deploy retry
+    /// (`0x00739EDF..0x00739EEA` admits only reasons 2 and 0). Phobos'
+    /// landing hook calls `UnitClass::UpdatePosition(PCPType::During)` with it.
     During,
     /// Drive/Ship turn completion: the Foot body and Techno tail skip it
     /// (`0x004D85DE`, `0x006F509D`).
@@ -529,14 +530,17 @@ impl Simulation {
             .entities
             .get(id)
             .map(|entity| super::foot_path::coord_cell(position_world_coord(&entity.position)));
-        // Unit739EC0 invokes the MCV receiver before normal crush/Foot tail.
-        crate::sim::mcv_deploy::per_cell_process(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            id,
-            registry,
-        );
-        self.apply_call_follow_ups(rules, effects);
+        // Unit739EC0 invokes the MCV receiver before normal crush/Foot tail,
+        // for reasons 2 and 0 only (`0x00739EDF..0x00739EEA`).
+        if reason != PerCellReason::During {
+            crate::sim::mcv_deploy::per_cell_process(
+                &self.substrate.entities,
+                &mut self.substrate.call_follow_ups,
+                id,
+                registry,
+            );
+            self.apply_call_follow_ups(rules, effects);
+        }
         if !track_survives(&self.substrate.entities, id) {
             return;
         }

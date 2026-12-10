@@ -337,19 +337,24 @@ impl Simulation {
                 self.map.resolved_terrain.as_ref(),
             ) > 0;
         // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:722-792`):
-        // an in-air, non-jumpjet object converted to a type that is neither
-        // Fly nor Hover starts a free fall. `abs != Aircraft` excludes an
-        // Aircraft source; a jumpjet source takes the branch above instead.
+        // an in-air object converted to a type that is neither Fly nor Hover
+        // starts a free fall unless its locomotor is a jumpjet. `abs !=
+        // Aircraft` excludes an Aircraft source. The locomotor Phobos tests is
+        // the live one, which the conversion above has already bound to the
+        // destination: a jumpjet turned into a ground type falls, and a
+        // ground type turned into a jumpjet keeps flying.
         let free_fall = rules.phobos()
             && !source_was_aircraft
-            && old_locomotor != LocomotorKind::Jumpjet
+            && destination.locomotor != LocomotorKind::Jumpjet
             && !matches!(
                 destination.locomotor,
                 LocomotorKind::Fly | LocomotorKind::Hover
             )
             && in_air;
         if free_fall {
-            let landing = self.falling_landing_cell_state(
+            let landing = crate::sim::movement::parachute_descent::falling_landing_cell_state(
+                &self.map,
+                &self.substrate.raw_cell_occupation,
                 rx,
                 ry,
                 destination.speed_type,
@@ -366,7 +371,7 @@ impl Simulation {
                     // deck and OnParachuted suppresses the custom landing hit.
                     actor.begin_free_fall();
                     actor.on_bridge.store(landing.on_bridge);
-                    actor.set_on_parachuted();
+                    actor.mark_on_parachuted();
                 }
             }
             if source_was_infantry {

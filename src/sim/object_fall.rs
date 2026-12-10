@@ -91,9 +91,11 @@ impl ObjectFallState {
         self.on_parachuted
     }
 
+    /// Phobos `FootExt::UpdateTypeData` raises it when an in-air type change
+    /// starts a free fall onto a cell the new type can enter.
     #[inline]
-    pub fn set_on_parachuted(&mut self, on_parachuted: bool) {
-        self.on_parachuted = on_parachuted;
+    pub fn mark_on_parachuted(&mut self) {
+        self.on_parachuted = true;
     }
 
     /// Read-and-clear at the top of Phobos `ObjectClass_Update_FallingDown_ToDead`

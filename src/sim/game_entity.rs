@@ -2921,8 +2921,8 @@ impl GameEntity {
         self.fall.on_parachuted()
     }
 
-    pub(crate) fn set_on_parachuted(&mut self) {
-        self.fall.set_on_parachuted(true);
+    pub(crate) fn mark_on_parachuted(&mut self) {
+        self.fall.mark_on_parachuted();
     }
 
     pub(crate) fn take_on_parachuted(&mut self) -> bool {

@@ -395,7 +395,7 @@ fn run_drop_case(
             .entities
             .get_mut(carrier)
             .unwrap()
-            .set_on_parachuted();
+            .mark_on_parachuted();
     }
 
     let mut saw_descent = false;
@@ -802,6 +802,63 @@ fn in_air_type_conversion_starts_a_phobos_free_fall() {
     assert!(!entity.on_bridge(), "landing cell has no deck");
 }
 
+/// Phobos tests the live locomotor, which the conversion has already bound
+/// to the destination type: an airborne jumpjet turned into a ground type
+/// falls, and a ground type turned into a jumpjet in the air does not.
+#[test]
+fn in_air_type_conversion_tests_the_destination_locomotor() {
+    let extra = format!(
+        "{}[TESTJET]\nStrength=200\nSpeed=6\nSize=2\nCost=1000\nJumpJet=yes\n\
+         JumpjetHeight=500\nSpeedType=Hover\nMovementZone=Fly\n\
+         Locomotor={{92612C46-F71F-11d1-AC9F-006008055BB5}}\n",
+        CUSTOM_EXTRA.replace("1=TESTCAR\n", "1=TESTCAR\n2=TESTJET\n")
+    );
+    for (from, to, falls) in [("TESTJET", "TESTCAR", true), ("TRANSPORT", "TESTJET", false)] {
+        let (mut sim, rules, _) = super::entry_test_fixture::fixture_with_rules_and_fixed_art(
+            &extra,
+            &IniFile::from_str(ART),
+        );
+        assert!(rules.phobos());
+        houses(&mut sim);
+        let unit = sim
+            .spawn_object(from, "Americans", CELL.0, CELL.1, 0, &rules)
+            .unwrap();
+        sim.substrate
+            .entities
+            .get_mut(unit)
+            .unwrap()
+            .position
+            .set_exact_z_leptons_for_test(Some(100));
+        let target = crate::rules::superweapon_type::DeliveryType {
+            category: crate::rules::object_type::ObjectCategory::Vehicle,
+            id: to.to_owned(),
+        };
+        assert!(sim.convert_techno_type(unit, &target, &rules, &mut FrameEffects::default()));
+        let entity = sim.substrate.entities.get(unit).unwrap();
+        assert_eq!(entity.is_falling_down(), falls, "{from} -> {to}");
+        assert_eq!(entity.on_parachuted(), falls, "{from} -> {to}");
+    }
+}
+
+/// The landing hook is Phobos': with `Phobos=no` the custom ratios are not
+/// played and the bomb dies to its whole current Health, as in gamemd.
+#[test]
+fn custom_falling_damage_keys_are_not_played_with_phobos_off() {
+    let extra = CUSTOM_EXTRA.replacen("[General]\n", "[General]\nPhobos=no\n", 1);
+    for water in [false, true] {
+        let (mut sim, mut rules, _) = super::entry_test_fixture::fixture_with_rules_and_fixed_art(
+            &extra,
+            &IniFile::from_str(ART),
+        );
+        for name in ["DROPWAKE", "DROPSMALL", "DROPLARGE", "DROPBOOM"] {
+            rules.bind_anim_frame_count_for_test(name, 40);
+        }
+        assert!(!rules.phobos(), "the switch is forced off");
+        let (carrier, passenger) = boarded_transport(&mut sim, &rules, "TRANSPORT");
+        run_drop(&mut sim, &rules, carrier, passenger, water);
+    }
+}
+
 #[test]
 fn in_air_type_conversion_to_an_impassable_cell_arms_a_bomb() {
     let (mut sim, mut rules, _) = super::entry_test_fixture::fixture_with_rules_and_fixed_art(
@@ -832,7 +889,9 @@ fn in_air_type_conversion_to_an_impassable_cell_arms_a_bomb() {
     };
     let destination = rules.object("TESTCAR").unwrap();
     assert!(
-        sim.falling_landing_cell_state(
+        crate::sim::movement::parachute_descent::falling_landing_cell_state(
+            &sim.map,
+            &sim.substrate.raw_cell_occupation,
             CELL.0,
             CELL.1,
             destination.speed_type,

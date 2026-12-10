@@ -55,11 +55,13 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::wave::WaveStore;
+use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::world::AlphaShapes;
 use crate::sim::world::FrameChannel;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::SimSoundEvent;
 use crate::sim::world::StructureNavigationCells;
+use crate::sim::world::WorldMap;
 use crate::sim::world::entity_display_layer;
 use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::mark_entity_put_leaving_discovery;
@@ -219,8 +221,13 @@ impl crate::sim::world::Simulation {
                 )
             })
         {
-            let object_type = self.interner.object_type(type_ref, rules);
-            let custom = rules.phobos() && object_type.is_some();
+            // The custom landing is Phobos' hook: with the switch off no
+            // type resolves here and the stock arm below deals current Health.
+            let object_type = self
+                .interner
+                .object_type(type_ref, rules)
+                .filter(|_| rules.phobos());
+            let custom = object_type.is_some();
             let object_type = object_type.map(|object_type| {
                 (
                     object_type.speed_type,
@@ -232,7 +239,14 @@ impl crate::sim::world::Simulation {
                 )
             });
             let landing_cell = object_type.map(|(speed_type, movement_zone, ..)| {
-                self.falling_landing_cell_state(rx, ry, speed_type, movement_zone)
+                falling_landing_cell_state(
+                    &self.map,
+                    &self.substrate.raw_cell_occupation,
+                    rx,
+                    ry,
+                    speed_type,
+                    movement_zone,
+                )
             });
             let in_water = landing_cell.is_some_and(|cell| cell.in_water);
             let blocked = landing_cell.is_some_and(|cell| cell.blocked);
@@ -302,7 +316,7 @@ impl crate::sim::world::Simulation {
                 self.substrate.entities.get(id).is_some_and(|entity| {
                     !entity.lifecycle.in_limbo() && entity.health.current() > 0
                 });
-            if rules.phobos() && object_type.is_some() && alive {
+            if custom && alive {
                 let (doing, layer) = self
                     .substrate
                     .entities
@@ -407,53 +421,51 @@ pub(crate) struct FallingLandingCell {
     pub blocked: bool,
 }
 
-impl Simulation {
-    /// Phobos 0x5F4021: `onBridge` is the landing cell's deck, not the
-    /// object's retained OnBridge byte (the deck is already gone in a bridge
-    /// collapse). A missing map cell is clear and dry.
-    pub(crate) fn falling_landing_cell_state(
-        &self,
-        rx: u16,
-        ry: u16,
-        speed_type: SpeedType,
-        movement_zone: MovementZone,
-    ) -> FallingLandingCell {
-        let cell = self
-            .map
-            .resolved_terrain
-            .as_ref()
-            .and_then(|terrain| terrain.cell(rx, ry));
-        let on_bridge = cell.is_some_and(|cell| cell.has_bridge_deck);
-        let in_water = !on_bridge
-            && cell
-                .and_then(|cell| LandType::from_index(cell.land_type))
-                .is_some_and(|land| matches!(land, LandType::Water | LandType::Beach));
-        let blocked = cell.is_some_and(|cell| {
-            !check_cell_passability(
-                &CellRef::Real(cell),
-                CellPassabilityArgs {
-                    speed_type,
-                    ignore_infantry: true,
-                    ignore_vehicles: true,
-                    zone: None,
-                    movement_zone,
-                    level: None,
-                    is_bridge: on_bridge,
-                },
-                &crate::sim::cell_rect::cell_passability_map(
-                    &self.substrate.raw_cell_occupation,
-                    self.map.zone_grid.as_ref(),
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                ),
-            )
-            .admits()
-        });
-        FallingLandingCell {
-            on_bridge,
-            in_water,
-            blocked,
-        }
+/// Phobos 0x5F4021: `onBridge` is the landing cell's deck, not the
+/// object's retained OnBridge byte (the deck is already gone in a bridge
+/// collapse). A missing map cell is clear and dry.
+pub(crate) fn falling_landing_cell_state(
+    map: &WorldMap,
+    raw_cell_occupation: &RawCellOccupationGrid,
+    rx: u16,
+    ry: u16,
+    speed_type: SpeedType,
+    movement_zone: MovementZone,
+) -> FallingLandingCell {
+    let cell = map
+        .resolved_terrain
+        .as_ref()
+        .and_then(|terrain| terrain.cell(rx, ry));
+    let on_bridge = cell.is_some_and(|cell| cell.has_bridge_deck);
+    let in_water = !on_bridge
+        && cell
+            .and_then(|cell| LandType::from_index(cell.land_type))
+            .is_some_and(|land| matches!(land, LandType::Water | LandType::Beach));
+    let blocked = cell.is_some_and(|cell| {
+        !check_cell_passability(
+            &CellRef::Real(cell),
+            CellPassabilityArgs {
+                speed_type,
+                ignore_infantry: true,
+                ignore_vehicles: true,
+                zone: None,
+                movement_zone,
+                level: None,
+                is_bridge: on_bridge,
+            },
+            &crate::sim::cell_rect::cell_passability_map(
+                raw_cell_occupation,
+                map.zone_grid.as_ref(),
+                map.resolved_terrain.as_ref(),
+                map.overlay_grid.as_ref(),
+            ),
+        )
+        .admits()
+    });
+    FallingLandingCell {
+        on_bridge,
+        in_water,
+        blocked,
     }
 }
 
