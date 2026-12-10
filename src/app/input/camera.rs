@@ -417,6 +417,72 @@ impl PendingCameraScroll {
     }
 }
 
+/// Queue a Horizon two-finger drag in the existing camera transaction when the
+/// gesture began over the battlefield (ignoring the sidebar and black bars,
+/// matching Android's `pinch_starts_on_battlefield`).
+#[cfg(target_os = "horizon")]
+pub(crate) fn apply_horizon_touch_pan(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+    origin: (f64, f64),
+    window_delta: (f32, f32),
+) -> bool {
+    if match_state.paused()
+        || crate::app::input::campaign_input::is_locked(match_state)
+        || match_state.match_presentation.in_game_menu.is_open()
+        || !pinch_starts_on_battlefield(
+            renderer.tactical_zoom(screen),
+            tactical_viewport_px(
+                platform,
+                renderer,
+                screen,
+                &match_state.match_presentation,
+                settings,
+            ),
+            winit::dpi::PhysicalPosition::new(origin.0, origin.1),
+        )
+    {
+        return false;
+    }
+    queue_touch_pan(
+        &mut match_state.input,
+        renderer.frame_scale(screen),
+        window_delta,
+    );
+    true
+}
+
+/// Queue a Horizon two-finger drag in the existing camera transaction.
+///
+/// The backend reports window pixels. Convert through the match upscale pass
+/// first, then through the logical view zoom, and invert the motion because
+/// dragging the terrain right moves the camera left.
+#[cfg(any(target_os = "horizon", test))]
+pub(crate) fn queue_touch_pan(
+    input: &mut crate::app::input::state::MatchInputState,
+    render_scale: f32,
+    window_delta: (f32, f32),
+) {
+    if !window_delta.0.is_finite() || !window_delta.1.is_finite() {
+        return;
+    }
+    let view_zoom = input.zoom_level;
+    if render_scale <= 0.0
+        || !render_scale.is_finite()
+        || view_zoom <= 0.0
+        || !view_zoom.is_finite()
+    {
+        return;
+    }
+    let scale = render_scale * view_zoom;
+    input
+        .pending_camera_scroll
+        .request((-window_delta.0 / scale, -window_delta.1 / scale));
+}
+
 /// An absolute view change replaces the committed and requested view together
 /// (SetViewToCoordInstant 0x6D6070, stores 0x6D613F..0x6D6153). Follow,
 /// bookmarks, minimap, loading and VERA zoom all enter through this owner.
@@ -3758,4 +3824,27 @@ fn a_touch_pinch_keeps_both_fingers_on_their_map_points() {
     // out, without an ease.
     assert!(input.zoom_level < 1.0);
     assert_eq!(input.zoom_level, input.zoom_target);
+}
+
+#[cfg(test)]
+#[test]
+fn horizon_touch_pan_scales_and_inverts_window_delta() {
+    use crate::app::input::state::MatchInputState;
+
+    let mut input = MatchInputState::new(Default::default());
+    input.zoom_level = 2.0;
+    queue_touch_pan(&mut input, 1.5, (30.0, -15.0));
+    let next = input
+        .pending_camera_scroll
+        .commit((100.0, 200.0), (0.0, 0.0), |p| p);
+    assert!((next.0 - 90.0).abs() < 1e-4);
+    assert!((next.1 - 205.0).abs() < 1e-4);
+
+    // Non-finite or non-positive scale inputs are ignored safely.
+    queue_touch_pan(&mut input, 0.0, (10.0, 10.0));
+    queue_touch_pan(&mut input, 1.0, (f32::NAN, 10.0));
+    let unchanged = input
+        .pending_camera_scroll
+        .commit(next, (0.0, 0.0), |p| p);
+    assert_eq!(unchanged, next);
 }
