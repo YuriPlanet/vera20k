@@ -14,8 +14,11 @@ box is a rule switch, as Original AI is (`rules/personal_rules.rs`): the next
 offline scenario's root gets `[General] PerFactoryQueues=yes`, so the
 simulation, saves, replays and the rules hash all read the same value, and a
 match keeps what it started with. Network rooms and a launcher's network match
-play without it: its orders have no native event record to travel in yet
-(`HostRules` leaves it out).
+play without the box (`HostRules` leaves it out): the orders that name their
+factories have no native event record to travel in yet. Where a map, mode or
+mod sets the key in a network match anyway, the sidebar sends stock PRODUCE,
+SUSPEND and ABANDON events, which go to any factory (ALL), so every peer plays
+the same.
 
 ## What changes
 
@@ -44,7 +47,15 @@ play without it: its orders have no native event record to travel in yet
 - Factories become band-selectable (a band that covers any unit selects only
   the units) and T selects the factories of one type.
 
-The computer houses keep stock production.
+The computer houses keep stock production, also for the orders a Wasm module
+or a bot seat gives them.
+
+- A lost prerequisite cancels the slots' builds and the waiting orders of
+  what can no longer be built, as stock's strip recheck does.
+- An idle factory starts an order whatever `MaximumQueuedObjects=` is; only
+  an order that would wait counts against the queue (that many per factory).
+- A product that can never leave its factory is abandoned and refunded, as
+  stock's.
 
 ## The bottom bar
 
@@ -87,5 +98,6 @@ give, and selecting only factories switches the sidebar to their tab.
 
 ## Residuals
 
-- Offline games only, until the three orders have a VERA event record.
+- Offline games only, until the three orders have a VERA event record; a
+  network match a map sets the key for orders for ALL.
 - The computer houses do not use per-factory queues.

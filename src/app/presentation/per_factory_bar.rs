@@ -57,6 +57,9 @@ pub(crate) struct PerFactoryBarState {
     last_click: Option<(u64, u64)>,
     /// The idle factory the IDLE button selected last, to go on from.
     last_idle: Option<u64>,
+    /// The buttons (left, other) whose press the bar took: it takes their
+    /// release too, and no other.
+    captured: (bool, bool),
 }
 
 impl PerFactoryBarState {
@@ -65,21 +68,34 @@ impl PerFactoryBarState {
         *self = Self::default();
     }
 
-    /// A press of `button` at the cursor (`x`, `y`): `None` when the bar is
-    /// not under it, else what the input owner should do (nothing for a press
-    /// it only swallows, so the battlefield does not see it). `tab` is the
-    /// sidebar's, `now` the wall clock in ms for double clicks.
+    /// A mouse edge (`left` or another button, `pressed` or released) at the
+    /// cursor (`x`, `y`): `None` when the bar does not take it, else what the
+    /// input owner should do (nothing for an edge it only swallows, so the
+    /// battlefield does not see it). The bar takes a press over it and that
+    /// button's release wherever it lands; a release whose press began
+    /// elsewhere goes on to its owner. `tab` is the sidebar's, `now` the wall
+    /// clock in ms for double clicks.
     pub(crate) fn press(
         &mut self,
         (x, y): (f32, f32),
-        left_press: bool,
+        left: bool,
+        pressed: bool,
         shift: bool,
         tab: SidebarTab,
         six_tabs: bool,
         now: u64,
     ) -> Option<Option<BarAction>> {
+        let captured = if left {
+            &mut self.captured.0
+        } else {
+            &mut self.captured.1
+        };
+        if !pressed {
+            return std::mem::take(captured).then_some(None);
+        }
         let hit = self.layout.hit_test(x, y)?;
-        if !left_press {
+        *captured = true;
+        if !left {
             return Some(None);
         }
         let action = match hit {
@@ -2516,6 +2532,44 @@ fn is_double(last_click: &mut Option<(u64, u64)>, building: u64, now: u64) -> bo
 #[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
+
+    /// The bar takes a press over it and that button's release wherever it
+    /// lands; a release whose press began elsewhere goes on to its owner.
+    #[test]
+    fn the_bar_takes_only_its_own_presses_and_their_releases() {
+        let mut bar = PerFactoryBarState {
+            layout: BarLayout {
+                visible: true,
+                area: Rect {
+                    x: 0.0,
+                    y: 100.0,
+                    w: 200.0,
+                    h: 30.0,
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut edge =
+            |at, left, pressed| bar.press(at, left, pressed, false, SidebarTab::Vehicle, false, 0);
+        assert_eq!(edge((50.0, 10.0), true, true), None, "a press on the map");
+        assert_eq!(
+            edge((50.0, 110.0), true, false),
+            None,
+            "its release goes on"
+        );
+        assert_eq!(
+            edge((50.0, 110.0), false, true),
+            Some(None),
+            "a right press on the bar"
+        );
+        assert_eq!(
+            edge((50.0, 10.0), false, false),
+            Some(None),
+            "its release, anywhere"
+        );
+        assert_eq!(edge((50.0, 10.0), false, false), None);
+    }
 
     #[test]
     fn the_idle_button_goes_on_to_the_next_and_a_double_click_jumps() {

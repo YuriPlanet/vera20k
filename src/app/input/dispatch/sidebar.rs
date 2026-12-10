@@ -555,13 +555,14 @@ fn sidebar_cameo_press(
         && is_ctrl_held(&match_state.input)
         && super::build_repeat::repeats(category);
     // VERA `PerFactoryQueues=yes`: a repeat keeps the scope selected now.
-    let repeat_scope = per_factory_queues.then(|| {
-        crate::app::input::per_factory::command_scope(
-            &match_state.sim_runtime,
-            &match_state.input,
-            category,
-        )
-    });
+    let repeat_scope = crate::app::input::per_factory::scoped_orders(&match_state.sim_runtime)
+        .then(|| {
+            crate::app::input::per_factory::command_scope(
+                &match_state.sim_runtime,
+                &match_state.input,
+                category,
+            )
+        });
     let repeat = &mut match_state.input.build_repeat;
     if ctrl_repeat && repeat.stop(type_id) {
         sounds.push(UiSound::GuiBuild);

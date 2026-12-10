@@ -1053,9 +1053,18 @@ impl SidebarModel {
             SidebarTab::Defense => (1, ProductionCategory::Defense),
             _ => return None,
         };
+        // VERA `PerFactoryQueues=yes`: several yards may hold ready
+        // buildings of a kind, so a published one placed since gives way to
+        // the next below. Stock play returns the published reference as is.
+        let per_factory = sim
+            .production()
+            .factories()
+            .player_building_factories(owner, category)
+            .next()
+            .is_some();
         if let Some(held) = self.ready_buildings[slot]
             && let Some(entity) = sim.entities().get(held)
-            && entity.lifecycle.in_limbo()
+            && (!per_factory || entity.lifecycle.in_limbo())
         {
             return Some((entity.type_ref(), held));
         }

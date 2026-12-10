@@ -522,7 +522,11 @@ pub fn queue_demand<'k>(
     let capacity = usize::try_from(rules.general.maximum_queued_objects.max(0))
         .unwrap_or(0)
         .saturating_mul(available.len().max(1));
-    if waiting >= capacity || at_build_limit(sim, rules, owner_id, obj) {
+    // An idle factory in scope starts it now whatever the queue holds, as a
+    // stock factory starts with any `MaximumQueuedObjects=`; only an order
+    // that waits counts against the queue.
+    let starts_now = candidates.iter().any(|&id| factory_idle(sim, id, category));
+    if (!starts_now && waiting >= capacity) || at_build_limit(sim, rules, owner_id, obj) {
         return refuse(sim, CommandRefusal::QueueFull);
     }
     let enqueue_order = sim.production.take_enqueue_order();
@@ -550,6 +554,9 @@ fn pull(
     category: ProductionCategory,
     effects: &mut FrameEffects<'_>,
 ) {
+    if !any_idle_factory(sim, rules, owner, category) {
+        return;
+    }
     let mut index = 0;
     while index < sim.production.demands().len() {
         let demand = &sim.production.demands()[index];
@@ -586,6 +593,34 @@ fn pull(
             index += 1;
         }
     }
+}
+
+/// Whether any live factory of `owner` has its `category` slot free: [`pull`]
+/// asks before it scans each waiting order's factories.
+fn any_idle_factory(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    category: ProductionCategory,
+) -> bool {
+    let Some(house) = sim.houses.get(&owner) else {
+        return false;
+    };
+    house.base_projection().buildings().iter().any(|&id| {
+        sim.substrate.entities.get(id).is_some_and(|entity| {
+            entity.owner() == owner
+                && entity.lifecycle.object_alive()
+                && !entity.lifecycle.in_limbo()
+                && entity_object_type(&sim.interner, entity, rules)
+                    .and_then(factory_category_for_building)
+                    .is_some_and(|kind| {
+                        kind == category
+                            || (kind == ProductionCategory::Building
+                                && category == ProductionCategory::Defense)
+                    })
+                && factory_idle(sim, id, category)
+        })
+    })
 }
 
 /// The lowest-id factory of `available` in `scope` (any of them when empty)
@@ -1065,6 +1100,17 @@ pub(crate) fn deliver_completed_per_factory_mobiles(
                 ModuleEvent::birth(entity_id, Some(delivery_building_id)),
             );
             promote_or_remove_holder(sim, rules, owner_id, holder, effects);
+        } else if exit == BuildingExit::Failed {
+            // A terminal exit failure, as stock's PLACE tail treats one
+            // (`production_placement`): the product is abandoned and refunded.
+            abandon_production(
+                &mut sim.substrate.call_follow_ups,
+                &sim.production,
+                holder,
+                owner_id,
+            );
+            sim.apply_call_follow_ups(rules, effects);
+            promote_or_remove_holder(sim, rules, owner_id, holder, effects);
         }
     }
 }
@@ -1110,25 +1156,31 @@ mod tests {
         [Countries]\n0=Americans\n\
         [Americans]\nName=Americans\nSide=GDI\n\
         [Sides]\nGDI=Americans\n\
-        [BuildingTypes]\n0=GACNST\n1=GAWEAP\n2=GAPOWR\n3=GAPILL\n\
-        [VehicleTypes]\n0=MTNK\n1=HERO\n\
+        [BuildingTypes]\n0=GACNST\n1=GAWEAP\n2=GAPOWR\n3=GAPILL\n4=GATECH\n\
+        [VehicleTypes]\n0=MTNK\n1=HERO\n2=PTNK\n\
         [GACNST]\nName=ConYard\nOwner=Americans\nFactory=BuildingType\nBaseNormal=yes\nCost=3000\nStrength=1000\nTechLevel=1\nAdjacent=8\n\
         [GAWEAP]\nName=WarFactory\nOwner=Americans\nFactory=UnitType\nWeaponsFactory=yes\nCost=2000\nStrength=1000\nTechLevel=1\nPrerequisite=GACNST\n\
         [GAPOWR]\nName=PowerPlant\nOwner=Americans\nBuildCat=Power\nCost=800\nStrength=750\nTechLevel=1\nPrerequisite=GACNST\nAdjacent=8\nPower=200\n\
         [GAPILL]\nName=Pillbox\nOwner=Americans\nBuildCat=Combat\nCost=500\nStrength=400\nTechLevel=1\nPrerequisite=GACNST\nAdjacent=8\n\
         [MTNK]\nName=Grizzly\nOwner=Americans\nCost=700\nStrength=300\nTechLevel=1\nPrerequisite=GAWEAP\nSpeed=6\n\
         [HERO]\nName=Hero\nOwner=Americans\nCost=700\nStrength=300\nTechLevel=1\nPrerequisite=GAWEAP\nSpeed=6\nBuildLimit=1\n\
+        [GATECH]\nName=BattleLab\nOwner=Americans\nCost=2000\nStrength=500\nTechLevel=1\nPrerequisite=GACNST\nAdjacent=8\n\
+        [PTNK]\nName=Prism\nOwner=Americans\nCost=1200\nStrength=150\nTechLevel=1\nPrerequisite=GAWEAP,GATECH\nSpeed=6\n\
         [Clear]\nBuildable=yes\n";
 
     fn setup_sim() -> (Simulation, RuleSet, InternedId) {
-        let rules = RuleSet::from_ini(&IniFile::from_str(PER_FACTORY_RULES)).expect("rules");
+        setup_with(PER_FACTORY_RULES, true)
+    }
+
+    fn setup_with(rules: &str, human: bool) -> (Simulation, RuleSet, InternedId) {
+        let rules = RuleSet::from_ini(&IniFile::from_str(rules)).expect("rules");
         let mut sim = Simulation::with_seed(0x5046_5100);
         crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.intern("Americans");
         sim.houses
             .register(crate::sim::house_state::HouseState::new(
-                owner, 0, None, true, 50_000, 10,
+                owner, 0, None, human, 50_000, 10,
             ));
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
         (sim, rules, owner)
@@ -1368,6 +1420,71 @@ mod tests {
         assert!(event(&mut sim, ProductionEvent::AbandonAll));
         assert_eq!(active(&sim, wf, ProductionCategory::Vehicle), None);
         assert!(sim.production.demands().is_empty());
+    }
+
+    /// Losing a prerequisite cancels the factory slots' builds and the
+    /// waiting orders of what can no longer be built, as stock's strip
+    /// recheck abandons a House factory's.
+    #[test]
+    fn a_lost_prerequisite_cancels_builds_and_waiting_orders() {
+        let (mut sim, rules, owner) = setup_sim();
+        place_building(&mut sim, &rules, 1, "GACNST", (6, 6));
+        let wf = place_building(&mut sim, &rules, 2, "GAWEAP", (10, 10));
+        let lab = place_building(&mut sim, &rules, 3, "GATECH", (16, 6));
+        order(&mut sim, &rules, owner, "PTNK", &[]).expect("the war factory starts it");
+        order(&mut sim, &rules, owner, "PTNK", &[]).expect("the second waits");
+        assert_eq!(sim.production.demands().len(), 1);
+        sim.uninit_with_rules(lab, &rules);
+        let abandons = super::super::factory_lifecycle::recalculate_strips(&sim, &rules, owner);
+        assert!(!abandons.is_empty(), "the recheck abandons the prism tanks");
+        for envelope in abandons {
+            sim.apply_command("carrier", &envelope.payload, Some(&rules));
+        }
+        assert_eq!(active(&sim, wf, ProductionCategory::Vehicle), None);
+        assert!(sim.production.demands().is_empty());
+    }
+
+    /// A computer house's order (a Wasm module's, a bot seat's) keeps stock
+    /// production while the switch is on.
+    #[test]
+    fn a_computer_house_keeps_stock_production() {
+        use crate::sim::command::Command;
+        let (mut sim, rules, owner) = setup_with(PER_FACTORY_RULES, false);
+        place_building(&mut sim, &rules, 1, "GACNST", (6, 6));
+        let wf = place_building(&mut sim, &rules, 2, "GAWEAP", (10, 10));
+        let mtnk = sim.intern("MTNK");
+        assert!(sim.apply_command(
+            owner,
+            &Command::QueueProduction { type_id: mtnk },
+            Some(&rules)
+        ));
+        assert_eq!(active(&sim, wf, ProductionCategory::Vehicle), None);
+        assert!(sim.production.demands().is_empty());
+        assert!(
+            sim.production
+                .factories()
+                .owner_view(owner, ProductionCategory::Vehicle)
+                .is_some_and(|view| view.object.is_some_and(|held| held.type_id == mtnk))
+        );
+    }
+
+    /// An idle factory starts an order whatever `MaximumQueuedObjects=` is,
+    /// as a stock factory does; only an order that would wait is refused.
+    #[test]
+    fn an_idle_factory_starts_an_order_whatever_the_queue_size() {
+        let rules = PER_FACTORY_RULES.replace("MaximumQueuedObjects=10", "MaximumQueuedObjects=0");
+        let (mut sim, rules, owner) = setup_with(&rules, true);
+        place_building(&mut sim, &rules, 1, "GACNST", (6, 6));
+        let wf = place_building(&mut sim, &rules, 2, "GAWEAP", (10, 10));
+        order(&mut sim, &rules, owner, "MTNK", &[]).expect("the idle war factory starts it");
+        assert_eq!(
+            active(&sim, wf, ProductionCategory::Vehicle),
+            Some(sim.intern("MTNK"))
+        );
+        assert!(matches!(
+            order(&mut sim, &rules, owner, "MTNK", &[]),
+            Err(CommandRefusal::QueueFull)
+        ));
     }
 
     #[test]

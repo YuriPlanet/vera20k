@@ -37,6 +37,9 @@ fn per_factory_category(
     match_state: &MatchState,
     type_id: &str,
 ) -> Option<crate::sim::production::ProductionCategory> {
+    if !super::per_factory::scoped_orders(&match_state.sim_runtime) {
+        return None;
+    }
     super::per_factory::rules(&match_state.sim_runtime)
         .and_then(|rules| rules.object(type_id))
         .map(crate::sim::production::category_for_object)

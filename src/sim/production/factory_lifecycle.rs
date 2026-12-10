@@ -1925,6 +1925,41 @@ pub(in crate::sim) fn recalculate_strips(
             }
         }
     }
+    // VERA `PerFactoryQueues=yes`: the factory slots' products and the
+    // waiting orders, each type once. Its ABANDON_ALL reaches
+    // `per_factory::cancel_demand` for any factory, which cancels them all.
+    if rules.general.per_factory_queues {
+        let mut types: Vec<(ProductionCategory, InternedId)> = Vec::new();
+        let slots = production
+            .factories()
+            .holders_insertion_ordered()
+            .filter_map(|(holder, factory)| match holder {
+                FactoryHolder::PlayerBuilding(_, category) if factory.owner() == owner => {
+                    factory.object().map(|object| (category, object.type_id))
+                }
+                _ => None,
+            });
+        let waiting = production
+            .demands()
+            .iter()
+            .filter(|demand| demand.owner() == owner)
+            .map(|demand| (demand.category(), demand.type_id()));
+        for entry in slots.chain(waiting) {
+            if !types.contains(&entry) {
+                types.push(entry);
+            }
+        }
+        for (category, type_id) in types {
+            if let Some(object) =
+                sim.interner
+                    .object_type_in_category(type_id, category.object_category(), rules)
+                && !sim.strip_keeps(rules, owner, object)
+                && let Some(selection) = super::ProductionSelection::for_type(rules, object)
+            {
+                abandons.push((type_id, selection, false, true));
+            }
+        }
+    }
     let mut events = Vec::new();
     let execute_tick = session.tick().saturating_add(1);
     for (_, selection, own_factory, kind_factory) in abandons {

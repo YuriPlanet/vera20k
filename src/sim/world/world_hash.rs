@@ -1332,6 +1332,13 @@ fn hash_factory_registry(production: &ProductionState, hasher: &mut impl Hasher)
             b"building-factory-v1".hash(hasher);
             building.hash(hasher);
         }
+        // VERA `PerFactoryQueues=yes`: the building and kind of a player's
+        // factory slot; none in stock play, which keeps its hash.
+        if let crate::sim::production::FactoryHolder::PlayerBuilding(building, category) = holder {
+            b"player-building-factory-v1".hash(hasher);
+            building.hash(hasher);
+            category.hash(hasher);
+        }
         f.hash_state(hasher);
     }
 }

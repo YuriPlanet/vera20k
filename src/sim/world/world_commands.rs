@@ -268,6 +268,17 @@ impl Selection {
 }
 
 impl Simulation {
+    /// VERA `PerFactoryQueues=yes` plays for the houses people control: a
+    /// computer house's order (a Wasm module's, a bot seat's) keeps stock
+    /// production.
+    fn plays_per_factory<'k>(&self, rules: &RuleSet, owner: impl Into<InternKey<'k>>) -> bool {
+        rules.general.per_factory_queues
+            && self
+                .interner
+                .key_id(owner.into())
+                .is_some_and(|owner| super::owner_is_human(&self.session, &self.houses, owner))
+    }
+
     /// Execute4C70E1..4C718A hands the packet selector to the existing House
     /// production owners. Keep it intact until this call; neither the issuing
     /// client's type interner nor its then-current Factory head is authority.
@@ -308,7 +319,7 @@ impl Simulation {
             // VERA `PerFactoryQueues=yes`: a native production event names
             // its type for any of the house's factories (ALL), as a
             // per-factory order with nothing selected does.
-            if rules.general.per_factory_queues
+            if self.plays_per_factory(rules, owner)
                 && let Some(object) = selection.object_type(rules)
             {
                 let type_id = object.id.as_str();
@@ -1320,7 +1331,7 @@ impl Simulation {
                 }
                 // VERA `PerFactoryQueues=yes`: the order waits for a factory
                 // in its scope (docs/en/multi-factory-production.md).
-                if rules.general.per_factory_queues {
+                if self.plays_per_factory(rules, command_owner) {
                     let (scope, repeat) = match cmd {
                         Command::QueueProductionAtFactory {
                             scope_buildings,
@@ -1354,7 +1365,7 @@ impl Simulation {
             }
             Command::SuspendProduction { category }
             | Command::SuspendProductionAtFactory { category, .. } => {
-                if rules.general.per_factory_queues {
+                if self.plays_per_factory(rules, command_owner) {
                     let (scope, type_id) = match cmd {
                         Command::SuspendProductionAtFactory {
                             scope_buildings,
@@ -1453,7 +1464,7 @@ impl Simulation {
             }
             Command::CancelProductionByType { type_id, all }
             | Command::CancelProductionAtFactory { type_id, all, .. } => {
-                if rules.general.per_factory_queues {
+                if self.plays_per_factory(rules, command_owner) {
                     let scope = match cmd {
                         Command::CancelProductionAtFactory {
                             scope_buildings, ..

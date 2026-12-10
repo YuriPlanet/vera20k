@@ -24,6 +24,21 @@ pub(crate) fn is_enabled(sim: &SimHost) -> bool {
     rules(sim).is_some()
 }
 
+/// Whether the sidebar's orders name the factories they go to: per-factory
+/// queues, offline. A network match carries only native event records, so
+/// there an order goes to any factory (ALL); the simulation reads a stock
+/// PRODUCE, SUSPEND or ABANDON so (`world_commands`).
+pub(crate) fn scoped_orders(sim: &SimHost) -> bool {
+    is_enabled(sim)
+        && !sim.runtime().is_some_and(|runtime| {
+            runtime
+                .simulation
+                .session()
+                .execution_topology()
+                .is_lockstep()
+        })
+}
+
 /// The local player's live factory slots, in house building order: the
 /// frame's capture (`SidebarSimInputs::factory_slots`), which holds while the
 /// world is lent to the simulation thread, else the live world. Empty while

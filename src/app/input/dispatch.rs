@@ -387,7 +387,8 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     let tab = state.match_state.match_presentation.active_sidebar_tab;
     if let Some(action) = state.match_state.match_presentation.per_factory_bar.press(
         cursor,
-        button == MouseButton::Left && pressed,
+        button == MouseButton::Left,
+        pressed,
         shift,
         tab,
         state.settings.effective_six_tabs(),

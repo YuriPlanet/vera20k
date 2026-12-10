@@ -400,26 +400,15 @@ pub fn place_production_with_overlays<'k>(
         .view(owner_id, category)
         .and_then(|factory| factory.complete_object())
         .or_else(|| {
-            // In `[General] PerFactoryQueues=yes` mode, completed player
-            // buildings live on `FactoryHolder::PlayerBuilding(building_id, category)`.
-            // Prefer the requested building type when multiple Construction Yards
-            // hold different ready structures simultaneously.
-            let mut first_complete = None;
-            for (_, factory) in sim
-                .production
+            // VERA `PerFactoryQueues=yes`: a finished player building waits
+            // in its yard's slot (`FactoryHolder::PlayerBuilding`). A PLACE of
+            // a type takes a yard's finished building of that type, never
+            // another type's; one without a type takes the first.
+            sim.production
                 .factories()
                 .player_building_factories(owner_id, category)
-            {
-                if let Some(obj) = factory.view().complete_object() {
-                    if requested_type_id.is_some_and(|tid| obj.type_id == tid) {
-                        return Some(obj);
-                    }
-                    if first_complete.is_none() {
-                        first_complete = Some(obj);
-                    }
-                }
-            }
-            first_complete
+                .filter_map(|(_, factory)| factory.view().complete_object())
+                .find(|obj| requested_type_id.is_none_or(|tid| obj.type_id == tid))
         })
     else {
         // HouseClass::Place_Object 0x004FB0E0 returns with no completed
