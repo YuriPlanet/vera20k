@@ -676,7 +676,7 @@ impl Simulation {
     /// [`crate::sim::world::CallFollowUp::Discovery`]) applies
     /// right after it.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn discover_techno(
+    pub fn discover_techno_for_test(
         &mut self,
         id: u64,
         viewer: InternedId,

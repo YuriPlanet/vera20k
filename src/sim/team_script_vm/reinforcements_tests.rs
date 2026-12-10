@@ -31,7 +31,6 @@ use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::native_identity_cursor;
 use crate::sim::rng::SimRng;
-#[cfg(any(test, feature = "test-support"))]
 use crate::sim::world::intern_rule_type_ids;
 use crate::sim::world::{FrameEffects, Simulation};
 use crate::util::save_codec;

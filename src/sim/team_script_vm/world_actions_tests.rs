@@ -135,7 +135,7 @@ fn script18_deletes_a_human_teams_tag_after_its_members_join() {
 
     assert!(sim.team_script_vm().vm().team(old).is_none());
     assert_ne!(sim.trigger_runtime().object_tag(truck), Some(old_tag));
-    let queued = sim.pending_delete().tickets();
+    let queued = sim.pending_delete().tickets_for_test();
     assert!(queued.contains(&crate::sim::world::DeferredDeleteTicket::Tag(old_tag)));
 }
 

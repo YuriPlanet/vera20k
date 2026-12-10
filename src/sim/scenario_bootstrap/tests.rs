@@ -635,9 +635,9 @@ fn network_zero_sight_discovery_uses_each_human_admission_and_retains_shared_has
             assert!(
                 runtime
                     .simulation
-                    .discover_techno(ids[0], viewer, context.reborrow())
+                    .discover_techno_for_test(ids[0], viewer, context.reborrow())
             );
-            assert!(!runtime.simulation.discover_techno(ids[0], viewer, context));
+            assert!(!runtime.simulation.discover_techno_for_test(ids[0], viewer, context));
             assert!(techno_discovered_by_viewer(
                 &runtime.simulation.substrate.entities,
                 &runtime.simulation.session,

@@ -109,7 +109,7 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
 
     // Techno::DiscoveredBy6F4960 -> attached event4 at6F4A18 -> the active
     // TAction::Execute4 call6DEB6E -> CreateTeam6F09C0 constructs an empty Team.
-    assert!(sim.discover_techno(
+    assert!(sim.discover_techno_for_test(
         *members.first().unwrap(),
         player,
         UninitContext::new(&rules),

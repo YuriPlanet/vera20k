@@ -81,7 +81,7 @@ fn forming_team(entries: &[(&str, i32)]) -> (Simulation, RuleSet, u64, [u64; 2],
 fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
     let (mut sim, rules, team, [far, near], _) = forming_team(&[("E1", 2)]);
     let owned = 64;
-    let before = sim.entities().lookups().0;
+    let before = sim.entities().lookups_for_test().0;
 
     let mut walks = membership::RecruitWalks::default();
     assert!(
@@ -89,7 +89,7 @@ fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
             .is_some()
     );
 
-    let lookups = sim.entities().lookups().0 - before;
+    let lookups = sim.entities().lookups_for_test().0 - before;
     assert!(
         lookups < 2 * owned,
         "{lookups} lookups for {owned} owned infantry"
@@ -116,12 +116,12 @@ fn a_short_entry_weighs_only_objects_of_a_task_force_type() {
 fn short_entries_of_one_class_walk_the_house_once() {
     let (mut sim, rules, team, [_, near_e1], [_, near_e3]) = forming_team(&[("E1", 1), ("E3", 1)]);
     let owned = 64;
-    let before = sim.entities().lookups().0;
+    let before = sim.entities().lookups_for_test().0;
 
     let mut prep = super::parallel_team::TeamPassPrep::default();
     sim.team_recruit_short_entries(team, &rules, &mut FrameEffects::default(), &mut prep);
 
-    let lookups = sim.entities().lookups().0 - before;
+    let lookups = sim.entities().lookups_for_test().0 - before;
     assert!(
         lookups < 2 * owned,
         "{lookups} lookups for {owned} owned infantry"

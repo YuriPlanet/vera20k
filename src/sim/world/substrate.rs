@@ -199,7 +199,7 @@ impl DeferredDeleteQueue {
         self.rebuild_prefix();
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub fn tickets(&self) -> Vec<DeferredDeleteTicket> {
+    pub fn tickets_for_test(&self) -> Vec<DeferredDeleteTicket> {
         self.entries.iter().flatten().copied().collect()
     }
     /// Check every derived index against the sole serialized order source.

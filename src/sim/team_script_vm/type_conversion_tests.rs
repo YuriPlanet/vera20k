@@ -222,7 +222,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         .entities_mut_for_test()
         .get_mut(foot_id)
         .unwrap()
-        .take_cloak();
+        .take_cloak_for_test();
     let mut cloaked = crate::sim::cloak_disguise::CloakRuntime::new(frame as i32);
     cloaked.establish_unlimbo_fully_cloaked();
     sim.entities_mut_for_test()

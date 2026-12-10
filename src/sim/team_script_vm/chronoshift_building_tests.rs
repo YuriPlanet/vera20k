@@ -12,7 +12,7 @@ use crate::rules::rule_policy::RulePolicy;
 use crate::rules::team_ai_ini::{TeamAiDefinitionSource, TeamAiIniRegistry};
 use crate::sim::house_state::HouseState;
 use crate::sim::superweapon::SuperWeaponInstance;
-use crate::sim::superweapon::{AI_FIRE_LOG, AiFireEvent};
+use crate::sim::superweapon::ai_fires_during_for_test;
 use crate::sim::team_script_vm::{
     TeamScriptAction, TeamScriptDefinition, TeamScriptVm, TeamTarget,
 };
@@ -115,20 +115,14 @@ fn scene_with_members(argument: i32, plant: bool, members: Value) -> Replay {
 }
 
 fn step(scene: &mut Replay) -> Vec<(String, (u16, u16))> {
-    AI_FIRE_LOG.set(Some(Vec::new()));
-    scene
-        .sim
-        .team_step_script(scene.team, &scene.rules, None, &mut FrameEffects::default());
-    AI_FIRE_LOG
-        .take()
-        .unwrap()
+    let fired = ai_fires_during_for_test(|| {
+        scene
+            .sim
+            .team_step_script(scene.team, &scene.rules, None, &mut FrameEffects::default())
+    });
+    fired
         .into_iter()
-        .filter_map(|event| match event {
-            AiFireEvent::Fire(id, cell) => {
-                Some((scene.sim.interner().resolve(id).to_string(), cell))
-            }
-            _ => None,
-        })
+        .map(|(id, cell)| (scene.sim.interner().resolve(id).to_string(), cell))
         .collect()
 }
 

@@ -888,9 +888,7 @@ mod tests {
         // Mark `e1_a` recruitable so higher-priority `high_team` (`group = -2`,
         // accepts any group) steals `e1_a` from `low_team` via `CallFollowUp::TeamJoin`
         // and rewrites its `object_group` from `2` -> `-2`.
-        if let Some(e) = sim.entities_mut_for_test().get_mut(e1_a) {
-            e.set_team_recruitable_for_test(true);
-        }
+        crate::sim::teams::team_member_set_recruitable(sim.entities_mut_for_test(), e1_a, true);
 
         let dummy = sim.effective_shared_cell_dummy();
         let mut prep = {

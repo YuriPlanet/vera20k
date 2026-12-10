@@ -20,7 +20,7 @@ use crate::sim::combat::ScanMission;
 use crate::sim::house_state::HouseState;
 use crate::sim::power_system::PowerState;
 use crate::sim::superweapon::SuperWeaponInstance;
-use crate::sim::superweapon::{AI_FIRE_LOG, AiFireEvent};
+use crate::sim::superweapon::ai_fires_during_for_test;
 use crate::sim::team_script_vm::actions::team_leader;
 use crate::sim::team_script_vm::actions::team_quarry_mission;
 use crate::sim::world::Simulation;
@@ -381,22 +381,18 @@ fn ares_iron_curtain_action_matches_ai_mode_and_group() {
             team,
             ..
         } = replay_with(&row, false, extra);
-        AI_FIRE_LOG.set(Some(Vec::new()));
-        sim.team_action_iron_curtain(
-            team,
-            9,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        let fired: Vec<_> = AI_FIRE_LOG
-            .take()
-            .unwrap()
+        let fired = ai_fires_during_for_test(|| {
+            sim.team_action_iron_curtain(
+                team,
+                9,
+                &rules,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+        });
+        let fired: Vec<_> = fired
             .into_iter()
-            .filter_map(|event| match event {
-                AiFireEvent::Fire(id, cell) => Some((sim.interner().resolve(id).to_owned(), cell)),
-                _ => None,
-            })
+            .map(|(id, cell)| (sim.interner().resolve(id).to_owned(), cell))
             .collect();
         let expected: Vec<(String, (u16, u16))> = if fires {
             vec![("SW1".to_owned(), (12, 13))]
@@ -447,22 +443,18 @@ fn ra2_iron_curtain_action_matches_native() {
             ..
         } = replay(&row, false);
         rules.set_ra2_for_test(true);
-        AI_FIRE_LOG.set(Some(Vec::new()));
-        sim.team_action_iron_curtain(
-            team,
-            0,
-            &rules,
-            None,
-            &mut crate::sim::world::FrameEffects::default(),
-        );
-        let fired: Vec<_> = AI_FIRE_LOG
-            .take()
-            .unwrap()
+        let fired = ai_fires_during_for_test(|| {
+            sim.team_action_iron_curtain(
+                team,
+                0,
+                &rules,
+                None,
+                &mut crate::sim::world::FrameEffects::default(),
+            )
+        });
+        let fired: Vec<_> = fired
             .into_iter()
-            .filter_map(|event| match event {
-                AiFireEvent::Fire(id, cell) => Some((sim.interner().resolve(id).to_owned(), cell)),
-                _ => None,
-            })
+            .map(|(id, cell)| (sim.interner().resolve(id).to_owned(), cell))
             .collect();
         let expected: Vec<_> = row["fired"]
             .as_array()

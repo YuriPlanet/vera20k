@@ -173,7 +173,7 @@ impl AiFireArm {
 /// (observation only).
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AiFireEvent {
+pub(crate) enum AiFireEvent {
     /// AI_TryFireSW ran (the Strategy replay's gate).
     TryFire,
     /// AI_FindBestRallyTarget ran.
@@ -190,8 +190,25 @@ pub enum AiFireEvent {
 thread_local! {
     /// Observation only: what [`try_fire`] and Fire_SW did on this thread
     /// while a test holds `Some`.
-    pub static AI_FIRE_LOG: std::cell::RefCell<Option<Vec<AiFireEvent>>> =
+    pub(crate) static AI_FIRE_LOG: std::cell::RefCell<Option<Vec<AiFireEvent>>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// Each Fire_SW on this thread while `run` ran, in order: the Super's type
+/// and its target cell.
+#[cfg(any(test, feature = "test-support"))]
+pub fn ai_fires_during_for_test<R>(run: impl FnOnce() -> R) -> Vec<(InternedId, (u16, u16))> {
+    AI_FIRE_LOG.set(Some(Vec::new()));
+    let _ = run();
+    AI_FIRE_LOG
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|event| match event {
+            AiFireEvent::Fire(id, cell) => Some((id, cell)),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(any(test, feature = "test-support"))]

@@ -1,5 +1,5 @@
 //! Original input controls for the bridge path-finishing consumer.
-//! These pin reader/getter values, not whole A* or AI selection equivalence.
+//! These pin the coefficient reader's values, not whole A* or AI selection equivalence.
 
 use super::*;
 use crate::rules::ini_parser::{IniFile, IniSection};

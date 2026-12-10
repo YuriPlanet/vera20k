@@ -1128,20 +1128,6 @@ pub fn light_building_for_test(
 }
 
 impl Simulation {
-    /// [`retain_process_state_for_load`] for this saved-world candidate.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn retain_process_state_for_load_for_test(&mut self, process: SnapshotProcessState<'_>) {
-        retain_process_state_for_load(
-            &mut self.substrate.raw_cell_occupation,
-            &mut self.session,
-            &mut self.main_rng,
-            &mut self.mapgen_rng,
-            &mut self.map.resolved_terrain,
-            &mut self.map.shared_cell_dummy,
-            process,
-        )
-    }
-
     /// One object's Ares attachment update
     /// ([`crate::sim::game_entity::update_ares_attach_effects`]) outside its
     /// AI visit.

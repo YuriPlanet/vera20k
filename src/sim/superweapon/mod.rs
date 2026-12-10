@@ -12,7 +12,7 @@
 
 pub(crate) mod ai_fire;
 #[cfg(any(test, feature = "test-support"))]
-pub use ai_fire::{AI_FIRE_LOG, AiFireEvent};
+pub use ai_fire::ai_fires_during_for_test;
 pub mod cell_grid;
 pub mod chrono_screen;
 pub mod chronosphere;

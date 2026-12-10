@@ -168,7 +168,7 @@ fn snapshot_copy(
         .unwrap()
         .sim;
     restored
-        .retain_process_state_for_load_for_test(crate::sim::world::SnapshotProcessState::Live(sim));
+        .retain_player_load_process_for_test(crate::sim::world::SnapshotProcessState::Live(sim));
     restored.restore_after_snapshot_load().unwrap();
     restored.rebuild_caches_after_load(
         sim.resolved_terrain().unwrap().clone(),

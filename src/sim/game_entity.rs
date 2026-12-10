@@ -2291,7 +2291,7 @@ impl GameEntity {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn take_cloak(&mut self) -> Option<Box<CloakRuntime>> {
+    pub fn take_cloak_for_test(&mut self) -> Option<Box<CloakRuntime>> {
         let _ = self.note_names();
         self.cloak.take()
     }
@@ -3800,16 +3800,17 @@ impl GameEntity {
         self.infantry.as_mut()
     }
 
+    /// The scenario line's two recruitment bytes, as the authored object's
+    /// construction stores them.
+    pub fn author_recruitable_for_test(&mut self, recruitable_a: bool, recruitable_b: bool) {
+        self.seldom
+            .base_defense_response
+            .author_recruitable(recruitable_a, recruitable_b)
+    }
+
     /// The spotlight this carrier keeps, if any.
     pub fn building_light_for_test(&self) -> Option<u64> {
         self.building.building_light.light()
-    }
-
-    /// Marks the object as one a higher-priority team may recruit.
-    pub fn set_team_recruitable_for_test(&mut self, recruitable: bool) {
-        self.seldom
-            .base_defense_response
-            .set_team_recruitable(recruitable)
     }
 
     /// [`Self::firepower_multiplier`] for a fixture's assertion.
