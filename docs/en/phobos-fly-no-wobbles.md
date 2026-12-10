@@ -44,6 +44,7 @@ aircraft types only, so a repeated key on a ground type is ignored here too.
 
 - The wobble arithmetic stays the retail `Draw_Point` one; only the gate on it
   is configurable.
-- The keys change what a player sees, not what a match plays, so they stay out
-  of the multiplayer rules digest; two games whose values differ still play the
-  same match.
+- The keys only change drawing, so they add no configuration-hash tag of their
+  own. An online match still agrees on the whole rules file, so players whose
+  values differ are not seated together. Like any Phobos key, one alone turns
+  Phobos on for its game.
