@@ -686,6 +686,7 @@ fn resolve_native_command_subject(
         | crate::sim::command::ABANDON_ALL_OPCODE
         | crate::sim::command::PLACE_OPCODE
         | crate::sim::command::VERA_PAID_SUPER_OPCODE
+        | crate::sim::command::VERA_SILO_SUPER_OPCODE
         | crate::sim::command::VERA_CYCLE_PRODUCER_OPCODE
         | SpecialPlaceRecord::OPCODE => CommandSubject::Primary(FullControl),
         // Only decoded receivers above may execute synchronized records.

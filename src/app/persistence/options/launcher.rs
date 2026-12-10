@@ -48,6 +48,8 @@ pub(crate) fn launcher_values_from_profile(
         graphics_api: profile.graphics_api(),
         color_vision: profile.color_vision(),
         font: profile.font(),
+        left_support_power_layout: profile.left_support_power_layout(),
+        left_support_power_scale: profile.left_support_power_scale(),
         // Without an HD art pack the list shows Off whatever was saved.
         hd_look: crate::ui::main_menu_dialogs::options::HdLook::from_on(
             profile.hd_art_on() && crate::render::hd_art::pack_available(),
@@ -153,6 +155,12 @@ pub(crate) fn dispatch_launcher_preview_event(
         E::FontSelected(font) => {
             settings.choose_font(font);
             renderer.bit_font.set_noto(font.uses_noto());
+        }
+        E::LeftSupportPowerLayoutSelected(layout) => {
+            settings.choose_left_support_power_layout(layout);
+        }
+        E::LeftSupportPowerScaleSelected(scale) => {
+            settings.choose_left_support_power_scale(scale);
         }
         // Applied at once, like Full Screen: the window moves to the picked
         // screen (or back to the system's choice) before the page is accepted.

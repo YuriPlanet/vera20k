@@ -1532,6 +1532,84 @@ pub(super) fn dispatch_draw_passes(
             "sw_sidebar_text",
         );
     }
+    // Experimental C&C 3-style Left Support Powers & Superweapons Sidebar.
+    // Drawn via `draw_pooled_ui_passthrough` (UI camera, no depth test) so it
+    // stays screen-fixed in exact painter's order above the battlefield and
+    // below messages/tooltips.
+    {
+        let presentation = &match_state.match_presentation;
+        let chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
+            match_state,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                &match_state.sim_runtime,
+            ),
+        );
+        let panel_solid = presentation
+            .selection_overlay
+            .as_ref()
+            .map(|o| o.white_texture());
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            panel_solid,
+            "left_sw_chrome_fill",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            presentation
+                .sidebar_cameo_atlas
+                .as_ref()
+                .map(|atlas| atlas.sidebar_texture()),
+            "left_sw_cameo",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            chrome.and_then(|atlas| atlas.gclock_texture.as_ref()),
+            "left_sw_gclock",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            renderer.bit_font.darken_texture(),
+            "left_sw_overlay",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "left_sw_text",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            panel_solid,
+            "left_sw_badge_fill",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "left_sw_badge_text",
+        );
+        draw_pooled_ui_passthrough(
+            &mut pass,
+            &renderer.batch_renderer,
+            pool,
+            Some(renderer.bit_font.atlas()),
+            "left_sw_chrome_text",
+        );
+    }
     // VERA `PerFactoryQueues=yes`: the bottom production bar over the
     // command bar, in painter's order: fills, the plate's tab art, cameos,
     // overlays and text, then the hover card. Screen-fixed, without the depth

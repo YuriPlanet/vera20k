@@ -308,6 +308,34 @@ fn packed_edge_input(ground: u8, cache: MapCellEdgeCache) -> u16 {
 const EDGE_FRAME_BITS: [u8; 8] = [0x40, 0x80, 0x01, 0x20, 0x02, 0x10, 0x08, 0x04];
 
 impl OwnerVisibility {
+    /// VERA: drop every Cell140 bit400000 stamp on this plane, the real grid
+    /// and the shared Dummy record alike. The bulk map stores write Cell12C
+    /// bits18 and Cell140 bits3 only (native 577D90's loop,
+    /// [`Self::store_bulk_map_cell`]), and `CellClass::CleanFog`'s
+    /// `and 0xFFBFFFFF` (0x486C25) is the only native cleaner, so a whole-map
+    /// reveal leaves the stamp behind and `IsAllFogged` (0x00457A10) still
+    /// reads true for every building the reveal thawed.
+    pub(super) fn clear_objects_fogged(&mut self) {
+        for cache in &mut self.map_cell_edge_cache {
+            cache.objects_fogged = false;
+        }
+        self.dummy_visibility.cache.objects_fogged = false;
+    }
+
+    /// VERA: put the Cell140 bit400000 stamp back on every cell a bulk reset
+    /// store left unmapped, as `Full_Init`'s `FogCell` pass over the
+    /// never-mapped cells leaves a new map (`initialize_fog_of_war`). The
+    /// reset stores write no stamp, so without this a building whose
+    /// foundation is only partly seen again never passes `IsAllFogged`
+    /// (0x00457A10) and the returning fog cannot freeze it.
+    pub(super) fn stamp_unmapped_objects_fogged(&mut self) {
+        for cache in &mut self.map_cell_edge_cache {
+            if !cache.initialized {
+                cache.objects_fogged = true;
+            }
+        }
+    }
+
     /// Store `index`'s ground bits, listing the cell for the next shroud-edge
     /// refresh when they change.
     pub(super) fn set_ground_bits(&mut self, index: usize, bits: u8) {

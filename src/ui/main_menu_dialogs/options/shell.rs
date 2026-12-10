@@ -1151,6 +1151,18 @@ impl OptionsDialogState {
                 list.face = self.audio_output_label(self.audio_output(), true);
                 list
             }
+            LauncherComboId::LeftSupportPowerLayout => LauncherList::new(
+                super::LeftSupportPowerLayout::CHOICES.to_vec(),
+                &v.left_support_power_layout,
+                |mode| mode.label(),
+                E::LeftSupportPowerLayoutSelected,
+            ),
+            LauncherComboId::LeftSupportPowerScale => LauncherList::new(
+                super::LeftSupportPowerScale::CHOICES.to_vec(),
+                &v.left_support_power_scale,
+                |scale| scale.label(),
+                E::LeftSupportPowerScaleSelected,
+            ),
         }
     }
 
@@ -1296,9 +1308,15 @@ impl OptionsDialogState {
                 // VERA's lists open from anywhere on their face; a pick
                 // publishes even the row the face shows.
                 Control::Setting(Setting::List(combo)) => {
+                    let enabled = self.combo_enabled(combo);
+                    if !enabled {
+                        let red = vera20k_gui::Rgba(0x9F, 0, 0, 0xFF);
+                        node = node.with(Prop::DisabledColor, Value::Rgba(red));
+                    }
                     let list = self.shell_list(combo, layout);
                     let rows = list.rows.len();
                     node = node
+                        .with(Prop::Enabled, Value::Bool(enabled))
                         .with(Prop::Selected, Value::Int(list.shown.unwrap_or(0) as i32))
                         .with(Prop::Text, Value::Text(list.face))
                         .with(Prop::Items, Value::Items(list.rows))
@@ -2125,5 +2143,104 @@ mod tests {
         let page = in_game((640, 480), Category::Experimental, false);
         assert!(page.checkbox_rect(SidebarSixTabs).is_some());
         assert!(dialog.shell_button_selected(LauncherButton::Category(Category::General)));
+    }
+
+    #[test]
+    fn left_support_power_controls_fit_and_grey_until_enabled() {
+        use super::super::{LeftSupportPowerLayout, LeftSupportPowerScale};
+        for layout in [
+            LauncherOptionsLayout::responsive(800, 600, Category::Experimental),
+            LauncherOptionsLayout::responsive(1600, 900, Category::Experimental),
+            in_game((640, 480), Category::Experimental, false),
+            in_game((1920, 1080), Category::Experimental, false),
+        ] {
+            let bar = layout
+                .checkbox_rect(LauncherCheckboxId::LeftSupportPowerBar)
+                .unwrap();
+            let layout_combo = layout
+                .combo_rect(LauncherComboId::LeftSupportPowerLayout)
+                .unwrap();
+            let scale_combo = layout
+                .combo_rect(LauncherComboId::LeftSupportPowerScale)
+                .unwrap();
+            let numbers = layout
+                .checkbox_rect(LauncherCheckboxId::LeftSupportPowerNumbers)
+                .unwrap();
+            assert!(disjoint(bar, layout_combo));
+            assert!(disjoint(bar, scale_combo));
+            assert!(disjoint(layout_combo, scale_combo));
+            assert!(disjoint(layout_combo, numbers));
+            assert!(disjoint(scale_combo, numbers));
+            assert!(numbers.y + numbers.h <= layout.status_help.y);
+
+            // Disabled until both ExperimentalMaster and LeftSupportPowerBar are ticked.
+            let mut dialog = state();
+            dialog.select_category(Category::Experimental);
+            let wanted = dialog.shell_wanted(&layout);
+            for combo in [
+                LauncherComboId::LeftSupportPowerLayout,
+                LauncherComboId::LeftSupportPowerScale,
+            ] {
+                let (_, node) = wanted
+                    .iter()
+                    .find(|(control, _)| *control == Control::Setting(Setting::List(combo)))
+                    .unwrap();
+                assert!(node.props.contains(&(Prop::Enabled, Value::Bool(false))));
+                assert!(
+                    node.props
+                        .iter()
+                        .any(|(prop, _)| *prop == Prop::DisabledColor)
+                );
+            }
+            // Clicking a greyed combo does not open its popup.
+            dialog.shell_mouse_down(
+                layout_combo.x + 5,
+                layout_combo.y + layout_combo.h / 2,
+                &layout,
+            );
+            assert!(dialog.shell_popup(&layout).is_none());
+
+            // Ticking master + left bar enables both lists and emits their events.
+            dialog.set_checkbox(LauncherCheckboxId::ExperimentalMaster, true);
+            dialog.set_checkbox(LauncherCheckboxId::LeftSupportPowerBar, true);
+            dialog.drain_output();
+            dialog.shell_mouse_down(
+                layout_combo.x + 5,
+                layout_combo.y + layout_combo.h / 2,
+                &layout,
+            );
+            let popup = dialog.shell_popup(&layout).unwrap();
+            assert_eq!(popup.combo, LauncherComboId::LeftSupportPowerLayout);
+            assert!(popup.rect.y + popup.rect.h <= layout.status_help.y);
+            let flow = popup.row_rect(1);
+            dialog.shell_mouse_down(flow.x + 4, flow.y + flow.h / 2, &layout);
+            assert_eq!(
+                dialog.values.left_support_power_layout,
+                LeftSupportPowerLayout::Flow
+            );
+            assert!(dialog.drain_output().events.contains(
+                &LauncherOptionsEvent::LeftSupportPowerLayoutSelected(LeftSupportPowerLayout::Flow)
+            ));
+
+            dialog.shell_mouse_down(
+                scale_combo.x + 5,
+                scale_combo.y + scale_combo.h / 2,
+                &layout,
+            );
+            let popup = dialog.shell_popup(&layout).unwrap();
+            assert_eq!(popup.combo, LauncherComboId::LeftSupportPowerScale);
+            assert!(popup.rect.y + popup.rect.h <= layout.status_help.y);
+            let full = popup.row_rect(1);
+            dialog.shell_mouse_down(full.x + 4, full.y + full.h / 2, &layout);
+            assert_eq!(
+                dialog.values.left_support_power_scale,
+                LeftSupportPowerScale::Full100
+            );
+            assert!(dialog.drain_output().events.contains(
+                &LauncherOptionsEvent::LeftSupportPowerScaleSelected(
+                    LeftSupportPowerScale::Full100
+                )
+            ));
+        }
     }
 }

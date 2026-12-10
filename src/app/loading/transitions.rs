@@ -275,6 +275,7 @@ pub(crate) fn install_world_presentation(
         .sidebar_projection
         .model
         .reset_sw_sidebar();
+    match_state.match_presentation.left_sw_bar.reset();
     match_state.match_presentation.outcome_banner_side_art = assets.outcome_banner_side_art;
     resolve_status_texts(match_state, rules_source, shell_rules, strings);
     match_state.match_presentation.end_game_banner = assets.end_game_banner;

@@ -37,6 +37,14 @@ const ID_TACTICAL_TIP: u32 = 500;
 /// clear of the right sidebar's cameo range.
 pub(crate) const SW_SIDEBAR_TIP_ID_BASE: u32 = 2000;
 
+/// Experimental Left Support Powers bar cameo tips, one id per visible slot
+/// (`2500+`), plus silent blockers for the panel background (`2499`) and the
+/// collapse tab / edge pill (`2498`) so units hidden behind the bar never pop
+/// up battlefield tooltips.
+pub(crate) const LEFT_SW_BAR_TOGGLE_TIP_ID: u32 = 2498;
+pub(crate) const LEFT_SW_BAR_PANEL_TIP_ID: u32 = 2499;
+pub(crate) const LEFT_SW_BAR_TIP_ID_BASE: u32 = 2500;
+
 /// CSF label carrying the cameo tooltip money format. Retail English value is
 /// `"%s $%d"` — name, space, currency sign, cost.
 ///
@@ -754,6 +762,13 @@ fn with_item_tooltip(
     }
 }
 
+fn left_sw_bar_tip_label(display_name: &str, silo_index: Option<usize>) -> String {
+    match silo_index {
+        Some(n) => format!("{display_name} #{n}"),
+        None => display_name.to_owned(),
+    }
+}
+
 fn superweapon_money_tip(money_format: Option<&str>, name: &str, amount: i32) -> String {
     if amount < 0 {
         cameo_tip_text(money_format, name, Some(-i64::from(amount)))
@@ -844,6 +859,66 @@ fn in_game_regions(
     );
     let cursor = match_state.input.cursor_visibility;
     let mut regions: Vec<TipRegion> = Vec::with_capacity(9 + view.items.len());
+    // Experimental Left Support Powers & Superweapons bar lies over the left
+    // edge of the tactical viewport, so register its slot tips (and silent
+    // panel blocker) BEFORE `ID_TACTICAL_TIP` (`TooltipService` hits the first
+    // matching region).
+    {
+        let left_bar = &match_state.match_presentation.left_sw_bar;
+        if left_bar.is_visible() && left_bar.is_expanded() {
+            for (index, entry) in left_bar.entries().iter().enumerate() {
+                let rect = TipRect::new(
+                    entry.rect.x.round() as i32,
+                    entry.rect.y.round() as i32,
+                    entry.rect.w.round() as i32,
+                    entry.rect.h.round() as i32,
+                );
+                let text = || {
+                    dynamic_tip_text(cursor, || {
+                        let amount = rules
+                            .and_then(|rules| {
+                                let super_type = rules.super_weapon(&entry.type_id)?;
+                                Some(crate::sim::superweapon::financial_type(rules, super_type))
+                            })
+                            .map_or(0, |super_type| super_type.money_amount);
+                        let money_format =
+                            strings.table().map(|csf| csf.text(CAMEO_TIP_MONEY_FORMAT));
+                        let silo = left_bar
+                            .show_silo_numbers()
+                            .then_some(entry.silo_index)
+                            .flatten();
+                        let label = left_sw_bar_tip_label(&entry.display_name, silo);
+                        superweapon_money_tip(money_format.as_deref(), &label, amount)
+                    })
+                };
+                regions.push(region(LEFT_SW_BAR_TIP_ID_BASE + index as u32, rect, &text));
+            }
+            if let Some(panel) = left_bar.panel_rect() {
+                regions.push(TipRegion {
+                    id: LEFT_SW_BAR_PANEL_TIP_ID,
+                    rect: TipRect::new(
+                        panel.x.round() as i32,
+                        panel.y.round() as i32,
+                        panel.w.round() as i32,
+                        panel.h.round() as i32,
+                    ),
+                    text: String::new(),
+                });
+            }
+        }
+        if let Some(toggle) = left_bar.toggle_rect() {
+            regions.push(TipRegion {
+                id: LEFT_SW_BAR_TOGGLE_TIP_ID,
+                rect: TipRect::new(
+                    toggle.x.round() as i32,
+                    toggle.y.round() as i32,
+                    toggle.w.round() as i32,
+                    toggle.h.round() as i32,
+                ),
+                text: String::new(),
+            });
+        }
+    }
     // Set_View_Dimensions4A8960 (registration4A8B50) registers the viewport as
     // dynamic region500. CursorCheat537EF0 toggles its coordinate text at
     // 4AE580, before the ordinary object/shroud tooltip lookup.
@@ -1675,5 +1750,64 @@ mod tests {
             ),
             "Structures Tab\n(Disabled)"
         );
+    }
+
+    #[test]
+    fn left_sw_bar_slot_tip_wins_over_tactical_and_panel_blocks_gaps() {
+        let mut tips = crate::ui::tooltips::TooltipService::new();
+        let slot_label = left_sw_bar_tip_label("Nuclear Strike", Some(2));
+        assert_eq!(slot_label, "Nuclear Strike #2");
+        assert_eq!(left_sw_bar_tip_label("Paradrop", None), "Paradrop");
+        tips.sync_regions(&[
+            TipRegion {
+                id: LEFT_SW_BAR_TIP_ID_BASE,
+                rect: TipRect::new(10, 100, 45, 36),
+                text: superweapon_money_tip(Some(RETAIL_MONEY_FORMAT_2), &slot_label, 0),
+            },
+            TipRegion {
+                id: LEFT_SW_BAR_PANEL_TIP_ID,
+                rect: TipRect::new(4, 80, 120, 200),
+                text: String::new(),
+            },
+            TipRegion {
+                id: LEFT_SW_BAR_TOGGLE_TIP_ID,
+                rect: TipRect::new(124, 150, 16, 42),
+                text: String::new(),
+            },
+            TipRegion {
+                id: ID_TACTICAL_TIP,
+                rect: TipRect::new(0, 0, 1112, 720),
+                text: "Battlefield Tank".to_owned(),
+            },
+        ]);
+        // Hover over slot -> shows left bar tip, never battlefield tip behind it.
+        tips.on_mouse_move(25, 115, 0);
+        tips.poll(crate::ui::tooltips::TOOLTIP_DELAY_MS);
+        let active = tips.active().expect("left bar slot tooltip");
+        assert_eq!(active.id, LEFT_SW_BAR_TIP_ID_BASE);
+        assert_eq!(active.text, "Nuclear Strike #2");
+
+        // Hover over inter-slot panel gap -> panel blocker suppresses battlefield tip.
+        tips.on_mouse_move(70, 150, 2000);
+        tips.poll(2000 + crate::ui::tooltips::TOOLTIP_DELAY_MS);
+        assert!(
+            tips.active().is_none(),
+            "panel background must suppress tactical tooltips beneath it"
+        );
+
+        // Hover over collapse tab / edge pill -> toggle blocker suppresses battlefield tip.
+        tips.on_mouse_move(130, 170, 3000);
+        tips.poll(3000 + crate::ui::tooltips::TOOLTIP_DELAY_MS);
+        assert!(
+            tips.active().is_none(),
+            "toggle tab / edge pill must suppress tactical tooltips beneath it"
+        );
+
+        // Hover outside left bar -> battlefield tip resumes normally.
+        tips.on_mouse_move(300, 300, 4000);
+        tips.poll(4000 + crate::ui::tooltips::TOOLTIP_DELAY_MS);
+        let active = tips.active().expect("battlefield tooltip outside bar");
+        assert_eq!(active.id, ID_TACTICAL_TIP);
+        assert_eq!(active.text, "Battlefield Tank");
     }
 }

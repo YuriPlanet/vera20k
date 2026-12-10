@@ -156,6 +156,7 @@ pub(super) struct SidebarInstances {
     /// VERA experimental `PerFactoryQueues=yes`: the bottom production bar's
     /// screen-fixed lanes (`presentation::per_factory_bar`).
     pub per_factory: crate::app::presentation::per_factory_bar::PerFactoryBarInstances,
+    pub left_sw_bar: crate::app::presentation::left_sw_bar::LeftSwBarInstances,
     pub minimap: Vec<SpriteInstance>,
     pub viewport_rect: Vec<SpriteInstance>,
     pub content_boundary: Vec<SpriteInstance>,
@@ -2236,6 +2237,60 @@ pub(super) fn build_sidebar_instances(
         ),
     );
     match_state.match_presentation.sidebar_huds = huds;
+    let left_sw_bar = {
+        let active = current_sidebar_view(&match_state.match_presentation).is_some()
+            && !platform.capture.map_picture()
+            && !platform.capture.running()
+            && settings.effective_left_sw_bar();
+        let theme = match_state.match_presentation.sidebar_layout_spec.theme;
+        let cursor = (match_state.input.cursor_x, match_state.input.cursor_y);
+        let camera = [
+            match_state.input.camera_x.round(),
+            match_state.input.camera_y.round(),
+        ];
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            &match_state.sim_runtime,
+        );
+        let side_index =
+            crate::app::presentation::sidebar_render::current_sidebar_side(match_state, rules);
+        let custom_side_tint = (side_index >= 3)
+            .then(|| rules.and_then(|rules| rules.side_tooltip_color(side_index)))
+            .flatten()
+            .map(|rgb| rgb.map(|c| f32::from(c) / 255.0));
+        let presentation = &mut match_state.match_presentation;
+        let gclock_frames: &[crate::render::sidebar_chrome::SidebarChromeEntry] = presentation
+            .sidebar_chrome
+            .as_ref()
+            .and_then(|set| set.resolve_side(side_index))
+            .map(|resolved| resolved.atlas.gclock_frames.as_slice())
+            .unwrap_or(&[]);
+        let texts = &presentation.status_texts;
+        let labels = crate::app::presentation::sidebar_build::CameoStatusLabels {
+            ready: &texts.ready,
+            hold: &texts.hold,
+            charging: &texts.charging,
+            active: &texts.active,
+            ares: presentation.ares_status_texts.as_ref(),
+        };
+        crate::app::presentation::left_sw_bar::build_instances(
+            &mut presentation.left_sw_bar,
+            crate::app::presentation::left_sw_bar::LeftSwBuildParams {
+                active,
+                theme,
+                custom_side_tint,
+                cursor,
+                camera,
+                font: &renderer.bit_font,
+                cameo_atlas: presentation.sidebar_cameo_atlas.as_ref(),
+                gclock_frames,
+                labels,
+                ready_tint,
+                has_darken: renderer.bit_font.darken_texture().is_some(),
+            },
+        )
+    };
     let smooth_chrome = crate::app::presentation::sidebar_render::current_sidebar_chrome(
         match_state,
         crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
@@ -2304,6 +2359,7 @@ pub(super) fn build_sidebar_instances(
         sw_sidebar_overlay: sw_sidebar.overlay,
         sw_sidebar_text: sw_sidebar.text,
         per_factory,
+        left_sw_bar,
         minimap,
         viewport_rect,
         content_boundary,

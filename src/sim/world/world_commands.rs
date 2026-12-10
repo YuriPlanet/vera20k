@@ -689,7 +689,7 @@ impl Simulation {
                 ))
             }
             Command::SynchronizedRecord { record } => {
-                if let Some((owner, command)) = superweapon_command_from_record(
+                if let Some((owner, command, preferred_building)) = superweapon_command_from_record(
                     self.playfield_bounds(),
                     self.playfield_size_height(),
                     &self.interner,
@@ -702,6 +702,7 @@ impl Simulation {
                     return self.apply_superweapon_command_for_house(
                         owner,
                         &command,
+                        preferred_building,
                         rules,
                         overlay_registry,
                         frame_effects,
@@ -2356,6 +2357,7 @@ impl Simulation {
                 self.apply_superweapon_command_for_house(
                     owner,
                     cmd,
+                    None,
                     rules,
                     overlay_registry,
                     frame_effects,
@@ -2408,6 +2410,7 @@ impl Simulation {
         &mut self,
         owner: InternedId,
         command: &Command,
+        preferred_building: Option<u64>,
         rules: &RuleSet,
         overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
@@ -2424,11 +2427,13 @@ impl Simulation {
                 target_rx,
                 target_ry,
             } => {
-                // The SPECIAL_PLACE event (`EventClass::Execute 0x004C78D6`).
+                // The SPECIAL_PLACE event (`EventClass::Execute 0x004C78D6`) or
+                // VERA's targeted per-building launch (`SuperBuildingPlaceRecord`).
                 self.place_super_weapon(
                     rules,
                     owner,
                     *sw_type_id,
+                    preferred_building,
                     (*target_rx, *target_ry),
                     overlay_registry,
                     frame_effects,
@@ -2442,6 +2447,7 @@ impl Simulation {
                 rules,
                 owner,
                 selection.destination,
+                None,
                 (*target_rx, *target_ry),
                 overlay_registry,
                 frame_effects,
@@ -2466,6 +2472,7 @@ impl Simulation {
                 rules,
                 owner,
                 selection.source,
+                None,
                 (*target_rx, *target_ry),
                 overlay_registry,
                 frame_effects,
