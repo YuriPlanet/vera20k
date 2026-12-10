@@ -38,11 +38,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::actions::canonical_team_cell;
 use crate::sim::team_script_vm::actions::team_air_transports;
-use crate::sim::team_script_vm::membership::destroy_team;
-use crate::sim::team_script_vm::membership::team_add_member;
-use crate::sim::team_script_vm::orders::team_member_assign_target;
-use crate::sim::team_script_vm::orders::team_member_queue_mission;
-use crate::sim::team_script_vm::orders::team_member_set_destination;
 use crate::sim::team_script_vm::team_ai::team_target_coord;
 use crate::sim::tiberium::resource_type_for_tiberium_slot;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -210,6 +205,26 @@ pub(crate) fn construct_team_unlimited(
         teams.construct_team_instance(team_type, owner, session.binary_frame() as i32, zone)?;
     attach_team_trigger_tag(interner, session, rng, triggers, team, team_type);
     Some(team)
+}
+
+impl crate::sim::world::Simulation {
+    /// [`construct_team_unlimited`] over this world.
+    pub(crate) fn construct_team_unlimited(
+        &mut self,
+        team_type: InternedId,
+        owner: InternedId,
+    ) -> Option<u64> {
+        construct_team_unlimited(
+            &self.interner,
+            &self.session,
+            &mut self.scenario_rng,
+            self.team_script_vm.vm_mut(),
+            self.map.resolved_terrain.as_ref(),
+            &mut self.trigger_runtime,
+            team_type,
+            owner,
+        )
+    }
 }
 
 /// Trigger4 original6DEB6B brackets CreateTeam with A8E7AC. Recruiting
@@ -912,50 +927,11 @@ impl Simulation {
             };
             (cell.0 as i16, cell.1 as i16)
         };
-        team_member_queue_mission(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.substrate.miners,
-            &self.interner,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            plane,
-            MissionType::ParadropApproach,
-            rules,
-        );
-        team_member_set_destination(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            plane,
-            None,
-            rules,
-        );
+        self.team_member_queue_mission(plane, MissionType::ParadropApproach, rules);
+        self.team_member_set_destination(plane, None, rules);
         self.apply_call_follow_ups(rules, effects);
         let canonical_target = canonical_team_cell(self.map.resolved_terrain.as_ref(), target);
-        team_member_assign_target(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            plane,
-            canonical_target,
-            rules,
-        );
+        self.team_member_assign_target(plane, canonical_target, rules);
         self.apply_call_follow_ups(rules, effects);
         //65DC9B..65DCC6 builds CoordStruct from the literal signed start
         //cell center with Z0 (not Cell's ground GetCoords), inside A8E7AC.
@@ -1085,16 +1061,7 @@ impl Simulation {
             team_type,
             rules,
         )?;
-        let team = construct_team_unlimited(
-            &self.interner,
-            &self.session,
-            &mut self.scenario_rng,
-            self.team_script_vm.vm_mut(),
-            self.map.resolved_terrain.as_ref(),
-            &mut self.trigger_runtime,
-            team_type,
-            owner,
-        )?;
+        let team = self.construct_team_unlimited(team_type, owner)?;
         let state = self
             .team_script_vm
             .vm_mut()
@@ -1184,32 +1151,7 @@ impl Simulation {
                     _ => {}
                 }
                 let bracket = self.object_placement_scope.open();
-                team_add_member(
-                    self.playfield_bounds(),
-                    &self.substrate.occupancy,
-                    &self.substrate.raw_cell_occupation,
-                    &mut self.substrate.entities,
-                    &mut self.substrate.slave_managers,
-                    &mut self.substrate.call_follow_ups,
-                    &self.substrate.voxel_anims,
-                    &self.interner,
-                    &self.type_tech_levels,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.debug_tools,
-                    &self.object_placement_scope,
-                    &self.fog,
-                    &self.house_alliances,
-                    self.team_script_vm.vm_mut(),
-                    &self.houses,
-                    &self.map,
-                    &self.ares_firestorm,
-                    &mut self.trigger_runtime,
-                    team,
-                    member,
-                    false,
-                    rules,
-                );
+                self.team_add_member(team, member, false, rules);
                 self.apply_call_follow_ups(rules, effects);
                 self.object_placement_scope.close(bracket);
                 //65DEE4 explicitly initiates each new member, even when it
@@ -1244,16 +1186,7 @@ impl Simulation {
             }
         }
         if members.is_empty() && transports.is_empty() {
-            destroy_team(
-                &mut self.substrate,
-                &self.session,
-                &self.object_placement_scope,
-                self.team_script_vm.vm_mut(),
-                &self.houses,
-                &mut self.trigger_runtime,
-                team,
-                rules,
-            );
+            self.destroy_team(team, rules);
             self.apply_call_follow_ups(rules, effects);
             return None;
         }
@@ -1448,18 +1381,7 @@ impl Simulation {
                     };
                     if placed {
                         if !aircraft {
-                            team_member_queue_mission(
-                                &self.substrate.occupancy,
-                                &mut self.substrate.entities,
-                                &self.substrate.miners,
-                                &self.interner,
-                                &self.houses,
-                                self.map.resolved_terrain.as_ref(),
-                                self.session.binary_frame(),
-                                member,
-                                MissionType::Guard,
-                                rules,
-                            );
+                            self.team_member_queue_mission(member, MissionType::Guard, rules);
                             // TeamTypeClass::Place_Reinforcement_Members at 0x0065E46B
                             // commences Guard immediately, even at a War Factory exit.
                             let _ = self
@@ -1612,21 +1534,7 @@ impl Simulation {
             rules,
             registry,
         );
-        team_member_set_destination(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            member,
-            Some(target),
-            rules,
-        );
+        self.team_member_set_destination(member, Some(target), rules);
         self.apply_call_follow_ups(rules, effects);
         if let Some(entity) = self.substrate.entities.get_mut(member) {
             entity

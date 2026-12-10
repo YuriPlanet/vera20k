@@ -7,7 +7,6 @@ use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::mission::MissionType;
 use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::team_script_vm::actions::canonical_team_cell;
-use crate::sim::team_script_vm::actions::team_assign_mission_target;
 use crate::sim::team_script_vm::actions::team_leader;
 
 impl Simulation {
@@ -142,25 +141,7 @@ impl Simulation {
                             (x as i16, y as i16),
                         )
                     });
-                    team_assign_mission_target(
-                        self.playfield_bounds(),
-                        &self.substrate.occupancy,
-                        &mut self.substrate.entities,
-                        &self.substrate.miners,
-                        &mut self.substrate.call_follow_ups,
-                        &self.substrate.voxel_anims,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.house_alliances,
-                        self.team_script_vm.vm_mut(),
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        team_id,
-                        target,
-                        rules,
-                    );
+                    self.team_assign_mission_target(team_id, target, rules);
                     self.apply_call_follow_ups(rules, effects);
                 }
             }

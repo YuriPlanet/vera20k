@@ -4,8 +4,9 @@
 //! and its script. The other areas of the simulation read and tell the teams
 //! only through [`TeamRoster`]: which team an object is in, what that team
 //! lets its members do, and the member calls an object makes on its team
-//! (`Add_Member`, `Remove_Member`, a damage report). The world holds
-//! whoever implements it in a box. The team scripts' own passes over the
+//! (`Add_Member`, a damage report). The world holds whoever implements it
+//! in a box. What leaving a team does to the member itself is the world's
+//! (`membership`). The team scripts' own passes over the
 //! world (each team's update, the computer's team creation) are still
 //! `Simulation` methods the frame calls by name.
 //!
@@ -57,6 +58,7 @@ use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 
 mod definitions;
+mod membership;
 mod registry_install;
 mod saved;
 mod table;
@@ -65,6 +67,10 @@ pub use definitions::{
     TASK_FORCE_SLOTS, TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamDefinitions,
     TeamScriptAction, TeamScriptDefinition, TeamTaskForceDefinition, TeamTaskForceEntry,
     TeamTypeHouse, TeamTypeIniMetadata,
+};
+pub use membership::member_type_identity;
+pub(crate) use membership::{
+    leave_team, suspend_teams_for_base_defense, team_remove_all_members, team_remove_member,
 };
 pub use saved::SavedTeams;
 
@@ -303,67 +309,30 @@ pub trait TeamRoster: Any + Send + Sync {
         rules: &RuleSet,
     ) -> bool;
 
-    /// `TeamClass::Remove_Member @ 0x006EA870` of `entity_id` from team
-    /// `team_id` (a no-op for an object not in it): it stops counting
-    /// against the first entry of its type, leaves the list, drops its
-    /// suspended mission, destination and target (`+0xB0`, `+0x5A8`,
-    /// `+0x2B8`) and, active, not falling (`+0x425`), out of limbo and
-    /// unless `no_idle`, enters its idle mode (`vt+0x484(0, 1)`), which an
-    /// object-placement scope skips: `0x006EAA1E` tests `[0x00A8E7AC]` first.
-    /// If no member left is initiated, the head is, and the team loses its
-    /// centre. The team is marked altered. The idle entry is left for the
-    /// caller (the world's `Idle` call follow-up), which makes it when
-    /// its call returns.
-    fn team_remove_member(
+    /// The roster's side of `TeamClass::Remove_Member @ 0x006EA870`, which
+    /// [`team_remove_member`] wraps with the member's own: `entity_id`
+    /// stops counting against the first TaskForce entry of `member_type`
+    /// and leaves `team_id`'s list; with no other member initiated the head
+    /// is and the team loses its centre; the team is marked altered. False
+    /// without the team.
+    ///
+    /// The caller has checked that `entity_id` is in `team_id`
+    /// ([`Self::team_of`]): this does not, and counts the entry down
+    /// either way. Only `team_remove_member` and its loop call it.
+    fn drop_member(
         &mut self,
-        object_placement_scope_depth: u32,
-        entities: &mut EntityStore,
-        call_follow_ups: &mut CallFollowUps,
-        session: &ScenarioSession,
-        houses: &Houses,
-        triggers: &mut TriggerRuntime,
         team_id: u64,
         entity_id: u64,
-        no_idle: bool,
-    );
+        member_type: Option<TeamMemberTypeIdentity>,
+    ) -> bool;
+
+    /// Suspend team `team_id` (`+0x83`) for `duration` frames from `now`
+    /// (`+0x64`/`+0x6C`), marked altered.
+    fn suspend_team(&mut self, team_id: u64, now: i32, duration: i32);
 
     /// `TeamClass::Has_Entered_Map @ 0x006EC370`: no member of team `team_id`
     /// is outside the playfield (`+0x3D5`); an empty team answers true.
     fn team_has_entered_map(&self, entities: &EntityStore, team_id: u64) -> bool;
-
-    /// Remove `entity_id` from whatever team it is in; the object side's
-    /// `if (Team) Team->Remove_Member(this, -1, no_idle)`.
-    fn leave_team(
-        &mut self,
-        object_placement_scope_depth: u32,
-        entities: &mut EntityStore,
-        call_follow_ups: &mut CallFollowUps,
-        session: &ScenarioSession,
-        houses: &Houses,
-        triggers: &mut TriggerRuntime,
-        entity_id: u64,
-        no_idle: bool,
-    );
-
-    /// `0x006EC250`, called by `TechnoClass::RespondToBaseAttack @
-    /// 0x007081A9`: every team of `owner`, in team order, whose TeamType's
-    /// `Priority=` is below `priority` (signed) loses all its members, is
-    /// marked altered and is suspended (`+0x83`) for `duration` frames from
-    /// now (`+0x64`/`+0x6C`). The members' idle entries are left for the
-    /// world caller, which applies them before its responder scan.
-    fn suspend_teams_for_base_defense(
-        &mut self,
-        entities: &mut EntityStore,
-        slave_managers: &SlaveManagerStore,
-        call_follow_ups: &mut CallFollowUps,
-        session: &ScenarioSession,
-        object_placement_scope: &ObjectPlacementScope,
-        houses: &Houses,
-        triggers: &mut TriggerRuntime,
-        owner: InternedId,
-        priority: i32,
-        duration: i32,
-    );
 
     /// `Assign_Mission_Target @ 0x006E9050`: a changed mission target
     /// releases the members that aimed or moved at the old one (Guard, then

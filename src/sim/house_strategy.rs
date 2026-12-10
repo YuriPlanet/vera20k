@@ -672,11 +672,12 @@ pub(crate) fn all_to_hunt(
             continue;
         }
         let placement_scope_depth = sim.object_placement_scope_depth();
-        sim.team_script_vm.leave_team(
+        crate::sim::teams::leave_team(
             placement_scope_depth,
             &mut sim.substrate.entities,
             &mut sim.substrate.call_follow_ups,
             &sim.session,
+            &mut *sim.team_script_vm,
             &sim.houses,
             &mut sim.trigger_runtime,
             id,

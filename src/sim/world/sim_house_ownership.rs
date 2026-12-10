@@ -1714,11 +1714,12 @@ impl Simulation {
                 .is_some_and(|house| house.is_human())
         {
             let placement_scope_depth = self.object_placement_scope_depth();
-            self.team_script_vm.leave_team(
+            crate::sim::teams::leave_team(
                 placement_scope_depth,
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 &self.session,
+                &mut *self.team_script_vm,
                 &self.houses,
                 &mut self.trigger_runtime,
                 stable_id,

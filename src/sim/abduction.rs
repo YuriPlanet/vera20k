@@ -138,11 +138,12 @@ impl Simulation {
         // TeamClass::LiberateMember (0x006EA870).
         if let Some(team) = self.team_script_vm.team_of(target) {
             let placement_scope_depth = self.object_placement_scope_depth();
-            self.team_script_vm.team_remove_member(
+            crate::sim::teams::team_remove_member(
                 placement_scope_depth,
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 &self.session,
+                &mut *self.team_script_vm,
                 &self.houses,
                 &mut self.trigger_runtime,
                 team,

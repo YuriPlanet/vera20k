@@ -13,8 +13,7 @@
 //! with their existing owners.
 
 use super::{
-    RuleSet, Simulation, TeamTarget, team_assign_mission_target, team_leader, team_mission_threat,
-    team_phobos_attack_mission,
+    RuleSet, Simulation, TeamTarget, team_leader, team_mission_threat, team_phobos_attack_mission,
 };
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::sim::combat::{PhobosTargetType, TargetKind, ThreatOrder};
@@ -302,25 +301,7 @@ impl Simulation {
                 }
                 PhobosAttackAcquire::Target(target) => {
                     acquired = target.is_some();
-                    team_assign_mission_target(
-                        self.playfield_bounds(),
-                        &self.substrate.occupancy,
-                        &mut self.substrate.entities,
-                        &self.substrate.miners,
-                        &mut self.substrate.call_follow_ups,
-                        &self.substrate.voxel_anims,
-                        &self.interner,
-                        &self.terrain_objects,
-                        &self.session,
-                        &self.house_alliances,
-                        self.team_script_vm.vm_mut(),
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
-                        team_id,
-                        target.map(TeamTarget::from),
-                        rules,
-                    );
+                    self.team_assign_mission_target(team_id, target.map(TeamTarget::from), rules);
                     self.apply_call_follow_ups(rules, frame_effects);
                 }
             }
@@ -534,7 +515,6 @@ impl Simulation {
             return;
         };
         let members: Vec<u64> = team.members().collect();
-        let frame = self.session.binary_frame();
         for member in members {
             let Some(entity) = self.substrate.entities.get(member) else {
                 continue;
@@ -542,32 +522,8 @@ impl Simulation {
             if entity.category() != crate::map::entities::EntityCategory::Aircraft {
                 continue;
             }
-            super::team_member_clear_target(
-                &self.substrate.entities,
-                &mut self.substrate.call_follow_ups,
-                &self.substrate.voxel_anims,
-                &self.interner,
-                &self.terrain_objects,
-                &self.session,
-                &self.house_alliances,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                self.map.overlay_grid.as_ref(),
-                member,
-                rules,
-            );
-            super::team_member_queue_mission(
-                &self.substrate.occupancy,
-                &mut self.substrate.entities,
-                &self.substrate.miners,
-                &self.interner,
-                &self.houses,
-                self.map.resolved_terrain.as_ref(),
-                frame,
-                member,
-                crate::sim::mission::MissionType::Guard,
-                rules,
-            );
+            self.team_member_clear_target(member, rules);
+            self.team_member_queue_mission(member, crate::sim::mission::MissionType::Guard, rules);
         }
         self.apply_call_follow_ups(rules, frame_effects);
     }
@@ -603,7 +559,6 @@ impl Simulation {
                     cell.land_type == crate::rules::terrain_rules::LandType::Water.as_index()
                 })
         });
-        let frame = self.session.binary_frame();
         let mut force_next = false;
         for member in members {
             let Some(entity) = self.substrate.entities.get(member) else {
@@ -617,43 +572,9 @@ impl Simulation {
             }
             let target = TeamTarget::Object(target_id);
             if object.underwater && object.land_targeting == 1 && !target_water {
-                super::team_member_clear_target(
-                    &self.substrate.entities,
-                    &mut self.substrate.call_follow_ups,
-                    &self.substrate.voxel_anims,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.house_alliances,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                    member,
-                    rules,
-                );
-                super::team_member_set_destination(
-                    &self.substrate.entities,
-                    &mut self.substrate.call_follow_ups,
-                    &self.substrate.voxel_anims,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.house_alliances,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                    member,
-                    None,
-                    rules,
-                );
-                super::team_member_queue_mission(
-                    &self.substrate.occupancy,
-                    &mut self.substrate.entities,
-                    &self.substrate.miners,
-                    &self.interner,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    frame,
+                self.team_member_clear_target(member, rules);
+                self.team_member_set_destination(member, None, rules);
+                self.team_member_queue_mission(
                     member,
                     crate::sim::mission::MissionType::AreaGuard,
                     rules,
@@ -665,29 +586,8 @@ impl Simulation {
                 && entity.ammo().is_some_and(|ammo| ammo.current() > 0)
                 && entity.position.z() == 0
             {
-                super::team_member_set_destination(
-                    &self.substrate.entities,
-                    &mut self.substrate.call_follow_ups,
-                    &self.substrate.voxel_anims,
-                    &self.interner,
-                    &self.terrain_objects,
-                    &self.session,
-                    &self.house_alliances,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    self.map.overlay_grid.as_ref(),
-                    member,
-                    Some(target),
-                    rules,
-                );
-                super::team_member_queue_mission(
-                    &self.substrate.occupancy,
-                    &mut self.substrate.entities,
-                    &self.substrate.miners,
-                    &self.interner,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    frame,
+                self.team_member_set_destination(member, Some(target), rules);
+                self.team_member_queue_mission(
                     member,
                     crate::sim::mission::MissionType::Attack,
                     rules,
@@ -696,14 +596,7 @@ impl Simulation {
             }
             if object.category == crate::rules::object_type::ObjectCategory::Infantry {
                 if object.infiltrate && object.agent {
-                    super::team_member_queue_mission(
-                        &self.substrate.occupancy,
-                        &mut self.substrate.entities,
-                        &self.substrate.miners,
-                        &self.interner,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        frame,
+                    self.team_member_queue_mission(
                         member,
                         crate::sim::mission::MissionType::Enter,
                         rules,
@@ -711,14 +604,7 @@ impl Simulation {
                     continue;
                 }
                 if crate::sim::combat::veterancy::holds_c4(entity.veterancy.rank_kind(), object) {
-                    super::team_member_queue_mission(
-                        &self.substrate.occupancy,
-                        &mut self.substrate.entities,
-                        &self.substrate.miners,
-                        &self.interner,
-                        &self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        frame,
+                    self.team_member_queue_mission(
                         member,
                         crate::sim::mission::MissionType::Sabotage,
                         rules,
@@ -727,14 +613,7 @@ impl Simulation {
                 }
             }
             if object.engineer {
-                super::team_member_queue_mission(
-                    &self.substrate.occupancy,
-                    &mut self.substrate.entities,
-                    &self.substrate.miners,
-                    &self.interner,
-                    &self.houses,
-                    self.map.resolved_terrain.as_ref(),
-                    frame,
+                self.team_member_queue_mission(
                     member,
                     crate::sim::mission::MissionType::Capture,
                     rules,

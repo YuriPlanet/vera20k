@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::object_type::ObjectCategory;
 use crate::rules::object_type::ObjectType;
 use crate::rules::retail_ini_fixture;
 use crate::rules::rule_policy::RulePolicy;

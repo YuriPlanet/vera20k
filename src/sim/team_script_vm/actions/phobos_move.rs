@@ -18,7 +18,6 @@ use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::InternedId;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::team_script_vm::orders::{
-    team_member_clear_target, team_member_queue_mission, team_member_queue_mission_starting,
     team_member_set_destination, team_member_set_destination_keeping_queue,
 };
 use crate::sim::team_script_vm::team_ai::team_member_initiated;
@@ -654,20 +653,7 @@ impl Simulation {
     /// Guard. The destination is the closest free seat the Phobos kick-out
     /// search finds, or the target's cell when none is found.
     fn phobos_move_clear_member(&mut self, member: u64, rules: &RuleSet) {
-        team_member_clear_target(
-            &self.substrate.entities,
-            &mut self.substrate.call_follow_ups,
-            &self.substrate.voxel_anims,
-            &self.interner,
-            &self.terrain_objects,
-            &self.session,
-            &self.house_alliances,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            member,
-            rules,
-        );
+        self.team_member_clear_target(member, rules);
         self.phobos_move_set_destination(member, None, rules, false);
     }
 
@@ -701,33 +687,11 @@ impl Simulation {
     }
 
     fn phobos_move_queue(&mut self, member: u64, mission: MissionType, rules: &RuleSet) {
-        team_member_queue_mission(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.substrate.miners,
-            &self.interner,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            member,
-            mission,
-            rules,
-        );
+        self.team_member_queue_mission(member, mission, rules);
     }
 
     fn phobos_move_queue_starting(&mut self, member: u64, mission: MissionType, rules: &RuleSet) {
-        team_member_queue_mission_starting(
-            &self.substrate.occupancy,
-            &mut self.substrate.entities,
-            &self.substrate.miners,
-            &self.interner,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.session.binary_frame(),
-            member,
-            mission,
-            rules,
-        );
+        self.team_member_queue_mission_starting(member, mission, rules);
     }
 
     /// `ScriptExt::MoveMissionEndStatus` (`Ext/Script/Body.cpp` 735–835). Mode

@@ -327,86 +327,44 @@ impl TeamRoster for TeamScriptVm {
         )
     }
 
-    fn team_remove_member(
+    fn drop_member(
         &mut self,
-        object_placement_scope_depth: u32,
-        entities: &mut EntityStore,
-        call_follow_ups: &mut CallFollowUps,
-        session: &ScenarioSession,
-        houses: &Houses,
-        triggers: &mut TriggerRuntime,
         team_id: u64,
         entity_id: u64,
-        no_idle: bool,
-    ) {
-        crate::sim::team_script_vm::membership::team_remove_member(
-            object_placement_scope_depth,
-            entities,
-            call_follow_ups,
-            session,
-            self,
-            houses,
-            triggers,
-            team_id,
-            entity_id,
-            no_idle,
-        )
+        member_type: Option<TeamMemberTypeIdentity>,
+    ) -> bool {
+        let Some(team) = self.teams.get(&team_id) else {
+            return false;
+        };
+        let slot = self
+            .task_force_entries(team)
+            .iter()
+            .position(|entry| Some(entry.member_type) == member_type);
+        let other_initiated = team
+            .members
+            .iter()
+            .any(|member| member.id != entity_id && member.initiated);
+        if let Some(team) = self.teams.get_mut(&team_id)
+            && let Some(slot) = slot
+        {
+            team.slot_counts[slot] = team.slot_counts[slot].wrapping_sub(1);
+        }
+        self.unlink_member(team_id, entity_id);
+        self.finish_member_removal(team_id, other_initiated);
+        true
+    }
+
+    fn suspend_team(&mut self, team_id: u64, now: i32, duration: i32) {
+        if let Some(team) = self.teams.get_mut(&team_id) {
+            team.just_altered = true;
+            team.altered = true;
+            team.suspend_timer = crate::sim::timer::CdTimer::started(now, duration);
+            team.suspended = true;
+        }
     }
 
     fn team_has_entered_map(&self, entities: &EntityStore, team_id: u64) -> bool {
         crate::sim::team_script_vm::membership::team_has_entered_map(entities, self, team_id)
-    }
-
-    fn leave_team(
-        &mut self,
-        object_placement_scope_depth: u32,
-        entities: &mut EntityStore,
-        call_follow_ups: &mut CallFollowUps,
-        session: &ScenarioSession,
-        houses: &Houses,
-        triggers: &mut TriggerRuntime,
-        entity_id: u64,
-        no_idle: bool,
-    ) {
-        crate::sim::team_script_vm::membership::leave_team(
-            object_placement_scope_depth,
-            entities,
-            call_follow_ups,
-            session,
-            self,
-            houses,
-            triggers,
-            entity_id,
-            no_idle,
-        )
-    }
-
-    fn suspend_teams_for_base_defense(
-        &mut self,
-        entities: &mut EntityStore,
-        slave_managers: &SlaveManagerStore,
-        call_follow_ups: &mut CallFollowUps,
-        session: &ScenarioSession,
-        object_placement_scope: &ObjectPlacementScope,
-        houses: &Houses,
-        triggers: &mut TriggerRuntime,
-        owner: InternedId,
-        priority: i32,
-        duration: i32,
-    ) {
-        crate::sim::team_script_vm::membership::suspend_teams_for_base_defense(
-            entities,
-            slave_managers,
-            call_follow_ups,
-            session,
-            object_placement_scope,
-            self,
-            houses,
-            triggers,
-            owner,
-            priority,
-            duration,
-        )
     }
 
     fn team_assign_mission_target(

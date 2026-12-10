@@ -485,7 +485,7 @@ pub(crate) enum CallFollowUp {
     /// trainee turns elite first (`promote`).
     HospitalExit { building: u64, promote: bool },
     /// `TeamClass::Remove_Member` (`0x006EA870`, idle entry allowed,
-    /// [`crate::sim::teams::TeamRoster::team_remove_member`]) of `id` from `team` that its
+    /// [`Simulation::team_remove_member`]) of `id` from `team` that its
     /// callee made as its last act: Drop_Payload's landed passenger
     /// (`0x00415DF6..0x00415EAA`).
     TeamRemove { team: u64, id: u64 },
@@ -1720,11 +1720,12 @@ impl Simulation {
                 }
                 CallFollowUp::TeamRemove { team, id } => {
                     let placement_scope_depth = self.object_placement_scope_depth();
-                    self.team_script_vm.team_remove_member(
+                    crate::sim::teams::team_remove_member(
                         placement_scope_depth,
                         &mut self.substrate.entities,
                         &mut self.substrate.call_follow_ups,
                         &self.session,
+                        &mut *self.team_script_vm,
                         &self.houses,
                         &mut self.trigger_runtime,
                         team,
