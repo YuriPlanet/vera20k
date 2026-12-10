@@ -459,11 +459,13 @@ fn retail_normal_and_elite_aegis_unit_fire_enrolls_each_returned_bullet() {
     }
 }
 
-/// VERA improvement (`[General] AlternateSingleBurstUnitSides=`, default true)
-/// and NPatch (#2949): a `Burst=1` Unit with a non-zero lateral FLH alternates
-/// burst parity and launch sides by default, keeps single-side launches when
-/// `AlternateSingleBurstUnitSides=no`, and leaves zero-lateral units (`MTNK`-
-/// style single barrels) at `index == 0` unless `NPatch=yes` is on.
+/// VERA (`[General] AlternateSingleBurstUnitSides=`, else Fix Original
+/// Gameplay Bugs) and NPatch (#2949): a `Burst=1` Unit with a non-zero lateral
+/// FLH alternates burst parity and launch sides under the switch or the key,
+/// keeps single-side launches natively and with
+/// `AlternateSingleBurstUnitSides=no` even under the switch, and leaves
+/// zero-lateral units (`MTNK`-style single barrels) at `index == 0` unless
+/// `NPatch=yes` is on.
 #[test]
 fn alternate_single_burst_unit_sides_mirrors_lateral_flh_and_preserves_zero_lateral() {
     use crate::rules::ini_parser::IniFile;
@@ -481,10 +483,11 @@ fn alternate_single_burst_unit_sides_mirrors_lateral_flh_and_preserves_zero_late
          [SINGLE]\nPrimaryFireFLH=150,0,100\n",
     );
 
-    let fire_three = |unit_type: &str, alternate_switch: bool, npatch: bool| {
+    let fire_three = |unit_type: &str, alternate_switch: Option<bool>, npatch: bool, fix: bool| {
         let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&rules_ini, &art_ini)
             .expect("synthetic dual/single rules");
         rules.general.alternate_single_burst_unit_sides = alternate_switch;
+        rules.general.fix_original_bugs = fix;
         rules.set_npatch_fixes_for_test(npatch);
         let mut world = crate::sim::arena_fixture::rival_arena(&rules, 31);
         intern_rule_type_ids(&mut world.interner, &rules);
@@ -569,32 +572,38 @@ fn alternate_single_burst_unit_sides_mirrors_lateral_flh_and_preserves_zero_late
         (indices, positions)
     };
 
-    let (dual_default_idx, dual_default_pos) = fire_three("DUAL", true, false);
+    let (dual_default_idx, dual_default_pos) = fire_three("DUAL", None, false, true);
     assert_eq!(dual_default_idx, vec![1, 0, 1]);
     assert_ne!(
         dual_default_pos[0], dual_default_pos[1],
-        "default AlternateSingleBurstUnitSides mirrors consecutive shots on lateral FLH"
+        "Fix Original Gameplay Bugs mirrors consecutive shots on lateral FLH"
     );
     assert_eq!(
         dual_default_pos[0], dual_default_pos[2],
         "alternates back to the original side every two shots"
     );
 
-    let (dual_stock_idx, dual_stock_pos) = fire_three("DUAL", false, false);
-    assert_eq!(dual_stock_idx, vec![0, 0, 0]);
     assert_eq!(
-        dual_stock_pos[0], dual_stock_pos[1],
-        "AlternateSingleBurstUnitSides=no keeps stock single-side launch"
+        fire_three("DUAL", Some(true), false, false).0,
+        vec![1, 0, 1]
     );
+    for (key, fix) in [(None, false), (Some(false), false), (Some(false), true)] {
+        let (dual_stock_idx, dual_stock_pos) = fire_three("DUAL", key, false, fix);
+        assert_eq!(dual_stock_idx, vec![0, 0, 0], "{key:?} {fix}");
+        assert_eq!(
+            dual_stock_pos[0], dual_stock_pos[1],
+            "native, or AlternateSingleBurstUnitSides=no, keeps stock single-side launch"
+        );
+    }
 
-    let (single_default_idx, _) = fire_three("SINGLE", true, false);
+    let (single_default_idx, _) = fire_three("SINGLE", None, false, true);
     assert_eq!(
         single_default_idx,
         vec![0, 0, 0],
-        "zero-lateral unit keeps native burst_index == 0 under VERA default"
+        "zero-lateral unit keeps native burst_index == 0 under the switch"
     );
 
-    let (single_npatch_idx, _) = fire_three("SINGLE", false, true);
+    let (single_npatch_idx, _) = fire_three("SINGLE", Some(false), true, false);
     assert_eq!(
         single_npatch_idx,
         vec![1, 0, 1],

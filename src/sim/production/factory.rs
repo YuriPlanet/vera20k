@@ -326,7 +326,7 @@ impl Factory {
 
     /// One read-only projection for House and Building holders. All queue,
     /// sidebar and input consumers share FactoryView's native running test.
-    pub(super) fn view(&self) -> FactoryView<'_> {
+    pub fn view(&self) -> FactoryView<'_> {
         FactoryView {
             construction_order: self.insertion_seq,
             step_rate_frames: self.step_rate_frames,
@@ -766,7 +766,10 @@ pub fn ares_time_to_build(
 
 /// `TechnoClass::Time_To_Build @ 0x006F47A0` for `owner` building `obj`:
 /// [`time_to_build`], or when Ares plays its replacement [`ares_time_to_build`].
-pub(super) fn object_time_to_build(
+/// VERA's `single_factory_speed` forces `factory_count = 1` for the
+/// independent per-building queues (`PerFactoryQueues=yes`), so several
+/// factories build in parallel without stacking `MultipleFactory=` speed.
+pub(super) fn object_time_to_build_with_speed(
     interner: &StringInterner,
     houses: &crate::sim::houses::Houses,
     power_states: &PowerStates,
@@ -774,8 +777,12 @@ pub(super) fn object_time_to_build(
     rules: &RuleSet,
     owner: InternedId,
     obj: &ObjectType,
+    single_factory_speed: bool,
 ) -> i32 {
-    let inputs = time_to_build_inputs(interner, houses, power_states, live, rules, owner, obj);
+    let mut inputs = time_to_build_inputs(interner, houses, power_states, live, rules, owner, obj);
+    if single_factory_speed {
+        inputs.factory_count = 1;
+    }
     let time = if rules.ares_form() {
         ares_time_to_build(&inputs, obj.ares_production())
     } else {
@@ -850,11 +857,33 @@ pub(super) fn held_time_to_build(
     rules: &RuleSet,
     held: &PendingObject,
 ) -> i32 {
+    held_time_to_build_with_speed(
+        entities,
+        interner,
+        houses,
+        power_states,
+        live,
+        rules,
+        held,
+        false,
+    )
+}
+
+pub(super) fn held_time_to_build_with_speed(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    houses: &crate::sim::houses::Houses,
+    power_states: &PowerStates,
+    live: &crate::sim::production::LiveProductionRules,
+    rules: &RuleSet,
+    held: &PendingObject,
+    single_factory_speed: bool,
+) -> i32 {
     held.entity_id
         .and_then(|id| entities.get(id))
         .and_then(|entity| {
             entity_object_type(interner, entity, rules).map(|object| {
-                object_time_to_build(
+                object_time_to_build_with_speed(
                     interner,
                     houses,
                     power_states,
@@ -862,6 +891,7 @@ pub(super) fn held_time_to_build(
                     rules,
                     entity.owner(),
                     object,
+                    single_factory_speed,
                 )
             })
         })
@@ -965,6 +995,12 @@ impl<'a> FactoryView<'a> {
         self.construction_order
     }
 
+    /// The frames each of the 54 steps takes now: the rate the build start
+    /// and the house power pass write ([`Factory::step_rate_frames`]).
+    pub fn step_rate_frames(&self) -> u16 {
+        self.step_rate_frames
+    }
+
     /// `FactoryClass::CalcRate @ 0x004C9FB0` recomputes the held Techno's
     /// current duration; it does not read the stored (possibly suspended)
     /// rate. Select6AB5B3 adds one when resuming its presentation clock.
@@ -1030,6 +1066,10 @@ impl<'a> FactoryView<'a> {
 pub enum FactoryHolder {
     House(InternedId, ProductionCategory),
     Building(u64),
+    /// Experimental `PerFactoryQueues=yes`: one independent player queue per
+    /// `(building_id, category)`. Construction Yards naturally hold both
+    /// `(cy_id, Building)` and `(cy_id, Defense)` (YR / C&C 3 dual-queue).
+    PlayerBuilding(u64, ProductionCategory),
 }
 
 /// Deterministic registry of all factories, keyed by their holder rather
@@ -1127,7 +1167,8 @@ impl FactoryRegistry {
         enqueue_order: u64,
         cost: i32,
     ) -> bool {
-        self.enqueue(
+        self.enqueue_at(
+            FactoryHolder::House(owner, category),
             owner,
             category,
             type_id,
@@ -1146,24 +1187,59 @@ impl FactoryRegistry {
             .map(Factory::view)
     }
 
+    /// Read-only projection for one independent player-building queue slot.
+    pub fn player_building_view(
+        &self,
+        building_id: u64,
+        category: ProductionCategory,
+    ) -> Option<FactoryView<'_>> {
+        self.factories
+            .get(&FactoryHolder::PlayerBuilding(building_id, category))
+            .map(Factory::view)
+    }
+
+    /// Every independent player-building factory owned by `owner` for
+    /// `category`, in construction order.
+    pub fn player_building_factories(
+        &self,
+        owner: InternedId,
+        category: ProductionCategory,
+    ) -> impl Iterator<Item = (u64, &Factory)> {
+        self.holders_insertion_ordered()
+            .filter_map(move |(holder, factory)| match holder {
+                FactoryHolder::PlayerBuilding(building_id, cat)
+                    if factory.owner() == owner && cat == category =>
+                {
+                    Some((building_id, factory))
+                }
+                _ => None,
+            })
+    }
+
     /// The factory producing `category` for `owner`: its House slot (a
-    /// player's production), else the first factory a building of that
-    /// owner holds for the category in construction order (a computer
-    /// house's, `BuildingClass+0x524`).
+    /// player's production), else its first independent player-building slot,
+    /// else the first factory a building of that owner holds for the category
+    /// in construction order (a computer house's, `BuildingClass+0x524`).
     pub fn owner_view(
         &self,
         owner: InternedId,
         category: ProductionCategory,
     ) -> Option<FactoryView<'_>> {
-        self.view(owner, category).or_else(|| {
-            self.holders_insertion_ordered()
-                .find(|(holder, factory)| {
-                    matches!(holder, FactoryHolder::Building(_))
-                        && factory.owner() == owner
-                        && factory.category() == category
-                })
-                .map(|(_, factory)| factory.view())
-        })
+        self.view(owner, category)
+            .or_else(|| {
+                self.player_building_factories(owner, category)
+                    .next()
+                    .map(|(_, factory)| factory.view())
+            })
+            .or_else(|| {
+                self.holders_insertion_ordered()
+                    .find(|(holder, factory)| {
+                        matches!(holder, FactoryHolder::Building(_))
+                            && factory.owner() == owner
+                            && factory.category() == category
+                    })
+                    .map(|(_, factory)| factory.view())
+            })
     }
 
     /// FactoryClass::PointerExpired4CA580, called by Dispatch725957 for
@@ -1195,13 +1271,24 @@ impl FactoryRegistry {
         category: ProductionCategory,
         type_id: InternedId,
     ) -> i32 {
-        self.factories
+        let count_one = |f: &Factory| -> i32 {
+            let object = f.object.as_ref().is_some_and(|o| o.type_id == type_id);
+            let queued = f.queue.iter().filter(|e| e.type_id == type_id).count();
+            i32::from(object).wrapping_add(queued as i32)
+        };
+        let house_total = self
+            .factories
             .get(&FactoryHolder::House(owner, category))
-            .map_or(0, |f| {
-                let object = f.object.as_ref().is_some_and(|o| o.type_id == type_id);
-                let queued = f.queue.iter().filter(|e| e.type_id == type_id).count();
-                i32::from(object).wrapping_add(queued as i32)
+            .map_or(0, count_one);
+        let player_building_total: i32 = self
+            .factories
+            .iter()
+            .filter_map(|(holder, f)| {
+                matches!(holder, FactoryHolder::PlayerBuilding(_, cat) if *cat == category && f.owner == owner)
+                    .then(|| count_one(f))
             })
+            .fold(0i32, i32::wrapping_add);
+        house_total.wrapping_add(player_building_total)
     }
 
     /// Number of registered factories (test helper).
@@ -1412,8 +1499,9 @@ impl FactoryRegistry {
     /// A freshly-armed build has no rate yet; the caller constructs its Techno
     /// and [`Factory::resume`] arms it. `cost` is resolved by the caller
     /// (which holds `&rules`) so this stays `&sim`-free.
-    fn enqueue(
+    fn enqueue_at(
         &mut self,
+        holder: FactoryHolder,
         owner: InternedId,
         category: ProductionCategory,
         type_id: InternedId,
@@ -1423,7 +1511,6 @@ impl FactoryRegistry {
         at_build_limit: bool,
         force: bool,
     ) -> EnqueueOutcome {
-        let holder = FactoryHolder::House(owner, category);
         if let Some(f) = self.factories.get_mut(&holder) {
             let idle = f.object.is_none()
                 && (force || (f.queue.is_empty() && (f.step_rate_frames == 0 || f.suspended)));
@@ -1604,9 +1691,13 @@ impl FactoryEdit<'_> {
         frame: u32,
         user: bool,
     ) -> bool {
+        self.suspend_holder(FactoryHolder::House(owner, category), frame, user)
+    }
+
+    pub(super) fn suspend_holder(&mut self, holder: FactoryHolder, frame: u32, user: bool) -> bool {
         self.registry
             .factories
-            .get_mut(&FactoryHolder::House(owner, category))
+            .get_mut(&holder)
             .is_some_and(|f| f.suspend(user, frame))
     }
 
@@ -1639,11 +1730,11 @@ impl FactoryEdit<'_> {
         category: ProductionCategory,
         frame: u32,
     ) -> bool {
-        let Some(factory) = self
-            .registry
-            .factories
-            .get_mut(&FactoryHolder::House(owner, category))
-        else {
+        self.complete_production_holder(FactoryHolder::House(owner, category), frame)
+    }
+
+    pub(super) fn complete_production_holder(&mut self, holder: FactoryHolder, frame: u32) -> bool {
+        let Some(factory) = self.registry.factories.get_mut(&holder) else {
             return false;
         };
         if factory.progress != PRODUCTION_STEPS {
@@ -1663,9 +1754,13 @@ impl FactoryEdit<'_> {
         owner: InternedId,
         category: ProductionCategory,
     ) -> Option<InternedId> {
+        self.start_next_queued_holder(FactoryHolder::House(owner, category))
+    }
+
+    pub(super) fn start_next_queued_holder(&mut self, holder: FactoryHolder) -> Option<InternedId> {
         self.registry
             .factories
-            .get_mut(&FactoryHolder::House(owner, category))?
+            .get_mut(&holder)?
             .start_next_queued()
     }
 
@@ -1724,11 +1819,11 @@ impl FactoryEdit<'_> {
         owner: InternedId,
         category: ProductionCategory,
     ) -> bool {
-        let Some(factory) = self
-            .registry
-            .factories
-            .get_mut(&FactoryHolder::House(owner, category))
-        else {
+        self.account_completed_holder_once(FactoryHolder::House(owner, category))
+    }
+
+    pub(super) fn account_completed_holder_once(&mut self, holder: FactoryHolder) -> bool {
+        let Some(factory) = self.registry.factories.get_mut(&holder) else {
             return false;
         };
         if factory.progress < PRODUCTION_STEPS {
@@ -1892,11 +1987,24 @@ impl FactoryEdit<'_> {
         build_cat: Option<BuildCategory>,
         building_queue: bool,
     ) -> CancelOutcome {
-        let Some(f) = self
-            .registry
-            .factories
-            .get_mut(&FactoryHolder::House(owner, category))
-        else {
+        self.cancel_one_holder(
+            FactoryHolder::House(owner, category),
+            type_id,
+            all,
+            build_cat,
+            building_queue,
+        )
+    }
+
+    pub(super) fn cancel_one_holder(
+        &mut self,
+        holder: FactoryHolder,
+        type_id: Option<InternedId>,
+        all: bool,
+        build_cat: Option<BuildCategory>,
+        building_queue: bool,
+    ) -> CancelOutcome {
+        let Some(f) = self.registry.factories.get_mut(&holder) else {
             return CancelOutcome::NoMatch;
         };
         // Indexed BuildCat0 first removes matching queued types. Nonzero

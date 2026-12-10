@@ -19,7 +19,7 @@ use super::PhobosOreGathering;
 use super::SelfHealGainType;
 use super::{AbilityFlags, BarrelVoxelOffsets, BuildCategory, BuildingHiddenOccupancyProfile};
 use super::{DEBRIS_LIMIT, DEFAULT_LEPTON_MIND_CONTROL_OFFSET, DEFAULT_TECH_LEVEL, HouseMasks};
-use super::{InfantryPips, ObjectCategory, ObjectType};
+use super::{DEFAULT_MAX_GUARD_RANGE_LEPTONS, InfantryPips, ObjectCategory, ObjectType};
 use super::{
     PipScale, SLAVES_NUMBER_LIMIT, SPAWNS_NUMBER_LIMIT, TargetZoneScanType, VhpScan,
     WEAPON_SLOT_COUNT,
@@ -374,6 +374,16 @@ impl ObjectType {
             } else {
                 None
             },
+            start_facing: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_int("StartFacing", None))
+            } else {
+                None
+            },
+            start_facing_random: if category == ObjectCategory::Building {
+                phobos_read(|| section.read_phobos_nullable_bool("StartFacing.Random", None))
+            } else {
+                None
+            },
             speed: section.read_techno_speed("Speed", 0),
             // TechnoTypeClass ctor/read contract: raw signed ints, with no
             // clamp or conversion. A zero WalkRate is invalid content natively
@@ -503,6 +513,12 @@ impl ObjectType {
             // TechnoTypeExt::ExtData::LoadFromINIFile (src/Ext/TechnoType/Body.cpp).
             target_zone_scan_type: crate::rules::phobos_switch::phobos_read(|| {
                 TargetZoneScanType::read_ini(section)
+            }),
+            area_guard_range: phobos_read(|| {
+                section.read_phobos_nullable_leptons("AreaGuardRange", None)
+            }),
+            max_guard_range: phobos_read(|| {
+                section.read_phobos_leptons("MaxGuardRange", DEFAULT_MAX_GUARD_RANGE_LEPTONS)
             }),
             ai_planning_count: crate::rules::npatch_switch::npatch_read(|| {
                 building_int(section, category, "AIPlanningCount") & 0xFF

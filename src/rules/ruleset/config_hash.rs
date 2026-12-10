@@ -623,6 +623,35 @@ impl RuleSet {
                 .collect::<Vec<_>>()
                 .hash(&mut hasher);
         }
+        // Phobos `[General] BuildingStartFacing[.Random]` and a BuildingType's
+        // `StartFacing[.Random]` decide the direction a new building appears
+        // in, so they are part of the match's identity while Phobos plays.
+        // A stock game that authors none of them hashes nothing.
+        let building_start_facing_changed = self.general.building_start_facing != 0
+            || self.general.building_start_facing_random
+            || self.object_list.iter().any(|object| {
+                object.category == crate::rules::object_type::ObjectCategory::Building
+                    && (object.start_facing().is_some() || object.start_facing_random().is_some())
+            });
+        if self.phobos && building_start_facing_changed {
+            b"phobos-building-start-facing-v1".hash(&mut hasher);
+            self.general.building_start_facing.hash(&mut hasher);
+            self.general.building_start_facing_random.hash(&mut hasher);
+            self.object_list
+                .iter()
+                .filter(|object| {
+                    object.category == crate::rules::object_type::ObjectCategory::Building
+                })
+                .map(|object| {
+                    (
+                        &object.id,
+                        object.start_facing(),
+                        object.start_facing_random(),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .hash(&mut hasher);
+        }
         if self.object_list.iter().any(|object| {
             object.health_bar_permanent()
                 || object.health_bar_hide()
@@ -1790,6 +1819,16 @@ impl RuleSet {
         if self.general.building_production_queue {
             b"building-production-queue".hash(&mut hasher);
         }
+        // Only while on, so a game that plays the original's bugs hashes as
+        // before the switch.
+        if self.general.fix_original_bugs {
+            b"fix-original-bugs-v1".hash(&mut hasher);
+        }
+        // Only while on, so a game without the per-factory queues hashes as
+        // before them.
+        if self.general.per_factory_queues {
+            b"per-factory-queues".hash(&mut hasher);
+        }
         // VERA improvement: on by default; hash only when switched off so stock
         // rules keep their existing config hash while explicit `=no` differs.
         if !self.general.collapse_isolated_fences {
@@ -1804,7 +1843,13 @@ impl RuleSet {
         if !self.general.stop_sold_gattling_sound {
             b"no-stop-sold-gattling-sound".hash(&mut hasher);
         }
-        if !self.general.alternate_single_burst_unit_sides {
+        // Absent, Fix Original Gameplay Bugs decides it (hashed above); an
+        // explicit key decides it whatever the switch says. Only `=no` adds a
+        // tag, as when the key defaulted to yes: an explicit `=yes` plays as
+        // it always did, so saves and replays written with it keep their
+        // digest, and its key text already sets it apart from an absent key
+        // through `source_ini_hash`.
+        if self.general.alternate_single_burst_unit_sides == Some(false) {
             b"no-alternate-single-burst-unit-sides".hash(&mut hasher);
         }
         if !self.general.unselectable_spawned_aircraft {
@@ -1823,6 +1868,19 @@ impl RuleSet {
             self.general.ai_all_to_hunt.hash(&mut hasher);
             self.general.gather_when_mcv_deploy.hash(&mut hasher);
             self.general.unit_power_drain.hash(&mut hasher);
+            let guard_ranges = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                let value = (object.area_guard_range, object.max_guard_range);
+                (value
+                    != (
+                        None,
+                        crate::rules::object_type::DEFAULT_MAX_GUARD_RANGE_LEPTONS,
+                    ))
+                    .then_some((&object.id, value))
+            }));
+            if !guard_ranges.is_empty() {
+                b"phobos-guard-range-v1".hash(&mut hasher);
+                guard_ranges.hash(&mut hasher);
+            }
             self.general.art_image_swap.hash(&mut hasher);
             b"phobos-alternate-flh-v1".hash(&mut hasher);
             self.general.alternate_flh_on_turret.hash(&mut hasher);

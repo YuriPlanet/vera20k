@@ -56,11 +56,11 @@ pub(crate) fn lobby_refused_option(
     Some(line)
 }
 
-/// A lobby from before the room's newest options, No Harvester Auto-Attack
-/// and the Building Production Queue, refuses options that carry them,
-/// whether or not it lists matches: the host turns the newest it sends off,
-/// No Harvester Auto-Attack first, and sends its options again. `None` when
-/// the refused options carried neither, so the refusal stands.
+/// A lobby from before the room's newest options, Fix Original Gameplay
+/// Bugs, No Harvester Auto-Attack and the Building Production Queue, refuses
+/// options that carry them, whether or not it lists matches: the host turns
+/// the newest it sends off, in that order, and sends its options again.
+/// `None` when the refused options carried none, so the refusal stands.
 pub(crate) fn lobby_refused_newest_option(
     protocol: &mut Option<NetworkSetupProtocol>,
     session: &mut MatchSession,
@@ -75,7 +75,10 @@ fn refused_newest_option(session: &mut MatchSession) -> Option<&'static str> {
         return None;
     }
     let mut options = session.network_setup()?.options.clone();
-    let line = if options.no_harvester_auto_attack {
+    let line = if options.host_rules.fix_original_bugs {
+        options.host_rules.fix_original_bugs = false;
+        "VERA:FixOriginalBugsNotTaken"
+    } else if options.no_harvester_auto_attack {
         options.no_harvester_auto_attack = false;
         "VERA:NoHarvesterAutoAttackNotTaken"
     } else if options.host_rules.building_production_queue {
@@ -549,9 +552,9 @@ mod tests {
     use super::*;
 
     /// Any lobby that refuses options carrying the room's newest options may
-    /// be from before them, so the host drops No Harvester Auto-Attack, then
-    /// the building queue, and keeps its other rules; a refusal of options
-    /// without them stands.
+    /// be from before them, so the host drops Fix Original Gameplay Bugs, then
+    /// No Harvester Auto-Attack, then the building queue, and keeps its other
+    /// rules; a refusal of options without them stands.
     #[test]
     fn refused_newest_options_are_dropped_newest_first_and_the_other_rules_kept() {
         use crate::app::match_runtime::session::NetworkReturnContext;
@@ -562,9 +565,17 @@ mod tests {
         launch.options.no_harvester_auto_attack = true;
         launch.options.host_rules.building_production_queue = true;
         launch.options.host_rules.superweapon_limit = 7;
+        launch.options.host_rules.fix_original_bugs = true;
         let mut room = MatchSession::default();
         room.enter_network(NetworkReturnContext::Wol);
         room.accept_network_setup(launch, true, None, true).unwrap();
+        assert_eq!(
+            refused_newest_option(&mut room),
+            Some("VERA:FixOriginalBugsNotTaken")
+        );
+        let options = &room.network_setup().unwrap().options;
+        assert!(!options.host_rules.fix_original_bugs);
+        assert!(options.no_harvester_auto_attack);
         assert_eq!(
             refused_newest_option(&mut room),
             Some("VERA:NoHarvesterAutoAttackNotTaken")

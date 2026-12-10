@@ -1797,14 +1797,14 @@ fn mind_control_size_limits_finite_capacity_and_release_victim() {
 /// NPATCH #2969 (NPExt changelog item 68): an engineer capture of a
 /// mind-controlled building dissolves the old controller's link, node and
 /// +2CC house controller. Native TechnoChangeOwner7017A0 clears only +2E0.
-#[test]
-fn npatch_an_engineer_capture_dissolves_a_buildings_mind_control() {
+fn npatch_an_engineer_capture_dissolves_a_buildings_mind_control_with(npatch: bool, fix: bool) {
     use crate::sim::command::{Command, CommandEnvelope, CommandSender};
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };
     let mut rules = retail.rules.clone();
-    rules.set_npatch_fixes_for_test(true);
+    rules.set_npatch_fixes_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 79);
     let yuri = spawn(&mut sim, &rules, "YURIPR", "Americans", 10, 10);
     let plant = spawn(&mut sim, &rules, "GAPOWR", "Russians", 14, 10);
@@ -1868,6 +1868,17 @@ fn npatch_an_engineer_capture_dissolves_a_buildings_mind_control() {
     assert_eq!(building.seldom.mind_control.controller(), None);
     assert!(building.seldom.mind_control.house_controller().is_none());
     assert_eq!(sim.capture_effective_count(yuri, &rules), Some(0));
+}
+
+#[test]
+fn npatch_an_engineer_capture_dissolves_a_buildings_mind_control() {
+    npatch_an_engineer_capture_dissolves_a_buildings_mind_control_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_an_engineer_capture_dissolves_a_buildings_mind_control() {
+    npatch_an_engineer_capture_dissolves_a_buildings_mind_control_with(false, true);
 }
 
 /// `tools/ra2_ai_oracle/mind_control.json`: game.exe's capture

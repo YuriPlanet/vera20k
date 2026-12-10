@@ -433,7 +433,7 @@ fn apply_damage(
             // Ares 3.0 ParticleClass_Update_Gas (1005CFE0, hook 0x62C2ED):
             // a Techno system owner is the attacker and its house the source.
             let (attacker, owner_house) = match owner
-                .filter(|_| ares)
+                .filter(|_| rules.particles_name_techno_attacker())
                 .and_then(|id| sim.entities().get(id).map(|techno| (id, techno.owner())))
             {
                 Some((id, house)) => (id, Some(house)),

@@ -1007,6 +1007,18 @@ cached Options labels, language choices and in-game Game Speed/Sound captions
 refresh live (with Back/Escape closing an open Launcher Options dropdown
 first).
 
+Two fingers pan the battlefield with Touch Controls on or off, and pinch it
+with Touch Controls or Mouse Wheel Zoom on
+(`app::input::camera::apply_touch_pinch`): the map points under both fingers
+stay under them, also at an Options zoom above 100%, until a zoom limit or the
+map's edge stops the view. A pan keeps its zoom until the fingers' spread has
+changed by more than 6% since they landed, or since they first moved far
+enough apart to measure. Fingers that start over the sidebar, on a black bar
+beside the frame or under an open menu leave the map alone. With Touch
+Controls and Mouse Wheel Zoom both off the view keeps the stock scale, as with
+a mouse, so two fingers only pan. Other touchscreens (the browser) keep the
+plain two-finger pan.
+
 Residuals:
 
 - The command bar's beacon, planning mode and cheer buttons have no touch

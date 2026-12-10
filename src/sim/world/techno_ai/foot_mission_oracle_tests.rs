@@ -352,7 +352,7 @@ fn assert_weapon_reader_projection(rules: &RuleSet, expected: &Value, family: &s
         );
         assert_eq!(
             std::array::from_fn::<_, 3, _>(|mode| {
-                threat_range_leptons(object, mode as i32, ranges)
+                threat_range_leptons(object, mode as i32, ranges[0].max(ranges[1]), None)
             }),
             xyz(&control["threat_range_leptons"]),
             "{}: original707E60 modes0/1/2",

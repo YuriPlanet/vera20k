@@ -67,6 +67,7 @@ def main():
     commits["c6e403ccd7272aac5c3c93f7dd0407f3fa4a9d4f"] = "phobos-shields-c6e403ccd"
     commits["0e5acfe8e393bc43b8098d1cb69963083f4a1adc"] = "phobos-ore-spawners-0e5acfe8e"
     commits["b6e9c163db0a0e254b301c56b4de178c8296e827"] = "phobos-pip-scale-b6e9c163d"
+    commits["5b310138ac15a89a1841ca019b0e3934ced2bad3"] = "per-factory-5b310138a"
     tag = commits.get(git("rev-parse", "HEAD"))
     if not tag or git("branch", "--show-current") or git("status", "--porcelain", "-uno"):
         raise SystemExit("Run in a clean, detached checkout of a listed fixture revision.")

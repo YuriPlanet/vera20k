@@ -970,6 +970,7 @@ pub(crate) fn existing_personal_rules(
     let mut rules = crate::rules::personal_rules::PersonalRules::default();
     rules.set_terrain_deformation(profile.terrain_deformation());
     rules.set_superweapon_limit(i32::from(profile.superweapon_limit()));
+    rules.set_fix_original_bugs(profile.fix_original_bugs());
     // That match plays the player's own Wasm budget too (`cncnet`, which
     // shares the player's own rules), so its digest counts it.
     rules.set_wasm_budget(profile.wasm_budget());
@@ -1017,12 +1018,12 @@ mod tests {
         let guest = TestDirectory::new("agreed-ini-guest");
         host.write(
             "VERA.INI",
-            b"[VERA]\nAres=yes\nKratos=on\nNPatch=On\nTerrainDeformation=true\nSuperweaponLimit=7\nWasmBudget=5000\n",
+            b"[VERA]\nAres=yes\nKratos=on\nNPatch=On\nTerrainDeformation=true\nSuperweaponLimit=7\nFixOriginalBugs=yes\nWasmBudget=5000\n",
         );
         let ini = agreed_ini_of(host.path());
         assert_eq!(
             serde_json::to_string(&ini).unwrap(),
-            r#"{"VERA":{"Ares":"On","Kratos":"On","NPatch":"On","Phobos":"Auto","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","WasmBudget":"5000"}}"#
+            r#"{"VERA":{"Ares":"On","FixOriginalBugs":"yes","Kratos":"On","NPatch":"On","Phobos":"Auto","RA2Mode":"no","SuperweaponLimit":"7","TerrainDeformation":"yes","WasmBudget":"5000"}}"#
         );
         let written: String = ini["VERA"]
             .iter()
@@ -1033,10 +1034,9 @@ mod tests {
             format!("[VERA]\nFullScreen=yes\n{written}").as_bytes(),
         );
         assert_eq!(agreed_ini_of(guest.path()), ini);
-        assert_eq!(
-            existing_personal_rules(&existing_profile(guest.path())).wasm_budget(),
-            5000
-        );
+        let played = existing_personal_rules(&existing_profile(guest.path()));
+        assert_eq!(played.wasm_budget(), 5000);
+        assert!(played.fix_original_bugs());
     }
 
     #[test]

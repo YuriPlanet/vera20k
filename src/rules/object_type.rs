@@ -440,6 +440,10 @@ pub(crate) const DEFAULT_TECH_LEVEL: i32 = 255;
 /// stores it (`0x00710D28`).
 pub(crate) const DEFAULT_LEPTON_MIND_CONTROL_OFFSET: i32 = 70;
 
+/// Phobos `TechnoTypeExt::MaxGuardRange` constructor value, `Leptons(4096)`
+/// (`src/Ext/TechnoType/Body.h`): 16 cells.
+pub(crate) const DEFAULT_MAX_GUARD_RANGE_LEPTONS: i32 = 4096;
+
 /// Immutable building-type inputs for the separate hidden-object cell counter.
 ///
 /// Missing numbered offsets remain `None` in their native slot instead of being
@@ -769,6 +773,13 @@ pub struct ObjectType {
     placement_preview_palette: Option<String>,
     /// `PlacementPreview.Translucency=`, unset inherits the rules global.
     placement_preview_translucency: Option<crate::rules::phobos_placement_preview::Translucency>,
+    /// Phobos `StartFacing=` (BuildingType): the direction the building
+    /// starts in, in 256ths of a circle. `None` inherits
+    /// `[General] BuildingStartFacing=`.
+    start_facing: Option<i32>,
+    /// Phobos `StartFacing.Random=` (BuildingType). `None` inherits
+    /// `[General] BuildingStartFacing.Random=`.
+    start_facing_random: Option<bool>,
     /// Canonical Speed percent,0..100 (0 is immobile). TechnoType
     /// ReadINI71464A retains the prior value for -1 across rules passes.
     /// Whole-lepton Type+678 conversion belongs to util::fixed_math.
@@ -1292,6 +1303,17 @@ pub struct ObjectType {
     /// Scan radius in cells for auto-targeting idle enemies. If None, defaults
     /// to the primary weapon's range at runtime.
     pub guard_range: Option<SimFixed>,
+    /// Phobos `AreaGuardRange=` (`TechnoTypeExt::AreaGuardRange`, a
+    /// `Nullable<Leptons>`): overrides [`Self::guard_range`] while the object's
+    /// current mission is Area Guard. `None` keeps the native value, while
+    /// `Some(0)` is an explicit zero and therefore falls back to the widest
+    /// weapon range. Read in cells; stored in leptons.
+    pub area_guard_range: Option<i32>,
+    /// Phobos `MaxGuardRange=` (`TechnoTypeExt::MaxGuardRange`, a
+    /// `Valueable<Leptons>` whose constructor value is
+    /// [`DEFAULT_MAX_GUARD_RANGE_LEPTONS`]): the cap applied after the native
+    /// Area Guard/Patrol range is doubled. Read in cells; stored in leptons.
+    pub max_guard_range: i32,
     /// Range bonus (in cells) added to the weapon's max range when firing at
     /// high-flying targets. Read from `AirRangeBonus=` in the unit section.
     /// None means no bonus.

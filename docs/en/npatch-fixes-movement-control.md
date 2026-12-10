@@ -30,6 +30,14 @@ Part of the [NPExt bug-fix chains](npatch-features.md).
   held-aircraft death claim is wrong: native takes the Aircraft death
   explosion (`0x0041661F`), then `Crash` (`0x00416694`) and the Jumpjet
   drop (`0x0054AF33..0x0054AF60`), and VERA already falls that way.
+- #2958 (NPExt changelog item 29): a `Crashable=` transport such as the
+  Night Hawk destroyed on the ground lets its passengers out like any other
+  transport. Natively `UnitClass::ReceiveDamage` stops every `Crashable=`
+  type's passenger escape (`0x00737FB0`) and leaves them to its Crash, which
+  refuses a unit on the ground (`0x004DEBB6`), so its UnInit kills the cargo
+  with no kill credit (`KillPassengers(NULL)`, `0x005F660D`). An airborne
+  one still crashes with them. [Fix Original Gameplay
+  Bugs](original-bug-fixes.md) plays it too.
 - #2967 (NPExt changelog item 52): a manual garrison release with no ring
   exit is a no-op under NPatch instead of `KillOccupants(NULL)`
   (`SellBuilding @ 0x004580A9`, no-exit arm `0x00458180..0x00458190`), so a

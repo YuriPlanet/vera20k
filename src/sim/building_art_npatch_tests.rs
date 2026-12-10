@@ -199,15 +199,15 @@ fn npatch_tech_derrick_pump_starts_on_capture_not_placement() {
 /// NPatch (NPExt item 30, #2973): an owner change clears every attacker
 /// whose Target still names the captured building, so the capture is not
 /// demolished by the capturing side's own Tanya.
-#[test]
-fn npatch_capture_drops_attackers_that_still_target_the_building() {
+fn npatch_capture_drops_attackers_that_still_target_the_building_with(npatch: bool, fix: bool) {
     let mut rules = RuleSet::from_ini(&crate::sim::arena_fixture::clear_ground_ini(
         "[InfantryTypes]\n0=E1\n[BuildingTypes]\n0=GAPILE\n\
          [E1]\nStrength=125\n[GAPILE]\nStrength=1000\nArmor=wood\n\
          [CombatDamage]\nC4Warhead=SA\n",
     ))
     .unwrap();
-    rules.set_npatch_for_test(true);
+    rules.set_npatch_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 41);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);
@@ -241,4 +241,15 @@ fn npatch_capture_drops_attackers_that_still_target_the_building() {
             .is_none(),
         "the stale attacker target was cleared"
     );
+}
+
+#[test]
+fn npatch_capture_drops_attackers_that_still_target_the_building() {
+    npatch_capture_drops_attackers_that_still_target_the_building_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_capture_drops_attackers_that_still_target_the_building() {
+    npatch_capture_drops_attackers_that_still_target_the_building_with(false, true);
 }

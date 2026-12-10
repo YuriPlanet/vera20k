@@ -362,9 +362,19 @@ pub struct SidebarChromeAtlas {
     sidebar_pieces: SidebarPieces,
     /// Their copy at the sidebar's draw scale while it is on.
     smooth: Option<SmoothCopy>,
+    /// The side's own colour, [`art_accent`] of its tab pictures.
+    accent: Option<[f32; 3]>,
 }
 
 impl SidebarChromeAtlas {
+    /// The side's own colour for VERA's chrome drawn without a picture (the
+    /// per-factory bar's side strip): the main hue of its tab pictures, so an
+    /// Ares extra side, which draws with another side's geometry, keeps its
+    /// own colour. `None` when the pictures carry no colour.
+    pub fn accent(&self) -> Option<[f32; 3]> {
+        self.accent
+    }
+
     /// Frame `frame` of picture `key` (`Art`, `RowArt`, `EndArt`,
     /// `FootArt`, ...) of the `veraui.ini` part `node`, as
     /// `ui::match_layout::sidebar_art` lists them. `None` when the part has
@@ -1260,6 +1270,23 @@ fn build_theme_atlas(
         (tabs, middle)
     };
 
+    let accent = art_accent(
+        rendered_pieces
+            .iter()
+            .filter(|(part, key, _)| {
+                *key == ArtKey::Art
+                    && matches!(
+                        part,
+                        SidebarPart::Buildings
+                            | SidebarPart::Defenses
+                            | SidebarPart::Infantry
+                            | SidebarPart::Vehicles
+                    )
+            })
+            .filter_map(|(_, _, frames)| frames.first().and_then(Option::as_ref))
+            .map(|entry| entry.rgba.as_slice()),
+    );
+
     // Collect all pieces to pack into the atlas, one below the other.
     let backgrounds = [&background_large, &background_medium, &background_small];
     let mut all_entries: Vec<&RenderedChromeEntry> = Vec::new();
@@ -1378,7 +1405,53 @@ fn build_theme_atlas(
         darken: SidebarDarkenMask::load(gpu, batch, asset_manager, &generic_palette, theme),
         sidebar_pieces,
         smooth: None,
+        accent,
     })
+}
+
+/// The main hue of RGBA `pictures`: the mean colour of the three 30° hue
+/// bands that hold the most of their bright, saturated pixels, raised to
+/// the strength of the stock side colours. Grey metal and shadow count for
+/// nothing; `None` when too little colour is left.
+pub(crate) fn art_accent<'a>(pictures: impl IntoIterator<Item = &'a [u8]>) -> Option<[f32; 3]> {
+    const BANDS: usize = 12;
+    // About twenty fully saturated pixels.
+    const LEAST: f32 = 16.0;
+    let mut weight = [0.0_f32; BANDS];
+    let mut sum = [[0.0_f32; 3]; BANDS];
+    for rgba in pictures {
+        for pixel in rgba.chunks_exact(4).filter(|pixel| pixel[3] != 0) {
+            let [r, g, b] = [pixel[0], pixel[1], pixel[2]].map(|c| f32::from(c) / 255.0);
+            let max = r.max(g).max(b);
+            let chroma = max - r.min(g).min(b);
+            if max < 0.35 || chroma < 0.45 * max {
+                continue;
+            }
+            let hue = if max == r {
+                ((g - b) / chroma).rem_euclid(6.0)
+            } else if max == g {
+                (b - r) / chroma + 2.0
+            } else {
+                (r - g) / chroma + 4.0
+            };
+            let band = ((hue / 6.0 * BANDS as f32) as usize).min(BANDS - 1);
+            let w = chroma * max;
+            weight[band] += w;
+            for (total, c) in sum[band].iter_mut().zip([r, g, b]) {
+                *total += c * w;
+            }
+        }
+    }
+    let around = |band: usize| [(band + BANDS - 1) % BANDS, band, (band + 1) % BANDS];
+    let around_weight = |band: usize| around(band).iter().map(|&i| weight[i]).sum::<f32>();
+    let peak = (0..BANDS).max_by(|&a, &b| around_weight(a).total_cmp(&around_weight(b)))?;
+    let total = around_weight(peak);
+    if total < LEAST {
+        return None;
+    }
+    let mean = [0, 1, 2].map(|c| around(peak).iter().map(|&i| sum[i][c]).sum::<f32>() / total);
+    let strongest = mean[0].max(mean[1]).max(mean[2]);
+    Some(mean.map(|c| c / strongest * 0.84))
 }
 
 struct RenderedChromeEntry {

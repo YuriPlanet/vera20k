@@ -242,7 +242,7 @@ export function openUpdateModal(ctx: UpdateModalContext): void {
             </div>
 
             <div class="flex flex-wrap items-center gap-4 text-xs font-mono text-[#94bce6]">
-              <span>${esc(L('Installed', '当前版本', 'Installiert', 'ติดตั้งแล้ว', 'Đã cài'))}: <strong class="text-white">v${esc(ln?.currentVersion || '0.1.0')}</strong></span>
+              <span>${esc(L('Installed', '当前版本', 'Installiert', 'ติดตั้งแล้ว', 'Đã cài'))}: <strong class="text-white">${esc(ln?.currentVersion ? `v${ln.currentVersion}` : '—')}</strong></span>
               <span>${esc(L('Latest', '最新发布', 'Neueste', 'รุ่นล่าสุด', 'Mới nhất'))}: <strong class="text-[#78c8ff]">${esc(
                 ln?.latestVersion ? `v${ln.latestVersion}` : L('No release published yet', '暂无独立发行版', 'Noch kein Release veröffentlicht', 'ยังไม่มีรุ่นเผยแพร่แยก', 'Chưa có bản phát hành riêng')
               )}</strong></span>

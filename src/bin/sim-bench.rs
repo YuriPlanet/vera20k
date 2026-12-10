@@ -75,6 +75,10 @@
 //! has and lost, so a match `--ticks` did not decide still shows who led. Swap
 //! the seat (`--original-ai 1`) on the same seed for the other side of a pair.
 //!
+//! `--fix-original-bugs` (skirmish only) plays the match with the Game
+//! Options' Fix Original Gameplay Bugs on (docs/en/original-bug-fixes.md), as
+//! an offline game whose player ticked it does.
+//!
 //! Two test-only handicaps (skirmish only) serve VERA AI's head-to-head runs:
 //! `--previous-vera 2` has computer house 2 play VERA AI without its
 //! commander, as VERA AI played before the commander came (`Brain=0`), and
@@ -254,6 +258,8 @@ struct Args {
     watchers: usize,
     /// `--original-ai`: the computer houses, from 1, that play Original AI.
     original_ai: Vec<usize>,
+    /// `--fix-original-bugs`: the match plays Fix Original Gameplay Bugs.
+    fix_original_bugs: bool,
     /// `--previous-vera`: the computer houses, from 1, that play VERA AI
     /// without its commander.
     previous_vera: Vec<usize>,
@@ -324,6 +330,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         lan: false,
         watchers: 0,
         original_ai: Vec::new(),
+        fix_original_bugs: false,
         previous_vera: Vec::new(),
         seat_vera: Vec::new(),
         vera_tuning: None,
@@ -394,6 +401,7 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
             "--frame-profile" => args.frame_profile = true,
             "--lan" => args.lan = true,
             "--watchers" => args.watchers = number(value()?)? as usize,
+            "--fix-original-bugs" => args.fix_original_bugs = true,
             "--original-ai" => {
                 for seat in value()?.split(',') {
                     match number(seat.to_string())? as usize {
@@ -524,10 +532,17 @@ fn parse_args_from(mut argv: impl Iterator<Item = String>) -> Result<Args, Strin
         || !args.seat_vera.is_empty()
         || args.difficulty.is_some()
         || args.country.is_some()
-        || !args.countries.is_empty();
+        || !args.countries.is_empty()
+        || args.fix_original_bugs;
     if seats_ai && args.scenario != ScenarioKind::Skirmish {
         return Err(
-            "--original-ai, --previous-vera, --income-cut, --seat-vera-ai-ini, --difficulty and --country are skirmish options"
+            "--original-ai, --previous-vera, --income-cut, --seat-vera-ai-ini, --difficulty, --country and --fix-original-bugs are skirmish options"
+                .to_string(),
+        );
+    }
+    if args.fix_original_bugs && (args.watchers > 0 || args.skirmish_replay.is_some()) {
+        return Err(
+            "--fix-original-bugs plays only an unwatched skirmish without --record-skirmish-replay"
                 .to_string(),
         );
     }
@@ -1435,6 +1450,7 @@ fn main() -> Result<(), String> {
                  [--income-cut 1:10 (skirmish)] [--seat-vera-ai-ini 2:<path> (skirmish)] \
                  [--difficulty hard|normal|easy (skirmish)] \
                  [--country Russia (skirmish)] [--countries Russia,America (skirmish)] \
+                 [--fix-original-bugs (skirmish)] \
                  [--vera-ai-ini <path>] [--frame-hashes <path>] \
                  [--client-timing] [--threads N] [--battle-units 20000 (battle)] \
                  [--record-skirmish-replay <new.json> (skirmish, --ticks)] \
@@ -1512,15 +1528,19 @@ fn main() -> Result<(), String> {
             None,
             None,
         )?,
-        ScenarioKind::Skirmish | ScenarioKind::Battle => headless_scenario::load_session(
-            &args.ra2_dir,
-            &args.map,
-            args.seed,
-            seat_computers(
+        ScenarioKind::Skirmish | ScenarioKind::Battle => {
+            let mut launch = MatchLaunchDescriptor::from_resolved(seat_computers(
                 battle_session(&args.map, &sim_bench_match::COMPUTER_ROSTER[..computers]),
                 &args,
-            )?,
-        )?,
+            )?)
+            .map_err(|error| format!("resolve Battle launch: {error}"))?;
+            if args.fix_original_bugs {
+                let mut rules = vera20k_core::rules::personal_rules::PersonalRules::default();
+                rules.set_fix_original_bugs(true);
+                launch.set_personal_rules(rules);
+            }
+            headless_scenario::load_with_launch(&args.ra2_dir, &args.map, args.seed, launch)?
+        }
     };
     if !args.serial_paths {
         scenario.runtime.simulation.batch_path_searches();

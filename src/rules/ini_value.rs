@@ -995,6 +995,21 @@ impl IniSection {
         })
     }
 
+    /// Phobos `Nullable<Leptons>::Read`: a successful `ReadDouble` in cells
+    /// sets the lepton value and presence; the clearing tokens of
+    /// [`Self::read_phobos_nullable_with`] (`<default>`, `none`, `<none>`)
+    /// clear it, while an absent key, an empty value or text `ReadDouble`
+    /// rejects keeps the current pair.
+    pub fn read_phobos_nullable_leptons(&self, key: &str, current: Option<i32>) -> Option<i32> {
+        self.read_phobos_nullable_with(key, current, |raw| {
+            parse_phobos_double(raw).map(|cells| {
+                crate::util::native_x87::X87Chop53::ftol_f64_low_masked(
+                    cells * f64::from(crate::util::lepton::LEPTONS_PER_CELL_I32),
+                )
+            })
+        })
+    }
+
     /// [`Self::read_bool`] where the caller supplies the default later: `None`
     /// wherever ReadBool would return its default argument (an absent key,
     /// or a first character outside `1TY0FN`).
@@ -2297,6 +2312,29 @@ mod tests {
         let mut section = IniSection::new("Control".to_string());
         section.set("Edge", "air");
         assert_eq!(section.read_edge("Edge", -1), 4);
+    }
+
+    /// Phobos `Nullable<Leptons>`: `<default>`, `none` and `<none>` clear the
+    /// value, a number replaces it in leptons, and text `ReadDouble` rejects
+    /// leaves the value already there.
+    #[test]
+    fn read_phobos_nullable_leptons_clears_on_default_and_none() {
+        let ini = sec("[S]\nDefault=<default>\nNumber=3\nNone=none\nAngle=<none>\nBroken=x\n");
+        let section = ini.section("S").unwrap();
+        assert_eq!(
+            section.read_phobos_nullable_leptons("Default", Some(768)),
+            None
+        );
+        assert_eq!(section.read_phobos_nullable_leptons("Number", None), Some(768));
+        assert_eq!(section.read_phobos_nullable_leptons("None", Some(768)), None);
+        assert_eq!(
+            section.read_phobos_nullable_leptons("Angle", Some(768)),
+            None
+        );
+        assert_eq!(
+            section.read_phobos_nullable_leptons("Broken", Some(768)),
+            Some(768)
+        );
     }
 
     #[test]

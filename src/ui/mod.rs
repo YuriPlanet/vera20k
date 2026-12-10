@@ -25,6 +25,7 @@ pub mod mods_shell;
 pub mod movies_credits_shell;
 pub mod multiplayer_setup;
 pub mod pause_menu;
+pub mod per_factory;
 pub mod replays_shell;
 pub mod room_limits;
 pub mod score_shell;
