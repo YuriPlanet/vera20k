@@ -562,6 +562,11 @@
       "sourceHash": "5b62ae02f78ccf7a65c96b8b1c3d8fa5c6a19c17c8c405928cc0c2f9577ac326",
       "translationHash": "a2d53f40f8866a94606047ffadc019de5e0b7470d5789a410dbf3e8510083d07"
     },
+    "de/phobos-guard-range.md": {
+      "source": "en/phobos-guard-range.md",
+      "sourceHash": "a3fef3d85411a90d007d6d47651648eef6c6374cf8aadc5410d5ec3011f84e55",
+      "translationHash": "2092ca5a08a2a902cf39a0b13745b93a21f067909f59972962adec40f59b290f"
+    },
     "de/phobos-harvester-gather-animations.md": {
       "source": "en/phobos-harvester-gather-animations.md",
       "sourceHash": "cca2eb30453770c50b43bf724c8a536f197d09d0324c185fce70fadbf0665a3f",
@@ -654,8 +659,8 @@
     },
     "de/phobos-target-zone.md": {
       "source": "en/phobos-target-zone.md",
-      "sourceHash": "01077e24e9cb264777dedbf3734e5a939eb52175e424f661cb481794e5ded2c4",
-      "translationHash": "815400b0ffb221a08031d9bb627542159c7c34ab451eeadb885514ef5dc30dfc"
+      "sourceHash": "1e29c5d442f0314bce3c595e2767568dc62afc3e887764baa6f4c25c2a8c87a3",
+      "translationHash": "e94e7601ad937ac74e09b9c3cc7e76082cddb3b4c9b20b4eaa21c79ab05ca2ad"
     },
     "de/phobos-timer-blink-color.md": {
       "source": "en/phobos-timer-blink-color.md",
@@ -669,8 +674,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "c8b1247401d93269d80e78180982a015bed45d8c756eb355fd43b3faf189cac3",
-      "translationHash": "d20b6d53915342a3827b0d90c55877507feaccceee1f410e76fd7b8331101015"
+      "sourceHash": "a8ec80ceca5f98694a326dae2aba437cf3ea71e9d76d61f36dd9cb78f367d2e2",
+      "translationHash": "221f225f4f2821b7d5cf5a35140a3c229f92bb9e1ad1c9e94b2264b1d4665fcd"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1442,6 +1447,11 @@
       "sourceHash": "5b62ae02f78ccf7a65c96b8b1c3d8fa5c6a19c17c8c405928cc0c2f9577ac326",
       "translationHash": "0cc3acb276a1345e2fb3ddfc4ce3a2fa4f22af63ff77f3ca3fcc0daf0004c624"
     },
+    "zh-CN/phobos-guard-range.md": {
+      "source": "en/phobos-guard-range.md",
+      "sourceHash": "a3fef3d85411a90d007d6d47651648eef6c6374cf8aadc5410d5ec3011f84e55",
+      "translationHash": "727bed2f96ca232db31941ecd404095f01fb9e58ddfc70e430a274413732ad97"
+    },
     "zh-CN/phobos-harvester-gather-animations.md": {
       "source": "en/phobos-harvester-gather-animations.md",
       "sourceHash": "cca2eb30453770c50b43bf724c8a536f197d09d0324c185fce70fadbf0665a3f",
@@ -1534,8 +1544,8 @@
     },
     "zh-CN/phobos-target-zone.md": {
       "source": "en/phobos-target-zone.md",
-      "sourceHash": "01077e24e9cb264777dedbf3734e5a939eb52175e424f661cb481794e5ded2c4",
-      "translationHash": "8dfbc83162576015dac9871a3e931a20975b5d02c3044fe4d02c121939689348"
+      "sourceHash": "1e29c5d442f0314bce3c595e2767568dc62afc3e887764baa6f4c25c2a8c87a3",
+      "translationHash": "3f04a432d046f677a1b2e8d31520353312eeb6f419f2d27648e3863c9cb469d7"
     },
     "zh-CN/phobos-timer-blink-color.md": {
       "source": "en/phobos-timer-blink-color.md",
@@ -1549,8 +1559,8 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "c8b1247401d93269d80e78180982a015bed45d8c756eb355fd43b3faf189cac3",
-      "translationHash": "73c692f02f5efb209ec612ee120cdc96166f0a306d2a40a290515f024df5930d"
+      "sourceHash": "a8ec80ceca5f98694a326dae2aba437cf3ea71e9d76d61f36dd9cb78f367d2e2",
+      "translationHash": "9ab67ccebf4b69d0edc0d668159882254d41573a66b477001ba47e623fd52d52"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",

@@ -756,7 +756,7 @@ fn scan_radius_cells(
     obj: &ObjectType,
     rules: &RuleSet,
     range: ScanRange,
-    weapon_ranges: [i32; 2],
+    weapon_range: i32,
     entities: &EntityStore,
     interner: &StringInterner,
 ) -> i32 {
@@ -767,18 +767,15 @@ fn scan_radius_cells(
         ScanRange::Hard(leptons) => lepton_to_cell(leptons),
         ScanRange::CanFireAt => {
             let leptons = if obj.turret_count > 0 && !obj.is_gattling {
-                super::combat_weapon::weapon_range(
-                    scanner,
-                    obj,
-                    scanner.current_weapon_number(),
-                    entities,
-                    rules,
-                    interner,
+                // Same current-slot selection as GetGuardRange's weapon
+                // fallback; one owner reads it for both.
+                crate::sim::combat::threat_range::guard_weapon_range(
+                    scanner, obj, entities, rules, interner,
                 )
             } else if obj.underwater && obj.organic && obj.self_healing {
                 obj.guard_range.map_or(0, |range| range.to_bits() >> 8)
             } else {
-                weapon_ranges[0].max(weapon_ranges[1])
+                weapon_range
             };
             let air_bonus = obj.air_range_bonus.map_or(0, |bonus| bonus.to_bits() >> 8);
             lepton_to_cell(leptons)
@@ -1751,34 +1748,30 @@ pub(crate) fn greatest_threat(
     let mut collected = attacker_obj.distributed_fire.then(Vec::new);
     // Only a radius path without GuardRange needs the live range readers:
     // Threat_Range707ED0 or the zero-radius walk bound6F90DE. Mask0 and a
-    // retained GuardRange bypass them. Do not duplicate GetWeaponRange's
-    // rank/cargo logic in the scanner.
-    let weapon_ranges = if mask & 3 != 0
-        && attacker_obj
-            .guard_range
-            .is_none_or(|range| range.to_bits() == 0)
+    // retained GuardRange bypass them. AreaGuardRange=0 is an explicit zero
+    // for an Area Guard scanner and takes the same guard-weapon fallback.
+    // `guard_weapon_range` owns the fallback's slot selection (current turret
+    // vs the wider of slots 0 and 1); do not duplicate that or
+    // GetWeaponRange's rank/cargo logic here.
+    let current_mission = scanner.mission.current().known();
+    let weapon_range = if mask & 3 != 0
+        && crate::sim::combat::threat_range::guard_range_leptons(
+            attacker_obj,
+            current_mission == Some(MissionType::AreaGuard),
+        ) == 0
     {
-        std::array::from_fn(|index| {
-            super::combat_weapon::weapon_range(
-                scanner,
-                attacker_obj,
-                index as i32,
-                entities,
-                rules,
-                interner,
-            )
-        })
+        crate::sim::combat::threat_range::guard_weapon_range(
+            scanner,
+            attacker_obj,
+            entities,
+            rules,
+            interner,
+        )
     } else {
-        [0, 0]
+        0
     };
     // `0x006F9024..0x006F903E`: a healer on mission Guard (`+0xAC == 5`).
-    let range = scan_range(
-        attacker_obj,
-        mask,
-        weapon_ranges,
-        healer,
-        scanner.mission.current().known(),
-    );
+    let range = scan_range(attacker_obj, mask, weapon_range, healer, current_mission);
     let flags = threat_mask::flags_for(mask);
 
     // `TEST AL,0x3 ; JZ 0x006F9B6E @ 0x006F8FE0`: a mask without bit 0 or 1
@@ -1910,7 +1903,7 @@ pub(crate) fn greatest_threat(
         attacker_obj,
         rules,
         range,
-        weapon_ranges,
+        weapon_range,
         entities,
         interner,
     );
@@ -2860,10 +2853,35 @@ fn phobos_target_matches(
                     || (object.bridge_repair_hut && phobos_linked_bridge_destroyed(ctx, candidate)))
         }
         PhobosTargetType::AreaThreats => {
-            non_neutral
-                && ctx.attacker_obj.guard_range.is_some_and(|range| {
-                    phobos_object_distance(ctx.scanner, candidate) <= (range.to_bits() >> 8)
-                })
+            if !non_neutral {
+                return false;
+            }
+            // `Mission.Attack.cpp` asks the team leader for
+            // `GetGuardRange(1)`, so Area Guard selects `AreaGuardRange=`,
+            // the value is doubled, and `MaxGuardRange=` caps it.
+            let current_mission = ctx.scanner.mission.current().known();
+            let guard = crate::sim::combat::threat_range::guard_range_leptons(
+                ctx.attacker_obj,
+                current_mission == Some(MissionType::AreaGuard),
+            );
+            let weapon_range = if guard == 0 {
+                crate::sim::combat::threat_range::guard_weapon_range(
+                    ctx.scanner,
+                    ctx.attacker_obj,
+                    ctx.entities,
+                    ctx.rules,
+                    ctx.interner,
+                )
+            } else {
+                0
+            };
+            phobos_object_distance(ctx.scanner, candidate)
+                <= crate::sim::combat::threat_range::threat_range_leptons(
+                    ctx.attacker_obj,
+                    1,
+                    weapon_range,
+                    current_mission,
+                )
         }
         PhobosTargetType::VehicleAndNavalFactories => {
             non_neutral

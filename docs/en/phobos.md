@@ -19,6 +19,7 @@ match reach the same answer from the same rules, mode and map
 - [AI spare power](phobos-power-surplus.md)
 - [Unit power](phobos-unit-power.md)
 - [Target zone scan](phobos-target-zone.md)
+- [Target scan and guard ranges](phobos-guard-range.md)
 - [Power plant enhancers](phobos-power-plant-enhancer.md)
 - The image swap (`[General] ArtImageSwap`)
 - [Airstrike flare](phobos-airstrike-flare.md)
@@ -94,6 +95,7 @@ Supported extensions:
 - [AI spare power](phobos-power-surplus.md) (`[AI] EnablePowerSurplus` keeps `PowerSurplus` power spare in AI base planning)
 - [Unit power](phobos-unit-power.md) (`UnitPowerDrain` lets present infantry, vehicles and aircraft contribute their `Power=` to house power)
 - [Target zone scan](phobos-target-zone.md) (`TargetZoneScanType` lets hunting units and Phobos' attack script actions pick targets outside their movement zone)
+- [Target scan and guard ranges](phobos-guard-range.md) (`AreaGuardRange` replaces `GuardRange` on Area Guard, and `MaxGuardRange` caps the doubled scan range)
 - [Unlimited skirmish colours](phobos-skirmish-unlimited-colors.md) (spawner colour indices address any `[Colors]` entry)
 - [Superweapon sidebar](phobos-superweapon-sidebar.md) (left-edge superweapon cameos, toggle and positional hotkeys)
 - [Prone movement speed](phobos-prone-speed.md) (`ProneSpeed` for crawling and non-crawling prone infantry)
@@ -167,6 +169,8 @@ The features ported here originate with:
 - Parallel AI queue forbids - **Trsdy**, **NetsuNegi** (by category),
   **Starkku** (by TechnoType).
 - Target evaluation map zone check (`TargetZoneScanType`) - **Starkku**.
+- Target scan and guard range customization (`AreaGuardRange`, `MaxGuardRange`) -
+  **Starkku**.
 - Unlimited skirmish colours - **Morton**.
 - Superweapon sidebar - **NetsuNegi**, **CrimRecya**.
 - Prone speed customization - **TaranDahl**.
@@ -201,8 +205,8 @@ the merged pull requests that carried each chain:
   enhancers, semantic locomotor aliases, selection flash,
   `AllowDamageOnSelf`, `DecloakDamagedTargets`, projectile gravity, the
   airstrike flare colours, AttachEffect with the critical-hit chain, the
-  building-provided self-heal chain, and the `$Include`/`$Inherits` native
-  hooks.
+  building-provided self-heal chain, the target scan/guard range chain, and the
+  `$Include`/`$Inherits` native hooks.
 - **Krisztiaan** — the shield damage/recovery hook-ordering fix.
 - **CCDawn** — the Phobos build description drawn at the tactical view's
   top right.

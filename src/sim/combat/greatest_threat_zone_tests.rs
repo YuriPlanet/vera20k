@@ -662,3 +662,74 @@ fn phobos_attack_naval_targeting_skips_a_cloaked_submarine() {
         "Naval_All sees the cloaked submarine through the sensor"
     );
 }
+
+/// `AreaThreats` asks the leader's `GetGuardRange(1)`: on Area Guard the
+/// `AreaGuardRange=` override is doubled before it measures the candidate.
+/// The Rhino has no `GuardRange=` here, so without the override its doubled
+/// weapon range (10 cells) would reject the Destroyer at 11 cells.
+#[test]
+fn phobos_area_threats_uses_area_guard_range() {
+    use crate::sim::mission::MissionId;
+
+    let Some(phobos) =
+        phobos_rules_with_patch("[HTNK]\nTargetZoneScanType=any\nAreaGuardRange=6\n")
+    else {
+        return;
+    };
+    let rules = &phobos.rules;
+    let mut sim = crate::sim::arena_fixture::rival_arena_with_size(rules, 1, 48);
+    crate::sim::arena_fixture::flood(
+        &mut sim,
+        rules,
+        48,
+        (0..48).flat_map(|y| (24..48).map(move |x| (x, y))),
+    );
+    intern_rule_type_ids(&mut sim.interner, rules);
+    sim.resolve_type_handles(rules);
+    let hunter = sim
+        .spawn_object("HTNK", "Russians", 20, 24, 64, rules)
+        .expect("tank on land");
+    sim.substrate
+        .entities
+        .get_mut(hunter)
+        .expect("hunter")
+        .mission
+        .set_current_for_test(MissionId::from_known(MissionType::AreaGuard), 0);
+    let candidate = sim
+        .spawn_object("DEST", "Americans", 31, 24, 64, rules)
+        .expect("destroyer on water");
+    let picked = greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.bombs,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &*sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        rules,
+        None,
+        hunter,
+        ScanMission::PhobosAttack {
+            target: Some(PhobosTargetType::AreaThreats),
+            list: None,
+            only_target_house_enemy: None,
+            order: ThreatOrder::Nearest,
+            agent_mode: false,
+        },
+        None,
+    )
+    .and_then(crate::sim::combat::TargetKind::object_id);
+    assert_eq!(picked, Some(candidate));
+}

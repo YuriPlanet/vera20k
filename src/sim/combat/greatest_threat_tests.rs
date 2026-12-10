@@ -86,7 +86,7 @@ fn occupied_scan_bound_matches_original_override_slice() {
                     object,
                     rules,
                     ScanRange::Hard(previous * 256),
-                    [0, 0],
+                    0,
                     entities,
                     interner,
                 )),
@@ -267,7 +267,7 @@ fn scan_bound_matches_original_weapon_selection_slice() {
         configure(&mut scanner, input);
         scanner.set_passenger_role_for_test(PassengerRole::transport(cargo));
         let interner = test_interner();
-        let ranges = std::array::from_fn(|index| {
+        let ranges: [i32; 2] = std::array::from_fn(|index| {
             super::super::combat_weapon::weapon_range(
                 &scanner,
                 object,
@@ -283,7 +283,13 @@ fn scan_bound_matches_original_weapon_selection_slice() {
         };
         assert_eq!(
             i64::from(scan_radius_cells(
-                &scanner, object, &rules, range, ranges, &entities, &interner,
+                &scanner,
+                object,
+                &rules,
+                range,
+                ranges[0].max(ranges[1]),
+                &entities,
+                &interner,
             )),
             row["ring_bound_cells"].as_i64().unwrap(),
             "{name}",

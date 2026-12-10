@@ -65,7 +65,10 @@ Ringlauf:
   Nicht-Gebäude-Marine-/Wasserobjekte; 32 Nicht-Gebäude oder
   fahrzeugartige/Ressourcengebäude; 33 eroberbare Gebäude (neutral erlaubt)
   oder Brückenreparaturhütten auf einer zerstörten verbundenen Brücke;
-  34 Objekte in `GuardRange` des Anführers; 35 beliebige Einheitenfabriken;
+  34 Objekte in der effektiven Wachreichweite des Anführers
+  (`GetGuardRange(1)`: Bei Area Guard ersetzt `AreaGuardRange` das
+  `GuardRange`; danach wird die Reichweite verdoppelt und durch
+  `MaxGuardRange` begrenzt); 35 beliebige Einheitenfabriken;
   36 nicht verteidigende Nicht-Fahrzeug-Gebäude; 37 Brückenreparaturhütten auf
   einer zerstörten verbundenen Brücke
   (`MapClass::IsLinkedBridgeDestroyed(GetMapCoords())`).
