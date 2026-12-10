@@ -39,7 +39,10 @@
 //! 6. After each ring, `if (best && (r == radius/4 || r == radius/2)) return`
 //!    (`0x006F9AE2..0x006F9B0A`). A close-enough target ends the scan early —
 //!    this is why a defence shoots the attacker at its feet rather than the
-//!    juicier one three cells further out.
+//!    juicier one three cells further out. Phobos'
+//!    `[General] DisableOveroptimizationInTargeting` hooks `0x006F9AF4` and
+//!    resumes at `0x006F9B1B`, past both compares, so the walk visits every
+//!    ring up to its bound ([`is_early_return_ring`]).
 //!
 //! ## The score
 //!
@@ -734,6 +737,8 @@ fn phobos_threat_score(
 
 /// The ring index at which the native walk returns early once it holds a
 /// candidate (`0x006F9AE2..0x006F9B0A`; both divides truncate toward zero).
+/// Phobos' `[General] DisableOveroptimizationInTargeting` takes the whole test
+/// away — see the caller's `early_return`.
 fn is_early_return_ring(ring: i32, radius: i32) -> bool {
     ring == radius / 4 || ring == radius / 2
 }
@@ -2133,6 +2138,15 @@ pub(crate) fn greatest_threat(
             }
         }
     };
+    // Phobos `DisableOveroptimizationInTargeting` (`Hooks.Targeting.cpp:88`,
+    // hook `0x006F9AF4`, length 6) replaces `cdq; and edx,3; add eax,edx` — the
+    // divide-by-four's sign handling — with a jump to `0x006F9B1B`. Both band
+    // compares are past that target, so the walk visits every ring up to its
+    // bound. Phobos notes the optimization rarely pays (most calls find no
+    // target at all) but changes play: a unit takes the near threat over a
+    // worse-placed distant one.
+    let early_return =
+        !(ctx.rules.phobos() && ctx.rules.general.disable_overoptimization_in_targeting);
     for ring in 0..rings {
         if ring >= 1
             && let Some(interior) = interior_cells
@@ -2290,7 +2304,7 @@ pub(crate) fn greatest_threat(
                 );
             }
         }
-        if best.is_some() && is_early_return_ring(ring, radius) {
+        if early_return && best.is_some() && is_early_return_ring(ring, radius) {
             return result(best, collected, state);
         }
         // `0x006F9B1B..0x006F9B6B`: otherwise a wall found by this ring wins,

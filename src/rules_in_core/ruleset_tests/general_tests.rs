@@ -701,3 +701,49 @@ fn retail_lasher_range_inputs_match_original_readers() {
         native["inputs"]["layers"][0]["state"],
     );
 }
+
+/// Phobos `[General] DisableOveroptimizationInTargeting` (`Ext/Rules/Body.cpp`,
+/// `RulesExt`) is a plain `ReadBool` whose default is false, and its presence is
+/// also a Phobos input: retail data, which has no such key, keeps the native
+/// band early return in the ring walk.
+#[test]
+fn phobos_targeting_overoptimization_switch_defaults_off_and_opens_the_switch() {
+    let absent = IniFile::from_str("[General]\n");
+    assert!(!GeneralRules::from_ini(&absent).disable_overoptimization_in_targeting);
+
+    let authored = IniFile::from_str("[General]\nDisableOveroptimizationInTargeting=yes\n");
+    assert!(GeneralRules::from_ini(&authored).disable_overoptimization_in_targeting);
+    assert!(
+        RuleSet::from_ini(&authored).expect("rules").phobos(),
+        "the key alone turns the Phobos paths on"
+    );
+}
+
+/// The switch decides which target a walk takes, so a game where it differs
+/// cannot play together. `source_ini_hash` already covers the text, so this
+/// reads the resolved flag instead: two games built from the same INI disagree
+/// only through the Phobos tag, and only while Phobos plays.
+#[test]
+fn phobos_targeting_overoptimization_switch_enters_the_config_hash() {
+    let make = || RuleSet::from_ini(&IniFile::from_str("[General]\nPhobos=yes\n")).expect("rules");
+    let stock = make();
+    let mut switched = make();
+    assert_eq!(stock.source_ini_hash(), switched.source_ini_hash());
+    switched.general.disable_overoptimization_in_targeting = true;
+    assert_ne!(
+        stock.simulation_config_hash(),
+        switched.simulation_config_hash(),
+        "the switch changes what a match plays"
+    );
+
+    let mut off = make();
+    off.set_phobos_for_test(false);
+    let mut off_switched = make();
+    off_switched.set_phobos_for_test(false);
+    off_switched.general.disable_overoptimization_in_targeting = true;
+    assert_eq!(
+        off.simulation_config_hash(),
+        off_switched.simulation_config_hash(),
+        "with Phobos off the switch changes nothing"
+    );
+}

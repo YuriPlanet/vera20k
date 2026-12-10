@@ -552,6 +552,14 @@ impl RuleSet {
             b"phobos-decloak-damaged-targets-v1".hash(&mut hasher);
             false.hash(&mut hasher);
         }
+        // The targeting over-optimisation switch decides which target a walk
+        // takes, so it is part of the match's identity — but only while Phobos
+        // plays: with the switch off the key changes nothing, and a stock game
+        // hashes nothing.
+        if self.phobos && self.general.disable_overoptimization_in_targeting {
+            b"phobos-disable-overoptimization-in-targeting-v1".hash(&mut hasher);
+            true.hash(&mut hasher);
+        }
         // Placement preview is drawing-only, but its authored rules are part
         // of the match's identity while Phobos plays. Keep a stock game out of
         // the digest: only hash a non-default global or a building that

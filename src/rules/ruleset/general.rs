@@ -1792,6 +1792,15 @@ pub struct GeneralRules {
     /// leaves it unset. The key is read in every build and only applied while
     /// the Phobos switch is on.
     pub decloak_damaged_targets: bool,
+    /// Phobos `[General] DisableOveroptimizationInTargeting` (`RulesExt`,
+    /// default false): gamemd's ring walk returns as soon as it holds a
+    /// candidate on the `radius/4` or `radius/2` ring
+    /// (`0x006F9AE2..0x006F9B0A`), so a defence shoots the attacker at its feet
+    /// instead of a worse-placed but juicier one further out. This takes that
+    /// test away and the walk visits every ring up to its bound. The key is
+    /// read in every build and only applied while the Phobos switch is on
+    /// (`sim::combat::greatest_threat`).
+    pub disable_overoptimization_in_targeting: bool,
     /// Phobos `[CombatDamage] ROF.RandomDelay` (`RulesExt`,
     /// `PartialVector2D<int>`, default `{0, 2}`): the full rearm's jitter
     /// range for a weapon that leaves its own key unset.
@@ -2517,6 +2526,7 @@ impl Default for GeneralRules {
             infantry_auto_deploy: false,
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
+            disable_overoptimization_in_targeting: false,
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ini_value::PartialIntPair {
                 low: 0,
@@ -3837,6 +3847,9 @@ impl GeneralRules {
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("DecloakDamagedTargets", true)
             }),
+            disable_overoptimization_in_targeting: crate::rules::phobos_switch::phobos_read(
+                || general.read_bool("DisableOveroptimizationInTargeting", false),
+            ),
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ares_switch::not_ares_read(|| {
                 combat_damage.read_ares_partial_int_pair(
