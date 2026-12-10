@@ -215,13 +215,17 @@ impl Action {
             }
             Self::OpenGameFolder => {
                 if let Some(folder) = state.startup.files().copy_game_to() {
+                    let folder = folder.to_path_buf();
                     // Made at start only where nothing could ask for a
                     // folder (`app_bundle`), and the player may remove it.
-                    if let Err(error) = std::fs::create_dir_all(folder) {
+                    if let Err(error) = std::fs::create_dir_all(&folder) {
                         log::warn!("Cannot create {}: {error}", folder.display());
                     }
-                    crate::app::web_link::open_folder(folder);
+                    if !crate::app::web_link::open_folder(&folder) {
+                        state.startup.set_unopened_folder(folder);
+                    }
                 }
+                state.platform.window.request_redraw();
             }
             // Like Quit, it writes no settings over a failed start. The next
             // copy looks for the game again before its window opens.
@@ -315,8 +319,9 @@ impl Buttons {
             {
                 Self(&[Action::ImportAssets, Action::Quit])
             }
+            // Try Again first, Enter's, as the card's text ends on it.
             ImportStep::Closed if startup.files().copy_game_to().is_some() => {
-                Self(&[Action::OpenGameFolder, Action::TryAgain, Action::Quit])
+                Self(&[Action::TryAgain, Action::OpenGameFolder, Action::Quit])
             }
             ImportStep::Closed => Self::QUIT,
             ImportStep::Choose | ImportStep::Failed(_) => Self(&[
@@ -1069,7 +1074,7 @@ mod tests {
         let offered = buttons(None, own);
         assert_eq!(
             offered,
-            [Action::OpenGameFolder, Action::TryAgain, Action::Quit]
+            [Action::TryAgain, Action::OpenGameFolder, Action::Quit]
         );
         assert!(offered[..2].iter().all(|action| !action.cancels()));
         assert_eq!(buttons(None, None), [Action::Quit]);

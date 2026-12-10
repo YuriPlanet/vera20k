@@ -1025,6 +1025,14 @@ impl App {
                     text.push_str("\n\n");
                     text.push_str(&crate::app::mods::start_failed_text(&active.title));
                 }
+                // Open Folder started no file manager (`status_screen`).
+                if let Some(folder) = startup.unopened_folder() {
+                    text.push_str("\n\n");
+                    text.push_str(&crate::i18n::tr_fill(
+                        "VERA:ModsFolderIsHere",
+                        &[("folder", &folder.display())],
+                    ));
+                }
                 (title, text)
             };
         let buttons =

@@ -17,12 +17,15 @@ in ~/Library/Application Support/VERA20k (in Finder, choose Go > Go to
 Folder). To use another game folder, change ra2_dir in that config.toml.
 
 On Linux, make the AppImage executable (chmod +x, or Properties in your file
-manager) and open it. It looks for Yuri's Revenge in Steam libraries and in
-Wine prefixes (~/.wine, Lutris's ~/Games, Bottles, PlayOnLinux and CrossOver)
-and offers the one it finds, or asks you to choose the folder; it asks with
-zenity or kdialog. It keeps config.toml, its settings, logs, saves and
-replays in ~/.local/share/VERA20k. To use another game folder, change ra2_dir
-in that config.toml.
+manager) and open it. It looks for Yuri's Revenge beside the AppImage, in
+Steam libraries, in Wine prefixes (~/.wine, Lutris's ~/Games, Bottles,
+PlayOnLinux and CrossOver), and in folders you copied it to in your home
+folder or on a USB drive. It offers the one it finds, or asks you to choose
+the folder; it asks with zenity or kdialog, and without either it uses the
+one it finds. If it finds none, copy the game into
+~/.local/share/VERA20k/ra2 and press Try Again. It keeps config.toml, its
+settings, logs, saves and replays in ~/.local/share/VERA20k. To use another
+game folder, change ra2_dir in that config.toml.
 
 SNOW MAPS
 Map makers can copy vera_ice.mix and vera_ice_tiles.ini from the Terrain

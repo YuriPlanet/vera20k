@@ -213,7 +213,7 @@ pub(crate) struct StartupFiles {
     pub(crate) problem: Option<StartupProblem>,
     /// The own game folder of a launch from the app bundle or the AppImage
     /// (`app_bundle::own_game_folder`), when the game folder it uses lacks
-    /// the game.
+    /// the game or is in the own game folder.
     pub(crate) own_game_folder: Option<std::path::PathBuf>,
 }
 
@@ -396,6 +396,9 @@ impl App {
         // An online room's pinned edition (`[Relay] Room`), which this launch
         // plays instead of `-ra2` or VERA.INI's `[VERA] RA2Mode=`.
         spawn_ra2: Option<bool>,
+        // The own game folder of a launch from the app bundle or the
+        // AppImage, which set up its game folder (`app_bundle`).
+        own_game_folder: Option<std::path::PathBuf>,
     ) -> Result<InitializationStep> {
         // One parsed retail profile snapshot yields two ordered products: the
         // independent frontend size selected after the early Video read, and the later
@@ -459,12 +462,14 @@ impl App {
         let startup_files = StartupFiles {
             config_file: GameConfig::path(),
             problem: startup_problem,
-            own_game_folder: game_config
-                .as_ref()
-                .filter(|config| {
-                    !crate::assets::asset_manager::holds_master_archives(&config.paths.ra2_dir)
+            // Also a copy there that does not load, as one still being made.
+            own_game_folder: own_game_folder.filter(|own| {
+                game_config.as_ref().is_some_and(|config| {
+                    let ra2_dir = &config.paths.ra2_dir;
+                    ra2_dir.starts_with(own)
+                        || !crate::assets::asset_manager::holds_master_archives(ra2_dir)
                 })
-                .and_then(|_| crate::app::app_bundle::own_game_folder()),
+            }),
         };
         let mut options_load = select_startup_options_load(
             capture_dimensions,

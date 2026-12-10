@@ -19,10 +19,6 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-
-/// The data folder this process entered ([`enter_data_folder`]).
-static DATA_FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
 /// The own game folder's name in the data folder; Android's unconfigured
 /// game folder has the same name (`util::config::android_unconfigured_asset_root`).
@@ -37,10 +33,7 @@ pub fn enter_data_folder() -> bool {
         return false;
     };
     match std::fs::create_dir_all(&folder).and_then(|()| std::env::set_current_dir(&folder)) {
-        Ok(()) => {
-            let _ = DATA_FOLDER.set(folder);
-            true
-        }
+        Ok(()) => true,
         Err(error) => {
             // The logger does not exist yet.
             eprintln!("Cannot use the data folder {}: {error}", folder.display());
@@ -52,9 +45,10 @@ pub fn enter_data_folder() -> bool {
 /// The game folder of the app bundle's and the AppImage's own, `ra2` in the
 /// data folder: a game copied there needs no question, and the startup error
 /// screen asks the player to copy the game there when nothing could ask for
-/// its folder. None unless this process entered the data folder.
+/// its folder. Only for a launch that entered the data folder
+/// ([`enter_data_folder`]); None where this process runs from neither.
 pub(crate) fn own_game_folder() -> Option<PathBuf> {
-    DATA_FOLDER.get().map(|folder| folder.join(OWN_GAME_FOLDER))
+    data_folder().map(|folder| folder.join(OWN_GAME_FOLDER))
 }
 
 /// The app's data folder, when this process runs from the app bundle or the
@@ -168,16 +162,19 @@ mod first_launch {
     const WINDOWS_FOLDERS: [&str; 3] = ["windows", "users", "programdata"];
     /// How deep the search for a copy made by hand looks below the home
     /// folder (~/Documents/Games/YR) and below the folders removable drives
-    /// are mounted in, which hold them by user and drive name
-    /// (/media/<user>/<drive>/Games/YR).
+    /// are mounted in, which hold them by user and drive name: three folders
+    /// below a drive's own (/media/<user>/<drive>/Games/C&C/YR).
     #[cfg(any(target_os = "linux", test))]
     const HOME_DEPTH: usize = 3;
     #[cfg(any(target_os = "linux", test))]
-    const DRIVE_DEPTH: usize = 4;
-    /// The most folders that search reads in one place, so a large home
-    /// folder or a slow drive cannot stall a first launch.
+    const DRIVE_DEPTH: usize = 5;
+    /// The most folders that search reads in one place, and the longest it
+    /// reads there, so a large home folder or a slow drive cannot stall a
+    /// launch: the window opens only after the search.
     #[cfg(any(target_os = "linux", test))]
     const COPY_SEARCH_LIMIT: usize = 5_000;
+    #[cfg(any(target_os = "linux", test))]
+    const COPY_SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(2);
     /// Where Linux desktops mount removable drives.
     #[cfg(target_os = "linux")]
     const DRIVE_FOLDERS: [&str; 2] = ["/media", "/run/media"];
@@ -235,15 +232,22 @@ mod first_launch {
     ) -> Result<bool> {
         // A config.toml that does not load is left to the startup error
         // screen, which names its problem.
-        match GameConfig::load_from(data_folder, executable) {
-            Ok(config) if !holds_master_archives(&config.paths.ra2_dir) => {}
+        let config = match GameConfig::load_from(data_folder, executable) {
+            Ok(config) if !holds_master_archives(&config.paths.ra2_dir) => config,
             _ => return Ok(true),
-        }
+        };
         // The player copied the game into the own game folder, as the
         // startup error screen asks: nothing to ask.
         let own = data_folder.join(super::OWN_GAME_FOLDER);
-        if holds_master_archives(&own) {
-            write_game_folder(data_folder, &own)?;
+        if let Some(copy) = own_game_copy(&own) {
+            write_game_folder(data_folder, &copy)?;
+            return Ok(true);
+        }
+        // Unasked, a folder found replaces only the own game folder or no
+        // folder: one the player named may be on a drive that is away, and a
+        // copy found elsewhere may hold a mod's files.
+        if !player.can_choose() && names_another_folder(data_folder, &config.paths.ra2_dir, &own)? {
+            prepare_own_game_folder(data_folder, &own)?;
             return Ok(true);
         }
         let found = find();
@@ -283,6 +287,29 @@ mod first_launch {
 
         write_game_folder(data_folder, &folder)?;
         Ok(true)
+    }
+
+    /// The game the player copied into the own game folder `own`: the folder
+    /// itself, else the first of its subfolders holding the masters, for a
+    /// game folder copied in whole.
+    fn own_game_copy(own: &Path) -> Option<PathBuf> {
+        if holds_master_archives(own) {
+            return Some(own.to_path_buf());
+        }
+        subfolders(own)
+            .filter(|folder| holds_master_archives(folder))
+            .min()
+    }
+
+    /// Whether the data folder's config.toml names `ra2_dir`, a game folder
+    /// outside the own game folder `own`: the player's choice.
+    fn names_another_folder(data_folder: &Path, ra2_dir: &Path, own: &Path) -> Result<bool> {
+        let path = data_folder.join("config.toml");
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error).with_context(|| format!("Failed to read {}", path.display())),
+            Ok(_) => Ok(!ra2_dir.starts_with(own)),
+        }
     }
 
     /// Name `folder` as the game folder in the data folder's config.toml,
@@ -448,16 +475,18 @@ mod first_launch {
 
     /// Add the folders at most `depth` below `place`, `place` included, that
     /// hold both masters to `found`. Breadth first, so one large folder cannot
-    /// use up [`COPY_SEARCH_LIMIT`] before the shallow ones are read, and one
-    /// listing per folder, which also gives its subfolders.
+    /// use up [`COPY_SEARCH_LIMIT`] or [`COPY_SEARCH_TIME`] before the shallow
+    /// ones are read, and one listing per folder, which also gives its
+    /// subfolders.
     #[cfg(any(target_os = "linux", test))]
     fn game_folders_near(place: &Path, depth: usize, found: &mut Vec<PathBuf>) {
         use crate::assets::asset_manager::MASTER_ARCHIVES;
 
+        let deadline = std::time::Instant::now() + COPY_SEARCH_TIME;
         let mut pending = std::collections::VecDeque::from([(place.to_path_buf(), 0)]);
         let mut read = 0;
         while let Some((folder, level)) = pending.pop_front() {
-            if read == COPY_SEARCH_LIMIT {
+            if read == COPY_SEARCH_LIMIT || std::time::Instant::now() >= deadline {
                 log::warn!(
                     "Stopped looking for the game after {read} folders in {}",
                     place.display()
@@ -960,8 +989,25 @@ mod tests {
         }
 
         #[test]
+        fn a_game_folder_copied_whole_into_the_own_folder_is_used() {
+            let fixture = Fixture::new();
+            let own = fixture.data.join("ra2");
+            let copied = own.join("Yuri's Revenge");
+            write_masters(&copied, ["ra2md.mix", "ra2.mix"]);
+            write_masters(&own.join("Notes"), ["readme.txt"]);
+            let mut player = Script {
+                no_chooser: true,
+                ..Script::default()
+            };
+            assert!(fixture.ensure(&[], &mut player));
+            assert!(player.asked.is_empty(), "{:?}", player.asked);
+            assert_eq!(fixture.load().paths.ra2_dir, copied);
+        }
+
+        #[test]
         fn without_a_chooser_a_config_naming_another_folder_keeps_it() {
-            // The folder may be on a drive that is away.
+            // The folder may be on a drive that is away: a copy found
+            // elsewhere does not replace it unasked.
             let fixture = Fixture::new();
             let config = fixture.data.join("config.toml");
             let text = "[paths]\nra2_dir = 'away'\n";
@@ -970,9 +1016,26 @@ mod tests {
                 no_chooser: true,
                 ..Script::default()
             };
-            assert!(fixture.ensure(&[], &mut player));
+            assert!(fixture.ensure(&[fixture.game.as_path()], &mut player));
+            assert!(player.asked.is_empty(), "{:?}", player.asked);
             assert!(fixture.data.join("ra2").is_dir());
             assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+        }
+
+        #[test]
+        fn without_a_chooser_a_copy_found_elsewhere_replaces_the_own_folder() {
+            let fixture = Fixture::new();
+            let mut player = Script {
+                no_chooser: true,
+                ..Script::default()
+            };
+            assert!(fixture.ensure(&[], &mut player));
+            assert_eq!(fixture.load().paths.ra2_dir, fixture.data.join("ra2"));
+            // The player copied the game somewhere the next start finds it.
+            // Without zenity or kdialog the offer is taken unasked.
+            player.offers = vec![Offer::Use];
+            assert!(fixture.ensure(&[fixture.game.as_path()], &mut player));
+            assert_eq!(fixture.load().paths.ra2_dir, fixture.game);
         }
 
         #[test]
@@ -984,13 +1047,16 @@ mod tests {
             let games = home.join("Documents/Games/Red Alert 2");
             let steam =
                 home.join(".local/share/Steam/steamapps/common/Command & Conquer Red Alert II");
-            let drive = media.join("pi/USB 游戏/Games/YR");
+            let drive = media.join("pi/USB 游戏/Games/C&C/YR");
             for folder in [&beside, &games, &steam, &drive] {
                 write_masters(folder, ["ra2md.mix", "RA2.MIX"]);
             }
             // Not found: too deep, hidden, or holding one master only.
             write_masters(&home.join("a/b/c/YR"), ["ra2md.mix", "ra2.mix"]);
-            write_masters(&media.join("pi/USB 游戏/a/b/YR"), ["ra2md.mix", "ra2.mix"]);
+            write_masters(
+                &media.join("pi/USB 游戏/a/b/c/YR"),
+                ["ra2md.mix", "ra2.mix"],
+            );
             write_masters(&home.join(".hidden/YR"), ["ra2md.mix", "ra2.mix"]);
             write_masters(&home.join("Desktop/RA2"), ["ra2.mix"]);
 
