@@ -794,3 +794,172 @@ fn ra2_splices_power_without_the_blackout_and_drain_gates() {
         }
     }
 }
+
+/// Phobos `[AI] AIForbidConYard=yes` (`BuildingClass_KickOutUnit_
+/// CleanUpAIBuildingSpace @ 0x4451F8`): the yard's finished Construction Yard
+/// fails without a site search, and the node is marked placed with no retries
+/// so the next plan step runs (`BuildFailed @ 0x445696`).
+#[test]
+fn ai_forbid_con_yard_fails_the_build_and_marks_its_node() {
+    let (mut sim, mut rules, owner, yard, _) = exit_fixture();
+    rules.general.ai_forbid_con_yard = true;
+    let yard_type = rules.building_type_index("YARD").unwrap();
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .set_nodes_for_test(vec![BasePlanNode {
+            type_or_control: yard_type,
+            packed_cell: pack_base_plan_cell(16, 16),
+            filled: false,
+            retry_count: 0,
+        }]);
+    let product = sim
+        .construct_object_limbo_at_height(
+            "YARD",
+            "AIHouse",
+            0,
+            0,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+
+    let exit = exit_building(
+        &mut sim,
+        &rules,
+        yard,
+        product,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+
+    assert_eq!(exit, BuildingExit::Failed);
+    let node = sim.houses[&owner].base_plan().nodes()[0];
+    assert!(node.filled, "the gate marks the node placed");
+    assert_eq!(node.retry_count, 0, "and clears its attempts");
+    assert!(
+        sim.substrate.entities.get(product).is_some(),
+        "the product waits in limbo; only the placement is refused"
+    );
+}
+
+const CLEAN_WALL_RULES: &str = "[General]\nAIAlternateProductionCreditCutoff=2000\n\
+    MaximumBuildingPlacementFailures=2\n\
+    [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n0=TANK\n\
+    [BuildingTypes]\n0=YARD\n1=WALL\n2=GUARDED\n\
+    [YARD]\nStrength=1000\nConstructionYard=yes\n\
+    [WALL]\nStrength=300\nWall=yes\n\
+    [GUARDED]\nStrength=500\nProtectWithWall=yes\n\
+    [TANK]\nStrength=300\nSpeed=5\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+    [Clear]\nBuildable=yes\n";
+
+fn clean_wall_fixture() -> (
+    Simulation,
+    RuleSet,
+    crate::rules::overlay_types::OverlayTypeRegistry,
+    InternedId,
+    u64,
+    u64,
+) {
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(CLEAN_WALL_RULES),
+        &IniFile::from_str(
+            "[YARD]\nFoundation=2x2\n[WALL]\nFoundation=1x1\n[GUARDED]\nFoundation=1x1\n",
+        ),
+    )
+    .unwrap();
+    let registry = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(
+        &IniFile::from_str("[General]\n[OverlayTypes]\n0=WALL\n[WALL]\nWall=yes\nStrength=300\n"),
+        None,
+    );
+    let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    let owner = sim.interner.intern("AIHouse");
+    let country = sim.interner.intern("Americans");
+    sim.houses
+        .register(HouseState::new(owner, 0, Some(country), false, 10_000, 10));
+    let yard = sim
+        .spawn_object("YARD", "AIHouse", 12, 12, 0, &rules)
+        .unwrap();
+    let wall = rules.building_type_index("WALL").unwrap();
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .set_nodes_for_test(vec![BasePlanNode {
+            type_or_control: wall,
+            packed_cell: pack_base_plan_cell(16, 16),
+            filled: false,
+            retry_count: 0,
+        }]);
+    sim.substrate
+        .base_reservations
+        .reserve(sim.map.resolved_terrain.as_ref(), 16, 16, 0);
+    let product = sim
+        .construct_object_limbo_at_height(
+            "WALL",
+            "AIHouse",
+            0,
+            0,
+            0,
+            0,
+            &rules,
+            &mut crate::sim::world::FrameEffects::default(),
+        )
+        .unwrap();
+    (sim, rules, registry, owner, yard, product)
+}
+
+/// Phobos `AICleanWallNode` (`BuildingClass_KickOutUnit_CleanUpAIBuildingSpace
+/// @ 0x4451F8`): the wall is admitted only while one of its eight neighbours
+/// holds a `ProtectWithWall=` building.
+#[test]
+fn a_wall_needs_a_protect_with_wall_neighbour_to_be_admitted() {
+    let (mut sim, rules, _registry, _owner, _yard, _product) = clean_wall_fixture();
+
+    assert!(!wall_protected_by_neighbour(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.substrate.occupancy,
+        &rules,
+        (16, 16),
+    ));
+
+    sim.spawn_object("GUARDED", "AIHouse", 17, 16, 0, &rules)
+        .unwrap();
+    assert!(wall_protected_by_neighbour(
+        &sim.substrate.entities,
+        &sim.interner,
+        &sim.substrate.occupancy,
+        &rules,
+        (16, 16),
+    ));
+}
+
+/// Phobos `AINodeWallsOnly=yes` (`0x5887C1`, `0x5885D1`): a wall run starts
+/// only from a cell that is a base node of the same wall type.
+#[test]
+fn a_wall_run_starts_only_from_a_base_node() {
+    let (sim, rules, _registry, owner, _yard, _product) = clean_wall_fixture();
+    let wall = rules.object("WALL").unwrap();
+
+    assert!(crate::sim::production::wall_origin_is_base_node(
+        &sim.houses,
+        &rules,
+        owner,
+        wall,
+        (16, 16)
+    ));
+    assert!(!crate::sim::production::wall_origin_is_base_node(
+        &sim.houses,
+        &rules,
+        owner,
+        wall,
+        (20, 20)
+    ));
+}

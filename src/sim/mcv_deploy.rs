@@ -450,6 +450,16 @@ pub(crate) fn guard_queues_unload(
     entities.get(id).is_some_and(|entity| {
         deploys_into_build_const(interner, entity, rules)
             && owner_builds_its_own_base(session, houses, ext_modules, entity)
+            // Phobos `UnitClass_Mission_Guard_AIAutoDeployMCV @ 0x740A11`:
+            // `AIAutoDeployMCV=no` skips the Unload request at `0x740A50`
+            // while the owner already has a Construction Yard.
+            && (rules.general.ai_auto_deploy_mcv
+                || !crate::sim::ai_base_building::owner_has_con_yard(
+                    entities,
+                    interner,
+                    rules,
+                    entity.owner(),
+                ))
     })
 }
 

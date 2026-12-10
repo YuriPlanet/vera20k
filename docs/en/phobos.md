@@ -16,6 +16,7 @@ match reach the same answer from the same rules, mode and map
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
+- [AI base building keys](phobos-ai-base-building.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Unit power](phobos-unit-power.md)
 - [Target zone scan](phobos-target-zone.md)

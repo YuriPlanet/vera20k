@@ -907,6 +907,9 @@ fn assign_launch_base_centers(
             interner,
         ) {
             house.set_base_center((waypoint.rx, waypoint.ry));
+            // `HouseClass::GetSpawnPosition` retains the assigned start slot
+            // for the Phobos `AIBiasSpawnCell` gate (`0x4FD538`).
+            house.set_spawn_waypoint(Some(waypoint.index));
         }
     }
 }

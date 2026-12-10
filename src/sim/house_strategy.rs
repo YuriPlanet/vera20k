@@ -113,6 +113,70 @@ pub(crate) fn update_strategy(
     }
 }
 
+/// Phobos `HouseClass_AIHouseUpdate_CheckAIBaseCenter @ 0x4FD538`:
+/// `AIBiasSpawnCell=yes` re-centres the base on the living Construction Yard
+/// nearest the house's spawn waypoint when it has more than one, outside a
+/// campaign. Distances compare squared against native's `131072.0` start, so a
+/// yard farther than that leaves the centre alone.
+fn bias_base_center_to_spawn(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
+    // `SessionClass::IsCampaign` never biases: a campaign world keeps the
+    // authored centre. A multiplayer or skirmish admission does not.
+    if !rules.general.ai_bias_spawn_cell || sim.session.uses_campaign_world() {
+        return;
+    }
+    let Some(waypoint) = sim
+        .houses
+        .get(&owner)
+        .and_then(|house| house.spawn_waypoint())
+    else {
+        return;
+    };
+    let Ok(waypoint) = i32::try_from(waypoint) else {
+        return;
+    };
+    let Some((cx, cy)) = sim.session.waypoint_cell(waypoint) else {
+        return;
+    };
+    let (Ok(cx), Ok(cy)) = (u16::try_from(cx), u16::try_from(cy)) else {
+        return;
+    };
+    let mut yards = 0usize;
+    let mut nearest: Option<(u16, u16)> = None;
+    let mut nearest_distance = 131_072_i64;
+    for (_, entity) in sim.substrate.entities.iter_sorted() {
+        if entity.owner() != owner || !entity.lifecycle.object_alive() || entity.in_limbo() {
+            continue;
+        }
+        let Some(ty) = sim.interner.object_type(entity.type_ref(), rules) else {
+            continue;
+        };
+        if !ty.construction_yard {
+            continue;
+        }
+        yards += 1;
+        let (rx, ry) = (entity.position.rx(), entity.position.ry());
+        let dx = i64::from(rx) - i64::from(cx);
+        let dy = i64::from(ry) - i64::from(cy);
+        let distance = dx * dx + dy * dy;
+        if distance < nearest_distance {
+            nearest_distance = distance;
+            nearest = Some((rx, ry));
+        }
+    }
+    if yards <= 1 {
+        return;
+    }
+    // Native keeps the spawn cell itself when the nearest yard is farther than
+    // the 131072-squared start or stands on it.
+    if let Some(cell) = nearest
+        && cell != (cx, cy)
+        && let Some(house) = sim.houses.get_mut(&owner)
+    {
+        house.set_base_center(cell);
+        house.anchor_base_plan(cell);
+    }
+}
+
 /// `HouseClass::AI_Building_Strategy @ 0x004FD500` for an existing house:
 /// the module doc's steps; returns the timer's next delay.
 fn building_strategy(
@@ -123,6 +187,9 @@ fn building_strategy(
     frame_effects: &mut FrameEffects<'_>,
 ) -> i32 {
     let policy = sim.session.rule_policy();
+    // Phobos `HouseClass_AIHouseUpdate_CheckAIBaseCenter @ 0x4FD538`, ahead
+    // of the enemy search.
+    bias_base_center_to_spawn(sim, rules, owner);
     pick_enemy(
         &sim.interner,
         &sim.session,

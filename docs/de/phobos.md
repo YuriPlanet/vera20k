@@ -17,6 +17,7 @@ Diese Erweiterungen sind in jedem Build enthalten, auch im Release-Build, und sp
 
 - [Parallel AI queue limits](phobos-parallel-ai-queues.md)
 - [Skirmish AI dehardcoding](phobos-ai-dehardcode.md)
+- [Schlüssel für den KI-Basisaufbau](phobos-ai-base-building.md)
 - [AI spare power](phobos-power-surplus.md)
 - [Einheitenstromversorgung](phobos-unit-power.md)
 - [Target zone scan](phobos-target-zone.md)

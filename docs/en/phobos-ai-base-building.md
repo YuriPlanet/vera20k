@@ -1,0 +1,40 @@
+# AI base building keys
+
+Phobos `[AI]` switches that change how a computer house deploys its MCV,
+re-centres its base, places a Construction Yard and connects walls
+(`Ext/Rules/Body.cpp`, `Ext/BuildingType/Hooks.Placing.cpp`). With retail data
+none is present, so a retail game plays as the original.
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `AIAutoDeployMCV=` | yes | A house that already owns a Construction Yard keeps its MCV in Guard instead of deploying it (`UnitClass_Mission_Guard_AIAutoDeployMCV @ 0x740A11`, skip `0x740A50` while `NumConYards > 0`). |
+| `AISetBaseCenter=` | yes | To `no`, a house with more than one Construction Yard deploys another without writing its base centre, re-running `RefreshBuildOptionsAfterDeploy` or regrouping (`UnitClass_TryToDeploy_AISetBaseCenter @ 0x739889`, skip `0x73992B` while `NumConYards > 1`). |
+| `AIBiasSpawnCell=` | no | A house with more than one Construction Yard re-centres on the living yard nearest its spawn waypoint (`HouseClass_AIHouseUpdate_CheckAIBaseCenter @ 0x4FD538`). Single-player campaigns ignore it; a yard farther than 131072 squared leaves the centre alone. |
+| `AIForbidConYard=` | no | The house never places a `ConstructionYard=yes` building. The node is marked placed with no attempts and the build fails (`0x42EB8E`, `0x4451F8`), so the plan moves on. A computer house then stops repairing its yard. |
+| `AINodeWallsOnly=` | no | A computer house connects a wall run only from a cell that is one of its base nodes of the same wall type (`0x5885D1`, `0x5887C1`). |
+| `AICleanWallNode=` | no | A wall with no `ProtectWithWall=yes` building among its eight neighbours is refused, and its wall node is removed (`0x4451F8`, failure path `0x4454E6`). |
+
+Every key is a Phobos input: a document that carries one turns `[General]
+Phobos=` on (see [the Phobos switch](phobos.md)), so the keys need no launch
+argument and no build feature.
+
+## Notes
+
+- `AISetBaseCenter=no` skips the whole `0x7398D9..0x73992B` block, including
+  the `GatherWhenMCVDeploy=` regroup hook at `0x739920`.
+- `AIForbidConYard=yes` is a building behaviour, not a production stop: the
+  build still takes its time, and the following plan steps keep running.
+- `AINodeWallsOnly=` only gates the start of a run: once the house placed a
+  filler, the remaining directions are admitted as before.
+- `AICleanWallNode=` looks at the eight neighbouring cells for any building
+  whose type sets `ProtectWithWall=`; owner does not matter.
+- `AIBiasSpawnCell=` reads the launch waypoint when the scenario starts. The
+  waypoint stays out of the player-save layout, so a resumed game keeps the
+  centre the save stored instead of re-centring.
+
+## Online play
+
+The keys live in the rules INI, so the multiplayer rules digest and its `rules`
+file part already name the file and its changed `[AI]` section when two games
+disagree; there is no separate setting for them. A mod that adds one plays
+only with games that read it.

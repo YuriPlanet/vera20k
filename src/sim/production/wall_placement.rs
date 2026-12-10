@@ -178,6 +178,31 @@ pub(super) fn autofill_cells(
     cells
 }
 
+/// Phobos `AINodeWallsOnly=yes` (`0x5887C1`, `0x5885D1`): the wall run starts
+/// only from a cell that is one of the house's base nodes, same cell and wall
+/// type.
+pub(crate) fn wall_origin_is_base_node(
+    houses: &Houses,
+    rules: &RuleSet,
+    owner: InternedId,
+    object_type: &ObjectType,
+    origin: (u16, u16),
+) -> bool {
+    let (Some(type_index), Ok(rx), Ok(ry)) = (
+        rules.building_type_index(&object_type.id),
+        i16::try_from(origin.0),
+        i16::try_from(origin.1),
+    ) else {
+        return false;
+    };
+    houses.get(&owner).is_some_and(|house| {
+        house.base_plan().nodes().iter().any(|node| {
+            node.type_or_control == type_index
+                && crate::sim::base_plan::unpack_base_plan_cell(node.packed_cell) == (rx, ry)
+        })
+    })
+}
+
 /// `MapClass588750`: after successful origin Unlimbo, construct every filler
 /// nearest-to-click in cardinal order and call its ordinary Building Unlimbo.
 /// Both HousePlace4FB29A and BuildingExit445408 reach this same scan.
@@ -194,7 +219,20 @@ pub(crate) fn autofill_walls(
     let Some(overlay_id) = linked_overlay_id(object_type, registry) else {
         return;
     };
+    // Phobos `AINodeWallsOnly=yes` (`MapClass_BuildingToWall_SkipExtraWalls @
+    // 0x5887C1` and `MapClass_BuildingToFirestormWall_SkipExtraWalls @
+    // 0x5885D1`): a computer house connects a wall run only from a cell that
+    // is one of its base nodes, same cell and wall type. The native gate tests
+    // the running filler count, so a run that already placed a cell stays
+    // admitted.
+    let node_gate = rules.general.ai_node_walls_only
+        && !crate::sim::world::owner_is_human(&sim.session, &sim.houses, owner);
+    let origin_is_node = wall_origin_is_base_node(&sim.houses, rules, owner, object_type, origin);
+    let mut placed = 0usize;
     for direction in CARDINAL_DIRECTIONS {
+        if node_gate && placed == 0 && !origin_is_node {
+            continue;
+        }
         let gap = scan_autofill_direction(
             sim.playfield_bounds(),
             sim.object_placement_scope_depth(),
@@ -232,6 +270,9 @@ pub(crate) fn autofill_walls(
             ) else {
                 continue;
             };
+            // Native's `count` grows with each filler the constructor returns;
+            // a failed cell leaves the run's gate closed.
+            placed += 1;
             //58890C ignores failure and keeps that alive-limbo constructor.
             //Requested Z is literal0, independent of the cell's terrain level.
             let _ = sim.reveal_constructed_object_at_coord_with_overlay_context(
