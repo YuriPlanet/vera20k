@@ -154,6 +154,11 @@ fn bias_base_center_to_spawn(sim: &mut Simulation, rules: &RuleSet, owner: Inter
             continue;
         }
         yards += 1;
+        // Native's nearest pick repeats `Health > 0` on top of the vector's
+        // alive, non-limbo entries.
+        if entity.health.current() <= 0 {
+            continue;
+        }
         let (rx, ry) = (entity.position.rx(), entity.position.ry());
         let dx = i64::from(rx) - i64::from(cx);
         let dy = i64::from(ry) - i64::from(cy);

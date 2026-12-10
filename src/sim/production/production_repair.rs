@@ -593,8 +593,13 @@ pub(crate) fn update_repair_and_power(
     let owner = entity.owner();
     // Phobos `[AI] AIForbidConYard=`: a computer house leaves its Construction
     // Yard unrepaired. The auto-repair start (`0x004506B2`) is the only repair
-    // it starts here; the low-credit sale (`0x00450781`) still runs.
-    let forbid_yard_repair = rules.general.ai_forbid_con_yard
+    // it starts here; the low-credit sale (`0x00450781`) still runs, and a
+    // human house keeps its own repair (`0x50B730` false here).
+    let human_house = houses
+        .get(&owner)
+        .is_some_and(|house| house.is_controlled_by_human(session.rule_policy()));
+    let forbid_yard_repair = !human_house
+        && rules.general.ai_forbid_con_yard
         && entity_object_type(&*interner, entity, rules)
             .is_some_and(|object| object.construction_yard);
     let admitted = houses
