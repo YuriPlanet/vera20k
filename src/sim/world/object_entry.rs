@@ -2832,6 +2832,7 @@ mod tests {
             LocomotorKind::Teleport,
         ] {
             let (mut sim, rules, _) = crate::sim::world::entry_test_fixture::fixture();
+            crate::sim::team_script_vm::attach(&mut sim);
             let id = sim
                 .spawn_object("HORNET", "Americans", 17, 15, 0, &rules)
                 .unwrap();

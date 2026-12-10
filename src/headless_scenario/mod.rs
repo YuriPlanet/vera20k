@@ -66,8 +66,8 @@ impl ScenarioPlugins for HeadlessPlugins {
 }
 
 /// The drivers of the crates above `vera20k-sim` that run a match: VERA AI's
-/// commanders (`vera20k-sim-commander`) and the simulation modules
-/// (`vera20k-sim-ext`). This is the lowest crate that links both, and
+/// commanders (`vera20k-sim-commander`), the simulation modules
+/// (`vera20k-sim-ext`) and the team scripts. This is the lowest crate that links them all, and
 /// `vera20k_core` re-exports it. Every match gets them: the headless
 /// runner's scenarios in its one loader, the client's in `SimHost::install`,
 /// and a staged player save in `StagedPlayerSave::load`, which takes them so
@@ -77,6 +77,7 @@ pub fn sim_drivers() -> SimDrivers {
     SimDrivers {
         commander: Some(vera20k_sim_commander::driver()),
         ext: Some(vera20k_sim_ext::driver()),
+        teams: Some(vera20k_sim::sim::team_script_vm::driver()),
     }
 }
 

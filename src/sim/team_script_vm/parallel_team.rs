@@ -408,6 +408,7 @@ mod tests {
     fn recruit_index_groups_types_respects_group_overrides_and_invalidates() {
         let rules = team_rules();
         let mut sim = rival_arena(&rules, 0x91);
+        crate::sim::team_script_vm::attach(&mut sim);
         let m1 = sim
             .spawn_object("MTNK", "Americans", 8, 8, 0, &rules)
             .unwrap();
@@ -558,7 +559,8 @@ mod tests {
     #[test]
     fn empty_team_pass_prep_is_valid_and_detached() {
         let rules = team_rules();
-        let sim = rival_arena(&rules, 0x92);
+        let mut sim = rival_arena(&rules, 0x92);
+        crate::sim::team_script_vm::attach(&mut sim);
         let dummy = sim.effective_shared_cell_dummy();
         let view = TeamPrepView {
             playfield_bounds: sim.playfield_bounds(),
@@ -610,6 +612,7 @@ mod tests {
 
         let rules = team_rules();
         let mut sim = rival_arena(&rules, 0x93);
+        crate::sim::team_script_vm::attach(&mut sim);
         let e1_a = sim
             .spawn_object("E1", "Russians", 16, 16, 0, &rules)
             .unwrap();
@@ -782,6 +785,7 @@ mod tests {
 
         let rules = team_rules();
         let mut sim = rival_arena(&rules, 0x94);
+        crate::sim::team_script_vm::attach(&mut sim);
         let e1_a = sim
             .spawn_object("E1", "Russians", 16, 16, 0, &rules)
             .unwrap();
@@ -987,6 +991,7 @@ mod tests {
         };
 
         let mut sim = rival_arena(rules, seed);
+        crate::sim::team_script_vm::attach(&mut sim);
         let members: Vec<u64> = (0..count)
             .map(|index| {
                 let (x, y) = (8 + index % 8 * 2, 8 + index / 8 * 2);

@@ -25,6 +25,7 @@ fn scene(kind: &str, teams: u16, script: &[(i32, i32)]) -> (Simulation, RuleSet,
     ))
     .unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1302);
+    crate::sim::team_script_vm::attach(&mut sim);
     let waypoint = crate::map::waypoints::Waypoint {
         index: 11,
         rx: 30,

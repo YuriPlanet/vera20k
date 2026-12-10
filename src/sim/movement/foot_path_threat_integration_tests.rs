@@ -80,6 +80,7 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
     let (mut sim, rules, registry) = crate::sim::world::entry_test_fixture::fixture_with_rules(
         "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=400\nSpeed=6\nSpeedType=Track\nMovementZone=Normal\nThreatPosed=100\nLocomotor={4A582741-9839-11D1-B709-00A024DDAFD1}\n",
     );
+    crate::sim::team_script_vm::attach(&mut sim);
     let american = sim.interner.intern("Americans");
     let russian = sim.interner.intern("Russians");
     for owner in [american, russian] {
@@ -191,6 +192,7 @@ fn live_avoid_threats_membership_reads_admitted_house_grid_through_search_and_sn
         .collect::<Vec<_>>();
     let bytes = GameSnapshot::save(&sim, 0, 0, "AvoidThreats Move prestate", 0);
     let mut restored = GameSnapshot::load(&bytes).unwrap().sim;
+    crate::sim::team_script_vm::attach(&mut restored);
     restored.restore_after_snapshot_load().unwrap();
     restored.rebuild_caches_after_load(
         terrain,

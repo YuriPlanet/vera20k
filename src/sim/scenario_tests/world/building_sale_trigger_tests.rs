@@ -223,6 +223,8 @@ fn campaign_scene(map_name: &str, remove_home: bool) -> HeadlessScenario {
         assert_eq!((map.header.width, map.header.height), (65, 120));
         assert_eq!(post.opening_view_cell, Some((92, 92)));
     }
+    // The campaign's triggers create teams.
+    crate::sim::team_script_vm::attach(&mut sim);
     sim.session.publish_started();
     sim.hash_state_every(std::num::NonZeroU64::new(10_000).unwrap());
     HeadlessScenario {

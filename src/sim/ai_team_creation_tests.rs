@@ -134,6 +134,7 @@ fn selector_fixture(row: &Value) -> SelectorFixture {
     rules.general.total_ai_team_cap = dwords(&row["cap"]);
     rules.general.maximum_ai_defensive_teams = dwords(&row["max_defense"]);
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     sim.session_mut_for_test()
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     let owner = sim.interner_mut_for_test().intern("H0");
@@ -509,6 +510,7 @@ fn the_team_block_matches_the_original() {
         let mut rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
         rules.general.team_delays = dwords(&row["delays"]);
         let mut sim = Simulation::new();
+        crate::sim::team_script_vm::attach(&mut sim);
         sim.session_mut_for_test().set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(
                 dword(&row["game_mode"]) != 0,
@@ -590,6 +592,7 @@ fn npatch_uses_the_ares_side_mapping_without_ares() {
 fn a_non_finite_saved_weight_draws_as_zero() {
     let rules = RuleSet::from_ini(&IniFile::from_str("")).unwrap();
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     let owner = sim.interner_mut_for_test().intern("H0");
     let [broken, kept, broken_team, kept_team] = ["BROKEN", "KEPT", "BROKENTEAM", "KEPTTEAM"]
         .map(|name| sim.interner_mut_for_test().intern(name));
@@ -632,6 +635,7 @@ fn a_vera_ai_house_restarts_on_its_own_team_delays() {
     assert_ne!(vera, 2000, "VERA AI sets its own TeamDelays");
     for (profile, delay) in [(AiProfile::Original, 2000), (AiProfile::Vera, vera)] {
         let mut sim = Simulation::new();
+        crate::sim::team_script_vm::attach(&mut sim);
         sim.session_mut_for_test().set_game_mode(
             crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true),
         );

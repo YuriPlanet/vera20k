@@ -606,6 +606,7 @@ fn house_directive_self_control_and_retained_selector_keep_native_state_writes()
 #[test]
 fn house_directive_target_kind_reaches_first_own_team_threat_scan_and_real_super_launch() {
     let (mut sim, rules, registry, houses) = scene();
+    crate::sim::team_script_vm::attach(&mut sim);
     let leader = sim.spawn_object("TANK", "H0", 15, 15, 0, &rules).unwrap();
     let enemy = sim.spawn_object("TANK", "H1", 17, 15, 0, &rules).unwrap();
     let other = sim.spawn_object("TANK", "H2", 16, 15, 0, &rules).unwrap();

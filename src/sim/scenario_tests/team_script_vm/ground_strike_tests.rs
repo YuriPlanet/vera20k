@@ -108,6 +108,7 @@ fn retail_soviet_tank_team_completes_its_stock_attack_script() {
     launch.options.crates = false;
     launch.options.super_weapons = false;
     let mut scene = load_session(&root, name, 0x5EED_0001, launch).unwrap();
+    crate::sim::team_script_vm::attach(&mut scene.runtime.simulation);
     let sim = &mut scene.runtime.simulation;
     let rules = &scene.runtime.resources.rules;
     let owner = Simulation::scenario_house_named(&sim.houses, "Computer").unwrap();

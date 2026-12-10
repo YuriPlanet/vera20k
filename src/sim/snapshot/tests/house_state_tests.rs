@@ -241,6 +241,7 @@ fn gsi_04_05_base_plan_and_building_facts_roundtrip_current_snapshot() {
 #[test]
 fn gsi_04_05_house_and_techno_base_defense_state_roundtrip_with_hash() {
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     let owner = sim.interner.intern("Computer1");
     let mut house = crate::sim::house_state::HouseState::new(owner, 0, None, false, 10_000, 10);
     house.strategy_emergency_mut().set_state_four();
@@ -368,7 +369,8 @@ fn gsi_04_05_house_and_techno_base_defense_state_roundtrip_with_hash() {
         GameSnapshot::read_header(&bytes).unwrap().layout,
         super::snapshot_layout()
     );
-    let restored = GameSnapshot::load(&bytes).expect("v102 snapshot").sim;
+    let mut restored = GameSnapshot::load(&bytes).expect("v102 snapshot").sim;
+    crate::sim::team_script_vm::attach(&mut restored);
     let emergency = restored.houses[&owner].strategy_emergency();
     assert_eq!(emergency.mode(), 4);
     assert!(emergency.all_to_hunt_bias());
@@ -1094,6 +1096,7 @@ fn a_saved_task_force_past_the_team_slots_is_refused() {
         TASK_FORCE_SLOTS, TeamMemberTypeIdentity, TeamTaskForceDefinition, TeamTaskForceEntry,
     };
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     let entry = TeamTaskForceEntry {
         member_type: TeamMemberTypeIdentity {
             category: crate::rules::object_type::ObjectCategory::Infantry,

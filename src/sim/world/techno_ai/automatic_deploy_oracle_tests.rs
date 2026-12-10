@@ -272,6 +272,7 @@ fn retail_gi_and_guardian_gi_deploy_then_team_move_in_bound_runtime() {
         15
     );
     let mut sim = Simulation::with_seed(31);
+    crate::sim::team_script_vm::attach(&mut sim);
     sim.session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
     // A normal game: its unit totals keep the buildingless Houses undefeated.

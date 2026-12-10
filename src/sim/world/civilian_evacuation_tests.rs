@@ -37,6 +37,7 @@ fn reload(sim: &Simulation, rules: &RuleSet, overlays: &OverlayTypeRegistry) -> 
     let mut loaded = GameSnapshot::load_validated(&bytes, 0, 0, sim.session.map_name())
         .unwrap()
         .sim;
+    crate::sim::team_script_vm::attach(&mut loaded);
     retain_process_state_for_load(
         &mut loaded.substrate.raw_cell_occupation,
         &mut loaded.session,
@@ -100,6 +101,7 @@ fn full_aircraft_evacuates_the_civilian_passenger_house_after_save_and_polling()
         TeamAiIniRegistry::load_retail(&assets, &map.ini, RulePolicy::stock_multiplayer()).unwrap();
     for survivor in [false, true] {
         let mut sim = crate::sim::arena_fixture::rival_arena(rules, 0x4CD510);
+        crate::sim::team_script_vm::attach(&mut sim);
         intern_rule_type_ids(&mut sim.interner, rules);
         resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
         set_playfield_bounds_for_test(

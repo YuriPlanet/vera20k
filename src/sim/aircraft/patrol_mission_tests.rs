@@ -430,6 +430,7 @@ fn spent_patrol_flies_home_lands_reloads_and_guards() {
 fn patrol_initialization_updates_the_team_through_its_target_owner() {
     use crate::sim::team_script_vm::TeamTarget;
     let (mut sim, rules, plane) = scene();
+    crate::sim::team_script_vm::attach(&mut sim);
     let wing = sim
         .spawn_object("ORCA", "Americans", 11, 10, 0, &rules)
         .unwrap();
@@ -500,6 +501,7 @@ fn team_do_mission_25_reaches_patrol_dispatch_and_enters_idle() {
     use crate::rules::team_ai_ini::TeamAiDefinitionSource;
     use crate::sim::team_script_vm::{TeamScriptAction, TeamScriptDefinition};
     let (mut sim, rules, plane) = scene();
+    crate::sim::team_script_vm::attach(&mut sim);
     sim.assign_aircraft_destination(plane, None, &rules, &mut FrameEffects::default());
     sim.substrate
         .mission_assign_exact(plane, MissionId::from_known(MissionType::Guard), 0)

@@ -58,6 +58,9 @@ mod team_array;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use roster::TeamRosterVmForTest;
+#[cfg(any(test, feature = "test-support"))]
+pub use roster::attach;
+pub use roster::driver;
 
 /// The methods the team scripts add to the world: each team's update, the
 /// script actions, recruiting and reinforcements.
@@ -1871,6 +1874,8 @@ pub(crate) fn join_team_for_test(
     suicide: bool,
     aggressive: bool,
 ) -> u64 {
+    // A world with a team in it has the team scripts.
+    attach(sim);
     let first = sim.entities().get(members[0]).unwrap();
     let owner = first.owner();
     let member_type = member_type_identity(first);
@@ -1915,6 +1920,8 @@ pub(crate) fn join_team_for_test(
     teams.create_team_from_type(owner, team_type_id, &candidates, 0)
 }
 
+#[cfg(all(test, tests_sim_t_z))]
+mod dormant_tests;
 #[cfg(all(test, tests_sim_t_z))]
 mod group_recruitment_tests;
 #[cfg(all(test, tests_sim_t_z))]

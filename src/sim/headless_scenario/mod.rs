@@ -20,7 +20,7 @@
 //! **Modules and drivers.** Every load takes the [`ScenarioPlugins`] of the crates above
 //! `vera20k-sim`: the simulation modules prepared with the rules and the drivers the
 //! world runs with. `vera20k-headless` passes both; this crate's own tests load with
-//! neither ([`driverless`]).
+//! no module and only the drivers this crate holds ([`driverless`]).
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod bridge_test_evidence;
@@ -1251,9 +1251,11 @@ pub trait ScenarioModules: ExtRulesHook {
     ) -> Result<(), String>;
 }
 
-/// No module and no driver: `vera20k-sim`'s own tests and test scenes, which
-/// cannot link the crates above. Their scenes have no module and no VERA AI
-/// house; a test that needs either runs in `vera20k-headless`.
+/// No module and no driver of a crate above: `vera20k-sim`'s own tests and
+/// test scenes, which cannot link those crates. Their scenes have no module
+/// and no VERA AI house; a test that needs either runs in `vera20k-headless`.
+/// The team scripts, which this crate holds, are attached: a match's computer
+/// houses form and run their teams.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) struct NoPlugins;
 
@@ -1279,6 +1281,7 @@ impl ScenarioPlugins for NoPlugins {
         SimDrivers {
             commander: None,
             ext: None,
+            teams: Some(crate::sim::team_script_vm::driver()),
         }
     }
 }
@@ -2236,6 +2239,7 @@ mod retail_construction_tests {
 
         let (mut scenario, _) =
             retail_battle(|_| {}, &[(LaunchCountry::Yuri, AiDifficulty::Normal)]);
+        crate::sim::team_script_vm::attach(&mut scenario.runtime.simulation);
         for _ in 0..1500 {
             scenario.tick();
         }
@@ -2437,6 +2441,7 @@ mod retail_construction_tests {
 
         let (mut scenario, _) =
             retail_battle(|_| {}, &[(LaunchCountry::Russia, AiDifficulty::Normal)]);
+        crate::sim::team_script_vm::attach(&mut scenario.runtime.simulation);
         for _ in 0..1500 {
             scenario.tick();
         }

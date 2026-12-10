@@ -1,14 +1,53 @@
 //! The drivers the crates above `vera20k-sim` plug into a match.
 
+use crate::rules::overlay_types::OverlayTypeRegistry;
+use crate::rules::ruleset::RuleSet;
 use crate::sim::commander_bridge::CommanderTickFn;
 use crate::sim::ext_state::ExtDriverVTable;
+use crate::sim::intern::InternedId;
+use crate::sim::teams::{SavedTeams, TeamDefinitions, TeamRoster};
+use crate::sim::world::{FrameEffects, Simulation};
+
+/// The team scripts, as the world reaches them: the roster they keep the live
+/// teams in, and the passes that run every team, form a house's new teams and
+/// bring a trigger's reinforcements. A world without them keeps its team
+/// definitions and a save's teams ([`crate::sim::teams::DormantTeams`]) and
+/// runs no team.
+pub struct TeamDriver {
+    /// The scripts' roster over these definitions and a save's live teams.
+    /// Fails when the saved teams do not restore.
+    pub roster: fn(
+        TeamDefinitions,
+        Option<&SavedTeams>,
+    ) -> Result<Box<dyn TeamRoster>, crate::util::save_codec::Error>,
+    /// Every live team's update for the frame.
+    pub team_pass:
+        fn(&mut Simulation, &RuleSet, Option<&OverlayTypeRegistry>, &mut FrameEffects<'_>),
+    /// One house's team creation for the frame.
+    pub team_creation: fn(&mut Simulation, &RuleSet, InternedId, &mut FrameEffects<'_>),
+    /// A trigger's reinforcement team of this type at this waypoint: whether
+    /// the action succeeded, and the cell its recent event names.
+    pub reinforcements: TeamReinforcementFn,
+    /// The same by chronoshift.
+    pub chrono_reinforcements: TeamReinforcementFn,
+}
+
+/// A trigger's reinforcement entry ([`TeamDriver::reinforcements`]).
+pub type TeamReinforcementFn = fn(
+    &mut Simulation,
+    InternedId,
+    i32,
+    &RuleSet,
+    Option<&OverlayTypeRegistry>,
+    &mut FrameEffects<'_>,
+) -> (bool, Option<(i16, i16)>);
 
 /// The drivers of the crates above `vera20k-sim` that run a match: VERA AI's
-/// commander think (`vera20k-sim-commander`) and the simulation module host
-/// (`vera20k-sim-ext`). A world without them runs its VERA AI commanders
-/// idle and cannot restore saved modules.
+/// commander think (`vera20k-sim-commander`), the simulation module host
+/// (`vera20k-sim-ext`) and the team scripts. A world without them runs its
+/// VERA AI commanders idle, cannot restore saved modules and runs no team.
 ///
-/// `vera20k_core::sim_drivers()` gives both. Every way a match starts or
+/// `vera20k_core::sim_drivers()` gives them all. Every way a match starts or
 /// loads passes them on: the headless scenario loader, the client's
 /// `SimHost::install`, and [`StagedPlayerSave::load`], which takes them so
 /// the restore can re-create the save's modules. Only `vera20k-sim`'s own
@@ -21,6 +60,8 @@ pub struct SimDrivers {
     pub commander: Option<CommanderTickFn>,
     /// The simulation module host.
     pub ext: Option<&'static ExtDriverVTable>,
+    /// The team scripts.
+    pub teams: Option<&'static TeamDriver>,
 }
 
 impl SimDrivers {
@@ -29,5 +70,6 @@ impl SimDrivers {
     pub(crate) const NONE: Self = Self {
         commander: None,
         ext: None,
+        teams: None,
     };
 }

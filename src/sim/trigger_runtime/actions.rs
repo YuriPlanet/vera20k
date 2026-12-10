@@ -1,7 +1,6 @@
 //! Trigger action execution: TAction's House selection and helpers, the
 //! talk bubble, and `execute_live_trigger_action`, the per-kind action body.
 
-use crate::sim::team_script_vm::passes::SimTeamReinforcements;
 use super::{
     ACTION_ANNOUNCE_LOSE, ACTION_ANNOUNCE_WIN, ACTION_CENTER_CAMERA,
     ACTION_CHANGE_VISIBLE_MAP_AREA, ACTION_CLEAR_ALTERNATE_BASE, ACTION_CLEAR_GLOBAL,
@@ -1400,23 +1399,14 @@ impl Simulation {
                 //1076DF672..6DF698 shares the same resolved Team/+44 gate,
                 //then calls chrono65EC30 instead of ordinary65D8E0. Only -1
                 //is rejected, not every signed negative (original execution).
-                let (result, recent_event) = if action.kind == 107 {
-                    self.spawn_chrono_team_reinforcements(
-                        team_id,
-                        waypoint,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    )
-                } else {
-                    self.spawn_team_reinforcements(
-                        team_id,
-                        waypoint,
-                        rules,
-                        overlay_registry,
-                        frame_effects,
-                    )
-                };
+                let (result, recent_event) = self.team_reinforcements(
+                    action.kind == 107,
+                    team_id,
+                    waypoint,
+                    rules,
+                    overlay_registry,
+                    frame_effects,
+                );
                 if let Some(cell) = recent_event {
                     effects.push(TriggerEffect::RecentEventCell { cell });
                 }

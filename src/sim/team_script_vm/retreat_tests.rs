@@ -41,6 +41,7 @@ fn retail_guard_retreat(ramp: bool) {
         RulePolicy::stock_multiplayer(),
     );
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1302);
+    crate::sim::team_script_vm::attach(&mut sim);
     let owner = sim.interner_mut_for_test().intern("Americans");
     sim.houses_mut_for_test()
         .insert_for_test(crate::sim::house_state::HouseState::new(
@@ -167,6 +168,7 @@ fn snapshot_copy(
     let mut restored = GameSnapshot::load_validated(&bytes, 0, 0, sim.session().map_name())
         .unwrap()
         .sim;
+    crate::sim::team_script_vm::attach(&mut restored);
     restored
         .retain_player_load_process_for_test(crate::sim::world::SnapshotProcessState::Live(sim));
     restored.restore_after_snapshot_load().unwrap();
@@ -274,6 +276,7 @@ fn retreat_building_selection_matches_original_controls() {
     let corpus = crate::test_fixture::json("tools/team_retreat.json");
     for row in corpus["selections"].as_array().unwrap() {
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 1302);
+        crate::sim::team_script_vm::attach(&mut sim);
         sim.session_mut_for_test().set_binary_frame_for_test(100);
         let owner = sim.interner_mut_for_test().intern("Russians");
         let mut members = Vec::new();

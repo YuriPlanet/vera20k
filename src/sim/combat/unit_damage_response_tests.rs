@@ -171,6 +171,7 @@ fn computer_crusher_charges_a_crushable_attacker() {
     };
     let charge = |damage: i32, setup: &dyn Fn(&mut Simulation, u64, u64) -> u64| {
         let mut sim = arena(&rules);
+        crate::sim::team_script_vm::attach(&mut sim);
         let rhino = spawn(&mut sim, &rules, "HTNK", "Russians", (10, 10));
         let gi = spawn(&mut sim, &rules, "E1", "Americans", (11, 10));
         let source = setup(&mut sim, rhino, gi);

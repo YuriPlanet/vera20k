@@ -748,6 +748,7 @@ fn retail_infantry_postlude_hunts_and_idles() {
                 if team {
                     let owner = victim.owner();
                     let script = sim.interner.intern("Script");
+                    crate::sim::team_script_vm::attach(sim);
                     sim.team_script_vm
                         .vm_mut()
                         .create_team(owner, script, vec![ids[0]], 0);

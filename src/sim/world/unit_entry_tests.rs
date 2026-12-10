@@ -629,6 +629,7 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
                 });
         }
         if let Some(team) = input.get("team") {
+            crate::sim::team_script_vm::attach(&mut sim);
             let script_id = sim.intern("ENTRY_TEAM_SCRIPT");
             sim.team_script_vm.vm_mut().register_script(
                 crate::sim::team_script_vm::TeamScriptDefinition {
@@ -649,6 +650,8 @@ fn compare_rows(json: &str, expected_count: usize, repair_projection: bool) {
             let mut state = serde_json::to_value(&sim.team_script_vm).unwrap();
             state["teams"][id.to_string()]["cursor"] = team["cursor"].clone();
             sim.team_script_vm = serde_json::from_value(state).unwrap();
+            // The edited teams are read back as a save's: the scripts take them over.
+            crate::sim::team_script_vm::attach(&mut sim);
         }
         let mut ids = Vec::new();
         for (index, node) in input["objects"]

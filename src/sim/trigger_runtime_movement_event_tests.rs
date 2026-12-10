@@ -524,6 +524,7 @@ fn twelve_original_team_predicates_keep_type_head_leaving_house_and_persistence_
     ];
     for &(teams, wanted, house, raised, bypass, mut persistence, result, after) in cases {
         let (mut sim, rules, _, houses) = event_ingress_fixture();
+        crate::sim::team_script_vm::attach(&mut sim);
         let raw = wanted.map_or_else(|| "23,0,999".to_owned(), |name| format!("23,1,{name}"));
         let (_, live) = install(&mut sim, &rules, &raw);
         for &(name, head, leaving) in teams {
@@ -691,6 +692,7 @@ fn fourteen_original_near_waypoint_distance_controls_reuse_the_numeric_owner() {
 #[test]
 fn empty_leaving_team_recalc_raises_before_destruction_and_cleans_one_shot_tags() {
     let (mut sim, rules, registry, houses) = event_ingress_fixture();
+    crate::sim::team_script_vm::attach(&mut sim);
     let (tag, _) = install(&mut sim, &rules, "23,1,MATCH");
     let id = team(&mut sim, &rules, houses[0], Some("MATCH"), false, true);
     assert!(sim.team_script_vm.vm().team(id).is_some());

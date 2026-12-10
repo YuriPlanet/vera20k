@@ -188,6 +188,7 @@ fn shared_team_waypoint_predicate_matches_original_exits_and_dummy_writes() {
     for row in rows("waypoint", 14) {
         let input = &row["input"];
         let mut sim = Simulation::with_seed(31);
+        crate::sim::team_script_vm::attach(&mut sim);
         let owner = sim.interner_mut_for_test().intern("OWNER");
         let script = sim.interner_mut_for_test().intern("SCRIPT");
         let index = input["index"].as_u64().unwrap_or(7) as u32;
@@ -274,6 +275,7 @@ fn flash_team_type_matches_original_member_writes_across_houses() {
     {
         let input = &row["input"];
         let mut sim = Simulation::new();
+        crate::sim::team_script_vm::attach(&mut sim);
         let owners = [
             sim.interner_mut_for_test().intern("OWNER0"),
             sim.interner_mut_for_test().intern("OWNER1"),
@@ -359,6 +361,7 @@ fn script50_uses_the_existing_signed_flash_owner_and_original_countdown() {
     for row in rows("elite_flash", 21) {
         let input = &row["input"];
         let mut sim = Simulation::new();
+        crate::sim::team_script_vm::attach(&mut sim);
         let owner = sim.interner_mut_for_test().intern("OWNER");
         let script = sim.interner_mut_for_test().intern("SCRIPT");
         sim.team_script_vm_mut()
@@ -462,6 +465,7 @@ pub(crate) fn reinforcement_world(
     input: &Value,
 ) -> Simulation {
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(sim.interner_mut_for_test(), rules);
     sim.resolve_type_handles(rules);
     // Native crop's selected ordinary cells are level4/slope0/Road1.
@@ -743,6 +747,7 @@ fn ares_droppod_reinforcement_carrier_is_the_countrys_paradrop_plane() {
         .find(|row| row["case_kind"] == "droppod_transport")
         .unwrap();
     let mut sim = reinforcement_world(&rules, &terrain_rules, &row["input"]);
+    crate::sim::team_script_vm::attach(&mut sim);
     let team_type = sim.interner().get("TT").unwrap();
     assert!(
         sim.spawn_team_reinforcements(
@@ -1055,6 +1060,7 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
     for row in rows {
         let input = &row["input"];
         let mut sim = reinforcement_world(&rules, &terrain_rules, input);
+        crate::sim::team_script_vm::attach(&mut sim);
         *sim.native_unique_ids_mut_for_test() = Some(NativeUniqueIdCursor::test_at_current_value(
             int(&row["id_before"]) as u32,
         ));
@@ -1223,6 +1229,7 @@ fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
     for row in rows("reinforcement", 10) {
         let input = &row["input"];
         let mut sim = reinforcement_world(&rules, &terrain_rules, input);
+        crate::sim::team_script_vm::attach(&mut sim);
         *sim.native_unique_ids_mut_for_test() = Some(NativeUniqueIdCursor::test_at_current_value(
             int(&row["id_before"]) as u32,
         ));
@@ -1376,6 +1383,7 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
             int(&prior[0]["rating"]),int(&prior[1]["rating"]),
         ))).unwrap();
         let mut sim = Simulation::new();
+        crate::sim::team_script_vm::attach(&mut sim);
         intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
         sim.resolve_type_handles(&rules);
         let owner = sim.interner_mut_for_test().intern("OWNER");

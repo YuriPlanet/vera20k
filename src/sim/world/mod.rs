@@ -280,6 +280,8 @@ pub use lifecycle_tests::common_raw_terrain_cell as common_raw_test_terrain_cell
 #[cfg(all(test, tests_sim_world_c_o))]
 mod overlay_explodes_tests;
 #[cfg(all(test, tests_sim_world_t_z))]
+mod team_entries_tests;
+#[cfg(all(test, tests_sim_world_t_z))]
 mod team_script_vm_tests;
 #[cfg(all(test, any(tests_sim_world_t_z, tests_sim_trigger)))]
 pub(in crate::sim) mod voxel_meteor_tests;
@@ -1273,6 +1275,9 @@ pub struct Simulation {
     /// serialized or hashed.
     #[serde(skip)]
     commander_driver: crate::sim::commander_bridge::CommanderDriverSlot,
+    /// Attached team scripts, never serialized or hashed.
+    #[serde(skip)]
+    team_driver: Option<&'static crate::sim::drivers::TeamDriver>,
     /// Attached Wasm extension module driver (`vera20k-sim-ext`), never
     /// serialized or hashed.
     #[serde(skip)]
@@ -2186,7 +2191,8 @@ impl SyncedWorld {
 
 impl Simulation {
     /// Plug in the drivers of the crates above (`vera20k_core::sim_drivers()`):
-    /// VERA AI's commander think and the simulation module host.
+    /// VERA AI's commander think, the simulation module host and the team
+    /// scripts.
     pub fn attach_drivers(&mut self, drivers: crate::sim::drivers::SimDrivers) {
         if let Some(tick) = drivers.commander {
             self.commander_driver.attach(tick);
@@ -2194,6 +2200,30 @@ impl Simulation {
         if let Some(vtable) = drivers.ext {
             self.attach_ext_driver(vtable);
         }
+        if let Some(teams) = drivers.teams {
+            self.team_driver = Some(teams);
+            // A save whose teams do not restore keeps the stand-in here: the
+            // load's restore asks again and refuses the save, and until the
+            // scripts hold the teams no team code runs.
+            if let Err(error) = self.wake_teams() {
+                log::error!("the team scripts refuse this world's saved teams: {error}");
+            }
+        }
+    }
+
+    /// Hand the stand-in roster's definitions and saved teams to the attached
+    /// team scripts, whose roster replaces it. Nothing without the scripts,
+    /// or once their roster is in place.
+    pub(crate) fn wake_teams(&mut self) -> Result<(), crate::util::save_codec::Error> {
+        let Some(driver) = self.team_driver else {
+            return Ok(());
+        };
+        let Some(dormant) = crate::sim::teams::DormantTeams::of(&*self.team_script_vm) else {
+            return Ok(());
+        };
+        let (definitions, saved) = dormant.clone().into_parts();
+        self.team_script_vm = (driver.roster)(definitions, saved.as_ref())?;
+        Ok(())
     }
 
     /// Run VERA AI commanders due this frame through the attached driver.

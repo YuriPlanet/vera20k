@@ -242,6 +242,7 @@ pub(super) fn campaign_scene(
     let roster =
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(0x580BC0);
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     intern_rule_type_ids(&mut sim.interner, &rules);
     sim.resolve_type_handles(&rules);

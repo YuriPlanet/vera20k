@@ -33,6 +33,7 @@ fn script42_and_class_turns_match_original_controls() {
     for row in corpus.as_array().unwrap() {
         let rules = RuleSet::from_ini(&IniFile::empty()).unwrap();
         let mut sim = Simulation::with_seed(0x6EDCA0);
+        crate::sim::team_script_vm::attach(&mut sim);
         let ids: Vec<_> = row["members"]
             .as_array()
             .unwrap()

@@ -200,6 +200,7 @@ fn a_useless_harvester_contact_is_sold_to_its_current_ai_owner() {
     else {
         return;
     };
+    crate::sim::team_script_vm::attach(&mut sim);
     let americans = sim.interner.get("Americans").unwrap();
     let russians = sim.interner.get("Russians").unwrap();
     let old_owner_credits = sim.houses[&americans].economy().credits();

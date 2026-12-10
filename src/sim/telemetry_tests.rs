@@ -145,6 +145,7 @@ fn profiled_frames_preserve_gameplay_and_reset_only_at_observer_transitions() {
 #[test]
 fn roster_keeps_identical_names_in_distinct_categories_and_reads_team_flags() {
     let mut sim = Simulation::with_seed(83);
+    crate::sim::team_script_vm::attach(&mut sim);
     let owner = sim.interner.intern("Americans");
     let kind = sim.interner.intern("SharedName");
     let script = sim.interner.intern("Script");

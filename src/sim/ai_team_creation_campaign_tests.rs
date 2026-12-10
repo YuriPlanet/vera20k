@@ -27,6 +27,7 @@ fn campaign(difficulty: i32) -> (Simulation, RuleSet, InternedId, InternedId) {
     let map = IniFile::from_str("[AITriggerTypesEnable]\nA=yes\n");
     let registry = TeamAiIniRegistry::from_sources(&fixed, &map, RulePolicy::stock_campaign());
     let mut sim = Simulation::with_seed(0xA11CE);
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
     sim.resolve_type_handles(&rules);
@@ -157,6 +158,7 @@ fn campaign_without_a_factory_creates_recruits_and_finishes_after_reload() {
     let mut loaded = GameSnapshot::load_validated(&bytes, 0, 0, sim.session().map_name())
         .unwrap()
         .sim;
+    crate::sim::team_script_vm::attach(&mut loaded);
     loaded.restore_after_snapshot_load().unwrap();
     crate::sim::arena_fixture::flat_ground(&mut loaded, &rules);
     // Native load resets Scenario RNG and discards active planning tokens
@@ -274,6 +276,7 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
     let roster =
         crate::map::houses::parse_house_roster(&map.ini, &rules.color_schemes, Some(&rules));
     let mut sim = Simulation::with_seed(31);
+    crate::sim::team_script_vm::attach(&mut sim);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     crate::sim::scenario_bootstrap::initialize_map_roster_houses(
         &mut sim,
@@ -367,6 +370,7 @@ fn ares_team_factory_admission_honours_the_entry_count_build_limit() {
             RulePolicy::stock_campaign(),
         );
         let mut sim = Simulation::with_seed(0x50965E);
+        crate::sim::team_script_vm::attach(&mut sim);
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
         intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
         sim.resolve_type_handles(&rules);

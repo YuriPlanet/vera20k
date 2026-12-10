@@ -416,6 +416,7 @@ fn damage_gates_match_original_execution() {
         let owner = victim.owner();
         let type_ref = victim.type_ref();
         let mut sim = sim_with(victim);
+        crate::sim::team_script_vm::attach(&mut sim);
         let mut house = HouseState::new(owner, 0, None, flag("human", false), 0, 10);
         house.set_player_control_for_test(flag("player_control", false));
         sim.houses.register(house);

@@ -776,12 +776,6 @@ impl From<TeamScriptVm> for Box<dyn TeamRoster> {
     }
 }
 
-impl Default for Box<dyn TeamRoster> {
-    fn default() -> Self {
-        Box::<TeamScriptVm>::default()
-    }
-}
-
 // The team scripts save as any roster does, from their definitions and
 // saved record (`sim::teams`), and are read back over what a save holds.
 impl Serialize for TeamScriptVm {
@@ -801,8 +795,37 @@ impl<'de> Deserialize<'de> for TeamScriptVm {
     }
 }
 
-impl<'de> Deserialize<'de> for Box<dyn TeamRoster> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        TeamScriptVm::deserialize(deserializer).map(Self::from)
-    }
+/// Plug the team scripts into `sim`, as `vera20k_core::sim_drivers()` does
+/// with every driver, for a test that needs live teams.
+#[cfg(any(test, feature = "test-support"))]
+pub fn attach(sim: &mut crate::sim::world::Simulation) {
+    sim.attach_drivers(crate::sim::drivers::SimDrivers {
+        commander: None,
+        ext: None,
+        teams: Some(driver()),
+    });
+}
+
+/// The team scripts' driver.
+pub fn driver() -> &'static crate::sim::drivers::TeamDriver {
+    static DRIVER: crate::sim::drivers::TeamDriver = crate::sim::drivers::TeamDriver {
+        roster: |definitions, saved| {
+            TeamScriptVm::attach(definitions, saved).map(|vm| Box::new(vm) as Box<dyn TeamRoster>)
+        },
+        team_pass: |sim, rules, registry, effects| {
+            super::passes::SimTeamAi::team_ai_pass(sim, rules, registry, effects)
+        },
+        team_creation: crate::sim::ai_team_creation::update_team_creation,
+        reinforcements: |sim, team_type, waypoint, rules, registry, effects| {
+            super::passes::SimTeamReinforcements::spawn_team_reinforcements(
+                sim, team_type, waypoint, rules, registry, effects,
+            )
+        },
+        chrono_reinforcements: |sim, team_type, waypoint, rules, registry, effects| {
+            super::passes::SimTeamReinforcements::spawn_chrono_team_reinforcements(
+                sim, team_type, waypoint, rules, registry, effects,
+            )
+        },
+    };
+    &DRIVER
 }

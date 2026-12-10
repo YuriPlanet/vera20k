@@ -154,6 +154,7 @@ impl Fixture {
             TeamAiIniRegistry::load_retail(&assets, &scenario, RulePolicy::stock_multiplayer())
                 .unwrap();
         let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 0x4DBFD0);
+        crate::sim::team_script_vm::attach(&mut sim);
         if water {
             crate::sim::arena_fixture::flood(&mut sim, &rules, 32, [(14, 10)]);
         }

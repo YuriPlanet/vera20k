@@ -116,6 +116,7 @@ fn authored_team_sets_then_clears_global_to_finish_the_battle() {
     launch.options.crates = false;
     launch.options.shroud = false;
     let mut scene = load_session(&root, name, 0x1234_5678, launch).unwrap();
+    crate::sim::team_script_vm::attach(&mut scene.runtime.simulation);
     let sim = scene.sim();
     let computer =
         crate::sim::world::Simulation::scenario_house_named(&sim.houses, "Computer").unwrap();
@@ -239,6 +240,7 @@ fn authored_team_fire_sale_waits_for_strategy_then_sells_and_hunts() {
         launch.options.crates = false;
         launch.options.shroud = false;
         let mut scene = load_session(&root, name, 0x1234_5678, launch).unwrap();
+        crate::sim::team_script_vm::attach(&mut scene.runtime.simulation);
         let rules = &scene.runtime.resources.rules;
         assert!(rules.object("NAHAND").unwrap().has_factory());
         assert!(rules.has_buildup("NAHAND") && rules.has_buildup("NAPOWR"));

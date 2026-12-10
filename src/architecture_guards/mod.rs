@@ -1601,7 +1601,7 @@ const MAX_PASS_OWNERS: usize = 24;
 /// data what it wants done to what it does not own, and that owner applies it
 /// afterwards), callback given its owners or pin narrowed takes functions off
 /// this count, which only falls.
-const KNOT_COUNT: usize = 465;
+const KNOT_COUNT: usize = 459;
 /// Cold, low-frequency exclusive `&mut Simulation` world orchestrator functions
 /// reached in the object-pass knot under `COLD_WORLD_ORCHESTRATORS`. Ratcheted
 /// alongside [`KNOT_COUNT`] so neither hot nor cold knots can grow silently.
@@ -2306,6 +2306,9 @@ fn object_pass_functions_take_the_owners_they_use() {
     const MODULE_HOST: &str = "the attached `vera20k-sim-ext` driver runs the module's handler, \
                                whose `vera:sim` host imports may read and write any owner of the \
                                world (docs/en/wasm-modules)";
+    const TEAM_SCRIPTS: &str = "the attached team scripts bring a trigger's reinforcement team: \
+                                they build its members, place or chronoshift them and start \
+                                its script, across the world's owners";
     const WHOLE: &[(&str, &str)] = &[
         (
             "sim/ext_state/mod.rs:Simulation::apply_module_offer",
@@ -2315,6 +2318,10 @@ fn object_pass_functions_take_the_owners_they_use() {
         (
             "sim/ext_state/mod.rs:Simulation::raise_module_event",
             MODULE_HOST,
+        ),
+        (
+            "sim/world/team_entries.rs:Simulation::team_reinforcements",
+            TEAM_SCRIPTS,
         ),
     ];
     // Functions that hand the world to code the scan cannot follow, where that

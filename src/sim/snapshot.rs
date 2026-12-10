@@ -940,7 +940,8 @@ impl GameSnapshot {
 
     /// Plug in the drivers of the crates above (`vera20k_core::sim_drivers()`)
     /// before restoring the saved simulation: the restore re-creates the
-    /// save's modules through the module driver.
+    /// save's modules through the module driver, and the team scripts take
+    /// over its teams.
     pub fn attach_drivers(&mut self, drivers: crate::sim::drivers::SimDrivers) {
         self.sim.attach_drivers(drivers);
     }

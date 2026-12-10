@@ -255,6 +255,7 @@ impl Simulation {
             fire_answers: Default::default(),
             commander_profiles: Default::default(),
             commander_driver: Default::default(),
+            team_driver: None,
             ext_driver: Default::default(),
             expiry_listeners: Default::default(),
             path_batch: None,

@@ -63,6 +63,7 @@ impl Fixture {
         )
         .expect("transport action rules");
         let mut sim = Simulation::with_seed(0x6ED200);
+        crate::sim::team_script_vm::attach(&mut sim);
         let owner = sim.interner_mut_for_test().intern("Russians");
         sim.houses_mut_for_test()
             .register(HouseState::new(owner, 1, None, false, 0, 10));
@@ -296,6 +297,7 @@ fn retail_team_ai() -> Option<(RuleSet, Simulation)> {
         RulePolicy::stock_multiplayer(),
     );
     let mut sim = Simulation::new();
+    crate::sim::team_script_vm::attach(&mut sim);
     intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
     sim.resolve_type_handles(&rules);
     sim.install_team_ai_registry(&registry, &rules);
@@ -579,6 +581,7 @@ impl OracleTeam {
             rules.general.stray = int(stray);
         }
         let mut sim = Simulation::with_seed(0x6EF110);
+        crate::sim::team_script_vm::attach(&mut sim);
         let owner = sim.interner_mut_for_test().intern("Russians");
         sim.houses_mut_for_test()
             .register(HouseState::new(owner, 1, None, false, 0, 10));
