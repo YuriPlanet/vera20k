@@ -1,9 +1,20 @@
+---
+layout: default
+title: "Phobos 备用 FLH 发射原点"
+lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Phobos 备用 FLH 发射原点
 
 本功能存在于所有构建中。只要规则或 Art 中出现任一 Phobos 备用 FLH 键，或者
 `[General] Phobos=yes` 打开 Phobos，游戏就会启用它；Phobos 关闭时仍使用原版
-发射原点。相关键分别决定备用偏移跟随炮塔还是车体、单位乘客能否从开顶运输载具
-的端口开火、可选的第六端口，以及单位类型按 burst 选择额外炮塔偏移。
+发射原点（“残留”中列出一项例外）。相关键分别决定备用偏移跟随炮塔还是车体、
+单位乘客能否从开顶运输载具的端口开火、可选的第六端口，以及单位类型按 burst
+选择额外炮塔偏移。
 
 ```ini
 [General]                         ; rulesmd.ini
@@ -51,10 +62,13 @@ Phobos 开启时，普通（非负索引）武器在其类型既不是建筑也�
 原版读取器为每个类型填充 `AlternateFLH0` 到 `AlternateFLH4`；缺失项默认使用
 第一武器的 FLH，而不是零。`AlternateFLH5=` 是单独的可选项：缺失表示没有第六
 端口，存在时即使是 `0,0,0` 也是真实的原点端口。仅读取该键就会打开 Phobos。
+Phobos 之后还会继续读取 `AlternateFLH6`、`AlternateFLH7` 等，直到某个键缺失；
+VERA 只读到 `AlternateFLH5`（见“残留”）。
 
 开顶载具把从车头数起、从 1 开始的货物位置 `k` 映射到端口 `k-1`。因此第六名
-乘客会询问 `AlternateFLH5`；超过第六个位置没有 Phobos 项，仍是原版零 FLH。
-该端口与第零到第四端口使用相同的炮塔/车体判定。
+乘客会询问 `AlternateFLH5`。在 VERA 中，超过第六个的位置仍是原版零 FLH；在
+Phobos 下，若读到了 `AlternateFLH6` 及以后的键，这些位置就使用对应端口。
+第六端口与第零到第四端口使用相同的炮塔/车体判定。
 
 ## `ExtraTurretCount`、`ExtraTurretOffsetN` 与 `BurstPerTurret`
 
@@ -92,10 +106,10 @@ Infantry 乘客不受 `AlternateFLH.ApplyVehicle` 影响，始终使用载具端
 Unit 载具本身也可以位于另一个开顶运输中。Phobos 调用
 `pTransporter->GetFLH(-idx, ...)`，因此会继续经过该载具自己的 `UnitClass`
 覆盖。VERA 遵循同一条链：先看直接载具；当该载具是 Unit 且位于另一个开顶运输
-中、外层载具 `AlternateFLH.ApplyVehicle=yes` 时，转到外层载具。最终端口、位置、
-变换和朝向来自最外层被允许的载具；乘客的瞄准朝向仍来自乘客自己。外层为 `no`
-时停在允许该端口的最内层载具。Infantry 乘客同样递归，因为它的原版 GetFLH
-也会询问运输载具。
+中、外层载具 `AlternateFLH.ApplyVehicle=yes` 时，转到外层载具。向外查找绝不会
+进入为 `no` 的外层载具，即使更外层的载具为 `yes`。最终端口、位置、变换和朝向
+来自最后进入的那层载具；乘客的瞄准朝向仍来自乘客自己。Infantry 乘客同样递归，
+因为它的原版 GetFLH 也会询问运输载具。
 
 ## Burst 奇偶性
 
@@ -114,8 +128,9 @@ Phobos 开启时，备用武器臂和开顶载具端口跳过原版的 burst 奇
 - `Ext/UnitType/Body.cpp` 以 `ExtraTurretCount > 0` 为条件读取编号偏移和
   `BurstPerTurret`；`ApplyTurretOffsetUnit` 在 `TurretOffset` 与
   `ExtraTurretOffsets[turIdx]` 之间选择。
-- `Ext/TechnoType/Body.cpp` 读取 `AlternateFLH0` 到 `AlternateFLH5`；前五项
-  默认使用第一武器 FLH，第六项只在键存在时追加。
+- `Ext/TechnoType/Body.cpp` 总是读取 `AlternateFLH0` 到 `AlternateFLH4`，每项
+  默认使用第一武器 FLH；之后继续读取 `AlternateFLH5`、`AlternateFLH6` 等，
+  直到某个键缺失。GetFLH 钩子会使用读到的每一项。
 - `Ext/Techno/Body.Internal.cpp` 是 `GetFLHAbsoluteCoords`：仅当
   `allowOnTurret && (pType->Turret || !isFoot)` 时应用炮塔矩阵，并在该变换前
   应用选中的多炮塔偏移。
@@ -136,3 +151,15 @@ Phobos 开启时，备用武器臂和开顶载具端口跳过原版的 burst 奇
   三轴炮塔偏移变换。
 - `sim/combat/fire_coord.rs` — 备用武器臂选择、车体空间朝向、第六端口、
   burst/炮塔选择、递归开顶载具端口及聚焦回归测试。
+
+## 残留
+
+- VERA 只读取到 `AlternateFLH5` 为止的备用端口。Phobos 还会继续读取
+  `AlternateFLH6` 及以后的键，直到某个键缺失，因此在 Phobos 下，开顶载具中使用
+  载具端口的第七名及以后的乘客（Infantry 乘客，或载具为
+  `AlternateFLH.ApplyVehicle=yes` 时的 Unit 乘客）会从这些端口开火；在 VERA 中
+  这些乘客仍使用原版零 FLH。
+- Phobos 关闭时，VERA 仍会用已设置的 `AlternateFLH5` 回答端口 5，例如开顶载具
+  的第六名 Infantry 乘客。原版 gamemd 没有第六端口，在此使用零 FLH。这只在
+  `[General] Phobos=no` 或启动设置关闭 Phobos 时出现，因为否则该键本身就会打开
+  Phobos。
