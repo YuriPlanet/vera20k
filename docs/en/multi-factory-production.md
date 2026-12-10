@@ -46,16 +46,28 @@ the same.
   and no Rotate Primary hotkey.
 - Factories become band-selectable (a band that covers any unit selects only
   the units) and T selects the factories of one type.
-
-The computer houses keep stock production, also for the orders a Wasm module
-or a bot seat gives them.
-
 - A lost prerequisite cancels the slots' builds and the waiting orders of
   what can no longer be built, as stock's strip recheck does.
 - An idle factory starts an order whatever `MaximumQueuedObjects=` is; only
   an order that would wait counts against the queue (that many per factory).
 - A product that can never leave its factory is abandoned and refunded, as
   stock's.
+
+## Who it applies to
+
+Only the houses people control, in offline skirmish and campaign games
+(`Simulation::plays_per_factory`: the switch is on and the ordering house is
+human). Computer houses keep stock production in full: skirmish AI, campaign
+houses run by triggers and AI teams, and the orders a Wasm module or a bot
+seat gives. A computer house builds one product per kind at a time, and each
+extra factory of that kind speeds that one line up by `MultipleFactory=`, so
+an AI team that waits for six tanks fills, and attacks, when it does in stock.
+
+Stock AI production asks one line per kind for its next product and has no
+factory selection to scope orders with, and maps, campaigns and AI teams are
+tuned to stock rates: with several factories building at once, those teams
+would fill and attack sooner. Per-factory queues for computer houses would
+need a production policy of their own and balance testing.
 
 ## The bottom bar
 
@@ -100,4 +112,5 @@ give, and selecting only factories switches the sidebar to their tab.
 
 - Offline games only, until the three orders have a VERA event record; a
   network match a map sets the key for orders for ALL.
-- The computer houses do not use per-factory queues.
+- The computer houses do not use per-factory queues (see
+  [Who it applies to](#who-it-applies-to)).
