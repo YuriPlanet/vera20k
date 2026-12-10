@@ -32,5 +32,5 @@ Quelle: `RulesExt` liest `src/Ext/Rules/Body.cpp` (`LoadBeforeTypeData`, Hook 0x
 
 ## Reste
 
-- Die `AI.Power`-Tasten von Phobos und der Stromverbrauch der Einheit (`UnitPowerDrain`) werden nicht portiert. Ohne sie zählt Phobos den Abfluss des Originals und führt den Prüfung des Originals durch, so wie es VERA tut.
+- Die `AI.Power`-Tasten von Phobos werden nicht portiert. Ohne sie zählt Phobos den Abfluss des Originals und führt den Prüfung des Originals durch, so wie es VERA tut. Der Einheitenstromverbrauch ist davon getrennt und steht in [Einheitenstromversorgung](phobos-unit-power.md).
 - `HouseClass::ComputerTakeover` (0x50A5C0) liest auch die Reservemenge. Nur die Nullmodem-Trennung des Originals ruft es auf (0x5F031A), und VERA hat keinen Port davon.

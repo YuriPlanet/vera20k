@@ -955,11 +955,12 @@ pub struct ObjectType {
     /// that precedes an Arctic SHP mutation.
     voxel_image_load: Option<String>,
     pub(crate) voxel_model_slots: super::voxel_model_plan::ModelSlots,
-    /// Signed Power read result for Buildings. Constructor45DEF6/45DEFC
+    /// Signed `Power=` read result. For Buildings, constructor45DEF6/45DEFC
     /// starts output/drain at0;461060..4610A0 passes their reconstructed
     /// signed value to ReadInt5276D0. The existing reached-history reader
-    /// retains that value; power consumers split generation from wrapping
-    /// negated consumption.
+    /// retains that value; building consumers split generation from wrapping
+    /// negated consumption. Phobos' `UnitPowerDrain` also reads it for present
+    /// infantry, vehicles and aircraft.
     /// Source: building_power_status.json reader_controls.
     pub power: i32,
     /// BuildingType `ExtraPower=` output `+0xEE8` and drain `+0xEEC`, the

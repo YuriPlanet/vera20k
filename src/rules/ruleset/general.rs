@@ -1487,6 +1487,11 @@ pub struct GeneralRules {
     /// computer house's yard deploy runs
     /// `HouseClass::MoveGroundForcesToBase @ 0x0050C920` (`0x00739926`).
     pub gather_when_mcv_deploy: bool,
+    /// Phobos `[General] UnitPowerDrain=` (default false): count the
+    /// `[TechnoType] Power=` value of present infantry, vehicles and aircraft
+    /// toward their owner's power. Positive values produce, negative values
+    /// drain; buildings keep their own native `Power=` accounting.
+    pub unit_power_drain: bool,
     /// Phobos `[General] ArtImageSwap=` (default false): a TechnoType's own
     /// ART section `Image=` names its visual SHP/VXL files without changing
     /// the ART keys read from that section.
@@ -2411,6 +2416,7 @@ impl Default for GeneralRules {
             ai_fire_sale_delay: 0,
             ai_all_to_hunt: true,
             gather_when_mcv_deploy: true,
+            unit_power_drain: false,
             art_image_swap: false,
             alternate_flh_on_turret: true,
             alternate_flh_apply_vehicle: false,
@@ -3615,6 +3621,7 @@ impl GeneralRules {
             ai_fire_sale_delay: phobos_read(|| general.read_int("AIFireSaleDelay", 0)),
             ai_all_to_hunt: phobos_read(|| general.read_bool("AIAllToHunt", true)),
             gather_when_mcv_deploy: phobos_read(|| general.read_bool("GatherWhenMCVDeploy", true)),
+            unit_power_drain: phobos_read(|| general.read_bool("UnitPowerDrain", false)),
             art_image_swap: phobos_read(|| general.read_bool("ArtImageSwap", false)),
             alternate_flh_on_turret: phobos_read(|| {
                 general.read_bool("AlternateFLH.OnTurret", defaults.alternate_flh_on_turret)
