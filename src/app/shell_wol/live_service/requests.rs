@@ -178,7 +178,17 @@ pub(super) fn request_service(
             service.begin_logout(Instant::now());
             // The next visit shows the sign-in form, offering the launcher's name.
             state.frontend.launcher_sign_in.signed_out();
-            crate::app::lan_service::close(&state.frontend, &mut state.match_state);
+            let fallback_name = state
+                .frontend
+                .multiplayer_shell_runtime
+                .local_participant()
+                .name;
+            crate::app::lan_service::close(
+                &mut state.match_state.lan_service,
+                state.match_state.live_network.as_mut(),
+                &state.match_state.session,
+                &fallback_name,
+            );
         }
         WolServiceRequest::Chat { line, to } => chat(state, service, line, to, false),
         WolServiceRequest::Emote { text, to } => service.command(

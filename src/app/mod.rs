@@ -94,6 +94,7 @@ pub use input::android_mouse;
 #[cfg(target_os = "android")]
 pub use input::android_stylus;
 pub(crate) mod lan_service;
+pub(crate) mod lan_service_driver;
 pub(crate) mod loading;
 pub(crate) use vera20k_app_leaf::app::lobby_http;
 #[cfg(target_os = "macos")]

@@ -1050,9 +1050,10 @@ impl LiveLanCapture {
                     "LAN transport was already installed"
                 );
                 let config = self.config.as_ref().expect("LAN transport configuration");
+                let build_version = state.platform.network_build_version().to_owned();
                 let mut service = match config.transport {
                     LiveLanTransport::ProductionBroadcast => {
-                        crate::app::lan_service::LanService::open()?
+                        crate::app::lan_service::LanService::open(build_version)?
                     }
                     LiveLanTransport::Explicit { bind, peer } => {
                         let alternate = std::net::SocketAddrV4::new(*bind.ip(), bind.port() + 2);
@@ -1062,6 +1063,7 @@ impl LiveLanCapture {
                                 alternate,
                             },
                             &[peer],
+                            build_version,
                         )?
                     }
                 };

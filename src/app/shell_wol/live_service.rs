@@ -729,12 +729,13 @@ pub(crate) fn online_cleanup_pending(frontend: &FrontendState, match_state: &Mat
         .is_some_and(|spawned| spawned.exit_deadline.is_some() && !spawned.quit);
     spawned_exiting
         || frontend.online_cleanup.pending()
-        || crate::app::lan_service::online_retirement_pending(match_state)
+        || crate::app::lan_service::online_retirement_pending(match_state.lan_service.as_ref())
 }
 
 pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
-    crate::app::lan_service::poll_online_retirement(&mut state.match_state);
-    let relay_pending = crate::app::lan_service::online_retirement_pending(&state.match_state);
+    crate::app::lan_service::poll_online_retirement(&mut state.match_state.lan_service);
+    let relay_pending =
+        crate::app::lan_service::online_retirement_pending(state.match_state.lan_service.as_ref());
     let cleanup_deadline = state.frontend.online_cleanup.poll(Instant::now());
     for (lobby, name) in std::mem::take(&mut state.frontend.online_cleanup.deleted_accounts) {
         forget_deleted_account(
@@ -1084,7 +1085,10 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 "VERA:WatchCouldNotStart",
             );
         }
-        if crate::app::lan_service::has_online_relay_route(&state.match_state) {
+        if crate::app::lan_service::has_online_relay_route(
+            state.match_state.lan_service.as_ref(),
+            state.match_state.live_network.as_ref(),
+        ) {
             service.poll_renewal(crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32);
         }
         if service.spawned {
@@ -1345,7 +1349,13 @@ fn cancel_pending(
     if service.pending.take().is_some() {
         // A Ready relay may already have moved into the shared transport owner.
         // Retire either ownership location when this start is canceled.
-        crate::app::lan_service::close(frontend, match_state);
+        let fallback_name = frontend.multiplayer_shell_runtime.local_participant().name;
+        crate::app::lan_service::close(
+            &mut match_state.lan_service,
+            match_state.live_network.as_mut(),
+            &match_state.session,
+            &fallback_name,
+        );
     }
 }
 
@@ -1445,7 +1455,13 @@ pub(super) fn leave_visit(
     if let Some(visit) = frontend.wol.as_mut() {
         frontend.online_cleanup.leave(visit, Instant::now());
     }
-    crate::app::lan_service::close(frontend, match_state);
+    let fallback_name = frontend.multiplayer_shell_runtime.local_participant().name;
+    crate::app::lan_service::close(
+        &mut match_state.lan_service,
+        match_state.live_network.as_mut(),
+        &match_state.session,
+        &fallback_name,
+    );
     frontend.wol_account.password.clear();
 }
 

@@ -593,7 +593,7 @@ impl App {
                 ..Default::default()
             };
         }
-        crate::app::lan_service::poll(state, scenario_now_ms);
+        crate::app::lan_service_driver::poll(state, scenario_now_ms);
         crate::app::match_runtime::narrative_driver::service(state, scenario_now_ms);
         crate::app::match_runtime::stage_result::poll(state, scenario_now_ms);
         Self::poll_external_launch_progress(
@@ -1160,7 +1160,10 @@ impl App {
     ) -> bool {
         platform.focus.window_hidden()
             && match_state.live_network.is_none()
-            && crate::app::lan_service::has_online_relay_route(match_state)
+            && crate::app::lan_service::has_online_relay_route(
+                match_state.lan_service.as_ref(),
+                match_state.live_network.as_ref(),
+            )
     }
 
     /// Keep transport live during campaign stage voting and handoff as well

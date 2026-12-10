@@ -163,14 +163,14 @@ fn loading_bucket() -> u32 {
     )
 }
 
-pub(super) fn is_progress(payload: &[u8]) -> bool {
+pub(crate) fn is_progress(payload: &[u8]) -> bool {
     payload.first() == Some(&0x0f) || payload.starts_with(SCOPED_LOADING_MAGIC)
 }
 
 /// The single scope/name/source decoder for both ordinary polling and a held
 /// synchronous load.48DA6E/53EF30 admit by node name and source host; LAN's
 /// accepted VERA epoch/revision remains mandatory before the native payload.
-pub(super) fn decode_progress(
+pub(crate) fn decode_progress(
     session: &MatchSession,
     scope: Option<SessionScope>,
     incoming: GlobalMessageRef<'_>,
@@ -279,7 +279,7 @@ impl LanService {
     /// A pre-install Departure has no private connection table yet in VERA.
     /// Preserve the admitted exact endpoint and current LAN proof instead of
     /// the native48D81A private-table lookup. No display name selects a source.
-    pub(super) fn loading_departure_source(
+    pub(crate) fn loading_departure_source(
         &self,
         session: &MatchSession,
         endpoint: SocketAddrV4,

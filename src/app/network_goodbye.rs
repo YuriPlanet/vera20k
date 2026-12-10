@@ -40,10 +40,18 @@ impl App {
             }
             if state.match_state.live_network.is_some() {
                 crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
-                crate::app::lan_service::return_transport(
-                    &mut state.frontend,
-                    &mut state.match_state,
-                );
+                if let Some(report) = crate::app::lan_service::return_transport(
+                    &state.match_state.sim_runtime,
+                    &mut state.match_state.live_network,
+                    &mut state.match_state.network_quality,
+                    &mut state.match_state.session,
+                    &mut state.match_state.lan_service,
+                ) {
+                    crate::app::shell_wol::keep_network_report(
+                        state.frontend.wol.as_mut(),
+                        &report,
+                    );
+                }
             }
             Self::record_match_result(
                 &mut state.external_launch,
@@ -117,7 +125,15 @@ fn say_goodbye(state: &mut AppState) {
     let online =
         state.match_state.session_mode() == crate::app::match_runtime::session::SessionMode::Wol;
     if online && state.match_state.live_network.is_some() {
-        crate::app::lan_service::return_transport(&mut state.frontend, &mut state.match_state);
+        if let Some(report) = crate::app::lan_service::return_transport(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.live_network,
+            &mut state.match_state.network_quality,
+            &mut state.match_state.session,
+            &mut state.match_state.lan_service,
+        ) {
+            crate::app::shell_wol::keep_network_report(state.frontend.wol.as_mut(), &report);
+        }
     }
     crate::app::shell_wol::retire_visit_for_exit(
         &mut state.frontend,
@@ -126,7 +142,17 @@ fn say_goodbye(state: &mut AppState) {
         &mut state.match_state,
     );
     if state.match_state.lan_service.is_some() {
-        crate::app::lan_service::close(&state.frontend, &mut state.match_state);
+        let fallback_name = state
+            .frontend
+            .multiplayer_shell_runtime
+            .local_participant()
+            .name;
+        crate::app::lan_service::close(
+            &mut state.match_state.lan_service,
+            state.match_state.live_network.as_mut(),
+            &state.match_state.session,
+            &fallback_name,
+        );
     }
     if let Some(live) = state.match_state.live_network.take() {
         live.into_transport()

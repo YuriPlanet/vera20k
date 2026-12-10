@@ -1373,7 +1373,7 @@ fn service_network_loading_boundary(
         super::super::shell_wol::poll(state);
     }
     if network_loading_active(&state.frontend.screen, &state.loading) {
-        super::super::lan_service::poll(
+        super::super::lan_service_driver::poll(
             state,
             crate::app::match_runtime::frame_pacer::wall_clock_ms(),
         );
@@ -2173,7 +2173,9 @@ fn pump_loading(state: &mut AppState, show_progress: bool) -> anyhow::Result<Loa
             // VERA adaptation: a returning process has nobody to wait for, the
             // others left their own loading long ago and report nothing more.
             if matches!(result.scenario.startup, LoadingStartup::Network(_))
-                && !crate::app::lan_service::online_restore(&state.match_state)
+                && !crate::app::lan_service::online_restore(
+                    state.match_state.lan_service.as_ref(),
+                )
             {
                 let native = native.expect("network load retains its source progress rows");
                 let now = (crate::app::match_runtime::frame_pacer::wall_clock_ms() >> 4) as i32;

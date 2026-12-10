@@ -563,12 +563,25 @@ impl MatchSession {
     }
 
     /// `GameMode` while the shell holds it; `None` while the installed world
-    /// does ([`super::state::MatchState::session_mode`] reads either).
+    /// does ([`Self::active_mode`] reads either).
     pub fn shell_mode(&self) -> Option<SessionMode> {
         match self.mode {
             ModeHolder::Shell(mode) => Some(mode),
             ModeHolder::World => None,
         }
+    }
+
+    /// The active `GameMode`, whether currently held by the shell or by the
+    /// installed simulation world.
+    pub fn active_mode(
+        &self,
+        world: Option<&crate::sim::scenario_session::ScenarioSession>,
+    ) -> SessionMode {
+        self.shell_mode().unwrap_or_else(|| {
+            world
+                .expect("only an installed world holds GameMode")
+                .game_mode()
+        })
     }
 
     /// A fresh world built with the shell's `GameMode` takes it over at

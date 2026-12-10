@@ -75,7 +75,8 @@ pub(super) fn apply_event(
             }
             let grant = decode_relay_grant(&renewed.relay, &renewed.match_id, &service.player_id)?;
             crate::app::lan_service::renew_online_relay(
-                &mut state.match_state,
+                state.match_state.lan_service.as_mut(),
+                state.match_state.live_network.as_mut(),
                 renewed.relay.address,
                 &grant.ticket,
                 grant.key,
@@ -151,7 +152,8 @@ pub(super) fn apply_event(
             }
             let grant = decode_watch_grant(&renewed.relay, &renewed.match_id)?;
             crate::app::lan_service::renew_online_relay(
-                &mut state.match_state,
+                state.match_state.lan_service.as_mut(),
+                state.match_state.live_network.as_mut(),
                 renewed.relay.address,
                 &grant.ticket,
                 grant.key,
@@ -729,7 +731,10 @@ pub(super) fn apply_event(
                 "unadmitted start"
             );
             if !pending.probes_started {
-                crate::app::lan_service::begin_online_latency_probe(&mut state.match_state)?;
+                crate::app::lan_service::begin_online_latency_probe(
+                    state.match_state.lan_service.as_mut(),
+                    &state.match_state.session,
+                )?;
                 pending.probes_started = true;
                 pending.deadline = Instant::now() + service.relay_timeout;
             }
@@ -754,7 +759,8 @@ pub(super) fn apply_event(
             );
             let grant = decode_relay_grant(&timing.relay, &timing.match_id, &service.player_id)?;
             crate::app::lan_service::renew_online_relay(
-                &mut state.match_state,
+                state.match_state.lan_service.as_mut(),
+                state.match_state.live_network.as_mut(),
                 timing.relay.address,
                 &grant.ticket,
                 grant.key,

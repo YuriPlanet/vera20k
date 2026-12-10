@@ -1270,6 +1270,8 @@ impl App {
                         config.pauses_on_focus_loss(),
                         capture_dimensions.map(|(w, h)| PhysicalSize::new(w, h)),
                         launch_window_size,
+                        env!("CARGO_PKG_VERSION"),
+                        crate::app::network_build_version(),
                     ),
                     config,
                     match_state: crate::app::match_runtime::state::MatchState {

@@ -1240,7 +1240,15 @@ pub(crate) fn return_after_match(state: &mut AppState) {
     if dialog.wol() {
         crate::app::shell_wol::reenter_after_match(state);
     } else {
-        crate::app::lan_service::restart_lobby_visit(&mut state.frontend, &mut state.match_state);
+        if let Some(report) = crate::app::lan_service::restart_lobby_visit(
+            &state.match_state.sim_runtime,
+            &mut state.match_state.live_network,
+            &mut state.match_state.network_quality,
+            &mut state.match_state.session,
+            &mut state.match_state.lan_service,
+        ) {
+            crate::app::shell_wol::keep_network_report(state.frontend.wol.as_mut(), &report);
+        }
         App::reopen_lan_room(state);
     }
 }
@@ -1259,7 +1267,13 @@ pub(crate) fn leave_match_for_replay(
     }
     let dialog = leave_setup(shell_art, frontend, shell_layout, maps, match_state);
     if !dialog.wol() {
-        crate::app::lan_service::close(frontend, match_state);
+        let fallback_name = frontend.multiplayer_shell_runtime.local_participant().name;
+        crate::app::lan_service::close(
+            &mut match_state.lan_service,
+            match_state.live_network.as_mut(),
+            &match_state.session,
+            &fallback_name,
+        );
     }
     dialog.wol()
 }
@@ -1384,7 +1398,7 @@ fn leave_setup(
     shell_art.clear_map_preview();
     frontend.skirmish_shell_state.choose_map_modal = None;
     if !dialog.wol() {
-        crate::app::lan_service::leave_setup(match_state);
+        crate::app::lan_service::leave_setup(match_state.lan_service.as_mut());
     }
     match_state.session.return_to_network_lobby();
     dialog

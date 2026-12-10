@@ -220,7 +220,10 @@ fn play_next_clip(state: &mut AppState) {
 }
 
 fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
-    let host_source = crate::app::lan_service::campaign_host_source(&state.match_state);
+    let host_source = crate::app::lan_service::campaign_host_source(
+        state.match_state.lan_service.as_ref(),
+        &state.match_state.session,
+    );
     let session = &state.match_state.session;
     let Some(local) = network_match::local_source(session) else {
         return;
@@ -245,7 +248,9 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
     if sync.is_aborted(point) || wall_ms >= deadline_ms || playing_mismatch {
         if host {
             let _ = crate::app::lan_service::send_campaign_control(
-                &mut state.match_state,
+                state.match_state.lan_service.as_mut(),
+                state.match_state.live_network.as_mut(),
+                &state.match_state.session,
                 &peers,
                 Signal::NarrativeAbort {
                     boundary: point.boundary,
@@ -282,7 +287,9 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
             true
         } else if let Some(host_source) = host_source {
             crate::app::lan_service::send_campaign_control(
-                &mut state.match_state,
+                state.match_state.lan_service.as_mut(),
+                state.match_state.live_network.as_mut(),
+                &state.match_state.session,
                 &[host_source],
                 Signal::NarrativeReady {
                     boundary: point.boundary,
@@ -335,7 +342,9 @@ fn finish_or_wait(state: &mut AppState, chrono: bool, wall_ms: u64) {
             HostRelease::Send => {
                 if let Some(CampaignControlSend::Queued(batch)) =
                     crate::app::lan_service::send_campaign_control(
-                        &mut state.match_state,
+                        state.match_state.lan_service.as_mut(),
+                        state.match_state.live_network.as_mut(),
+                        &state.match_state.session,
                         &peers,
                         Signal::NarrativeRelease {
                             boundary: point.boundary,

@@ -1273,7 +1273,10 @@ fn tell_moved(
         .network_setup_protocol
         .as_ref()
         .and_then(|protocol| protocol.wol_host.clone())
-        .or_else(|| crate::app::lan_service::admitted_host_room(match_state).map(|(name, _)| name))
+        .or_else(|| {
+            crate::app::lan_service::admitted_host_room(match_state.lan_service.as_ref())
+                .map(|(name, _)| name)
+        })
         .or_else(|| {
             launch
                 .humans

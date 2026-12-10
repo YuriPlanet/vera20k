@@ -124,7 +124,15 @@ pub(crate) fn reset_scenario_exit_runtime(
     // client modules or their nodes (`ui_modules::install` builds the
     // incoming one's).
     crate::app::ui_modules::drop_modules(match_state);
-    crate::app::lan_service::return_transport(frontend, match_state);
+    if let Some(report) = crate::app::lan_service::return_transport(
+        &match_state.sim_runtime,
+        &mut match_state.live_network,
+        &mut match_state.network_quality,
+        &mut match_state.session,
+        &mut match_state.lan_service,
+    ) {
+        crate::app::shell_wol::keep_network_report(frontend.wol.as_mut(), &report);
+    }
     audio.restore_sound_master();
     // VERA improvement (`[General] ResetScenarioScreenShake=`, default true)
     // and NPatch (NPExt bug-fix changelog item 79, issue #2931): a mid-shake
