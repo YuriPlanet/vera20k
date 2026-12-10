@@ -20,8 +20,8 @@ impl RuleSet {
     /// [`StateHasher`](crate::util::state_hasher::StateHasher).
     pub fn simulation_config_hash(&self) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
-        // v34: Country starting-veterancy; optional extensions add domains below.
-        b"rules-simulation-config-v34".hash(&mut hasher);
+        // v35: Phobos `Refinery.UseNormalActiveAnim=` joins the building slots.
+        b"rules-simulation-config-v35".hash(&mut hasher);
         self.source_ini_hash.hash(&mut hasher);
         // Phobos' attack script actions read `[AITargetTypes]`; a stock game
         // has neither the section nor the actions, so it adds no tag.
@@ -2303,6 +2303,9 @@ impl RuleSet {
                 .hash(hasher);
             entry.is_some_and(|e| e.is_anim_delayed_fire).hash(hasher);
             entry.is_some_and(|e| e.silo_damage).hash(hasher);
+            entry
+                .is_some_and(|e| e.refinery_use_normal_active_anim)
+                .hash(hasher);
             let mut slots = self
                 .art_registry
                 .resolve_metadata_entry(&object.id, &object.image)
