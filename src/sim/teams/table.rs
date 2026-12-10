@@ -118,6 +118,7 @@ impl<T> Definitions<T> {
         place
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn len(&self) -> usize {
         self.entries.len()
     }
@@ -134,14 +135,6 @@ impl<T> Definitions<T> {
     /// The definitions in name order.
     pub(super) fn values(&self) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator {
         self.entries.iter().map(|(_, definition)| definition)
-    }
-}
-
-impl<T> std::ops::Index<&InternedId> for Definitions<T> {
-    type Output = T;
-
-    fn index(&self, id: &InternedId) -> &T {
-        self.get(id).expect("the name has a definition")
     }
 }
 
@@ -231,7 +224,7 @@ mod tests {
                 map.contains_key(&id(index))
             );
         }
-        assert_eq!(definitions[&id(3)], 30);
+        assert_eq!(*definitions.get(&id(3)).unwrap(), 30);
         assert_eq!(format!("{definitions:?}"), format!("{map:?}"));
 
         let saved = serde_json::to_string(&definitions).unwrap();

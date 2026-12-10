@@ -1,9 +1,9 @@
 //! The TeamTypes, TaskForces, ScriptTypes and AITriggerTypes of a scenario.
 //!
 //! Type data: read once at the scenario's start (`registry_install`), saved
-//! with the world, and read by the team scripts to build and run teams. The
-//! one write after that is the team creation's `Autocreate=` mark on a
-//! TeamType it picked.
+//! with the world, and read by the team scripts to build and run teams. Two
+//! writes come after that: the team creation's `Autocreate=` mark on a
+//! TeamType it picked, and a reinforcement's Guard on an empty ScriptType.
 //!
 //! ## Dependency rules
 //! - Names rules and plain values; never live teams or the team scripts.
@@ -188,10 +188,6 @@ impl TeamTypeIniMetadata {
         self.full
     }
 
-    pub fn whiner(&self) -> bool {
-        self.whiner
-    }
-
     pub fn reinforce(&self) -> bool {
         self.reinforce
     }
@@ -315,8 +311,8 @@ pub enum TeamAiTriggerOwner {
 
 /// One resolved AITriggerType record: every field the raw reader at
 /// `0x0041F580` stores, plus the lossless 18-token source. The computer's
-/// team creation (`sim::ai_team_creation`) reads it; its running weight is an
-/// [`AiTriggerTrackRecord`].
+/// team creation reads it; its running weight and counts are live state,
+/// kept beside the teams.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamAiTriggerDefinition {
     pub id: InternedId,
@@ -436,6 +432,7 @@ impl TeamDefinitions {
 
     /// How many TaskForces, ScriptTypes, TeamTypes and AITriggerTypes there
     /// are, in that order.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn registry_counts(&self) -> (usize, usize, usize, usize) {
         (
             self.task_forces.len(),
@@ -455,6 +452,7 @@ impl TeamDefinitions {
     }
 
     /// Every ScriptType, in name order.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn scripts(
         &self,
     ) -> impl DoubleEndedIterator<Item = &TeamScriptDefinition> + ExactSizeIterator {
@@ -468,6 +466,7 @@ impl TeamDefinitions {
     }
 
     /// The TaskForces in the order they were read.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn task_force_order(&self) -> &[InternedId] {
         &self.task_force_order
     }
@@ -490,6 +489,7 @@ impl TeamDefinitions {
     }
 
     /// Every TeamType, in name order.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn team_types(
         &self,
     ) -> impl DoubleEndedIterator<Item = &TeamTypeDefinition> + ExactSizeIterator {

@@ -47,17 +47,28 @@ pub struct SavedTeams {
 
 impl SavedTeams {
     /// The record of `live`, the team scripts' own state, whose saved shape
-    /// is this record's.
-    pub fn record<T: Serialize>(live: &T) -> Self {
-        save_codec::serialize(live)
-            .and_then(|bytes| save_codec::deserialize(&bytes))
-            .expect("the team scripts' state saves in the record's shape")
+    /// is this record's. Fails when the two shapes have drifted apart.
+    pub fn record<T: Serialize>(live: &T) -> Result<Self, save_codec::Error> {
+        whole(&save_codec::serialize(live)?)
     }
 
     /// The team scripts' own state out of the record. Fails when that state
     /// refuses the saved values, as a damaged save's.
     pub fn restore<T: DeserializeOwned>(&self) -> Result<T, save_codec::Error> {
-        save_codec::deserialize(&save_codec::serialize(self)?)
+        whole(&save_codec::serialize(self)?)
+    }
+}
+
+/// Decode a `T` that is all of `bytes`: bytes left over mean the writer
+/// saved a field the reader lacks.
+fn whole<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, save_codec::Error> {
+    let (value, rest) = save_codec::deserialize_with_remainder(bytes)?;
+    if rest.is_empty() {
+        Ok(value)
+    } else {
+        Err(<save_codec::Error as serde::de::Error>::custom(
+            "the saved teams hold more than their record reads",
+        ))
     }
 }
 

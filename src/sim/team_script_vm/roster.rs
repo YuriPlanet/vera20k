@@ -203,7 +203,7 @@ impl TeamRoster for TeamScriptVm {
         *self = Self::attach(definitions, None).expect("a new world's teams need no decoding");
     }
 
-    fn saved(&self) -> SavedTeams {
+    fn saved(&self) -> Result<SavedTeams, crate::util::save_codec::Error> {
         Self::saved(self)
     }
 

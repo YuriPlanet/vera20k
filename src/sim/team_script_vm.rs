@@ -1,6 +1,6 @@
-//! Computer teams (`TeamClass`) and their scripts (`ScriptClass`), with the
-//! TeamType, TaskForce, ScriptType and AI trigger definitions they are made
-//! from, resolved at the scenario boundary (`registry_install`).
+//! Computer teams (`TeamClass`) and their scripts (`ScriptClass`), made from
+//! the TeamType, TaskForce, ScriptType and AI trigger definitions the core
+//! resolves at the scenario boundary (`sim::teams::TeamDefinitions`).
 //!
 //! The VM owns every live team, from its construction (`TeamTypeClass::
 //! Create_Team @ 0x006F09C0`, called by the computer's team creation in
@@ -19,7 +19,6 @@
 //! - `super_actions`: the superweapon script actions 55 and 57.
 //! - `orders`: the member virtuals team code calls.
 //! - `team_array`: the live teams, with the index of the objects they name.
-//! - `definitions`: the TeamTypes, TaskForces and ScriptTypes by name.
 //! - `roster`: the team scripts as `sim::teams::TeamRoster`, the trait the
 //!   other areas of the simulation reach them through.
 //!
@@ -37,6 +36,7 @@ use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::rule_policy::TeamLimitScope;
 use crate::rules::ruleset::GeneralRules;
+#[cfg(any(test, feature = "test-support"))]
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 use crate::sim::intern::InternedId;
 use crate::sim::timer::CdTimer;
@@ -57,11 +57,12 @@ pub mod team_ai;
 mod team_array;
 
 pub(crate) use crate::sim::teams::{
-    SavedTeams, TASK_FORCE_SLOTS, TeamAiInstallDiagnostic, TeamAiTriggerDefinition,
-    TeamAiTriggerOwner, TeamDefinitions, TeamMemberTypeIdentity, TeamScriptAction,
-    TeamScriptDefinition, TeamTaskForceDefinition, TeamTaskForceEntry, TeamTypeDefinition,
-    TeamTypeHouse, TeamTypeIniMetadata,
+    SavedTeams, TASK_FORCE_SLOTS, TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamDefinitions,
+    TeamMemberTypeIdentity, TeamScriptAction, TeamScriptDefinition, TeamTaskForceDefinition,
+    TeamTaskForceEntry, TeamTypeDefinition, TeamTypeHouse,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use crate::sim::teams::{TeamAiInstallDiagnostic, TeamTypeIniMetadata};
 pub(crate) use actions::team_assign_mission_target;
 pub(crate) use actions::team_fire_once_complete;
 pub(crate) use actions::team_scan_limit;
@@ -702,7 +703,6 @@ impl<'de> Deserialize<'de> for MemberTeams {
     }
 }
 
-
 /// Derived cache of live formed teams currently positioned on script action 3
 /// (`MoveToWaypoint`), stamped by `(teams.writes(), scripts.writes())` so hot
 /// reachability checks avoid `member_team` / `teams` / `scripts` lookups when
@@ -872,7 +872,7 @@ impl TeamScriptVm {
     }
 
     /// The live teams as a save holds them.
-    pub(crate) fn saved(&self) -> SavedTeams {
+    pub(crate) fn saved(&self) -> Result<SavedTeams, crate::util::save_codec::Error> {
         SavedTeams::record(&LiveTeamsRef {
             teams: &self.teams,
             next_team_id: self.next_team_id,
@@ -917,18 +917,22 @@ impl TeamScriptVm {
         })
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn register_script(&mut self, definition: TeamScriptDefinition) {
         self.definitions.register_script(definition);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn register_task_force(&mut self, definition: TeamTaskForceDefinition) {
         self.definitions.register_task_force(definition);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn register_team_type(&mut self, definition: TeamTypeDefinition) {
         self.definitions.register_team_type(definition);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn register_ai_trigger(&mut self, definition: TeamAiTriggerDefinition) {
         // A re-read writes the weight (`0x0041F8AC`) and keeps the counts.
         self.ai_trigger_records
@@ -2236,7 +2240,13 @@ mod tests {
         );
         vm.rejoin_team.insert(11, first);
 
-        let restored = TeamScriptVm::attach(vm.definitions().clone(), Some(&vm.saved())).unwrap();
+        let saved = vm.saved().unwrap();
+        let restored = TeamScriptVm::attach(vm.definitions().clone(), Some(&saved)).unwrap();
+        // The same through a whole save of the roster.
+        let bytes = crate::util::save_codec::serialize(&vm).unwrap();
+        let reread: TeamScriptVm = crate::util::save_codec::deserialize(&bytes).unwrap();
+        assert_eq!(reread.saved().unwrap(), saved);
+        assert_eq!(reread.rejoin_team, vm.rejoin_team);
 
         assert_eq!(restored.teams.get(&first), vm.teams.get(&first));
         assert_eq!(restored.teams.get(&second), vm.teams.get(&second));

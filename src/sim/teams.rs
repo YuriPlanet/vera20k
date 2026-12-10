@@ -9,11 +9,12 @@
 //! world (each team's update, the computer's team creation) are still
 //! `Simulation` methods the frame calls by name.
 //!
-//! Two things about teams are this module's own, so that a world can be
-//! started, saved, described and brought up from an older save without the
-//! team scripts: the definitions teams are built from ([`TeamDefinitions`],
-//! read from the AI registry here), and the shape live teams are saved in
-//! ([`SavedTeams`]).
+//! Two things about teams are this module's own, so that starting, saving,
+//! describing and upgrading a world name none of the team scripts' types:
+//! the definitions teams are built from ([`TeamDefinitions`], read from the
+//! AI registry here), and the shape live teams are saved in ([`SavedTeams`]).
+//! Reading a save still builds the team scripts over the two
+//! (`team_script_vm::roster`).
 //!
 //! ## Dependency rules
 //! - Names only world parts and plain values; never the team scripts.
@@ -221,8 +222,9 @@ pub trait TeamRoster: Any + Send + Sync {
     /// Start over with `definitions` and no teams, as a scenario's start
     /// does: each AI trigger at its initial weight with no teams counted.
     fn install_definitions(&mut self, definitions: TeamDefinitions);
-    /// The live teams as a save holds them.
-    fn saved(&self) -> SavedTeams;
+    /// The live teams as a save holds them. Fails only when the roster's
+    /// state does not save in the record's shape.
+    fn saved(&self) -> Result<SavedTeams, crate::util::save_codec::Error>;
 
     /// The member types each of `owner`'s teams that wants members still
     /// lacks, with the team's creation frame (`TeamClass+0x50`), in
@@ -502,6 +504,9 @@ impl Clone for Box<dyn TeamRoster> {
 // saved record, whoever the roster is.
 impl Serialize for dyn TeamRoster {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        saved::write(self.definitions(), &self.saved(), serializer)
+        let live = self
+            .saved()
+            .map_err(<S::Error as serde::ser::Error>::custom)?;
+        saved::write(self.definitions(), &live, serializer)
     }
 }
