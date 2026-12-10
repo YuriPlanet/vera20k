@@ -14,8 +14,8 @@ use crate::app::state::CapturePresentation;
 use crate::rules::ini_parser::{IniFile, IniSection};
 use crate::ui::chat_translation::ChatTranslation;
 use crate::ui::main_menu_dialogs::options::{
-    ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId, SidebarColumns, SidebarSize,
-    Zoom,
+    ColorVisionMode, DisplayTarget, HealthBarMode, LauncherCheckboxId, LeftSupportPowerLayout,
+    LeftSupportPowerScale, SidebarColumns, SidebarSize, Zoom,
 };
 use crate::ui::main_menu_shell::MainMenuTypedCode;
 use crate::ui::movies_credits_shell::{MovieCatalog, MovieEntry, MovieProgress};
@@ -493,6 +493,21 @@ pub(crate) struct RetailOptionsProfile {
     /// 4-tab width rules instead of stretching them to 6-tab width. On by
     /// default while `effective_six_tabs()` holds.
     touch_hud_compact_drawers: bool,
+    /// `[VERA] LeftSupportPowerBar=`: moves support powers and superweapons
+    /// to an unlimited multi-column C&C 3-style left sidebar (1 slot per
+    /// provider building), while `experimental_master` holds. Off by default.
+    /// Client presentation only: outside the game's simulation and sync.
+    left_support_power_bar: bool,
+    /// `[VERA] LeftSupportPowerLayout=`: `split` (default) or `flow` column
+    /// arrangement for the experimental left support powers sidebar.
+    left_support_power_layout: LeftSupportPowerLayout,
+    /// `[VERA] LeftSupportPowerScale=`: `75` (default) or `100` percent cameo
+    /// scale for the experimental left support powers sidebar.
+    left_support_power_scale: LeftSupportPowerScale,
+    /// `[VERA] LeftSupportPowerNumbers=`: show `#1..#N` silo index badges on
+    /// multi-silo slots in the experimental left support powers sidebar.
+    /// Default off.
+    left_support_power_numbers: bool,
 }
 
 /// The two process-start products obtained from one physical `VERA.INI`
@@ -612,6 +627,10 @@ impl Default for RetailOptionsProfile {
             sidebar_six_tabs: false,
             per_factory_queues: false,
             touch_hud_compact_drawers: true,
+            left_support_power_bar: false,
+            left_support_power_layout: LeftSupportPowerLayout::default(),
+            left_support_power_scale: LeftSupportPowerScale::default(),
+            left_support_power_numbers: false,
         }
     }
 }
@@ -628,7 +647,7 @@ pub(crate) struct FormattedProfileSections {
     pub(crate) audio: [(&'static str, String); 7],
     pub(crate) network: [(&'static str, String); 4],
     /// VERA's own section, written after the native ones.
-    pub(crate) vera: [(&'static str, String); 66],
+    pub(crate) vera: [(&'static str, String); 70],
 }
 
 impl RetailOptionsLoad {
@@ -955,6 +974,17 @@ impl RetailOptionsProfile {
             self.per_factory_queues = vera.read_bool("PerFactoryQueues", self.per_factory_queues);
             self.touch_hud_compact_drawers =
                 vera.read_bool("TouchHudCompactDrawers", self.touch_hud_compact_drawers);
+            self.left_support_power_bar =
+                vera.read_bool("LeftSupportPowerBar", self.left_support_power_bar);
+            if let Some(layout) = vera.read_name("LeftSupportPowerLayout", 24) {
+                self.left_support_power_layout = LeftSupportPowerLayout::from_ini_value(layout);
+            }
+            self.left_support_power_scale = LeftSupportPowerScale::from_ini_value(vera.read_int(
+                "LeftSupportPowerScale",
+                self.left_support_power_scale.ini_value(),
+            ));
+            self.left_support_power_numbers =
+                vera.read_bool("LeftSupportPowerNumbers", self.left_support_power_numbers);
             // Absent keeps the current value; a value this build does not know
             // reads as the native rule instead of hiding the original strip.
             self.health_bars = crate::ui::main_menu_dialogs::options::HealthBarMode::from_ini_value(
@@ -1236,6 +1266,22 @@ impl RetailOptionsProfile {
                 (
                     "TouchHudCompactDrawers",
                     format_bool(self.touch_hud_compact_drawers).to_string(),
+                ),
+                (
+                    "LeftSupportPowerBar",
+                    format_bool(self.left_support_power_bar).to_string(),
+                ),
+                (
+                    "LeftSupportPowerLayout",
+                    self.left_support_power_layout.ini_value().to_owned(),
+                ),
+                (
+                    "LeftSupportPowerScale",
+                    self.left_support_power_scale.ini_value().to_string(),
+                ),
+                (
+                    "LeftSupportPowerNumbers",
+                    format_bool(self.left_support_power_numbers).to_string(),
                 ),
                 (
                     "TerrainDeformation",
@@ -1711,6 +1757,24 @@ impl RetailOptionsProfile {
         self.effective_six_tabs() && self.touch_hud_compact_drawers
     }
 
+    /// Whether the experimental Left Support Powers sidebar draws: its box
+    /// under the experimental master switch.
+    pub(crate) fn effective_left_sw_bar(&self) -> bool {
+        self.experimental_master && self.left_support_power_bar
+    }
+
+    pub(crate) fn left_support_power_layout(&self) -> LeftSupportPowerLayout {
+        self.left_support_power_layout
+    }
+
+    pub(crate) fn left_support_power_scale(&self) -> LeftSupportPowerScale {
+        self.left_support_power_scale
+    }
+
+    pub(crate) fn left_support_power_numbers(&self) -> bool {
+        self.left_support_power_numbers
+    }
+
     /// Whether an Options page box shows ticked from the profile: false for
     /// Full Screen and the FPS readout, which it does not store.
     pub(crate) fn box_ticked(&self, id: LauncherCheckboxId) -> bool {
@@ -1819,6 +1883,8 @@ macro_rules! stored_box {
             C::ExperimentalMaster => $($borrow)+ $profile.experimental_master,
             C::SidebarSixTabs => $($borrow)+ $profile.sidebar_six_tabs,
             C::PerFactoryQueues => $($borrow)+ $profile.per_factory_queues,
+            C::LeftSupportPowerBar => $($borrow)+ $profile.left_support_power_bar,
+            C::LeftSupportPowerNumbers => $($borrow)+ $profile.left_support_power_numbers,
         })
     }};
 }
@@ -1910,6 +1976,16 @@ impl RetailOptionsProfile {
     /// The Options page's House Color Strength slider.
     pub(crate) fn choose_house_color_strength(&mut self, strength: u8) {
         self.house_color_strength = strength;
+    }
+
+    /// The Experimental page's Left Support Powers layout mode.
+    pub(crate) fn choose_left_support_power_layout(&mut self, layout: LeftSupportPowerLayout) {
+        self.left_support_power_layout = layout;
+    }
+
+    /// The Experimental page's Left Support Powers cameo scale.
+    pub(crate) fn choose_left_support_power_scale(&mut self, scale: LeftSupportPowerScale) {
+        self.left_support_power_scale = scale;
     }
 
     /// The Options page's Language list, once the language is in use.
@@ -3415,6 +3491,51 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(
             !reloaded.effective_six_tabs(),
             "each box keeps its own tick"
+        );
+    }
+
+    #[test]
+    fn left_support_power_bar_needs_master_switch_and_round_trips_all_three_keys() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        let defaults = read(b"");
+        assert!(!defaults.effective_left_sw_bar());
+        assert_eq!(
+            defaults.left_support_power_layout(),
+            LeftSupportPowerLayout::Split
+        );
+        assert_eq!(
+            defaults.left_support_power_scale(),
+            LeftSupportPowerScale::Compact75
+        );
+        assert!(!defaults.left_support_power_numbers());
+        let mut profile = read(
+            b"[VERA]\nExperimentalMaster=no\nLeftSupportPowerBar=yes\n\
+              LeftSupportPowerLayout=flow\nLeftSupportPowerScale=100\n\
+              LeftSupportPowerNumbers=yes\n",
+        );
+        assert!(profile.left_support_power_bar, "the box keeps its tick");
+        assert!(profile.left_support_power_numbers());
+        assert!(!profile.effective_left_sw_bar(), "the master switch is off");
+        assert_eq!(
+            profile.left_support_power_layout(),
+            LeftSupportPowerLayout::Flow
+        );
+        assert_eq!(
+            profile.left_support_power_scale(),
+            LeftSupportPowerScale::Full100
+        );
+        profile.experimental_master = true;
+        let reloaded = read(&profile.transform_settings(b""));
+        assert!(reloaded.effective_left_sw_bar());
+        assert!(reloaded.left_support_power_numbers());
+        assert_eq!(
+            reloaded.left_support_power_layout(),
+            LeftSupportPowerLayout::Flow
+        );
+        assert_eq!(
+            reloaded.left_support_power_scale(),
+            LeftSupportPowerScale::Full100
         );
     }
 }

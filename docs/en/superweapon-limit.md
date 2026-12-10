@@ -9,7 +9,8 @@ the rules it was started with. Quick Match plays the original game, without it. 
 Deformation, the setting also reaches campaign missions.
 
 The sidebar keeps one button for each superweapon. A launch uses the first charged shot, and the
-button is ready again at once while another shot is charged. When more than one shot is charged,
+button is ready again at once while another shot is charged. The experimental left support powers
+bar instead shows one button for each building and launches the shot of the building clicked. When more than one shot is charged,
 the button shows how many in its top right corner. Each shot takes the full recharge time, and low
 power holds all of them. Losing a building loses that building's own charge; if it was the one the
 sidebar counts, the fullest charge left takes its place. A spy in a superweapon building costs one

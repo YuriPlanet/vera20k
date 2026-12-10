@@ -30,7 +30,7 @@ use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::types::OrderMode;
-use crate::app::ui_sound::{UiSounds, play_ui_sounds};
+use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 #[cfg(test)]
 use crate::sim::command::Command;
 use crate::sim::selection::SelectAction;
@@ -77,7 +77,9 @@ pub(crate) use dev_tools::{
     cycle_terrain_cost_speed_type, request_debug_frame_step, toggle_debug_overlay,
     toggle_debug_pause,
 };
-use hotkey_dispatch::{centre_placement_on_factory, open_pause_menu, press_super_weapon};
+use hotkey_dispatch::{
+    centre_placement_on_factory, open_pause_menu, press_super_weapon, press_super_weapon_slot,
+};
 pub(crate) use hotkey_dispatch::{
     dispatch_command_bar, handle_hotkey_pressed, handle_type_select_key_edge,
     place_ready_building_for_tab, run_window_command,
@@ -426,83 +428,131 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         }
         return;
     }
-    match crate::app::input::chrome_input::mouse_button(state, button, pressed) {
-        ChromeRoute::Tactical => {
-            let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            tactical_mouse(
-                &state.platform,
-                &state.config,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                &state.dialogs,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.strings,
-                &mut sounds,
-                &state.settings,
-                button,
-                btn_state,
-            );
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
+    let left_sw_rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    let handled_left_sw = pressed
+        && handle_left_sw_bar_pointer(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            left_sw_rules_source,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio.sfx_player,
+            &state.settings,
+            button,
+            pressed,
+        );
+    if !handled_left_sw {
+        match crate::app::input::chrome_input::mouse_button(state, button, pressed) {
+            ChromeRoute::Tactical => {
+                // On pointer release, chrome/minimap captures already ran above;
+                // swallow non-drag releases over the left bar while letting
+                // active tactical/minimap drags release cleanly.
+                let swallow_left_sw_release = !pressed
+                    && !state.platform.capture.map_picture()
+                    && !state.platform.capture.running()
+                    && state.settings.effective_left_sw_bar()
+                    && state
+                        .match_state
+                        .match_presentation
+                        .sidebar_projection
+                        .view()
+                        .is_some()
+                    && state.match_state.input.captured_cursor().is_none()
+                    && !state.match_state.input.minimap_press_active()
+                    && state
+                        .match_state
+                        .match_presentation
+                        .left_sw_bar
+                        .contains_point(
+                            state.match_state.input.cursor_x,
+                            state.match_state.input.cursor_y,
+                        );
+                if swallow_left_sw_release {
+                    return;
+                }
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                tactical_mouse(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &state.dialogs,
+                    &mut state.match_state,
+                    rules_source,
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                sounds,
-            );
-        }
-        ChromeRoute::Minimap => {
-            let mut sounds = UiSounds::default();
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            minimap_mouse(
-                &state.platform,
-                &state.config,
-                &mut state.renderer,
-                &state.diag,
-                &state.frontend,
-                &state.dialogs,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.strings,
-                &mut sounds,
-                &state.settings,
-                button,
-                btn_state,
-            );
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
+                    &state.strings,
+                    &mut sounds,
+                    &state.settings,
+                    button,
+                    btn_state,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
                     ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+            }
+            ChromeRoute::Minimap => {
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                minimap_mouse(
+                    &state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &state.dialogs,
+                    &mut state.match_state,
+                    rules_source,
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                sounds,
-            );
+                    &state.strings,
+                    &mut sounds,
+                    &state.settings,
+                    button,
+                    btn_state,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        &state.match_state.sim_runtime,
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+            }
+            // Consumed (chrome/cameo/control button) → handled by the chrome.
+            // NotConsumed → the click hit no live control; nothing to do (every
+            // in-game surface is on the chrome).
+            ChromeRoute::Consumed | ChromeRoute::NotConsumed => {}
         }
-        // Consumed (chrome/cameo/control button) → handled by the chrome.
-        // NotConsumed → the click hit no live control; nothing to do (every
-        // in-game surface is on the chrome).
-        ChromeRoute::Consumed | ChromeRoute::NotConsumed => {}
     }
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
@@ -521,6 +571,88 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         &mut state.audio,
         &state.settings,
     );
+}
+
+/// Handle pointer button press/release over the experimental Left Support
+/// Powers & Superweapons sidebar. Returns `true` when the event was consumed
+/// so it never falls through to the battlefield.
+fn handle_left_sw_bar_pointer(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &crate::app::process_assets::ProcessAssets,
+    strings: &Strings,
+    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    settings: &RetailOptionsProfile,
+    button: MouseButton,
+    pressed: bool,
+) -> bool {
+    if !pressed
+        || platform.capture.map_picture()
+        || platform.capture.running()
+        || !settings.effective_left_sw_bar()
+        || match_state
+            .match_presentation
+            .sidebar_projection
+            .view()
+            .is_none()
+    {
+        return false;
+    }
+    let x = match_state.input.cursor_x;
+    let y = match_state.input.cursor_y;
+    let Some(hit) = match_state.match_presentation.left_sw_bar.hit_test(x, y) else {
+        return false;
+    };
+    let mut sounds = UiSounds::default();
+    match hit {
+        crate::ui::left_sw_bar::LeftSwBarHit::ToggleCollapse => {
+            if button == MouseButton::Left {
+                match_state.match_presentation.left_sw_bar.toggle_expanded();
+                sounds.push(UiSound::GuiMainButton);
+            }
+        }
+        crate::ui::left_sw_bar::LeftSwBarHit::ClickSlot { slot_index } => {
+            let slot_target = match_state
+                .match_presentation
+                .left_sw_bar
+                .entry(slot_index)
+                .map(|entry| (entry.type_id.clone(), entry.building_id));
+            if let Some((section, building_id)) = slot_target
+                && matches!(button, MouseButton::Left | MouseButton::Right)
+            {
+                let right = button == MouseButton::Right;
+                press_super_weapon_slot(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    match_state,
+                    rules_source,
+                    shell_rules,
+                    strings,
+                    &mut sounds,
+                    settings,
+                    &section,
+                    if right { None } else { building_id },
+                    right,
+                    true,
+                );
+            }
+        }
+        crate::ui::left_sw_bar::LeftSwBarHit::PanelBackground => {}
+    }
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        process_assets.audio_catalog(),
+        sfx_player,
+        sounds,
+    );
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2906,6 +3038,72 @@ mod context_click_route_tests {
             ),
             ClickActionRoute::Selection
         );
+    }
+
+    #[test]
+    fn mask_view_for_silo_refuses_charging_silo_while_another_is_ready() {
+        use crate::sim::superweapon::{
+            AresCameoRefusal, SuperWeaponBuildingShot, SuperWeaponDisplay, SuperWeaponStatus,
+            SuperWeaponView,
+        };
+        let base = SuperWeaponView {
+            type_id: crate::sim::intern::InternedId::default(),
+            use_ai_targeting: false,
+            display_name: "Nuclear Strike".to_owned(),
+            progress: 1.0,
+            display: SuperWeaponDisplay {
+                stage: 54,
+                draw_progress: false,
+                status: Some(SuperWeaponStatus::Ready),
+            },
+            is_ready: true,
+            is_online: true,
+            should_flash_tab: true,
+            can_fire: true,
+            can_afford: true,
+            constraints_blocked: false,
+            ares_refusal: None,
+            ready_shots: 1,
+            building_shots: vec![
+                SuperWeaponBuildingShot {
+                    building_id: 101,
+                    progress: 1.0,
+                    display: SuperWeaponDisplay {
+                        stage: 54,
+                        draw_progress: false,
+                        status: Some(SuperWeaponStatus::Ready),
+                    },
+                    is_ready: true,
+                    frames_left: 0,
+                },
+                SuperWeaponBuildingShot {
+                    building_id: 102,
+                    progress: 0.4,
+                    display: SuperWeaponDisplay {
+                        stage: 22,
+                        draw_progress: true,
+                        status: None,
+                    },
+                    is_ready: false,
+                    frames_left: 5400,
+                },
+            ],
+            ares_show_cameo: true,
+        };
+
+        // Clicking ready silo #1 (101) keeps `can_fire == true`.
+        let mut ready_silo = base.clone();
+        hotkey_dispatch::mask_view_for_silo(&mut ready_silo, Some(101), true);
+        assert!(ready_silo.can_fire);
+        assert!(ready_silo.is_ready);
+        assert_eq!(ready_silo.ares_refusal, None);
+
+        // Clicking charging silo #2 (102) refuses instead of firing silo #1.
+        let mut charging_silo = base;
+        hotkey_dispatch::mask_view_for_silo(&mut charging_silo, Some(102), true);
+        assert!(!charging_silo.can_fire);
+        assert!(!charging_silo.is_ready);
+        assert_eq!(charging_silo.ares_refusal, Some(AresCameoRefusal::NotReady));
     }
 }
 

@@ -161,7 +161,7 @@ fn stock_command_target_check_remains_separate_from_pointer_gate() {
         Ok(())
     );
     assert_eq!(
-        super_weapon_click_command(&sim, &rules, viewer, shield, (12, 12)),
+        super_weapon_click_command(&sim, &rules, viewer, shield, None, (12, 12)),
         Some(Command::LaunchSuperWeapon {
             sw_type_id: shield,
             target_rx: 12,
