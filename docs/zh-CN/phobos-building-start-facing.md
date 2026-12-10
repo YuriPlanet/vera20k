@@ -2,6 +2,10 @@
 layout: default
 title: "建筑的初始朝向"
 lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # 建筑的初始朝向

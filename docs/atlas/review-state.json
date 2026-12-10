@@ -562,6 +562,30 @@
       "updated": "2026-12-10T20:36:48Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-building-start-facing.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hooks, native sites and start-facing tests checked",
+      "hash": "977a828a935362b31afe2f930a246456002ff40497d9039fee7925f6eb868f7c",
+      "updated": "2026-12-10T16:44:10Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-building-start-facing.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hooks, native sites and start-facing tests checked",
+      "hash": "677b27e3b9c9efeab8f284bede8948803f30bc95038da821796730543d0c2c9f",
+      "updated": "2026-12-10T16:44:10Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-building-start-facing.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hooks, native sites and start-facing tests checked",
+      "hash": "073ff36235f05d7f1561b0bbb12b3979d8a403030b8489b8c1767cbe52c31d44",
+      "updated": "2026-12-10T16:44:10Z",
+      "ai": true,
+      "human": false
     }
   }
 }

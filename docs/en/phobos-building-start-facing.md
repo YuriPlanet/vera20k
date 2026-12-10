@@ -1,3 +1,13 @@
+---
+layout: default
+title: "Building start facing"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Building start facing
 
 This Phobos feature is in every build and switches on with the Phobos switch.
