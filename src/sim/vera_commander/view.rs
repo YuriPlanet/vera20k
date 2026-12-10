@@ -95,7 +95,7 @@ pub(crate) struct Seen {
 pub(super) struct Sight {
     sources: Sources,
     satellite: bool,
-    hostile_gaps: Vec<crate::sim::vision::GapGeneratorSource>,
+    hostile_gaps: Vec<crate::sim::commander_bridge::HostileGap>,
 }
 
 impl Sight {
@@ -272,18 +272,16 @@ impl View {
         multi_tactics: bool,
         memory: Option<&Memory>,
     ) -> Option<Self> {
-        let interner = &sim.interner;
-        let houses = &sim.houses;
+        let interner = sim.interner();
+        let houses = sim.houses();
         let house = houses.get(&owner)?;
         let relations = Relations::new(sim, owner);
         // Heights above the ground, read without touching the map's shared
         // query state.
         let cells = sim
-            .map
-            .resolved_terrain
-            .as_ref()
+            .resolved_terrain()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-        let fog_of_war = sim.session.game_options().fog_of_war;
+        let fog_of_war = sim.session().game_options().fog_of_war;
         let mut sight = Sight {
             satellite: house.spy_sat_active() && !fog_of_war,
             ..Sight::default()
@@ -291,7 +289,7 @@ impl View {
         let mut own = Vec::new();
         let mut allies = Vec::new();
         let civilian_owner = if garrisons {
-            crate::sim::world::civilian_side_house(interner, houses, rules).filter(|id| {
+            crate::sim::commander_bridge::civilian_house(sim, rules).filter(|id| {
                 houses
                     .get(id)
                     .is_some_and(|house| house.multiplay_passive())
@@ -299,19 +297,16 @@ impl View {
         } else {
             None
         };
-        let entities = &sim.substrate.entities;
+        let entities = sim.entities();
         let slot_count = entities.slot_count();
         // Pass 1 (dense slot columns): collect `owner`'s own objects (building
         // `sight`) and non-owner Structure gap generators without loading cold
         // `GameEntity` records for the ~90% of non-owner mobile entities.
-        for idx in 0..slot_count {
-            let Some((slot, _id)) = entities.live_slot_at(idx) else {
-                continue;
-            };
-            let ent_owner = entities.owner_at(slot);
+        for object in entities.live_slots() {
+            let ent_owner = object.owner();
             if ent_owner != owner {
-                if !fog_of_war && entities.category_at(slot) == EntityCategory::Structure {
-                    let Some(entity) = entities.get_slot(slot) else {
+                if !fog_of_war && object.category() == EntityCategory::Structure {
+                    let Some(entity) = object.entity() else {
                         continue;
                     };
                     if !entity.is_alive()
@@ -320,13 +315,15 @@ impl View {
                     {
                         continue;
                     }
-                    if let Some(gap) = sim.hostile_gap_for_viewer(entity, owner, rules) {
+                    if let Some(gap) =
+                        crate::sim::commander_bridge::hostile_gap(sim, entity, owner, rules)
+                    {
                         sight.hostile_gaps.push(gap);
                     }
                 }
                 continue;
             }
-            let Some(entity) = entities.get_slot(slot) else {
+            let Some(entity) = object.entity() else {
                 continue;
             };
             if !entity.is_alive() || entity.in_limbo() {
@@ -337,8 +334,8 @@ impl View {
             };
             let cell = (entity.position.rx(), entity.position.ry());
             sight.add_source(cell, profile.sight);
-            let simple_deployer = multi_tactics
-                && crate::sim::unit_simple_deploy::is_simple_deployer(interner, entity, rules);
+            let simple_deployer =
+                multi_tactics && crate::sim::commander_bridge::deploys_in_place(sim, entity, rules);
             own.push(Own {
                 id: entity.stable_id(),
                 type_id: entity.type_ref(),
@@ -352,7 +349,7 @@ impl View {
                 cell,
                 hp: entity.health.current(),
                 mission: entity.mission.effective().known(),
-                in_team: sim.team_script_vm.team_of(entity.stable_id()).is_some(),
+                in_team: crate::sim::commander_bridge::in_team(sim, entity.stable_id()),
                 category: entity.category(),
                 ammo_full: entity
                     .ammo()
@@ -403,10 +400,11 @@ impl View {
                     || (simple_deployer && entity.is_fully_deployed()),
                 deploy_transitioning: (simple_deployer
                     && (entity.unit_deploying() || entity.landing_for_deploy()))
-                    || entity.mission_leaf.as_infantry().is_some_and(|leaf| {
-                        leaf.doing() == crate::sim::movement::infantry_action::DO_DEPLOY
-                            || leaf.doing() == UNDEPLOY_DOING
-                    }),
+                    || crate::sim::commander_bridge::infantry_deploying(entity)
+                    || entity
+                        .mission_leaf
+                        .as_infantry()
+                        .is_some_and(|leaf| leaf.doing() == UNDEPLOY_DOING),
                 disguised_as_enemy: entity.seldom.disguise.as_ref().is_some_and(|d| {
                     d.is_disguised()
                         && d.house()
@@ -414,7 +412,7 @@ impl View {
                 }),
                 invulnerable: crate::sim::superweapon::invulnerability::is_invulnerable(
                     entity.invulnerability.as_ref(),
-                    sim.session.binary_frame(),
+                    sim.session().binary_frame(),
                 ),
             });
         }
@@ -428,18 +426,17 @@ impl View {
             neutral_garrison: Option<(u64, (u16, u16))>,
             seen: Option<Seen>,
         }
-        let session = &sim.session;
-        let fog = &sim.fog;
-        let alliances = &sim.house_alliances;
-        let type_tech_levels = &sim.type_tech_levels;
+        let session = sim.session();
+        let fog = sim.fog();
+        let alliances = sim.house_alliances();
         let binary_frame = session.binary_frame();
         let hits = crate::sim::parallel::filter_map_indices(slot_count, |idx| {
-            let (slot, _id) = entities.live_slot_at(idx)?;
-            let ent_owner = entities.owner_at(slot);
+            let object = entities.live_slot(idx)?;
+            let ent_owner = object.owner();
             if ent_owner == owner {
                 return None;
             }
-            let entity = entities.get_slot(slot)?;
+            let entity = object.entity()?;
             if !entity.is_alive() || entity.in_limbo() {
                 return None;
             }
@@ -472,8 +469,8 @@ impl View {
             }
             let known = in_sight || (landmark && explored_landmark_possible);
             if !known
-                || !crate::sim::world::object_visible_on_known_cell(
-                    interner, session, fog, alliances, entity, rules, owner,
+                || !crate::sim::commander_bridge::object_visible_on_known_cell(
+                    sim, entity, rules, owner,
                 )
                 || entity.is_disguised_to(owner, Some(fog), Some(alliances), interner)
             {
@@ -494,11 +491,7 @@ impl View {
                 && interner
                     .object_type(entity.type_ref(), rules)
                     .is_some_and(|ty| {
-                        crate::sim::passenger::uses_civilian_garrison_ownership(
-                            type_tech_levels,
-                            entity,
-                            ty,
-                        )
+                        crate::sim::commander_bridge::garrison_passes_ownership(sim, entity, ty)
                     }))
             .then_some((sid, cell));
             let seen = (in_sight && enemy).then(|| Seen {
@@ -590,10 +583,10 @@ impl View {
             let mine = starts.remove(index);
             starts.insert(0, mine);
         }
-        let map_size = (sim.fog.width(), sim.fog.height());
+        let map_size = (sim.fog().width(), sim.fog().height());
         Some(Self {
             sight,
-            frame: sim.session.binary_frame(),
+            frame: sim.session().binary_frame(),
             owner,
             enemies: relations.enemies,
             own,
@@ -746,16 +739,17 @@ impl View {
             // unit was captured or mind-controlled into our own/visible-allied
             // force, drop the stale enemy sighting without crediting a
             // permanent kill (temporary mind control can revert).
-            if let Some(entity) = sim.substrate.entities.get(id)
+            if let Some(entity) = sim.entities().get(id)
                 && entity.is_alive()
                 && !entity.in_limbo()
                 && (entity.owner() == self.owner
-                    || (sim
-                        .house_alliances
-                        .is_allied(&sim.interner, self.owner, entity.owner())
-                        && self
-                            .sight
-                            .sees((entity.position.rx(), entity.position.ry()))))
+                    || (sim.house_alliances().is_allied(
+                        sim.interner(),
+                        self.owner,
+                        entity.owner(),
+                    ) && self
+                        .sight
+                        .sees((entity.position.rx(), entity.position.ry()))))
             {
                 return false;
             }
@@ -799,7 +793,7 @@ impl View {
 /// The map's start places: waypoints 0 to 7 that are set.
 fn start_places(sim: &Simulation) -> Vec<(u16, u16)> {
     (0..8)
-        .filter_map(|index| sim.session.waypoint_cell(index))
+        .filter_map(|index| sim.session().waypoint_cell(index))
         .filter(|&(x, y)| x > 0 && y > 0)
         .map(|(x, y)| (x as u16, y as u16))
         .collect()
@@ -841,8 +835,8 @@ impl<'a> Relations<'a> {
     fn new(sim: &'a Simulation, owner: InternedId) -> Self {
         let mut enemies = Vec::new();
         let mut by_house = Vec::new();
-        for (&id, other) in sim.houses.iter() {
-            let allied = sim.house_alliances.is_allied(&sim.interner, owner, id);
+        for (&id, other) in sim.houses().iter() {
+            let allied = sim.house_alliances().is_allied(sim.interner(), owner, id);
             let enemy =
                 id != owner && !other.multiplay_passive() && !other.is_defeated() && !allied;
             if enemy {
@@ -857,8 +851,8 @@ impl<'a> Relations<'a> {
                 | if enemy { Self::ENEMY } else { 0 };
         }
         Self {
-            alliances: &sim.house_alliances,
-            interner: &sim.interner,
+            alliances: sim.house_alliances(),
+            interner: sim.interner(),
             owner,
             enemies,
             by_house,

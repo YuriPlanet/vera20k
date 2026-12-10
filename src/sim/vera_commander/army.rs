@@ -632,7 +632,7 @@ pub(crate) fn reach_at(sim: &Simulation, zone: MovementZone, cell: (u16, u16)) -
     if zone == MovementZone::Fly {
         return None;
     }
-    let map = sim.map.zone_grid.as_ref()?.map_for(zone)?;
+    let map = sim.zone_grid()?.map_for(zone)?;
     let component = map.zone_at(cell.0, cell.1, MovementLayer::Ground);
     (component != ZONE_INVALID).then_some(Reach { zone, component })
 }
@@ -643,7 +643,7 @@ pub(crate) fn reach_of(sim: &Simulation, profiles: &Profiles, unit: &Own) -> Opt
     if zone == MovementZone::Fly {
         return None;
     }
-    let map = sim.map.zone_grid.as_ref()?.map_for(zone)?;
+    let map = sim.zone_grid()?.map_for(zone)?;
     let layers = if unit.on_bridge {
         [MovementLayer::Bridge, MovementLayer::Ground]
     } else {
@@ -663,12 +663,7 @@ pub(crate) fn reach_cell(
     around: (u16, u16),
     radius: i32,
 ) -> Option<(u16, u16)> {
-    let Some(map) = sim
-        .map
-        .zone_grid
-        .as_ref()
-        .and_then(|grid| grid.map_for(reach.zone))
-    else {
+    let Some(map) = sim.zone_grid().and_then(|grid| grid.map_for(reach.zone)) else {
         return Some(around);
     };
     for r in 0..=radius {
@@ -719,7 +714,7 @@ pub(crate) fn infantry_reach_near(sim: &Simulation, around: (u16, u16)) -> Optio
 
 /// A cell of `zone` near `around`, for a unit of that zone to start from.
 fn zone_cell(sim: &Simulation, zone: MovementZone, around: (u16, u16)) -> Option<(u16, u16)> {
-    let grid = sim.map.zone_grid.as_ref()?;
+    let grid = sim.zone_grid()?;
     let map = grid.map_for(zone)?;
     for r in 0..=8i32 {
         for dy in -r..=r {
@@ -827,7 +822,7 @@ fn unpowering(unpowers: i64) -> String {
 /// What a building is worth breaking: factories and the construction
 /// yard most, defenses next, the rest by cost.
 fn building_worth(sim: &Simulation, rules: &RuleSet, type_id: InternedId) -> i64 {
-    let Some(object) = sim.interner.object_type(type_id, rules) else {
+    let Some(object) = sim.interner().object_type(type_id, rules) else {
         return 0;
     };
     let cost = i64::from(object.cost.max(100));
@@ -933,7 +928,7 @@ fn man_bunkers(
         .chain(view.neutral_garrisons.iter().copied())
         .filter(|&(_, cell)| distance_sq(cell, view.base_center) <= reach * reach)
         .filter_map(|(id, cell)| {
-            let building = sim.substrate.entities.get(id)?;
+            let building = sim.entities().get(id)?;
             let profile = profiles.get(building.type_ref())?;
             if !profile.occupy_fire {
                 return None;
@@ -1023,17 +1018,8 @@ fn man_bunkers(
                 profiles
                     .part(Part::Rider(bunker.type_ref(), unit.type_id))
                     .is_some()
-                    && crate::sim::passenger::building_can_be_occupied_by(
-                        sim.playfield_bounds(),
-                        &sim.substrate.entities,
-                        &sim.interner,
-                        &sim.type_tech_levels,
-                        &sim.house_alliances,
-                        &sim.houses,
-                        sim.map.resolved_terrain.as_ref(),
-                        rules,
-                        bunker_id,
-                        unit.id,
+                    && crate::sim::commander_bridge::occupant_can_enter(
+                        sim, rules, bunker_id, unit.id,
                     )
                     && reach_of(sim, profiles, unit)
                         .is_none_or(|reach| reaches(sim, reach, cell, 2))
@@ -1055,7 +1041,7 @@ fn man_bunkers(
         log.push(format!(
             "{} infantry go into {} at {:?}",
             chosen.len(),
-            sim.interner.resolve(bunker.type_ref()),
+            sim.interner().resolve(bunker.type_ref()),
             cell
         ));
         sent.extend(chosen.iter().map(|unit| unit.id));
@@ -1115,7 +1101,7 @@ pub(crate) fn hidden_enemy(
     start_army: i64,
 ) -> Force {
     let spent = sim
-        .houses
+        .houses()
         .get(&view.owner)
         .map_or(0, |house| i64::from(house.economy().spent_credits().max(0)));
     let enemies = view.enemies.len().max(1) as i64;
@@ -1195,7 +1181,7 @@ pub(crate) fn hidden_enemy(
     } else {
         let mut prior = Force::default();
         for name in &tuning.prior_enemy {
-            if let Some(type_id) = sim.interner.get(name)
+            if let Some(type_id) = sim.interner().get(name)
                 && let Some(profile) = profiles.get(type_id)
             {
                 prior.add(type_id, profile, profile.hp);
@@ -1546,7 +1532,7 @@ pub(crate) fn think(
         .iter()
         .filter(|(_, object)| object.building)
         .filter(|(_, object)| {
-            sim.interner
+            sim.interner()
                 .object_type(object.type_id, rules)
                 .is_some_and(|ty| !ty.wall && !ty.insignificant)
         })
@@ -1774,8 +1760,8 @@ pub(crate) fn think(
         .map(|object| object.id)
         .collect();
     if !module_claims(
-        &sim.houses,
-        &sim.ext_modules,
+        sim.houses(),
+        sim.ext_modules(),
         view.owner,
         vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
     ) && (state.factories_rally != state.rally
@@ -1798,8 +1784,8 @@ pub(crate) fn think(
     // Nearby garrisons get infantry from home (`RateGarrisons=`).
     let manning = if tuning.rate_garrisons
         && !module_claims(
-            &sim.houses,
-            &sim.ext_modules,
+            sim.houses(),
+            sim.ext_modules(),
             view.owner,
             vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         ) {
@@ -2035,7 +2021,7 @@ pub(crate) fn think(
                             "enemy group of {} worth {} heads for its {} at {:?}: not met on its way ({}), its units wait for it",
                             alarm.enemies.len(),
                             alarm.force.value,
-                            sim.interner.resolve(asset),
+                            sim.interner().resolve(asset),
                             at,
                             if covered {
                                 "the place to meet it is under the enemy defenses' fire".to_owned()
@@ -2051,7 +2037,7 @@ pub(crate) fn think(
                         "enemy group of {} worth {} heads for its {} at {:?}: {} units worth {} meet it at {:?} (odds {}%)",
                         alarm.enemies.len(),
                         alarm.force.value,
-                        sim.interner.resolve(asset),
+                        sim.interner().resolve(asset),
                         at,
                         chosen.len(),
                         sent.value - static_defense.value,
@@ -2588,7 +2574,7 @@ fn remember_repulse(
         cell,
         mix.iter()
             .take(4)
-            .map(|&(count, type_id)| format!("{}x{}", count, sim.interner.resolve(type_id)))
+            .map(|&(count, type_id)| format!("{}x{}", count, sim.interner().resolve(type_id)))
             .collect::<Vec<_>>()
             .join(",")
     ));
@@ -3305,7 +3291,7 @@ fn advance(
                 if state.target != Some(target.id) {
                     log.push(format!(
                         "next target {} at {:?}{}",
-                        sim.interner.resolve(
+                        sim.interner().resolve(
                             memory
                                 .objects
                                 .get(&target.id)
@@ -3697,9 +3683,7 @@ fn advance(
 /// what stands under it from what is on top.
 pub(crate) fn deck_between(sim: &Simulation, a: ((u16, u16), bool), b: ((u16, u16), bool)) -> bool {
     let under_deck = |cell: (u16, u16)| {
-        sim.map
-            .resolved_terrain
-            .as_ref()
+        sim.resolved_terrain()
             .and_then(|terrain| terrain.cell(cell.0, cell.1))
             .is_some_and(|cell| cell.bridge_facts.has_structural_bridge())
     };
@@ -3952,7 +3936,7 @@ fn post_pickets(
         if let Some(unit) = pick {
             log.push(format!(
                 "picket {} keeps watch at the way in at {:?}",
-                sim.interner.resolve(unit.type_id),
+                sim.interner().resolve(unit.type_id),
                 gate
             ));
             state.pickets.push((unit.id, gate));
@@ -4362,9 +4346,9 @@ fn fill_carriers(
                 state.boarding.insert(engineer.id, (carrier.id, frame));
                 log.push(format!(
                     "{} {} boards {} {} at {:?} to mend vehicles",
-                    sim.interner.resolve(engineer.type_id),
+                    sim.interner().resolve(engineer.type_id),
                     engineer.id,
-                    sim.interner.resolve(carrier.type_id),
+                    sim.interner().resolve(carrier.type_id),
                     carrier.id,
                     carrier.cell
                 ));
@@ -4445,9 +4429,9 @@ fn fill_carriers(
                 state.boarding.insert(unit.id, (carrier.id, frame));
                 log.push(format!(
                     "{} {} boards {} {} at {:?}: edge {} -> {} against {}",
-                    sim.interner.resolve(unit.type_id),
+                    sim.interner().resolve(unit.type_id),
                     unit.id,
-                    sim.interner.resolve(carrier.type_id),
+                    sim.interner().resolve(carrier.type_id),
                     carrier.id,
                     carrier.cell,
                     before / 1000,
@@ -4501,7 +4485,7 @@ fn fill_carriers(
             let since = *state.crew_wait.entry(carrier.id).or_insert_with(|| {
                 log.push(format!(
                     "{} {} waits at {:?} for its crew",
-                    sim.interner.resolve(carrier.type_id),
+                    sim.interner().resolve(carrier.type_id),
                     carrier.id,
                     state.rally
                 ));
@@ -4611,9 +4595,9 @@ fn repair_vehicles(
             {
                 log.push(format!(
                     "{} {} mends {} {} at {:?} ({} of {})",
-                    sim.interner.resolve(repairer.type_id),
+                    sim.interner().resolve(repairer.type_id),
                     repairer.id,
-                    sim.interner.resolve(vehicle.type_id),
+                    sim.interner().resolve(vehicle.type_id),
                     vehicle.id,
                     vehicle.cell,
                     vehicle.hp,
@@ -4719,7 +4703,7 @@ fn deploy_infantry(
     if let Some(place) = place {
         let mix: Vec<String> = deploying
             .iter()
-            .map(|(type_id, count)| format!("{}x{}", count, sim.interner.resolve(*type_id)))
+            .map(|(type_id, count)| format!("{}x{}", count, sim.interner().resolve(*type_id)))
             .collect();
         log.push(format!(
             "deploys {} near {:?}: enemies its deployed weapons hurt more are in reach",

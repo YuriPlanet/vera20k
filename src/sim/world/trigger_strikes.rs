@@ -35,6 +35,25 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::sim_state_access::effective_shared_cell_dummy;
 use crate::util::native_x87::NativeF64Bits;
 
+impl super::Simulation {
+    /// [`trigger_chemical_strike`] at `waypoint` in this world.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn trigger_chemical_strike_for_test(&mut self, rules: &RuleSet, waypoint: i32) -> bool {
+        trigger_chemical_strike(
+            self.playfield_bounds,
+            &mut self.substrate,
+            &mut self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &mut self.native_unique_ids,
+            self.map.resolved_terrain.as_ref(),
+            &self.map.shared_cell_dummy,
+            rules,
+            waypoint,
+        )
+    }
+}
+
 /// Execute96 -> ChemMissileAtWP6E38F0..6E3B13, Steam gamemd.
 /// Literal ChemLauncher (773030 only finds an already allocated type),
 /// null firer, speed20/Bright=false, ground+structural bridge target.

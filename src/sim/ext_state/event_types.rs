@@ -81,7 +81,7 @@ impl ModuleEvent {
     /// (`Simulation::raise_module_event`); [`Self::infiltration`] passes it
     /// on.
     #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub fn stock_object(
+    pub(crate) fn stock_object(
         kind: i32,
         subject: u64,
         other: Option<u64>,
@@ -104,7 +104,7 @@ impl ModuleEvent {
     /// infiltration and theft sites of the module docs raise it
     /// (`Simulation::raise_module_event`).
     #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub fn infiltration(kind: i32, subject: u64, actor: u64) -> Option<Self> {
+    pub(crate) fn infiltration(kind: i32, subject: u64, actor: u64) -> Option<Self> {
         let stock = StockInput {
             actor: Some(actor),
             source: None,
@@ -120,7 +120,7 @@ impl Simulation {
     /// raise reaches, if any: the record carries it, and a trigger whose
     /// house is fixed takes only that house's raise. The offers are its
     /// last act: they wait for the caller ([`ModuleOffer`]).
-    pub fn raise_module_global_stock_event(
+    pub(crate) fn raise_module_global_stock_event(
         &mut self,
         kind: i32,
         owner: Option<InternedId>,
@@ -142,7 +142,7 @@ impl Simulation {
 /// raise reaches, if any: the record carries it, and a trigger whose
 /// house is fixed takes only that house's raise. The offers are its
 /// last act: they wait for the caller ([`ModuleOffer`]).
-pub fn raise_module_global_stock_event(
+pub(crate) fn raise_module_global_stock_event(
     call_follow_ups: &mut CallFollowUps,
     houses: &Houses,
     triggers: &TriggerRuntime,
@@ -160,7 +160,7 @@ pub fn raise_module_global_stock_event(
         let fixed = triggers
             .module_triggers()
             .get(handle)
-            .and_then(|trigger| trigger.house);
+            .and_then(|trigger| trigger.house());
         if owner.is_some() && fixed.is_some_and(|fixed| Some(fixed) != house) {
             continue;
         }
@@ -177,7 +177,7 @@ pub fn raise_module_global_stock_event(
 /// instance. The offers are its last act: they wait for the caller
 /// ([`ModuleOffer`]); only a trigger's creation, removal or binding,
 /// which no offer runs, changes which listen.
-pub fn raise_module_line_events(
+pub(crate) fn raise_module_line_events(
     call_follow_ups: &mut CallFollowUps,
     triggers: &TriggerRuntime,
     actor: u64,
@@ -221,7 +221,7 @@ impl ModuleEvent {
     /// AddPassenger (`0x00710670`) raises them in this order
     /// (`Simulation::raise_module_event`), each passenger's pair in turn.
     #[must_use = "raise each (Simulation::raise_module_event)"]
-    pub fn passengers_added<'a>(
+    pub(crate) fn passengers_added<'a>(
         carrier: u64,
         passengers: &'a [(u64, f64)],
     ) -> impl Iterator<Item = Self> + use<'a> {
@@ -246,7 +246,7 @@ impl ModuleEvent {
     /// (`0x00522A18`) raises them in this order
     /// (`Simulation::raise_module_event`).
     #[must_use = "raise each (Simulation::raise_module_event)"]
-    pub fn garrison_entered(building: u64, occupant: u64, occupants: i32) -> [Self; 2] {
+    pub(crate) fn garrison_entered(building: u64, occupant: u64, occupants: i32) -> [Self; 2] {
         [
             (EVENT_TRANSPORT_ENTERED, occupant, building),
             (EVENT_PASSENGER_ADDED, building, occupant),
@@ -267,7 +267,7 @@ impl ModuleEvent {
     /// inside, `value2` 1 for a garrison, as on entry. Each of those sites
     /// raises them in this order (`Simulation::raise_module_event`).
     #[must_use = "raise each (Simulation::raise_module_event)"]
-    pub fn garrison_left(building: u64, occupant: u64, occupants: i32) -> [Self; 2] {
+    pub(crate) fn garrison_left(building: u64, occupant: u64, occupants: i32) -> [Self; 2] {
         [
             (EVENT_TRANSPORT_EXITED, occupant, building),
             (EVENT_PASSENGER_REMOVED, building, occupant),
@@ -286,7 +286,7 @@ impl ModuleEvent {
     /// (CargoClass::RemoveFirstPassenger `0x00473430`, then the route's
     /// Unlimbo) raises them in this order (`Simulation::raise_module_event`).
     #[must_use = "raise each (Simulation::raise_module_event)"]
-    pub fn passenger_removed(carrier: u64, passenger: u64, size: f64) -> [Self; 2] {
+    pub(crate) fn passenger_removed(carrier: u64, passenger: u64, size: f64) -> [Self; 2] {
         [
             (EVENT_TRANSPORT_EXITED, passenger, carrier),
             (EVENT_PASSENGER_REMOVED, carrier, passenger),
@@ -312,7 +312,7 @@ impl ModuleEvent {
     /// nothing. `None` without a listener or for another detonation reason;
     /// that commit raises it (`Simulation::raise_module_event`).
     #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub fn detonated(
+    pub(crate) fn detonated(
         trigger_runtime: &TriggerRuntime,
         interner: &StringInterner,
         rules: &RuleSet,
@@ -368,7 +368,7 @@ impl ModuleEvent {
     /// Magnetron drop's landing crush and a Jumpjet's landing crush raise it
     /// (`Simulation::raise_module_event`).
     #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub fn crushed(victim: u64, crusher: u64) -> Self {
+    pub(crate) fn crushed(victim: u64, crusher: u64) -> Self {
         Self {
             other: crusher,
             at_subject: true,
@@ -381,7 +381,7 @@ impl ModuleEvent {
     /// The end of ChangeOwner (`0x007014A0`) raises it
     /// (`Simulation::raise_module_event`).
     #[must_use = "raise it (Simulation::raise_module_event)"]
-    pub fn house_transferred(
+    pub(crate) fn house_transferred(
         trigger_runtime: &TriggerRuntime,
         houses: &Houses,
         object: u64,
@@ -402,7 +402,7 @@ impl ModuleEvent {
 /// `SuperWeaponLaunched` (global) after `owner`'s Super of type
 /// `sw_type` launched at `cell`. The offers are its last act: they wait
 /// for the caller ([`ModuleOffer`]).
-pub fn raise_module_super_weapon_launched(
+pub(crate) fn raise_module_super_weapon_launched(
     call_follow_ups: &mut CallFollowUps,
     interner: &StringInterner,
     houses: &Houses,
@@ -438,16 +438,16 @@ pub fn raise_module_super_weapon_launched(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModuleOffer {
     /// A global raised stock event
-    /// ([`Simulation::raise_module_global_stock_event`]).
+    /// (`Simulation::raise_module_global_stock_event`).
     Global {
         kind: i32,
         house: Option<u32>,
         stock: StockInput,
     },
-    /// Event 25 or 26 for `actor` ([`raise_module_line_events`]).
+    /// Event 25 or 26 for `actor` (`raise_module_line_events`).
     Line { kind: i32, actor: u64 },
     /// `SuperWeaponLaunched`
-    /// ([`raise_module_super_weapon_launched`]).
+    /// (`raise_module_super_weapon_launched`).
     SuperWeaponLaunched {
         id: i32,
         cell: (u16, u16),

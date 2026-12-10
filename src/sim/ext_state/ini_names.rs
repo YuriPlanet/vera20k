@@ -3,11 +3,11 @@
 //! table (parameter texts, the start-of-match records' names and values).
 //!
 //! A module registers from `vera_init` only ([`IniNames::register`]): during
-//! the rules stage for a module that exports `on_rules`
-//! ([`super::PreparedExtModules`] holds the store until the simulation
-//! exists), at install for the others. Both run before the INI triggers are
-//! resolved and before the module phase hands out the start records
-//! ([`crate::sim::world::Simulation::deliver_ini_start_records`]).
+//! the rules stage for a module that exports `on_rules` (vera20k-sim-ext's
+//! `PreparedExtModules` holds the store until the simulation exists), at
+//! install for the others. Both run before the INI triggers are resolved and
+//! before the module phase hands out the start records (vera20k-sim-ext's
+//! `deliver_ini_start_records`).
 //!
 //! The store is simulation state: saved and in the state hash, since a
 //! loaded game runs no `vera_init` and resolves module events and strings
@@ -22,16 +22,35 @@ use super::ModuleSource;
 /// One registered name.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Registration {
-    pub source: ModuleSource,
+    source: ModuleSource,
     /// `IniKind`.
-    pub kind: i32,
+    kind: i32,
     /// `IniSection` for a key; 0 object, 1 global for an event; 0 for a
     /// registry.
-    pub section: i32,
-    pub name: String,
+    section: i32,
+    name: String,
     /// The handler's dispatch key (keys and registries); the event ID for
     /// an event.
-    pub key: i32,
+    key: i32,
+}
+
+impl Registration {
+    /// `IniSection` for a key; 0 object, 1 global for an event; 0 for a
+    /// registry.
+    pub const fn section(&self) -> i32 {
+        self.section
+    }
+
+    /// The registered name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The handler's dispatch key (keys and registries); the event ID for
+    /// an event.
+    pub const fn key(&self) -> i32 {
+        self.key
+    }
 }
 
 /// What `ini_register` registered and the strings records carry.
@@ -149,6 +168,7 @@ impl IniNames {
             .map(|i| i as i32 + 1)
     }
 
+    /// String `id`'s text; `None` for 0 and unknown IDs.
     pub fn string(&self, id: i32) -> Option<&str> {
         let index = usize::try_from(id.checked_sub(1)?).ok()?;
         self.strings.get(index).map(String::as_str)

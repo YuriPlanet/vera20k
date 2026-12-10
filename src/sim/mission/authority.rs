@@ -104,7 +104,7 @@ impl SuspendedTarget {
 /// `commence=false` performs no readiness query or synchronous promotion.
 /// `AircraftClass::Queue_Mission @ 0x0041BA90`'s filter, then
 /// `MissionClass::Queue_Mission @ 0x005B35E0` with `commence_now` false.
-pub fn queue_entity_mission_deferred(
+pub(crate) fn queue_entity_mission_deferred(
     entity: &mut crate::sim::game_entity::GameEntity,
     requested: MissionId,
 ) -> bool {

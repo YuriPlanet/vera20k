@@ -136,7 +136,7 @@ impl Simulation {
     /// Teleport/piggyback warp owner; no action-specific position/state copy.
     /// No own RNG/timer/detach: class destination and Walk sub-cell consumers
     /// retain theirs, and subsequent Teleport Process owns warp timers.
-    pub fn foot_chrono_warp_to(
+    pub(crate) fn foot_chrono_warp_to(
         &mut self,
         id: u64,
         mut coord: DriveCoord,

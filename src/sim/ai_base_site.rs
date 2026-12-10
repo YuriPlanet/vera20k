@@ -117,8 +117,7 @@ pub(crate) trait SiteWorld {
 /// How the ordinary branch keys a perimeter cell: the key function and
 /// argument `FindBaseBuildingSite` receives.
 #[derive(Clone, Copy)]
-#[doc(hidden)]
-pub enum SiteKey<'a> {
+pub(crate) enum SiteKey<'a> {
     /// `0x00505F80`, the building exit's.
     Ordinary,
     /// `0x00505FD0` with its argument, the base defense choice's
@@ -169,8 +168,7 @@ pub(crate) struct SiteSearch<'a> {
 
 /// `HouseClass::FindBaseBuildingSite @ 0x005060B0` for BuildingType `ty` of
 /// house `owner` with `key`: the site's top-left cell, or (0, 0).
-#[doc(hidden)]
-pub fn find_base_building_site(
+pub(crate) fn find_base_building_site(
     playfield_bounds: Option<PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     object_placement_scope_depth: u32,
@@ -290,8 +288,14 @@ fn richest_yard_cell(
         let mut count = 0u32;
         let x0 = cell.0.saturating_sub(18);
         let y0 = cell.1.saturating_sub(18);
-        let x1 = cell.0.saturating_add(18).min(terrain.width().saturating_sub(1));
-        let y1 = cell.1.saturating_add(18).min(terrain.height().saturating_sub(1));
+        let x1 = cell
+            .0
+            .saturating_add(18)
+            .min(terrain.width().saturating_sub(1));
+        let y1 = cell
+            .1
+            .saturating_add(18)
+            .min(terrain.height().saturating_sub(1));
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let dx = i32::from(x) - i32::from(cell.0);

@@ -119,22 +119,22 @@ impl SimExtMessages for Simulation {
         frame_effects: &mut FrameEffects<'_>,
         index: usize,
     ) -> Result<bool, Fault> {
-        let Some(slot) = ext_slots(&self.ext_modules).get(index) else {
+        let Some(slot) = ext_slots(self.ext_modules()).get(index) else {
             return Ok(false);
         };
         let (source, listens) = (slot.source, slot.module.has_export(Export::Message));
-        if self.ext_modules.messages().waiting(source) == 0 {
+        if self.ext_modules().messages().waiting(source) == 0 {
             return Ok(false);
         }
-        let mut queue = self.ext_modules.messages_mut().take(source);
-        if !listens || self.session.outcome_request().is_some() {
+        let mut queue = self.ext_modules_mut().messages_mut().take(source);
+        if !listens || self.session().outcome_request().is_some() {
             return Ok(false);
         }
-        let frame = self.session.binary_frame();
+        let frame = self.session().binary_frame();
         let mut delivered = 0;
         let mut result = Ok(());
         for message in &queue {
-            let slot = &mut ext_slots_mut(&mut self.ext_modules)[index];
+            let slot = &mut ext_slots_mut(self.ext_modules_mut())[index];
             if delivered > 0 && !slot.may_start_call(frame) {
                 break;
             }
@@ -151,7 +151,7 @@ impl SimExtMessages for Simulation {
             );
             match used {
                 Ok(used) => {
-                    ext_slots_mut(&mut self.ext_modules)[index].charge_frame_ops(frame, used)
+                    ext_slots_mut(self.ext_modules_mut())[index].charge_frame_ops(frame, used)
                 }
                 Err(fault) => {
                     result = Err(fault);
@@ -161,7 +161,7 @@ impl SimExtMessages for Simulation {
         }
         // What waits goes back ahead of anything that arrives later.
         queue.drain(..delivered);
-        self.ext_modules.messages_mut().requeue(queue);
+        self.ext_modules_mut().messages_mut().requeue(queue);
         result.map(|()| delivered > 0)
     }
 }

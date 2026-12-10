@@ -76,13 +76,13 @@ impl Reader<'_> {
     /// A cell's property (appendix 7.6), viewpoint properties for `view`.
     /// A cell outside the map is `NotFound`.
     pub(super) fn cell_property(&self, x: u16, y: u16, name: &str, view: View) -> (i64, Status) {
-        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.resolved_terrain else {
             return (0, Status::Unsupported);
         };
         let Some(cell) = terrain.cell(x, y) else {
             return (0, Status::NotFound);
         };
-        let overlay = || self.map.overlay_grid.as_ref().map(|grid| grid.cell(x, y));
+        let overlay = || self.overlay_grid.map(|grid| grid.cell(x, y));
         let value = match name {
             "LandType" => i64::from(cell.land_type),
             "Height" => i64::from(cell.level),
@@ -137,8 +137,7 @@ impl Reader<'_> {
                 i64::from(building || blocking_overlay)
             }
             _ if name.starts_with("Zone.") => {
-                let (Some(movement_zone), Some(zones)) =
-                    (zone_movement_zone(name), self.map.zone_grid.as_ref())
+                let (Some(movement_zone), Some(zones)) = (zone_movement_zone(name), self.zone_grid)
                 else {
                     return (0, Status::Unsupported);
                 };
@@ -206,8 +205,8 @@ impl Reader<'_> {
             self.session,
             self.debug_tools,
             self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
+            self.resolved_terrain,
+            self.overlay_grid,
             self.rules,
             self.overlay_registry,
             object,
@@ -264,7 +263,7 @@ impl Reader<'_> {
                 )));
             }
         }
-        let Some(terrain) = self.map.resolved_terrain.as_ref() else {
+        let Some(terrain) = self.resolved_terrain else {
             return Ok((FindPage::default(), Status::Unsupported));
         };
         let (width, height) = (i64::from(terrain.width()), i64::from(terrain.height()));

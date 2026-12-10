@@ -2,10 +2,9 @@ pub use crate::sim::ext_state::held::*;
 
 impl super::Host<'_, '_> {
     /// `set` of `IgnorePrerequisites` (0 or 1) or `InstantProduction` (a
-    /// mask of the six factory kinds) on house `index` (module docs). A
-    /// change of `IgnorePrerequisites` asks for the house's tech-tree
-    /// recheck (House+0x1FC), as the trainer's Tech All does, so its
-    /// sidebar and superweapons follow at the late house step.
+    /// mask of the six factory kinds) on house `index` (module docs),
+    /// through `Simulation::set_module_house_controls`, which rechecks the
+    /// house's tech tree when `IgnorePrerequisites` changes.
     pub(super) fn write_house_controls(
         &mut self,
         index: usize,
@@ -21,23 +20,18 @@ impl super::Host<'_, '_> {
                 "{name} {value:#x} is out of range"
             )));
         }
-        let (Some(owner), Ok(house)) = (
-            self.sim.houses.order().get(index).copied(),
-            u32::try_from(index),
-        ) else {
+        let Ok(house) = u32::try_from(index) else {
             return Ok(vera20k_wasm_ext::Status::Gone);
         };
-        let held = self.sim.ext_modules.held_mut();
-        let mut controls = held.house_controls(house);
-        let was = controls.ignore_prerequisites;
+        let mut controls = self.sim.ext_modules().held().house_controls(house);
         match name {
             "IgnorePrerequisites" => controls.ignore_prerequisites = value == 1,
             _ => controls.instant_production = value as u8,
         }
-        held.set_house_controls(house, controls);
-        if was != controls.ignore_prerequisites {
-            self.sim.houses.request_house_tech_tree_recheck(owner);
-        }
-        Ok(vera20k_wasm_ext::Status::Ok)
+        Ok(if self.sim.set_module_house_controls(house, controls) {
+            vera20k_wasm_ext::Status::Ok
+        } else {
+            vera20k_wasm_ext::Status::Gone
+        })
     }
 }

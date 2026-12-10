@@ -26,7 +26,7 @@ impl<T> FrameChannel<T> {
     }
 
     /// Append an ordered batch of facts.
-    pub fn emit_all(&mut self, facts: impl IntoIterator<Item = T>) {
+    pub(crate) fn emit_all(&mut self, facts: impl IntoIterator<Item = T>) {
         self.facts.extend(facts);
     }
 

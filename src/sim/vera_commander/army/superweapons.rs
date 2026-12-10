@@ -45,10 +45,10 @@ pub(super) fn manage_superweapons(
 ) -> Vec<u64> {
     if !tuning.multi_tactics
         || tuning.turtle
-        || !sim.session.game_options().super_weapons
+        || !sim.session().game_options().super_weapons
         || module_claims(
-            &sim.houses,
-            &sim.ext_modules,
+            sim.houses(),
+            sim.ext_modules(),
             view.owner,
             vera20k_wasm_ext_abi::DOMAIN_SUPER_WEAPONS,
         )
@@ -78,8 +78,11 @@ fn find_ready_super<'a>(
     rules: &'a RuleSet,
     owner: InternedId,
     kind: SuperWeaponKind,
-) -> Option<(InternedId, &'a crate::rules::superweapon_type::SuperWeaponType)> {
-    let house_supers = sim.super_weapons.get(&owner)?;
+) -> Option<(
+    InternedId,
+    &'a crate::rules::superweapon_type::SuperWeaponType,
+)> {
+    let house_supers = sim.super_weapons().get(&owner)?;
     let ares = rules.ares_form();
     for name in &rules.super_weapon_order {
         let Some(sw) = rules.super_weapon(name) else {
@@ -88,7 +91,7 @@ fn find_ready_super<'a>(
         if sw.kind != kind || sw.use_charge_drain || (ares && sw.money_amount != 0) {
             continue;
         }
-        let Some(sw_type_id) = sim.interner.get(name) else {
+        let Some(sw_type_id) = sim.interner().get(name) else {
             continue;
         };
         if house_supers
@@ -109,7 +112,7 @@ fn find_chrono_warp(
 ) -> Option<InternedId> {
     if rules.ares_form() {
         let name = crate::sim::superweapon::ares_chrono_warp_for(rules, sphere)?;
-        return sim.interner.get(name);
+        return sim.interner().get(name);
     }
     for name in &rules.super_weapon_order {
         let Some(sw) = rules.super_weapon(name) else {
@@ -120,7 +123,7 @@ fn find_chrono_warp(
         }
         let matches_pre = crate::sim::superweapon::pre_dependent(rules, sw)
             .is_none_or(|(_, pre)| pre.id.eq_ignore_ascii_case(&sphere.id));
-        if matches_pre && let Some(id) = sim.interner.get(name) {
+        if matches_pre && let Some(id) = sim.interner().get(name) {
             return Some(id);
         }
     }
@@ -228,7 +231,7 @@ fn try_iron_curtain(
             if b.hp * 100 >= profile.hp.max(1) * 55 {
                 return None;
             }
-            let ty = sim.interner.object_type(b.type_id, rules)?;
+            let ty = sim.interner().object_type(b.type_id, rules)?;
             let critical = ty.construction_yard
                 || ty.super_weapon.is_some()
                 || ty.factory_type().is_some()
@@ -252,7 +255,7 @@ fn try_iron_curtain(
         orders.launch_super_weapon(sw_type_id, cell);
         log.push(format!(
             "superweapon: Iron Curtain saves {} at {:?}",
-            sim.interner.resolve(type_id),
+            sim.interner().resolve(type_id),
             cell
         ));
     }
@@ -330,7 +333,7 @@ fn try_chronosphere(
         memory
             .objects
             .get(&target_id)
-            .map_or("?", |o| sim.interner.resolve(o.type_id)),
+            .map_or("?", |o| sim.interner().resolve(o.type_id)),
         target_cell
     ));
     squad_ids
@@ -392,7 +395,7 @@ fn find_enemy_armor_cluster(view: &View, profiles: &Profiles) -> Option<((u16, u
 }
 
 fn is_pure_water_3x3(sim: &Simulation, memory: &Memory, center: (u16, u16)) -> bool {
-    let Some(grid) = sim.map.zone_grid.as_ref() else {
+    let Some(grid) = sim.zone_grid() else {
         return false;
     };
     let (Some(water_map), Some(land_map)) = (
@@ -401,7 +404,7 @@ fn is_pure_water_3x3(sim: &Simulation, memory: &Memory, center: (u16, u16)) -> b
     ) else {
         return false;
     };
-    let terrain = sim.map.resolved_terrain.as_ref();
+    let terrain = sim.resolved_terrain();
     let (cx, cy) = (i32::from(center.0), i32::from(center.1));
     for dy in -1..=1 {
         for dx in -1..=1 {
@@ -528,7 +531,7 @@ fn building_overlaps_3x3(
     center: (u16, u16),
 ) -> bool {
     let (fw, fh) = sim
-        .interner
+        .interner()
         .object_type(type_id, rules)
         .map_or((3i32, 3i32), |ty| {
             let (w, h) = ty.foundation.dimensions();
@@ -547,9 +550,7 @@ fn is_clear_land_3x3(
     center: (u16, u16),
 ) -> bool {
     let Some(land_map) = sim
-        .map
-        .zone_grid
-        .as_ref()
+        .zone_grid()
         .and_then(|g| g.map_for(MovementZone::Normal))
     else {
         return false;
@@ -626,7 +627,7 @@ fn find_chrono_landing(
 ) -> Option<(u64, (u16, u16), (u16, u16))> {
     let mut best: Option<(i64, u64, (u16, u16), (u16, u16))> = None;
     for &(id, cell, type_id) in enemy_buildings {
-        let Some(ty) = sim.interner.object_type(type_id, rules) else {
+        let Some(ty) = sim.interner().object_type(type_id, rules) else {
             continue;
         };
         let priority = if ty.construction_yard || ty.super_weapon.is_some() {
