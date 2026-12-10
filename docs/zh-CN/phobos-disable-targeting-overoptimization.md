@@ -19,7 +19,7 @@ Phobos 指出该优化对平均性能几乎没有影响——大多数目标选�
 
 ## 原生位置
 
-- `TechnoClass::Greatest_Threat @ 0x006F8F80`，每一环之后：`MOV EAX,ECX` / `CDQ ; AND EDX,3 ; ADD EAX,EDX` / `SAR EAX,2`（`0x006F9AEE..0x006F9AFC`）算出 `radius/4`，`CMP EDI,EAX` / `JE 0x006F9B49` 在环号等于它时返回。紧接着是 `radius/2` 的同一比较（`0x006F9B01..0x006F9B0A`，`JZ 0x006F9B49`）。`0x006F9B49` 是该函数的公共出口（`POP EDI ; POP ESI ; MOV EAX,EBX`），因此走线带着已持有的候选目标停下。
+- `TechnoClass::Greatest_Threat @ 0x006F8DF0`，每一环之后：`MOV EAX,ECX` / `CDQ ; AND EDX,3 ; ADD EAX,EDX` / `SAR EAX,2`（`0x006F9AEE..0x006F9AFC`）算出 `radius/4`，`CMP EDI,EAX` / `JE 0x006F9B49` 在环号等于它时返回。紧接着是 `radius/2` 的同一比较（`0x006F9B01..0x006F9B0A`，`JZ 0x006F9B49`）。`0x006F9B49` 是该函数的公共出口（`POP EDI ; POP ESI ; MOV EAX,EBX`），因此走线带着已持有的候选目标停下。
 - Phobos `Hooks.Targeting.cpp`，钩子 `0x006F9AF4`，长度 6，把第一个除法的符号处理（`CDQ ; AND EDX,3 ; ADD EAX,EDX`）替换为跳到 `0x006F9B1B`，位于两个比较之下，因此两者都不执行。
 - 来源：`src/Ext/Techno/Hooks.Targeting.cpp`、`src/Ext/Rules/Body.cpp` 与 `src/Ext/Rules/Body.h`，作者 TaranDahl（航味麻酱）。
 

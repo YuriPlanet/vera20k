@@ -21,7 +21,7 @@ Phobos merkt an, dass die Optimierung im Durchschnitt so gut wie nichts kostet �
 
 ## Native Fundstellen
 
-- `TechnoClass::Greatest_Threat @ 0x006F8F80`, nach jedem Ring: `MOV EAX,ECX` / `CDQ ; AND EDX,3 ; ADD EAX,EDX` / `SAR EAX,2` (`0x006F9AEE..0x006F9AFC`) bildet `radius/4`, und `CMP EDI,EAX` / `JE 0x006F9B49` kehrt zurück, wenn der Ringindex dieser Ring ist. Derselbe Vergleich bei `radius/2` folgt (`0x006F9B01..0x006F9B0A`, `JZ 0x006F9B49`). `0x006F9B49` ist der gemeinsame Ausgang der Funktion (`POP EDI ; POP ESI ; MOV EAX,EBX`), sodass der Durchlauf mit dem bereits gehaltenen Kandidaten endet.
+- `TechnoClass::Greatest_Threat @ 0x006F8DF0`, nach jedem Ring: `MOV EAX,ECX` / `CDQ ; AND EDX,3 ; ADD EAX,EDX` / `SAR EAX,2` (`0x006F9AEE..0x006F9AFC`) bildet `radius/4`, und `CMP EDI,EAX` / `JE 0x006F9B49` kehrt zurück, wenn der Ringindex dieser Ring ist. Derselbe Vergleich bei `radius/2` folgt (`0x006F9B01..0x006F9B0A`, `JZ 0x006F9B49`). `0x006F9B49` ist der gemeinsame Ausgang der Funktion (`POP EDI ; POP ESI ; MOV EAX,EBX`), sodass der Durchlauf mit dem bereits gehaltenen Kandidaten endet.
 - Phobos `Hooks.Targeting.cpp`, Hook `0x006F9AF4`, Länge 6, ersetzt die Vorzeichenbehandlung der ersten Division (`CDQ ; AND EDX,3 ; ADD EAX,EDX`) durch einen Sprung nach `0x006F9B1B`, unterhalb beider Vergleiche, sodass keiner läuft.
 - Quelle: `src/Ext/Techno/Hooks.Targeting.cpp`, `src/Ext/Rules/Body.cpp` und `src/Ext/Rules/Body.h`, von TaranDahl (航味麻酱).
 

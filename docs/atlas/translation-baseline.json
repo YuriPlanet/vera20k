@@ -559,8 +559,8 @@
     },
     "de/phobos-disable-targeting-overoptimization.md": {
       "source": "en/phobos-disable-targeting-overoptimization.md",
-      "sourceHash": "dce558090c853bd5735deb49ae0f3214039c4288ded3a1aeae0b12dfa7b9db54",
-      "translationHash": "5c4c1434a5ed62ea912ca7094dc98f72820b525e43b37e3488771cd7d2b03e1b"
+      "sourceHash": "5e9ec89321ea90152de101c64a32e6addfe87e1347fd44829eb0ba6a29c2f539",
+      "translationHash": "60109e70d6e8d3d0ae8e23c8fdc9473fc49d4bbb8115cd9c5850cdc7663402ba"
     },
     "de/phobos-fly-no-wobbles.md": {
       "source": "en/phobos-fly-no-wobbles.md",
@@ -1444,8 +1444,8 @@
     },
     "zh-CN/phobos-disable-targeting-overoptimization.md": {
       "source": "en/phobos-disable-targeting-overoptimization.md",
-      "sourceHash": "dce558090c853bd5735deb49ae0f3214039c4288ded3a1aeae0b12dfa7b9db54",
-      "translationHash": "6b0a047c74cc4f8c0ed874d681738f699e286fa12599875d4e49ed447e49f42c"
+      "sourceHash": "5e9ec89321ea90152de101c64a32e6addfe87e1347fd44829eb0ba6a29c2f539",
+      "translationHash": "09c864c4a039debbcfe2fc61e9b657a383836bba67868a545cc00b9f2aa42bad"
     },
     "zh-CN/phobos-fly-no-wobbles.md": {
       "source": "en/phobos-fly-no-wobbles.md",

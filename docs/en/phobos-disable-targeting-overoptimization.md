@@ -23,7 +23,7 @@ native `Greatest_Threat` ring walk has a band to remove: the flat walks
 
 ## Native sites
 
-- `TechnoClass::Greatest_Threat @ 0x006F8F80`, after each ring:
+- `TechnoClass::Greatest_Threat @ 0x006F8DF0`, after each ring:
   `MOV EAX,ECX` / `CDQ ; AND EDX,3 ; ADD EAX,EDX` / `SAR EAX,2`
   (`0x006F9AEE..0x006F9AFC`) makes `radius/4`, and `CMP EDI,EAX` /
   `JE 0x006F9B49` returns when the ring index is that ring. The same compare
