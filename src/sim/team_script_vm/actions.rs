@@ -276,11 +276,11 @@ impl Simulation {
             let was_empty = members.is_empty();
             let keep_archive = team
                 .team_type_id
-                .and_then(|id| vm.team_type_ini.get(&id))
-                .is_some_and(|metadata| metadata.transports_return_on_unload);
+                .and_then(|id| vm.definitions.team_type_ini(id))
+                .is_some_and(|metadata| metadata.transports_return_on_unload());
             let count = vm
-                .scripts
-                .get(&team.script_id)
+                .definitions
+                .script(team.script_id)
                 .map_or(0, |script| script.actions.len() as u32);
             for member in members {
                 let carries = keep_archive
@@ -370,8 +370,8 @@ impl Simulation {
         let Some(team) = vm.teams.get(&team_id) else {
             return false;
         };
-        let action = script_action_at(vm.scripts.get(&team.script_id), team.cursor).unwrap_or(
-            TeamScriptAction {
+        let action = script_action_at(vm.definitions.script(team.script_id), team.cursor)
+            .unwrap_or(TeamScriptAction {
                 action_id: -1,
                 argument: 0,
             },
@@ -743,7 +743,13 @@ impl Simulation {
                 // caller, constructor/reset and the following script visit.
                 let replacement = usize::try_from(action.argument)
                     .ok()
-                    .and_then(|index| self.team_script_vm.vm().script_order.get(index))
+                    .and_then(|index| {
+                        self.team_script_vm
+                            .vm()
+                            .definitions
+                            .script_order()
+                            .get(index)
+                    })
                     .copied();
                 if let Some(replacement) = replacement {
                     if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
@@ -2181,7 +2187,7 @@ impl Simulation {
             .is_some_and(|team| {
                 team.focus.is_none()
                     && script_action_at(
-                        self.team_script_vm.vm().scripts.get(&team.script_id),
+                        self.team_script_vm.vm().definitions.script(team.script_id),
                         team.cursor,
                     )
                     .is_some_and(|action| {
@@ -3312,7 +3318,7 @@ pub(super) fn team_find_target_building(
         .teams
         .get(&team_id)
         .and_then(|team| team.team_type_id)
-        .and_then(|id| vm.team_type_ini.get(&id))
+        .and_then(|id| vm.definitions.team_type_ini(id))
         .is_some_and(|metadata| metadata.only_target_house_enemy);
     target_building_pick(
         &buildings,

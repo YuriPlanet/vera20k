@@ -1130,8 +1130,8 @@ mod tests {
         assert!(
             sim.team_script_vm
                 .vm_mut()
-                .scripts
-                .get_mut(&script)
+                .definitions
+                .script_mut_for_test(script)
                 .is_some()
         );
         assert_eq!(

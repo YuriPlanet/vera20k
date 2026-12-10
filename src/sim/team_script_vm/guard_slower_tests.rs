@@ -170,7 +170,12 @@ impl Fixture {
         );
         let team_type = sim.interner.get("05FBBBEC-G").unwrap();
         assert_eq!(
-            sim.team_script_vm.vm().team_type_ini[&team_type].guard_slower,
+            sim.team_script_vm
+                .vm()
+                .definitions
+                .team_type_ini(team_type)
+                .unwrap()
+                .guard_slower(),
             guard_slower
         );
         let mut kinds = vec!["BRUTE", "BRUTE", "YURI", "VIRUS"];

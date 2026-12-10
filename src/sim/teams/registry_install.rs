@@ -7,13 +7,14 @@ use crate::rules::team_ai_ini::{AiTriggerOwnerIni, TeamAiDefinitionSource, TeamA
 use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::pathfinding::passability::combine_team_movement_zones;
 
-use super::{
-    TeamAiInstallDiagnostic, TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamMemberTypeIdentity,
-    TeamScriptAction, TeamScriptDefinition, TeamScriptVm, TeamTaskForceDefinition,
-    TeamTaskForceEntry, TeamTypeDefinition, TeamTypeHouse, TeamTypeIniMetadata,
+use super::definitions::{
+    TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamDefinitions, TeamScriptAction,
+    TeamScriptDefinition, TeamTaskForceDefinition, TeamTaskForceEntry, TeamTypeHouse,
+    TeamTypeIniMetadata,
 };
+use super::{TeamAiInstallDiagnostic, TeamMemberTypeIdentity, TeamTypeDefinition};
 
-impl TeamScriptVm {
+impl TeamDefinitions {
     #[cfg(any(test, feature = "test-support"))]
     pub fn from_ini_registry(
         registry: &TeamAiIniRegistry,
@@ -39,11 +40,11 @@ impl TeamScriptVm {
         // from the final typed dependencies, even when the map replaces them.
         let (_, mut diagnostics) =
             Self::resolve_ini_definitions(&fixed_registry, &mut fixed_interner, rules);
-        let (mut vm, mut final_diagnostics) =
+        let (mut resolved, mut final_diagnostics) =
             Self::resolve_ini_definitions(registry, interner, rules);
         fixed_interner = interner.clone();
         for trigger in &fixed_registry.ai_triggers {
-            vm.resolve_ai_trigger(
+            resolved.resolve_ai_trigger(
                 trigger,
                 registry,
                 definitions,
@@ -53,7 +54,7 @@ impl TeamScriptVm {
             );
         }
         for trigger in &registry.ai_triggers {
-            let definition = vm.resolve_ai_trigger(
+            let definition = resolved.resolve_ai_trigger(
                 trigger,
                 registry,
                 definitions,
@@ -61,7 +62,7 @@ impl TeamScriptVm {
                 rules,
                 &mut final_diagnostics,
             );
-            vm.register_ai_trigger(definition);
+            resolved.register_ai_trigger(definition);
         }
         for diagnostic in final_diagnostics {
             if !diagnostics
@@ -71,8 +72,8 @@ impl TeamScriptVm {
                 diagnostics.push(diagnostic);
             }
         }
-        derive_team_type_zone_fields(&mut vm, interner, rules, definitions);
-        (vm, diagnostics)
+        derive_team_type_zone_fields(&mut resolved, interner, rules, definitions);
+        (resolved, diagnostics)
     }
 
     fn resolve_ini_definitions(
@@ -80,7 +81,7 @@ impl TeamScriptVm {
         interner: &mut StringInterner,
         rules: &RuleSet,
     ) -> (Self, Vec<TeamAiInstallDiagnostic>) {
-        let mut vm = Self::default();
+        let mut resolved = Self::default();
         let mut diagnostics = Vec::new();
 
         // TeamTypeClass::ReadINI runs before the explicit ScriptTypes and
@@ -96,8 +97,8 @@ impl TeamScriptVm {
             let script_name = fields.read_name("Script", 0x80).unwrap_or("<none>");
             let script_resolution = find_or_allocate_definition(
                 script_name,
-                &mut vm.scripts,
-                &mut vm.script_order,
+                &mut resolved.scripts,
+                &mut resolved.script_order,
                 interner,
                 |id| TeamScriptDefinition {
                     id,
@@ -121,8 +122,8 @@ impl TeamScriptVm {
             let task_force_name = fields.read_name("TaskForce", 0x80).unwrap_or("<none>");
             let task_force_resolution = find_or_allocate_definition(
                 task_force_name,
-                &mut vm.task_forces,
-                &mut vm.task_force_order,
+                &mut resolved.task_forces,
+                &mut resolved.task_force_order,
                 interner,
                 |id| TeamTaskForceDefinition {
                     id,
@@ -144,7 +145,7 @@ impl TeamScriptVm {
                 }
             };
 
-            vm.register_team_type(TeamTypeDefinition {
+            resolved.register_team_type(TeamTypeDefinition {
                 id,
                 script_id,
                 task_force_id,
@@ -156,7 +157,7 @@ impl TeamScriptVm {
                 base_zone_relation_enforced: true,
                 transport_crossing_required: false,
             });
-            vm.team_type_ini.insert(
+            resolved.team_type_ini.insert(
                 id,
                 TeamTypeIniMetadata {
                     house: fields.read_string_with("House", 0x80, None, |_, value| {
@@ -211,7 +212,7 @@ impl TeamScriptVm {
 
         for script in &registry.scripts {
             let id = interner.intern(&script.id);
-            vm.register_script(TeamScriptDefinition {
+            resolved.register_script(TeamScriptDefinition {
                 id,
                 actions: script
                     .actions
@@ -249,7 +250,7 @@ impl TeamScriptVm {
                     })
                 })
                 .collect();
-            vm.register_task_force(TeamTaskForceDefinition {
+            resolved.register_task_force(TeamTaskForceDefinition {
                 id,
                 group: task_force.group,
                 entries,
@@ -257,7 +258,7 @@ impl TeamScriptVm {
             });
         }
 
-        (vm, diagnostics)
+        (resolved, diagnostics)
     }
 
     fn resolve_ai_trigger(
@@ -329,56 +330,6 @@ impl TeamScriptVm {
             source: trigger.source,
         }
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn registry_counts(&self) -> (usize, usize, usize, usize) {
-        (
-            self.task_forces.len(),
-            self.scripts.len(),
-            self.team_types.len(),
-            self.ai_triggers.len(),
-        )
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn script_order(&self) -> &[InternedId] {
-        &self.script_order
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn script(&self, id: InternedId) -> Option<&TeamScriptDefinition> {
-        self.scripts.get(&id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn task_force_order(&self) -> &[InternedId] {
-        &self.task_force_order
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn task_force(&self, id: InternedId) -> Option<&TeamTaskForceDefinition> {
-        self.task_forces.get(&id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn ai_trigger_order(&self) -> &[InternedId] {
-        &self.ai_trigger_order
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn ai_trigger(&self, id: InternedId) -> Option<&TeamAiTriggerDefinition> {
-        self.ai_triggers.get(&id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn team_type_ini(&self, id: InternedId) -> Option<&TeamTypeIniMetadata> {
-        self.team_type_ini.get(&id)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn team_type(&self, id: InternedId) -> Option<&TeamTypeDefinition> {
-        self.team_types.get(&id)
-    }
 }
 
 enum DefinitionResolution {
@@ -389,7 +340,7 @@ enum DefinitionResolution {
 
 fn find_or_allocate_definition<T>(
     requested: &str,
-    definitions: &mut super::Definitions<T>,
+    definitions: &mut super::table::Definitions<T>,
     order: &mut Vec<InternedId>,
     interner: &mut StringInterner,
     placeholder: impl FnOnce(InternedId) -> T,
@@ -482,15 +433,15 @@ fn resolve_trigger_object(
 // gamemd.exe 0x006E8780: ordered member TechLevel fold used by the
 // AITriggerType post-read calls at 0x0041FA5C..0x0041FADD.
 fn trigger_task_force_tech_level(
-    vm: &TeamScriptVm,
+    resolved: &TeamDefinitions,
     team_type_id: Option<InternedId>,
     interner: &StringInterner,
     rules: &RuleSet,
     use_default_tech_level: bool,
 ) -> Option<i32> {
     team_type_id
-        .and_then(|id| vm.team_types.get(&id))
-        .and_then(|team_type| vm.task_forces.get(&team_type.task_force_id))
+        .and_then(|id| resolved.team_types.get(&id))
+        .and_then(|team_type| resolved.task_forces.get(&team_type.task_force_id))
         .map(|task_force| {
             task_force
                 .entries
@@ -520,7 +471,7 @@ fn trigger_task_force_tech_level(
 // gamemd.exe 0x006F2040 -> 0x006F1FA0: reset and derive the retained
 // TeamTypeClass +0xEC/+0xF0/+0xF1 fields in final registry order.
 fn derive_team_type_zone_fields(
-    vm: &mut TeamScriptVm,
+    resolved: &mut TeamDefinitions,
     interner: &StringInterner,
     rules: &RuleSet,
     definitions: &crate::sim::trigger_runtime::RuntimeDefinitions,
@@ -529,14 +480,14 @@ fn derive_team_type_zone_fields(
         .team_type_ids()
         .filter_map(|id| interner.get(id))
     {
-        let Some(team_type) = vm.team_types.get(&team_type_id).copied() else {
+        let Some(team_type) = resolved.team_types.get(&team_type_id).copied() else {
             continue;
         };
         let mut combined_movement_zone = MovementZone::Fly;
         let mut base_zone_relation_enforced = true;
         let mut transport_crossing_required = false;
 
-        if let Some(task_force) = vm.task_forces.get(&team_type.task_force_id) {
+        if let Some(task_force) = resolved.task_forces.get(&team_type.task_force_id) {
             for entry in &task_force.entries {
                 let Some(member_type) = rules.object_in_category(
                     entry.member_type.category,
@@ -559,7 +510,7 @@ fn derive_team_type_zone_fields(
         if team_type.is_base_defense {
             base_zone_relation_enforced = false;
         }
-        if let Some(stored) = vm.team_types.get_mut(&team_type_id) {
+        if let Some(stored) = resolved.team_types.get_mut(&team_type_id) {
             stored.combined_movement_zone = combined_movement_zone;
             stored.base_zone_relation_enforced = base_zone_relation_enforced;
             stored.transport_crossing_required = transport_crossing_required;

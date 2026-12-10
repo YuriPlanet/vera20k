@@ -118,7 +118,6 @@ impl<T> Definitions<T> {
         place
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn len(&self) -> usize {
         self.entries.len()
     }

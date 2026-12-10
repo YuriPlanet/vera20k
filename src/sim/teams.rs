@@ -22,7 +22,7 @@ use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
-use crate::rules::team_ai_ini::{TeamAiDefinitionSource, TeamAiIniRegistry};
+use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 use crate::sim::ares_firestorm::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
@@ -48,6 +48,18 @@ use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
+
+mod definitions;
+mod registry_install;
+mod saved;
+mod table;
+
+pub use definitions::{
+    TASK_FORCE_SLOTS, TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamDefinitions,
+    TeamScriptAction, TeamScriptDefinition, TeamTaskForceDefinition, TeamTaskForceEntry,
+    TeamTypeHouse, TeamTypeIniMetadata,
+};
+pub use saved::SavedTeams;
 
 /// The resolved ScriptType and TaskForce attachments carried by a TeamType.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,7 +191,6 @@ pub trait TeamRoster: Any + Send + Sync {
     fn teams_in_order(&self) -> Box<dyn Iterator<Item = &dyn TeamView> + '_>;
     /// Whether a live team still names the shared Dummy cell.
     fn retains_dummy_cell(&self, terrain: &ResolvedTerrainGrid) -> bool;
-    fn validate_restored_task_forces(&self) -> Result<(), &'static str>;
     fn hash_state(&self, current_frame: i32, hasher: &mut dyn Hasher);
 
     /// Latch the member's team's leaving-map byte.
@@ -198,17 +209,14 @@ pub trait TeamRoster: Any + Send + Sync {
     /// Refresh the cache of teams on script action 3 before the object turn.
     fn sync_action3_cache(&mut self);
 
-    /// Replace every definition and team with `registry`'s TeamTypes,
-    /// TaskForces, ScriptTypes and AI triggers, resolved against the
-    /// scenario's prepared `definitions`. A definition that names something
-    /// `rules` lacks still installs and comes back as a diagnostic.
-    fn install_prepared_ini_registry(
-        &mut self,
-        registry: &TeamAiIniRegistry,
-        definitions: &crate::sim::trigger_runtime::RuntimeDefinitions,
-        interner: &mut StringInterner,
-        rules: &RuleSet,
-    ) -> Vec<TeamAiInstallDiagnostic>;
+    /// The TeamTypes, TaskForces, ScriptTypes and AITriggerTypes the teams
+    /// are built from and run by.
+    fn definitions(&self) -> &TeamDefinitions;
+    /// Start over with `definitions` and no teams, as a scenario's start
+    /// does: each AI trigger at its initial weight with no teams counted.
+    fn install_definitions(&mut self, definitions: TeamDefinitions);
+    /// The live teams as a save holds them.
+    fn saved(&self) -> SavedTeams;
 
     /// The member types each of `owner`'s teams that wants members still
     /// lacks, with the team's creation frame (`TeamClass+0x50`), in
@@ -470,8 +478,24 @@ pub trait TeamRoster: Any + Send + Sync {
     fn team_stray(&self, team_id: u64, rules: &RuleSet) -> i32;
 }
 
+/// Read a world's teams out of its save: the definitions, and the live teams
+/// for the team scripts to build theirs from.
+pub(crate) fn read_saved<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<(TeamDefinitions, SavedTeams), D::Error> {
+    saved::read(deserializer)
+}
+
 impl Clone for Box<dyn TeamRoster> {
     fn clone(&self) -> Self {
         self.clone_roster()
+    }
+}
+
+// A save lists a world's teams as its definitions and then the roster's
+// saved record, whoever the roster is.
+impl Serialize for dyn TeamRoster {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        saved::write(self.definitions(), &self.saved(), serializer)
     }
 }

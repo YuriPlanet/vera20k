@@ -240,7 +240,11 @@ fn production_install_keeps_fixed_and_scenario_resolution_losses_as_diagnostics(
     );
     // TaskForceClass::ReadINI 0x006E8420 drops the member and keeps the rest.
     assert_eq!(
-        fixed_sim.team_script_vm.vm().registry_counts(),
+        fixed_sim
+            .team_script_vm
+            .vm()
+            .definitions()
+            .registry_counts(),
         (1, 1, 1, 1),
         "a stale fixed-AIMD name is diagnosed and the registry still installs"
     );
@@ -249,6 +253,7 @@ fn production_install_keeps_fixed_and_scenario_resolution_losses_as_diagnostics(
         fixed_sim
             .team_script_vm
             .vm()
+            .definitions()
             .task_force(force)
             .expect("F installs")
             .entries
@@ -290,7 +295,11 @@ fn production_install_keeps_fixed_and_scenario_resolution_losses_as_diagnostics(
         }]
     );
     assert_eq!(
-        scenario_sim.team_script_vm.vm().registry_counts(),
+        scenario_sim
+            .team_script_vm
+            .vm()
+            .definitions()
+            .registry_counts(),
         (2, 1, 1, 1),
         "scenario-origin omissions remain diagnosed, nonfatal overlays"
     );
@@ -332,7 +341,11 @@ fn fixed_trigger_naming_an_absent_team_type_installs_without_a_team() {
         }]
     );
     let vm = &sim.team_script_vm;
-    let trigger = vm.vm().ai_trigger(vm.vm().ai_trigger_order()[0]).unwrap();
+    let trigger = vm
+        .vm()
+        .definitions()
+        .ai_trigger(vm.vm().definitions().ai_trigger_order()[0])
+        .unwrap();
     assert_eq!(trigger.primary_team_type, None);
 }
 
@@ -386,7 +399,7 @@ fn production_install_diagnoses_fixed_resolution_loss_under_same_identity_map_ov
     );
     // TeamTypeClass::ReadINI 0x006F1090 allocates the missing Script.
     assert_eq!(
-        sim.team_script_vm.vm().registry_counts(),
+        sim.team_script_vm.vm().definitions().registry_counts(),
         (1, 2, 1, 1),
         "the fixed losses stay diagnosed and the overlaid registry installs"
     );

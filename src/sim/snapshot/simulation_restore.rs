@@ -207,6 +207,7 @@ impl Simulation {
         self.validate_planning_references()
             .map_err(|reason| SnapshotRestoreError::InvalidPlanningReferences { reason })?;
         self.team_script_vm
+            .definitions()
             .validate_restored_task_forces()
             .map_err(|reason| SnapshotRestoreError::InvalidTeamState { reason })?;
         if let Some(owner) = self.session.current_house()

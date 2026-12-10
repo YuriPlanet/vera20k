@@ -351,8 +351,8 @@ fn the_retail_transport_scripts_run_ported_actions() {
     for ares_way in [false, true] {
         let mut transport_teams = 0;
         let mut first_unported = std::collections::BTreeMap::new();
-        for team_type in vm.team_types.values() {
-            let actions = &vm.scripts[&team_type.script_id].actions;
+        for team_type in vm.definitions.team_types() {
+            let actions = &vm.definitions.script(team_type.script_id).unwrap().actions;
             if actions.iter().any(|action| action.action_id == 14) {
                 transport_teams += 1;
                 assert!(
@@ -368,7 +368,7 @@ fn the_retail_transport_scripts_run_ported_actions() {
                 *first_unported.entry(action.action_id).or_insert(0) += 1;
             }
         }
-        assert_eq!(vm.team_types.len(), 163);
+        assert_eq!(vm.definitions.team_types().len(), 163);
         assert_eq!(transport_teams, 16);
         assert!(first_unported.is_empty(), "{first_unported:?}");
     }
@@ -386,16 +386,21 @@ fn the_retail_deploy_teams_bring_members_action_9_deploys() {
     };
     let vm = sim.team_script_vm.vm();
     let mut teams: Vec<(&str, Vec<(&str, i32, bool, bool)>)> = vm
-        .team_types
-        .values()
+        .definitions
+        .team_types()
         .filter(|team_type| {
-            vm.scripts[&team_type.script_id]
+            vm.definitions
+                .script(team_type.script_id)
+                .unwrap()
                 .actions
                 .iter()
                 .any(|action| action.action_id == 9)
         })
         .map(|team_type| {
-            let members = vm.task_forces[&team_type.task_force_id]
+            let members = vm
+                .definitions
+                .task_force(team_type.task_force_id)
+                .unwrap()
                 .entries
                 .iter()
                 .map(|entry| {

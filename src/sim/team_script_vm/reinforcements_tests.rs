@@ -64,7 +64,7 @@ fn on_trans_only_retained_reader_matches_original_and_survives_save() {
     ))
     .unwrap();
     assert_eq!(
-        i32::from(TeamTypeIniMetadata::default().on_trans_only),
+        i32::from(TeamTypeIniMetadata::default().on_trans_only()),
         int(&control["constructor_B3"])
     );
     assert_eq!(control["key"], "OnTransOnly");
@@ -98,17 +98,18 @@ fn on_trans_only_retained_reader_matches_original_and_survives_save() {
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let id = interner.get("TT").unwrap();
         assert_eq!(
-            i32::from(vm.team_type_ini[&id].on_trans_only),
+            i32::from(vm.definitions.team_type_ini(id).unwrap().on_trans_only()),
             int(&visit["after"]),
             "{visit}"
         );
         let restored: TeamScriptVm =
             save_codec::deserialize(&save_codec::serialize(&vm).unwrap()).unwrap();
         assert_eq!(
-            restored.team_type_ini[&id], vm.team_type_ini[&id],
+            restored.definitions.team_type_ini(id).unwrap(),
+            vm.definitions.team_type_ini(id).unwrap(),
             "{visit}"
         );
-        if vm.team_type_ini[&id].on_trans_only {
+        if vm.definitions.team_type_ini(id).unwrap().on_trans_only() {
             use std::hash::Hasher;
             let hash = |vm: &TeamScriptVm| {
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -125,10 +126,10 @@ fn on_trans_only_retained_reader_matches_original_and_survives_save() {
             assert_eq!(hash(&saved), hash(&live));
             let mut unrestricted = live.clone();
             unrestricted
-                .team_type_ini
-                .get_mut(&id)
+                .definitions
+                .team_type_ini_mut_for_test(id)
                 .unwrap()
-                .on_trans_only = false;
+                .set_on_trans_only_for_test(false);
             assert_ne!(
                 hash(&unrestricted),
                 hash(&live),
@@ -166,7 +167,7 @@ fn on_trans_only_retained_reader_matches_original_and_survives_save() {
     let stock = &control["stock"];
     let id = interner.get(stock["id"].as_str().unwrap()).unwrap();
     assert_eq!(
-        i32::from(vm.team_type_ini[&id].on_trans_only),
+        i32::from(vm.definitions.team_type_ini(id).unwrap().on_trans_only()),
         int(&stock["B3"])
     );
 }
@@ -999,14 +1000,14 @@ fn transport_origin_fields_match_original_retained_reads_and_survive_save_hash()
             TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let id = interner.get("TT").unwrap();
-        let metadata = &vm.team_type_ini[&id];
+        let metadata = &vm.definitions.team_type_ini(id).unwrap();
         assert_eq!(
-            metadata.use_transport_origin,
+            metadata.use_transport_origin(),
             row["after"]["use_transport_origin"].as_bool().unwrap(),
             "{row}"
         );
         assert_eq!(
-            metadata.transport_waypoint,
+            metadata.transport_waypoint(),
             int(&row["after"]["transport_waypoint"]),
             "{row}"
         );
@@ -1019,15 +1020,18 @@ fn transport_origin_fields_match_original_retained_reads_and_survive_save_hash()
             .unwrap();
         let restored: TeamScriptVm =
             save_codec::deserialize(&save_codec::serialize(&vm).unwrap()).unwrap();
-        assert_eq!(restored.team_type_ini[&id], vm.team_type_ini[&id]);
+        assert_eq!(
+            restored.definitions.team_type_ini(id).unwrap(),
+            vm.definitions.team_type_ini(id).unwrap()
+        );
         let hash = |vm: &TeamScriptVm| {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             vm.hash_state(0, &mut hasher);
             hasher.finish()
         };
         assert_eq!(hash(&restored), hash(&vm));
-        let metadata = vm.team_type_ini.get_mut(&id).unwrap();
-        metadata.use_transport_origin = !metadata.use_transport_origin;
+        let metadata = vm.definitions.team_type_ini_mut_for_test(id).unwrap();
+        metadata.set_use_transport_origin_for_test(!metadata.use_transport_origin());
         assert_ne!(
             hash(&restored),
             hash(&vm),

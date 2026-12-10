@@ -169,7 +169,10 @@ fn a_reinforced_team_recruits_on_the_same_frame_with_own_turns() {
                 base_zone_relation_enforced: true,
                 transport_crossing_required: false,
             });
-            vm.team_type_ini.get_mut(&team_type).unwrap().reinforce = true;
+            vm.definitions
+                .team_type_ini_mut_for_test(team_type)
+                .unwrap()
+                .set_reinforce_for_test(true);
             let candidates: Vec<TeamScriptMember> = members
                 .iter()
                 .map(|&entity_id| TeamScriptMember {
@@ -312,7 +315,10 @@ fn a_droppod_member_in_limbo_keeps_the_attack_busy_outside_ra2() {
             base_zone_relation_enforced: true,
             transport_crossing_required: false,
         });
-        vm.team_type_ini.get_mut(&team_type).unwrap().droppod = true;
+        vm.definitions
+            .team_type_ini_mut_for_test(team_type)
+            .unwrap()
+            .set_droppod_for_test(true);
         let team = vm.teams.get_mut(&teams[0]).unwrap();
         team.team_type_id = Some(team_type);
         let member = team.members[0].id;

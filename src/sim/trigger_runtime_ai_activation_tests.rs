@@ -491,6 +491,7 @@ fn ai_activation_replays_original_action_to_timer_selector_histories() {
                     i32::from(
                         sim.team_script_vm
                             .vm()
+                            .definitions()
                             .team_type_ini(*id)
                             .unwrap()
                             .autocreate,

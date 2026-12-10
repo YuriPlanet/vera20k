@@ -220,8 +220,8 @@ pub(crate) fn team_type_can_recruit(
         return false;
     }
     let autocreate = vm
-        .team_type_ini
-        .get(&team_type_id)
+        .definitions
+        .team_type_ini(team_type_id)
         .is_some_and(|metadata| metadata.autocreate);
     if (!entity.seldom.base_defense_response.recruitable_a() && !autocreate)
         || (!entity.seldom.base_defense_response.recruitable_b() && autocreate)
@@ -312,12 +312,14 @@ pub(crate) fn team_can_add(
     if !crate::sim::mission::control::mission_recruitable(rules, entity.mission.effective()) {
         return None;
     }
-    let metadata = team.team_type_id.and_then(|id| vm.team_type_ini.get(&id));
+    let metadata = team
+        .team_type_id
+        .and_then(|id| vm.definitions.team_type_ini(id));
     let autocreate = metadata.is_some_and(|metadata| metadata.autocreate);
     if !entity.seldom.base_defense_response.recruitable_a() && !autocreate {
         return None;
     }
-    let unloading = script_action_at(vm.scripts.get(&team.script_id), team.cursor)
+    let unloading = script_action_at(vm.definitions.script(team.script_id), team.cursor)
         .is_some_and(|action| action.action_id == 8);
     if !entity.seldom.base_defense_response.recruitable_b()
         && autocreate
@@ -494,11 +496,11 @@ pub(crate) fn team_join_member(
         .teams
         .get(&team_id)
         .and_then(|team| team.team_type_id)
-        .and_then(|id| vm.team_type_ini.get(&id))
+        .and_then(|id| vm.definitions.team_type_ini(id))
         .map_or((true, false), |metadata| {
             (
                 metadata.are_team_members_recruitable,
-                metadata.on_trans_only,
+                metadata.on_trans_only(),
             )
         });
     let Some(team) = vm.teams.get_mut(&team_id) else {
@@ -823,8 +825,8 @@ pub(super) fn team_recruit(
     let team = vm.teams.get(&team_id)?;
     let waypoint = team
         .team_type_id
-        .and_then(|id| vm.team_type_ini.get(&id))
-        .map_or(-1, |metadata| metadata.waypoint);
+        .and_then(|id| vm.definitions.team_type_ini(id))
+        .map_or(-1, |metadata| metadata.waypoint());
     // Recruit6EAAAD first queries the retained zone. A nonempty packed
     // waypoint then overrides it with literal XY/Z0 (6EAAFE..6EAB20),
     // without Map lookup or terrain height; Empty keeps the zone.
@@ -853,8 +855,8 @@ pub(super) fn team_recruit(
     let group = vm.team_group(team);
     let recruiter = team
         .team_type_id
-        .and_then(|id| vm.team_type_ini.get(&id))
-        .is_some_and(|metadata| metadata.recruiter);
+        .and_then(|id| vm.definitions.team_type_ini(id))
+        .is_some_and(|metadata| metadata.recruiter());
     let class = EntityCategory::from(entry.member_type.category);
     if class == EntityCategory::Structure {
         return None;
@@ -1139,7 +1141,7 @@ pub(crate) fn suspend_teams_for_base_defense(
             team.owner == owner
                 && team
                     .team_type_id
-                    .and_then(|id| vm.team_types.get(&id))
+                    .and_then(|id| vm.definitions.team_type(id))
                     .is_some_and(|definition| definition.priority < priority)
         })
         .map(|team| team.id)

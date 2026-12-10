@@ -207,7 +207,7 @@ impl TeamScriptState {
     /// The current action (`ScriptClass::Current @ 0x00691500`): -1 before
     /// the first.
     pub fn current_action(&self, vm: &super::TeamScriptVm) -> i32 {
-        script_action_at(vm.scripts.get(&self.script_id), self.cursor)
+        script_action_at(vm.definitions.script(self.script_id), self.cursor)
             .map_or(-1, |action| action.action_id)
     }
 
@@ -501,7 +501,10 @@ pub(super) fn team_update_can_wait(
 pub(super) fn can_wait_definition_writes(
     teams: &crate::sim::team_script_vm::TeamScriptVm,
 ) -> (u64, u64) {
-    (teams.scripts.writes(), teams.team_type_ini.writes())
+    (
+        teams.definitions.script_writes(),
+        teams.definitions.team_type_ini_writes(),
+    )
 }
 
 /// The leaders whose patrol scan (Script16's, mask 1) this step reaches
@@ -997,8 +1000,8 @@ pub(super) fn compute_team_center_readonly(
     }
     let guard_slower = team
         .team_type_id
-        .and_then(|id| vm.team_type_ini.get(&id))
-        .is_some_and(|metadata| metadata.guard_slower);
+        .and_then(|id| vm.definitions.team_type_ini(id))
+        .is_some_and(|metadata| metadata.guard_slower());
     let focus = team.focus.map(|focus| {
         team_target_xy(
             entities,
@@ -1589,7 +1592,9 @@ pub(crate) fn team_took_damage(
     let Some(team) = vm.teams.get(&team_id) else {
         return;
     };
-    let definition = team.team_type_id.and_then(|id| vm.team_types.get(&id));
+    let definition = team
+        .team_type_id
+        .and_then(|id| vm.definitions.team_type(id));
     if definition.is_some_and(|definition| definition.suicide) {
         return;
     }
@@ -1609,8 +1614,8 @@ pub(crate) fn team_took_damage(
         }
         let annoyance = team
             .team_type_id
-            .and_then(|id| vm.team_type_ini.get(&id))
-            .is_some_and(|metadata| metadata.annoyance);
+            .and_then(|id| vm.definitions.team_type_ini(id))
+            .is_some_and(|metadata| metadata.annoyance());
         if !annoyance {
             if ares {
                 ares_team_retaliate(

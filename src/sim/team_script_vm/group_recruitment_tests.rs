@@ -103,8 +103,23 @@ fn sov07_discovery_recruits_the_nine_authored_group_members_after_reload() {
     let owner = Simulation::scenario_house_named(&sim.houses, "BadGuy1 House").unwrap();
     let player = sim.session.current_house().unwrap();
     let team_type = sim.interner.get("0BC12B7C").unwrap();
-    assert_eq!(sim.team_script_vm.vm().team_type_ini[&team_type].group, 7);
-    assert!(!sim.team_script_vm.vm().team_type_ini[&team_type].recruiter);
+    assert_eq!(
+        sim.team_script_vm
+            .vm()
+            .definitions
+            .team_type_ini(team_type)
+            .unwrap()
+            .group(),
+        7
+    );
+    assert!(
+        !sim.team_script_vm
+            .vm()
+            .definitions
+            .team_type_ini(team_type)
+            .unwrap()
+            .recruiter()
+    );
     assert!(
         sim.team_script_vm
             .vm()
