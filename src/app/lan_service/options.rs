@@ -60,6 +60,7 @@ pub(super) fn publish_options(state: &mut AppState) -> Result<bool> {
         state.match_state.session.accept_room_inis(pack)?;
     }
     let agreement = crate::app::shell_network_setup::agreement::local(
+        &super::local_build_version(),
         state.config.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
@@ -682,7 +683,7 @@ fn admit_host_room(
     // The join admits only this build (reason 8, and the guest's own check
     // of the host's proof), so options naming another are not this room's.
     ensure!(
-        options.agreement.version == crate::app::shell_network_setup::agreement::version(),
+        options.agreement.version == super::local_build_version(),
         "LAN options name another build"
     );
     ensure!(
@@ -1099,7 +1100,7 @@ mod tests {
         ExtendedOptions {
             host_inis: None,
             agreement: MultiplayerAgreement {
-                version: crate::app::shell_network_setup::agreement::version(),
+                version: super::super::local_build_version(),
                 rules_digest: "0".repeat(64),
             },
             current_speed: 3,

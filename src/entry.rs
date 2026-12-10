@@ -65,7 +65,7 @@ pub fn log_banner(log_path: Option<&Path>) {
     // check").
     log::info!(
         "Multiplayer build: {}",
-        crate::app::shell_network_setup::agreement::version()
+        crate::app::network_build_version()
     );
     log::info!(
         "Phobos support compiled in: {}",

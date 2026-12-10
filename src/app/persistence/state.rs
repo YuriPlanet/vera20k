@@ -149,17 +149,14 @@ pub enum PreparedLoadError {
     ReadFile(#[source] std::io::Error),
     #[error("a network match cannot load a saved game")]
     NetworkMatch,
-    // The three test-support variants belong to the headless same-content
+    // The three same-content fixture variants belong to the headless
     // fixture route; saved-resource preparation rebuilds those inputs.
-    #[cfg(any(test, feature = "test-support"))]
     #[error("no active simulation to restore")]
     MissingCurrentSimulation,
-    #[cfg(any(test, feature = "test-support"))]
     #[error("active world has no authoritative source-map digest")]
     MissingMapHash,
     #[error("active rules are unavailable")]
     MissingRules,
-    #[cfg(any(test, feature = "test-support"))]
     #[error("no resolved_terrain available")]
     MissingTerrainTemplate,
     #[error(transparent)]

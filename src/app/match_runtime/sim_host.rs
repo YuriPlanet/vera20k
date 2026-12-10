@@ -36,9 +36,9 @@ use crate::util::sync::Mutex;
 use crate::util::time::{Duration, Instant};
 
 /// What a lent job returns, for its owner to downcast.
-pub(crate) type SimJobResult = Box<dyn Any + Send>;
+pub type SimJobResult = Box<dyn Any + Send>;
 /// Work the simulation thread runs on the lent runtime.
-pub(crate) type SimJob = Box<dyn FnOnce(&mut SimRuntime) -> SimJobResult + Send>;
+pub type SimJob = Box<dyn FnOnce(&mut SimRuntime) -> SimJobResult + Send>;
 /// What the simulation thread sends back after a job: the runtime, the job's
 /// result, and the thread's CPU time at the job's end where the system
 /// reports it (`thread_load::calling_thread_cpu`).
@@ -48,12 +48,12 @@ type Returned = (
     Option<Duration>,
 );
 /// Wakes the frame loop once a lent job has ended.
-pub(crate) type SimWake = Arc<dyn Fn() + Send + Sync>;
+pub type SimWake = Arc<dyn Fn() + Send + Sync>;
 
 /// Why a caller writes the simulation. Each route is a family of writes that
 /// a later phase handles the same way when the simulation runs elsewhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SimWrite {
+pub enum SimWrite {
     /// Local player input: commands, planning nodes, options requests, and
     /// the voice and flash effects an order or selection has at input time.
     Command,
@@ -72,7 +72,7 @@ pub(crate) enum SimWrite {
 }
 
 /// The installed simulation, if any, and the state a tick needs beyond it.
-pub(crate) struct SimHost {
+pub struct SimHost {
     /// `None` while uninstalled or lent.
     runtime: Option<SimRuntime>,
     /// Plain IonBlast records from the last world while no world is installed.
@@ -175,7 +175,7 @@ impl Default for SimHost {
 
 impl SimHost {
     /// The process's host, with nothing installed.
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             runtime: None,
             dominator_ripples: Default::default(),
@@ -201,17 +201,17 @@ impl SimHost {
 
     /// Monotonic generation bumped on every mutation or replacement of the
     /// installed world.
-    pub(crate) fn world_generation(&self) -> u64 {
+    pub fn world_generation(&self) -> u64 {
         self.world_generation
     }
 
     /// Monotonic generation bumped whenever a scenario is installed or taken.
-    pub(crate) fn scenario_generation(&self) -> u64 {
+    pub fn scenario_generation(&self) -> u64 {
         self.scenario_generation
     }
 
     /// Cached local factory slots for a lent tick when `PerFactoryQueues=yes`.
-    pub(crate) fn lent_factory_slots(
+    pub fn lent_factory_slots(
         &self,
     ) -> Option<&[crate::sim::production::PlayerFactorySlotView]> {
         self.lent_per_factory
@@ -221,7 +221,7 @@ impl SimHost {
 
     /// Whether `id` was alive at the start of the current lent tick (when
     /// `PerFactoryQueues=yes` captured a snapshot).
-    pub(crate) fn lent_entity_alive(&self, id: u64) -> Option<bool> {
+    pub fn lent_entity_alive(&self, id: u64) -> Option<bool> {
         self.lent_per_factory
             .as_ref()
             .map(|snapshot| snapshot.live_ids.binary_search(&id).is_ok())
@@ -229,7 +229,7 @@ impl SimHost {
 
     /// The installed scenario's runtime, for reading: the published frame
     /// while the runtime is lent.
-    pub(crate) fn runtime(&self) -> Option<&SimRuntime> {
+    pub fn runtime(&self) -> Option<&SimRuntime> {
         if self.lent {
             return self.presentation.as_deref();
         }
@@ -237,12 +237,12 @@ impl SimHost {
     }
 
     /// The installed world's rules, if any.
-    pub(crate) fn rules(&self) -> Option<&crate::rules::ruleset::RuleSet> {
+    pub fn rules(&self) -> Option<&crate::rules::ruleset::RuleSet> {
         self.runtime().map(|rt| &rt.resources.rules)
     }
 
     /// The installed world's committed simulation tick, or 0 without a world.
-    pub(crate) fn committed_tick(&self) -> u64 {
+    pub fn committed_tick(&self) -> u64 {
         self.runtime()
             .map_or(0, |runtime| runtime.simulation.session().tick())
     }
@@ -250,23 +250,23 @@ impl SimHost {
     /// The live runtime while it is home; `None` while a tick has it. For
     /// diagnostics that read what drawing may not (objects' paths, the path
     /// grid): they show nothing beside a lent tick.
-    pub(crate) fn home_runtime(&self) -> Option<&SimRuntime> {
+    pub fn home_runtime(&self) -> Option<&SimRuntime> {
         self.runtime.as_ref()
     }
 
-    pub(crate) fn is_installed(&self) -> bool {
+    pub fn is_installed(&self) -> bool {
         self.lent || self.runtime.is_some()
     }
 
     /// Whether a job holds the runtime on the simulation thread.
-    pub(crate) fn is_lent(&self) -> bool {
+    pub fn is_lent(&self) -> bool {
         self.lent
     }
 
     /// Whether ordinary frames may tick on the simulation thread
     /// ([`sim_thread_available`]). The threaded browser build lends nothing
     /// until its worker runs; the other browser builds have none.
-    pub(crate) fn thread_enabled(&self) -> bool {
+    pub fn thread_enabled(&self) -> bool {
         #[cfg(all(
             feature = "wasm-threads",
             target_arch = "wasm32",
@@ -307,7 +307,7 @@ impl SimHost {
     /// main thread traps if it waits on another thread, so there `wait`
     /// changes nothing; there this also starts the simulation worker for the
     /// first scenario that can use it.
-    pub(crate) fn pass_may_run(&mut self, wait: bool) -> bool {
+    pub fn pass_may_run(&mut self, wait: bool) -> bool {
         #[cfg(all(
             feature = "wasm-threads",
             target_arch = "wasm32",
@@ -326,12 +326,12 @@ impl SimHost {
 
     /// Have the simulation thread call `wake` whenever a lent job ends.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn set_wake(&mut self, wake: SimWake) {
+    pub fn set_wake(&mut self, wake: SimWake) {
         self.wake = Some(wake);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn has_wake(&self) -> bool {
+    pub fn has_wake(&self) -> bool {
         self.wake.is_some()
     }
 
@@ -362,7 +362,7 @@ impl SimHost {
 
     /// Reclaim any prior lent job so a caller can capture the home world's
     /// presentation frame before [`Self::lend`].
-    pub(crate) fn reclaim_for_lend(&mut self) {
+    pub fn reclaim_for_lend(&mut self) {
         self.reclaim(true);
     }
 
@@ -370,7 +370,7 @@ impl SimHost {
     /// world as it is now. Reads serve that frame until a write takes the
     /// runtime back. Returns false, running nothing, when no runtime is
     /// installed.
-    pub(crate) fn lend(&mut self, job: SimJob) -> bool {
+    pub fn lend(&mut self, job: SimJob) -> bool {
         self.reclaim(true);
         if self.runtime.is_none() {
             return false;
@@ -448,12 +448,12 @@ impl SimHost {
 
     /// The simulation thread's CPU time at the end of the last job the host
     /// collected; zero before the first.
-    pub(crate) fn simulation_thread_cpu(&self) -> Duration {
+    pub fn simulation_thread_cpu(&self) -> Duration {
         self.simulation_thread_cpu
     }
 
     /// The last lent job's result, waiting for the job if it still runs.
-    pub(crate) fn take_job_result(&mut self) -> Option<SimJobResult> {
+    pub fn take_job_result(&mut self) -> Option<SimJobResult> {
         self.reclaim(false);
         self.job_result.take()
     }
@@ -463,7 +463,7 @@ impl SimHost {
     /// passes have none, and a write drops the presentation frame, which the
     /// next read captures again. While a job runs, `runtime()` is its frame,
     /// so the world comes back and is asked.
-    pub(crate) fn take_departed_senders(&mut self) -> Vec<i8> {
+    pub fn take_departed_senders(&mut self) -> Vec<i8> {
         if !self.lent
             && !self
                 .runtime()
@@ -482,7 +482,7 @@ impl SimHost {
     /// The marks are hand-off state for the minimap that no frame records, so
     /// taking them keeps the frame: a lent tick comes back first, as for any
     /// write, but a frame captured since stands.
-    pub(crate) fn take_radar_marks(
+    pub fn take_radar_marks(
         &mut self,
     ) -> Option<(
         Vec<(u16, u16)>,
@@ -509,14 +509,14 @@ impl SimHost {
     /// for client modules (RFC 0001 section 10). A [`SimWrite::Presentation`]
     /// write: hand-off state that is neither saved nor hashed. `None`
     /// without a world. Taken at a frame's tail, while the runtime is home.
-    pub(crate) fn take_client_outbox(&mut self) -> Option<crate::sim::ext_modules::ClientOutbox> {
+    pub fn take_client_outbox(&mut self) -> Option<crate::sim::ext_modules::ClientOutbox> {
         self.write_sim(SimWrite::Presentation)
             .map(|runtime| runtime.simulation.take_client_outbox())
     }
 
     /// Mutable access to the installed runtime for one write route; a lent
     /// runtime comes back first.
-    pub(crate) fn write_sim(&mut self, _route: SimWrite) -> Option<&mut SimRuntime> {
+    pub fn write_sim(&mut self, _route: SimWrite) -> Option<&mut SimRuntime> {
         self.reclaim(true);
         self.forget_frame();
         self.runtime.as_mut()
@@ -534,7 +534,7 @@ impl SimHost {
 
     /// Ensure the presentation copy of the home world exists, reusing the
     /// spare allocation when available.
-    pub(crate) fn ensure_presentation_copy(&mut self) {
+    pub fn ensure_presentation_copy(&mut self) {
         if self.presentation.is_none()
             && let Some(runtime) = self.runtime.as_mut()
         {
@@ -553,20 +553,20 @@ impl SimHost {
     /// simulation thread that runs slower than this one, on a busy machine
     /// or a slower core, shows up in that wait. `None` before the first job
     /// of a scenario is back.
-    pub(crate) fn lend_cost(&self) -> Option<Duration> {
+    pub fn lend_cost(&self) -> Option<Duration> {
         self.lend_cost
     }
 
     /// The world drawing reads beside [`Self::frame`]: its copy without the
     /// objects while one stands for the current world, else the live world.
     /// The objects are the frame's.
-    pub(crate) fn presentation(&self) -> Option<&SimRuntime> {
+    pub fn presentation(&self) -> Option<&SimRuntime> {
         self.presentation.as_deref().or(self.runtime.as_ref())
     }
 
     /// The [`SimWrite::Tick`] route: the installed runtime and the checksum
     /// owner its tick borrows at the native queue boundary, together.
-    pub(crate) fn tick_parts(&mut self) -> Option<(&mut SimRuntime, &mut FrameChecksumState)> {
+    pub fn tick_parts(&mut self) -> Option<(&mut SimRuntime, &mut FrameChecksumState)> {
         self.reclaim(true);
         self.forget_frame();
         let runtime = self.runtime.as_mut()?;
@@ -579,14 +579,14 @@ impl SimHost {
     /// caller writes only what no frame records: the unit voice visit
     /// interest, the hash interval and the profiling switch
     /// (`sim_tick`'s threaded dispatch).
-    pub(crate) fn lend_parts(&mut self) -> Option<(&mut SimRuntime, &mut FrameChecksumState)> {
+    pub fn lend_parts(&mut self) -> Option<(&mut SimRuntime, &mut FrameChecksumState)> {
         self.reclaim(true);
         let runtime = self.runtime.as_mut()?;
         Some((runtime, &mut self.frame_checksums))
     }
 
     /// The multiplayer checksum ring the tick records and compares.
-    pub(crate) fn checksum_history(&self) -> &MultiplayerChecksumHistory {
+    pub fn checksum_history(&self) -> &MultiplayerChecksumHistory {
         self.frame_checksums.checksum_history()
     }
 
@@ -594,7 +594,7 @@ impl SimHost {
     /// VERA AI and the simulation modules plugged in: every match the
     /// client starts or loads passes here. A loaded save has them already:
     /// `StagedPlayerSave::load` takes them for its restore.
-    pub(crate) fn install(&mut self, mut runtime: Option<SimRuntime>) {
+    pub fn install(&mut self, mut runtime: Option<SimRuntime>) {
         drop(self.take_runtime());
         if let Some(incoming) = &mut runtime {
             vera20k_core::attach_sim_drivers(&mut incoming.simulation);
@@ -615,7 +615,7 @@ impl SimHost {
     }
 
     /// Remove the installed runtime, retaining the process's Dominator ripples.
-    pub(crate) fn take_runtime(&mut self) -> Option<SimRuntime> {
+    pub fn take_runtime(&mut self) -> Option<SimRuntime> {
         self.reclaim(true);
         self.report_early_returns();
         self.job_result = None;
@@ -637,7 +637,7 @@ impl SimHost {
 /// (`cursor::answer_kept_questions`), so a kept answer is one tick old at
 /// most even when every frame is lent. `kept` is a cell because the draws
 /// that ask hold the app state through `&`.
-pub(crate) fn home_answer<T: Clone>(
+pub fn home_answer<T: Clone>(
     host: &SimHost,
     kept: &std::cell::RefCell<T>,
     ask: impl FnOnce() -> T,
@@ -870,7 +870,7 @@ fn browser_sim_thread() -> Option<&'static str> {
 /// published frame costs the main thread: the page's `always`, for
 /// exercising the worker. Otherwise a frame goes only when that saves the
 /// main thread time (`sim_tick::advance_in_game_runtime_mode`).
-pub(crate) fn sim_thread_always() -> bool {
+pub fn sim_thread_always() -> bool {
     sim_thread_available() && browser_sim_thread() == Some("always")
 }
 

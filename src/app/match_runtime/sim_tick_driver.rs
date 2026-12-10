@@ -3801,10 +3801,10 @@ pub(crate) fn apply_chrono_screen_step(state: &mut AppState) {
     apply_trigger_effects(state, &effects);
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 #[path = "camera_cadence_tests.rs"]
 mod camera_cadence_tests;
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 #[path = "modal_pump_tests.rs"]
 mod modal_pump_tests;

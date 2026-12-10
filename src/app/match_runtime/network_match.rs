@@ -36,7 +36,7 @@ use crate::ui::shell::geom::RectPx;
 /// (UpdatePeerFrameLag652187), up to 30 ms. VERA's multi-human online
 /// matches use the relay clock. A locally paced solo match has no peer to
 /// measure, and LAN never adds this delay.
-pub(crate) fn frame_budget(
+pub fn frame_budget(
     live_network: Option<&LiveCommandSession>,
     sim_runtime: &SimHost,
 ) -> Option<u16> {
@@ -53,7 +53,7 @@ pub(crate) fn frame_budget(
 
 /// One game frame's length in milliseconds, as the pacer admits frames;
 /// `None` with no match or at unlimited speed.
-pub(crate) fn game_frame_ms(
+pub fn game_frame_ms(
     frame_pacer: &LocalFramePacer,
     live_network: Option<&LiveCommandSession>,
     sim_runtime: &SimHost,
@@ -71,7 +71,7 @@ pub(crate) fn game_frame_ms(
 
 /// DestroyConnection's error argument (`EDX`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ConnectionError {
+pub enum ConnectionError {
     /// 0: the peer left (global Departure or executed EXIT).
     /// `TXT_LEFT_GAME`, nothing queued by DestroyConnection itself.
     Left,
@@ -82,7 +82,7 @@ pub(crate) enum ConnectionError {
 }
 
 impl ConnectionError {
-    pub(crate) fn code(self) -> i32 {
+    pub fn code(self) -> i32 {
         match self {
             Self::Left => 0,
             Self::Lost => 1,
@@ -99,12 +99,12 @@ impl ConnectionError {
 
 /// The line DestroyConnection posts for a destroyed connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ConnectionDestroyed {
-    pub(crate) owner: InternedId,
-    pub(crate) key: &'static str,
+pub struct ConnectionDestroyed {
+    pub owner: InternedId,
+    pub key: &'static str,
     /// VERA shared control: the player who left a House others share,
     /// named in place of the House.
-    pub(crate) player: Option<String>,
+    pub player: Option<String>,
 }
 
 /// `Network__DestroyConnection 0x005DA750` for participant `source_index`.
@@ -112,7 +112,7 @@ pub(crate) struct ConnectionDestroyed {
 /// a participant already disconnected has no connection record, so its
 /// caller never reaches here twice. The line itself is posted by
 /// `network_match_driver::post_connection_line` once the simulation is installed.
-pub(crate) fn destroy_connection(
+pub fn destroy_connection(
     session: &mut MatchSession,
     sim: &mut Simulation,
     source_index: usize,
@@ -215,7 +215,7 @@ pub(crate) fn destroy_connection(
 
 /// ProcessGlobalPackets48D81A identifies a type10 Departure by the active
 /// private connection's exact endpoint (540FA0/541000/53EE70), not its name.
-pub(crate) fn receive_departure(
+pub fn receive_departure(
     session: &mut MatchSession,
     sim: &mut Simulation,
     live: &mut LiveCommandSession,
@@ -235,7 +235,7 @@ pub(crate) fn receive_departure(
 /// going through, if anything: reconnecting, or catching up with the
 /// relay's frames, which a returning game does as it rejoins.
 /// `messages::show_status_notices` shows it as a message row.
-pub(crate) fn recovery_notice(
+pub fn recovery_notice(
     live_network: Option<&LiveCommandSession>,
     sim_runtime: &SimHost,
     now_ms: u32,
@@ -259,7 +259,7 @@ pub(crate) fn recovery_notice(
 }
 
 /// The name of the player whose House is `house`, when it has one.
-pub(crate) fn house_player_name(
+pub fn house_player_name(
     session: &MatchSession,
     sim_runtime: &SimHost,
     house: i8,
@@ -272,7 +272,7 @@ pub(crate) fn house_player_name(
 
 /// The dialog delay and timeout ProcessNetwork passes this wait from its
 /// GameMode's 837340 row (`LiveCommandMode::wait_timing`).
-pub(crate) fn live_wait_periods(info: LiveWaitInfo) -> (u32, u32) {
+pub fn live_wait_periods(info: LiveWaitInfo) -> (u32, u32) {
     let row = info.mode.wait_timing();
     let dialog = match info.kind {
         LiveWaitKind::Initial => row.initial_dialog,
@@ -333,14 +333,14 @@ impl ConnectionWait {
 /// The match's connection-wait owner: received kick proposals and the
 /// current wait.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct NetworkMatchWait {
+pub struct NetworkMatchWait {
     /// `[0x00A8BB28]`: one is handled per dialog pass; opening clears them.
     received_votes: VecDeque<(usize, usize)>,
     wait: Option<ConnectionWait>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WaitTimeout {
+pub enum WaitTimeout {
     InitialFailure,
     DropPeer,
 }
@@ -350,17 +350,17 @@ impl NetworkMatchWait {
     /// indices. One dialog pass consumes one queued vote, so a repeated
     /// proposal is queued once: a peer resending its vote cannot push
     /// others' back.
-    pub(crate) fn queue_vote(&mut self, voter: usize, target: usize) {
+    pub fn queue_vote(&mut self, voter: usize, target: usize) {
         if !self.received_votes.contains(&(voter, target)) {
             self.received_votes.push_back((voter, target));
         }
     }
 
-    pub(crate) fn clear_wait(&mut self) {
+    pub fn clear_wait(&mut self) {
         self.wait = None;
     }
 
-    pub(crate) fn observe_live_wait(&mut self, info: LiveWaitInfo) {
+    pub fn observe_live_wait(&mut self, info: LiveWaitInfo) {
         if self
             .wait
             .as_ref()
@@ -371,19 +371,19 @@ impl NetworkMatchWait {
     }
 
     /// Returns `(elapsed_buckets, opening)` once the dialog delay has expired.
-    pub(crate) fn dialog_due(&self, now: u32) -> Option<(u32, bool)> {
+    pub fn dialog_due(&self, now: u32) -> Option<(u32, bool)> {
         let wait = self.wait.as_ref()?;
         (wait.dialog_timer.remaining(now) == 0)
             .then_some((now.wrapping_sub(wait.entry), wait.page.is_none()))
     }
 
-    pub(crate) fn wants_leave(&self) -> bool {
+    pub fn wants_leave(&self) -> bool {
         self.wait.as_ref().is_some_and(|wait| wait.leave)
     }
 
     /// Updates the countdown text when the remaining second changes; returns
     /// whether the painted peer bars should refresh this pass.
-    pub(crate) fn update_countdown(
+    pub fn update_countdown(
         &mut self,
         now: u32,
         elapsed: u32,
@@ -412,18 +412,18 @@ impl NetworkMatchWait {
         repaint
     }
 
-    pub(crate) fn pop_received_vote(&mut self) -> Option<(usize, usize)> {
+    pub fn pop_received_vote(&mut self) -> Option<(usize, usize)> {
         self.received_votes.pop_front()
     }
 
-    pub(crate) fn tally_kicks(&self, session: &MatchSession) -> Vec<(usize, ConnectionError)> {
+    pub fn tally_kicks(&self, session: &MatchSession) -> Vec<(usize, ConnectionError)> {
         let Some(wait) = self.wait.as_ref() else {
             return Vec::new();
         };
         tally_kicks(nodes(session), &wait.votes)
     }
 
-    pub(crate) fn timeout_action(&self, now: u32) -> Option<WaitTimeout> {
+    pub fn timeout_action(&self, now: u32) -> Option<WaitTimeout> {
         let wait = self.wait.as_ref()?;
         (wait.timeout_timer.remaining(now) == 0).then_some(match wait.kind {
             LiveWaitKind::Initial => WaitTimeout::InitialFailure,
@@ -431,12 +431,12 @@ impl NetworkMatchWait {
         })
     }
 
-    pub(crate) fn interrupt_initial_wait(&mut self, sim: &mut Simulation) -> bool {
+    pub fn interrupt_initial_wait(&mut self, sim: &mut Simulation) -> bool {
         self.wait = None;
         sim.interrupt_network_wait(crate::sim::world::NetworkInterruption::ConnectionFailed)
     }
 
-    pub(crate) fn log_ordinary_wait_expired(
+    pub fn log_ordinary_wait_expired(
         &self,
         now: u32,
         native_frame: Option<u32>,
@@ -456,32 +456,32 @@ impl NetworkMatchWait {
         );
     }
 
-    pub(crate) fn restart_timers(&mut self, now: u32) {
+    pub fn restart_timers(&mut self, now: u32) {
         if let Some(wait) = self.wait.as_mut() {
             wait.restart_timers(now);
         }
     }
 
     /// A wait is running: no simulation frame may commit.
-    pub(crate) fn waiting(&self) -> bool {
+    pub fn waiting(&self) -> bool {
         self.wait.is_some()
     }
 
     /// 0xEA is open: the tactical view takes no input and is not drawn.
-    pub(crate) fn dialog_open(&self) -> bool {
+    pub fn dialog_open(&self) -> bool {
         self.page().is_some()
     }
 
-    pub(crate) fn page(&self) -> Option<&ConnectionPage> {
+    pub fn page(&self) -> Option<&ConnectionPage> {
         self.wait.as_ref().and_then(|wait| wait.page.as_ref())
     }
 
-    pub(crate) fn page_mut(&mut self) -> Option<&mut ConnectionPage> {
+    pub fn page_mut(&mut self) -> Option<&mut ConnectionPage> {
         self.wait.as_mut().and_then(|wait| wait.page.as_mut())
     }
 
     /// The lag and age 64A7B0 draws for `source_index` at the last repaint.
-    pub(crate) fn bar_timing(&self, source_index: usize) -> (u32, u32) {
+    pub fn bar_timing(&self, source_index: usize) -> (u32, u32) {
         self.wait
             .as_ref()
             .and_then(|wait| wait.bars.get(&source_index))
@@ -492,7 +492,7 @@ impl NetworkMatchWait {
 
 /// What one runtime pass of the wait decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WaitPass {
+pub enum WaitPass {
     /// No wait, or it ended this pass: frames run.
     Running,
     /// Frames wait for a peer.
@@ -502,7 +502,7 @@ pub(crate) enum WaitPass {
     Leave,
 }
 
-pub(crate) fn local_source(session: &MatchSession) -> Option<usize> {
+pub fn local_source(session: &MatchSession) -> Option<usize> {
     if session.local_connection_watches() {
         return None;
     }
@@ -514,7 +514,7 @@ pub(crate) fn local_source(session: &MatchSession) -> Option<usize> {
 /// The connection nodes `[0x00A8DA78]` (count `[0x00A8DA84]`): the local
 /// player first, then the connected peers in participant order. A relay
 /// viewer has no local lockstep node.
-pub(crate) fn nodes(session: &MatchSession) -> Vec<usize> {
+pub fn nodes(session: &MatchSession) -> Vec<usize> {
     let Some(local) = local_source(session) else {
         return Vec::new();
     };
@@ -531,7 +531,7 @@ pub(crate) fn nodes(session: &MatchSession) -> Vec<usize> {
 
 /// VERA shared control: participant `source_index`'s own name when it
 /// shares its House, which names a House's only player.
-pub(crate) fn shared_house_player_name(
+pub fn shared_house_player_name(
     session: &MatchSession,
     source_index: usize,
 ) -> Option<String> {
@@ -540,7 +540,7 @@ pub(crate) fn shared_house_player_name(
         .then(|| participant_name(session, source_index))
 }
 
-pub(crate) fn participant_name(session: &MatchSession, source_index: usize) -> String {
+pub fn participant_name(session: &MatchSession, source_index: usize) -> String {
     session
         .network_setup()
         .and_then(|launch| launch.humans.get(source_index))
@@ -550,7 +550,7 @@ pub(crate) fn participant_name(session: &MatchSession, source_index: usize) -> S
 
 /// The colour participant `source_index`'s chat and taunt packets carry, as
 /// shell item data; -2 without one.
-pub(crate) fn participant_color(session: &MatchSession, source_index: usize) -> i32 {
+pub fn participant_color(session: &MatchSession, source_index: usize) -> i32 {
     session
         .network_setup()
         .and_then(|launch| launch.humans.get(source_index))
@@ -564,7 +564,7 @@ pub(crate) fn participant_color(session: &MatchSession, source_index: usize) -> 
 /// keeps the packet's. A relay match authenticates every source, so there no
 /// player speaks as another; on LAN or a direct spawn a sender at an unbound
 /// endpoint still can.
-pub(crate) fn chat_sender(
+pub fn chat_sender(
     session: &MatchSession,
     endpoint: std::net::SocketAddrV4,
     packet_name: String,
@@ -583,7 +583,7 @@ pub(crate) fn chat_sender(
 /// Participant `source`'s network "house" id: its constructed House's
 /// index. VERA shared control: while players share Houses, each sends as its
 /// own source instead.
-pub(crate) fn source_house(session: &MatchSession, sim: &Simulation, source: usize) -> Option<i32> {
+pub fn source_house(session: &MatchSession, sim: &Simulation, source: usize) -> Option<i32> {
     if session.campaign_room().is_some() {
         let sender = session.network_source_sender(source)?;
         sim.session().network_source_house(sender)?;
@@ -599,7 +599,7 @@ pub(crate) fn source_house(session: &MatchSession, sim: &Simulation, source: usi
 }
 
 /// The participant whose network "house" id is `house`.
-pub(crate) fn house_source(session: &MatchSession, sim: &Simulation, house: i32) -> Option<usize> {
+pub fn house_source(session: &MatchSession, sim: &Simulation, house: i32) -> Option<usize> {
     if !sim.session().shares_houses() {
         let owner = sim.houses().order().get(usize::try_from(house).ok()?)?;
         return session
@@ -616,7 +616,7 @@ pub(crate) fn house_source(session: &MatchSession, sim: &Simulation, house: i32)
 /// packet bodies. The peer vector is bounded by the admitted match roster.
 /// UDP counters cover the retained aggregate since the last live poll, not
 /// lifetime traffic; the existing report consumer/reset semantics are unchanged.
-pub(crate) fn log_live_progress(
+pub fn log_live_progress(
     session: &MatchSession,
     sim: &Simulation,
     live: &LiveCommandSession,
@@ -674,7 +674,7 @@ pub(crate) fn log_live_progress(
 
 /// Global NET_KICK proposal 64AAE0: a fixed 455-byte packet, independent of
 /// EventClass FRAMEINFO (which happens to share opcode 0x1C).
-pub(crate) fn encode_kick_proposal(
+pub fn encode_kick_proposal(
     session: &MatchSession,
     sim: &Simulation,
     target_source: usize,
@@ -700,7 +700,7 @@ pub(crate) fn encode_kick_proposal(
 /// voter+33. The shared global demux owns product/source filtering and queues
 /// the returned (voter, target) participants with
 /// [`NetworkMatchWait::queue_vote`]; this function never drains global traffic.
-pub(crate) fn decode_kick_proposal(
+pub fn decode_kick_proposal(
     session: &MatchSession,
     sim: &Simulation,
     sender: std::net::SocketAddrV4,
@@ -724,7 +724,7 @@ pub(crate) fn decode_kick_proposal(
     Some((voter, house_source(session, sim, target)?))
 }
 
-pub(crate) fn capture_live_bars(
+pub fn capture_live_bars(
     session: &MatchSession,
     sim_runtime: &SimHost,
     live_network: Option<&LiveCommandSession>,
@@ -799,7 +799,7 @@ fn append_line_and_show_last(
 
 /// The record with the lowest last frame (`0x00648E3C`, `0x0064B410`), from
 /// the live progress rows (`LiveCommandSession::lowest_frame_peer`).
-pub(crate) fn lowest_record(
+pub fn lowest_record(
     session: &MatchSession,
     sim_runtime: &SimHost,
     live_network: Option<&LiveCommandSession>,
@@ -815,7 +815,7 @@ pub(crate) fn lowest_record(
 /// session has no Wait_For_Players phase and a solo one has no peer), so the
 /// pass's WOL lines (TXT_RECONNECT_HELP3/3B/3C, HELP2B) are not ported.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn open_dialog(
+pub fn open_dialog(
     bit_font: &BitFont,
     list_rect: RectPx,
     session: &MatchSession,
@@ -876,7 +876,7 @@ pub(crate) fn open_dialog(
 }
 
 /// `0x0064AD10(voter, target)`: count one vote per voter and list it.
-pub(crate) fn add_vote(
+pub fn add_vote(
     bit_font: &BitFont,
     list_rect: RectPx,
     session: &MatchSession,
@@ -939,7 +939,7 @@ fn tally_kicks(
 /// timeline. Dialog 0xEA stays off relay waits: its timeout and votes remove
 /// peers locally (`0x0064B410`), which only the relay may do in a relay match.
 /// A watcher sends nothing at all, so its Escape leaves this way at once.
-pub(crate) fn exit_awaits_unreachable_relay(
+pub fn exit_awaits_unreachable_relay(
     live: &LiveCommandSession,
     now_millis: u32,
     frame: u32,
@@ -954,7 +954,7 @@ pub(crate) fn exit_awaits_unreachable_relay(
 
 /// Quit Game 2 (`0x0064AE50` WM_COMMAND 2): the result cell becomes 2 and
 /// the next dialog pass leaves.
-pub(crate) fn request_leave(network_wait: &mut NetworkMatchWait) {
+pub fn request_leave(network_wait: &mut NetworkMatchWait) {
     if let Some(wait) = network_wait.wait.as_mut() {
         wait.leave = true;
     }
@@ -964,7 +964,7 @@ pub(crate) fn request_leave(network_wait: &mut NetworkMatchWait) {
 /// sends the proposal to every other node and counts the local vote. Its WOL
 /// tournament refusal (`TXT_CANT_KICK`, `0x0064AB6A..0x0064AB98`) is not
 /// ported: a WOL match never opens 0xEA (see `open_dialog`).
-pub(crate) fn propose_kick(
+pub fn propose_kick(
     bit_font: &BitFont,
     list_rect: RectPx,
     session: &mut MatchSession,

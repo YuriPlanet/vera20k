@@ -1858,7 +1858,7 @@ fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
     presentation
         .sidebar_projection
         .model
-        .apply_cameo_draw_state(&mut scratch, sim, frame, rules, owner, armed_building);
+        .apply_cameo_draw_state(&mut scratch, sim, &frame, rules, owner, armed_building);
     let six_tabs = state.settings.effective_six_tabs();
     let mut items = Vec::new();
     let mut supers = Vec::new();

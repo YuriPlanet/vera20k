@@ -13,7 +13,7 @@ use super::{
 impl MatchSession {
     /// The frozen launch's owner key of the House network participant
     /// `source_index` controls, its own or one it shares.
-    pub(crate) fn network_source_owner(&self, source_index: usize) -> Option<String> {
+    pub fn network_source_owner(&self, source_index: usize) -> Option<String> {
         if self.campaign_room().is_some() {
             let source = usize::try_from(self.network_source_sender(source_index)?).ok()?;
             return self
@@ -30,7 +30,7 @@ impl MatchSession {
     }
 
     /// The network participants controlling the House with owner key `owner`.
-    pub(crate) fn network_owner_sources(&self, owner: &str) -> Vec<usize> {
+    pub fn network_owner_sources(&self, owner: &str) -> Vec<usize> {
         let Some(launch) = self.network_setup() else {
             return Vec::new();
         };
@@ -56,7 +56,7 @@ impl MatchSession {
     /// Network participant `source_index`'s command sender: the header byte
     /// of its records and its timing row. That is its House's index unless
     /// players share Houses.
-    pub(crate) fn network_source_sender(&self, source_index: usize) -> Option<i8> {
+    pub fn network_source_sender(&self, source_index: usize) -> Option<i8> {
         let launch = self.network_setup()?;
         if let Some(room) = self.campaign_room() {
             return room.source(&launch.humans.get(source_index)?.name);
@@ -69,7 +69,7 @@ impl MatchSession {
     }
 
     /// The network participant sending as `sender`.
-    pub(crate) fn network_sender_source(&self, sender: i8) -> Option<usize> {
+    pub fn network_sender_source(&self, sender: i8) -> Option<usize> {
         let launch = self.network_setup()?;
         if let Some(room) = self.campaign_room() {
             let name = room.player(sender)?;
@@ -87,7 +87,7 @@ impl MatchSession {
 
     /// VERA shared control: whether another connected participant controls
     /// the House participant `source_index` controls.
-    pub(crate) fn network_teammate_connected(&self, source_index: usize) -> bool {
+    pub fn network_teammate_connected(&self, source_index: usize) -> bool {
         let Some(launch) = self.network_setup() else {
             return false;
         };
@@ -117,7 +117,7 @@ impl MatchSession {
     /// (`IPXManager::Delete_Connection 0x00540F00`, called at `0x005DA85D`)
     /// is removed by `network_match::destroy_connection`. False when it is
     /// the local player or no longer connected.
-    pub(crate) fn disconnect_network_participant(&mut self, source_index: usize) -> bool {
+    pub fn disconnect_network_participant(&mut self, source_index: usize) -> bool {
         let Some(network) = self.network.as_mut() else {
             return false;
         };
@@ -150,7 +150,7 @@ impl MatchSession {
         true
     }
 
-    pub(crate) fn network_connected_source_indices(&self) -> &[usize] {
+    pub fn network_connected_source_indices(&self) -> &[usize] {
         match self.network.as_ref().map(|network| &network.phase) {
             Some(
                 NetworkPhase::Frozen { connections, .. }
@@ -163,7 +163,7 @@ impl MatchSession {
 
     /// The setup roster before launch, and the surviving playing sources
     /// when preparing a continuation from the frozen launch.
-    pub(crate) fn campaign_launch_humans(&self) -> impl Iterator<Item = &SkirmishHumanSlot> {
+    pub fn campaign_launch_humans(&self) -> impl Iterator<Item = &SkirmishHumanSlot> {
         let playing = self
             .campaign_result()
             .map(|_| self.network_connected_source_indices());
@@ -176,7 +176,7 @@ impl MatchSession {
 
     /// The authenticated relay route's local connection is a viewer. The
     /// launch still identifies the House it initially follows.
-    pub(crate) fn admit_local_network_watcher(
+    pub fn admit_local_network_watcher(
         &mut self,
         endpoint: SocketAddrV4,
     ) -> anyhow::Result<()> {
@@ -194,7 +194,7 @@ impl MatchSession {
         Ok(())
     }
 
-    pub(crate) fn local_connection_watches(&self) -> bool {
+    pub fn local_connection_watches(&self) -> bool {
         match self.network.as_ref().map(|network| &network.phase) {
             Some(NetworkPhase::Setup {
                 watching_sources, ..
@@ -210,7 +210,7 @@ impl MatchSession {
         .any(|source| source.local)
     }
 
-    pub(crate) fn disconnect_network_watcher(&mut self, endpoint: SocketAddrV4) -> bool {
+    pub fn disconnect_network_watcher(&mut self, endpoint: SocketAddrV4) -> bool {
         let Some(watching) = self.network_watching_sources_mut() else {
             return false;
         };
@@ -240,7 +240,7 @@ impl MatchSession {
 
     /// Match exit or failed loading returns to the active service lobby while
     /// retaining its connection/return context. A later setup is a new admission.
-    pub(crate) fn return_to_network_lobby(&mut self) -> Option<NetworkReturnContext> {
+    pub fn return_to_network_lobby(&mut self) -> Option<NetworkReturnContext> {
         let network = self.network.as_mut()?;
         let room_return = network.phase.room_return_mut().map(std::mem::take);
         network.phase = NetworkPhase::Lobby {
@@ -260,7 +260,7 @@ impl MatchSession {
     }
 
     /// Attach the choice to the admitted start only after freeze succeeds.
-    pub(crate) fn set_network_room_return(&mut self, choice: NetworkRoomReturn) {
+    pub fn set_network_room_return(&mut self, choice: NetworkRoomReturn) {
         if let Some(
             NetworkPhase::Frozen { room_return, .. }
             | NetworkPhase::CampaignResult { room_return, .. },
@@ -270,7 +270,7 @@ impl MatchSession {
         }
     }
 
-    pub(crate) fn awaiting_wol_room_return(&self) -> bool {
+    pub fn awaiting_wol_room_return(&self) -> bool {
         matches!(
             self.network.as_ref().map(|network| &network.phase),
             Some(NetworkPhase::Lobby {
@@ -279,7 +279,7 @@ impl MatchSession {
         )
     }
 
-    pub(crate) fn take_network_room_return(&mut self) -> NetworkRoomReturn {
+    pub fn take_network_room_return(&mut self) -> NetworkRoomReturn {
         self.network
             .as_mut()
             .and_then(|network| network.phase.room_return_mut())
@@ -289,7 +289,7 @@ impl MatchSession {
 
     /// The shell has returned to discovery. Retain the single rejoin intent
     /// here until the old room is listed, the guest leaves, or it expires.
-    pub(crate) fn wait_for_lan_room(
+    pub fn wait_for_lan_room(
         &mut self,
         host: String,
         game_id: u64,
@@ -306,7 +306,7 @@ impl MatchSession {
         }
     }
 
-    pub(crate) fn poll_lan_room_rejoin(
+    pub fn poll_lan_room_rejoin(
         &mut self,
         now: crate::util::time::Instant,
         room_open: impl FnOnce(u64) -> bool,
@@ -333,7 +333,7 @@ impl MatchSession {
         Some(outcome)
     }
 
-    pub(crate) fn await_cooperative_rematch_seat(&mut self) {
+    pub fn await_cooperative_rematch_seat(&mut self) {
         if let Some(NetworkPhase::Setup {
             cooperative_rematch_seat,
             ..
@@ -343,7 +343,7 @@ impl MatchSession {
         }
     }
 
-    pub(crate) fn take_cooperative_rematch_seat(&mut self) -> bool {
+    pub fn take_cooperative_rematch_seat(&mut self) -> bool {
         match self.network.as_mut().map(|network| &mut network.phase) {
             Some(NetworkPhase::Setup {
                 cooperative_rematch_seat,

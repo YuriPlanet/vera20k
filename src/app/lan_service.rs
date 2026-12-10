@@ -148,6 +148,17 @@ struct KeptOut {
     until: u32,
 }
 
+/// The build two games must share to play together (will be passed in from
+/// Entry when `Layer::Services` extracts into its own crate).
+pub(super) fn local_build_version() -> String {
+    concat!(
+        env!("CARGO_PKG_VERSION"),
+        ":",
+        env!("VERA20K_NETWORK_BUILD")
+    )
+    .to_owned()
+}
+
 pub(crate) struct LanService {
     setup_generation: u64,
     setup_scope: Option<SessionScope>,
@@ -367,7 +378,7 @@ impl LanService {
                 .ok_or_else(|| anyhow::anyhow!("LAN setup has no admitted scope"))?,
             join_nonce: self.join_nonce.unwrap_or([0; 16]),
             admission_nonce: self.admission_nonce.unwrap_or([0; 16]),
-            version: super::shell_network_setup::agreement::version(),
+            version: local_build_version(),
             rules_digest: String::new(),
         })
     }
@@ -408,7 +419,7 @@ impl LanService {
     fn in_room(&self, proof: &LanSessionProof) -> bool {
         self.setup_scope
             .is_some_and(|scope| scope.epoch == proof.scope.epoch)
-            && proof.version == super::shell_network_setup::agreement::version()
+            && proof.version == local_build_version()
     }
 
     pub(super) fn queued_setup_count(&self) -> usize {
@@ -691,7 +702,7 @@ impl LanService {
                     .join_nonce
                     .ok_or_else(|| anyhow::anyhow!("canceled join has no attempt"))?,
                 admission_nonce: self.admission_nonce.unwrap_or([0; 16]),
-                version: super::shell_network_setup::agreement::version(),
+                version: local_build_version(),
                 rules_digest: String::new(),
             };
             let message =
@@ -953,7 +964,7 @@ impl LanService {
         // the launch alone, so one of another build or other rules files
         // gets here. It could never start; name it rather than let its
         // lease run out. A LAN room refused another build at its join.
-        if proof.version != super::shell_network_setup::agreement::version() {
+        if proof.version != local_build_version() {
             return Ok(if self.preadmitted {
                 SetupKeepalive::OtherBuild(record.name.clone())
             } else {
@@ -1080,7 +1091,7 @@ impl LanService {
 
     fn accept_cancel_receipt(&mut self, endpoint: SocketAddrV4, proof: &LanSessionProof) -> bool {
         if !self.correlates_join_reply(endpoint, proof)
-            || proof.version != super::shell_network_setup::agreement::version()
+            || proof.version != local_build_version()
             || proof.admission_nonce != self.admission_nonce.unwrap_or([0; 16])
         {
             return false;
@@ -1258,6 +1269,7 @@ pub(super) fn verify_setup_agreement(state: &mut AppState) -> anyhow::Result<()>
         .and_then(|service| service.setup_agreement.clone())
         .ok_or_else(|| anyhow::anyhow!("LAN host agreement is not admitted"))?;
     let actual = match super::shell_network_setup::agreement::local(
+        &local_build_version(),
         state.config.game_config(),
         &state.match_state.session,
         &mut state.process_assets,
@@ -2672,7 +2684,7 @@ fn receive(
                 return Ok(());
             }
             anyhow::ensure!(
-                proof.version == super::shell_network_setup::agreement::version()
+                proof.version == local_build_version()
                     && proof.admission_nonce != [0; 16],
                 "invalid LAN admission challenge"
             );
@@ -2709,7 +2721,7 @@ fn receive(
                 return Ok(());
             }
             anyhow::ensure!(
-                proof.version == super::shell_network_setup::agreement::version(),
+                proof.version == local_build_version(),
                 "LAN host build mismatch"
             );
             anyhow::ensure!(

@@ -199,6 +199,7 @@ const CLIENT_LAYERS: &[(&str, Layer)] = &[
     ("app/match_bootstrap.rs", Layer::Match),
     ("app/match_diagnostics.rs", Layer::Match),
     ("app/match_hold.rs", Layer::Entry),
+    ("app/match_layer/", Layer::Match),
     ("app/match_protocol/", Layer::Match),
     ("app/match_runtime/", Layer::Match),
     ("app/match_runtime/frame_effects.rs", Layer::Entry),

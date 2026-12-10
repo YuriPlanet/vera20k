@@ -10,26 +10,26 @@ use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
 
 #[derive(Debug, Default)]
-pub(crate) struct ScenarioPauseClock {
+pub struct ScenarioPauseClock {
     timer: CdTimer,
 }
 
 impl ScenarioPauseClock {
     /// PostRead683571 records the current bucket, even for duration0;
     /// preserve signed elapsed behavior across the low32 millisecond wrap.
-    pub(crate) fn after_load(wall_ms: u64) -> Self {
+    pub fn after_load(wall_ms: u64) -> Self {
         Self {
             timer: CdTimer::started(bucket(wall_ms), 0),
         }
     }
 
-    pub(crate) fn rearm(&mut self, duration: i32, wall_ms: u64) {
+    pub fn rearm(&mut self, duration: i32, wall_ms: u64) {
         if duration != 0 {
             self.timer.start(bucket(wall_ms), duration.wrapping_mul(60));
         }
     }
 
-    pub(crate) fn elapsed(&self, wall_ms: u64) -> bool {
+    pub fn elapsed(&self, wall_ms: u64) -> bool {
         self.timer.remaining(bucket(wall_ms)) <= 0
     }
 }
@@ -42,7 +42,7 @@ const fn bucket(wall_ms: u64) -> i32 {
 /// Share its admission with message Manage55DDA5; a radar flag alone misses
 /// timed Action110 and other consumers of the same Scenario pause owner.
 /// Source: original gamemd.exe instructions.
-pub(crate) fn blocks_main_tick(mode: super::session::SessionMode, paused: bool) -> bool {
+pub fn blocks_main_tick(mode: super::session::SessionMode, paused: bool) -> bool {
     paused
         && matches!(
             mode,
@@ -52,7 +52,7 @@ pub(crate) fn blocks_main_tick(mode: super::session::SessionMode, paused: bool) 
 
 /// Main_Tick55D7C2..55D82E: whether a timed pause in offline modes0/5 has
 /// elapsed and should dispatch `ScenarioPauseInput::ExpireTimedPause`.
-pub(crate) fn timed_pause_due(
+pub fn timed_pause_due(
     mode: super::session::SessionMode,
     clock: &ScenarioPauseClock,
     sim_runtime: &SimHost,
@@ -70,7 +70,7 @@ pub(crate) fn timed_pause_due(
 /// ScenarioPause684060's physical effects also run at an in-frame Action110
 /// boundary, before a following outcome cue can reach Vox. The same clocks
 /// and SFX owner serve both callers. Source: original gamemd.exe instructions.
-pub(crate) fn enter_with_owners(
+pub fn enter_with_owners(
     clock: &mut ScenarioPauseClock,
     elapsed: &mut super::frame_pacer::ScenarioElapsedClock,
     mode: super::session::SessionMode,
@@ -96,7 +96,7 @@ pub(crate) fn enter_with_owners(
 
 /// ScenarioResume684180 releases this hold through the existing elapsed and
 /// SFX owners; another local pause remains effective at either caller.
-pub(crate) fn resume_with_owners(
+pub fn resume_with_owners(
     elapsed: &mut super::frame_pacer::ScenarioElapsedClock,
     sfx: Option<&mut crate::audio::sfx::SfxPlayer>,
     elapsed_paused: bool,
@@ -114,7 +114,7 @@ pub(crate) fn resume_with_owners(
 /// Ordered external pause ingress against the installed world (recording the
 /// transition when a replay is active). Returns the resulting pause change so
 /// higher layers can apply clock/audio and input-lock effects.
-pub(crate) fn apply_pause_transition(
+pub fn apply_pause_transition(
     runtime: &mut SimHost,
     diagnostics: &mut MatchDiagnosticsState,
     input: ScenarioPauseInput,
@@ -130,7 +130,7 @@ pub(crate) fn apply_pause_transition(
 
 /// Main_Tick55D83A's visit to53B560 while the scenario is paused, returning the
 /// trigger effects emitted by the step.
-pub(crate) fn step_chrono_screen_service(
+pub fn step_chrono_screen_service(
     runtime: &mut SimHost,
     diagnostics: &mut MatchDiagnosticsState,
 ) -> Vec<crate::sim::trigger_runtime::TriggerEffect> {

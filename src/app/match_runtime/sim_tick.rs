@@ -22,11 +22,11 @@ use crate::sim::replay::{ReplayLog, ReplayStartup};
 use crate::sim::world::{FrameEffects, SimFrameOutput, TickLane};
 
 /// Directory for Rust-only deterministic diagnostic logs.
-pub(crate) use crate::app::recent_replays::REPLAYS_DIR;
+pub use crate::app::recent_replays::REPLAYS_DIR;
 
 /// A score page only needs an early flush when it can offer Watch Replay.
 /// Other diagnostic segments still flush when their match is retired.
-pub(crate) fn offers_result_replay(external: bool, diagnostics: &MatchDiagnosticsState) -> bool {
+pub fn offers_result_replay(external: bool, diagnostics: &MatchDiagnosticsState) -> bool {
     !external
         && diagnostics
             .replay_log()
@@ -35,13 +35,13 @@ pub(crate) fn offers_result_replay(external: bool, diagnostics: &MatchDiagnostic
             .is_some()
 }
 
-pub(crate) fn recent_replay_map(startup: &ReplayStartup) -> Option<&str> {
+pub fn recent_replay_map(startup: &ReplayStartup) -> Option<&str> {
     (!cfg!(all(target_arch = "wasm32", target_os = "unknown"))
         && crate::app::recent_replays::records_mode(startup.recorded_game_mode()))
     .then(|| startup.map_name())
 }
 
-pub(crate) fn write_replay_log(
+pub fn write_replay_log(
     match_diagnostics: &mut MatchDiagnosticsState,
     session_tick: u64,
 ) -> Option<std::path::PathBuf> {
@@ -64,7 +64,7 @@ pub(crate) fn write_replay_log(
 
 /// Capture the initial world before either a frame or a skirmish cheat can change it.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn prepare_replay_recording(
+pub fn prepare_replay_recording(
     sim_runtime: &SimHost,
     session: &MatchSession,
     startup: &MatchStartup,
@@ -109,7 +109,7 @@ pub(crate) fn prepare_replay_recording(
 
 /// Close and flush the active replay segment when the simulation is already
 /// home (no threaded tick in flight).
-pub(crate) fn close_home_replay_segment_for_new_timeline(
+pub fn close_home_replay_segment_for_new_timeline(
     sim_runtime: &SimHost,
     match_diagnostics: &mut MatchDiagnosticsState,
     frame_stopped: bool,
@@ -132,7 +132,7 @@ pub(crate) fn close_home_replay_segment_for_new_timeline(
     }
 }
 
-pub(crate) fn seal_replay_log(
+pub fn seal_replay_log(
     host: &SimHost,
     replay_log: Option<&mut ReplayLog>,
     frame_stopped: bool,
@@ -146,7 +146,7 @@ pub(crate) fn seal_replay_log(
     rt.simulation.session().tick()
 }
 
-pub(crate) fn replay_flush_time() -> u64 {
+pub fn replay_flush_time() -> u64 {
     crate::util::time::SystemTime::now()
         .duration_since(crate::util::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -156,7 +156,7 @@ pub(crate) fn replay_flush_time() -> u64 {
 /// The local player's own `[EndGameScreens]` entry for the result just
 /// admitted: its picture and music, or `None` when the rules set names nothing
 /// for this country and half.
-pub(crate) fn local_end_game_entry<'a>(
+pub fn local_end_game_entry<'a>(
     sim_runtime: &'a SimHost,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
     outcome: crate::sim::house_state::HouseOutcomeKind,
@@ -189,7 +189,7 @@ pub(crate) fn local_end_game_entry<'a>(
 ///
 /// It runs when the verdict is taken, after any clip the result waited for,
 /// one beat before the score page asks for its own `Score*` half.
-pub(crate) fn start_verdict_theme(
+pub fn start_verdict_theme(
     sim_runtime: &SimHost,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
@@ -219,7 +219,7 @@ pub(crate) fn start_verdict_theme(
 /// `EDX = -1`; [`crate::app::match_runtime::sound_dispatch::outcome_eva_event`]
 /// owns that selection for the simulation's event, and this replays the same
 /// selection when the frame's delivery withheld the original for a clip.
-pub(crate) fn play_outcome_eva(
+pub fn play_outcome_eva(
     sim_runtime: &SimHost,
     process_assets: &ProcessAssets,
     audio: &mut AppAudioRuntime,
@@ -243,7 +243,7 @@ pub(crate) fn play_outcome_eva(
     }
 }
 
-pub(crate) fn build_campaign_score_screen_model_from_sources(
+pub fn build_campaign_score_screen_model_from_sources(
     elapsed_score_ticks: i32,
     difficulty: i32,
     ranking: &crate::map::ranking::RankingSection,
@@ -286,7 +286,7 @@ pub(crate) fn build_campaign_score_screen_model_from_sources(
     model
 }
 
-pub(crate) fn resolve_campaign_score_label(strings: &Strings, native_key: &str) -> String {
+pub fn resolve_campaign_score_label(strings: &Strings, native_key: &str) -> String {
     strings.text(native_key)
 }
 
@@ -351,7 +351,7 @@ mod campaign_score_model_tests {
 
 /// The 0x108 title: the proc writes `GUI:SkirmishScore` for GameMode 5 and
 /// `GUI:MultiplayerScore` otherwise (`0x005C9BDF..0x005C9C34`).
-pub(crate) fn score_title_key(mode: SessionMode) -> &'static str {
+pub fn score_title_key(mode: SessionMode) -> &'static str {
     if mode == SessionMode::Skirmish {
         "GUI:SkirmishScore"
     } else {
@@ -362,7 +362,7 @@ pub(crate) fn score_title_key(mode: SessionMode) -> &'static str {
 /// App-local evidence that one tactical diagnostic pump advanced exactly one
 /// gameplay frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct ExactStepReceipt {
+pub struct ExactStepReceipt {
     pub tick_before: u64,
     pub tick_after: u64,
     pub binary_frame_before: u32,
@@ -370,7 +370,7 @@ pub(crate) struct ExactStepReceipt {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum ExactStepError {
+pub enum ExactStepError {
     #[error(
         "exact tactical step requires an accepted match, installed campaign or committed saved world"
     )]
@@ -385,7 +385,7 @@ pub(crate) enum ExactStepError {
     FrameDelta { actual: u32 },
 }
 
-pub(crate) fn validate_exact_step_receipt(
+pub fn validate_exact_step_receipt(
     receipt: ExactStepReceipt,
 ) -> Result<(), ExactStepError> {
     let tick_delta = receipt.tick_after.saturating_sub(receipt.tick_before);
@@ -405,7 +405,7 @@ pub(crate) fn validate_exact_step_receipt(
 
 /// `main_tick_owns_audio_pump`'s decision: an admitted match in
 /// `g_GameMode` 0 or 5, on a pass no loop of its own pumps.
-pub(crate) fn audio_pump_follows_main_tick(
+pub fn audio_pump_follows_main_tick(
     mode: SessionMode,
     match_admitted: bool,
     own_loop: bool,
@@ -414,9 +414,9 @@ pub(crate) fn audio_pump_follows_main_tick(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WallClockServiceAdmission {
-    pub(crate) simulation: bool,
-    pub(crate) tactical_mutation: bool,
+pub struct WallClockServiceAdmission {
+    pub simulation: bool,
+    pub tactical_mutation: bool,
 }
 
 /// Map the app's two pause sources onto their distinct production effects.
@@ -431,7 +431,7 @@ pub(crate) struct WallClockServiceAdmission {
 /// the counter `0x00A8DAB4` and Main_Tick's reentrancy byte `0x00ABCD58`
 /// (read by `0x0055CBF0`), stay clear here: VERA's in-game modal pass never
 /// runs inside Main_Tick, event execution or the lobby.
-pub(crate) fn wall_clock_service_admission(
+pub fn wall_clock_service_admission(
     paused: bool,
     modal_open: bool,
     mode: SessionMode,
@@ -451,45 +451,45 @@ pub(crate) fn wall_clock_service_admission(
 /// exact-step entries fill every field from live state, so the freeze matrix
 /// can be exercised from the same predicates production consults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RuntimePassInputs {
-    pub(crate) exact_step: bool,
+pub struct RuntimePassInputs {
+    pub exact_step: bool,
     /// The window owns the foreground; gates input polling.
-    pub(crate) window_active: bool,
+    pub window_active: bool,
     /// The deactivated window freezes the world
     /// (`app::state::focus_freeze_active`).
-    pub(crate) focus_frozen: bool,
-    pub(crate) startup_admitted: bool,
-    pub(crate) frame_stepping: bool,
-    pub(crate) paused: bool,
-    pub(crate) scenario_paused: bool,
-    pub(crate) menu_open: bool,
-    pub(crate) session_mode: SessionMode,
+    pub focus_frozen: bool,
+    pub startup_admitted: bool,
+    pub frame_stepping: bool,
+    pub paused: bool,
+    pub scenario_paused: bool,
+    pub menu_open: bool,
+    pub session_mode: SessionMode,
     /// The frame pacer's pure timing answer (`should_admit` with no pause
     /// block). Pause/menu service blocking is applied by the decision, not by
     /// the pacer consult.
-    pub(crate) pacer_timing_admits: bool,
+    pub pacer_timing_admits: bool,
     /// `Wait_For_Players` is waiting for a peer's frames: no frame commits.
-    pub(crate) network_wait: bool,
+    pub network_wait: bool,
     /// Its dialog 0xEA is open: the wait loop stops servicing tactical input
     /// and drawing (`0x006497EC` needs `!bVar2`).
-    pub(crate) network_dialog_open: bool,
+    pub network_dialog_open: bool,
 }
 
 /// The admission outcome of one runtime pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RuntimePassDecision {
-    pub(crate) run_sim: bool,
-    pub(crate) tick_lane: TickLane,
-    pub(crate) admitted_by_pacer: bool,
-    pub(crate) tactical_mutation: bool,
+pub struct RuntimePassDecision {
+    pub run_sim: bool,
+    pub tick_lane: TickLane,
+    pub admitted_by_pacer: bool,
+    pub tactical_mutation: bool,
     /// Main_Tick's input poll, which writes the right-drag latch.
-    pub(crate) scroll_input: bool,
+    pub scroll_input: bool,
     /// The camera may take the scroll steps its own clock owes this pass
     /// (`input::camera`): `scroll_input`'s lifecycle without the pacer's timing.
-    pub(crate) camera_scroll: bool,
+    pub camera_scroll: bool,
     /// Game frames are running, whatever this pass's timing. Only then do
     /// Follow and a cinematic pan rewrite the view.
-    pub(crate) frames_running: bool,
+    pub frames_running: bool,
     /// Sidebar Action 6A7780 visits this pass, driving the credits counter,
     /// strip scroll, tab flash and power-bar animation. VERA runs these UI
     /// clocks with the world: a deactivated window keeps them going unless the
@@ -497,7 +497,7 @@ pub(crate) struct RuntimePassDecision {
     /// instead of gamemd's unconditional `A8ED80` input poll (55D8AB). The
     /// menu (A8EDA0), scenario pause (55D82E..55D877) and Wait_For_Players
     /// dialog (6497EC) still stop them.
-    pub(crate) sidebar_action: bool,
+    pub sidebar_action: bool,
 }
 
 /// Decide one in-game runtime pass from raw predicates. This is the single
@@ -506,7 +506,7 @@ pub(crate) struct RuntimePassDecision {
 /// closed pacer windows all resolve to `run_sim: false`, and a committed
 /// network-modal frame keeps its non-`Ordinary` lane. `sidebar_action_gate_matrix`
 /// pins the matrix through this function.
-pub(crate) fn decide_runtime_pass(inputs: RuntimePassInputs) -> RuntimePassDecision {
+pub fn decide_runtime_pass(inputs: RuntimePassInputs) -> RuntimePassDecision {
     if inputs.exact_step && !inputs.network_wait {
         // Exact diagnostic stepping is an explicit request, not a wall-clock
         // modal pump: it advances exactly one Ordinary frame even while the
@@ -577,7 +577,7 @@ pub(crate) fn decide_runtime_pass(inputs: RuntimePassInputs) -> RuntimePassDecis
 /// too unless lending it is measured cheaper. A frame that hashes its state
 /// for the replay log always goes: it costs far more than the frames around
 /// it, whose cost the estimate follows, and its tick is known before it runs.
-pub(crate) fn frame_ticks_inline(
+pub fn frame_ticks_inline(
     must_tick_inline: bool,
     always_lend: bool,
     hashes_state: bool,
@@ -598,11 +598,11 @@ pub(crate) fn frame_ticks_inline(
 /// replay verification compares only the ticks the log recorded; on a large
 /// map with many houses one hash costs more than a frame's budget. Network
 /// matches keep [`crate::sim::replay::PLAY_HASH_INTERVAL`].
-pub(crate) const OFFLINE_REPLAY_HASH_INTERVAL: std::num::NonZeroU64 =
+pub const OFFLINE_REPLAY_HASH_INTERVAL: std::num::NonZeroU64 =
     std::num::NonZeroU64::new(300).unwrap();
 
 /// The replay-log hash interval of normal play: offline or `network`.
-pub(crate) fn play_hash_interval(network: bool) -> std::num::NonZeroU64 {
+pub fn play_hash_interval(network: bool) -> std::num::NonZeroU64 {
     if network {
         crate::sim::replay::PLAY_HASH_INTERVAL
     } else {
@@ -612,7 +612,7 @@ pub(crate) fn play_hash_interval(network: bool) -> std::num::NonZeroU64 {
 
 /// Game speed and network FPS for the local frame timer.
 /// Relay-sequenced play uses the online pacer.
-pub(crate) fn local_pacing_inputs(
+pub fn local_pacing_inputs(
     sim_runtime: &SimHost,
     live_network: Option<&LiveCommandSession>,
     fallback_game_speed: i32,
@@ -634,18 +634,18 @@ pub(crate) fn local_pacing_inputs(
 
 /// Debug speed is limited to an offline Skirmish; online, LAN and campaign
 /// play keep one frame per paced interval.
-pub(crate) fn debug_speed_allowed(mode: SessionMode, has_live_network: bool) -> bool {
+pub fn debug_speed_allowed(mode: SessionMode, has_live_network: bool) -> bool {
     mode == SessionMode::Skirmish && !has_live_network
 }
 
-pub(crate) fn should_record_replay_tick(tick_result: &crate::sim::world::TickResult) -> bool {
+pub fn should_record_replay_tick(tick_result: &crate::sim::world::TickResult) -> bool {
     // The frame tail always emits a hash on a completed terminal frame,
     // including Cooperative's result without a score snapshot. Suspended
     // prefixes leave both the frame commit and hash for the resumed tail.
     tick_result.frame_committed || tick_result.state_hash.is_some()
 }
 
-pub(crate) fn record_replay_frame(log: Option<&mut ReplayLog>, output: &mut SimFrameOutput) {
+pub fn record_replay_frame(log: Option<&mut ReplayLog>, output: &mut SimFrameOutput) {
     if let Some(log) = log
         && should_record_replay_tick(&output.tick)
     {
@@ -659,14 +659,14 @@ pub(crate) fn record_replay_frame(log: Option<&mut ReplayLog>, output: &mut SimF
 
 /// Client boundaries that return to an interrupted simulation frame.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum InterruptedFrame {
+pub enum InterruptedFrame {
     ChecksumModal,
     NetworkLeave,
     TriggerMovie,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FrameResume {
+pub enum FrameResume {
     None,
     Client(InterruptedFrame),
     NetworkWait,
@@ -679,7 +679,7 @@ pub(crate) enum FrameResume {
 
 impl FrameResume {
     /// Run the frame this resume names with the caller's effects.
-    pub(crate) fn run(
+    pub fn run(
         self,
         rt: &mut crate::sim::runtime::SimRuntime,
         due_commands: &[crate::sim::command::CommandEnvelope],
@@ -702,7 +702,7 @@ impl FrameResume {
 /// House+56F9, the House colour an Ares `Beam.IsHouseColor` birth keeps
 /// (TechnoClass_FireRadBeam1, Ares.dll 10056010), through the shared
 /// colour-map lookup the other House+56F9 readers use.
-pub(crate) fn house_rgb(
+pub fn house_rgb(
     runtime: Option<&crate::sim::runtime::SimRuntime>,
     colors: &crate::map::houses::HouseColorMap,
     owner: crate::sim::intern::InternedId,
@@ -720,7 +720,7 @@ pub(crate) fn house_rgb(
 
 /// House+56FC, the laser color a `LaserColor::House` or `Beam.IsHouseColor`
 /// birth resolves through.
-pub(crate) fn house_laser_rgb(
+pub fn house_laser_rgb(
     runtime: Option<&crate::sim::runtime::SimRuntime>,
     colors: &crate::map::houses::HouseColorMap,
     owner: crate::sim::intern::InternedId,
@@ -758,7 +758,7 @@ pub(crate) fn house_laser_rgb(
 /// box's Stop returns to the shell, which saves the replay. A checksum
 /// mismatch never arrives here (it suspends the frame instead), so neither
 /// the log nor the box (`network_failure::vera_body`) calls this a desync.
-pub(crate) fn stop_failed_frame(
+pub fn stop_failed_frame(
     frame_stopped: &mut bool,
     network: bool,
     error: &dyn std::fmt::Display,
@@ -771,13 +771,13 @@ pub(crate) fn stop_failed_frame(
     *frame_stopped = true;
 }
 
-pub(crate) fn pending_network_wait(sim_runtime: &SimHost) -> bool {
+pub fn pending_network_wait(sim_runtime: &SimHost) -> bool {
     sim_runtime
         .runtime()
         .is_some_and(|rt| rt.simulation.pending_network_wait())
 }
 
-pub(crate) fn pending_trigger_movie(sim_runtime: &SimHost) -> bool {
+pub fn pending_trigger_movie(sim_runtime: &SimHost) -> bool {
     sim_runtime
         .runtime()
         .is_some_and(|rt| rt.simulation.trigger_movie_waiting())
@@ -785,7 +785,7 @@ pub(crate) fn pending_trigger_movie(sim_runtime: &SimHost) -> bool {
 
 /// Whether the running match is blocked on a network failure, interruption, or
 /// fatal frame stop (`network_failure::pending` delegates here).
-pub(crate) fn network_failure_pending(
+pub fn network_failure_pending(
     screen: &crate::ui::game_screen::GameScreen,
     frame_stopped: bool,
     sim_runtime: &SimHost,
@@ -801,7 +801,7 @@ pub(crate) fn network_failure_pending(
 /// Where `DisplayClass::UpdateFoundationCenter @ 0x004A91B0` takes an armed
 /// building's foundation centre from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FoundationCentre {
+pub enum FoundationCentre {
     /// The Cell under the cursor wherever it is. The Home view
     /// (`0x0073181A`), the four view bookmarks (`0x005373C3`, `0x005374B3`,
     /// `0x005375A3`, `0x00537693`) and the radar event jump (`0x00734200`)
@@ -821,7 +821,7 @@ pub(crate) enum FoundationCentre {
 impl FoundationCentre {
     /// The centre Cell this call takes, or `None` where the latched centre
     /// (`has_centre`) stays; `cursor` answers the Cell under the cursor.
-    pub(crate) fn cell(
+    pub fn cell(
         self,
         has_centre: bool,
         over_battlefield: bool,
@@ -837,7 +837,7 @@ impl FoundationCentre {
 
 /// Undo the current view transform before resolving a tactical click. Keep
 /// subpixels here: the shared tactical inverse owns pixel quantization.
-pub(crate) fn screen_point_to_world_with_camera(
+pub fn screen_point_to_world_with_camera(
     screen: (f32, f32),
     camera: (f32, f32),
     zoom: f32,
@@ -850,7 +850,7 @@ pub(crate) fn screen_point_to_world_with_camera(
 /// projection to invalidate after collapse, tile changes or world replacement.
 /// Native 6D674C resolves the current cell before reading level/0x100/0x800; see
 /// tools/bridge_click_state_oracle/README.md.
-pub(crate) fn tactical_cells(
+pub fn tactical_cells(
     sim: &crate::sim::world::Simulation,
 ) -> Option<&dyn terrain::TacticalCellLookup> {
     sim.resolved_terrain()
@@ -861,7 +861,7 @@ pub(crate) fn tactical_cells(
 ///
 /// Any app code that already has world coordinates should use this instead of
 /// re-calling the tactical inverse inline.
-pub(crate) fn world_point_to_cell(
+pub fn world_point_to_cell(
     world_x: f32,
     world_y: f32,
     cells: Option<&dyn terrain::TacticalCellLookup>,

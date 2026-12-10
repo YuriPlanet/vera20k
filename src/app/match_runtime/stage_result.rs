@@ -364,7 +364,7 @@ fn commit(state: &mut AppState, now_ms: u64) {
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 mod tests {
     use super::*;
     use crate::net::live_commands::{LiveCommandMode, StartupAgreement};

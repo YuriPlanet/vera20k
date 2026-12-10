@@ -13,38 +13,38 @@ use crate::net::lan_messages::extended_setup::campaign::Signal;
 use crate::rules::process_owner::NativeRulesProcessOwner;
 
 /// A disconnected or stuck clip cannot keep a match in this service forever.
-pub(crate) const HOLD_TIMEOUT_MS: u64 = 180_000;
+pub const HOLD_TIMEOUT_MS: u64 = 180_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Point {
-    pub(crate) boundary: u64,
-    pub(crate) tick: u64,
+pub struct Point {
+    pub boundary: u64,
+    pub tick: u64,
 }
 
-pub(crate) struct Barrier {
-    pub(crate) point: Point,
-    pub(crate) playing_sources: Vec<usize>,
-    pub(crate) deadline_ms: u64,
-    pub(crate) movie_pause: bool,
-    pub(crate) timed: bool,
-    pub(crate) sent_ready: bool,
-    pub(crate) release_batch: Option<GlobalBatch>,
+pub struct Barrier {
+    pub point: Point,
+    pub playing_sources: Vec<usize>,
+    pub deadline_ms: u64,
+    pub movie_pause: bool,
+    pub timed: bool,
+    pub sent_ready: bool,
+    pub release_batch: Option<GlobalBatch>,
 }
 
-pub(crate) enum HostRelease {
+pub enum HostRelease {
     Wait,
     Send,
     Complete,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Clip {
+pub enum Clip {
     Fullscreen(i32),
     Radar(i32),
 }
 
 #[derive(Default)]
-pub(crate) struct NarrativeSync {
+pub struct NarrativeSync {
     clips: VecDeque<Clip>,
     radar_playing: bool,
     barrier: Option<Barrier>,
@@ -57,24 +57,24 @@ pub(crate) struct NarrativeSync {
 }
 
 impl NarrativeSync {
-    pub(crate) fn owns_fullscreen(&self, returning_to_scenario: bool) -> bool {
+    pub fn owns_fullscreen(&self, returning_to_scenario: bool) -> bool {
         self.barrier.is_some() && returning_to_scenario
     }
 
-    pub(crate) fn record_ready(&mut self, source: usize, point: Point, playing_sources: &[usize]) {
+    pub fn record_ready(&mut self, source: usize, point: Point, playing_sources: &[usize]) {
         if point.boundary == self.completed.saturating_add(1) && playing_sources.contains(&source) {
             self.ready.insert(source, point);
         }
     }
 
-    pub(crate) fn all_ready(&self, barrier: &Barrier) -> bool {
+    pub fn all_ready(&self, barrier: &Barrier) -> bool {
         barrier
             .playing_sources
             .iter()
             .all(|source| self.ready.get(source) == Some(&barrier.point))
     }
 
-    pub(crate) fn host_release(&self, delivered: bool) -> HostRelease {
+    pub fn host_release(&self, delivered: bool) -> HostRelease {
         let Some(barrier) = self.barrier.as_ref() else {
             return HostRelease::Wait;
         };
@@ -91,39 +91,39 @@ impl NarrativeSync {
         }
     }
 
-    pub(crate) fn pending(&self) -> bool {
+    pub fn pending(&self) -> bool {
         self.barrier.is_some() || !self.clips.is_empty()
     }
 
-    pub(crate) fn push_clip(&mut self, clip: Clip) {
+    pub fn push_clip(&mut self, clip: Clip) {
         self.clips.push_back(clip);
     }
 
-    pub(crate) fn pop_clip(&mut self) -> Option<Clip> {
+    pub fn pop_clip(&mut self) -> Option<Clip> {
         self.clips.pop_front()
     }
 
-    pub(crate) fn has_clips(&self) -> bool {
+    pub fn has_clips(&self) -> bool {
         !self.clips.is_empty()
     }
 
-    pub(crate) fn radar_playing(&self) -> bool {
+    pub fn radar_playing(&self) -> bool {
         self.radar_playing
     }
 
-    pub(crate) fn set_radar_playing(&mut self, playing: bool) {
+    pub fn set_radar_playing(&mut self, playing: bool) {
         self.radar_playing = playing;
     }
 
-    pub(crate) fn barrier(&self) -> Option<&Barrier> {
+    pub fn barrier(&self) -> Option<&Barrier> {
         self.barrier.as_ref()
     }
 
-    pub(crate) fn barrier_mut(&mut self) -> Option<&mut Barrier> {
+    pub fn barrier_mut(&mut self) -> Option<&mut Barrier> {
         self.barrier.as_mut()
     }
 
-    pub(crate) fn start_barrier(
+    pub fn start_barrier(
         &mut self,
         tick: u64,
         playing_sources: Vec<usize>,
@@ -146,7 +146,7 @@ impl NarrativeSync {
         movie_pause
     }
 
-    pub(crate) fn take_barrier_for_release(&mut self) -> Option<Barrier> {
+    pub fn take_barrier_for_release(&mut self) -> Option<Barrier> {
         let barrier = self.barrier.take()?;
         self.completed = barrier.point.boundary;
         self.ready.clear();
@@ -157,19 +157,19 @@ impl NarrativeSync {
         Some(barrier)
     }
 
-    pub(crate) fn should_step_chrono(&mut self, bucket: u32) -> bool {
+    pub fn should_step_chrono(&mut self, bucket: u32) -> bool {
         self.last_chrono_step.replace(bucket) != Some(bucket)
     }
 
-    pub(crate) fn is_aborted(&self, point: Point) -> bool {
+    pub fn is_aborted(&self, point: Point) -> bool {
         self.aborted == Some(point)
     }
 
-    pub(crate) fn is_released(&self, point: Point) -> bool {
+    pub fn is_released(&self, point: Point) -> bool {
         self.release == Some(point)
     }
 
-    pub(crate) fn queue_opening_clips(
+    pub fn queue_opening_clips(
         &mut self,
         basic: &BasicSection,
         rules: Option<&NativeRulesProcessOwner>,
@@ -195,7 +195,7 @@ impl NarrativeSync {
         }
     }
 
-    pub(crate) fn receive_signal(
+    pub fn receive_signal(
         &mut self,
         is_host: bool,
         from_host: bool,
@@ -222,7 +222,7 @@ impl NarrativeSync {
     }
 }
 
-pub(crate) fn enabled(
+pub fn enabled(
     session: &super::session::MatchSession,
     has_live_network: bool,
     is_replay_playback: bool,

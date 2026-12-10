@@ -441,7 +441,7 @@ pub(crate) fn mouse(
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 mod tests {
     use super::*;
 

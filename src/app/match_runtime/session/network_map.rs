@@ -10,13 +10,13 @@ use super::{
 };
 
 impl MatchSession {
-    pub(crate) fn network_map_metadata(&self) -> Option<&NetworkMapMetadata> {
+    pub fn network_map_metadata(&self) -> Option<&NetworkMapMetadata> {
         self.network.as_ref()?.map_metadata.as_ref()
     }
 
     ///5E4F49 mapsame flag, independent of general option/readiness changes.
     /// Call before host setup admission, avoiding a second filename cache.
-    pub(crate) fn network_map_requires_verification(
+    pub fn network_map_requires_verification(
         &self,
         incoming: &SkirmishLaunchSession,
         metadata: &NetworkMapMetadata,
@@ -48,7 +48,7 @@ impl MatchSession {
 
     /// Local qualified map title takes precedence; absent local bytes use the
     /// nonempty advertised title. An unchanged packet leaves the cached title.
-    pub(crate) fn accept_network_map_metadata(
+    pub fn accept_network_map_metadata(
         &mut self,
         mut metadata: NetworkMapMetadata,
         local_title: Option<&str>,
@@ -105,7 +105,7 @@ impl MatchSession {
         Ok(())
     }
 
-    pub(crate) fn network_local_map_source(&self) -> Option<&crate::map::source::LoadedMapSource> {
+    pub fn network_local_map_source(&self) -> Option<&crate::map::source::LoadedMapSource> {
         self.network.as_ref()?.local_map_source.as_ref()
     }
 
@@ -114,7 +114,7 @@ impl MatchSession {
     /// An external launch's map is the launcher's file beside spawn.ini:
     /// each participant loads its own copy, while the shared logical name
     /// (the setup's `selected_map_file`) keeps every world identical.
-    pub(crate) fn accept_external_network_map_source(
+    pub fn accept_external_network_map_source(
         &mut self,
         source: crate::map::source::LoadedMapSource,
         effective_digest: String,
@@ -132,7 +132,7 @@ impl MatchSession {
         Ok(())
     }
 
-    pub(crate) fn accept_verified_network_map_source(
+    pub fn accept_verified_network_map_source(
         &mut self,
         source: crate::map::source::LoadedMapSource,
         effective_digest: String,
@@ -164,22 +164,22 @@ impl MatchSession {
         Ok(())
     }
 
-    pub(crate) fn network_local_map_effective_digest(&self) -> Option<&str> {
+    pub fn network_local_map_effective_digest(&self) -> Option<&str> {
         self.network.as_ref()?.local_map_effective_digest.as_deref()
     }
 
-    pub(crate) fn network_random_map_preview(
+    pub fn network_random_map_preview(
         &self,
     ) -> Option<&crate::map::source::LoadedMapSource> {
         self.network.as_ref()?.local_random_map_preview.as_ref()
     }
-    pub(crate) fn clear_network_random_map_preview(&mut self) {
+    pub fn clear_network_random_map_preview(&mut self) {
         if let Some(network) = self.network.as_mut() {
             network.local_random_map_preview = None;
         }
     }
 
-    pub(crate) fn accept_network_random_map_preview(
+    pub fn accept_network_random_map_preview(
         &mut self,
         seed_digest: &str,
         source: crate::map::source::LoadedMapSource,
@@ -202,7 +202,7 @@ impl MatchSession {
     /// DD8A0 copies the prepared filename to Scenario+125C atDD97F:
     /// local6951F0 resolves catalog spelling; successful693B70 supplies the
     /// host FILE_INFO name directly, without catalog insertion.
-    pub(crate) fn accept_prepared_network_map_filename(
+    pub fn accept_prepared_network_map_filename(
         &mut self,
         file: String,
     ) -> anyhow::Result<()> {
@@ -224,7 +224,7 @@ impl MatchSession {
     /// row count `[0xA8BB0C]` (the map's players, capped by the mode and
     /// the WOL room) only. Unlike ChooseMap it re-cuts no rows and keeps
     /// every start and team.
-    pub(crate) fn select_network_scenario(
+    pub fn select_network_scenario(
         &mut self,
         file: String,
         capacity: i32,
@@ -258,7 +258,7 @@ impl MatchSession {
     /// membership survives until the separate type10 departure response.
     /// A VERA room keeps every observer row and closes the other rows past
     /// its players.
-    pub(crate) fn select_network_map(
+    pub fn select_network_map(
         &mut self,
         mode: crate::skirmish_launch::SkirmishLaunchMode,
         file: String,
@@ -514,7 +514,7 @@ impl MatchSession {
     /// Mode+68 Cooperative5C30C0 commits its count before stage validation;
     /// a missing stage leaves the physical AI rows unchanged. This is distinct
     /// from a user's ordinary AI-row edit, which derives count from rows.
-    pub(crate) fn apply_network_ai_preparation(
+    pub fn apply_network_ai_preparation(
         &mut self,
         declared_count: Option<i32>,
         opponents: Option<Vec<SkirmishAiSlot>>,

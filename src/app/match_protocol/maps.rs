@@ -10,25 +10,25 @@ use crate::util::config::GameConfig;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AssetMetadata {
+pub struct AssetMetadata {
     pub source_sha256: String,
     pub byte_length: usize,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct GeneratedMapManifest {
+pub struct GeneratedMapManifest {
     pub start_staging: String,
     pub preview: AssetMetadata,
 }
 
 /// The longest W record a room takes: thirty slots of four values, each at
 /// most eleven characters and a comma, fit with room to spare.
-pub(crate) const MAX_STAGING_TEXT: usize = 2048;
+pub const MAX_STAGING_TEXT: usize = 2048;
 
 /// The native W parser remains authoritative. Network admission also requires a
 /// complete canonical table for the selected seed, before any start is ready.
-pub(crate) fn checked_staging(
+pub fn checked_staging(
     text: &str,
     capacity: i32,
 ) -> Result<crate::map::preview::ScenarioStartStaging> {
@@ -58,7 +58,7 @@ pub(crate) fn checked_staging(
 /// Whether the room's map is a generated seed, whose transfer is the seed
 /// and a [`GeneratedMapManifest`]. LAN and online decide it by the loader's
 /// rule; gamemd's own `RandMap.Sed` name checks keep their name.
-pub(crate) fn generated_selection(session: &MatchSession) -> bool {
+pub fn generated_selection(session: &MatchSession) -> bool {
     session
         .network_setup()
         .and_then(|launch| launch.selected_map_file.as_deref())
@@ -70,7 +70,7 @@ pub(crate) fn generated_selection(session: &MatchSession) -> bool {
 /// guest's start staging (`AcceptedRmgStartStaging::from_retained_staging`)
 /// and map admission (`0x005E5500`) take. Any other seed would pass setup as
 /// a [`generated_selection`] and fail only at load.
-pub(crate) fn validate_room_map_name(file: &str) -> Result<()> {
+pub fn validate_room_map_name(file: &str) -> Result<()> {
     crate::map::source::validate_network_map_name(file)?;
     ensure!(
         !crate::map::rmg::is_seed_selection(file)
@@ -83,7 +83,7 @@ pub(crate) fn validate_room_map_name(file: &str) -> Result<()> {
 
 /// The selected map's byte length, once its identity is one a transfer can
 /// carry.
-pub(crate) fn transfer_length(metadata: &NetworkMapMetadata) -> Result<usize> {
+pub fn transfer_length(metadata: &NetworkMapMetadata) -> Result<usize> {
     let total = usize::try_from(metadata.byte_length)?;
     ensure!(
         crate::map::source::valid_source_sha256(&metadata.source_sha256)
@@ -95,7 +95,7 @@ pub(crate) fn transfer_length(metadata: &NetworkMapMetadata) -> Result<usize> {
     Ok(total)
 }
 
-pub(crate) fn host_generated_manifest(
+pub fn host_generated_manifest(
     game_config: Option<&GameConfig>,
     runtime: &MultiplayerShellRuntime,
     session: &MatchSession,
@@ -128,7 +128,7 @@ pub(crate) fn host_generated_manifest(
     }))
 }
 
-pub(crate) fn accept_generated_manifest(
+pub fn accept_generated_manifest(
     runtime: &mut MultiplayerShellRuntime,
     session: &mut MatchSession,
     previous: Option<&GeneratedMapManifest>,
@@ -159,7 +159,7 @@ pub(crate) fn accept_generated_manifest(
     Ok(())
 }
 
-pub(crate) fn staging_digest(runtime: &MultiplayerShellRuntime, session: &MatchSession) -> String {
+pub fn staging_digest(runtime: &MultiplayerShellRuntime, session: &MatchSession) -> String {
     if generated_selection(session) {
         crate::util::sha256::sha256_hex(runtime.start_staging().to_w_text().as_bytes())
     } else {

@@ -12,15 +12,15 @@ use crate::ui::wol_chat::WolChatLine;
 /// One server user record of the game channel at OnGameStart. `flags` bit0
 /// marks the channel owner (`0x794F6F..`: the first such row decides).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WolStartUser {
-    pub(crate) name: String,
-    pub(crate) flags: u32,
+pub struct WolStartUser {
+    pub name: String,
+    pub flags: u32,
 }
 
 /// Requests are service-boundary observations. They never create a peer,
 /// acknowledge readiness or complete GO without an admitted response.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum NetworkSetupRequest {
+pub enum NetworkSetupRequest {
     PublishOptions,
     PublishRoster,
     /// Cooperative's campaign record, the `C0` text type `0x17` carries to
@@ -74,7 +74,7 @@ pub(crate) enum NetworkSetupRequest {
 /// outstanding request (`StartPreparation`) and sets this phase with it; the
 /// classic WOL service goes from Idle straight to Submitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StartPhase {
+pub enum StartPhase {
     Idle,
     /// VERA's online host: the final settings are published and the guests
     /// accept that revision; the lobby's `start` is not sent yet.
@@ -92,7 +92,7 @@ impl StartPhase {
     /// Preparing takes them:
     /// its guests' `A` and `K` on the final revision complete it, and an `R`
     /// cancels it.
-    pub(crate) fn submitted(self) -> bool {
+    pub fn submitted(self) -> bool {
         self == Self::Submitted
     }
 
@@ -101,14 +101,14 @@ impl StartPhase {
     /// do while StartGame is pending. While the guests accept, only a guest's
     /// own change, the host's kick or a departure changes the settings, and
     /// each cancels the start.
-    pub(crate) fn in_progress(self) -> bool {
+    pub fn in_progress(self) -> bool {
         self != Self::Idle
     }
 }
 
 /// The native blocking GO loops decide which global packets are consumed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LanGoReceiveMode {
+pub enum LanGoReceiveMode {
     Normal,
     Defer,
     RepliesOnly,
@@ -118,16 +118,16 @@ pub(crate) enum LanGoReceiveMode {
 /// them: from the host, or in Quick Match from the matchbot's `Start`
 /// (`[0xB73714]`), which the host applies too (`0x007A6DE2..0x007A6DF3`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HostOptions {
-    pub(crate) launch: SkirmishLaunchSession,
-    pub(crate) map_metadata: NetworkMapMetadata,
-    pub(crate) vacancies: [NetworkVacancy; NETWORK_PLAYER_SLOT_COUNT],
-    pub(crate) observer_row: Option<u8>,
-    pub(crate) cooperative_difficulty: i32,
-    pub(crate) seed: Option<u32>,
+pub struct HostOptions {
+    pub launch: SkirmishLaunchSession,
+    pub map_metadata: NetworkMapMetadata,
+    pub vacancies: [NetworkVacancy; NETWORK_PLAYER_SLOT_COUNT],
+    pub observer_row: Option<u8>,
+    pub cooperative_difficulty: i32,
+    pub seed: Option<u32>,
 }
 
-pub(crate) enum NetworkSetupEvent {
+pub enum NetworkSetupEvent {
     ParticipantJoined(SkirmishHumanSlot),
     ParticipantLeft {
         index: usize,

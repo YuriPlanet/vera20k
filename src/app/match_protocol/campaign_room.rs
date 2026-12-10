@@ -14,13 +14,13 @@ use crate::skirmish_launch::{NETWORK_PLAYER_SLOT_COUNT, SkirmishHumanSlot};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CampaignRoom {
+pub struct CampaignRoom {
     series: String,
     stage: String,
     manifest_sha256: String,
     map_sha256: String,
     effective_map_digest: String,
-    pub(crate) attempt: u32,
+    pub attempt: u32,
     player_limit: u8,
     difficulty: i32,
     playing_sources: Vec<PlayingSource>,
@@ -29,12 +29,12 @@ pub(crate) struct CampaignRoom {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PlayingSource {
-    pub(crate) player: String,
-    pub(crate) role: String,
+pub struct PlayingSource {
+    pub player: String,
+    pub role: String,
 }
 
-pub(crate) fn stage_player_limit(stage: &CampaignStage) -> u8 {
+pub fn stage_player_limit(stage: &CampaignStage) -> u8 {
     let declared = usize::from(stage.max_players.unwrap_or(u8::MAX));
     declared
         .min(stage.roles.len().max(1))
@@ -43,7 +43,7 @@ pub(crate) fn stage_player_limit(stage: &CampaignStage) -> u8 {
 
 impl CampaignRoom {
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
+    pub fn new(
         series: String,
         stage: String,
         manifest_sha256: String,
@@ -69,35 +69,35 @@ impl CampaignRoom {
         }
     }
 
-    pub(crate) fn series(&self) -> &str {
+    pub fn series(&self) -> &str {
         &self.series
     }
 
-    pub(crate) fn stage(&self) -> &str {
+    pub fn stage(&self) -> &str {
         &self.stage
     }
 
-    pub(crate) fn manifest_sha256(&self) -> &str {
+    pub fn manifest_sha256(&self) -> &str {
         &self.manifest_sha256
     }
 
-    pub(crate) fn map_sha256(&self) -> &str {
+    pub fn map_sha256(&self) -> &str {
         &self.map_sha256
     }
 
-    pub(crate) fn effective_map_digest(&self) -> &str {
+    pub fn effective_map_digest(&self) -> &str {
         &self.effective_map_digest
     }
 
-    pub(crate) fn online_agreement(&self) -> (&str, &str) {
+    pub fn online_agreement(&self) -> (&str, &str) {
         (&self.map_sha256, &self.effective_map_digest)
     }
 
-    pub(crate) fn difficulty(&self) -> i32 {
+    pub fn difficulty(&self) -> i32 {
         self.difficulty
     }
 
-    pub(crate) fn set_difficulty(&mut self, difficulty: i32) -> bool {
+    pub fn set_difficulty(&mut self, difficulty: i32) -> bool {
         if self.difficulty == difficulty {
             return false;
         }
@@ -105,36 +105,36 @@ impl CampaignRoom {
         true
     }
 
-    pub(crate) fn playing_sources(&self) -> &[PlayingSource] {
+    pub fn playing_sources(&self) -> &[PlayingSource] {
         &self.playing_sources
     }
 
-    pub(crate) fn carry_over(&self) -> &StageCarryOver {
+    pub fn carry_over(&self) -> &StageCarryOver {
         &self.carry_over
     }
 
-    pub(crate) fn player_names(&self) -> impl Iterator<Item = &str> {
+    pub fn player_names(&self) -> impl Iterator<Item = &str> {
         self.playing_sources.iter().map(|seat| seat.player.as_str())
     }
 
-    pub(crate) fn player_limit(&self) -> u8 {
+    pub fn player_limit(&self) -> u8 {
         self.player_limit
     }
 
-    pub(crate) fn source(&self, player: &str) -> Option<i8> {
+    pub fn source(&self, player: &str) -> Option<i8> {
         self.playing_sources
             .iter()
             .position(|seat| seat.player.eq_ignore_ascii_case(player))
             .and_then(|index| i8::try_from(index).ok())
     }
 
-    pub(crate) fn player(&self, source: i8) -> Option<&str> {
+    pub fn player(&self, source: i8) -> Option<&str> {
         self.playing_sources
             .get(usize::try_from(source).ok()?)
             .map(|seat| seat.player.as_str())
     }
 
-    pub(crate) fn assign_role(&mut self, prior: usize, role_name: &str) {
+    pub fn assign_role(&mut self, prior: usize, role_name: &str) {
         if let Some(existing) = self
             .playing_sources
             .iter()
@@ -146,7 +146,7 @@ impl CampaignRoom {
         self.playing_sources[prior].role = role_name.to_owned();
     }
 
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         ensure!(
             is_logical_name(&self.series)
                 && is_logical_name(&self.stage)
@@ -174,7 +174,7 @@ impl CampaignRoom {
         Ok(())
     }
 
-    pub(crate) fn with_roster<'a>(
+    pub fn with_roster<'a>(
         mut self,
         humans: impl Iterator<Item = &'a SkirmishHumanSlot>,
         stage: &CampaignStage,
@@ -216,7 +216,7 @@ impl CampaignRoom {
         self
     }
 
-    pub(crate) fn validate_stage_count(&self, stage: &CampaignStage) -> Result<()> {
+    pub fn validate_stage_count(&self, stage: &CampaignStage) -> Result<()> {
         ensure!(
             (usize::from(stage.min_players.unwrap_or(1))..=usize::from(stage_player_limit(stage)))
                 .contains(&self.playing_sources.len()),
@@ -225,7 +225,7 @@ impl CampaignRoom {
         Ok(())
     }
 
-    pub(crate) fn compile<'a>(
+    pub fn compile<'a>(
         &self,
         mut humans: impl Iterator<Item = &'a SkirmishHumanSlot>,
         stage: &CampaignStage,
@@ -278,7 +278,7 @@ impl CampaignRoom {
     }
 }
 
-pub(crate) fn local_map_verified(session: &MatchSession) -> Option<bool> {
+pub fn local_map_verified(session: &MatchSession) -> Option<bool> {
     session.campaign_room()?;
     Some(
         session

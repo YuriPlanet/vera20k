@@ -50,6 +50,7 @@ pub(crate) fn install_gameplay(
     // rules too, so a launcher's relay match, which no lobby compared,
     // refuses games that would desync.
     let mut multiplayer = super::shell_network_setup::agreement::local(
+        &super::local_build_version(),
         config.game_config(),
         &match_state.session,
         process_assets,

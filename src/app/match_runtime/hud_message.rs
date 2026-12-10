@@ -5,7 +5,7 @@
 /// Native caller arguments: tools/spatial_oracle/house_power_consumers.py;
 /// shared MessageDelay controls: trigger_action_values.json/localized_message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HudMessage {
+pub enum HudMessage {
     LowPower,
     SuperWeapon(&'static str),
     /// The configured label/style is resolved from its type at presentation.

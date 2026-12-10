@@ -5,7 +5,7 @@
 //! `wol`; every shared helper branches on GameMode like the native ones.
 
 mod actions;
-pub(crate) mod agreement;
+pub(crate) use vera20k_app_match::app::shell_network_setup::agreement;
 pub(crate) mod bans;
 pub(crate) mod campaign_room;
 mod cooperative;

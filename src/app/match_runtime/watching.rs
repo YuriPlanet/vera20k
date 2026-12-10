@@ -324,7 +324,7 @@ fn show(sim: &mut Simulation, view: View) -> bool {
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 mod tests {
     use super::*;
     use crate::app::presentation::observer_strip::observer_houses;

@@ -5,7 +5,7 @@ use crate::ui::lan_shell::{LanGameRow, LanPlayerRow, LanSelectionChange};
 /// Semantic UI requests consumed by the LAN transport adapter. Controlled
 /// captures use the same boundary; no request manufactures a successful reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LanServiceRequest {
+pub enum LanServiceRequest {
     Refresh,
     SelectGame {
         game_id: Option<u64>,
@@ -24,7 +24,7 @@ pub(crate) enum LanServiceRequest {
     },
 }
 
-pub(crate) enum LanServiceEvent {
+pub enum LanServiceEvent {
     Games(Vec<LanGameRow>),
     /// Projection of discovery, never the admitted MatchSession roster.
     Players {

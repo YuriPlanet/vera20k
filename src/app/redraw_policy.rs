@@ -360,7 +360,7 @@ fn network_picture_moves(
         })
 }
 
-#[cfg(all(test, any(tests_app, tests_app_match)))]
+#[cfg(all(test, any(tests_app, tests_app_match_host)))]
 mod tests {
     use super::*;
 

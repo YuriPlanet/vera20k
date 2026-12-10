@@ -75,11 +75,11 @@ pub(crate) fn apply_deferred_effects(
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 #[path = "planning_defeat_tests.rs"]
 mod planning_defeat_tests;
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 #[path = "outcome_wait_tests.rs"]
 mod outcome_wait_tests;
 
@@ -598,7 +598,7 @@ impl TacticalRadarBoundary for FrameClientBoundary<'_> {
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 mod tactical_radar_tests {
     use super::*;
     use crate::sim::world::FrameEffects;
@@ -674,7 +674,7 @@ mod tactical_radar_tests {
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 mod radar_persistence_tests {
     use super::*;
     use crate::render::radar::{ClientRadarEvents, saved_radar_fixture};
@@ -726,7 +726,7 @@ mod radar_persistence_tests {
     }
 }
 
-#[cfg(all(test, tests_app_match))]
+#[cfg(all(test, tests_app_match_host))]
 pub(super) mod network_command_tests {
     use super::*;
     use crate::sim::house_state::HouseState;
@@ -812,5 +812,72 @@ pub(super) mod network_command_tests {
                 .resume_after_network_failure(&mut FrameEffects::empty())
                 .is_err()
         );
+    }
+
+    /// The simulation thread's part of a network frame stops at Queue_AI
+    /// with its checksum recorded; the main thread's resumed exchange then
+    /// compares the peer's FRAMEINFO against that checksum.
+    #[test]
+    fn a_handed_off_network_frame_compares_the_checksum_its_logic_recorded() {
+        use crate::app::match_runtime::deferred_effects::{DeferredClientEffects, DeferredEffect};
+        let expected = frame_256_runtime()
+            .advance_frame(&[], 33, TickLane::Ordinary, &mut FrameEffects::empty())
+            .unwrap()
+            .multiplayer_checksum
+            .unwrap()
+            .checksum
+            .unwrap()
+            .value;
+        let mut runtime = frame_256_runtime();
+        let peer = crate::sim::command_queue::FrameInfo {
+            house_id: 0,
+            event_frame: 256,
+            checksum: expected ^ 1,
+            timing_word: 0,
+            delay: 0,
+        };
+        runtime
+            .simulation
+            .admit_native_command_record(peer.encode());
+        let assets = crate::app::process_assets::ProcessAssets::new(
+            crate::assets::asset_manager::MediaArchiveMode::STOCK_DIGITAL,
+            false,
+        );
+        let mut effects = DeferredClientEffects::take(false, None, &assets, &None, false, true);
+
+        let logic = runtime
+            .advance_frame(
+                &[],
+                33,
+                TickLane::Ordinary,
+                &mut FrameEffects::empty().with_network_commands(&mut effects),
+            )
+            .unwrap();
+        assert!(logic.network_waiting);
+        assert!(!logic.tick.frame_committed);
+        assert_eq!(
+            effects.recorded(),
+            [DeferredEffect::FrameChecksum {
+                frame: 256,
+                checksum: expected
+            }]
+        );
+
+        // `apply_deferred_effects` stores the recorded checksum in the host's history.
+        let mut checksums = crate::sim::command_queue::FrameChecksumState::default();
+        checksums.record_frame_checksum(0, 0);
+        checksums.record_frame_checksum(256, expected);
+        let mut sounds = SoundEventQueue::new();
+        let mut radar = |_, _, _: &RuleSet| false;
+        let mut boundary = FrameClientBoundary::new(None, Some("Human"), &mut sounds, &mut radar)
+            .with_frame_checksums(&mut checksums);
+        let rest = runtime
+            .resume_network_wait(&mut FrameEffects::for_client(&mut boundary))
+            .unwrap();
+        let failure = rest
+            .network_failure
+            .expect("the peer's FRAMEINFO differs from this frame's checksum");
+        assert_eq!(failure.local_checksum, expected);
+        assert_eq!(failure.remote_checksum, expected ^ 1);
     }
 }

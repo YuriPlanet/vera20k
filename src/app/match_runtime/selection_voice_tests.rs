@@ -2,8 +2,8 @@
 //! executable corpus and production Rules/Simulation owners. Request controls
 //! need no device; the cleanup regression also exercises the real SFX consumer.
 
-use super::selection_voice_event;
 use crate::app::match_runtime::sound_dispatch;
+use sound_dispatch::selection_voice_event;
 use crate::audio::events::{GameSoundEvent, SoundEventQueue};
 use crate::audio::voice_queue::VoiceQueue;
 use crate::map::entities::EntityCategory;
