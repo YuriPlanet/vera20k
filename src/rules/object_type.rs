@@ -975,7 +975,6 @@ pub struct ObjectType {
     /// Phobos `TechnoTypeExt` insignia block (`Insignia*`, `InsigniaType*`,
     /// `Insignia.ShowEnemy`), accumulated over every reached Rules pass by
     /// the ordered TechnoType reader.
-    #[cfg(feature = "phobos")]
     pub phobos_insignia: crate::rules::insignia_type::PhobosInsignia,
     /// Ares `TechnoTypeExt` insignia keys (`Insignia*`, `InsigniaFrame*`,
     /// `Insignia.ShowEnemy`), accumulated like the Phobos block above.
@@ -984,7 +983,6 @@ pub struct ObjectType {
     /// passenger-count key `DrawInsignia` indexes `Insignia.PassengersN`
     /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is
     /// not ported.
-    #[cfg(feature = "phobos")]
     pub phobos_passengers_by_size: bool,
     /// Phobos `TechnoTypeExt` Iron Curtain / Force Shield overrides
     /// (`IronCurtain.*`, `ForceShield.*`).

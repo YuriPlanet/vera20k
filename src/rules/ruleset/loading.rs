@@ -230,7 +230,6 @@ impl RuleSet {
         // Phobos TechnoTypeExt reads insignia keys on every reached pass, so
         // the processor's accumulated state is the owner, not a projection of
         // the final merged section.
-        #[cfg(feature = "phobos")]
         for (category, name, insignia) in processed.techno_insignia_states() {
             if let Some(handle) = rules.object_handle_by_id(category, name) {
                 let object = &mut rules.object_list[handle.0 as usize];
@@ -1593,9 +1592,7 @@ impl RuleSet {
             .read_bool("AlliedWallTransparency", false);
         let elevation_model = ElevationModel::from_ini(ini);
         let radiation: RadiationRules = RadiationRules::from_ini(ini);
-        #[cfg(feature = "phobos")]
         let insignia_types = processed.insignia_types().cloned().unwrap_or_default();
-        #[cfg(feature = "phobos")]
         let phobos_draw_globals = crate::rules::insignia_type::PhobosDrawGlobals::from_ini(ini);
         let (shield_types, shield_globals) = {
             let shield_types = processed.shield_types().cloned().unwrap_or_default();
@@ -2169,9 +2166,7 @@ impl RuleSet {
             radiation,
             radiation_site_warhead: None,
             shield_types,
-            #[cfg(feature = "phobos")]
             insignia_types,
-            #[cfg(feature = "phobos")]
             phobos_draw_globals,
             shield_globals,
             crit_globals: crate::rules::phobos_crit::CritGlobals::from_ini(ini),

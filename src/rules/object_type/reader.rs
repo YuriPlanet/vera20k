@@ -515,10 +515,8 @@ impl ObjectType {
             pixel_selection_bracket_delta: section.read_int("PixelSelectionBracketDelta", 0),
             // Constructor default; the ordered retained TechnoType reader
             // accumulates these keys over every reached pass.
-            #[cfg(feature = "phobos")]
             phobos_insignia: crate::rules::insignia_type::PhobosInsignia::default(),
             ares_insignia: crate::rules::insignia_type::AresInsignia::default(),
-            #[cfg(feature = "phobos")]
             phobos_passengers_by_size: crate::rules::ares_switch::not_ares_read(|| {
                 section.read_ares_bool("Passengers.BySize", true)
             }),

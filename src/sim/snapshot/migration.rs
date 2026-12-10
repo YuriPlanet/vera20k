@@ -249,6 +249,12 @@ const PHOBOS_PIP_SCALE: u32 = 0xB79B_9874;
 const WEED_STORAGE: (&str, &[&str]) = ("Economy", &["weed_storage"]);
 const EMPTY_WEED_STORAGE: &[u8] = &[0; 32];
 const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns_tiberium_ext"]);
+// This writer stores Phobos insignia in every build and also includes the
+// PipScale writer's weed store. `ProcessedType.phobos_insignia` is all-zero in
+// its constructor, so the historical decoder's absent-field bytes already read
+// as the value an older world needs.
+const PHOBOS_INSIGNIA: u32 = 0xF14A_5A5B;
+const PROCESSED_TYPE_INSIGNIA: (&str, &[&str]) = ("ProcessedType", &["phobos_insignia"]);
 /// `PhobosSpawnsTiberium::ctor()` as the codec writes it: type 0, range 1,
 /// growth stage `{3}`, one cell per animation and no particle. An old stock
 /// save restored with the launch setting On must get these Phobos defaults,
@@ -308,7 +314,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_PIP_SCALE
+        && snapshot_layout() == PHOBOS_INSIGNIA
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2306,14 +2312,17 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
-        PHOBOS_SHIELDS => &[],
-        PHOBOS_ORE_SPAWNERS => &[],
+        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE => &[],
         _ => return None,
     };
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_ORE_SPAWNERS {
-        &[WEED_STORAGE]
+    // The PipScale writer already has the spawner and weed-storage fields;
+    // only the custom-insignia extension is newer.
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_PIP_SCALE {
+        &[PROCESSED_TYPE_INSIGNIA]
+    } else if source == PHOBOS_ORE_SPAWNERS {
+        &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
     } else {
-        &[TERRAIN_READ_SPAWNER, WEED_STORAGE]
+        &[TERRAIN_READ_SPAWNER, WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
@@ -2414,7 +2423,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_PIP_SCALE {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_INSIGNIA {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2572,7 +2581,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_PIP_SCALE
+            || snapshot_layout() != PHOBOS_INSIGNIA
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2677,7 +2686,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_PIP_SCALE);
+        assert_eq!(snapshot_layout(), PHOBOS_INSIGNIA);
     }
 
     #[test]
@@ -2729,12 +2738,12 @@ mod tests {
     }
 
     #[test]
-    fn the_shields_writer_lacks_only_the_later_extension_stores() {
+    fn the_shields_writer_lacks_the_later_extensions() {
         let previous = previous_layout(PHOBOS_SHIELDS).unwrap();
         assert!(previous.absent_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[TERRAIN_READ_SPAWNER, WEED_STORAGE]
+            &[TERRAIN_READ_SPAWNER, WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
         );
 
         let state = crate::rules::terrain_object_type::TerrainTypeReadState::new();
@@ -2756,12 +2765,15 @@ mod tests {
     }
 
     #[test]
-    fn the_ore_spawner_writer_lacks_only_the_house_weed_store() {
+    fn the_ore_spawner_writer_lacks_the_later_house_and_insignia() {
         let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
         assert!(previous.absent_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
         assert!(previous.removed_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[WEED_STORAGE]);
+        assert_eq!(
+            previous.common_absent_fields,
+            &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA]
+        );
 
         let state = crate::sim::economy::Economy::default();
         let old = save_codec::serialize_previous(&state, &previous).unwrap();
@@ -2772,6 +2784,13 @@ mod tests {
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].1, EMPTY_WEED_STORAGE);
         assert_eq!(decoded.weed_storage_total(), 0);
+    }
+
+    #[test]
+    fn the_pip_scale_writer_lacks_the_custom_insignia() {
+        let previous = previous_layout(PHOBOS_PIP_SCALE).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[PROCESSED_TYPE_INSIGNIA]);
     }
 
     #[test]
@@ -3333,7 +3352,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_PIP_SCALE);
+            assert_eq!(migrated.layout, PHOBOS_INSIGNIA);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -3425,7 +3444,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_PIP_SCALE
+            || snapshot_layout() != PHOBOS_INSIGNIA
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
