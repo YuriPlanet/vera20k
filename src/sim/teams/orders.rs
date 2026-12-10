@@ -1,6 +1,7 @@
 //! The member virtuals `TeamClass` calls, each through its class's port.
 //!
-//! Team code orders its members only through these: `Queue_Mission`
+//! They change the member, which is the world's, so they are the core's;
+//! team code orders its members only through these: `Queue_Mission`
 //! (`vt+0x1E8`), `Ready_To_Commence`/`Commence` (`vt+0x200`/`vt+0x1EC`),
 //! `Assign_Target` (`vt+0x3C8`), `Set_Destination` (`vt+0x480`),
 //! `Enter_Idle_Mode` (`vt+0x484`, [`crate::sim::world::enter_idle_mode`])
@@ -29,7 +30,7 @@ use crate::sim::world::CallFollowUps;
 
 /// `vt+0x1E8` `Queue_Mission(mission, 0)`: `MissionClass::Queue_Mission
 /// @ 0x005B35E0`, behind the Aircraft filter `0x0041BA90`.
-pub(super) fn team_member_queue_mission(
+pub fn team_member_queue_mission(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     miners: &crate::sim::miner::MinerStore,
@@ -59,7 +60,7 @@ pub(super) fn team_member_queue_mission(
 /// `vt+0x1E8` `Queue_Mission(mission, 1)`: the same queue write, then the
 /// readiness check and `Commence` (`start_mission=true`). `Mission_Move`'s
 /// underwater arm uses this for `QueueMission(Area_Guard, true)`.
-pub(super) fn team_member_queue_mission_starting(
+pub fn team_member_queue_mission_starting(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     miners: &crate::sim::miner::MinerStore,
@@ -88,7 +89,7 @@ pub(super) fn team_member_queue_mission_starting(
 
 /// [`Self::team_member_queue_mission`] with a raw mission (script
 /// action 11's argument).
-pub(super) fn team_member_queue_mission_id(
+pub fn team_member_queue_mission_id(
     occupancy: &OccupancyGrid,
     entities: &mut EntityStore,
     miners: &crate::sim::miner::MinerStore,
@@ -148,7 +149,7 @@ fn team_member_queue_mission_mode(
 
 /// `vt+0x200` then `vt+0x1EC`: the queued mission commences at once when
 /// the member is ready for it.
-pub(super) fn team_member_commence(
+pub fn team_member_commence(
     substrate: &mut crate::sim::world::ObjectSubstrate,
     interner: &StringInterner,
     houses: &Houses,
@@ -175,7 +176,7 @@ pub(super) fn team_member_commence(
 
 /// `vt+0x3C8` `Assign_Target(NULL)`: `TechnoClass::Assign_Target @
 /// 0x006FCDB0`, Infantry's `0x0051B1F0`.
-pub(super) fn team_member_clear_target(
+pub fn team_member_clear_target(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -243,7 +244,7 @@ pub fn team_member_assign_target(
 
 /// `vt+0x480` `Set_Destination(target, 1)` through the class setters
 /// ([`Simulation::assign_destination_represented`]).
-pub(super) fn team_member_set_destination(
+pub fn team_member_set_destination(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -277,7 +278,7 @@ pub(super) fn team_member_set_destination(
 }
 
 /// `SetDestination(cell, true)`: keep the queued `Move` that precedes it.
-pub(super) fn team_member_set_destination_keeping_queue(
+pub fn team_member_set_destination_keeping_queue(
     entities: &EntityStore,
     call_follow_ups: &mut CallFollowUps,
     voxel_anims: &VoxelAnimStore,
@@ -349,24 +350,69 @@ fn team_member_set_destination_mode(
     );
 }
 
-impl crate::sim::world::ObjectSubstrate {
-    /// `Set_ArchiveTarget(NULL)` (`0x0070C610`), a plain store.
-    pub(super) fn team_member_clear_archive_target(&mut self, id: u64) {
-        if let Some(entity) = self.entities.get_mut(id) {
-            entity.set_archive_target(None);
-        }
+/// Script actions 19 and 41 on one member: `Panic` (Foot vt+0x518) or
+/// `UnPanic` (vt+0x51C). Nothing for a member without a type.
+pub fn team_member_panic(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    panic: bool,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if panic {
+        crate::sim::infantry::apply_panic_force(object, entity);
+    } else {
+        crate::sim::infantry::apply_unpanic_force(object, entity);
+    }
+}
+
+/// Ares' script actions 64 and 67 on one member, before its seek of an
+/// occupiable object (Foot vt+0x34C): whether it seeks a vehicle to drive.
+pub fn team_member_set_vehicle_seek(entities: &mut EntityStore, id: u64, seek: bool) {
+    if let Some(entity) = entities.get_mut(id) {
+        entity.seldom.ares.vehicle_driver.set_vehicle_seek(seek);
+    }
+}
+
+/// A member's speed fraction set to 1.0, as the tunnel reinforcement placement
+/// stores it before its Move_To.
+pub fn team_member_set_full_speed(entities: &mut EntityStore, id: u64) {
+    if let Some(entity) = entities.get_mut(id) {
+        entity
+            .foot_speed
+            .set_speed_fraction_native_bits(crate::util::native_x87::NativeF64Bits::ONE.bits());
+    }
+}
+
+/// `Set_ArchiveTarget` (`0x0070C610`), a plain store.
+pub fn team_member_set_archive_target(
+    entities: &mut EntityStore,
+    id: u64,
+    target: Option<crate::sim::combat::TargetKind>,
+) {
+    if let Some(entity) = entities.get_mut(id) {
+        entity.set_archive_target(target);
+    }
+}
+
+/// A standing member's turn to `desired` through its locomotor
+/// (`ILocomotion+0x4C`), as script action 42 asks it.
+pub fn team_member_turn(entities: &mut EntityStore, binary_frame: u32, id: u64, desired: u16) {
+    if let Some(entity) = entities.get_mut(id) {
+        crate::sim::movement::locomotor_do_turn(entity, desired, binary_frame);
     }
 }
 
 /// The member virtuals above for code that holds the whole world.
 impl crate::sim::world::Simulation {
     /// [`team_member_queue_mission`] over this world.
-    pub(super) fn team_member_queue_mission(
-        &mut self,
-        id: u64,
-        mission: MissionType,
-        rules: &RuleSet,
-    ) {
+    pub fn team_member_queue_mission(&mut self, id: u64, mission: MissionType, rules: &RuleSet) {
         team_member_queue_mission(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
@@ -382,7 +428,7 @@ impl crate::sim::world::Simulation {
     }
 
     /// [`team_member_queue_mission_starting`] over this world.
-    pub(super) fn team_member_queue_mission_starting(
+    pub fn team_member_queue_mission_starting(
         &mut self,
         id: u64,
         mission: MissionType,
@@ -403,12 +449,7 @@ impl crate::sim::world::Simulation {
     }
 
     /// [`team_member_queue_mission_id`] over this world.
-    pub(super) fn team_member_queue_mission_id(
-        &mut self,
-        id: u64,
-        mission: MissionId,
-        rules: &RuleSet,
-    ) {
+    pub fn team_member_queue_mission_id(&mut self, id: u64, mission: MissionId, rules: &RuleSet) {
         team_member_queue_mission_id(
             &self.substrate.occupancy,
             &mut self.substrate.entities,
@@ -424,7 +465,7 @@ impl crate::sim::world::Simulation {
     }
 
     /// [`team_member_commence`] over this world.
-    pub(super) fn team_member_commence(&mut self, id: u64, rules: &RuleSet) {
+    pub fn team_member_commence(&mut self, id: u64, rules: &RuleSet) {
         team_member_commence(
             &mut self.substrate,
             &self.interner,
@@ -437,7 +478,7 @@ impl crate::sim::world::Simulation {
     }
 
     /// [`team_member_clear_target`] over this world.
-    pub(super) fn team_member_clear_target(&mut self, id: u64, rules: &RuleSet) {
+    pub fn team_member_clear_target(&mut self, id: u64, rules: &RuleSet) {
         team_member_clear_target(
             &self.substrate.entities,
             &mut self.substrate.call_follow_ups,
@@ -455,12 +496,7 @@ impl crate::sim::world::Simulation {
     }
 
     /// [`team_member_assign_target`] over this world.
-    pub(super) fn team_member_assign_target(
-        &mut self,
-        id: u64,
-        target: TeamTarget,
-        rules: &RuleSet,
-    ) {
+    pub fn team_member_assign_target(&mut self, id: u64, target: TeamTarget, rules: &RuleSet) {
         team_member_assign_target(
             &self.substrate.entities,
             &mut self.substrate.call_follow_ups,
@@ -479,7 +515,7 @@ impl crate::sim::world::Simulation {
     }
 
     /// [`team_member_set_destination`] over this world.
-    pub(super) fn team_member_set_destination(
+    pub fn team_member_set_destination(
         &mut self,
         id: u64,
         target: Option<TeamTarget>,
@@ -500,5 +536,91 @@ impl crate::sim::world::Simulation {
             target,
             rules,
         )
+    }
+
+    /// [`team_member_set_destination_keeping_queue`] over this world.
+    pub fn team_member_set_destination_keeping_queue(
+        &mut self,
+        id: u64,
+        target: Option<TeamTarget>,
+        rules: &RuleSet,
+    ) {
+        team_member_set_destination_keeping_queue(
+            &self.substrate.entities,
+            &mut self.substrate.call_follow_ups,
+            &self.substrate.voxel_anims,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.house_alliances,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            id,
+            target,
+            rules,
+        )
+    }
+
+    /// [`team_member_panic`] over this world.
+    pub fn team_member_panic(&mut self, id: u64, panic: bool, rules: &RuleSet) {
+        team_member_panic(
+            &mut self.substrate.entities,
+            &self.interner,
+            id,
+            panic,
+            rules,
+        )
+    }
+
+    /// [`team_member_set_vehicle_seek`] over this world.
+    pub fn team_member_set_vehicle_seek(&mut self, id: u64, seek: bool) {
+        team_member_set_vehicle_seek(&mut self.substrate.entities, id, seek)
+    }
+
+    /// [`team_member_set_full_speed`] over this world.
+    pub fn team_member_set_full_speed(&mut self, id: u64) {
+        team_member_set_full_speed(&mut self.substrate.entities, id)
+    }
+
+    /// [`team_member_set_archive_target`] over this world.
+    pub fn team_member_set_archive_target(
+        &mut self,
+        id: u64,
+        target: Option<crate::sim::combat::TargetKind>,
+    ) {
+        team_member_set_archive_target(&mut self.substrate.entities, id, target)
+    }
+
+    /// [`team_member_turn`] over this world.
+    pub fn team_member_turn(&mut self, id: u64, desired: u16) {
+        team_member_turn(
+            &mut self.substrate.entities,
+            self.session.binary_frame(),
+            id,
+            desired,
+        )
+    }
+
+    /// [`crate::sim::world::ObjectSubstrate::mission_assign_exact`] over this
+    /// world: a team's `Assign_Mission` on a member.
+    pub fn mission_assign_exact(
+        &mut self,
+        receiver: u64,
+        requested: crate::sim::mission::MissionId,
+        now: u32,
+    ) -> Result<(), crate::sim::mission::authority::MissionAuthorityError> {
+        self.substrate
+            .mission_assign_exact(receiver, requested, now)
+    }
+
+    /// [`crate::sim::world::ObjectSubstrate::mission_commence_exact`] over
+    /// this world: a team's `Commence` on a member.
+    pub fn mission_commence_exact(
+        &mut self,
+        receiver: u64,
+        now: u32,
+    ) -> Result<bool, crate::sim::mission::authority::MissionAuthorityError> {
+        self.substrate.mission_commence_exact(receiver, now)
     }
 }

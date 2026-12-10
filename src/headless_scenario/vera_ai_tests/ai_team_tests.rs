@@ -218,7 +218,7 @@ fn retail_yuri_teams_attack() {
             "YENGINEER",
         ],
     );
-    let factory_scan = sim.direct_greatest_threat_for_test(
+    let factory_scan = sim.direct_greatest_threat(
         &resources.rules,
         None,
         spawned[5],
@@ -819,7 +819,7 @@ fn retail_soviet_mcv_team_deploys_its_mcv_by_action_9() {
     scenario
         .runtime
         .simulation
-        .team_script_vm_mut_for_test()
+        .team_script_vm_mut()
         .vm_mut_for_test()
         .seek_line_for_test(team, 1);
     let (mut ordered, mut deployed, mut done) = (None, None, None);

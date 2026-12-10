@@ -290,7 +290,7 @@ fn batched_patrol_answers_do_not_depend_on_the_thread_count() {
                         &sim.substrate.entities,
                         &sim.interner,
                         sim.team_script_vm.vm(),
-                        &sim.scan_batch,
+                        sim.target_scans_batched(),
                         sim.session.binary_frame(),
                         rules.general.patrol_scan_frames(),
                         &rules,

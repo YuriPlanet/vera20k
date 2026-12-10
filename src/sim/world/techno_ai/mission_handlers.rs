@@ -2183,7 +2183,7 @@ impl Simulation {
 /// ([`crate::sim::aircraft::enter_idle_mode_for`]) and Building `0x0044D6A0`
 /// ([`crate::sim::world::world_spawn::building_enter_idle_mode`]). Unlimbo's `(1, 1)` is
 /// [`techno_unlimbo_idle_mode`].
-pub(crate) fn enter_idle_mode(
+pub fn enter_idle_mode(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,

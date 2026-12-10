@@ -3055,18 +3055,19 @@ fn owner_type_verdict(
 }
 
 /// The world keeps its teams as a boxed `sim::teams::TeamRoster`. Only the
-/// team scripts' own code takes the team scripts back out of that box (`vm`,
-/// `vm_mut`); every other module asks the trait.
+/// team scripts' own code takes the box to change (`team_script_vm_mut`) or
+/// the team scripts back out of it (`vm`, `vm_mut`); every other module asks
+/// the trait through the world's own entries.
 #[test]
 fn team_script_vm_handle_stays_with_the_team_scripts() {
-    const TEAM_SCRIPTS: &[&str] = &[
-        "sim/team_script_vm/",
-        "sim/team_script_vm.rs",
-        "sim/ai_team_creation.rs",
-    ];
+    const TEAM_SCRIPTS: &[&str] = &["sim/team_script_vm/", "sim/ai_team_creation.rs"];
     let (own, outside): (Vec<_>, Vec<_>) = production_files_in(&[""])
         .into_iter()
-        .filter(|(_, code)| code.contains(".vm()") || code.contains(".vm_mut()"))
+        .filter(|(_, code)| {
+            code.contains(".vm()")
+                || code.contains(".vm_mut()")
+                || code.contains(".team_script_vm_mut()")
+        })
         .map(|(rel, _)| rel)
         .partition(|rel| TEAM_SCRIPTS.iter().any(|own| rel.starts_with(own)));
     assert!(
@@ -3565,11 +3566,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "AI_Manage_Build_Queue's mode: 2 for a harvester (0x004FE109), 1 for a building (0x004FE3AB)",
         ),
         (
-            "sim/ai_team_creation.rs",
-            "set_trigger_ratio",
-            "TAction 76 stores the signed +0x90 dword unchanged (0x006DF364)",
-        ),
-        (
             "sim/aircraft/carryall.rs",
             "set",
             "Foot+0x424, written by the pickup (0x00417297), the drop (0x00416C66) and an \
@@ -3792,6 +3788,11 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "sim/movement/facing_class.rs",
             "set_rate_word",
             "the module ROTMultiplier writes the scaled body rate and restores the native rate word when it expires",
+        ),
+        (
+            "sim/teams/house_creation.rs",
+            "set_trigger_ratio",
+            "TAction 76 stores the signed +0x90 dword unchanged (0x006DF364)",
         ),
         (
             "sim/vehicle_theft.rs",

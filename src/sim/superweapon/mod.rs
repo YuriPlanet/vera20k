@@ -88,7 +88,7 @@ pub use two_stage::PaidSuperWeaponSelection;
 /// CanFireAt/preference path. In particular preferred/no-target results are
 /// not passed through a second, different target-policy decision.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SuperWeaponTargetSource {
+pub enum SuperWeaponTargetSource {
     Manual,
     Automatic,
     SelectedAutomatic,
@@ -1552,10 +1552,7 @@ fn is_charged(
 /// `type_value`, in the order of a house's Supers (`HouseClass+0x258`),
 /// which hold one Super per entry from the house's constructor
 /// (`0x004F620E..0x004F6290`).
-pub(crate) fn super_types_with_type(
-    rules: &RuleSet,
-    type_value: i32,
-) -> impl Iterator<Item = &str> {
+pub fn super_types_with_type(rules: &RuleSet, type_value: i32) -> impl Iterator<Item = &str> {
     rules
         .super_weapon_order
         .iter()
@@ -1592,7 +1589,7 @@ pub fn first_super_type_with_action<'a>(rules: &'a RuleSet, action: &str) -> Opt
 /// [`SuperWeaponInstance::recharge_time`]; game.exe's conditions
 /// (`0x0041D330`, `0x0041D3E0`) and script actions read the type's
 /// `RechargeTime=` itself (no `GetRechargeTime`).
-pub(crate) fn super_nearly_ready(
+pub fn super_nearly_ready(
     interner: &StringInterner,
     super_weapons: &crate::sim::superweapon::SuperWeapons,
     binary_frame: u32,

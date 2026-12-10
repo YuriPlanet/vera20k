@@ -57,8 +57,11 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 
+mod arrival;
 mod definitions;
+mod house_creation;
 mod membership;
+pub mod orders;
 mod registry_install;
 mod saved;
 mod table;
@@ -68,10 +71,14 @@ pub use definitions::{
     TeamScriptAction, TeamScriptDefinition, TeamTaskForceDefinition, TeamTaskForceEntry,
     TeamTypeHouse, TeamTypeIniMetadata,
 };
+pub use house_creation::HouseTeamCreation;
 pub use membership::member_type_identity;
-pub(crate) use membership::{
-    leave_team, suspend_teams_for_base_defense, team_remove_all_members, team_remove_member,
+pub use membership::{
+    team_member_set_group, team_member_set_recruitable, team_member_stopped_cannot_fire,
+    team_members_wake, team_release_members,
 };
+pub(crate) use membership::{flash_teams_of_type, leave_team, suspend_teams_for_base_defense};
+pub use membership::team_remove_member;
 pub use saved::SavedTeams;
 
 /// The resolved ScriptType and TaskForce attachments carried by a TeamType.
@@ -147,6 +154,41 @@ pub enum TeamAiInstallDiagnostic {
         object_type: String,
         source: TeamAiDefinitionSource,
     },
+}
+
+/// An `AbstractClass*` a team keeps: its centre (`+0x34`), mission target
+/// (`+0x3C`) or move target (`+0x40`). A cell is the `CellClass` at those
+/// coordinates. Invalid lookup tokens name the shared Dummy allocation;
+/// its live coordinate can change after another map miss. Native pointer
+/// comparisons use NavTargetRef::same_pointer; GetCoords uses the retained
+/// target-coordinate owner rather than coordinate equality or another lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TeamTarget {
+    Cell { x: i16, y: i16 },
+    Object(u64),
+}
+
+impl TeamTarget {
+    /// The target as a member's TarCom (`+0x2B4`) holds it.
+    pub const fn target_kind(self) -> TargetKind {
+        match self {
+            Self::Cell { x, y } => TargetKind::Cell(x as u16, y as u16),
+            Self::Object(id) => TargetKind::Entity(id),
+        }
+    }
+}
+
+impl From<TargetKind> for TeamTarget {
+    /// A TarCom or ArchiveTarget (`+0x218`) as a team target.
+    fn from(target: TargetKind) -> Self {
+        match target {
+            TargetKind::Cell(x, y) => Self::Cell {
+                x: x as i16,
+                y: y as i16,
+            },
+            TargetKind::Entity(id) => Self::Object(id),
+        }
+    }
 }
 
 /// One live team, as the world outside the team scripts reads it.
@@ -240,17 +282,6 @@ pub trait TeamRoster: Any + Send + Sync {
         owner: InternedId,
         entities: &EntityStore,
     ) -> Vec<(i32, Vec<TeamMemberTypeIdentity>)>;
-
-    /// TeamTypeFlash6F1F30, called by TAction104 at6DF574. Matching teams
-    /// in live registration order flash all their linked members, including
-    /// teams owned by another House. Member writes have no callback and do
-    /// not change the registry, so the existing order can be read directly.
-    fn flash_teams_of_type(
-        &self,
-        substrate: &mut ObjectSubstrate,
-        team_type: InternedId,
-        frames: i32,
-    );
 
     /// `0x006EC300` for the member's team: whether the waypoint its script
     /// line moves at lies outside the playfield; false outside a team.
@@ -453,11 +484,138 @@ pub trait TeamRoster: Any + Send + Sync {
 
     /// Team `team_id`'s stray distance; `Stray=` for a missing team.
     fn team_stray(&self, team_id: u64, rules: &RuleSet) -> i32;
+
+    /// The rest of `TeamClass::Add_Member @ 0x006EA500` after the old team's
+    /// Remove_Member (`0x006EA53D..0x006EA603`), for TaskForce entry `slot`,
+    /// which Can_Add chose: the object counts against it (not when
+    /// `constrained`), joins the head of the list and takes the team's
+    /// group, Tag, centre and recruit byte. False only when the team is gone.
+    fn team_join_member(
+        &mut self,
+        playfield_bounds: Option<PlayfieldBounds>,
+        occupancy: &OccupancyGrid,
+        raw_occupation: &RawCellOccupationGrid,
+        entities: &mut EntityStore,
+        slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        type_tech_levels: &TypeTechLevels,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        debug_tools: &DebugTools,
+        object_placement_scope: &ObjectPlacementScope,
+        fog: &FogState,
+        alliances: &HouseAlliances,
+        houses: &Houses,
+        map: &WorldMap,
+        ares_firestorm: &FirestormHouses,
+        triggers: &mut TriggerRuntime,
+        team_id: u64,
+        entity_id: u64,
+        constrained: bool,
+        slot: usize,
+        rules: &RuleSet,
+    ) -> bool;
+
+    /// `TeamClass::~TeamClass @ 0x006E8DE0`, reached through the scalar
+    /// deleting destructor (`vt+0x20`): the team's AI triggers record its
+    /// outcome, then every member leaves, head first, and the team is gone.
+    /// The house's and TeamType's live-team counts (`+0x566C`, `+0xDC`) are
+    /// counted from the team list. The members' idle entries are left for
+    /// the world caller, which applies them when its call returns.
+    ///
+    /// Sim-scale deviation (notes wait for the world caller): they apply
+    /// after the team's Tag is cleared and the team is gone, not inside
+    /// `0x006E8DE0`; an idle entry reads only its own object's team, already
+    /// cleared.
+    fn destroy_team(
+        &mut self,
+        substrate: &mut ObjectSubstrate,
+        session: &ScenarioSession,
+        object_placement_scope: &ObjectPlacementScope,
+        houses: &Houses,
+        triggers: &mut TriggerRuntime,
+        team_id: u64,
+        rules: &RuleSet,
+    );
+
+    /// TeamTypeClass::DestroyAll6F0A70, called by TAction5 at6DEB9A.
+    /// The original walks the live array forward and revisits the index
+    /// after deletion. Member release and AI feedback stay with destroy_team.
+    /// This caller adds no RNG draws, timer writes or object-detach calls.
+    fn destroy_teams_of_type(
+        &mut self,
+        substrate: &mut ObjectSubstrate,
+        session: &ScenarioSession,
+        object_placement_scope: &ObjectPlacementScope,
+        houses: &Houses,
+        triggers: &mut TriggerRuntime,
+        team_type: crate::sim::intern::InternedId,
+        rules: &RuleSet,
+    );
+
+    /// Original CreateTeam6F09C0 owner. The VM performs its shared Max gate
+    /// and sole6E8A90 constructor; the Simulation resolves House and the
+    /// Scenario-owned initial waypoint. Trigger4 calls with no explicit House,
+    /// while House AI supplies itself, as4F8AAD does.
+    fn create_team(
+        &mut self,
+        object_placement_scope_depth: u32,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        houses: &Houses,
+        terrain: Option<&ResolvedTerrainGrid>,
+        triggers: &mut TriggerRuntime,
+        team_type: InternedId,
+        explicit_owner: Option<InternedId>,
+        rules: &RuleSet,
+    ) -> Option<u64>;
+
+    /// `TeamClass::TeamClass @ 0x006E8A90` called directly, with no `Max=`
+    /// gate: Reinforcement65DD30 and team script action 18 (`0x006E96E4`).
+    /// The constructor takes the TeamType's initial waypoint and its own Tag.
+    fn construct_team_unlimited(
+        &mut self,
+        interner: &StringInterner,
+        session: &ScenarioSession,
+        rng: &mut SimRng,
+        terrain: Option<&ResolvedTerrainGrid>,
+        triggers: &mut TriggerRuntime,
+        team_type: InternedId,
+        owner: InternedId,
+    ) -> Option<u64>;
+
+    /// `TeamClass::Calc_Center @ 0x006EAEE0` for team `team_id`: stores the
+    /// centre its live joined members give it.
+    fn team_calc_center(
+        &mut self,
+        playfield_bounds: Option<PlayfieldBounds>,
+        object_placement_scope_depth: u32,
+        occupancy: &OccupancyGrid,
+        raw_occupation: &RawCellOccupationGrid,
+        entities: &EntityStore,
+        slave_managers: &crate::sim::slave_manager::SlaveManagerStore,
+        voxel_anims: &VoxelAnimStore,
+        interner: &StringInterner,
+        type_tech_levels: &TypeTechLevels,
+        terrain_objects: &TerrainObjectStore,
+        session: &ScenarioSession,
+        debug_tools: &DebugTools,
+        fog: &crate::sim::vision::FogState,
+        alliances: &HouseAlliances,
+        houses: &Houses,
+        resolved_terrain: Option<&ResolvedTerrainGrid>,
+        overlays: Option<&OverlayGrid>,
+        ares_firestorm: &FirestormHouses,
+        team_id: u64,
+        rules: &RuleSet,
+    );
 }
 
 /// Read a world's teams out of its save: the definitions, and the live teams
 /// for the team scripts to build theirs from.
-pub(crate) fn read_saved<'de, D: serde::Deserializer<'de>>(
+pub fn read_saved<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<(TeamDefinitions, SavedTeams), D::Error> {
     saved::read(deserializer)

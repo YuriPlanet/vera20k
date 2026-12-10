@@ -37,7 +37,7 @@ const QUARRY_BITS: u32 = 0x1B978;
 
 /// `Quarry_To_Threat @ 0x00645BB0` (table `0x00645BF8`): a target
 /// quarry as a `Greatest_Threat` mask; 0 outside `2..=11`.
-pub(crate) const fn quarry_mask(quarry: i32) -> u32 {
+pub const fn quarry_mask(quarry: i32) -> u32 {
     match quarry {
         2 => 0x20,
         3 => 0x40,

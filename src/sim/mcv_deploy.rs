@@ -112,7 +112,7 @@ const TRY_TO_DEPLOY_SITES: [(i16, i16); 36] = [
 ];
 
 /// UnitType+0x404 `DeploysInto`, the BuildingType it resolved to.
-pub(crate) fn deploys_into<'r>(
+pub fn deploys_into<'r>(
     interner: &StringInterner,
     entity: &GameEntity,
     rules: &'r RuleSet,

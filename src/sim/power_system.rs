@@ -402,7 +402,7 @@ impl PowerState {
     /// House4FCE30 and508D99..DC9: produced>=drained or drained==0 gives1;
     /// otherwise signed produced/drained is compared with1. With finite i32
     /// operands, a negative denominator reverses the strict less-than result.
-    pub(crate) fn has_full_power(&self) -> bool {
+    pub fn has_full_power(&self) -> bool {
         #[cfg(feature = "debug-tools")]
         if self.debug_full_power {
             return true;

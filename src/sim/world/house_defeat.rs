@@ -1765,7 +1765,7 @@ pub(crate) fn house_type_is_civilian(
 /// `SetOriginalOwnerToCivilian` (`0x00472341`), AnimClass::AI's
 /// MakeInfantry owner (`0x004249A7`), `CheckAutoSellOrCivilian`
 /// (`0x0045823D`) and FreeSlaves (`0x006B0B0B`).
-pub(crate) fn civilian_side_house(
+pub fn civilian_side_house(
     interner: &StringInterner,
     houses: &Houses,
     rules: &RuleSet,
@@ -1780,7 +1780,7 @@ pub(crate) fn civilian_side_house(
 /// The last house in HouseClass::Array order whose type is of the
 /// `Civilian` side: original RA2's AI trigger condition 7 walks the whole
 /// array and keeps the last match (game.exe `0x0041CF13..0x0041CF3A`).
-pub(crate) fn last_civilian_side_house(
+pub fn last_civilian_side_house(
     interner: &StringInterner,
     houses: &Houses,
     rules: &RuleSet,

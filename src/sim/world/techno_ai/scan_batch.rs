@@ -691,7 +691,7 @@ pub fn batch_target_scans(scan_batch_slot: &mut Option<crate::sim::world::techno
 
 impl Simulation {
     /// Whether target scans are batched ([`Self::batch_target_scans`]).
-    pub(crate) fn target_scans_batched(&self) -> bool {
+    pub fn target_scans_batched(&self) -> bool {
         self.scan_batch.is_some()
     }
 }
