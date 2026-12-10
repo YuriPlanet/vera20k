@@ -453,7 +453,8 @@ pub(crate) fn guard_queues_unload(
             // Phobos `UnitClass_Mission_Guard_AIAutoDeployMCV @ 0x740A11`:
             // `AIAutoDeployMCV=no` skips the Unload request at `0x740A50`
             // while the owner already has a Construction Yard.
-            && (rules.general.ai_auto_deploy_mcv
+            && (!rules.phobos()
+                || rules.general.ai_auto_deploy_mcv
                 || !crate::sim::ai_base_building::owner_has_con_yard(
                     entities,
                     interner,
@@ -764,4 +765,3 @@ pub(crate) fn per_cell_process(
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "mcv_deploy_tests.rs"]
 mod tests;
-

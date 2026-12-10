@@ -759,15 +759,6 @@ pub struct HouseState {
     /// The existing House base owner publishes this with its private radius;
     /// launch/deploy's explicit House50E000 writes retain that radius.
     base_center: Option<(u16, u16)>,
-    /// `HouseClass::GetSpawnPosition`'s retained multiplayer start waypoint:
-    /// the `[Waypoints]` slot a launch assigned this house, or `None` for the
-    /// native -1 (a campaign, or a house without a start). Phobos
-    /// `[AI] AIBiasSpawnCell=` reads it at `0x4FD538` to pick the Construction
-    /// Yard nearest the spawn. Launch-only: it stays out of the player-save
-    /// layout, so a resumed game keeps the centre the save stored and does not
-    /// re-bias.
-    #[serde(skip)]
-    spawn_waypoint: Option<u32>,
     #[serde(default)]
     base_projection: crate::sim::world::HouseBaseState,
     /// Alternate base-placement cell written by trigger actions 137/138.
@@ -1374,12 +1365,6 @@ impl HouseState {
         self.base_center = Some(cell);
     }
 
-    /// Record the launch's multiplayer start waypoint (`HouseClass::
-    /// GetSpawnPosition`); `None` is the native -1.
-    pub(crate) fn set_spawn_waypoint(&mut self, waypoint: Option<u32>) {
-        self.spawn_waypoint = waypoint;
-    }
-
     /// `4FD150`'s publication of the primary centre with its radius.
     pub(crate) fn retain_base_geometry(&mut self, primary: Option<(u16, u16)>, radius: i32) {
         self.base_center = primary;
@@ -1953,10 +1938,6 @@ impl HouseState {
 
     pub const fn base_center(&self) -> Option<(u16, u16)> {
         self.base_center
-    }
-
-    pub const fn spawn_waypoint(&self) -> Option<u32> {
-        self.spawn_waypoint
     }
 
     /// game.exe's house centre (`HouseClass+0x53BC..+0x53C4`, leptons): its
@@ -3406,7 +3387,6 @@ impl HouseState {
             self_heal_infantry: 0,
             self_heal_units: 0,
             base_center: None,
-            spawn_waypoint: None,
             base_projection: crate::sim::world::HouseBaseState::default(),
             alternate_base_center: (0, 0),
             build_const_order: Vec::new(),

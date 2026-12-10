@@ -1332,9 +1332,13 @@ fn the_spawn_bias_skips_a_zero_health_yard() {
     let mut sim = Simulation::new();
     sim.session.set_game_mode(ScenarioGameMode::Skirmish);
     let owner = sim.interner.intern("AIHouse");
-    let mut house = HouseState::new(owner, 0, None, false, 0, 10);
-    house.set_spawn_waypoint(Some(0));
+    let house = HouseState::new(owner, 0, None, false, 0, 10);
     sim.houses.register(house);
+    // `HouseClass::GetSpawnPosition` reads the start-slot table the launch
+    // recorded; it is part of session state, so a load keeps it.
+    sim.session
+        .start_slot_houses_mut_for_test()
+        .insert(0, owner);
     let waypoint = crate::map::waypoints::Waypoint {
         index: 0,
         rx: 5,

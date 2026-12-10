@@ -178,20 +178,20 @@ pub(super) fn autofill_cells(
     cells
 }
 
-/// Phobos `AINodeWallsOnly=yes` (`0x5887C1`, `0x5885D1`): the wall run starts
-/// only from a cell that is one of the house's base nodes, same cell and wall
-/// type.
-pub(crate) fn wall_origin_is_base_node(
+/// Phobos `AINodeWallsOnly=yes` (`0x5887C1`, `0x5885D1`): the cell the run
+/// extends into (`origin + direction`) must be one of the house's base nodes of
+/// the same wall type.
+pub(crate) fn wall_cell_is_base_node(
     houses: &Houses,
     rules: &RuleSet,
     owner: InternedId,
     object_type: &ObjectType,
-    origin: (u16, u16),
+    cell: (u16, u16),
 ) -> bool {
     let (Some(type_index), Ok(rx), Ok(ry)) = (
         rules.building_type_index(&object_type.id),
-        i16::try_from(origin.0),
-        i16::try_from(origin.1),
+        i16::try_from(cell.0),
+        i16::try_from(cell.1),
     ) else {
         return false;
     };
@@ -201,6 +201,13 @@ pub(crate) fn wall_origin_is_base_node(
                 && crate::sim::base_plan::unpack_base_plan_cell(node.packed_cell) == (rx, ry)
         })
     })
+}
+
+fn offset_cell(origin: (u16, u16), dx: i32, dy: i32) -> Option<(u16, u16)> {
+    Some((
+        u16::try_from(i32::from(origin.0) + dx).ok()?,
+        u16::try_from(i32::from(origin.1) + dy).ok()?,
+    ))
 }
 
 /// `MapClass588750`: after successful origin Unlimbo, construct every filler
@@ -221,17 +228,21 @@ pub(crate) fn autofill_walls(
     };
     // Phobos `AINodeWallsOnly=yes` (`MapClass_BuildingToWall_SkipExtraWalls @
     // 0x5887C1` and `MapClass_BuildingToFirestormWall_SkipExtraWalls @
-    // 0x5885D1`): a computer house connects a wall run only from a cell that
-    // is one of its base nodes, same cell and wall type. The native gate tests
-    // the running filler count, so a run that already placed a cell stays
-    // admitted.
-    let node_gate = rules.general.ai_node_walls_only
+    // 0x5885D1`): per direction, the cell the run extends into (origin plus
+    // the direction step; the hook's count is zeroed for each direction at
+    // `0x58878C`) must be a base node of that wall type. A direction whose
+    // adjacent cell is not a node is skipped whole.
+    let node_gate = rules.phobos()
+        && rules.general.ai_node_walls_only
         && !crate::sim::world::owner_is_human(&sim.session, &sim.houses, owner);
-    let origin_is_node = wall_origin_is_base_node(&sim.houses, rules, owner, object_type, origin);
-    let mut placed = 0usize;
-    for direction in CARDINAL_DIRECTIONS {
-        if node_gate && placed == 0 && !origin_is_node {
-            continue;
+    for (dx, dy) in CARDINAL_DIRECTIONS {
+        if node_gate {
+            let Some(cell) = offset_cell(origin, dx, dy) else {
+                continue;
+            };
+            if !wall_cell_is_base_node(&sim.houses, rules, owner, object_type, cell) {
+                continue;
+            }
         }
         let gap = scan_autofill_direction(
             sim.playfield_bounds(),
@@ -252,7 +263,7 @@ pub(crate) fn autofill_walls(
             origin,
             owner,
             overlay_id,
-            direction,
+            (dx, dy),
             None,
         );
         for (rx, ry) in gap {
@@ -270,9 +281,6 @@ pub(crate) fn autofill_walls(
             ) else {
                 continue;
             };
-            // Native's `count` grows with each filler the constructor returns;
-            // a failed cell leaves the run's gate closed.
-            placed += 1;
             //58890C ignores failure and keeps that alive-limbo constructor.
             //Requested Z is literal0, independent of the cell's terrain level.
             let _ = sim.reveal_constructed_object_at_coord_with_overlay_context(

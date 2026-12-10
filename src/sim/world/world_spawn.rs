@@ -10,10 +10,10 @@ mod construction;
 mod create_at;
 mod mcv_deploy;
 mod wall_unlimbo;
-pub(crate) use mcv_deploy::deploy_origin_from_unit_cell;
-use mcv_deploy::undeploy_unit_cell;
 pub(in crate::sim) use construction::TypeProjectionWrite;
 pub(crate) use construction::{CrushableFacts, MoverFacts, TypeFacts};
+pub(crate) use mcv_deploy::deploy_origin_from_unit_cell;
+use mcv_deploy::undeploy_unit_cell;
 
 use crate::sim::house_tracking::HouseTracking;
 use crate::sim::miner::{Miner, MinerConfig, miner_kind_for_object};
@@ -4350,7 +4350,8 @@ impl Simulation {
         // the deploy is enough. The primary center,
         // RefreshBuildOptionsAfterDeploy and the GatherWhenMCVDeploy hook at
         // `0x739920` all stay unwritten.
-        let skip_base_center = recalc_context.is_some()
+        let skip_base_center = rules.phobos()
+            && recalc_context.is_some()
             && !rules.general.ai_set_base_center
             && pre_deploy_con_yards > 0;
         if recalc_context.is_some() && !skip_base_center {
@@ -4949,7 +4950,6 @@ impl crate::sim::world::ObjectSubstrate {
         }
     }
 }
-
 
 #[cfg(all(test, tests_sim_world_t_z))]
 #[path = "world_spawn/tests.rs"]

@@ -3566,13 +3566,6 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "AI_Manage_Build_Queue's mode: 2 for a harvester (0x004FE109), 1 for a building (0x004FE3AB)",
         ),
         (
-            "sim/house_state.rs",
-            "set_spawn_waypoint",
-            "HouseClass::GetSpawnPosition's multiplayer start waypoint (-1 when unset, read at \
-             0x4FD538): ScenarioBootstrap records it once per house from the launch slot; no \
-             runtime caller writes it piecemeal",
-        ),
-        (
             "sim/aircraft/carryall.rs",
             "set",
             "Foot+0x424, written by the pickup (0x00417297), the drop (0x00416C66) and an \

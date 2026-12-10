@@ -369,7 +369,7 @@ fn continuation_result_and_rotation_edge_match_original_blocks() {
             finish_initial_attempt(
                 &sim.substrate.occupancy,
                 &mut sim.substrate.entities,
-            &sim.substrate.miners,
+                &sim.substrate.miners,
                 &sim.interner,
                 &sim.session,
                 &sim.houses,
@@ -531,6 +531,15 @@ fn ai_auto_deploy_mcv_skips_the_guard_unload_with_a_yard() {
         });
     sim.spawn_object("YARD", "AIHouse", 12, 12, 0, &rules)
         .unwrap();
+    assert!(
+        crate::sim::ai_base_building::owner_has_con_yard(
+            &sim.substrate.entities,
+            &sim.interner,
+            &rules,
+            owner,
+        ),
+        "the spawned yard is a Construction Yard"
+    );
     let mcv = sim
         .spawn_object("AMCV", "AIHouse", 20, 22, 0, &rules)
         .unwrap();
@@ -549,8 +558,14 @@ fn ai_auto_deploy_mcv_skips_the_guard_unload_with_a_yard() {
     assert!(unload(&rules), "the default still queues Unload");
 
     rules.general.ai_auto_deploy_mcv = false;
+    rules.set_phobos_for_test(true);
     assert!(
         !unload(&rules),
         "a house that already owns a yard keeps its MCV in Guard"
+    );
+    rules.set_phobos_for_test(false);
+    assert!(
+        unload(&rules),
+        "with the Phobos switch off the key does nothing"
     );
 }

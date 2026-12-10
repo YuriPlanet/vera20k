@@ -121,13 +121,27 @@ pub(crate) fn update_strategy(
 fn bias_base_center_to_spawn(sim: &mut Simulation, rules: &RuleSet, owner: InternedId) {
     // `SessionClass::IsCampaign` never biases: a campaign world keeps the
     // authored centre. A multiplayer or skirmish admission does not.
-    if !rules.general.ai_bias_spawn_cell || sim.session.uses_campaign_world() {
+    if !rules.phobos() || !rules.general.ai_bias_spawn_cell || sim.session.uses_campaign_world() {
         return;
     }
-    let Some(waypoint) = sim
+    // `0x4FD530` jumps to `0x4FD723` while the enemy-search timer runs, so the
+    // centre check at `0x4FD538` is reached only once it expires.
+    let frame = sim.session.binary_frame() as i32;
+    if !sim
         .houses
         .get(&owner)
-        .and_then(|house| house.spawn_waypoint())
+        .is_some_and(|house| house.enemy_search_timer().expired(frame))
+    {
+        return;
+    }
+    // `HouseClass::GetSpawnPosition`: the start-slot table the launch built
+    // (``SessionClass`` state, saved and hashed); a house without a start
+    // answers the native -1.
+    let Some(waypoint) = sim
+        .session
+        .start_slot_houses()
+        .iter()
+        .find_map(|(&slot, &house)| (house == owner).then_some(slot))
     else {
         return;
     };

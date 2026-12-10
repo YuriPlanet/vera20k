@@ -1608,7 +1608,7 @@ pub(crate) fn exit_building(
     // `AIForbidConYard=yes` marks the node `Find_Node` returned and fails the
     // build before any site search; the `BuildFailed` path at `0x445696`
     // keeps the node. A null node is not marked.
-    if rules.general.ai_forbid_con_yard && ty.construction_yard {
+    if rules.phobos() && rules.general.ai_forbid_con_yard && ty.construction_yard {
         if let Some(index) = node
             && let Some(house) = sim.houses.get_mut(&owner)
         {
@@ -1685,7 +1685,8 @@ pub(crate) fn exit_building(
     // Phobos `AICleanWallNode=yes` (`0x4451F8`): a wall with no
     // `ProtectWithWall=` building among its eight neighbours is refused; the
     // `0x4454E6` failure path removes the wall node.
-    if rules.general.ai_clean_wall_node
+    if rules.phobos()
+        && rules.general.ai_clean_wall_node
         && ty.wall
         && !wall_protected_by_neighbour(
             &sim.substrate.entities,
@@ -2329,7 +2330,19 @@ pub(crate) fn find_node(
     while index < houses.get(&owner)?.base_plan().nodes().len() {
         let node = plan_node(&*houses, owner, index);
         if wanted == -1 {
-            if !node_satisfied(substrate, overlays, rules, owner, &node, registry) {
+            // Phobos `BaseClass_GetBaseNodeIndex_CheckValidBaseNode @
+            // 0x42EB8E` hooks this arm's `0x50CAD0` call: a placed node whose
+            // own type is a Construction Yard is invalid, so the plan moves
+            // on instead of replanning the yard forever.
+            let forbid_yard_node = rules.phobos()
+                && rules.general.ai_forbid_con_yard
+                && node.filled
+                && rules
+                    .building_type_at(node.type_or_control)
+                    .is_some_and(|ty| ty.construction_yard);
+            if !forbid_yard_node
+                && !node_satisfied(substrate, overlays, rules, owner, &node, registry)
+            {
                 if policy == AiBasePolicy::RetainAuthoredNodes || !node.filled {
                     return Some(index);
                 }
@@ -2350,14 +2363,6 @@ pub(crate) fn find_node(
             }
         } else if node.type_or_control == wanted
             && !node_satisfied(substrate, overlays, rules, owner, &node, registry)
-            // Phobos `BaseClass_GetBaseNodeIndex_CheckValidBaseNode @
-            // 0x42EB8E`: `AIForbidConYard=yes` rejects a placed Construction
-            // Yard node, so the yard is never planned for placement again.
-            && !(rules.general.ai_forbid_con_yard
-                && node.filled
-                && rules
-                    .building_type_at(wanted)
-                    .is_some_and(|ty| ty.construction_yard))
         {
             return Some(index);
         }

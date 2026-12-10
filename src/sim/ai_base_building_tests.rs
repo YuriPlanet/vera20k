@@ -803,6 +803,7 @@ fn ra2_splices_power_without_the_blackout_and_drain_gates() {
 fn ai_forbid_con_yard_fails_the_build_and_marks_its_node() {
     let (mut sim, mut rules, owner, yard, _) = exit_fixture();
     rules.general.ai_forbid_con_yard = true;
+    rules.set_phobos_for_test(true);
     let yard_type = rules.building_type_index("YARD").unwrap();
     sim.houses
         .get_mut(&owner)
@@ -920,7 +921,27 @@ fn clean_wall_fixture() -> (
 /// holds a `ProtectWithWall=` building.
 #[test]
 fn a_wall_needs_a_protect_with_wall_neighbour_to_be_admitted() {
-    let (mut sim, rules, _registry, _owner, _yard, _product) = clean_wall_fixture();
+    let (mut sim, mut rules, _registry, owner, yard, product) = clean_wall_fixture();
+    rules.general.ai_clean_wall_node = true;
+    rules.set_phobos_for_test(true);
+
+    let exit = exit_building(
+        &mut sim,
+        &rules,
+        yard,
+        product,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    assert_eq!(
+        exit,
+        BuildingExit::Failed,
+        "a wall without a ProtectWithWall neighbour is refused"
+    );
+    assert!(
+        sim.houses[&owner].base_plan().nodes().is_empty(),
+        "and its wall node is removed"
+    );
 
     assert!(!wall_protected_by_neighbour(
         &sim.substrate.entities,
@@ -941,21 +962,21 @@ fn a_wall_needs_a_protect_with_wall_neighbour_to_be_admitted() {
     ));
 }
 
-/// Phobos `AINodeWallsOnly=yes` (`0x5887C1`, `0x5885D1`): a wall run starts
-/// only from a cell that is a base node of the same wall type.
+/// Phobos `AINodeWallsOnly=yes` (`0x5887C1`, `0x5885D1`): a direction is
+/// admitted only when its adjacent cell is a base node of the same wall type.
 #[test]
 fn a_wall_run_starts_only_from_a_base_node() {
     let (sim, rules, _registry, owner, _yard, _product) = clean_wall_fixture();
     let wall = rules.object("WALL").unwrap();
 
-    assert!(crate::sim::production::wall_origin_is_base_node(
+    assert!(crate::sim::production::wall_cell_is_base_node(
         &sim.houses,
         &rules,
         owner,
         wall,
         (16, 16)
     ));
-    assert!(!crate::sim::production::wall_origin_is_base_node(
+    assert!(!crate::sim::production::wall_cell_is_base_node(
         &sim.houses,
         &rules,
         owner,
@@ -964,128 +985,67 @@ fn a_wall_run_starts_only_from_a_base_node() {
     ));
 }
 
-fn ai_forbid_con_yard_repair_rules() -> RuleSet {
-    RuleSet::from_ini_with_fixed_art_for_test(
+/// Phobos `BaseClass_GetBaseNodeIndex_CheckValidBaseNode @ 0x42EB8E`: the
+/// open-node (`-1`) lookup rejects a placed Construction Yard node, so the plan
+/// moves on instead of replanning the yard through `node_may_replan`.
+#[test]
+fn ai_forbid_con_yard_rejects_a_placed_yard_node_in_the_open_node_scan() {
+    let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
         &IniFile::from_str(
-            "[General]\nRepairStep=4\n[AI]\nAIForbidConYard=yes\n\
-             [InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
+            "[General]\nAIAlternateProductionCreditCutoff=2000\n[AI]\nAIForbidConYard=yes\n\
+             [InfantryTypes]\n[AircraftTypes]\n[VehicleTypes]\n\
              [BuildingTypes]\n0=YARD\n1=PLAIN\n\
-             [YARD]\nConstructionYard=yes\nStrength=1000\nCost=3000\n\
-             ClickRepairable=yes\nRepairable=yes\n\
-             [PLAIN]\nStrength=1000\nCost=800\nClickRepairable=yes\nRepairable=yes\n",
+             [YARD]\nConstructionYard=yes\nPower=10\n[PLAIN]\nPower=-5\n",
         ),
-        &IniFile::from_str("[YARD]\nFoundation=4x4\n[PLAIN]\nFoundation=2x2\n"),
+        &IniFile::from_str("[YARD]\nFoundation=2x2\n[PLAIN]\nFoundation=2x2\n"),
     )
-    .unwrap()
-}
-
-/// Phobos `[AI] AIForbidConYard=yes`: the computer leaves its Construction
-/// Yard unrepaired. `BuildingClass::UpdateRepairAndPower` starts no auto
-/// repair for it (`0x004506B2`), while another damaged building still starts
-/// one.
-#[test]
-fn ai_forbid_con_yard_leaves_the_yard_unrepaired() {
-    let rules = ai_forbid_con_yard_repair_rules();
-    assert!(rules.general.ai_forbid_con_yard);
+    .unwrap();
+    assert!(rules.phobos());
     let mut sim = Simulation::new();
+    crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
     let owner = sim.interner.intern("AIHouse");
-    let mut house = HouseState::new(owner, 0, None, false, 10_000, 10);
-    house.set_current_iq_for_test(4);
-    sim.houses.register(house);
-    for (id, name) in [(1u64, "YARD"), (2u64, "PLAIN")] {
-        let kind = sim.interner.intern(name);
-        let mut building = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
-            id,
-            12,
-            12,
-            0,
-            0,
+    sim.houses
+        .register(HouseState::new(owner, 0, None, false, 10_000, 10));
+    let yard = rules.building_type_index("YARD").unwrap();
+    let plain = rules.building_type_index("PLAIN").unwrap();
+    sim.houses
+        .get_mut(&owner)
+        .unwrap()
+        .base_plan_mut()
+        .set_nodes_for_test(vec![
+            BasePlanNode {
+                type_or_control: yard,
+                packed_cell: pack_base_plan_cell(16, 16),
+                filled: true,
+                retry_count: 0,
+            },
+            BasePlanNode {
+                type_or_control: plain,
+                packed_cell: pack_base_plan_cell(20, 20),
+                filled: false,
+                retry_count: 0,
+            },
+        ]);
+
+    let find = |rules: &RuleSet| {
+        let mut houses = sim.houses.clone();
+        find_node(
+            &sim.substrate,
+            &sim.session,
+            &mut houses,
+            sim.map.overlay_grid.as_ref(),
+            rules,
             owner,
-            crate::sim::combat::Health::new(500),
-            kind,
-            crate::map::entities::EntityCategory::Structure,
-            0,
-            5,
-            false,
-        );
-        building
-            .seldom
-            .ai_sell_repair
-            .set_ai_repairable_for_test(true);
-        sim.substrate.entities.insert(building);
-    }
-    sim.update_repair_and_power(
-        &rules,
-        1,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
-    let yard = sim.substrate.entities.get(1).unwrap();
-    assert!(
-        !yard.building.repairing.is_on(),
-        "the yard stays unrepaired"
-    );
-    assert!(
-        !sim.houses[&owner].repair_start_latch(),
-        "and no auto repair is latched for it"
-    );
-
-    sim.update_repair_and_power(
-        &rules,
-        2,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
-    let plain = sim.substrate.entities.get(2).unwrap();
-    assert!(
-        plain.building.repairing.is_on(),
-        "another damaged building still starts its repair"
-    );
-}
-
-/// Phobos `[AI] AIForbidConYard=yes` is a computer rule: a human house's
-/// damaged yard still starts its repair (`0x50B730` false for it).
-#[test]
-fn ai_forbid_con_yard_keeps_a_human_houses_repair() {
-    let rules = ai_forbid_con_yard_repair_rules();
-    let mut sim = Simulation::new();
-    let owner = sim.interner.intern("HumanHouse");
-    let mut house = HouseState::new(owner, 0, None, true, 10_000, 10);
-    house.set_current_iq_for_test(4);
-    sim.houses.register(house);
-    let kind = sim.interner.intern("YARD");
-    sim.substrate.entities.insert(
-        crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
-            1,
-            12,
-            12,
-            0,
-            0,
-            owner,
-            crate::sim::combat::Health::new(500),
-            kind,
-            crate::map::entities::EntityCategory::Structure,
-            0,
-            5,
-            false,
-        ),
-    );
-    sim.update_repair_and_power(
-        &rules,
-        1,
-        None,
-        &mut crate::sim::world::FrameEffects::default(),
-    );
-
-    assert!(
-        sim.substrate
-            .entities
-            .get(1)
-            .unwrap()
-            .building
-            .repairing
-            .is_on(),
-        "the human house still starts its repair"
+            -1,
+            None,
+        )
+    };
+    assert_eq!(find(&rules), Some(1), "the yard node is skipped");
+    rules.set_phobos_for_test(false);
+    assert_eq!(
+        find(&rules),
+        Some(0),
+        "without the Phobos switch the placed node is replanned as before"
     );
 }
 
