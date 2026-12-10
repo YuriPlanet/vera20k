@@ -61,9 +61,7 @@ use crate::sim::movement::infantry_action::{
     in_death_sequence, is_prone, plan_pure_infantry_do_action, sequencer_takes_default_arm,
     uses_jumpjet_locomotor,
 };
-use crate::sim::movement::jumpjet_movement::jumpjet_flight::{
-    STATE_GROUND, STATE_HOLD, STATE_TRANSLATE,
-};
+use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_GROUND, STATE_TRANSLATE};
 use crate::sim::movement::locomotor_owner::piggyback_end_admitted;
 use crate::sim::movement::motion_query::{is_moving, is_moving_now, is_really_moving_now};
 use crate::sim::movement::navcom::nav_target_coordinate;
@@ -3042,7 +3040,9 @@ mod tests {
                 .as_mut()
                 .and_then(|locomotor| locomotor.jumpjet_runtime_mut())
             {
-                *runtime = runtime.clone().with_phase_for_test(STATE_HOLD);
+                *runtime = runtime.clone().with_phase_for_test(
+                    crate::sim::movement::jumpjet_movement::jumpjet_flight::STATE_HOLD,
+                );
             }
         }
         let slot = sim.substrate.entities.get_in_hot_slot(shooter).unwrap().0;
