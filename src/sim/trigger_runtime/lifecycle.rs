@@ -317,8 +317,14 @@ pub fn install_team_ai_registry(
     // replay those reads or replace that tail during AI installation.
     let staged = (!triggers.definitions_prepared).then(|| RuntimeDefinitions::read_teams(registry));
     let definitions = staged.as_ref().unwrap_or(&triggers.definitions);
-    let diagnostics =
-        teams.install_prepared_ini_registry(registry, definitions, &mut *interner, rules);
+    let (team_definitions, diagnostics) =
+        crate::sim::teams::TeamDefinitions::from_prepared_ini_registry(
+            registry,
+            definitions,
+            &mut *interner,
+            rules,
+        );
+    teams.install_definitions(team_definitions);
     if let Some(definitions) = staged {
         triggers.definitions = definitions;
     }

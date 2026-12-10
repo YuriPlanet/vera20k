@@ -391,10 +391,14 @@ fn gsi_04_05_house_and_techno_base_defense_state_roundtrip_with_hash() {
     );
     let team = restored.team_script_vm.vm().team(team_id).unwrap();
     assert_eq!(team.member_count(), 0);
-    assert_eq!(restored.team_script_vm.vm().registry_counts(), (1, 1, 1, 1));
+    assert_eq!(
+        restored.team_script_vm.vm().definitions().registry_counts(),
+        (1, 1, 1, 1)
+    );
     let restored_team_type = restored
         .team_script_vm
         .vm()
+        .definitions()
         .team_type(team_type_id)
         .expect("persisted TeamType");
     assert_eq!(
@@ -403,18 +407,30 @@ fn gsi_04_05_house_and_techno_base_defense_state_roundtrip_with_hash() {
     );
     assert!(!restored_team_type.base_zone_relation_enforced);
     assert!(restored_team_type.transport_crossing_required);
-    assert_eq!(restored.team_script_vm.vm().script_order(), &[script_id]);
     assert_eq!(
-        restored.team_script_vm.vm().task_force_order(),
+        restored.team_script_vm.vm().definitions().script_order(),
+        &[script_id]
+    );
+    assert_eq!(
+        restored
+            .team_script_vm
+            .vm()
+            .definitions()
+            .task_force_order(),
         &[task_force_id]
     );
     assert_eq!(
-        restored.team_script_vm.vm().ai_trigger_order(),
+        restored
+            .team_script_vm
+            .vm()
+            .definitions()
+            .ai_trigger_order(),
         &[ai_trigger_id]
     );
     let restored_script = restored
         .team_script_vm
         .vm()
+        .definitions()
         .script(script_id)
         .expect("persisted ScriptType");
     assert_eq!(
@@ -427,6 +443,7 @@ fn gsi_04_05_house_and_techno_base_defense_state_roundtrip_with_hash() {
     let restored_task_force = restored
         .team_script_vm
         .vm()
+        .definitions()
         .task_force(task_force_id)
         .expect("persisted TaskForce");
     assert_eq!(
@@ -440,6 +457,7 @@ fn gsi_04_05_house_and_techno_base_defense_state_roundtrip_with_hash() {
     let restored_trigger = restored
         .team_script_vm
         .vm()
+        .definitions()
         .ai_trigger(ai_trigger_id)
         .expect("persisted typed AITriggerType");
     assert_eq!(restored_trigger.tokens[11], "raw-token-11");

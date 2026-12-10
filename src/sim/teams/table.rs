@@ -138,14 +138,6 @@ impl<T> Definitions<T> {
     }
 }
 
-impl<T> std::ops::Index<&InternedId> for Definitions<T> {
-    type Output = T;
-
-    fn index(&self, id: &InternedId) -> &T {
-        self.get(id).expect("the name has a definition")
-    }
-}
-
 impl<T: fmt::Debug> fmt::Debug for Definitions<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_map().entries(self.iter()).finish()
@@ -232,7 +224,7 @@ mod tests {
                 map.contains_key(&id(index))
             );
         }
-        assert_eq!(definitions[&id(3)], 30);
+        assert_eq!(*definitions.get(&id(3)).unwrap(), 30);
         assert_eq!(format!("{definitions:?}"), format!("{map:?}"));
 
         let saved = serde_json::to_string(&definitions).unwrap();

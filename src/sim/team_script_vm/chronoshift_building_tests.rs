@@ -167,8 +167,8 @@ fn set_only_enemy(scene: &mut Replay, only_enemy: bool) {
         .sim
         .team_script_vm
         .vm_mut()
-        .team_type_ini
-        .get_mut(&team_type)
+        .definitions
+        .team_type_ini_mut_for_test(team_type)
         .unwrap()
         .only_target_house_enemy = only_enemy;
 }

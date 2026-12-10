@@ -30,7 +30,9 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::slave_manager::SlaveManagerStore;
 use crate::sim::team_script_vm::{TeamScriptState, TeamScriptVm, TeamTarget};
-use crate::sim::teams::{TeamMemberTypeIdentity, TeamRoster, TeamTypeDefinition, TeamView};
+use crate::sim::teams::{
+    SavedTeams, TeamDefinitions, TeamMemberTypeIdentity, TeamRoster, TeamTypeDefinition, TeamView,
+};
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -161,10 +163,6 @@ impl TeamRoster for TeamScriptVm {
         Self::retains_dummy_cell(self, terrain)
     }
 
-    fn validate_restored_task_forces(&self) -> Result<(), &'static str> {
-        Self::validate_restored_task_forces(self)
-    }
-
     fn hash_state(&self, current_frame: i32, mut hasher: &mut dyn Hasher) {
         Self::hash_state(self, current_frame, &mut hasher);
     }
@@ -197,17 +195,16 @@ impl TeamRoster for TeamScriptVm {
         Self::sync_action3_cache(self);
     }
 
-    fn install_prepared_ini_registry(
-        &mut self,
-        registry: &crate::rules::team_ai_ini::TeamAiIniRegistry,
-        definitions: &crate::sim::trigger_runtime::RuntimeDefinitions,
-        interner: &mut StringInterner,
-        rules: &RuleSet,
-    ) -> Vec<crate::sim::teams::TeamAiInstallDiagnostic> {
-        let (vm, diagnostics) =
-            Self::from_prepared_ini_registry(registry, definitions, interner, rules);
-        *self = vm;
-        diagnostics
+    fn definitions(&self) -> &TeamDefinitions {
+        &self.definitions
+    }
+
+    fn install_definitions(&mut self, definitions: TeamDefinitions) {
+        *self = Self::attach(definitions, None).expect("a new world's teams need no decoding");
+    }
+
+    fn saved(&self) -> Result<SavedTeams, crate::util::save_codec::Error> {
+        Self::saved(self)
     }
 
     fn needs_of_house(
@@ -634,11 +631,22 @@ impl Default for Box<dyn TeamRoster> {
     }
 }
 
-// The world saves its teams as the team scripts themselves, so the box
-// adds nothing to a save.
-impl Serialize for dyn TeamRoster {
+// The team scripts save as any roster does, from their definitions and
+// saved record (`sim::teams`), and are read back over what a save holds.
+impl Serialize for TeamScriptVm {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.vm().serialize(serializer)
+        (self as &dyn TeamRoster).serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TeamScriptVm {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (definitions, saved) = crate::sim::teams::read_saved(deserializer)?;
+        // A layout description decodes made-up values; they need no teams.
+        if crate::util::save_codec::layout::describing() {
+            return Ok(Self::default());
+        }
+        Self::attach(definitions, Some(&saved)).map_err(<D::Error as serde::de::Error>::custom)
     }
 }
 

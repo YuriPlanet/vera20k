@@ -242,8 +242,8 @@ fn replay_with(row: &Value, plant: bool, extra: &[(usize, &str)]) -> Replay {
         base_zone_relation_enforced: true,
         transport_crossing_required: false,
     });
-    vm.team_type_ini
-        .get_mut(&team_type)
+    vm.definitions
+        .team_type_ini_mut_for_test(team_type)
         .unwrap()
         .only_target_house_enemy = flag(&row["only_enemy"]);
     let team = vm

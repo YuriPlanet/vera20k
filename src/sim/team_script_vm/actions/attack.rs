@@ -774,8 +774,8 @@ impl Simulation {
         let droppod = !rules.ra2()
             && team
                 .team_type_id
-                .and_then(|id| vm.team_type_ini.get(&id))
-                .is_some_and(|metadata| metadata.droppod);
+                .and_then(|id| vm.definitions.team_type_ini(id))
+                .is_some_and(|metadata| metadata.droppod());
         // The walk reads a copy: a member's join or move can change the list.
         let members = self.team_script_vm.vm_mut().copy_members(team_id);
         'walk: {

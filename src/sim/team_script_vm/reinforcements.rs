@@ -9,7 +9,7 @@
 //! the existing miner hold; other four-slot float storage refuses explicitly. Team
 //! retention of an off-map Dummy Cell identity remains a TeamTarget residual.
 
-use super::{TeamScriptAction, TeamTarget, TeamTypeHouse};
+use super::{TeamTarget, TeamTypeHouse};
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::locomotor_type::{LocomotorKind, MovementZone};
@@ -80,7 +80,7 @@ fn team_type_house(
     team_type: InternedId,
     rules: &RuleSet,
 ) -> Option<InternedId> {
-    match teams.team_type_ini.get(&team_type)?.house? {
+    match teams.definitions.team_type_ini(team_type)?.house()? {
         TeamTypeHouse::Country(country) => house_by_country_index(interner, houses, country, rules),
         TeamTypeHouse::PlayerAt(slot) => house_by_trigger_selector(
             interner,
@@ -108,9 +108,9 @@ fn ares_reinforcement_house_valid(
         return false;
     };
     let country = teams
-        .team_type_ini
-        .get(&team_type)
-        .is_some_and(|metadata| matches!(metadata.house, Some(TeamTypeHouse::Country(_))));
+        .definitions
+        .team_type_ini(team_type)
+        .is_some_and(|metadata| matches!(metadata.house(), Some(TeamTypeHouse::Country(_))));
     country
         || !session.rule_policy().uses_house_team_rules()
         || !houses.get(&house).is_some_and(|state| state.is_defeated())
@@ -122,7 +122,7 @@ fn team_initial_zone(
     terrain: Option<&ResolvedTerrainGrid>,
     team_type: InternedId,
 ) -> Option<TeamTarget> {
-    let waypoint = teams.team_type_ini.get(&team_type)?.waypoint;
+    let waypoint = teams.definitions.team_type_ini(team_type)?.waypoint();
     session
         .waypoint_cell(waypoint)
         .filter(|&cell| cell != (0, 0))
@@ -269,14 +269,20 @@ impl Simulation {
         {
             return (false, None);
         }
-        let Some(definition) = self.team_script_vm.vm().team_types.get(&team_type).copied() else {
+        let Some(definition) = self
+            .team_script_vm
+            .vm()
+            .definitions
+            .team_type(team_type)
+            .copied()
+        else {
             return (false, None);
         };
         let Some(task_force) = self
             .team_script_vm
             .vm()
-            .task_forces
-            .get(&definition.task_force_id)
+            .definitions
+            .task_force(definition.task_force_id)
         else {
             return (false, None);
         };
@@ -286,25 +292,19 @@ impl Simulation {
         let metadata = self
             .team_script_vm
             .vm()
-            .team_type_ini
-            .get(&team_type)
+            .definitions
+            .team_type_ini(team_type)
             .copied()
             .unwrap_or_default();
         //65D90F..65D970: an empty referenced program gains Guard(0), in
         //that same ScriptType owner. No duplicate fallback Script instance.
-        let Some(script) = self
+        if !self
             .team_script_vm
             .vm_mut()
-            .scripts
-            .get_mut(&definition.script_id)
-        else {
+            .definitions
+            .guard_empty_script(definition.script_id)
+        {
             return (false, None);
-        };
-        if script.actions.is_empty() {
-            script.actions.push(TeamScriptAction {
-                action_id: 5,
-                argument: 0,
-            });
         }
         let Some(members) = self.create_reinforcement_members(team_type, rules, effects) else {
             return (false, None);
@@ -320,7 +320,7 @@ impl Simulation {
             return (false, None);
         };
         let waypoint = if waypoint_override == -1 {
-            metadata.waypoint
+            metadata.waypoint()
         } else {
             waypoint_override
         };
@@ -328,7 +328,7 @@ impl Simulation {
         //65D9E6..65DB20: before ordinary placement, an all-Infantry chain
         //with a nonzero origin can leave through a nearby building. This is
         //the live-game47C520 query; keep its ground-list and last-match order.
-        let receiver = if !metadata.droppod
+        let receiver = if !metadata.droppod()
             && origin != (0, 0)
             && members.iter().all(|&id| {
                 self.substrate
@@ -433,7 +433,7 @@ impl Simulation {
                 self.playfield_bounds(),
                 self.map.resolved_terrain.as_ref(),
             );
-        let placed = if metadata.droppod {
+        let placed = if metadata.droppod() {
             self.place_paradrop_reinforcement_members(
                 team_type, &members, origin, rules, registry, effects,
             )
@@ -495,14 +495,20 @@ impl Simulation {
         {
             return (false, None);
         }
-        let Some(definition) = self.team_script_vm.vm().team_types.get(&team_type).copied() else {
+        let Some(definition) = self
+            .team_script_vm
+            .vm()
+            .definitions
+            .team_type(team_type)
+            .copied()
+        else {
             return (false, None);
         };
         if self
             .team_script_vm
             .vm()
-            .task_forces
-            .get(&definition.task_force_id)
+            .definitions
+            .task_force(definition.task_force_id)
             .is_none_or(|task_force| task_force.entries.is_empty())
         {
             return (false, None);
@@ -510,26 +516,20 @@ impl Simulation {
         let metadata = self
             .team_script_vm
             .vm()
-            .team_type_ini
-            .get(&team_type)
+            .definitions
+            .team_type_ini(team_type)
             .copied()
             .unwrap_or_default();
-        let Some(script) = self
+        if !self
             .team_script_vm
             .vm_mut()
-            .scripts
-            .get_mut(&definition.script_id)
-        else {
+            .definitions
+            .guard_empty_script(definition.script_id)
+        {
             // A missing ScriptType allocation is outside the installed VM's
             // definition closure. Do not manufacture a second script owner.
             log::warn!("Chrono reinforcement requires a resolved ScriptType");
             return (false, None);
-        };
-        if script.actions.is_empty() {
-            script.actions.push(TeamScriptAction {
-                action_id: 5,
-                argument: 0,
-            });
         }
         let Some(members) = self.create_reinforcement_members(team_type, rules, effects) else {
             //65ECD2 dereferences an empty returned chain before its null test.
@@ -540,7 +540,7 @@ impl Simulation {
         //65ECD2 clears Team.OwnsType. Rust's registry already owns definitions;
         //destroy_team never deletes the borrowed TeamType or ScriptType.
         let waypoint = if waypoint_override == -1 {
-            metadata.waypoint
+            metadata.waypoint()
         } else {
             waypoint_override
         };
@@ -875,15 +875,15 @@ impl Simulation {
         let metadata = self
             .team_script_vm
             .vm()
-            .team_type_ini
-            .get(&team_type)
+            .definitions
+            .team_type_ini(team_type)
             .copied()
             .unwrap_or_default();
-        let spawn_cell = if metadata.use_transport_origin {
+        let spawn_cell = if metadata.use_transport_origin() {
             // GetTransportWaypoint6F18E0: -1 produces the shared zero cell;
             // other inputs read the Scenario waypoint owner68BCC0.
             self.session
-                .waypoint_cell(metadata.transport_waypoint)
+                .waypoint_cell(metadata.transport_waypoint())
                 .unwrap_or((0, 0))
         } else {
             //65DC11 rereads head+21C after the carrier constructor. The
@@ -1029,23 +1029,23 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Option<Vec<u64>> {
-        let definition = *self.team_script_vm.vm().team_types.get(&team_type)?;
+        let definition = *self.team_script_vm.vm().definitions.team_type(team_type)?;
         let metadata = self
             .team_script_vm
             .vm()
-            .team_type_ini
-            .get(&team_type)
+            .definitions
+            .team_type_ini(team_type)
             .copied()
             .unwrap_or_default();
         let task_force_id = definition.task_force_id;
         let entries = &self
             .team_script_vm
             .vm()
-            .task_forces
-            .get(&task_force_id)?
+            .definitions
+            .task_force(task_force_id)?
             .entries;
         let full_cargo = metadata
-            .full
+            .full()
             .then(|| {
                 let slot = TiberiumTypeId(0);
                 let ty = rules.tiberium_types.get(slot)?;
@@ -1057,7 +1057,7 @@ impl Simulation {
         // veterancy/AddMember. The whole-bale hold has no room for a capacity
         // beyond u16 and no bale without a slot0 descriptor; these refusals
         // are representation boundaries, not native admission rules.
-        if metadata.full
+        if metadata.full()
             && entries.iter().any(|entry| {
                 entry.count > 0
                     && rules
@@ -1123,8 +1123,8 @@ impl Simulation {
         let has_unload_script = self
             .team_script_vm
             .vm()
-            .scripts
-            .get(&definition.script_id)
+            .definitions
+            .script(definition.script_id)
             .is_some_and(|script| script.actions.iter().any(|action| action.action_id == 8));
         let mut members = Vec::new();
         let mut transports = Vec::new();
@@ -1145,7 +1145,7 @@ impl Simulation {
             ) else {
                 continue;
             };
-            let full_storage = if metadata.full {
+            let full_storage = if metadata.full() {
                 object.storage.max(0)
             } else {
                 0
@@ -1177,7 +1177,7 @@ impl Simulation {
                     .entities
                     .get_mut(member)
                     .expect("constructed member");
-                match metadata.veteran_level {
+                match metadata.veteran_level() {
                     0 => entity.veterancy.set_rookie(),
                     2 => entity.veterancy.set_veteran(),
                     3 => entity.veterancy.set_elite(),
@@ -1224,7 +1224,7 @@ impl Simulation {
                     link.initiated = true;
                 }
                 let is_transport =
-                    metadata.full
+                    metadata.full()
                         && self.substrate.entities.get(member).is_some_and(|entity| {
                             entity.category()
                                 == if air_transports {

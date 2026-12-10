@@ -280,6 +280,7 @@ fn the_selector_matches_the_original() {
                 i32::from(
                     sim.team_script_vm
                         .vm()
+                        .definitions()
                         .team_type_ini(id)
                         .unwrap()
                         .autocreate,

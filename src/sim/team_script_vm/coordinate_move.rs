@@ -49,11 +49,13 @@ impl Simulation {
         };
         let aggressive = team
             .team_type_id
-            .and_then(|id| vm.team_types.get(&id))
+            .and_then(|id| vm.definitions.team_type(id))
             .is_some_and(|definition| definition.aggressive);
-        let next_action =
-            script_action_at(vm.scripts.get(&team.script_id), team.cursor.wrapping_add(1))
-                .map_or(-1, |action| action.action_id);
+        let next_action = script_action_at(
+            vm.definitions.script(team.script_id),
+            team.cursor.wrapping_add(1),
+        )
+        .map_or(-1, |action| action.action_id);
         let mut base_stray = team_stray(vm, team_id, rules);
         // The walk reads a copy: a member's join or move can change the list.
         let members = vm.copy_members(team_id);
@@ -561,7 +563,7 @@ pub(in crate::sim::team_script_vm) fn team_quarry_mission(
         .teams
         .get(&team_id)
         .and_then(|team| team.team_type_id)
-        .and_then(|id| vm.team_type_ini.get(&id))
+        .and_then(|id| vm.definitions.team_type_ini(id))
         .is_some_and(|metadata| metadata.only_target_house_enemy);
     ScanMission::Quarry {
         mask: quarry_mask(quarry),
@@ -587,7 +589,7 @@ pub fn team_phobos_attack_mission(
         .teams
         .get(&team_id)
         .and_then(|team| team.team_type_id)
-        .and_then(|id| teams.team_type_ini.get(&id))
+        .and_then(|id| teams.definitions.team_type_ini(id))
         .is_some_and(|metadata| metadata.only_target_house_enemy);
     // Phobos `Mission_Attack` 185–190: a house-wide force overrides the
     // TeamType flag for every Phobos attack action.
@@ -631,7 +633,7 @@ pub(in crate::sim::team_script_vm) fn team_phobos_move_mission(
         .teams
         .get(&team_id)
         .and_then(|team| team.team_type_id)
-        .and_then(|id| teams.team_type_ini.get(&id))
+        .and_then(|id| teams.definitions.team_type_ini(id))
         .is_some_and(|metadata| metadata.only_target_house_enemy);
     let force = teams
         .teams
