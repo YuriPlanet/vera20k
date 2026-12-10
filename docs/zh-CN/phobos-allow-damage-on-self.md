@@ -2,6 +2,10 @@
 layout: default
 title: "可选的 Phobos 弹头自伤"
 lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # 可选的 Phobos 弹头自伤
