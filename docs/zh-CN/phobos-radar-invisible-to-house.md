@@ -21,6 +21,7 @@ RadarInvisibleToHouse=enemies   ; none、owner/self、allies/ally、team、
 - `allies` / `ally`：与对象所属方结盟的所属方。
 - `team`：`owner` 与 `allies`。
 - `enemies` / `enemy`：既非所属方也未结盟的所有所属方。
+- `neutral`：规则中设置 `MultiplayPassive=` 的所属方（游戏的中立与特殊所属方）；Phobos 在结盟判断前先检查它。
 - `others`：`allies` 与 `enemies`，即除所属方以外的所有所属方。
 - `all`：所有所属方，包括中立所属方。
 - `none`：没有所属方，因此像素始终绘制。
@@ -44,6 +45,8 @@ RadarInvisibleToHouse=enemies   ; none、owner/self、allies/ally、team、
 
 ## 残余差异
 
-- 不读取 `TerrainType` 上的 `RadarInvisibleToHouse`：Phobos 也改动了地形的雷达隐形，VERA 保留原版地形读取逻辑。
-- Phobos 在结盟判断前用 `HouseClass::IsNeutral` 检查中立查看者，并接受 `neutral` 标记。VERA 在这个像素门里没有中立所属方身份，因此该位永远不会匹配查看者；零售数据里没有玩家所属方是中立，也不会设置这个键。
+- 本页只覆盖 Phobos 的 `TechnoType` 键。Phobos 另有 `TerrainType` 的
+  `RadarInvisible` 构造/小地图修复（`TerrainTypeExt` 构造与 `CellClass`
+  地形颜色挂钩），属于另一项移植，这里没有改动。
+- Phobos 在结盟判断前用 `HouseClass::IsNeutral` 检查中立查看者；VERA 从查看者所属方读取同一个 `MultiplayPassive=` 事实，因此 `neutral` 和 `all` 会对中立与特殊所属方隐藏。
 - 该值会为每个 `ObjectType`（建筑、步兵、载具和飞行器）读取；只有实时像素门使用它，注册与发现路径保持原版行为。

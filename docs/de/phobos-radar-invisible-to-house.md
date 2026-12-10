@@ -31,6 +31,8 @@ hinzu:
 - `allies` / `ally`: Häuser, die mit dem Besitzer des Objekts verbündet sind.
 - `team`: `owner` und `allies`.
 - `enemies` / `enemy`: jedes Haus, das weder der Besitzer noch verbündet ist.
+- `neutral`: Häuser, deren Regeln `MultiplayPassive=` setzen (die neutralen und
+  speziellen Häuser des Spiels); Phobos prüft dies vor der Allianzprüfung.
 - `others`: `allies` und `enemies`, jedes Haus außer dem Besitzer.
 - `all`: jedes Haus, auch ein neutrales Haus.
 - `none`: kein Haus, sodass die Pixel immer gezeichnet werden.
@@ -62,14 +64,14 @@ verborgenes Pixel nach `0x655E66` zurück, sonst für die späteren Prüfungen n
 
 ## Restabweichungen
 
-- `RadarInvisibleToHouse` auf `TerrainType` wird nicht gelesen: Phobos änderte
-  auch die Radarunsichtbarkeit des Terrains, und VERA behält den originalen
-  Terrain-Leser.
+- Diese Seite deckt Phobos' `TechnoType`-Schlüssel ab. Phobos' separate
+  `TerrainType`-Korrektur für `RadarInvisible` (Konstruktor von
+  `TerrainTypeExt` und der Terrainfarben-Hook in `CellClass`) ist eine andere
+  Portierung und wird hier nicht geändert.
 - Phobos prüft einen neutralen Betrachter über `HouseClass::IsNeutral` vor der
-  Allianzprüfung und akzeptiert ein `neutral`-Token. VERA hat an diesem Tor
-  keine neutrale Hausidentität, daher trifft dieses Bit nie einen Betrachter;
-  mit Originaldaten ist kein Spielerhaus neutral, und der Schlüssel wird nicht
-  gesetzt.
+  Allianzprüfung; VERA liest dasselbe `MultiplayPassive=`-Merkmal am Haus des
+  Betrachters, sodass `neutral` und `all` ein Objekt vor neutralen und
+  speziellen Häusern verbergen.
 - Der Wert wird für jedes `ObjectType` (Gebäude, Infanterie, Fahrzeuge und
   Flugzeuge) gelesen; nur das Live-Pixel-Tor verwendet ihn, und die
   Registrierungs- und Entdeckungspfade behalten ihr Originalverhalten.

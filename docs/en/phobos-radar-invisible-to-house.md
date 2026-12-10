@@ -26,6 +26,8 @@ The value is a comma-separated list of houses; each token adds one:
 - `allies` / `ally`: houses allied with the object's owner.
 - `team`: `owner` and `allies`.
 - `enemies` / `enemy`: every house that is neither the owner nor allied.
+- `neutral`: houses whose rules set `MultiplayPassive=` (the game's neutral and
+  special houses); Phobos asks this before the alliance test.
 - `others`: `allies` and `enemies`, every house except the owner.
 - `all`: every house, including a neutral house.
 - `none`: no house, so the pixels are always drawn.
@@ -55,12 +57,13 @@ hidden pixel and `0x655E19` for the later checks.
 
 ## Residuals
 
-- `RadarInvisibleToHouse` on `TerrainType` is not read: Phobos also changed
-  terrain radar invisibility, and VERA keeps the retail terrain reader.
+- This page covers Phobos' `TechnoType` key. Phobos' separate `TerrainType`
+  `RadarInvisible` construction/minimap fix (`TerrainTypeExt` constructor and
+  the `CellClass` terrain-color hook) is a different port and is not changed
+  here.
 - Phobos checks a neutral viewer through `HouseClass::IsNeutral` before the
-  alliance test, and accepts a `neutral` token. VERA has no neutral house
-  identity at this gate, so that bit never matches a viewer; with retail data
-  no player house is neutral and the key is not set.
+  alliance test; VERA reads the same `MultiplayPassive=` fact from the viewer's
+  house, so `neutral` and `all` hide an object from neutral and special houses.
 - The value is read for every `ObjectType` (buildings, infantry, vehicles and
   aircraft); only the live pixel gate consumes it, and the registration and
   discovery paths keep their retail behavior.

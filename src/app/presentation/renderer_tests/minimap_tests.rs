@@ -189,6 +189,19 @@ fn radar_gate_fixture(
     crate::sim::intern::StringInterner,
     crate::sim::houses::Houses,
 ) {
+    radar_gate_fixture_with(owner, false)
+}
+
+/// [`radar_gate_fixture`] with the owner's house `MultiplayPassive` set, the
+/// `HouseClass::IsNeutral` fact Phobos' `CanTargetHouse` checks first.
+fn radar_gate_fixture_with(
+    owner: &str,
+    multiplay_passive: bool,
+) -> (
+    crate::sim::entity_store::EntityStore,
+    crate::sim::intern::StringInterner,
+    crate::sim::houses::Houses,
+) {
     let mut entity = crate::sim::game_entity::GameEntity::test_default(1, "DOT", owner, 0, 0);
     entity.set_in_playfield(true);
     entity.lifecycle.set_in_limbo_for_test(false);
@@ -197,9 +210,9 @@ fn radar_gate_fixture(
     let interner = crate::sim::intern::test_interner();
     let owner_id = interner.get(owner).expect("fixture owner interned");
     let mut houses = crate::sim::houses::Houses::default();
-    houses.register(crate::sim::house_state::HouseState::new(
-        owner_id, 0, None, false, 0, 10,
-    ));
+    let mut house = crate::sim::house_state::HouseState::new(owner_id, 0, None, false, 0, 10);
+    house.set_multiplay_passive_for_test(multiplay_passive);
+    houses.register(house);
     (entities, interner, houses)
 }
 
@@ -453,6 +466,65 @@ fn radar_invisible_to_house_asks_alliance_from_the_object_owner() {
     // Confirm the fixture names the two houses it means to.
     assert!(interner.resolve(local).eq_ignore_ascii_case("LOCAL"));
     assert!(interner.resolve(enemy).eq_ignore_ascii_case("ENEMY"));
+}
+
+#[test]
+fn radar_invisible_to_house_checks_a_neutral_viewer_before_alliance() {
+    let local = test_intern("Local");
+    let (entities, interner, mut houses) = radar_gate_fixture_with("Enemy", false);
+    let mut viewer = crate::sim::house_state::HouseState::new(local, 0, None, false, 0, 10);
+    viewer.set_multiplay_passive_for_test(true);
+    houses.register(viewer);
+    let entry = RadarTrackerEntry {
+        stable_id: 1,
+        x: 0,
+        y: 0,
+    };
+    let frame = radar_frame(&entities, &interner, None, 0);
+    let fog = FogState::default();
+    let eligible = |fields: &str, graph: HouseAllianceMap| {
+        let rules = radar_gate_rules(fields);
+        radar_pixel_candidate_eligible(
+            entry,
+            &frame,
+            &houses,
+            Some(local),
+            &fog,
+            &test_alliances(graph),
+            true,
+            &ControlProjection::for_native_view(
+                &test_radar_session(ScenarioGameMode::Skirmish),
+                &houses,
+            ),
+            Some(&rules),
+            Some(&interner),
+            Some((0, 0)),
+            None,
+        )
+    };
+
+    let mut allied = HouseAllianceMap::default();
+    allied.insert("ENEMY".to_string(), BTreeSet::from(["LOCAL".to_string()]));
+    // `HouseClass::IsNeutral` is `MultiplayPassive`, asked before `IsAlliedWith`.
+    for fields in [
+        "RadarInvisible=yes\nRadarInvisibleToHouse=neutral",
+        "RadarInvisible=yes\nRadarInvisibleToHouse=all",
+    ] {
+        assert!(!eligible(fields, allied.clone()), "{fields}");
+        assert!(
+            !eligible(fields, HouseAllianceMap::default()),
+            "{fields} without an alliance"
+        );
+    }
+    // A neutral viewer never falls through to the hostile bucket.
+    assert!(eligible(
+        "RadarInvisible=yes\nRadarInvisibleToHouse=enemies",
+        allied.clone()
+    ));
+    assert!(eligible(
+        "RadarInvisible=yes\nRadarInvisibleToHouse=none",
+        allied
+    ));
 }
 
 #[test]
