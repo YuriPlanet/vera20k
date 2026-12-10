@@ -92,6 +92,7 @@ released_saves! {
     bot_seats_05756bb86: "bot-seats-05756bb86", 0xDFF2_CD6E, Skirmish;
     phobos_shields_c6e403ccd: "phobos-shields-c6e403ccd", 0xDCC4_2271, Skirmish;
     phobos_ore_spawners_0e5acfe8e: "phobos-ore-spawners-0e5acfe8e", 0xCD11_912E, Skirmish;
+    phobos_jumpjet_climb: "phobos-jumpjet-climb", 0x8645_3A26, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

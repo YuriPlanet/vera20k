@@ -242,7 +242,13 @@ const PHOBOS_SHIELDS: u32 = 0xDCC4_2271;
 // extension in every build, where earlier writers compiled it out. It is the
 // last field of `TerrainTypeReadState`, so every earlier layout lacks it.
 const PHOBOS_ORE_SPAWNERS: u32 = 0xCD11_912E;
+// The jumpjet climb writer stores the per-type Phobos `CrashROT=` on the
+// jumpjet's saved flight parameters; it follows the ore-spawner extension and
+// is the last `JumpjetFlightParams` field. Older worlds read it as no
+// per-type rotation and keep the stock crash spin.
+const PHOBOS_JUMPJET_CLIMB: u32 = 0x8645_3A26;
 const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns_tiberium_ext"]);
+const CRASH_ROT: (&str, &[&str]) = ("JumpjetFlightParams", &["crash_rot"]);
 /// `PhobosSpawnsTiberium::ctor()` as the codec writes it: type 0, range 1,
 /// growth stage `{3}`, one cell per animation and no particle. An old stock
 /// save restored with the launch setting On must get these Phobos defaults,
@@ -263,6 +269,10 @@ const EMPTY_ATTACH_EFFECT_LIST: &[u8] = &[0; 8];
 /// bytes would read as a countdown started at frame 0 and already over, so an
 /// older object's clocks convert unstarted, as a new object's do.
 const UNSTARTED_TIMER: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
+
+/// A bare `-1` as the codec writes an `i32`: an absent `CrashROT=` keeps the
+/// stock crash spin rather than a zero-degree rotation.
+const NEG_ONE_I32: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF];
 
 /// The rules digest a converted save carries: the loader takes the rules the
 /// game has instead of proving the digest the old writer computed, whose
@@ -302,7 +312,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_ORE_SPAWNERS
+        && snapshot_layout() == PHOBOS_JUMPJET_CLIMB
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2301,11 +2311,20 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         ],
         BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
         PHOBOS_SHIELDS => &[],
+        PHOBOS_ORE_SPAWNERS => &[],
         _ => return None,
+    };
+    // The ore-spawner writer already stored its terrain extension; every
+    // older source also lacks it. Both old writers lack the jumpjet crash
+    // rotation, which the current writer appended last.
+    let common_absent_fields: &'static [_] = if source == PHOBOS_ORE_SPAWNERS {
+        &[CRASH_ROT]
+    } else {
+        &[TERRAIN_READ_SPAWNER, CRASH_ROT]
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
-        common_absent_fields: &[TERRAIN_READ_SPAWNER],
+        common_absent_fields,
         absent_fills: &[
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
             ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
@@ -2316,6 +2335,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 "spawns_tiberium_ext",
                 PHOBOS_SPAWNER_CTOR,
             ),
+            ("JumpjetFlightParams", "crash_rot", NEG_ONE_I32),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -2399,7 +2419,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_ORE_SPAWNERS {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_JUMPJET_CLIMB {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2557,7 +2577,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_ORE_SPAWNERS
+            || snapshot_layout() != PHOBOS_JUMPJET_CLIMB
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2662,7 +2682,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_ORE_SPAWNERS);
+        assert_eq!(snapshot_layout(), PHOBOS_JUMPJET_CLIMB);
     }
 
     #[test]
@@ -2714,10 +2734,17 @@ mod tests {
     }
 
     #[test]
-    fn the_shields_writer_lacks_only_the_ore_spawner_extension() {
+    fn the_ore_spawner_writer_lacks_only_the_jumpjet_crash_rotation() {
+        let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[CRASH_ROT]);
+    }
+
+    #[test]
+    fn the_shields_writer_lacks_the_ore_spawner_and_crash_rotation() {
         let previous = previous_layout(PHOBOS_SHIELDS).unwrap();
         assert!(previous.absent_fields.is_empty());
-        assert_eq!(previous.common_absent_fields, &[TERRAIN_READ_SPAWNER]);
+        assert_eq!(previous.common_absent_fields, &[TERRAIN_READ_SPAWNER, CRASH_ROT]);
 
         let state = crate::rules::terrain_object_type::TerrainTypeReadState::new();
         let old = save_codec::serialize_previous(&state, &previous).unwrap();
@@ -3296,7 +3323,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_ORE_SPAWNERS);
+            assert_eq!(migrated.layout, PHOBOS_JUMPJET_CLIMB);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -3388,7 +3415,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_ORE_SPAWNERS
+            || snapshot_layout() != PHOBOS_JUMPJET_CLIMB
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
