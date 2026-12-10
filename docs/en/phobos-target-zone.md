@@ -77,7 +77,9 @@ the stock radius, class bits and ring walk:
   inhibitors; 31 non-building naval or water-borne objects; 32 non-buildings
   or vehicle-like/resource buildings; 33 capturable buildings (neutral
   allowed) or bridge repair huts on a destroyed linked bridge; 34 objects
-  inside the leader's `GuardRange`; 35 any unit factory; 36 non-defensive,
+  inside the leader's effective guard range (`GetGuardRange(1)`: on Area
+  Guard, `AreaGuardRange` replaces `GuardRange`; the range is then doubled
+  and capped by `MaxGuardRange`); 35 any unit factory; 36 non-defensive,
   non-vehicle buildings; 37 bridge repair huts on a destroyed linked bridge
   (`MapClass::IsLinkedBridgeDestroyed(GetMapCoords())`).
 - When scanning naval targets, a fully cloaked `Naval=yes`, `Underwater=yes`

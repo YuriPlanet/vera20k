@@ -100,6 +100,13 @@ impl RuleSet {
                 // switch off, keep the constructor/absence value so no
                 // saved or partially read type can retain a Phobos rate.
                 object.jumpjet_crash_rot = -1;
+                // `AreaGuardRange=` and `MaxGuardRange=` are Phobos keys too.
+                // Their readers keep the parsed values so the switch decision
+                // can see them (`rules/phobos_switch.rs`); with the switch
+                // off, `GetGuardRange` keeps the original body's shape: no
+                // Area Guard override and the native 0x1000 lepton cap.
+                object.area_guard_range = None;
+                object.max_guard_range = crate::rules::object_type::DEFAULT_MAX_GUARD_RANGE_LEPTONS;
             }
         }
         rules.reads_ares_way = processed.native_registry_state().reads_ares_way();

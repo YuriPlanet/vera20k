@@ -746,6 +746,35 @@ fn simulation_config_hash_covers_phobos_alternate_flh_gates() {
 }
 
 #[test]
+fn simulation_config_hash_covers_phobos_guard_ranges() {
+    let make = |unit: &str| {
+        RuleSet::from_ini(&IniFile::from_str(&format!(
+            "[General]\nPhobos=yes\n[VehicleTypes]\n0=UNIT\n[UNIT]\nStrength=100\n{unit}\n"
+        )))
+        .unwrap()
+    };
+    let base = make("");
+    let mut area = make("AreaGuardRange=3\n");
+    let mut area_zero = make("AreaGuardRange=0\n");
+    let mut max = make("MaxGuardRange=10\n");
+    let mut max_default = make("MaxGuardRange=16\n");
+    for changed in [&mut area, &mut area_zero, &mut max] {
+        changed.source_ini_hash = base.source_ini_hash;
+        assert_ne!(
+            base.simulation_config_hash(),
+            changed.simulation_config_hash(),
+            "non-default guard ranges are part of the Phobos identity"
+        );
+    }
+    max_default.source_ini_hash = base.source_ini_hash;
+    assert_eq!(
+        base.simulation_config_hash(),
+        max_default.simulation_config_hash(),
+        "an explicit constructor-default MaxGuardRange changes nothing"
+    );
+}
+
+#[test]
 fn simulation_config_hash_covers_phobos_sixth_port_and_multi_turret() {
     let make = |art: &str| {
         let ini = IniFile::from_str(
