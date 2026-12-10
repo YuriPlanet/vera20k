@@ -1272,6 +1272,7 @@ pub(crate) fn unit_visitor<'a>(
                         renderer,
                         frontend,
                         match_state,
+                        &frame,
                         rules,
                         process_assets,
                         settings,
@@ -1307,6 +1308,7 @@ pub(crate) fn unit_visitor<'a>(
                         pictures,
                         no_shadow,
                         &geometry,
+                        &frame,
                         atlas,
                         drawer,
                         model.turret_offset,
@@ -2189,6 +2191,7 @@ fn emit_pose_sprite(
     renderer: &RendererState,
     frontend: &FrontendState,
     match_state: &MatchState,
+    frame: &crate::app::presentation::frame::PresentationFrame,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
@@ -2271,10 +2274,7 @@ fn emit_pose_sprite(
     );
     let voxel_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
-        match_state
-            .match_presentation
-            .frame(&match_state.sim_runtime)
-            .as_deref(),
+        Some(frame),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -3372,6 +3372,7 @@ fn emit_turret_unit_sprites(
     pictures: Option<(ShpSpriteEntry, Option<ShpSpriteEntry>)>,
     no_shadow: bool,
     geometry: &VehicleGeometry,
+    frame: &crate::app::presentation::frame::PresentationFrame,
     atlas: &crate::render::unit_atlas::UnitAtlas,
     drawer: VoxelDrawer,
     art_offset: [i32; 3],
@@ -3410,10 +3411,7 @@ fn emit_turret_unit_sprites(
     let slope_type = stable_slope_for_key(slope_state);
     let voxel_adjust = super::foot_depth::unit_z_adjust(
         &match_state.sim_runtime,
-        match_state
-            .match_presentation
-            .frame(&match_state.sim_runtime)
-            .as_deref(),
+        Some(frame),
         entity,
         true,
         Some(geometry.depth_xyz),
@@ -3609,10 +3607,7 @@ fn emit_turret_unit_sprites(
     );
     let (composite_rect, split) = bounds.depth_rect(super::foot_depth::unit_bridge_split(
         &match_state.sim_runtime,
-        match_state
-            .match_presentation
-            .frame(&match_state.sim_runtime)
-            .as_deref(),
+        Some(frame),
         entity,
         true,
         geometry.depth_xyz,

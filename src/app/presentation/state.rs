@@ -390,12 +390,17 @@ impl MatchPresentationState {
         self.frame_cache.ensure_frame(host);
     }
 
+    /// Explicitly retire any cached presentation frame when a world is removed.
+    pub(crate) fn retire_frame(&mut self) {
+        self.frame_cache.retire_frame();
+    }
+
     /// Prepare the presentation frame and world copy before lending a tick.
     pub(crate) fn prepare_lend(
         &mut self,
         host: &mut crate::app::match_runtime::sim_host::SimHost,
-    ) {
-        self.frame_cache.prepare_lend(host);
+    ) -> crate::app::match_runtime::sim_host::LendPreparation {
+        self.frame_cache.prepare_lend(host)
     }
 
     #[cfg(any(

@@ -737,6 +737,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             .random_map_retention
             .discard_pending_mapgen_on_simulation_install();
     } else if let Some(outgoing) = state.match_state.sim_runtime.take_runtime() {
+        state.match_state.match_presentation.retire_frame();
         // The generic fallback drops its resident Simulation. MapGen is
         // process-global in gamemd, so retain its cursor before that drop.
         let continuation = outgoing.simulation.mapgen_continuation_for_fresh_load();

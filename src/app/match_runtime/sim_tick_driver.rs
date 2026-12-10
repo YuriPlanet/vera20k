@@ -2223,11 +2223,14 @@ fn advance_one_simulation_frame(
             .match_presentation
             .electric_bolts
             .capture_owner_sources(&state.match_state.sim_runtime);
-        state
+        let prep = state
             .match_state
             .match_presentation
             .prepare_lend(&mut state.match_state.sim_runtime);
-        state.match_state.sim_runtime.lend(Box::new(job));
+        state
+            .match_state
+            .sim_runtime
+            .lend_prepared(Box::new(job), prep);
         if let Some(request) = mouse_scroll {
             crate::app::input::camera::commit_camera_scroll(
                 &state.platform,

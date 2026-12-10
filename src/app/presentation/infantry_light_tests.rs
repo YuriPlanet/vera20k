@@ -321,8 +321,8 @@ fn a_camera_jump_draws_the_newly_visible_gi_on_the_same_lent_frame() {
     let mut host = SimHost::default();
     let mut cache = crate::app::presentation::frame_cache::PresentationFrameCache::default();
     host.install(Some(runtime));
-    cache.prepare_lend(&mut host);
-    assert!(host.lend(Box::new(|_| Box::new(()))));
+    let prep = cache.prepare_lend(&mut host);
+    assert!(host.lend_prepared(Box::new(|_| Box::new(())), prep));
     let runtime = host.presentation().unwrap();
     let frame = cache.frame(&host).unwrap();
     let [x, y] = frame.object(id).unwrap().pose.screen;

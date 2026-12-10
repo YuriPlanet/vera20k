@@ -437,7 +437,16 @@ fn refresh_layout(renderer: &RendererState, parts: &mut BarParts<'_>) {
         return;
     }
     parts.presentation.ensure_frame(parts.sim);
-    let selected_order = per_factory::selected_ids(parts.sim, parts.input);
+    let lent_frame = parts
+        .sim
+        .is_lent()
+        .then(|| parts.presentation.frame(parts.sim))
+        .flatten();
+    let selected_order = per_factory::selected_ids_with_live(parts.sim, parts.input, |id| {
+        lent_frame
+            .as_deref()
+            .is_none_or(|frame| frame.object(id).is_some())
+    });
     let six_tabs = parts.six_tabs;
     follow_selection_tab(parts.presentation, six_tabs, &slots, &selected_order);
     let tab = parts.presentation.active_sidebar_tab;

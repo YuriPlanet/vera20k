@@ -125,46 +125,32 @@ pub struct SimHost {
     world_generation: u64,
     /// Monotonic counter bumped when a scenario is installed or removed.
     scenario_generation: u64,
-    /// Snapshot of per-factory slots and live entity IDs captured on `lend`
-    /// only when `PerFactoryQueues=yes`, so `input::per_factory` stays free of
-    /// presentation frame types while the world is on the simulation thread.
-    lent_per_factory: Option<LentPerFactorySnapshot>,
+    /// Snapshot of local factory slots captured during lend preparation when
+    /// `PerFactoryQueues=yes`, reusing the sidebar projection's already-derived
+    /// slots without re-scanning entities on the main thread.
+    lent_factory_slots: Option<Vec<crate::sim::production::PlayerFactorySlotView>>,
     /// Global B04474 and its comparison timer (`FrameChecksumState`):
     /// process state that launch and load retain, written and compared only
     /// inside a multiplayer tick.
     frame_checksums: FrameChecksumState,
 }
 
-struct LentPerFactorySnapshot {
-    factory_slots: Vec<crate::sim::production::PlayerFactorySlotView>,
-    live_ids: Vec<u64>,
-}
-
-impl LentPerFactorySnapshot {
-    fn capture(runtime: &SimRuntime) -> Option<Self> {
-        let rules = &runtime.resources.rules;
-        if !rules.general.per_factory_queues {
-            return None;
-        }
-        let world = &runtime.simulation;
-        let factory_slots = world
-            .session()
-            .current_house()
-            .map(|owner| world.interner().resolve(owner))
-            .map_or_else(Vec::new, |owner| {
-                crate::sim::production::player_factory_slots_for_owner(world, rules, owner)
-            });
-        let mut live_ids: Vec<u64> = world
-            .entities()
-            .values()
-            .map(crate::sim::game_entity::GameEntity::stable_id)
-            .collect();
-        live_ids.sort_unstable();
-        Some(Self {
-            factory_slots,
-            live_ids,
-        })
-    }
+/// Plain hand-off measurements and cached local factory slots supplied by
+/// presentation-layer lend preparation (`PresentationFrameCache::prepare_lend`)
+/// so [`SimHost::lend_prepared`] accounts for full main-thread lend cost and
+/// avoids redundant per-factory work.
+#[derive(Default)]
+pub struct LendPreparation {
+    /// Wall time spent capturing the frame, building display members, and
+    /// updating the world copy before hand-off.
+    pub prepare_cost: Duration,
+    /// Frame-capture time accumulated since the last hand-off.
+    pub frame_capture_time: Duration,
+    /// Number of frame captures accumulated since the last hand-off.
+    pub frame_captures: u32,
+    /// Local factory slots already derived for the sidebar when
+    /// `PerFactoryQueues=yes`.
+    pub factory_slots: Option<Vec<crate::sim::production::PlayerFactorySlotView>>,
 }
 
 impl Default for SimHost {
@@ -194,7 +180,7 @@ impl SimHost {
             wake: None,
             world_generation: 1,
             scenario_generation: 1,
-            lent_per_factory: None,
+            lent_factory_slots: None,
             frame_checksums: FrameChecksumState::default(),
         }
     }
@@ -214,17 +200,13 @@ impl SimHost {
     pub fn lent_factory_slots(
         &self,
     ) -> Option<&[crate::sim::production::PlayerFactorySlotView]> {
-        self.lent_per_factory
-            .as_ref()
-            .map(|snapshot| snapshot.factory_slots.as_slice())
+        self.lent_factory_slots.as_deref()
     }
 
-    /// Whether `id` was alive at the start of the current lent tick (when
-    /// `PerFactoryQueues=yes` captured a snapshot).
-    pub fn lent_entity_alive(&self, id: u64) -> Option<bool> {
-        self.lent_per_factory
-            .as_ref()
-            .map(|snapshot| snapshot.live_ids.binary_search(&id).is_ok())
+    /// Whether a completed lent job still has an unconsumed result waiting to
+    /// be recorded by the tick driver.
+    pub fn has_pending_job_result(&self) -> bool {
+        self.job_result.is_some()
     }
 
     /// The installed scenario's runtime, for reading: the published frame
@@ -370,11 +352,21 @@ impl SimHost {
     /// world as it is now. Reads serve that frame until a write takes the
     /// runtime back. Returns false, running nothing, when no runtime is
     /// installed.
+    /// Hand the installed runtime to the simulation thread to run `job`.
     pub fn lend(&mut self, job: SimJob) -> bool {
+        self.lend_prepared(job, LendPreparation::default())
+    }
+
+    /// Hand the installed runtime to the simulation thread to run `job`,
+    /// carrying the presentation preparation cost, frame-capture counters, and
+    /// cached per-factory slots measured before hand-off.
+    pub fn lend_prepared(&mut self, job: SimJob, prep: LendPreparation) -> bool {
         self.reclaim(true);
         if self.runtime.is_none() {
             return false;
         }
+        self.snapshot_costs.frame += prep.frame_capture_time;
+        self.snapshot_costs.frames += prep.frame_captures;
         self.lent_jobs += 1;
         if self.lent_jobs == EARLY_RETURN_REPORT_JOBS {
             self.report_early_returns();
@@ -382,9 +374,24 @@ impl SimHost {
         // The frame drawn while the tick runs is the world as it finds it.
         let copy_started = Instant::now();
         self.ensure_presentation_copy();
-        self.copy_cost = copy_started.elapsed();
+        self.copy_cost = prep.prepare_cost + copy_started.elapsed();
         let runtime = self.runtime.take().expect("installed runtime");
-        self.lent_per_factory = LentPerFactorySnapshot::capture(&runtime);
+        self.lent_factory_slots = prep.factory_slots.or_else(|| {
+            let rules = &runtime.resources.rules;
+            if !rules.general.per_factory_queues {
+                return None;
+            }
+            let world = &runtime.simulation;
+            Some(
+                world
+                    .session()
+                    .current_house()
+                    .map(|owner| world.interner().resolve(owner))
+                    .map_or_else(Vec::new, |owner| {
+                        crate::sim::production::player_factory_slots_for_owner(world, rules, owner)
+                    }),
+            )
+        });
         self.worker
             .get_or_insert_with(SimWorker::spawn)
             .jobs
@@ -401,9 +408,11 @@ impl SimHost {
             let costs = std::mem::take(&mut self.snapshot_costs);
             log::info!(
                 "Simulation thread: {} of the last {} ticks were taken back early; \
-                 world copy {:.3} ms mean over {}",
+                 frame {:.3} ms mean over {}, world copy {:.3} ms mean over {}",
                 self.early_returns,
                 self.lent_jobs,
+                costs.frame_ms(),
+                costs.frames,
                 costs.copy_ms(),
                 costs.copies,
             );
@@ -419,7 +428,7 @@ impl SimHost {
             return;
         }
         self.lent = false;
-        self.lent_per_factory = None;
+        self.lent_factory_slots = None;
         self.early_returns += u32::from(early);
         let wait_started = Instant::now();
         let (runtime, result, cpu) = match self.ended.take() {
@@ -622,7 +631,7 @@ impl SimHost {
         self.lend_cost = None;
         self.forget_frame();
         self.scenario_generation = self.scenario_generation.wrapping_add(1);
-        self.lent_per_factory = None;
+        self.lent_factory_slots = None;
         self.spare = None;
         let mut runtime = self.runtime.take()?;
         self.dominator_ripples.take_from(&mut runtime.simulation);
@@ -650,15 +659,21 @@ pub fn home_answer<T: Clone>(
     answer
 }
 
-/// What the world presentation copies cost this thread since the last report
-/// ([`SimHost::report_early_returns`]).
+/// What frame captures and world presentation copies cost this thread since
+/// the last report ([`SimHost::report_early_returns`]).
 #[derive(Clone, Copy, Debug, Default)]
 struct SnapshotCosts {
+    frame: Duration,
+    frames: u32,
     copy: Duration,
     copies: u32,
 }
 
 impl SnapshotCosts {
+    fn frame_ms(self) -> f64 {
+        self.frame.as_secs_f64() * 1000.0 / f64::from(self.frames.max(1))
+    }
+
     fn copy_ms(self) -> f64 {
         self.copy.as_secs_f64() * 1000.0 / f64::from(self.copies.max(1))
     }
@@ -843,7 +858,7 @@ impl<T> Handoff<T> {
 /// world straight after a frame, and the host's own tests cover lending.
 fn sim_thread_available() -> bool {
     (!cfg!(all(feature = "wasm", target_arch = "wasm32")) || BROWSER_THREADS)
-        && !cfg!(test)
+        && !cfg!(any(test, feature = "test-support"))
         && browser_sim_thread() != Some("0")
 }
 

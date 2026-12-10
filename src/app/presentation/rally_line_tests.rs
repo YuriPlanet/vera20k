@@ -450,8 +450,8 @@ fn a_selected_offscreen_factory_draws_its_line_at_the_rally_point_on_a_lent_fram
         simulation: sim,
         resources: SimResources::new(rules).into(),
     }));
-    cache.prepare_lend(&mut host);
-    assert!(host.lend(Box::new(|_| Box::new(()))));
+    let prep = cache.prepare_lend(&mut host);
+    assert!(host.lend_prepared(Box::new(|_| Box::new(())), prep));
     let runtime = host.presentation().unwrap();
     let frame = cache.frame(&host).unwrap();
     let draw = |camera| {

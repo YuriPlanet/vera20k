@@ -3668,11 +3668,14 @@ mod tests {
         };
         assert_eq!(units(&host, &frame_cache), Some(2));
         let (go, wait) = std::sync::mpsc::channel::<()>();
-        frame_cache.prepare_lend(&mut host);
-        assert!(host.lend(Box::new(move |_| {
-            wait.recv().unwrap();
-            Box::new(())
-        })));
+        let prep = frame_cache.prepare_lend(&mut host);
+        assert!(host.lend_prepared(
+            Box::new(move |_| {
+                wait.recv().unwrap();
+                Box::new(())
+            }),
+            prep,
+        ));
         assert_eq!(
             units(&host, &frame_cache),
             Some(2),

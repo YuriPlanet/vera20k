@@ -492,6 +492,16 @@ mod tests {
             Some(sim.session())
         ));
     }
+
+    /// Root crate tests must keep the inline-tick guarantee even though
+    /// `SimHost` lives in `vera20k-app-match` (compiled with `test-support`
+    /// rather than `cfg(test)`).
+    #[test]
+    fn root_tests_keep_sim_host_inline_tick_policy() {
+        let host = super::super::sim_host::SimHost::new();
+        assert!(!host.thread_enabled());
+        assert!(!super::super::sim_host::sim_thread_always());
+    }
 }
 
 /// Native current House A83D4C is saved67F802, loaded67F9F3 and swizzled67FA0E.
