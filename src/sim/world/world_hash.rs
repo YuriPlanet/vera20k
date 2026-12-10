@@ -1302,6 +1302,9 @@ fn hash_production(
         b"live-production-rules-v1".hash(hasher);
         production.live_rules().hash(hasher);
     }
+    // VERA `PerFactoryQueues=yes`: the orders waiting for a factory; none in
+    // stock play, which keeps its hash.
+    production.hash_demands(hasher);
 
     // Live ore/gem identity and quantity are folded by `hash_overlay_grid`.
     ore_growth_config.hash_enabled(hasher);
@@ -1328,6 +1331,13 @@ fn hash_factory_registry(production: &ProductionState, hasher: &mut impl Hasher)
         if let crate::sim::production::FactoryHolder::Building(building) = holder {
             b"building-factory-v1".hash(hasher);
             building.hash(hasher);
+        }
+        // VERA `PerFactoryQueues=yes`: the building and kind of a player's
+        // factory slot; none in stock play, which keeps its hash.
+        if let crate::sim::production::FactoryHolder::PlayerBuilding(building, category) = holder {
+            b"player-building-factory-v1".hash(hasher);
+            building.hash(hasher);
+            category.hash(hasher);
         }
         f.hash_state(hasher);
     }

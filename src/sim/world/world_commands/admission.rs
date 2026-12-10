@@ -587,10 +587,13 @@ fn resolve_command_subject<'a>(
             CommandSubject::House(owner, FullControl)
         }),
         Command::QueueProduction { .. }
+        | Command::QueueProductionAtFactory { .. }
         | Command::SuspendProduction { .. }
+        | Command::SuspendProductionAtFactory { .. }
         | Command::CycleProducerFocus { .. }
         | Command::PlaceReadyBuilding { .. }
         | Command::CancelProductionByType { .. }
+        | Command::CancelProductionAtFactory { .. }
         | Command::PlaceProducedMobile { .. }
         | Command::LaunchSuperWeapon { .. }
         | Command::BeginPaidSuperWeapon { .. }

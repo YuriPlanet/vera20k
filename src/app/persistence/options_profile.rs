@@ -481,6 +481,13 @@ pub(crate) struct RetailOptionsProfile {
     /// while `experimental_master` holds. Off by default. Client presentation
     /// only: each player picks their own, outside the game's sync.
     sidebar_six_tabs: bool,
+    /// `[VERA] PerFactoryQueues=`: every factory building has its own
+    /// production queue (`sim::production::per_factory`), while
+    /// `experimental_master` holds. Off by default. A rule switch
+    /// (`rules::personal_rules`): offline scenarios read it as `[General]
+    /// PerFactoryQueues=yes`; network rooms and a launcher's network matches
+    /// play without it.
+    per_factory_queues: bool,
     /// `[VERA] TouchHudCompactDrawers=`: in 6-tab mode on Android, keep the
     /// non-production Touch HUD drawers (Orders, Teams, Units, Powers) on the
     /// 4-tab width rules instead of stretching them to 6-tab width. On by
@@ -603,6 +610,7 @@ impl Default for RetailOptionsProfile {
             superweapon_building_timers: false,
             experimental_master: false,
             sidebar_six_tabs: false,
+            per_factory_queues: false,
             touch_hud_compact_drawers: true,
         }
     }
@@ -944,6 +952,7 @@ impl RetailOptionsProfile {
             self.experimental_master =
                 vera.read_bool("ExperimentalMaster", self.experimental_master);
             self.sidebar_six_tabs = vera.read_bool("SidebarSixTabs", self.sidebar_six_tabs);
+            self.per_factory_queues = vera.read_bool("PerFactoryQueues", self.per_factory_queues);
             self.touch_hud_compact_drawers =
                 vera.read_bool("TouchHudCompactDrawers", self.touch_hud_compact_drawers);
             // Absent keeps the current value; a value this build does not know
@@ -1219,6 +1228,10 @@ impl RetailOptionsProfile {
                 (
                     "SidebarSixTabs",
                     format_bool(self.sidebar_six_tabs).to_string(),
+                ),
+                (
+                    "PerFactoryQueues",
+                    format_bool(self.per_factory_queues).to_string(),
                 ),
                 (
                     "TouchHudCompactDrawers",
@@ -1679,6 +1692,11 @@ impl RetailOptionsProfile {
     pub(crate) fn effective_six_tabs(&self) -> bool {
         self.experimental_master && self.sidebar_six_tabs
     }
+    /// Whether the next offline scenario plays per-factory queues: their box
+    /// under the experimental master switch.
+    pub(crate) fn effective_per_factory_queues(&self) -> bool {
+        self.experimental_master && self.per_factory_queues
+    }
     /// Whether non-production Touch HUD drawers keep 4-tab width while 6-tab
     /// mode is active.
     #[cfg_attr(
@@ -1800,6 +1818,7 @@ macro_rules! stored_box {
             C::TouchHudCompactDrawers => $($borrow)+ $profile.touch_hud_compact_drawers,
             C::ExperimentalMaster => $($borrow)+ $profile.experimental_master,
             C::SidebarSixTabs => $($borrow)+ $profile.sidebar_six_tabs,
+            C::PerFactoryQueues => $($borrow)+ $profile.per_factory_queues,
         })
     }};
 }
@@ -3374,5 +3393,28 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         let reloaded_off = read(&compact_off.transform_settings(b""));
         assert!(!reloaded_off.touch_hud_compact_drawers);
         assert!(!reloaded_off.effective_compact_non_build_drawers());
+    }
+
+    #[test]
+    fn per_factory_queues_need_the_master_switch_and_round_trip() {
+        let startup = RetailStartupOptions::default();
+        let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
+        assert!(
+            !read(b"").effective_per_factory_queues(),
+            "both default off"
+        );
+        let mut profile = read(b"[VERA]\nExperimentalMaster=no\nPerFactoryQueues=yes\n");
+        assert!(profile.per_factory_queues, "the box keeps its tick");
+        assert!(
+            !profile.effective_per_factory_queues(),
+            "the master switch is off"
+        );
+        profile.experimental_master = true;
+        let reloaded = read(&profile.transform_settings(b""));
+        assert!(reloaded.experimental_master && reloaded.effective_per_factory_queues());
+        assert!(
+            !reloaded.effective_six_tabs(),
+            "each box keeps its own tick"
+        );
     }
 }

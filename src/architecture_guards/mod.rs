@@ -632,6 +632,9 @@ fn engine_per_client_reads_have_pinned_callers() {
                 ("sim/house_diplomacy.rs", 1),
                 ("sim/miner/ore_scan.rs", 1),
                 ("sim/production/factory_lifecycle.rs", 4),
+                // The per-factory QUEUE's local begin notice, as the stock
+                // PRODUCE's (`enqueue_selected`): sidebar feedback only.
+                ("sim/production/per_factory.rs", 1),
                 ("sim/production/production_placement.rs", 4),
                 ("sim/production/production_tech.rs", 1),
                 ("sim/scenario_bootstrap.rs", 3),
@@ -3520,6 +3523,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "set_fix_original_bugs",
             "VERA's own switch with no native member: the skirmish Game Options' Fix Original \
              Gameplay Bugs box, which the app passes in for the rules the next scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
+            "set_per_factory_queues",
+            "VERA's own switch with no native member: the Experimental page's per-factory \
+             queues box, which the app passes in for the rules the next scenario reads",
         ),
         (
             "rules/personal_rules.rs",

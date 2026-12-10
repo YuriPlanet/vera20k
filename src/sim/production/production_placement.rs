@@ -387,11 +387,29 @@ pub fn place_production_with_overlays<'k>(
     let Some(owner_id) = sim.interner.key_id(owner) else {
         return Err(CommandRefusal::Other);
     };
+    let requested_type_id = match request {
+        ProductionPlacement::Building { type_id, .. } => sim.interner.key_id(type_id),
+        ProductionPlacement::Selected { selection, .. } => selection
+            .object_type(rules)
+            .and_then(|obj| sim.interner.get(&obj.id)),
+        ProductionPlacement::Mobile { .. } => None,
+    };
     let Some(complete) = sim
         .production
         .factories()
         .view(owner_id, category)
         .and_then(|factory| factory.complete_object())
+        .or_else(|| {
+            // VERA `PerFactoryQueues=yes`: a finished player building waits
+            // in its yard's slot (`FactoryHolder::PlayerBuilding`). A PLACE of
+            // a type takes a yard's finished building of that type, never
+            // another type's; one without a type takes the first.
+            sim.production
+                .factories()
+                .player_building_factories(owner_id, category)
+                .filter_map(|(_, factory)| factory.view().complete_object())
+                .find(|obj| requested_type_id.is_none_or(|tid| obj.type_id == tid))
+        })
     else {
         // HouseClass::Place_Object 0x004FB0E0 returns with no completed
         // product (guard 0x004FB182..0x004FB18A to the 0x004FB512 epilogue);
@@ -906,22 +924,26 @@ pub fn place_production_with_overlays<'k>(
         rules,
         effects,
     );
-    let (abandon_owner, abandon) =
-        held.abandon_after_placement(selection.expect("tactical PLACE has a selector"));
-    if super::cancel_production_notes(
-        &sim.substrate.entities,
-        &mut sim.substrate.call_follow_ups,
-        &mut sim.interner,
-        &mut sim.production,
-        &sim.session,
-        &mut sim.lifecycle_outputs,
-        &mut sim.houses,
-        rules,
-        abandon_owner,
-        abandon,
-        false,
-    ) {
-        sim.apply_call_follow_ups(rules, effects);
+    if let Some(holder) = held.per_factory_holder() {
+        super::per_factory::promote_or_remove_holder(sim, rules, owner_id, holder, effects);
+    } else {
+        let (abandon_owner, abandon) =
+            held.abandon_after_placement(selection.expect("tactical PLACE has a selector"));
+        if super::cancel_production_notes(
+            &sim.substrate.entities,
+            &mut sim.substrate.call_follow_ups,
+            &mut sim.interner,
+            &mut sim.production,
+            &sim.session,
+            &mut sim.lifecycle_outputs,
+            &mut sim.houses,
+            rules,
+            abandon_owner,
+            abandon,
+            false,
+        ) {
+            sim.apply_call_follow_ups(rules, effects);
+        }
     }
     // `0x004FB2CC..0x004FB314`: BuildingSlam follows every successful
     // Unlimbo, before the yard's FirstContact BREAK, whatever the release.

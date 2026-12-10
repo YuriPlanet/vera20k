@@ -508,6 +508,7 @@ mod tests {
         // Shift.
         let dog = interner.intern("DOG");
         let item = |type_id, state| QueueItemView {
+            source: crate::sim::production::QueueItemSource::House,
             type_id,
             display_name: String::new(),
             queue_category: ProductionCategory::Infantry,
@@ -647,6 +648,7 @@ mod tests {
         let running = interner.intern("GAPOWR");
         let clicked = interner.intern("GAPILL");
         let queue = [QueueItemView {
+            source: crate::sim::production::QueueItemSource::House,
             type_id: running,
             display_name: "GAPOWR".to_owned(),
             queue_category: ProductionCategory::Building,
@@ -721,6 +723,7 @@ mod tests {
             interner.intern("ENGINEER"),
         );
         let item = |type_id, state| QueueItemView {
+            source: crate::sim::production::QueueItemSource::House,
             type_id,
             display_name: String::new(),
             queue_category: ProductionCategory::Infantry,
@@ -762,6 +765,7 @@ mod tests {
         let gi = interner.intern("E1");
         let tank = interner.intern("HTNK");
         let item = |type_id, queue_category, state| QueueItemView {
+            source: crate::sim::production::QueueItemSource::House,
             type_id,
             display_name: String::new(),
             queue_category,
@@ -884,6 +888,7 @@ mod tests {
         let gi = interner.intern("E1");
         let dog = interner.intern("ADOG");
         let item = |type_id, state| QueueItemView {
+            source: crate::sim::production::QueueItemSource::House,
             type_id,
             display_name: String::new(),
             queue_category: ProductionCategory::Infantry,

@@ -31,6 +31,15 @@ pub struct PersonalRules {
     /// reads it from the rules every peer, save and replay reads. A network
     /// room shares its host's ([`HostRules`](crate::skirmish_launch::HostRules)).
     building_production_queue: bool,
+    /// VERA experimental: the Experimental page's per-factory production
+    /// queues box (`[VERA] PerFactoryQueues=` under `ExperimentalMaster=` in
+    /// VERA.INI). Every factory building has its own production queue: it
+    /// sets `[General] PerFactoryQueues=yes` in the scenario root, which saves
+    /// and replays read. Offline games only, as Original AI is: a network
+    /// room and a launcher's match share none of it, since its orders have no
+    /// native event record to travel in.
+    #[serde(default)]
+    per_factory_queues: bool,
     /// `[VERA] WasmBudget=` in VERA.INI: the Wasm mod module's operations
     /// per frame in place of the mod's `[VeraWasm] Budget=` (RFC 0001
     /// 15.4); 0 for none. A network room plays its host's.
@@ -121,6 +130,14 @@ impl PersonalRules {
         self.fix_original_bugs
     }
 
+    pub fn set_per_factory_queues(&mut self, on: bool) {
+        self.per_factory_queues = on;
+    }
+
+    pub fn per_factory_queues(&self) -> bool {
+        self.per_factory_queues
+    }
+
     /// A switch changes the game: [`Self::scenario_root`] composes it and
     /// [`Self::compatibility_crc`] adds it to the network rules digest.
     pub fn in_effect(&self) -> bool {
@@ -134,6 +151,7 @@ impl PersonalRules {
             || self.building_production_queue
             || self.original_ai
             || self.fix_original_bugs
+            || self.per_factory_queues
     }
 
     /// The selected root as each scenario reads it: the switches' rules
@@ -149,12 +167,14 @@ impl PersonalRules {
     /// `NUKE` (0x0081AF98), and retail sets none of them. Superweapon
     /// Limit gives each building [`superweapon_limit`] picks its
     /// `BuildLimit=` and `SuperWeaponPerBuilding=yes`. Building Production
-    /// Queue sets `[General] BuildingProductionQueue=yes` and Original AI
-    /// `[General] VeraAI=no`. Fix Original Gameplay Bugs sets `[General]
-    /// FixOriginalBugs=yes` and gives the keys [`original_data_fixes`] finds
-    /// still holding retail's slips their corrected values. The `[General]`
-    /// keys share one `[General]`: a merge reads only a section's first copy.
-    /// Map and mode rules still read after it and can turn any of them off.
+    /// Queue sets `[General] BuildingProductionQueue=yes`, Original AI
+    /// `[General] VeraAI=no` and the experimental per-factory queues
+    /// `[General] PerFactoryQueues=yes`. Fix Original Gameplay Bugs sets
+    /// `[General] FixOriginalBugs=yes` and gives the keys
+    /// [`original_data_fixes`] finds still holding retail's slips their
+    /// corrected values. The `[General]` keys share one `[General]`: a merge
+    /// reads only a section's first copy. Map and mode rules still read after
+    /// it and can turn any of them off.
     pub(crate) fn scenario_root<'a>(&self, root: &'a IniFile) -> Cow<'a, IniFile> {
         if !self.changes_rules() {
             return Cow::Borrowed(root);
@@ -178,6 +198,9 @@ impl PersonalRules {
         }
         if self.fix_original_bugs {
             general.push_str("FixOriginalBugs=yes\n");
+        }
+        if self.per_factory_queues {
+            general.push_str("PerFactoryQueues=yes\n");
         }
         if !general.is_empty() {
             options.push_str("[General]\n");
@@ -204,6 +227,9 @@ impl PersonalRules {
         }
         if self.building_production_queue {
             header.push_str("BuildingProductionQueue=yes\n");
+        }
+        if self.per_factory_queues {
+            header.push_str("PerFactoryQueues=yes\n");
         }
         if self.wasm_budget != 0 {
             header.push_str(&format!("WasmBudget={}\n", self.wasm_budget));
@@ -627,6 +653,59 @@ mod tests {
         let on = scenario(modded.as_bytes(), true);
         assert_eq!(on.0, [(35, 12, 2), (20, 9, 2), (11, 8, 2)]);
         assert_eq!(on.1.as_deref(), Some("InvisibleHigh"));
+    }
+
+    /// The experimental per-factory queues reach the simulation as the
+    /// scenario's `[General] PerFactoryQueues=yes` and join the network rules
+    /// digest (docs/en/multi-factory-production.md).
+    #[test]
+    fn per_factory_queues_box_sets_the_scenarios_general_key() {
+        let scenario = |on: bool| {
+            let mut owner = sources(b"[General]\nMaximumQueuedObjects=5\n")
+                .into_owner(Default::default(), Default::default())
+                .unwrap();
+            let mut rules = PersonalRules::default();
+            rules.set_per_factory_queues(on);
+            owner.use_personal_rules(rules);
+            let (rules, _, _, _) = owner
+                .load_scenario(
+                    NativeScenarioRulesPrefix::NonCampaign(None),
+                    &IniFile::empty(),
+                )
+                .unwrap()
+                .into_parts();
+            (
+                rules.general.per_factory_queues,
+                rules.general.maximum_queued_objects,
+                owner.personal_rules_compatibility_crc().is_some(),
+            )
+        };
+        assert_eq!(scenario(false), (false, 5, false));
+        assert_eq!(scenario(true), (true, 5, true));
+    }
+
+    /// With the Building Production Queue on too, both keys share the one
+    /// `[General]` a merge reads, under a mode's own `[General]`.
+    #[test]
+    fn building_production_queue_and_per_factory_queues_both_apply_together() {
+        let mut owner = sources(b"[General]\nMaximumQueuedObjects=5\n")
+            .into_owner(Default::default(), Default::default())
+            .unwrap();
+        let mut personal = PersonalRules::default();
+        personal.set_building_production_queue(true);
+        personal.set_per_factory_queues(true);
+        owner.use_personal_rules(personal);
+        let mode_override = IniFile::from_str("[General]\nMaximumQueuedObjects=10\n");
+        let (rules, _, _, _) = owner
+            .load_scenario(
+                NativeScenarioRulesPrefix::NonCampaign(Some(&mode_override)),
+                &IniFile::empty(),
+            )
+            .unwrap()
+            .into_parts();
+        assert!(rules.general.building_production_queue);
+        assert!(rules.general.per_factory_queues);
+        assert_eq!(rules.general.maximum_queued_objects, 10);
     }
 
     #[test]

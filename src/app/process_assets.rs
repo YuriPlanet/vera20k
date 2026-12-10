@@ -114,7 +114,8 @@ pub(crate) struct ProcessAssets {
     /// changed by the skirmish Game Options ([`Self::set_terrain_deformation`],
     /// [`Self::set_superweapon_limit`], [`Self::set_fix_original_bugs`]) and
     /// the Options page
-    /// ([`Self::set_building_production_queue`], [`Self::set_original_ai`]).
+    /// ([`Self::set_building_production_queue`], [`Self::set_original_ai`],
+    /// [`Self::set_per_factory_queues`]).
     /// A network match plays its room's instead ([`Self::use_personal_rules`]).
     personal_rules: crate::rules::personal_rules::PersonalRules,
     manager: Option<AssetManager>,
@@ -468,6 +469,15 @@ impl ProcessAssets {
         self.personal_rules.set_fix_original_bugs(on);
         if let Some(rules) = self.native_rules.as_mut() {
             rules.set_fix_original_bugs(on);
+        }
+    }
+
+    /// Experimental per-factory independent production queues: the next
+    /// offline scenario's rules read it.
+    pub(crate) fn set_per_factory_queues(&mut self, on: bool) {
+        self.personal_rules.set_per_factory_queues(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_per_factory_queues(on);
         }
     }
 
@@ -1140,6 +1150,7 @@ impl ProcessAssets {
             building_production_queue: rules.personal_rules().building_production_queue(),
             original_ai: rules.personal_rules().original_ai(),
             fix_original_bugs: rules.personal_rules().fix_original_bugs(),
+            per_factory_queues: rules.personal_rules().per_factory_queues(),
             wasm_budget: rules.personal_rules().wasm_budget(),
             automation_allowed: rules.personal_rules().automation_allowed(),
             // As the digest counts it.

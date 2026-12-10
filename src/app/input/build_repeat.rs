@@ -11,6 +11,11 @@
 //! factory's own `[General] MaximumQueuedObjects=` and build-limit checks still
 //! decide every copy. A new world clears the repeats; the player's ShiftQueue
 //! option stays selected.
+//!
+//! With `PerFactoryQueues=yes` a repeat keeps the factory scope selected when
+//! it was turned on (empty for ALL), counts only that scope's copies, keeps
+//! one per factory in it plus one waiting, and its top-ups are refused
+//! without a sound (docs/en/multi-factory-production.md).
 
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
@@ -35,6 +40,9 @@ const RETRY_TICKS: u64 = 45;
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Repeat {
     type_id: String,
+    /// `PerFactoryQueues=yes`: the factories selected when it was turned on
+    /// (sorted; empty for ALL). `None` in stock play.
+    scope: Option<Vec<u64>>,
     /// The tick and the type's queue count when the last copy was issued.
     issued: Option<(u64, usize)>,
 }
@@ -51,12 +59,14 @@ impl BuildRepeat {
     }
 
     /// Turn the repeat for `type_id` on or off; answers whether it is now on.
-    pub(crate) fn toggle(&mut self, type_id: &str) -> bool {
+    /// `scope` is the per-factory scope it keeps, `None` in stock play.
+    pub(crate) fn toggle(&mut self, type_id: &str, scope: Option<Vec<u64>>) -> bool {
         if self.stop(type_id) {
             return false;
         }
         self.types.push(Repeat {
             type_id: type_id.to_string(),
+            scope,
             issued: None,
         });
         true
@@ -69,14 +79,17 @@ impl BuildRepeat {
         self.types.len() != before
     }
 
-    /// The types that need one more PRODUCE this tick, given the local
-    /// player's queue. Each answer is recorded as issued.
+    /// The types that need one more PRODUCE this tick, with the scope it
+    /// goes to, given the local player's queue. `kept` answers how many
+    /// copies a repeat keeps: [`KEPT_COPIES`] in stock play. Each answer is
+    /// recorded as issued.
     fn due(
         &mut self,
         tick: u64,
         queue: &[QueueItemView],
         interned: impl Fn(&str) -> Option<crate::sim::intern::InternedId>,
-    ) -> Vec<String> {
+        kept: impl Fn(&str, Option<&[u64]>) -> usize,
+    ) -> Vec<(String, Option<Vec<u64>>)> {
         let mut due = Vec::new();
         for repeat in &mut self.types {
             let Some(type_iid) = interned(&repeat.type_id) else {
@@ -84,7 +97,13 @@ impl BuildRepeat {
             };
             let copies: Vec<_> = queue
                 .iter()
-                .filter(|item| item.type_id == type_iid)
+                .filter(|item| {
+                    item.type_id == type_iid
+                        && repeat
+                            .scope
+                            .as_ref()
+                            .is_none_or(|scope| item.source.shown_in(scope))
+                })
                 .collect();
             // A held build stays held: the player paused it on purpose.
             if copies
@@ -101,9 +120,9 @@ impl BuildRepeat {
                 continue;
             }
             repeat.issued = None;
-            if count < KEPT_COPIES {
+            if count < kept(&repeat.type_id, repeat.scope.as_deref()) {
                 repeat.issued = Some((tick, count));
-                due.push(repeat.type_id.clone());
+                due.push((repeat.type_id.clone(), repeat.scope.clone()));
             }
         }
         due
@@ -142,10 +161,41 @@ pub(crate) fn top_up(
     else {
         return;
     };
-    let queue = super::dispatch::local_queue_view(
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
-    );
+    let rules =
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime);
+    let queue = super::dispatch::local_queue_view(match_state, rules);
+    // Per-factory: each repeated type's factory kind, and the local factories.
+    let slots = super::per_factory::factory_slots(&match_state.sim_runtime);
+    let categories: Vec<(String, Option<ProductionCategory>)> = match_state
+        .input
+        .build_repeat
+        .types
+        .iter()
+        .map(|repeat| {
+            let category = rules
+                .and_then(|rules| rules.object(&repeat.type_id))
+                .map(crate::sim::production::category_for_object);
+            (repeat.type_id.clone(), category)
+        })
+        .collect();
+    let kept = |type_id: &str, scope: Option<&[u64]>| match scope {
+        None => KEPT_COPIES,
+        Some(scope) => {
+            let factories = if scope.is_empty() {
+                let category = categories
+                    .iter()
+                    .find(|(name, _)| name == type_id)
+                    .and_then(|(_, category)| *category);
+                slots
+                    .iter()
+                    .filter(|slot| Some(slot.queue_category) == category)
+                    .count()
+            } else {
+                scope.len()
+            };
+            factories.max(1) + 1
+        }
+    };
     let due = {
         let sim = match_state
             .sim_runtime
@@ -154,23 +204,40 @@ pub(crate) fn top_up(
         let interned = |name: &str| sim.and_then(|sim| sim.interner().get(name));
         // Split borrow: the repeat set is in `input`, the sim in `sim_runtime`.
         let repeat = &mut match_state.input.build_repeat;
-        repeat.due(tick, &queue, interned)
+        repeat.due(tick, &queue, interned, kept)
     };
-    for type_id in due {
-        super::commands::queue_build_by_type(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            &type_id,
-            1,
-        );
+    for (type_id, scope) in due {
+        match scope {
+            Some(scope) => super::commands::queue_build_in_scope(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                sounds,
+                settings,
+                &type_id,
+                scope,
+                true,
+            ),
+            None => super::commands::queue_build_by_type(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                sounds,
+                settings,
+                &type_id,
+                1,
+            ),
+        }
     }
 }
 
@@ -183,25 +250,62 @@ mod tests {
     fn a_previous_worlds_repeat_cannot_produce_units_in_a_fresh_world() {
         let gi = InternedId::from_index(7);
         let interned = |name: &str| (name == "E1").then_some(gi);
+        let e1 = vec![("E1".to_string(), None)];
         let mut input = crate::app::input::state::MatchInputState::new(Default::default());
-        assert!(input.build_repeat.toggle("E1"));
-        assert_eq!(input.build_repeat.due(100, &[], interned), ["E1"]);
+        assert!(input.build_repeat.toggle("E1", None));
+        assert_eq!(input.build_repeat.due(100, &[], interned, stock_kept), e1);
 
         input.reset_targeting_for_new_world();
         assert!(
-            input.build_repeat.due(1000, &[], interned).is_empty(),
+            input
+                .build_repeat
+                .due(1000, &[], interned, stock_kept)
+                .is_empty(),
             "a prior match's repeat must not request PRODUCE in the next world"
         );
-        assert!(input.build_repeat.toggle("E1"));
+        assert!(input.build_repeat.toggle("E1", None));
         assert_eq!(
-            input.build_repeat.due(1000, &[], interned),
-            ["E1"],
+            input.build_repeat.due(1000, &[], interned, stock_kept),
+            e1,
             "an explicit new-world repeat still works"
+        );
+    }
+
+    fn stock_kept(_: &str, _: Option<&[u64]>) -> usize {
+        KEPT_COPIES
+    }
+
+    /// A repeat turned on with two factories selected counts only
+    /// their copies and keeps one per factory plus one waiting, whatever is
+    /// selected later.
+    #[test]
+    fn a_per_factory_repeat_keeps_its_scope_and_one_copy_per_factory() {
+        use crate::sim::production::QueueItemSource;
+        let gi = InternedId::from_index(7);
+        let interned = |name: &str| (name == "E1").then_some(gi);
+        let kept =
+            |_: &str, scope: Option<&[u64]>| scope.map_or(KEPT_COPIES, |s| s.len().max(1) + 1);
+        let mut repeat = BuildRepeat::default();
+        repeat.toggle("E1", Some(vec![2, 3]));
+        let at = |building, state| QueueItemView {
+            source: QueueItemSource::Factory(building),
+            ..item(gi, state)
+        };
+        // Two in scope and one at an unselected barracks: one more is due.
+        let queue = [
+            at(2, BuildQueueState::Building),
+            at(3, BuildQueueState::Building),
+            at(9, BuildQueueState::Building),
+        ];
+        assert_eq!(
+            repeat.due(1, &queue, interned, kept),
+            vec![("E1".to_string(), Some(vec![2, 3]))]
         );
     }
 
     fn item(type_id: InternedId, state: BuildQueueState) -> QueueItemView {
         QueueItemView {
+            source: crate::sim::production::QueueItemSource::House,
             type_id,
             display_name: String::new(),
             queue_category: ProductionCategory::Infantry,
@@ -215,26 +319,27 @@ mod tests {
         let gi = InternedId::from_index(7);
         let interned = |name: &str| (name == "E1").then_some(gi);
         let mut repeat = BuildRepeat::default();
-        assert!(repeat.toggle("E1"));
+        assert!(repeat.toggle("E1", None));
+        let due = |repeat: &mut BuildRepeat, tick, queue: &[QueueItemView]| {
+            repeat.due(tick, queue, interned, stock_kept)
+        };
+        let e1 = vec![("E1".to_string(), None)];
 
         // Idle strip: one copy now, then nothing until it arrives.
-        assert_eq!(repeat.due(10, &[], interned), vec!["E1".to_string()]);
-        assert!(repeat.due(11, &[], interned).is_empty());
+        assert_eq!(due(&mut repeat, 10, &[]), e1);
+        assert!(due(&mut repeat, 11, &[]).is_empty());
         // It arrived: the second copy follows at once.
         let one = [item(gi, BuildQueueState::Building)];
-        assert_eq!(repeat.due(12, &one, interned), vec!["E1".to_string()]);
+        assert_eq!(due(&mut repeat, 12, &one), e1);
         let two = [
             item(gi, BuildQueueState::Building),
             item(gi, BuildQueueState::Queued),
         ];
-        assert!(repeat.due(13, &two, interned).is_empty());
+        assert!(due(&mut repeat, 13, &two).is_empty());
         // A refused copy is retried only after RETRY_TICKS.
-        assert_eq!(repeat.due(14, &one, interned), vec!["E1".to_string()]);
-        assert!(repeat.due(14 + RETRY_TICKS - 1, &one, interned).is_empty());
-        assert_eq!(
-            repeat.due(14 + RETRY_TICKS, &one, interned),
-            vec!["E1".to_string()]
-        );
+        assert_eq!(due(&mut repeat, 14, &one), e1);
+        assert!(due(&mut repeat, 14 + RETRY_TICKS - 1, &one).is_empty());
+        assert_eq!(due(&mut repeat, 14 + RETRY_TICKS, &one), e1);
     }
 
     #[test]
@@ -242,13 +347,16 @@ mod tests {
         let gi = InternedId::from_index(7);
         let interned = |name: &str| (name == "E1").then_some(gi);
         let mut repeat = BuildRepeat::default();
-        repeat.toggle("E1");
+        repeat.toggle("E1", None);
         let held = [item(gi, BuildQueueState::Paused)];
-        assert!(repeat.due(1, &held, interned).is_empty());
+        assert!(repeat.due(1, &held, interned, stock_kept).is_empty());
 
-        assert!(!repeat.toggle("E1"), "a second Ctrl-click turns it off");
-        assert!(repeat.due(2, &[], interned).is_empty());
-        repeat.toggle("E1");
+        assert!(
+            !repeat.toggle("E1", None),
+            "a second Ctrl-click turns it off"
+        );
+        assert!(repeat.due(2, &[], interned, stock_kept).is_empty());
+        repeat.toggle("E1", None);
         assert!(repeat.stop("E1"));
         assert!(!repeat.is_repeating("E1"));
     }

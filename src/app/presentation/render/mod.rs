@@ -1820,6 +1820,16 @@ fn upload_to_gpu(
         pool.upload("sw_sidebar_overlay", &sidebar.sw_sidebar_overlay);
         pool.upload("sw_sidebar_text", &sidebar.sw_sidebar_text);
     }
+    // VERA `PerFactoryQueues=yes`: the bottom production bar, screen-fixed.
+    let bar = &sidebar.per_factory;
+    pool.upload_following("per_factory_fill", &bar.fill, ui_camera);
+    pool.upload_following("per_factory_art", &bar.art, ui_camera);
+    pool.upload_following("per_factory_cameo", &bar.cameo, ui_camera);
+    pool.upload_following("per_factory_over", &bar.over, ui_camera);
+    pool.upload_following("per_factory_text", &bar.text, ui_camera);
+    pool.upload_following("per_factory_card_fill", &bar.card_fill, ui_camera);
+    pool.upload_following("per_factory_card_cameo", &bar.card_cameo, ui_camera);
+    pool.upload_following("per_factory_card_text", &bar.card_text, ui_camera);
     pool.upload("message_text", &message_text);
     pool.upload("message_fill", &message_fill);
     pool.upload("outcome_shape", &outcome_shape);

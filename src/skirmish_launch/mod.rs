@@ -1984,6 +1984,18 @@ mod tests {
         assert!(!older.personal_rules().unwrap().fix_original_bugs());
     }
 
+    /// The per-factory queues are offline only: a room built from its host's
+    /// own rules leaves them out, so every player's match plays stock
+    /// factories.
+    #[test]
+    fn a_room_leaves_out_its_hosts_per_factory_queues() {
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_per_factory_queues(true);
+        let shared = HostRules::from_own(&own);
+        assert!(shared.is_empty());
+        assert!(!shared.personal_rules().unwrap().per_factory_queues());
+    }
+
     #[test]
     fn ordered_humans_observers_and_ai_match_executed_native_assignments() {
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
