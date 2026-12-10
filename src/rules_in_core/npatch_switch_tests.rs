@@ -338,7 +338,7 @@ fn retail_data_keeps_npatch_off() {
     assert!(!rules.npatch(), "{}", mode.override_file);
 }
 
-/// VERA improvement: all six default-on polish switches read `true` by default
+/// VERA improvement: all five default-on polish switches read `true` by default
 /// (and on explicit `=yes`), read `false` on explicit `=no`, preserve stock
 /// default `simulation_config_hash` when on, and produce distinct
 /// `simulation_config_hash` values when explicitly turned off.
@@ -347,14 +347,13 @@ fn default_polish_switches_preserve_default_config_hash_and_differ_when_off() {
     let base = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
     assert!(base.general.pause_uncaptured_tech_anims);
     assert!(base.general.stop_sold_gattling_sound);
-    assert!(base.general.alternate_single_burst_unit_sides);
     assert!(base.general.unselectable_spawned_aircraft);
     assert!(base.general.reset_scenario_screen_shake);
     assert!(base.general.clear_held_scroll_keys_on_pause);
 
     type FieldAccessor = fn(&crate::rules::ruleset::GeneralRules) -> bool;
     type FieldMutator = fn(&mut crate::rules::ruleset::GeneralRules, bool);
-    let switches: [(&str, FieldAccessor, FieldMutator); 6] = [
+    let switches: [(&str, FieldAccessor, FieldMutator); 5] = [
         (
             "PauseUncapturedTechAnims",
             |g| g.pause_uncaptured_tech_anims,
@@ -364,11 +363,6 @@ fn default_polish_switches_preserve_default_config_hash_and_differ_when_off() {
             "StopSoldGattlingSound",
             |g| g.stop_sold_gattling_sound,
             |g, v| g.stop_sold_gattling_sound = v,
-        ),
-        (
-            "AlternateSingleBurstUnitSides",
-            |g| g.alternate_single_burst_unit_sides,
-            |g, v| g.alternate_single_burst_unit_sides = v,
         ),
         (
             "UnselectableSpawnedAircraft",
@@ -427,4 +421,43 @@ fn default_polish_switches_preserve_default_config_hash_and_differ_when_off() {
             "re-enabling {key} must restore the default simulation_config_hash"
         );
     }
+}
+
+/// `AlternateSingleBurstUnitSides=` (#2949, VERA's form): without the key Fix
+/// Original Gameplay Bugs decides it; an explicit key decides it whatever the
+/// switch says. Stock rules keep their config hash; each explicit value and
+/// the switch hash apart, and `=yes` adds no tag of its own (the digest saves
+/// and replays written before the key followed the switch carry), its key
+/// text alone setting it apart from stock.
+#[test]
+fn alternate_single_burst_unit_sides_follows_the_switch_unless_set() {
+    let read = |text: &str| RuleSet::from_ini(&IniFile::from_str(text)).unwrap();
+    let base = read("[General]\n");
+    assert_eq!(base.general.alternate_single_burst_unit_sides, None);
+    assert!(!base.alternates_single_burst_unit_sides());
+    let fix = read("[General]\nFixOriginalBugs=yes\n");
+    assert!(fix.alternates_single_burst_unit_sides());
+    let yes = read("[General]\nAlternateSingleBurstUnitSides=yes\n");
+    assert!(yes.alternates_single_burst_unit_sides());
+    let fix_no = read("[General]\nFixOriginalBugs=yes\nAlternateSingleBurstUnitSides=no\n");
+    assert!(!fix_no.alternates_single_burst_unit_sides());
+    assert!(!fix_no.npatch() && !fix_no.ares());
+
+    let no = read("[General]\nAlternateSingleBurstUnitSides=no\n");
+    let mut hashes = std::collections::HashSet::new();
+    for rules in [&base, &fix, &yes, &no, &fix_no] {
+        assert!(hashes.insert(rules.simulation_config_hash()));
+    }
+    let mut untagged = yes.clone();
+    untagged.general.alternate_single_burst_unit_sides = None;
+    assert_eq!(
+        untagged.simulation_config_hash(),
+        yes.simulation_config_hash()
+    );
+    let mut tagged = base.clone();
+    tagged.general.alternate_single_burst_unit_sides = Some(false);
+    assert_ne!(
+        tagged.simulation_config_hash(),
+        base.simulation_config_hash()
+    );
 }

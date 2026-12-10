@@ -12,6 +12,7 @@ lang: zh-CN
 
 - #2934（NPExt 条目 4）：`MakeInfantry=` 动画结束（`AnimClass::AI @ 0x00423AC0`，被拒 Unlimbo 分支 `0x00424B23`）会释放失败的创建，而不是把它留在 limbo。原生下，对被占用格子施放基因突变器会在每个完成的帧分配一个新野蛮人，且从不销毁被拒的那个——只要格子被堵住，对象就无界增长。动画仍会回退阶段并重试。
 - #2956（NPExt 条目 19，第 1–3 部分）：被磁暴线圈举起的单位不是自航行的——被持有的移动不播放移动音效，按自身普通 `Speed=` 飞行而不是类型更高的 `JumpjetSpeed=`，投放既不播放坠毁语音也不播放坠毁音效。原生让受害者自己的步兵移动音效尾部跑在被持有的喷气路径上（`FootClass::AI @ 0x004DA530`），其跳过还会丢掉该尾部的 Main RNG 抽取（`0x004DAACB`），在 `0x54AD5C` 复制 Jumpjet 块，并抬起投放边缘的坠毁锁（`0x004DEBD3..0x004DEC5F`）。变更日志中「被持有飞行器死亡」的说法有误：原生先取飞行器死亡爆炸（`0x0041661F`），再 `Crash`（`0x00416694`）与 Jumpjet 投放（`0x0054AF33..0x0054AF60`），VERA 已经按这条路径下落。
+- #2958（NPExt 条目 29）：像夜鹰这样在地面被摧毁的 `Crashable=` 运输单位会像其他运输单位一样让乘客出来。原生下，`UnitClass::ReceiveDamage` 会中止每个 `Crashable=` 类型的乘客逃生（`0x00737FB0`），把乘客交给它的 Crash，而 Crash 拒绝地面上的单位（`0x004DEBB6`），于是它的 UnInit 无击杀记录地杀死全部乘客（`KillPassengers(NULL)`，`0x005F660D`）。空中的运输单位仍会带着乘客坠毁。[修复原版游戏性缺陷](../en/original-bug-fixes.md)同样启用这条修复。
 - #2967（NPExt 条目 52）：没有环形出口时的手动驻军释放，在 NPatch 下是空操作，而不是 `KillOccupants(NULL)`（`SellBuilding @ 0x004580A9`，无出口分支 `0x00458180..0x00458190`），于是被围墙困住的驻军不再无击杀记录地消失。
 - #2983（NPExt 条目 69）：水面 `DoAction` 重映射（`InfantryClass::Do_Action @ 0x0051D6F0`）把 Down 像 Walk/Stop 一样映射到 Tread，于是被命令在水面卧倒的谭雅或海豹使用踩踏姿势，而不是原生的游泳/站立不一致。
 

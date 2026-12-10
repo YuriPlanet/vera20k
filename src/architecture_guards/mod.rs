@@ -3520,6 +3520,12 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ),
         (
             "rules/personal_rules.rs",
+            "set_fix_original_bugs",
+            "VERA's own switch with no native member: the skirmish Game Options' Fix Original \
+             Gameplay Bugs box, which the app passes in for the rules the next scenario reads",
+        ),
+        (
+            "rules/personal_rules.rs",
             "set_per_factory_queues",
             "VERA's own switch with no native member: the Experimental page's per-factory \
              queues box, which the app passes in for the rules the next scenario reads",

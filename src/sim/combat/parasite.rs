@@ -607,7 +607,7 @@ impl Simulation {
                     passive_scan,
                     None,
                     rules.ares_form(),
-                    rules.npatch_fixes(),
+                    rules.keeps_interrupted_burst(),
                 );
             }
             // Wasm module `TargetChanged` (`ext_modules::control`).
@@ -1144,7 +1144,7 @@ fn npatch_air_eject(
     victim: u64,
     rules: &RuleSet,
 ) -> bool {
-    rules.npatch_fixes()
+    rules.keeps_air_parasite_eject_aloft()
         && entities.get(victim).is_some_and(|victim| {
             crate::sim::movement::air_movement::is_high_flying(
                 victim,
@@ -1859,7 +1859,7 @@ impl Simulation {
             let frame = self.session.binary_frame();
             let entity = self.substrate.entities.get_mut(listener).unwrap();
             entity.parasite.eater = None;
-            if rules.npatch_fixes() {
+            if rules.ends_paralysis_with_dead_squid() {
                 entity.parasite.end_paralysis(frame);
             }
         }
@@ -1923,7 +1923,7 @@ impl Simulation {
                     passive_scan,
                     None,
                     rules.ares_form(),
-                    rules.npatch_fixes(),
+                    rules.keeps_interrupted_burst(),
                 );
             }
             // Wasm module `TargetChanged` (`ext_modules::control`).

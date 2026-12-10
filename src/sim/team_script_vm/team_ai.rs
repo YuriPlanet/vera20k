@@ -139,7 +139,7 @@ pub(super) fn center_sample(
 pub(super) fn center_of(
     samples: impl IntoIterator<Item = CenterSample>,
     focus: Option<[i32; 2]>,
-    ares: bool,
+    wide: bool,
     vera_only_map: bool,
 ) -> Option<([i32; 2], Option<u64>)> {
     let mut sum = [0i32; 2];
@@ -159,7 +159,7 @@ pub(super) fn center_of(
             crate::util::native_coord::squared_xy_distance_for_map(
                 sample.xy,
                 focus,
-                ares,
+                wide,
                 vera_only_map,
             )
         });
@@ -1279,7 +1279,7 @@ pub(super) fn compute_team_center_readonly(
     match center_of(
         samples,
         focus,
-        rules.ares(),
+        rules.squares_distance_wide(),
         session.map_exceeds_original_size(),
     ) {
         None => (None, None),

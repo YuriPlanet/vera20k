@@ -891,8 +891,14 @@ fn infantry_unload_full_original_handler_matches52_supplied_controls() {
         "tools/spatial_oracle/infantry_mission_unload.json",
     ))
     .unwrap();
-    for row in corpus.as_array().unwrap() {
-        let (mut sim, rules, id) = native_deploy_fixture(row);
+    // The second pass plays Fix Original Gameplay Bugs, which returns 1 on
+    // the deployed arm without Ares.
+    for (fix, row) in [false, true]
+        .into_iter()
+        .flat_map(|fix| corpus.as_array().unwrap().iter().map(move |row| (fix, row)))
+    {
+        let (mut sim, mut rules, id) = native_deploy_fixture(row);
+        rules.general.fix_original_bugs = fix;
         assert_eq!(
             sim.main_rng.native_state_hex(),
             row["rng_streams_before"]["main"].as_str().unwrap()
@@ -910,7 +916,7 @@ fn infantry_unload_full_original_handler_matches52_supplied_controls() {
         let deployed_arm = input["kind"] == "unload"
             && input["deployer"].as_i64().unwrap_or(1) != 0
             && (27..=30).contains(&input["doing"].as_i64().unwrap_or(-1));
-        let expected = if rules.ares() && deployed_arm {
+        let expected = if rules.undeploy_resumes_promptly() && deployed_arm {
             1
         } else {
             row["return_eax"].as_u64().unwrap() as u32

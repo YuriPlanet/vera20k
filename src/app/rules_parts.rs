@@ -70,6 +70,11 @@ pub(crate) struct RulesSettings {
     /// game without it has the parts it had before the switch was named here.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) original_ai: bool,
+    /// The Fix Original Gameplay Bugs switch
+    /// (docs/en/original-bug-fixes.md). Left out while off, so a game
+    /// without it has the parts it had before the switch was named here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) fix_original_bugs: bool,
     /// Experimental per-factory independent queues. Left out while off.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) per_factory_queues: bool,
@@ -156,6 +161,7 @@ pub(crate) fn agreed_ini(
         ("RA2Mode", yes_no(ra2)),
         ("TerrainDeformation", yes_no(personal.terrain_deformation())),
         ("SuperweaponLimit", personal.superweapon_limit().to_string()),
+        ("FixOriginalBugs", yes_no(personal.fix_original_bugs())),
         ("WasmBudget", personal.wasm_budget().to_string()),
     ]);
     AgreedIni::from([("VERA", vera)])
@@ -286,6 +292,7 @@ impl RulesParts {
                 superweapon_limit: 0,
                 building_production_queue: false,
                 original_ai: false,
+                fix_original_bugs: false,
                 per_factory_queues: false,
                 wasm_budget: 0,
                 automation_allowed: false,
@@ -419,12 +426,15 @@ mod tests {
         let mut all = settings();
         all.building_production_queue = true;
         all.original_ai = true;
+        all.fix_original_bugs = true;
         all.per_factory_queues = true;
         all.wasm_budget = 1;
         all.automation_allowed = true;
         let settings = serde_json::to_value(&all).unwrap();
-        let personal =
-            serde_json::to_value(crate::rules::personal_rules::PersonalRules::default()).unwrap();
+        // Every switch on, so one left out while off is named too.
+        let mut own = crate::rules::personal_rules::PersonalRules::default();
+        own.set_fix_original_bugs(true);
+        let personal = serde_json::to_value(own).unwrap();
         for key in personal.as_object().unwrap().keys() {
             assert!(
                 settings.get(key).is_some(),

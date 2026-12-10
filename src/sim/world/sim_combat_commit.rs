@@ -619,7 +619,7 @@ pub(super) fn prepare_fired_wave(
     // NPatch item 14 (#2944): the wave carries FireAt's weapon index so its
     // geometry and sonic damage do not fall back to slot 0. Stock keeps
     // `None`, so the hardcoded primary and the state hash stand.
-    let wave = if rules.npatch_fixes() {
+    let wave = if rules.waves_follow_emitting_weapon() {
         wave.with_emitting_weapon_index(weapon_index)
     } else {
         wave
@@ -892,7 +892,7 @@ impl Simulation {
                 let weapon_name = match request.ares_weapon {
                     Some(weapon) => Some(self.interner.resolve(weapon)),
                     None => {
-                        let emitting = rules.npatch_fixes().then(|| {
+                        let emitting = rules.waves_follow_emitting_weapon().then(|| {
                             self.waves
                                 .get(request.wave_id)
                                 .and_then(|wave| wave.emitting_weapon_index())
@@ -1066,7 +1066,7 @@ impl Simulation {
                     // 0x75F46E): only a weapon whose Warhead is `Wall=yes`
                     // damages the wall.
                     if flags.wall
-                        && (!rules.ares()
+                        && (!rules.wave_wall_needs_wall_warhead()
                             || rules
                                 .warhead(warhead_name)
                                 .is_some_and(|warhead| warhead.wall))

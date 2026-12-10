@@ -112,7 +112,8 @@ pub(crate) struct ProcessAssets {
     selected_ini_roots: Option<crate::util::ini_roots::IniRoots>,
     /// The player's own rule switches, read at startup with VERA.INI and
     /// changed by the skirmish Game Options ([`Self::set_terrain_deformation`],
-    /// [`Self::set_superweapon_limit`]) and the Options page
+    /// [`Self::set_superweapon_limit`], [`Self::set_fix_original_bugs`]) and
+    /// the Options page
     /// ([`Self::set_building_production_queue`], [`Self::set_original_ai`],
     /// [`Self::set_per_factory_queues`]).
     /// A network match plays its room's instead ([`Self::use_personal_rules`]).
@@ -458,6 +459,16 @@ impl ProcessAssets {
         self.personal_rules.set_original_ai(on);
         if let Some(rules) = self.native_rules.as_mut() {
             rules.set_original_ai(on);
+        }
+    }
+
+    /// The skirmish Game Options' Fix Original Gameplay Bugs box
+    /// (docs/en/original-bug-fixes.md): the next offline scenario's rules
+    /// read it.
+    pub(crate) fn set_fix_original_bugs(&mut self, on: bool) {
+        self.personal_rules.set_fix_original_bugs(on);
+        if let Some(rules) = self.native_rules.as_mut() {
+            rules.set_fix_original_bugs(on);
         }
     }
 
@@ -1138,6 +1149,7 @@ impl ProcessAssets {
             superweapon_limit: rules.personal_rules().superweapon_limit(),
             building_production_queue: rules.personal_rules().building_production_queue(),
             original_ai: rules.personal_rules().original_ai(),
+            fix_original_bugs: rules.personal_rules().fix_original_bugs(),
             per_factory_queues: rules.personal_rules().per_factory_queues(),
             wasm_budget: rules.personal_rules().wasm_budget(),
             automation_allowed: rules.personal_rules().automation_allowed(),

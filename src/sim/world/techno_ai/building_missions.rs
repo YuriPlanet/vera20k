@@ -2541,7 +2541,8 @@ fn prism_supporter(
             && candidate.drain.draining_me().is_none()
             && candidate.mission.effective() != attack
             && candidate_id != id
-            && !(rules.npatch_fixes() && candidate.in_construction_bstate());
+            && !(rules.prism_support_skips_unfinished_tower()
+                && candidate.in_construction_bstate());
         if !admitted {
             continue;
         }

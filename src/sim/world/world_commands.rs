@@ -730,7 +730,7 @@ impl Simulation {
                         &mut self.planning,
                         entity_id,
                         target,
-                        rules.ares(),
+                        rules.refuses_selling_archive(),
                     ));
                 }
                 if let Some(event) = crate::sim::command::DetonateRecord::decode(record) {
@@ -1002,7 +1002,7 @@ impl Simulation {
                 let _ = self.assign_target_represented(*entity_id, None, rules, frame_effects);
                 // NPatch (NPExt item 74, #2962): Stop must drop what this
                 // techno holds aloft, not only its radio and destination.
-                if rules.npatch_fixes()
+                if rules.releases_lift_without_beam()
                     && self
                         .substrate
                         .entities
@@ -1287,7 +1287,7 @@ impl Simulation {
                 producer_ids,
                 *rx,
                 *ry,
-                rules.ares(),
+                rules.refuses_selling_archive(),
             )),
             Command::ArchiveObject {
                 entity_id,
@@ -1301,7 +1301,7 @@ impl Simulation {
                 &mut self.planning,
                 *entity_id,
                 Some(combat::TargetKind::Entity(*target_id)),
-                rules.ares(),
+                rules.refuses_selling_archive(),
             )),
             // Production events act on the event's own house (the
             // EventClass header's house id); the payload names no owner.
@@ -2510,7 +2510,8 @@ impl Simulation {
 /// The input owner `factory_rally_cell_input` has already run native
 /// Map56DC20's nearby-passable search separately for each producer. This
 /// synchronized event stores that prepared target without searching again.
-/// `ares` is [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
+/// `refuse_selling` is
+/// [`RuleSet::refuses_selling_archive`](crate::rules::ruleset::RuleSet::refuses_selling_archive).
 fn set_rally_point_for_producers(
     entities: &mut EntityStore,
     terrain_objects: &TerrainObjectStore,
@@ -2521,7 +2522,7 @@ fn set_rally_point_for_producers(
     producer_ids: &[u64],
     rx: u16,
     ry: u16,
-    ares: bool,
+    refuse_selling: bool,
 ) -> bool {
     for &stable_id in producer_ids {
         execute_archive_event(
@@ -2533,7 +2534,7 @@ fn set_rally_point_for_producers(
             planning,
             stable_id,
             Some(crate::sim::combat::TargetKind::Cell(rx, ry)),
-            ares,
+            refuse_selling,
         );
     }
     // `EVA_NewRallyPointEstablished` is not a sim fact: `BuildingClass::
@@ -2574,7 +2575,9 @@ fn prepare_detonate_event(
 /// `Set_ArchiveTarget @ 0x0070C610` stores `target` as the event resolves
 /// it ([`resolve_event_token`]): null for an object no longer
 /// present, while a Cell always resolves. Returns whether it archived.
-/// `ares` is [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
+/// `refuse_selling` is
+/// [`RuleSet::refuses_selling_archive`](crate::rules::ruleset::RuleSet::refuses_selling_archive):
+/// Ares plays or VERA's Fix Original Gameplay Bugs is on.
 fn execute_archive_event(
     entities: &mut EntityStore,
     terrain_objects: &TerrainObjectStore,
@@ -2584,7 +2587,7 @@ fn execute_archive_event(
     planning: &mut PlanningState,
     entity_id: u64,
     target: Option<crate::sim::combat::TargetKind>,
-    ares: bool,
+    refuse_selling: bool,
 ) -> bool {
     planning_detach_actor(&*entities, session, houses, planning, entity_id);
     // The target resolves only for a live object (`0x004C6DCD` precedes
@@ -2599,8 +2602,8 @@ fn execute_archive_event(
     if let Some(object) = entities.get_mut(entity_id) {
         // Ares 3.0 Networking_RespondToEvent_Selling (1005CE40, hook
         // 0x4C6DDB): an object on Selling (0x13) that has no archive
-        // yet keeps none.
-        if ares
+        // yet keeps none. Fix Original Gameplay Bugs plays the same.
+        if refuse_selling
             && object.mission.current().known() == Some(crate::sim::mission::MissionType::Selling)
             && object.archive_target().is_none()
         {
