@@ -189,19 +189,6 @@ fn radar_gate_fixture(
     crate::sim::intern::StringInterner,
     crate::sim::houses::Houses,
 ) {
-    radar_gate_fixture_with(owner, false)
-}
-
-/// [`radar_gate_fixture`] with the owner's house `MultiplayPassive` set, the
-/// `HouseClass::IsNeutral` fact Phobos' `CanTargetHouse` checks first.
-fn radar_gate_fixture_with(
-    owner: &str,
-    multiplay_passive: bool,
-) -> (
-    crate::sim::entity_store::EntityStore,
-    crate::sim::intern::StringInterner,
-    crate::sim::houses::Houses,
-) {
     let mut entity = crate::sim::game_entity::GameEntity::test_default(1, "DOT", owner, 0, 0);
     entity.set_in_playfield(true);
     entity.lifecycle.set_in_limbo_for_test(false);
@@ -210,9 +197,9 @@ fn radar_gate_fixture_with(
     let interner = crate::sim::intern::test_interner();
     let owner_id = interner.get(owner).expect("fixture owner interned");
     let mut houses = crate::sim::houses::Houses::default();
-    let mut house = crate::sim::house_state::HouseState::new(owner_id, 0, None, false, 0, 10);
-    house.set_multiplay_passive_for_test(multiplay_passive);
-    houses.register(house);
+    houses.register(crate::sim::house_state::HouseState::new(
+        owner_id, 0, None, false, 0, 10,
+    ));
     (entities, interner, houses)
 }
 
@@ -471,7 +458,7 @@ fn radar_invisible_to_house_asks_alliance_from_the_object_owner() {
 #[test]
 fn radar_invisible_to_house_checks_a_neutral_viewer_before_alliance() {
     let local = test_intern("Local");
-    let (entities, interner, mut houses) = radar_gate_fixture_with("Enemy", false);
+    let (entities, interner, mut houses) = radar_gate_fixture("Enemy");
     let mut viewer = crate::sim::house_state::HouseState::new(local, 0, None, false, 0, 10);
     viewer.set_multiplay_passive_for_test(true);
     houses.register(viewer);

@@ -1483,8 +1483,9 @@ pub struct ObjectType {
     pub radar_invisible: bool,
     /// Phobos `RadarInvisibleToHouse=` (`TechnoTypeExt::RadarInvisibleToHouse`,
     /// `src/Ext/TechnoType/Body.cpp`): the houses a `RadarInvisible=` type's
-    /// live-radar pixels are hidden from, replacing the stock enemy-only test
-    /// in `RenderCellPixel` (`src/Ext/Techno/Hooks.cpp`, hook `0x655DDD`).
+    /// live-radar pixels are hidden from, replacing the stock non-owner and
+    /// non-allied test in `RenderCellPixel` (`src/Ext/Techno/Hooks.cpp`, hook
+    /// `0x655DDD`).
     /// `RadarInvisible=` gates it; an absent value means enemies.
     pub radar_invisible_to_house: crate::rules::phobos_shields::AffectedHouse,
     /// `RadarVisible=`. In active `RenderCellPixel` this restores an otherwise
