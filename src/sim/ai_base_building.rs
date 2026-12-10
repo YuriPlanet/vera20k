@@ -2333,28 +2333,30 @@ pub(crate) fn find_node(
             // Phobos `BaseClass_GetBaseNodeIndex_CheckValidBaseNode @
             // 0x42EB8E` hooks this arm's `0x50CAD0` call: a placed node whose
             // own type is a Construction Yard is invalid, so the plan moves
-            // on instead of replanning the yard forever.
+            // on instead of replanning the yard forever. The mode test
+            // (`0x0042EB76`) and the placed byte (`0x0042EB84`) return the
+            // node before the hook is reached.
             let forbid_yard_node = rules.phobos()
                 && rules.general.ai_forbid_con_yard
                 && node.filled
                 && rules
                     .building_type_at(node.type_or_control)
                     .is_some_and(|ty| ty.construction_yard);
-            if !forbid_yard_node
-                && !node_satisfied(substrate, overlays, rules, owner, &node, registry)
-            {
+            if !node_satisfied(substrate, overlays, rules, owner, &node, registry) {
                 if policy == AiBasePolicy::RetainAuthoredNodes || !node.filled {
                     return Some(index);
                 }
-                if node_may_replan(
-                    &substrate.occupancy,
-                    &substrate.entities,
-                    &*houses,
-                    session.binary_frame(),
-                    rules,
-                    owner,
-                    &node,
-                ) {
+                if !forbid_yard_node
+                    && node_may_replan(
+                        &substrate.occupancy,
+                        &substrate.entities,
+                        &*houses,
+                        session.binary_frame(),
+                        rules,
+                        owner,
+                        &node,
+                    )
+                {
                     if let Some(house) = houses.get_mut(&owner) {
                         house.base_plan_mut().assign_site(index, 0);
                     }

@@ -1027,7 +1027,7 @@ fn ai_forbid_con_yard_rejects_a_placed_yard_node_in_the_open_node_scan() {
             },
         ]);
 
-    let find = |rules: &RuleSet| {
+    let find = |sim: &Simulation, rules: &RuleSet| {
         let mut houses = sim.houses.clone();
         find_node(
             &sim.substrate,
@@ -1040,10 +1040,17 @@ fn ai_forbid_con_yard_rejects_a_placed_yard_node_in_the_open_node_scan() {
             None,
         )
     };
-    assert_eq!(find(&rules), Some(1), "the yard node is skipped");
+    assert_eq!(
+        find(&sim, &rules),
+        Some(0),
+        "a campaign returns the open node at 0x0042EB7D, before the hook"
+    );
+    sim.session
+        .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::from_legacy_nonzero(true));
+    assert_eq!(find(&sim, &rules), Some(1), "the yard node is skipped");
     rules.set_phobos_for_test(false);
     assert_eq!(
-        find(&rules),
+        find(&sim, &rules),
         Some(0),
         "without the Phobos switch the placed node is replanned as before"
     );
