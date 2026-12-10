@@ -82,6 +82,34 @@ fn capture_render_continues(deadline: &mut Option<Instant>, outcome: FrameRender
 }
 
 impl App {
+    #[cfg(target_os = "horizon")]
+    fn apply_horizon_touch_pan(
+        platform: &crate::app::PlatformState,
+        renderer: &crate::app::renderer_state::RendererState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        match_state: &mut crate::app::match_runtime::state::MatchState,
+        exit: &crate::app::process_exit::ProcessExit,
+    ) {
+        if frontend.screen != GameScreen::InGame
+            || match_state.paused()
+            || match_state.network_wait.dialog_open()
+            || crate::app::frontend::shell_transition::blocks_shell_input(frontend, exit)
+            || crate::app::input::campaign_input::is_locked(match_state)
+        {
+            return;
+        }
+        let pan = platform.window.horizon_touch_pan();
+        if !pan.active || pan.delta == (0.0, 0.0) {
+            return;
+        }
+        crate::app::input::camera::queue_touch_pan(
+            &mut match_state.input,
+            renderer.frame_scale(&frontend.screen),
+            pan.delta,
+        );
+        platform.window.request_redraw();
+    }
+
     /// An event can interrupt WaitUntil before a capture's render cadence.
     /// Keep that render deadline while still waking for independently due
     /// lobby/network services. Offscreen frames have no swapchain pacing.
@@ -2956,7 +2984,7 @@ impl ApplicationHandler for App {
         // mouse events its gesture means; `input::touch` owns that mapping and
         // carries the per-platform gate. Capture sessions stay input-sealed:
         // a raw touch falls through and counts as a violation below.
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "horizon")))]
         {
             if !shell_capture_active
                 && !hidden_run_active
@@ -3635,6 +3663,10 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Focused(active) => {
+                #[cfg(target_os = "horizon")]
+                if !active {
+                    crate::app::input::ime::cancel_pointer(&mut state.platform.ime);
+                }
                 #[cfg(target_os = "linux")]
                 if state.platform.defer_x11_focus_loss(active) {
                     return;
@@ -3843,6 +3875,31 @@ impl ApplicationHandler for App {
                         .relock_cursor_on_click(state.settings.lock_cursor());
                 }
                 Self::route_input(state, Input::Button(button, edge));
+                #[cfg(target_os = "horizon")]
+                if button == MouseButton::Left
+                    && crate::app::input::ime::pointer_button_opens_keyboard(
+                        &mut state.platform,
+                        &state.renderer,
+                        &state.shell_art,
+                        &state.frontend,
+                        &state.dialogs,
+                        &state.shell_layout,
+                        &state.maps,
+                        &state.movie_player,
+                        &state.movies,
+                        &state.match_state,
+                        &state.shell_rules,
+                        &state.process_assets,
+                        &state.settings,
+                        &state.saved_games,
+                        &state.strings,
+                        &state.exit,
+                        edge.is_pressed(),
+                    )
+                {
+                    crate::app::input::ime::sync(state);
+                    state.platform.window.request_ime_open();
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let lines = match delta {
@@ -3863,6 +3920,13 @@ impl ApplicationHandler for App {
                 path,
             ),
             WindowEvent::Ime(ime) => crate::app::input::ime::event(state, ime),
+            #[cfg(target_os = "horizon")]
+            WindowEvent::Touch(touch) if touch.phase == winit::event::TouchPhase::Ended => {
+                // The Horizon backend promotes a two-finger midpoint drag to
+                // the window's camera channel. Do not leave a synthetic
+                // single-touch left drag latched when the gesture ends.
+                state.match_state.input.cancel_tactical_drag();
+            }
             WindowEvent::RedrawRequested => {
                 let state = {
                     self.release_held_events(event_loop);
@@ -4024,6 +4088,14 @@ impl ApplicationHandler for App {
                 &mut state.frontend,
                 &mut state.match_state.match_presentation,
                 &mut state.settings,
+            );
+            #[cfg(target_os = "horizon")]
+            Self::apply_horizon_touch_pan(
+                &state.platform,
+                &state.renderer,
+                &state.frontend,
+                &mut state.match_state,
+                &state.exit,
             );
             // cursor lock: the OS drops the clip on focus loss /
             // Windows key, so re-assert the player's choice every frame while

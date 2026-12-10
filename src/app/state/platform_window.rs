@@ -146,6 +146,36 @@ impl PlatformWindow {
         }
     }
 
+    // Horizon window-backend calls (winit-horizon). A hidden run has no
+    // window, so each answers what its no-op counterpart does.
+
+    #[cfg(target_os = "horizon")]
+    pub(crate) fn horizon_touch_pan(&self) -> winit::platform::horizon::TouchPan {
+        self.winit()
+            .map_or(Default::default(), |window| window.horizon_touch_pan())
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub(crate) fn request_ime_open(&self) {
+        if let Some(window) = self.winit() {
+            window.request_ime_open();
+        }
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub(crate) fn set_ime_initial_text(&self, text: &str) {
+        if let Some(window) = self.winit() {
+            window.set_ime_initial_text(text);
+        }
+    }
+
+    #[cfg(target_os = "horizon")]
+    pub(crate) fn set_ime_purpose(&self, purpose: winit::window::ImePurpose) {
+        if let Some(window) = self.winit() {
+            window.set_ime_purpose(purpose);
+        }
+    }
+
     pub(crate) fn set_fullscreen(&self, fullscreen: Option<Fullscreen>) {
         if let Some(window) = self.winit() {
             window.set_fullscreen(fullscreen);

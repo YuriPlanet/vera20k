@@ -866,6 +866,36 @@ pub fn over_name(controller: &DialogController, x: i32, y: i32) -> bool {
     node.is_some() && node == controller.control(DIALOG, PLAYER_NAME)
 }
 
+#[cfg(target_os = "horizon")]
+pub fn player_name_focused(controller: &DialogController) -> bool {
+    controller.top_id() == Some(DIALOG) && controller.focused_control(DIALOG) == Some(PLAYER_NAME)
+}
+
+#[cfg(target_os = "horizon")]
+pub fn replace_player_name(
+    controller: &mut DialogController,
+    state: &mut SkirmishShellState,
+    text: &str,
+    measure: impl Fn(&str) -> u32,
+) {
+    let Some(node) = controller.control(DIALOG, PLAYER_NAME) else {
+        return;
+    };
+    let Some(mut edit) = controller.gui().edit_state(node) else {
+        return;
+    };
+    edit.set_units_limited(std::iter::empty(), 0);
+    if controller.gui_mut().set_edit_state(node, &edit).is_ok() {
+        state.player_name.clear();
+        key(
+            controller,
+            state,
+            Some(vera20k_gui::InputEvent::Text(text.to_owned())),
+            measure,
+        );
+    }
+}
+
 /// NewEdit keeps the name box's caret in view.
 pub fn scroll_player_name(controller: &mut DialogController, measure: impl Fn(&str) -> u32) {
     if let Some(node) = controller.control(DIALOG, PLAYER_NAME) {
