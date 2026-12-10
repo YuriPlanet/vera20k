@@ -180,9 +180,9 @@ impl App {
         )
     }
 
-    /// Android: one Backspace in the chooser's search line, through the same
-    /// GUI input the desktop key reaches.
-    #[cfg(target_os = "android")]
+    /// Android / Horizon: one Backspace in the chooser's search line, through
+    /// the same GUI input the desktop key reaches.
+    #[cfg(any(target_os = "android", target_os = "horizon"))]
     pub(crate) fn choose_map_search_backspace(state: &mut AppState) -> bool {
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(

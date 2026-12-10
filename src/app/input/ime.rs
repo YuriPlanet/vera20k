@@ -152,6 +152,26 @@ impl ImeState {
     }
 }
 
+/// Current character count of a WOL login edit, including password fields,
+/// so replacing a pre-filled or mistyped password clears the full field even
+/// though the password text itself is never seeded into the system keyboard.
+#[cfg(target_os = "horizon")]
+fn wol_edit_char_len(
+    dialogs: &crate::ui::shell::controller::DialogController,
+    dialog: crate::ui::shell::descriptor::DialogResourceId,
+    control: u16,
+) -> usize {
+    use vera20k_gui::{Prop, Value};
+    dialogs
+        .control(dialog, control)
+        .and_then(|node| dialogs.gui().get(node, Prop::Text).ok().flatten())
+        .and_then(|value| match value {
+            Value::Text(text) => Some(text.chars().count()),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
 /// What the focused edit already holds: the system keyboard opens on it.
 #[cfg(target_os = "horizon")]
 fn seed_text(
@@ -612,9 +632,11 @@ pub(crate) fn sync(state: &mut AppState) {
     let focus_changed = state.platform.ime.target != target;
     // The keyboard opens on what the edit holds, so confirming returns the
     // whole value and the caller replaces the edit rather than appending.
+    // Refresh while an edit remains targeted so re-opening the keyboard on the
+    // same edit starts from its updated text (passwords stay empty).
     #[cfg(target_os = "horizon")]
-    let seed = (state.platform.ime.allowed != target.is_some() || focus_changed)
-        .then(|| {
+    let seed = target
+        .map(|_| {
             seed_text(
                 &state.frontend,
                 &state.saved_games,
@@ -644,7 +666,7 @@ pub(crate) fn sync(state: &mut AppState) {
         #[cfg(target_os = "horizon")]
         {
             platform.window.set_ime_initial_text(&seed);
-            ime.seed = seed;
+            ime.seed = seed.clone();
         }
         #[cfg(target_os = "horizon")]
         platform.window.set_ime_purpose(
@@ -657,6 +679,11 @@ pub(crate) fn sync(state: &mut AppState) {
         platform.window.set_ime_allowed(ime.allowed);
         #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
         crate::web::ime::set_allowed(ime.allowed);
+    }
+    #[cfg(target_os = "horizon")]
+    if target.is_some() && ime.seed != seed {
+        platform.window.set_ime_initial_text(&seed);
+        ime.seed = seed;
     }
     if let Some((_, rect)) = found
         && ime.area != Some(rect)
@@ -1284,12 +1311,20 @@ fn commit(state: &mut AppState, text: &str) {
             );
         }
         #[cfg(target_os = "horizon")]
-        Some(ImeTarget::WolLoginEdit { .. }) => {
+        Some(ImeTarget::WolLoginEdit {
+            dialog,
+            control,
+            secret,
+        }) => {
             let seed = std::mem::take(&mut state.platform.ime.seed);
-            if text == seed {
+            if !secret && text == seed {
                 return;
             }
-            for _ in 0..seed.chars().count() {
+            // Clear by the edit's current text length rather than `ime.seed`,
+            // because password fields keep `seed` empty while still holding a
+            // saved or previously typed value.
+            let clear_len = wol_edit_char_len(&state.dialogs, dialog, control);
+            for _ in 0..clear_len {
                 crate::app::App::handle_wol_key(
                     state,
                     Some(winit::keyboard::KeyCode::Backspace),

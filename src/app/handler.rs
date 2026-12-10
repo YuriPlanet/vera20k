@@ -88,13 +88,12 @@ impl App {
         renderer: &crate::app::renderer_state::RendererState,
         frontend: &crate::app::frontend::state::FrontendState,
         match_state: &mut crate::app::match_runtime::state::MatchState,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
         exit: &crate::app::process_exit::ProcessExit,
     ) {
         if frontend.screen != GameScreen::InGame
-            || match_state.paused()
             || match_state.network_wait.dialog_open()
             || crate::app::frontend::shell_transition::blocks_shell_input(frontend, exit)
-            || crate::app::input::campaign_input::is_locked(match_state)
         {
             return;
         }
@@ -102,12 +101,17 @@ impl App {
         if !pan.active || pan.delta == (0.0, 0.0) {
             return;
         }
-        crate::app::input::camera::queue_touch_pan(
-            &mut match_state.input,
-            renderer.frame_scale(&frontend.screen),
+        if crate::app::input::camera::apply_horizon_touch_pan(
+            platform,
+            renderer,
+            &frontend.screen,
+            match_state,
+            settings,
+            pan.origin,
             pan.delta,
-        );
-        platform.window.request_redraw();
+        ) {
+            platform.window.request_redraw();
+        }
     }
 
     /// An event can interrupt WaitUntil before a capture's render cadence.
@@ -4095,6 +4099,7 @@ impl ApplicationHandler for App {
                 &state.renderer,
                 &state.frontend,
                 &mut state.match_state,
+                &state.settings,
                 &state.exit,
             );
             // cursor lock: the OS drops the clip on focus loss /

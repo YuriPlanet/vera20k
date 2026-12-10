@@ -417,6 +417,44 @@ impl PendingCameraScroll {
     }
 }
 
+/// Queue a Horizon two-finger drag in the existing camera transaction when the
+/// gesture began over the battlefield (ignoring the sidebar and black bars,
+/// matching Android's `pinch_starts_on_battlefield`).
+#[cfg(target_os = "horizon")]
+pub(crate) fn apply_horizon_touch_pan(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    match_state: &mut MatchState,
+    settings: &RetailOptionsProfile,
+    origin: (f64, f64),
+    window_delta: (f32, f32),
+) -> bool {
+    if match_state.paused()
+        || crate::app::input::campaign_input::is_locked(match_state)
+        || match_state.match_presentation.in_game_menu.is_open()
+        || !pinch_starts_on_battlefield(
+            renderer.tactical_zoom(screen),
+            tactical_viewport_px(
+                platform,
+                renderer,
+                screen,
+                &match_state.match_presentation,
+                settings,
+            ),
+            winit::dpi::PhysicalPosition::new(origin.0, origin.1),
+        )
+    {
+        return false;
+    }
+    queue_touch_pan(
+        &mut match_state.input,
+        renderer.frame_scale(screen),
+        window_delta,
+    );
+    true
+}
+
 /// Queue a Horizon two-finger drag in the existing camera transaction.
 ///
 /// The backend reports window pixels. Convert through the match upscale pass
