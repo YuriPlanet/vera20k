@@ -1819,6 +1819,11 @@ impl RuleSet {
         if self.general.building_production_queue {
             b"building-production-queue".hash(&mut hasher);
         }
+        // Only while on, so a game that plays the original's bugs hashes as
+        // before the switch.
+        if self.general.fix_original_bugs {
+            b"fix-original-bugs-v1".hash(&mut hasher);
+        }
         // Only while on, so a game without the per-factory queues hashes as
         // before them.
         if self.general.per_factory_queues {
@@ -1838,7 +1843,13 @@ impl RuleSet {
         if !self.general.stop_sold_gattling_sound {
             b"no-stop-sold-gattling-sound".hash(&mut hasher);
         }
-        if !self.general.alternate_single_burst_unit_sides {
+        // Absent, Fix Original Gameplay Bugs decides it (hashed above); an
+        // explicit key decides it whatever the switch says. Only `=no` adds a
+        // tag, as when the key defaulted to yes: an explicit `=yes` plays as
+        // it always did, so saves and replays written with it keep their
+        // digest, and its key text already sets it apart from an absent key
+        // through `source_ini_hash`.
+        if self.general.alternate_single_burst_unit_sides == Some(false) {
             b"no-alternate-single-burst-unit-sides".hash(&mut hasher);
         }
         if !self.general.unselectable_spawned_aircraft {

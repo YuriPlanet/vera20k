@@ -307,8 +307,7 @@ fn ares_berserk_rearm_takes_the_type_or_rules_multiplier() {
 /// NPATCH #2982 (NPExt changelog item 66): a garrison kill pays the shooter,
 /// the rotation slot one step back from FireAt's post-advance index, instead
 /// of the next occupant in line. The fixture is the stock GSI 08-12 scene.
-#[test]
-fn npatch_a_garrison_kill_pays_the_shooter_not_the_next_in_line() {
+fn npatch_a_garrison_kill_pays_the_shooter_not_the_next_in_line_with(npatch: bool, fix: bool) {
     let mut rules = RuleSet::from_ini(&IniFile::from_str(
         "\
 [InfantryTypes]\n0=E1\n1=E2\n\n\
@@ -323,7 +322,8 @@ fn npatch_a_garrison_kill_pays_the_shooter_not_the_next_in_line() {
 [SA]\nVerses=100%,100%,100%,90%,70%,25%,100%,25%,25%,0%,0%\n",
     ))
     .expect("garrison kill fixture parses");
-    rules.set_npatch_fixes_for_test(true);
+    rules.set_npatch_fixes_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     let mut store = EntityStore::new();
     let mut building = make_entity_owned(10, "CAGAS", 5, 5, 800, "Soviet");
     building.set_category_for_test(EntityCategory::Structure);
@@ -357,4 +357,15 @@ fn npatch_a_garrison_kill_pays_the_shooter_not_the_next_in_line() {
     assert_eq!(raw(10), 0, "the building never ranks");
     assert_ne!(raw(shooter), 0, "the shooter is paid");
     assert_eq!(raw(next), 0, "the next occupant is not");
+}
+
+#[test]
+fn npatch_a_garrison_kill_pays_the_shooter_not_the_next_in_line() {
+    npatch_a_garrison_kill_pays_the_shooter_not_the_next_in_line_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_a_garrison_kill_pays_the_shooter_not_the_next_in_line() {
+    npatch_a_garrison_kill_pays_the_shooter_not_the_next_in_line_with(false, true);
 }

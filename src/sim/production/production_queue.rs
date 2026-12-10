@@ -268,7 +268,7 @@ pub(in crate::sim) fn npatch_holds_unfinished_factory(
     rules: &RuleSet,
     producer: u64,
 ) -> bool {
-    rules.npatch_fixes()
+    rules.holds_unfinished_war_factory_exit()
         && entities.get(producer).is_some_and(|entity| {
             entity.in_construction_bstate()
                 && interner

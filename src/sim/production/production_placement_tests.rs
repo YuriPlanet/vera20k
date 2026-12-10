@@ -1148,11 +1148,11 @@ fn an_airfield_puts_each_aircraft_it_builds_on_its_own_pad() {
 /// NPatch bug-fix item 49 (#2954): a manual PLACE from a war factory that is
 /// still constructing is refused before the selector's accept/refund tail,
 /// so the finished vehicle remains held instead of being released.
-#[test]
-fn npatch_manual_place_holds_an_unfinished_war_factory_product() {
+fn npatch_manual_place_holds_an_unfinished_war_factory_product_with(npatch: bool, fix: bool) {
     let mut sim = placement_sim();
     let mut rules = super::tests::factory_rules();
-    rules.set_npatch_fixes_for_test(true);
+    rules.set_npatch_fixes_for_test(npatch);
+    rules.general.fix_original_bugs = fix;
     let grid = PathGrid::new(64, 64);
     sim.install_fixture_path_grid(Some(&grid));
 
@@ -1205,4 +1205,15 @@ fn npatch_manual_place_holds_an_unfinished_war_factory_product() {
             .in_limbo(),
         "the finished vehicle stays held"
     );
+}
+
+#[test]
+fn npatch_manual_place_holds_an_unfinished_war_factory_product() {
+    npatch_manual_place_holds_an_unfinished_war_factory_product_with(true, false);
+}
+
+/// Fix Original Gameplay Bugs plays the same fix without NPatch.
+#[test]
+fn fix_original_bugs_manual_place_holds_an_unfinished_war_factory_product() {
+    npatch_manual_place_holds_an_unfinished_war_factory_product_with(false, true);
 }

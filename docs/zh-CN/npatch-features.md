@@ -87,7 +87,7 @@ PlayableCountries=9
 
 ## 缺陷修复链（NPExt 变更日志）
 
-NPatch 还承载了本实现采纳的 NPExt（NPatch Extended）缺陷修复：每条链修的都是原版游戏自带的缺陷，因此在开启 NPatch 数据时，它们是对原生行为有意、有记录的偏离，而不是对齐修复。清单及其策略见 [#3024](https://github.com/YuriPlanet/vera20k/issues/3024)。原版数据不会开启其中任何一条。另有两条无关的修正存在于每个构建：正在放出单位时被夺取的战争工厂仍会把单位放完（[#3593](https://github.com/YuriPlanet/vera20k/issues/3593)）；像夜鹰这样在地面被摧毁的 `Crashable=` 运输单位会让乘客出来，而不是把他们摔死（[#2958](https://github.com/YuriPlanet/vera20k/issues/2958)）。每项已实现的修复都在改动它的 Rust 代码旁记录其 issue、所采纳的 NPExt 变更条目，以及缺陷所在的原生位置。各条链按行为划分：
+NPatch 还承载了本实现采纳的 NPExt（NPatch Extended）缺陷修复：每条链修的都是原版游戏自带的缺陷，因此在开启 NPatch 数据时，它们是对原生行为有意、有记录的偏离，而不是对齐修复。清单及其策略见 [#3024](https://github.com/YuriPlanet/vera20k/issues/3024)。原版数据不会开启其中任何一条。[修复原版游戏性缺陷](../en/original-bug-fixes.md)不需要 NPatch 就会启用其中许多条，包括第 29 项：像夜鹰这样在地面被摧毁的 `Crashable=` 运输单位会让乘客出来，而不是把他们摔死（[#2958](https://github.com/YuriPlanet/vera20k/issues/2958)）。该选项还启用 VERA 对 [#2949](https://github.com/YuriPlanet/vera20k/issues/2949) 的较窄形式（只让左右两侧各有炮管的车辆的单发射击左右交替），以及一条 NPatch 没有的 VERA 修正：正在放出单位时被夺取的战争工厂仍会把单位放完（[#3593](https://github.com/YuriPlanet/vera20k/issues/3593)）。在有这个选项之前，这三条在每个构建中都生效。每项已实现的修复都在改动它的 Rust 代码旁记录其 issue、所采纳的 NPExt 变更条目，以及缺陷所在的原生位置。各条链按行为划分：
 
 <a id="rules-and-repeated-ini-reads"></a>
 <a id="superweapon-and-ai-strategy"></a>

@@ -594,7 +594,7 @@ impl Simulation {
         // Ares 3.0 InfantryClass_Remove_Teleport (1005CD50, hook 0x51DF27),
         // first: a `Teleporter=` man's Teleport locomotor forgets its Marked
         // coordinate (`+0x28`).
-        if context.rules.ares() {
+        if context.rules.limbo_forgets_teleport_mark() {
             let teleporter = self
                 .substrate
                 .entities
@@ -1104,7 +1104,7 @@ impl Simulation {
         // Ares 3.0 UnitClass_Remove (1005D610, hook 0x7440BD), after a Foot
         // Limbo that removed the Unit: its Tank Bunker lets it go
         // (`BuildingClass::ClearBunker @ 0x00459470`).
-        if context.rules.ares()
+        if context.rules.removed_unit_leaves_bunker()
             && outcome == ConcealOutcome::Concealed
             && let Some(bunker) = self
                 .substrate

@@ -35,8 +35,14 @@ impl RuleSet {
 
     /// `[General] PrismSupportModifier=`, the percent each supporter adds:
     /// native's compounded value, or NPATCH's retained one (issue #2928).
+    /// VERA's Fix Original Gameplay Bugs ([`Self::fixes_original_bugs`])
+    /// takes NPATCH's value too, except in a game whose Rules were read the
+    /// Ares way: Ares's own fix already made [`PrismSupportRules::modifier`]
+    /// right there, and it stays that game's answer.
+    ///
+    /// [`PrismSupportRules::modifier`]: super::sections::PrismSupportRules::modifier
     pub fn prism_support_modifier(&self) -> i32 {
-        if self.npatch_fixes() {
+        if self.npatch_fixes() || (self.fixes_original_bugs() && !self.reads_ares_way()) {
             self.general.prism_support.npatch_modifier
         } else {
             self.general.prism_support.modifier

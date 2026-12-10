@@ -102,7 +102,8 @@ pub(super) struct FireHit {
     pub warhead: InternedId,
     /// Ares 3.0 ParticleClass_Update_Fire (1005CFA0, hook 0x62CDE8): the
     /// system's Techno owner (`+0xE0`) is the attacker and its house the
-    /// source. Read only when Ares plays.
+    /// source. Read only where Ares takes its form or under Fix Original
+    /// Gameplay Bugs (`RuleSet::particles_name_techno_attacker`).
     pub attacker: Option<u64>,
 }
 
@@ -195,7 +196,7 @@ impl FireWorld for LiveFire<'_> {
             ignore_defenses: false,
             arg6: false,
         };
-        let (attacker, house) = if rules.ares_form() {
+        let (attacker, house) = if rules.particles_name_techno_attacker() {
             hit.attacker
                 .and_then(|id| {
                     sim.substrate

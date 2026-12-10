@@ -576,7 +576,7 @@ impl Simulation {
                     passive_scan,
                     None,
                     context.rules.ares_form(),
-                    context.rules.npatch_fixes(),
+                    context.rules.keeps_interrupted_burst(),
                 );
             }
             if target_changed {

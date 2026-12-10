@@ -1034,7 +1034,7 @@ pub fn area_guard_key_command(
     // friendship, so a foreign harvester caught in the selection is
     // retasked onto area guard and stalls. Under NPatch the fallback also
     // demands the issuing house's control, like the ordinary arm.
-    if rules.npatch_fixes() && miner && !player_can_order_actor {
+    if rules.guard_key_asks_miner_owner() && miner && !player_can_order_actor {
         miner = false;
     }
     if !ordinary && !miner {

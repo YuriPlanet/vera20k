@@ -702,6 +702,135 @@ fn retail_lasher_range_inputs_match_original_readers() {
     );
 }
 
+/// Fix Original Gameplay Bugs turns on the NPatch ports below without the
+/// rest of NPatch: each predicate holds under NPatch's fixes or the switch,
+/// and a fix Ares makes its own way only where Ares does not play
+/// (docs/en/original-bug-fixes.md).
+#[test]
+fn fix_original_bugs_turns_on_npatch_ports() {
+    type Predicate = fn(&RuleSet) -> bool;
+    let either: &[(&str, Predicate)] = &[
+        ("#2978", RuleSet::prism_support_skips_unfinished_tower),
+        ("#2942", RuleSet::pays_temporal_erase_once),
+        ("#2982", RuleSet::credits_garrison_shooter),
+        ("#2963", RuleSet::refuses_crashing_techno),
+        ("#2951", RuleSet::drops_expired_low_aircraft_target),
+        ("#2959", RuleSet::ends_paralysis_with_dead_squid),
+        ("#2962", RuleSet::releases_lift_without_beam),
+        ("#2956", RuleSet::lifts_magnetron_victim_unpowered),
+        ("#2950", RuleSet::spares_dead_infantry_from_radiation),
+        ("#2936", RuleSet::refuses_warp_of_held_chronosphere),
+        ("#2965", RuleSet::deletes_refused_repack_unit),
+        ("#2953", RuleSet::refuses_naval_rally_on_land),
+        ("#2954", RuleSet::holds_unfinished_war_factory_exit),
+        ("#2967", RuleSet::keeps_garrison_without_exit),
+        ("#2969", RuleSet::capture_dissolves_mind_control),
+        ("#2973", RuleSet::capture_clears_stale_targets),
+        ("#2933", RuleSet::draws_secret_lab_types_fairly),
+        ("#2955", RuleSet::guard_key_asks_miner_owner),
+        ("#2938", RuleSet::books_dominator_kills_to_owner),
+        ("#2961", RuleSet::refuses_naval_targeting_on_water),
+        ("#2985", RuleSet::refuses_shore_trees_to_submerged),
+        ("#2957", RuleSet::keeps_air_parasite_eject_aloft),
+    ];
+    let unless_ares: &[(&str, Predicate)] = &[
+        ("#2986", RuleSet::bounds_magnetic_wave_tracking),
+        ("#2944", RuleSet::waves_follow_emitting_weapon),
+    ];
+    for npatch in [false, true] {
+        for fix in [false, true] {
+            for ares in [false, true] {
+                let mut rules = RuleSet::from_ini(&IniFile::from_str(if fix {
+                    "[General]\nFixOriginalBugs=yes\n"
+                } else {
+                    "[General]\nFixOriginalBugs=no\n"
+                }))
+                .unwrap();
+                rules.set_npatch_fixes_for_test(npatch);
+                rules.set_ares_for_test(ares);
+                assert_eq!(rules.fixes_original_bugs(), fix);
+                for (issue, predicate) in either {
+                    assert_eq!(
+                        predicate(&rules),
+                        npatch || fix,
+                        "{issue} {npatch} {fix} {ares}"
+                    );
+                }
+                for (issue, predicate) in unless_ares {
+                    assert_eq!(
+                        predicate(&rules),
+                        npatch || (fix && !ares),
+                        "{issue} {npatch} {fix} {ares}"
+                    );
+                }
+                // #2972 asks the Ares form, which a game Ares turned on by
+                // its keys may not take.
+                for form in [false, true] {
+                    let mut rules = rules.clone();
+                    rules.set_ares_form_for_test(form);
+                    assert_eq!(
+                        rules.stamps_built_sensor_array(),
+                        npatch || (fix && !form),
+                        "#2972 {npatch} {fix} {ares} {form}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Fix Original Gameplay Bugs turns on the Ares bug fixes below without
+/// Ares: each predicate holds where Ares plays (or takes its form, for the
+/// code that follows [`RuleSet::ares_form`]) or under the switch
+/// (docs/en/original-bug-fixes.md).
+#[test]
+fn fix_original_bugs_turns_on_ares_ports() {
+    type Predicate = fn(&RuleSet) -> bool;
+    let when_ares: &[(&str, Predicate)] = &[
+        ("0x730EE5", RuleSet::stop_skips_berserk),
+        ("0x7440BD", RuleSet::removed_unit_leaves_bunker),
+        ("0x51DF27", RuleSet::limbo_forgets_teleport_mark),
+        ("0x718871", RuleSet::chrono_floats_amphibious),
+        ("0x455E4C", RuleSet::repair_seek_takes_only_roger),
+        ("0x51F716", RuleSet::undeploy_resumes_promptly),
+    ];
+    let in_ares_form: &[(&str, Predicate)] = &[
+        ("0x44A8A2", RuleSet::marks_sold_building_survivors_out),
+        ("0x4DB87E", RuleSet::parasite_follows_set_location),
+        ("0x4586D6", RuleSet::books_assault_kills_to_assaulter),
+        ("0x700E47", RuleSet::refuses_deploy_while_falling),
+        ("0x62C2ED", RuleSet::particles_name_techno_attacker),
+    ];
+    for fix in [false, true] {
+        for ares in [false, true] {
+            for form in [false, true] {
+                let mut rules = RuleSet::from_ini(&IniFile::from_str(if fix {
+                    "[General]\nFixOriginalBugs=yes\n"
+                } else {
+                    "[General]\nFixOriginalBugs=no\n"
+                }))
+                .unwrap();
+                rules.set_ares_for_test(ares);
+                rules.set_ares_form_for_test(form);
+                assert_eq!(rules.ares_form(), form);
+                for (hook, predicate) in when_ares {
+                    assert_eq!(predicate(&rules), ares || fix, "{hook} {fix} {ares} {form}");
+                }
+                for (hook, predicate) in in_ares_form {
+                    assert_eq!(predicate(&rules), form || fix, "{hook} {fix} {ares} {form}");
+                }
+                // 0x75F46E stays Ares's own: the switch leaves the Dolphin's
+                // wave breaking walls, as the original does.
+                assert_eq!(
+                    rules.wave_wall_needs_wall_warhead(),
+                    ares,
+                    "0x75F46E {fix} {ares} {form}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn phobos_building_start_facing_defaults_and_reads() {
     let defaults = GeneralRules::default();

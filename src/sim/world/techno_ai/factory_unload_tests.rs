@@ -1416,18 +1416,19 @@ fn a_chrono_miner_leaves_the_war_factory_on_the_bay_track() {
     );
 }
 
-/// #3593, a VERA deviation from gamemd: a factory captured while its door is
-/// still opening keeps Unload, so the product drives out for the new owner
-/// instead of staying in the bay forever.
+/// #3593, under Fix Original Gameplay Bugs: a factory captured while its door
+/// is still opening keeps Unload, so the product drives out for the new owner,
+/// where natively it stays in the bay forever.
 #[test]
-fn a_factory_captured_while_its_door_opens_still_lets_the_product_out() {
+fn a_factory_captured_while_its_door_opens_lets_the_product_out_only_under_the_fix() {
     use crate::sim::mission::MissionType;
     use crate::sim::world::FrameEffects;
     let Some(retail) = crate::rules::retail_ini_fixture::retail_battle_rules() else {
         return;
     };
-    let rules = retail.rules;
-    for capture_after in [1usize, 20] {
+    for (fix, capture_after) in [(false, 1usize), (false, 20), (true, 1), (true, 20)] {
+        let mut rules = retail.rules.clone();
+        rules.general.fix_original_bugs = fix;
         let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 0x0044_8260, 48);
         intern_rule_type_ids(&mut sim.interner, &rules);
         resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, &rules);
@@ -1512,10 +1513,13 @@ fn a_factory_captured_while_its_door_opens_still_lets_the_product_out() {
                 crate::sim::movement::locomotor::MovementLayer::Ground,
             ) != Some(factory)
         });
-        assert!(
-            left,
-            "captured after {capture_after} frames, the tank stayed in the bay"
+        assert_eq!(
+            left, fix,
+            "captured after {capture_after} frames (fix {fix}): only the fix lets the tank out"
         );
+        if !fix {
+            continue;
+        }
         let finished = (0..300).any(|_| {
             tick(&mut sim);
             sim.substrate

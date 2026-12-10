@@ -8,7 +8,7 @@
 //! (`0x0043C3F3`), so a damaged computer tank near its own Naval Yard takes
 //! that yard as its station. Ares 3.0 (`1005CB50`, hook `0x455E4C`) asks only
 //! a bay of the unit's own Naval kind that is no aircraft pad, and takes only
-//! ROGER.
+//! ROGER; Fix Original Gameplay Bugs plays the ROGER half only.
 //!
 //! The separate `UnitClass::Mission_Repair @ 0x00740EF0` handler, also
 //! accepted by the map placement reader, uses the retained `[General]
@@ -359,8 +359,11 @@ fn nearest_unit_repair_station(
             crate::sim::radio::RadioPayload::default(),
             rules,
         );
-        // 1005CB50 also takes only ROGER; the original any answer.
-        if answer == RadioResponse::None || rules.ares() && answer != RadioResponse::Roger {
+        // 1005CB50 also takes only ROGER; the original any answer. Fix
+        // Original Gameplay Bugs plays this half without Ares.
+        if answer == RadioResponse::None
+            || rules.repair_seek_takes_only_roger() && answer != RadioResponse::Roger
+        {
             continue;
         }
         let (Some(unit), Some(building)) =

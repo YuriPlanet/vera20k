@@ -595,8 +595,12 @@ impl Default for TargetTypeFacts {
 pub(crate) struct FireFacts {
     /// [`RuleSet::ares`](crate::rules::ruleset::RuleSet::ares).
     pub ares: bool,
-    /// [`RuleSet::npatch`](crate::rules::ruleset::RuleSet::npatch).
-    pub npatch: bool,
+    /// [`RuleSet::refuses_shore_trees_to_submerged`](crate::rules::ruleset::RuleSet::refuses_shore_trees_to_submerged).
+    pub refuses_shore_trees: bool,
+    /// [`RuleSet::refuses_naval_targeting_on_water`](crate::rules::ruleset::RuleSet::refuses_naval_targeting_on_water).
+    pub refuses_naval_targeting_cells: bool,
+    /// [`RuleSet::refuses_crashing_techno`](crate::rules::ruleset::RuleSet::refuses_crashing_techno).
+    pub refuses_crashing: bool,
     /// [`RuleSet::kratos`](crate::rules::ruleset::RuleSet::kratos).
     pub kratos: bool,
     /// [`RuleSet::phobos`](crate::rules::ruleset::RuleSet::phobos).
@@ -1064,7 +1068,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         if target.in_limbo
             // NPATCH (#2963): a crash-latched wreck stays IsAlive until its
             // impact, but it is no target for a new shot.
-            || (facts.npatch && target.crashing)
+            || (facts.refuses_crashing && target.crashing)
             || (firer.berserk && target_type.berserk_friendly)
             || (firer_type.natural && target_type.unnatural)
             || target.chrono_warp_latch
@@ -1091,7 +1095,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
     }
     // T19 `0x006FC2D2`. NPATCH (#2963) also refuses while the crash latch is
     // still held; native tests `+0x8D` (falling) alone.
-    if firer.falling || (facts.npatch && firer.crashing) {
+    if firer.falling || (facts.refuses_crashing && firer.crashing) {
         return Illegal;
     }
     // T20 `0x006FC2E0`: EMP (vt+0x37C; a Unit also while its death frames
@@ -1291,7 +1295,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         // Object target, so the Cell-only refusal never reached it and a
         // submerged LandTargeting=1 unit shelled shore trees. Native T41 reads
         // the cell's land type only for a Cell target.
-        if facts.npatch
+        if facts.refuses_shore_trees
             && kind == FireTargetKind::Object
             && query
                 .target_cell()
@@ -1307,7 +1311,7 @@ fn techno(facts: &FireFacts, query: &mut impl FireQuery, check_range: bool) -> F
         // LandTargeting (`+0x604`), so the force-attack was admitted. The
         // type is read, not the selector: the selector answers -1 for every
         // non-Techno target, whatever the firer.
-        if facts.npatch
+        if facts.refuses_naval_targeting_cells
             && kind == FireTargetKind::Cell
             && (target.land_type == LAND_WATER || target.land_type == LAND_BEACH)
             && firer_type.naval_targeting == 6
