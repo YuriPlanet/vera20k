@@ -26,6 +26,7 @@ use crate::rules::ini_parser::IniFile;
 use crate::sim::cloak_disguise::CloakRuntime;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::intern::test_interner;
+use crate::sim::shield::ShieldState;
 
 const TICK: u64 = 100;
 
@@ -37,8 +38,8 @@ fn phobos_dolphin_rules() -> RuleSet {
     dolphin_rules_with("Phobos=yes\n")
 }
 
-fn dolphin_rules_with(general_extra: &str) -> RuleSet {
-    let text = format!(
+fn dolphin_rules_text(general_extra: &str) -> String {
+    format!(
         "[General]\n{general_extra}CloakingStages=9\n\
          [AudioVisual]\nCloakSound=NavalUnitEmerge\n\
          [Warheads]\n0=SonicWH\n1=AllyBlindWH\n2=NoDecloakWH\n\
@@ -54,8 +55,23 @@ fn dolphin_rules_with(general_extra: &str) -> RuleSet {
          Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
          [AllyBlindWH]\nAffectsAllies=no\n\
          Verses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-    );
-    RuleSet::from_ini(&IniFile::from_str(&text)).expect("dolphin damage fixture")
+    )
+}
+
+fn dolphin_rules_with(general_extra: &str) -> RuleSet {
+    RuleSet::from_ini(&IniFile::from_str(&dolphin_rules_text(general_extra)))
+        .expect("dolphin damage fixture")
+}
+
+/// The same scenario with a Phobos shield on the victim. The shield absorbs
+/// the 40-point `SonicWH` hit completely.
+fn shielded_dolphin_rules(general_extra: &str) -> RuleSet {
+    let text = dolphin_rules_text(general_extra).replace(
+        "[DLPH]\nStrength=600",
+        "[DLPH]\nShieldType=TestShield\nStrength=600",
+    ) + "[ShieldTypes]\n0=TestShield\n\
+           [TestShield]\nStrength=100\nInitialStrength=100\n";
+    RuleSet::from_ini(&IniFile::from_str(&text)).expect("shielded dolphin fixture")
 }
 
 fn live(mut entity: GameEntity) -> GameEntity {
@@ -80,6 +96,18 @@ fn store(attacker_type: &str, attacker_owner: &str) -> EntityStore {
     cloak.establish_unlimbo_fully_cloaked();
     victim.install_cloak(Some(Box::new(cloak)));
     store.insert(victim);
+    store
+}
+
+fn store_with_shield(attacker_type: &str, attacker_owner: &str) -> EntityStore {
+    let mut store = store(attacker_type, attacker_owner);
+    let victim = store.get_mut(2).expect("victim");
+    victim.health.set_for_test(600);
+    victim.seldom.shield = Some(Box::new(ShieldState::new(
+        "TestShield".to_owned(),
+        100,
+        100,
+    )));
     store
 }
 
@@ -279,4 +307,44 @@ fn stock_damage_still_uncloaks_against_a_phobos_no_warhead() {
         "the switch-off game keeps the native uncloak"
     );
     assert_eq!(cloak_sounds(&surfaced.sounds).len(), 1);
+}
+
+/// A shield-absorbed hit still surfaces the owner through
+/// `ShieldClass::ReceiveDamage`. Ares skips the later native uncloak for the
+/// fully absorbed `Unaffected` hit, so only the shield path can transition.
+#[test]
+fn phobos_shield_absorbed_hit_uncloaks_when_ares_skips_the_native_call() {
+    let rules = shielded_dolphin_rules("Phobos=yes\nAres=yes\n");
+    let mut entities = store_with_shield("DEST", "Americans");
+
+    let surfaced = hit(&mut entities, &rules, "SonicWH", &HouseAllianceMap::new());
+    assert_eq!(surfaced.victim_hp, 600, "the shield absorbs the whole hit");
+    assert_eq!(
+        surfaced.cloak_state, 3,
+        "the shield path starts the uncloak"
+    );
+    assert_eq!(cloak_sounds(&surfaced.sounds).len(), 1);
+}
+
+/// The shield path reads the same per-warhead value: an absorbed hit with
+/// `DecloakDamagedTargets=no` leaves the owner cloaked even when Ares skips
+/// the native call.
+#[test]
+fn phobos_shield_absorbed_no_warhead_stays_hidden() {
+    let rules = shielded_dolphin_rules("Phobos=yes\nAres=yes\n");
+    let mut entities = store_with_shield("DEST", "Americans");
+
+    let hidden = hit(
+        &mut entities,
+        &rules,
+        "NoDecloakWH",
+        &HouseAllianceMap::new(),
+    );
+    assert_eq!(hidden.victim_hp, 600, "the shield absorbs the whole hit");
+    assert_eq!(hidden.cloak_state, 2, "the shield key suppresses the call");
+    assert!(
+        cloak_sounds(&hidden.sounds).is_empty(),
+        "no CloakSound: {:?}",
+        hidden.sounds
+    );
 }
