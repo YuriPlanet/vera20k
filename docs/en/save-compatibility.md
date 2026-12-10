@@ -209,11 +209,12 @@ with the column expanded; the converter inserts the missing flag instead of
 guessing a collapsed state. A save without a retained sidebar order keeps
 starting a new scenario's column expanded.
 
-Layout `0x86453A26` stores each jumpjet's Phobos `CrashROT=`: the saved
-`JumpjetFlightParams.crash_rot` replaces the stock `0x2D00` per-frame crash
-spin when it is non-negative. The ore-spawner writer `0xCD11912E` and every
-older save lack it; conversion reads `-1`, so those jumpjets keep the stock
-spin. New saves preserve the value across load.
+Layout `0x973C000F` combines the Phobos PipScale house weed store with each
+jumpjet's `CrashROT=`: the saved `JumpjetFlightParams.crash_rot` replaces the
+stock `0x2D00` per-frame crash spin when it is non-negative. The PipScale
+writer `0xB79B9874`, the ore-spawner writer `0xCD11912E` and every older save
+lack it; conversion reads `-1`, so those jumpjets keep the stock spin. New
+saves preserve both the weed store and the crash rotation across load.
 
 Run the menu and compatibility tests with this command.
 
