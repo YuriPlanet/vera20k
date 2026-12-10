@@ -2197,3 +2197,14 @@ mod tests {
         );
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+impl OccupancyGrid {
+    /// [`Self::validate_memberships`] for a fixture's closing check.
+    pub fn validate_memberships_for_test(
+        &self,
+        entities: &crate::sim::entity_store::EntityStore,
+    ) -> Result<(), String> {
+        self.validate_memberships(entities)
+    }
+}

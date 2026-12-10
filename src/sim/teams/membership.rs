@@ -253,6 +253,18 @@ pub(crate) fn flash_teams_of_type(
     }
 }
 
+impl Simulation {
+    /// [`flash_teams_of_type`] over this world.
+    pub fn flash_teams_of_type(&mut self, team_type: InternedId, frames: i32) {
+        flash_teams_of_type(
+            &mut self.substrate.entities,
+            &*self.team_script_vm,
+            team_type,
+            frames,
+        )
+    }
+}
+
 /// `TeamClass::Add_Member @ 0x006EA500`'s store of the team's group on the
 /// member it linked (`0x006EA57C`).
 pub fn team_member_set_group(entities: &mut EntityStore, member: u64, group: i32) {

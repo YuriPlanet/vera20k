@@ -36,6 +36,7 @@ impl RuleSet {
         let mut buildings_checked: u32 = 0;
         for obj in self.object_list.iter_mut() {
             obj.project_silo_damage(art);
+            obj.project_refinery_use_normal_active_anim(art);
             // Resolve the art.ini section: use Image= override if present,
             // otherwise fall back to the object ID itself.
             let art_key: &str = &obj.image;

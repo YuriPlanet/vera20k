@@ -1,5 +1,6 @@
 //! Script15/6ECE60 -> CoordinateAttack6EB490 -> ordinary spy entry/blackout.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::runtime::SimRuntime;
 use crate::sim::spy_infiltration::InfiltrationEffect;

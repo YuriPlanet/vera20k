@@ -327,10 +327,10 @@ fn building_discovery_updates_last_type_only_after_admission_outside_init() {
         let context = UninitContext::new(&rules);
         let returned = if integer(&row["scenario_init"]) == 2 {
             sim.with_object_placement_scope(|sim| {
-                sim.with_object_placement_scope(|sim| sim.discover_techno(id, viewer, context))
+                sim.with_object_placement_scope(|sim| sim.discover_techno_for_test(id, viewer, context))
             })
         } else {
-            sim.discover_techno(id, viewer, context)
+            sim.discover_techno_for_test(id, viewer, context)
         };
         assert_eq!(returned, integer(&row["returned"]) != 0, "{row}");
         assert_eq!(

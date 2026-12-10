@@ -7,6 +7,7 @@ use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::combat::Health;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::house_state::HouseState;
 use crate::sim::telemetry::{HousePopulation, TELEMETRY_SCHEMA_VERSION, TelemetrySnapshot};
 use crate::sim::world::Simulation;

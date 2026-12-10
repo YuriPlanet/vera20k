@@ -4486,3 +4486,26 @@ mod produced_total_tests {
         );
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+impl HouseState {
+    /// [`Self::initialize_scenario_parameters`] for a fixture's house.
+    pub fn initialize_scenario_parameters_for_test(
+        &mut self,
+        read: crate::map::houses::ScenarioHouseParameters,
+        campaign_player_difficulty: Option<HouseDifficulty>,
+        general: Option<&crate::rules::ruleset::GeneralRules>,
+    ) {
+        self.initialize_scenario_parameters(read, campaign_player_difficulty, general)
+    }
+
+    /// The house's team-creation state for a fixture to stage.
+    pub fn team_creation_mut_for_test(&mut self) -> &mut crate::sim::teams::HouseTeamCreation {
+        self.team_creation_mut()
+    }
+
+    /// [`Self::set_ai_triggers_active`] for a fixture's house.
+    pub fn set_ai_triggers_active_for_test(&mut self, active: bool) {
+        self.set_ai_triggers_active(active)
+    }
+}

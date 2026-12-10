@@ -77,7 +77,7 @@ pub use membership::{
     team_member_set_group, team_member_set_recruitable, team_member_stopped_cannot_fire,
     team_members_wake, team_release_members,
 };
-pub(crate) use membership::{flash_teams_of_type, leave_team, suspend_teams_for_base_defense};
+pub(crate) use membership::{leave_team, suspend_teams_for_base_defense};
 pub use membership::team_remove_member;
 pub use saved::SavedTeams;
 

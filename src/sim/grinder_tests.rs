@@ -2,6 +2,7 @@
 //! Expected control flow comes from4DFA70,6E9DF9,4D4CB0,51973C; numeric
 //! distance/refund/RNG kernels retain their existing native comparisons.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::art_data::ArtRegistry;
 use crate::rules::ini_parser::IniFile;

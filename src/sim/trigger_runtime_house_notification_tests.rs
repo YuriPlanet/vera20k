@@ -238,7 +238,7 @@ fn discovered_house_event_runs_from_real_discovery_poll_and_saved_notification()
 
     // TechnoDiscovered6F4A25 writes the object's owner, independently of
     // the Trigger's incoming House0. No new discovery writer is introduced.
-    assert!(sim.discover_techno(
+    assert!(sim.discover_techno_for_test(
         building,
         houses[0],
         crate::sim::world::UninitContext::new(&rules)

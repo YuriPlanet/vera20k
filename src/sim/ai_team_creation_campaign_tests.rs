@@ -1,4 +1,5 @@
 //! Campaign House team selection through its production recruitment and script owners.
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;
@@ -7,9 +8,6 @@ use crate::sim::house_state::HouseState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioGameMode;
 use crate::sim::snapshot::GameSnapshot;
-use crate::sim::team_script_vm::create_team;
-use crate::sim::team_script_vm::team_add_member;
-use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::intern_rule_type_ids;
 
@@ -30,16 +28,10 @@ fn campaign(difficulty: i32) -> (Simulation, RuleSet, InternedId, InternedId) {
     let registry = TeamAiIniRegistry::from_sources(&fixed, &map, RulePolicy::stock_campaign());
     let mut sim = Simulation::with_seed(0xA11CE);
     crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-    intern_rule_type_ids(&mut sim.interner, &rules);
+    intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
     sim.resolve_type_handles(&rules);
-    install_team_ai_registry(
-        &mut sim.interner,
-        sim.team_script_vm.vm_mut(),
-        &mut sim.trigger_runtime,
-        &registry,
-        &rules,
-    );
-    sim.session
+    sim.install_team_ai_registry(&registry, &rules);
+    sim.session_mut_for_test()
         .initialize_campaign_startup(
             difficulty,
             1,
@@ -49,11 +41,11 @@ fn campaign(difficulty: i32) -> (Simulation, RuleSet, InternedId, InternedId) {
             None,
         )
         .unwrap();
-    let owner = sim.interner.intern("Computer");
+    let owner = sim.interner_mut_for_test().intern("Computer");
     let mut house = HouseState::new(owner, 0, None, false, 0, 10);
-    house.set_ai_triggers_active(true);
-    sim.houses.register(house);
-    let team_type = sim.interner.get("TT").unwrap();
+    house.set_ai_triggers_active_for_test(true);
+    sim.houses_mut_for_test().register(house);
+    let team_type = sim.interner().get("TT").unwrap();
     (sim, rules, owner, team_type)
 }
 
@@ -63,29 +55,31 @@ fn campaign_trigger_difficulty_uses_the_scenario_row() {
     easy.spawn_object("E1", "Computer", 10, 10, 0, &rules)
         .unwrap();
     let trigger = easy
-        .team_script_vm
+        .team_script_vm()
         .vm()
         .ai_triggers_in_order()
         .next()
         .unwrap()
-        .0;
+        .0
+        .clone();
+    let trigger = &trigger;
     let eligible = |sim: &Simulation, rules: &RuleSet, owner, trigger: &TeamAiTriggerDefinition| {
-        let admission = AiTriggerAdmission::resolve(&sim.session, &sim.houses[&owner]);
+        let admission = AiTriggerAdmission::resolve(sim.session(), &sim.houses()[&owner]);
         is_eligible(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            sim.team_script_vm.vm(),
-            &sim.houses,
-            sim.map.zone_grid.as_ref(),
-            sim.map.resolved_terrain.as_ref(),
-            &sim.power_states,
-            &sim.super_weapons,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
+            sim.entities(),
+            sim.interner(),
+            sim.type_tech_levels(),
+            sim.production(),
+            sim.session(),
+            sim.debug_tools(),
+            sim.team_script_vm().vm(),
+            sim.houses(),
+            sim.zone_grid(),
+            sim.resolved_terrain(),
+            sim.power_states(),
+            sim.super_weapon_store(),
+            sim.trigger_runtime(),
+            sim.ext_modules(),
             rules,
             trigger,
             owner,
@@ -97,21 +91,22 @@ fn campaign_trigger_difficulty_uses_the_scenario_row() {
     assert!(eligible(&easy, &rules, owner, trigger));
 
     let policy = RulePolicy::stock_campaign().with_uses_house_team_rules(true);
-    easy.session
+    easy.session_mut_for_test()
         .install_admission(ScenarioGameMode::Campaign, None, policy);
-    let admission = AiTriggerAdmission::resolve(&easy.session, &easy.houses[&owner]);
+    let admission = AiTriggerAdmission::resolve(easy.session(), &easy.houses()[&owner]);
     assert!(admission.uses_house_team_rules);
     assert_eq!(admission.difficulty, 1, "the House remains on Normal");
     assert!(!eligible(&easy, &rules, owner, trigger));
 
-    easy.session.set_game_mode(ScenarioGameMode::Skirmish);
+    easy.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Skirmish);
     assert!(!eligible(&easy, &rules, owner, trigger));
 
     let (mut hard, rules, owner, _) = campaign(2);
     hard.spawn_object("E1", "Computer", 10, 10, 0, &rules)
         .unwrap();
     let trigger = hard
-        .team_script_vm
+        .team_script_vm()
         .vm()
         .ai_triggers_in_order()
         .next()
@@ -127,7 +122,7 @@ fn campaign_without_a_factory_creates_recruits_and_finishes_after_reload() {
         .map(|(x, y)| sim.spawn_object("E1", "Computer", x, y, 0, &rules).unwrap());
     sim.advance_tick(&[], Some(&rules), None, None, 67);
     assert!(
-        sim.team_script_vm
+        sim.team_script_vm()
             .vm()
             .first_team_of_type(team_type)
             .is_none(),
@@ -135,22 +130,22 @@ fn campaign_without_a_factory_creates_recruits_and_finishes_after_reload() {
     );
     sim.advance_tick(&[], Some(&rules), None, None, 67);
     let team = sim
-        .team_script_vm
+        .team_script_vm()
         .vm()
         .first_team_of_type(team_type)
         .unwrap_or_else(|| {
             panic!(
                 "no campaign team at frame {}: {:?}",
-                sim.session.binary_frame(),
-                sim.houses[&owner].team_creation()
+                sim.session().binary_frame(),
+                sim.houses()[&owner].team_creation()
             )
         });
     let team_id = team.id();
     assert_eq!(team.member_count(), 0, "House creates after the Team rung");
-    assert_eq!(sim.houses[&owner].team_creation().timer().duration(), 120);
+    assert_eq!(sim.houses()[&owner].team_creation().timer().duration(), 120);
     sim.advance_tick(&[], Some(&rules), None, None, 67);
     assert_eq!(
-        sim.team_script_vm
+        sim.team_script_vm()
             .vm()
             .team(team_id)
             .unwrap()
@@ -159,19 +154,19 @@ fn campaign_without_a_factory_creates_recruits_and_finishes_after_reload() {
     );
 
     let bytes = GameSnapshot::save_validated(&sim, 0, 0, "campaign_ai", 0);
-    let mut loaded = GameSnapshot::load_validated(&bytes, 0, 0, sim.session.map_name())
+    let mut loaded = GameSnapshot::load_validated(&bytes, 0, 0, sim.session().map_name())
         .unwrap()
         .sim;
     loaded.restore_after_snapshot_load().unwrap();
     crate::sim::arena_fixture::flat_ground(&mut loaded, &rules);
     // Native load resets Scenario RNG and discards active planning tokens
     // (ClearScene6370B0 / TechnoLoad70BF79); apply both to the control.
-    sim.scenario_rng = SimRng::new(0);
-    sim.reset_planning_after_player_load();
+    *sim.scenario_rng_mut_for_test() = SimRng::new(0);
+    sim.reset_planning_after_player_load_for_test();
     assert_eq!(sim.state_hash(), loaded.state_hash());
     let mut formed = false;
     for _ in 0..40 {
-        if let Some(team) = loaded.team_script_vm.vm().team(team_id) {
+        if let Some(team) = loaded.team_script_vm().vm().team(team_id) {
             formed |= team.formed() && team.member_count() == 2;
         }
         sim.advance_tick(&[], Some(&rules), None, None, 67);
@@ -180,11 +175,11 @@ fn campaign_without_a_factory_creates_recruits_and_finishes_after_reload() {
     }
     assert!(formed, "the selected team recruits both preplaced E1");
     assert!(
-        loaded.team_script_vm.vm().team(team_id).is_none(),
+        loaded.team_script_vm().vm().team(team_id).is_none(),
         "script ends"
     );
     for member in members {
-        assert_eq!(loaded.team_script_vm.vm().team_for_member(member), None);
+        assert_eq!(loaded.team_script_vm().vm().team_for_member(member), None);
     }
 }
 
@@ -196,104 +191,57 @@ fn campaign_recruitment_fallback_checks_autocreate_flags_and_team_identity() {
         .unwrap();
     let admitted = |sim: &Simulation| {
         factories_admit(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            sim.team_script_vm.vm(),
-            &sim.houses,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
+            sim.entities(),
+            sim.interner(),
+            sim.type_tech_levels(),
+            sim.production(),
+            sim.session(),
+            sim.debug_tools(),
+            sim.team_script_vm().vm(),
+            sim.houses(),
+            sim.trigger_runtime(),
+            sim.ext_modules(),
             &rules,
-            sim.team_script_vm
+            sim.team_script_vm()
                 .vm()
                 .team_type_definition(team_type)
                 .unwrap(),
             owner,
-            !sim.session.rule_policy().uses_house_team_rules(),
+            !sim.session().rule_policy().uses_house_team_rules(),
         )
     };
     assert!(
         admitted(&sim),
         "one recruit suffices even for a two-member entry"
     );
-    sim.session.set_game_mode(ScenarioGameMode::Skirmish);
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Skirmish);
     assert!(!admitted(&sim));
 
     let policy = RulePolicy::stock_multiplayer().with_uses_house_team_rules(false);
-    sim.session
+    sim.session_mut_for_test()
         .install_admission(ScenarioGameMode::Skirmish, None, policy);
     assert!(admitted(&sim));
-    sim.session.set_game_mode(ScenarioGameMode::Campaign);
-    sim.substrate
-        .entities
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Campaign);
+    sim.entities_mut_for_test()
         .get_mut(member)
         .unwrap()
-        .seldom
-        .base_defense_response
-        .author_recruitable(false, true);
+        .author_recruitable_for_test(false, true);
     assert!(
         !admitted(&sim),
         "non-Autocreate requires the map recruit flag"
     );
-    sim.team_script_vm.vm_mut().mark_autocreate(team_type);
+    sim.team_script_vm_mut().vm_mut().mark_autocreate(team_type);
     assert!(admitted(&sim));
-    sim.substrate
-        .entities
-        .get_mut(member)
-        .unwrap()
-        .seldom
-        .base_defense_response
-        .set_team_recruitable(false);
+    crate::sim::teams::team_member_set_recruitable(sim.entities_mut_for_test(), member, false);
     assert!(!admitted(&sim), "Autocreate requires the team recruit flag");
-    sim.substrate
-        .entities
+    sim.entities_mut_for_test()
         .get_mut(member)
         .unwrap()
-        .seldom
-        .base_defense_response
-        .author_recruitable(true, true);
-    let team = create_team(
-        sim.object_placement_scope_depth(),
-        &sim.interner,
-        &sim.session,
-        &mut sim.scenario_rng,
-        sim.team_script_vm.vm_mut(),
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        &mut sim.trigger_runtime,
-        team_type,
-        Some(owner),
-        &rules,
-    )
-    .unwrap();
-    assert!(team_add_member(
-        sim.playfield_bounds(),
-        &sim.substrate.occupancy,
-        &sim.substrate.raw_cell_occupation,
-        &mut sim.substrate.entities, &mut sim.substrate.slave_managers,
-        &mut sim.substrate.call_follow_ups,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.object_placement_scope,
-        &sim.fog,
-        &sim.house_alliances,
-        sim.team_script_vm.vm_mut(),
-        &sim.houses,
-        &sim.map,
-        &sim.ares_firestorm,
-        &mut sim.trigger_runtime,
-        team,
-        member,
-        false,
-        &rules
-    ));
+        .author_recruitable_for_test(true, true);
+    let team = sim.create_team(team_type, Some(owner), &rules).unwrap();
+    assert!(sim.team_add_member(team, member, false, &rules));
     assert!(
         !admitted(&sim),
         "an existing team of the same type is no source"
@@ -333,42 +281,36 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
         &rules,
         Some(&map.ini),
     );
-    install_team_ai_registry(
-        &mut sim.interner,
-        sim.team_script_vm.vm_mut(),
-        &mut sim.trigger_runtime,
-        &registry,
-        &rules,
-    );
+    sim.install_team_ai_registry(&registry, &rules);
     let owner = house_by_country_index(
-        &sim.interner,
-        &sim.houses,
+        sim.interner(),
+        sim.houses(),
         rules.country_index("BadGuy1").unwrap(),
         &rules,
     )
     .unwrap();
-    let owner_name = sim.interner.resolve(owner).to_owned();
-    let team_type_id = sim.interner.get("090E667C").unwrap();
+    let owner_name = sim.interner().resolve(owner).to_owned();
+    let team_type_id = sim.interner().get("090E667C").unwrap();
     let team_type = sim
-        .team_script_vm
+        .team_script_vm()
         .vm()
         .team_type_definition(team_type_id)
         .unwrap();
     assert!(!factories_admit(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        sim.team_script_vm.vm(),
-        &sim.houses,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
+        sim.entities(),
+        sim.interner(),
+        sim.type_tech_levels(),
+        sim.production(),
+        sim.session(),
+        sim.debug_tools(),
+        sim.team_script_vm().vm(),
+        sim.houses(),
+        sim.trigger_runtime(),
+        sim.ext_modules(),
         &rules,
         team_type,
         owner,
-        !sim.session.rule_policy().uses_house_team_rules(),
+        !sim.session().rule_policy().uses_house_team_rules(),
     ));
     // The ordinary factory arm, using the stock map's country and complete
     // campaign rules/AI passes; this controlled arena does not play ALL05.
@@ -377,25 +319,25 @@ fn retail_all05_initiate_team_accepts_its_campaign_barracks() {
     sim.spawn_object("YABRCK", &owner_name, 14, 8, 0, &rules)
         .unwrap();
     let team_type = sim
-        .team_script_vm
+        .team_script_vm()
         .vm()
         .team_type_definition(team_type_id)
         .unwrap();
     assert!(factories_admit(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        sim.team_script_vm.vm(),
-        &sim.houses,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
+        sim.entities(),
+        sim.interner(),
+        sim.type_tech_levels(),
+        sim.production(),
+        sim.session(),
+        sim.debug_tools(),
+        sim.team_script_vm().vm(),
+        sim.houses(),
+        sim.trigger_runtime(),
+        sim.ext_modules(),
         &rules,
         team_type,
         owner,
-        !sim.session.rule_policy().uses_house_team_rules(),
+        !sim.session().rule_policy().uses_house_team_rules(),
     ));
 }
 
@@ -426,42 +368,36 @@ fn ares_team_factory_admission_honours_the_entry_count_build_limit() {
         );
         let mut sim = Simulation::with_seed(0x50965E);
         crate::sim::arena_fixture::flat_ground(&mut sim, &rules);
-        intern_rule_type_ids(&mut sim.interner, &rules);
+        intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
         sim.resolve_type_handles(&rules);
-        install_team_ai_registry(
-            &mut sim.interner,
-            sim.team_script_vm.vm_mut(),
-            &mut sim.trigger_runtime,
-            &registry,
-            &rules,
-        );
-        let owner = sim.interner.intern("Computer");
-        let country = sim.interner.intern("C0");
-        sim.houses
+        sim.install_team_ai_registry(&registry, &rules);
+        let owner = sim.interner_mut_for_test().intern("Computer");
+        let country = sim.interner_mut_for_test().intern("C0");
+        sim.houses_mut_for_test()
             .register(HouseState::new(owner, 0, Some(country), false, 0, 10));
         sim.spawn_object("BARR", "Computer", 10, 10, 0, &rules)
             .unwrap();
-        let team_type = sim.interner.get("TT").unwrap();
+        let team_type = sim.interner().get("TT").unwrap();
         let team_type = sim
-            .team_script_vm
+            .team_script_vm()
             .vm()
             .team_type_definition(team_type)
             .unwrap();
         factories_admit(
-            &sim.substrate.entities,
-            &sim.interner,
-            &sim.type_tech_levels,
-            &sim.production,
-            &sim.session,
-            &sim.debug_tools,
-            sim.team_script_vm.vm(),
-            &sim.houses,
-            &sim.trigger_runtime,
-            &sim.ext_modules,
+            sim.entities(),
+            sim.interner(),
+            sim.type_tech_levels(),
+            sim.production(),
+            sim.session(),
+            sim.debug_tools(),
+            sim.team_script_vm().vm(),
+            sim.houses(),
+            sim.trigger_runtime(),
+            sim.ext_modules(),
             &rules,
             team_type,
             owner,
-            !sim.session.rule_policy().uses_house_team_rules(),
+            !sim.session().rule_policy().uses_house_team_rules(),
         )
     };
     assert!(!admitted("no,no,no"));

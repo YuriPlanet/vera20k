@@ -2,6 +2,7 @@
 //! deferred delete queue, receiver fatal limbo and the smudge clearing a
 //! dying structure performs.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::team_script_vm::create_team;
 use crate::sim::team_script_vm::team_add_member;

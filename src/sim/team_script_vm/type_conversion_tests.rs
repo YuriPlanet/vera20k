@@ -1,11 +1,10 @@
 //! TeamClass_Update6E9443/Ares10039D7C through the production script step.
+use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::game_entity::update_ares_attach_effects;
-use crate::sim::world::building_spotlight;
 use crate::sim::world::intern_rule_type_ids;
-use crate::sim::world::take_looks;
 use crate::sim::world::{FrameEffects, Simulation};
 
 fn scene() -> (Simulation, RuleSet, u64, Vec<u64>) {
@@ -40,7 +39,7 @@ fn scene() -> (Simulation, RuleSet, u64, Vec<u64>) {
     };
     let rules = RuleSet::from_ini(&ini).unwrap();
     let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 19);
-    intern_rule_type_ids(&mut sim.interner, &rules);
+    intern_rule_type_ids(sim.interner_mut_for_test(), &rules);
     sim.resolve_type_handles(&rules);
     let members: Vec<_> = [("OLD", 10), ("FOOT", 12), ("BAD", 14)]
         .into_iter()
@@ -49,15 +48,13 @@ fn scene() -> (Simulation, RuleSet, u64, Vec<u64>) {
                 .unwrap()
         })
         .collect();
-    let actor = sim.substrate.entities.get_mut(members[0]).unwrap();
+    let actor = sim.entities_mut_for_test().get_mut(members[0]).unwrap();
     actor.health.set_for_test(50);
-    sim.substrate
-        .entities
+    sim.entities_mut_for_test()
         .estimated_health_mut_for_test(members[0])
         .unwrap()
         .reset(7);
-    sim.substrate
-        .entities
+    sim.entities_mut_for_test()
         .get_mut(members[1])
         .unwrap()
         .locomotor
@@ -66,7 +63,7 @@ fn scene() -> (Simulation, RuleSet, u64, Vec<u64>) {
         .power_off();
     let owner = sim.intern("Americans");
     let script = sim.intern("CONVERSION");
-    sim.team_script_vm
+    sim.team_script_vm_mut()
         .vm_mut()
         .register_script(TeamScriptDefinition {
             id: script,
@@ -83,7 +80,7 @@ fn scene() -> (Simulation, RuleSet, u64, Vec<u64>) {
             ],
         });
     let team = sim
-        .team_script_vm
+        .team_script_vm_mut()
         .vm_mut()
         .create_team(owner, script, members.clone(), 0);
     (sim, rules, team, members)
@@ -103,48 +100,22 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         )
         .unwrap(),
     ];
-    sim.substrate.update_miner(members[0], |record| {
+    sim.update_miner_for_test(members[0], |record| {
         record.set_cargo_for_test(cargo.clone())
     });
-    update_ares_attach_effects(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.building_upgrade_art_names,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &sim.power_states,
-        &mut sim.alpha_shapes,
-        members[1],
-        &rules,
-    );
+    sim.update_ares_attach_effects_for_test(members[1], &rules);
     assert_eq!(
         sim.entities()
             .get(members[1])
             .unwrap()
-            .firepower_multiplier(),
+            .firepower_multiplier_for_test(),
         NativeF64Bits::from_bits(2.0_f64.to_bits()),
     );
     let count = sim.entities().len();
-    take_looks(&mut sim.substrate.entities, &mut sim.substrate.anims);
+    sim.take_looks();
     sim.team_step_script(team, &rules, None, &mut FrameEffects::empty());
     assert_eq!(
-        take_looks(&mut sim.substrate.entities, &mut sim.substrate.anims).entities,
+        sim.take_looks().entities,
         crate::sim::Touched::Ids(members[..2].to_vec()),
         "new models must reach atlas refresh without an entity spawn"
     );
@@ -153,12 +124,12 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         count,
         "same instances, not replacements"
     );
-    let state = sim.team_script_vm.vm().team(team).unwrap();
+    let state = sim.team_script_vm().vm().team(team).unwrap();
     assert_eq!(state.members().collect::<Vec<_>>(), members);
     assert!(state.advance_pending());
     assert_eq!(state.cursor(), 0);
     let actor = sim.entities().get(members[0]).unwrap();
-    assert_eq!(sim.interner.resolve(actor.type_ref()), "NEW");
+    assert_eq!(sim.interner().resolve(actor.type_ref()), "NEW");
     assert_eq!(
         (
             actor.health.current(),
@@ -189,7 +160,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         2 << 8
     );
     let foot = sim.entities().get(members[1]).unwrap();
-    assert_eq!(sim.interner.resolve(foot.type_ref()), "FOOT2");
+    assert_eq!(sim.interner().resolve(foot.type_ref()), "FOOT2");
     assert!(
         !foot.locomotor.as_ref().unwrap().is_powered(),
         "equal CLSIDs retain the instance"
@@ -200,105 +171,27 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         "not Infantry constructor ROT127"
     );
     assert!(foot.barrel_facing.is_none(), "no phantom turret");
-    assert_eq!(foot.firepower_multiplier(), NativeF64Bits::ONE);
-    update_ares_attach_effects(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.building_upgrade_art_names,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &sim.power_states,
-        &mut sim.alpha_shapes,
-        members[1],
-        &rules,
-    );
+    assert_eq!(foot.firepower_multiplier_for_test(), NativeF64Bits::ONE);
+    sim.update_ares_attach_effects_for_test(members[1], &rules);
     assert_eq!(
         sim.entities()
             .get(members[1])
             .unwrap()
-            .firepower_multiplier(),
+            .firepower_multiplier_for_test(),
         NativeF64Bits::ONE,
         "conversion retains the initial-delay sentinel until the new type's first visit",
     );
-    update_ares_attach_effects(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.building_upgrade_art_names,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &sim.power_states,
-        &mut sim.alpha_shapes,
-        members[1],
-        &rules,
-    );
-    update_ares_attach_effects(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.building_upgrade_art_names,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &mut sim.expiry_listeners,
-        &mut sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.map.overlay_grid,
-        &mut sim.map.smudge_grid,
-        &mut sim.dirty_cells,
-        &sim.power_states,
-        &mut sim.alpha_shapes,
-        members[1],
-        &rules,
-    );
+    sim.update_ares_attach_effects_for_test(members[1], &rules);
+    sim.update_ares_attach_effects_for_test(members[1], &rules);
     assert_eq!(
         sim.entities()
             .get(members[1])
             .unwrap()
-            .firepower_multiplier(),
+            .firepower_multiplier_for_test(),
         NativeF64Bits::from_bits(3.0_f64.to_bits()),
     );
     assert_eq!(
-        sim.interner
+        sim.interner()
             .resolve(sim.entities().get(members[2]).unwrap().type_ref()),
         "BAD"
     );
@@ -307,9 +200,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         .entities()
         .get(foot_id)
         .unwrap()
-        .building
-        .building_light
-        .light()
+        .building_light_for_test()
         .unwrap();
     let visit = |sim: &mut Simulation, id| {
         sim.object_ai_visit_one(
@@ -319,107 +210,41 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         );
     };
     visit(&mut sim, light_id);
-    let before_turn = building_spotlight(
-        &sim.substrate.entities,
-        &sim.substrate.spotlights,
-        &sim.interner,
-        &sim.fog,
-        sim.map.resolved_terrain.as_ref(),
-        &sim.power_states,
-        sim.session.binary_frame(),
-        light_id,
-        None,
-        &rules,
-    )
-    .unwrap();
+    let before_turn = sim.building_spotlight(light_id, None, &rules).unwrap();
     assert_eq!(before_turn.glow_flags, 4);
     sim.detach_all_pointer_expired(foot_id, &rules, &mut FrameEffects::empty());
     assert!(
-        building_spotlight(
-            &sim.substrate.entities,
-            &sim.substrate.spotlights,
-            &sim.interner,
-            &sim.fog,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.power_states,
-            sim.session.binary_frame(),
-            light_id,
-            None,
-            &rules
-        )
-        .is_some(),
+        sim.building_spotlight(light_id, None, &rules).is_some(),
         "cloak-style detach retains the light's parent"
     );
-    let frame = sim.session.binary_frame();
+    let frame = sim.session().binary_frame();
     let old_cloak = sim
-        .substrate
-        .entities
+        .entities_mut_for_test()
         .get_mut(foot_id)
         .unwrap()
-        .take_cloak();
+        .take_cloak_for_test();
     let mut cloaked = crate::sim::cloak_disguise::CloakRuntime::new(frame as i32);
     cloaked.establish_unlimbo_fully_cloaked();
-    sim.substrate
-        .entities
+    sim.entities_mut_for_test()
         .get_mut(foot_id)
         .unwrap()
         .install_cloak(Some(Box::new(cloaked)));
     assert!(
-        building_spotlight(
-            &sim.substrate.entities,
-            &sim.substrate.spotlights,
-            &sim.interner,
-            &sim.fog,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.power_states,
-            sim.session.binary_frame(),
-            light_id,
-            None,
-            &rules
-        )
-        .is_none(),
+        sim.building_spotlight(light_id, None, &rules).is_none(),
         "cloaked parent suppresses drawing without deleting its light"
     );
-    sim.substrate
-        .entities
+    sim.entities_mut_for_test()
         .get_mut(foot_id)
         .unwrap()
         .install_cloak(old_cloak);
-    assert!(
-        building_spotlight(
-            &sim.substrate.entities,
-            &sim.substrate.spotlights,
-            &sim.interner,
-            &sim.fog,
-            sim.map.resolved_terrain.as_ref(),
-            &sim.power_states,
-            sim.session.binary_frame(),
-            light_id,
-            None,
-            &rules
-        )
-        .is_some()
-    );
-    sim.substrate
-        .entities
+    assert!(sim.building_spotlight(light_id, None, &rules).is_some());
+    sim.entities_mut_for_test()
         .get_mut(foot_id)
         .unwrap()
         .body_facing
         .snap(0x4000, frame);
     visit(&mut sim, light_id);
-    let after_turn = building_spotlight(
-        &sim.substrate.entities,
-        &sim.substrate.spotlights,
-        &sim.interner,
-        &sim.fog,
-        sim.map.resolved_terrain.as_ref(),
-        &sim.power_states,
-        sim.session.binary_frame(),
-        light_id,
-        None,
-        &rules,
-    )
-    .unwrap();
+    let after_turn = sim.building_spotlight(light_id, None, &rules).unwrap();
     assert_ne!(
         before_turn.coord, after_turn.coord,
         "the existing light follows the Foot's facing"
@@ -429,18 +254,18 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
     )
     .z;
     assert_eq!(after_turn.beam_origin[2], actor_z + 650);
-    let owner = sim.interner.get("Americans").unwrap();
-    let tracking = sim.houses.get(&owner).unwrap().tracking();
+    let owner = sim.interner().get("Americans").unwrap();
+    let tracking = sim.houses().get(&owner).unwrap().tracking();
     assert_eq!(
-        tracking.owned_count(EntityCategory::Unit, sim.interner.get("OLD").unwrap()),
+        tracking.owned_count_for_test(EntityCategory::Unit, sim.interner().get("OLD").unwrap()),
         0
     );
     assert_eq!(
-        tracking.owned_count(EntityCategory::Unit, sim.interner.get("NEW").unwrap()),
+        tracking.owned_count_for_test(EntityCategory::Unit, sim.interner().get("NEW").unwrap()),
         1
     );
     assert_eq!(
-        tracking.active_count(EntityCategory::Unit, sim.interner.get("NEW").unwrap()),
+        tracking.active_count(EntityCategory::Unit, sim.interner().get("NEW").unwrap()),
         1
     );
     let saved = crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "conversion", 0);
@@ -456,68 +281,45 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
             .entities()
             .get(foot_id)
             .unwrap()
-            .building
-            .building_light
-            .light(),
+            .building_light_for_test(),
         Some(light_id)
     );
     assert!(
-        building_spotlight(
-            &restored.substrate.entities,
-            &restored.substrate.spotlights,
-            &restored.interner,
-            &restored.fog,
-            restored.map.resolved_terrain.as_ref(),
-            &restored.power_states,
-            restored.session.binary_frame(),
-            light_id,
-            None,
-            &rules
-        )
-        .is_some()
+        restored
+            .building_spotlight(light_id, None, &rules)
+            .is_some()
     );
-    restored.techno_deactivate(foot_id, &rules, &mut FrameEffects::empty());
+    restored.techno_deactivate_for_test(foot_id, &rules, &mut FrameEffects::empty());
     assert!(
         restored
             .entities()
             .get(foot_id)
             .unwrap()
-            .building
-            .building_light
-            .light()
+            .building_light_for_test()
             .is_none()
     );
     assert!(
-        building_spotlight(
-            &restored.substrate.entities,
-            &restored.substrate.spotlights,
-            &restored.interner,
-            &restored.fog,
-            restored.map.resolved_terrain.as_ref(),
-            &restored.power_states,
-            restored.session.binary_frame(),
-            light_id,
-            None,
-            &rules
-        )
-        .is_none()
+        restored
+            .building_spotlight(light_id, None, &rules)
+            .is_none()
     );
-    restored.techno_reactivate(foot_id, &rules);
+    restored.techno_reactivate_for_test(foot_id, &rules);
     restored.apply_call_follow_ups(&rules, &mut FrameEffects::empty());
     let recreated = restored
         .entities()
         .get(foot_id)
         .unwrap()
-        .building
-        .building_light
-        .light()
+        .building_light_for_test()
         .unwrap();
     assert_ne!(recreated, light_id);
     restored.team_step_script(team, &rules, None, &mut FrameEffects::empty());
-    assert_eq!(restored.team_script_vm.vm().team(team).unwrap().cursor(), 1);
+    assert_eq!(
+        restored.team_script_vm().vm().team(team).unwrap().cursor(),
+        1
+    );
     assert_eq!(
         restored
-            .team_script_vm
+            .team_script_vm()
             .vm()
             .team_for_member(members[0])
             .map(|(team, _)| team),
@@ -525,25 +327,15 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
     );
     assert_eq!(
         restored
-            .interner
+            .interner()
             .resolve(restored.entities().get(members[0]).unwrap().type_ref()),
         "NEW"
     );
     restored.techno_limbo_with_rules(foot_id, &rules);
     assert!(
-        building_spotlight(
-            &restored.substrate.entities,
-            &restored.substrate.spotlights,
-            &restored.interner,
-            &restored.fog,
-            restored.map.resolved_terrain.as_ref(),
-            &restored.power_states,
-            restored.session.binary_frame(),
-            recreated,
-            None,
-            &rules
-        )
-        .is_none()
+        restored
+            .building_spotlight(recreated, None, &rules)
+            .is_none()
     );
     let fresh = restored
         .spawn_object_at_height("FOOT2", "Americans", 16, 12, 0, 0, &rules)
@@ -553,9 +345,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
             .entities()
             .get(fresh)
             .unwrap()
-            .building
-            .building_light
-            .light()
+            .building_light_for_test()
             .is_some(),
         "normal Foot placement uses the same light constructor"
     );
@@ -566,21 +356,21 @@ fn a_stock_game_keeps_script68_inert_without_type_or_count_writes() {
     let (mut sim, rules, team, members) = scene();
     sim.team_step_script(team, &rules, None, &mut FrameEffects::empty());
     assert_eq!(
-        sim.interner
+        sim.interner()
             .resolve(sim.entities().get(members[0]).unwrap().type_ref()),
         "OLD"
     );
     assert_eq!(sim.entities().get(members[0]).unwrap().health.current(), 50);
-    let state = sim.team_script_vm.vm().team(team).unwrap();
+    let state = sim.team_script_vm().vm().team(team).unwrap();
     assert_eq!(state.cursor(), 0);
     assert!(!state.advance_pending());
-    let owner = sim.interner.get("Americans").unwrap();
+    let owner = sim.interner().get("Americans").unwrap();
     assert_eq!(
-        sim.houses
+        sim.houses()
             .get(&owner)
             .unwrap()
             .tracking()
-            .owned_count(EntityCategory::Unit, sim.interner.get("OLD").unwrap()),
+            .owned_count_for_test(EntityCategory::Unit, sim.interner().get("OLD").unwrap()),
         1
     );
     let foot = sim
@@ -590,9 +380,7 @@ fn a_stock_game_keeps_script68_inert_without_type_or_count_writes() {
         sim.entities()
             .get(foot)
             .unwrap()
-            .building
-            .building_light
-            .light()
+            .building_light_for_test()
             .is_none(),
         "stock Foot ignores HasSpotlight"
     );

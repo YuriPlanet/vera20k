@@ -4,6 +4,7 @@
 //! Rust regression tests of the response and the war-factory return through
 //! the production receiver on retail rules.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::unit_damage_response::{CrushCharge, crush_distance};
 use crate::rules::retail_ini_fixture::retail_unlayered_rules;
 use crate::rules::ruleset::RuleSet;

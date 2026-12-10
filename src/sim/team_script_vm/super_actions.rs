@@ -41,6 +41,8 @@
 //! [`Simulation::team_assign_mission_target`]'s, and the recharge restarts
 //! and launch effects are Fire_SW's (`superweapon/fire.rs`).
 
+use crate::sim::team_script_vm::passes::SimTeamCoordinateMove;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::superweapon_type::SuperWeaponKind;
@@ -75,18 +77,58 @@ enum SuperStep {
 
 /// Only destination selection differs between the two native Chronosphere
 /// actions. The common path owns readiness, paired firing and completion.
-pub(super) enum ChronoshiftTarget {
+pub(crate) enum ChronoshiftTarget {
     Building(i32),
     Quarry(i32),
 }
 
-impl Simulation {
+/// The superweapon actions over the world.
+pub(crate) trait SimTeamSuperActions {
+    fn team_action_iron_curtain(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_chronoshift(
+        &mut self,
+        team_id: u64,
+        destination: ChronoshiftTarget,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_ares_iron_curtain(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_fire_super(
+        &mut self,
+        owner: InternedId,
+        kind: SuperWeaponKind,
+        cell: (i16, i16),
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+}
+
+impl SimTeamSuperActions for Simulation {
     /// Script action 55 (`0x006EFC70`): the leader's house fires its first
     /// Iron Curtain (`Type=` 1) at the cell of the team's centre once
     /// [`Self::team_super_step`] allows, then the action finishes. It also
     /// finishes without members or such a Super, and waits while the Super
     /// nearly has its charge.
-    pub(super) fn team_action_iron_curtain(
+    fn team_action_iron_curtain(
         &mut self,
         team_id: u64,
         argument: i32,
@@ -164,7 +206,7 @@ impl Simulation {
     /// 0x006E9050`). The action then finishes, target or not. It also
     /// finishes without members, a Chronosphere or a Chrono Warp, and waits
     /// while the Chronosphere nearly has its charge.
-    pub(super) fn team_action_chronoshift(
+    fn team_action_chronoshift(
         &mut self,
         team_id: u64,
         destination: ChronoshiftTarget,
@@ -267,50 +309,7 @@ impl Simulation {
             team.advance_pending = true;
         }
     }
-}
 
-/// The test all three actions put to the Super they check
-/// (`0x006EFD46..0x006EFE4F`, `0x006EFF3A..0x006F011B`, `0x006F01ED..0x006F020A` and
-/// `0x006F032B..0x006F039C`): charged (`+0x6F`) with the house's power
-/// ratio (`GetPowerRatio @ 0x004FCE30`, `FCOMP` with 1.0) not below one
-/// fires; otherwise a Super that is [`super_nearly_ready`] waits. game.exe's
-/// actions (`0x006BE0E6..0x006BE0EB` in action 55 `0x006BE010`, likewise
-/// `0x006BE1C0` and `0x006BE440`) fire a charged Super whatever the power.
-fn team_super_step(
-    interner: &StringInterner,
-    power_states: &PowerStates,
-    super_weapons: &SuperWeapons,
-    binary_frame: u32,
-    owner: InternedId,
-    type_name: &str,
-    rules: &RuleSet,
-) -> SuperStep {
-    let charged = interner
-        .get(type_name)
-        .and_then(|type_id| super_weapons.get(&owner)?.get(&type_id))
-        .is_some_and(|instance| instance.is_ready());
-    // A house without a power state has produced 0 of 0 drained: ratio 1.
-    let full_power = rules.ra2()
-        || power_states
-            .get(&owner)
-            .is_none_or(|power| power.has_full_power());
-    if charged && full_power {
-        SuperStep::Fire
-    } else if super_nearly_ready(
-        interner,
-        super_weapons,
-        binary_frame,
-        rules,
-        owner,
-        type_name,
-    ) {
-        SuperStep::Wait
-    } else {
-        SuperStep::Finish
-    }
-}
-
-impl Simulation {
     /// Ares's action 55 (hook 6EFC70, Ares.dll 1003A2F0 -> 10039EF0): the
     /// leader's House walks every SuperWeaponType whose `SW.AITargeting` is
     /// IronCurtain and whose `SW.Group` equals the argument. The first one
@@ -418,26 +417,7 @@ impl Simulation {
             team.advance_pending = true;
         }
     }
-}
 
-/// The cell of the team's centre (`+0x34`, its GetCoords over 256 toward
-/// zero), `None` without one (module residual).
-fn team_centre_cell(
-    entities: &EntityStore,
-    voxel_anims: &VoxelAnimStore,
-    terrain_objects: &TerrainObjectStore,
-    teams: &TeamScriptVm,
-    terrain: Option<&ResolvedTerrainGrid>,
-    team_id: u64,
-) -> Option<(i16, i16)> {
-    let zone = teams.teams.get(&team_id)?.zone?;
-    match team_target_cell_of_coord(entities, voxel_anims, terrain_objects, terrain, zone)? {
-        TeamTarget::Cell { x, y } => Some((x, y)),
-        TeamTarget::Object(_) => None,
-    }
-}
-
-impl Simulation {
     /// `Fire_SW(Type=, &cell)` (`0x006EFDB4`, `0x006F02B6`, `0x006F030D`):
     /// the actions pass the Super's `Type=` value where Fire_SW takes an
     /// index into the house's Supers, the `[SuperWeaponTypes]` entry at that
@@ -474,6 +454,64 @@ impl Simulation {
             crate::sim::superweapon::SuperWeaponTargetSource::Manual,
             selection,
         );
+    }
+}
+
+/// The test all three actions put to the Super they check
+/// (`0x006EFD46..0x006EFE4F`, `0x006EFF3A..0x006F011B`, `0x006F01ED..0x006F020A` and
+/// `0x006F032B..0x006F039C`): charged (`+0x6F`) with the house's power
+/// ratio (`GetPowerRatio @ 0x004FCE30`, `FCOMP` with 1.0) not below one
+/// fires; otherwise a Super that is [`super_nearly_ready`] waits. game.exe's
+/// actions (`0x006BE0E6..0x006BE0EB` in action 55 `0x006BE010`, likewise
+/// `0x006BE1C0` and `0x006BE440`) fire a charged Super whatever the power.
+fn team_super_step(
+    interner: &StringInterner,
+    power_states: &PowerStates,
+    super_weapons: &SuperWeapons,
+    binary_frame: u32,
+    owner: InternedId,
+    type_name: &str,
+    rules: &RuleSet,
+) -> SuperStep {
+    let charged = interner
+        .get(type_name)
+        .and_then(|type_id| super_weapons.get(&owner)?.get(&type_id))
+        .is_some_and(|instance| instance.is_ready());
+    // A house without a power state has produced 0 of 0 drained: ratio 1.
+    let full_power = rules.ra2()
+        || power_states
+            .get(&owner)
+            .is_none_or(|power| power.has_full_power());
+    if charged && full_power {
+        SuperStep::Fire
+    } else if super_nearly_ready(
+        interner,
+        super_weapons,
+        binary_frame,
+        rules,
+        owner,
+        type_name,
+    ) {
+        SuperStep::Wait
+    } else {
+        SuperStep::Finish
+    }
+}
+
+/// The cell of the team's centre (`+0x34`, its GetCoords over 256 toward
+/// zero), `None` without one (module residual).
+fn team_centre_cell(
+    entities: &EntityStore,
+    voxel_anims: &VoxelAnimStore,
+    terrain_objects: &TerrainObjectStore,
+    teams: &TeamScriptVm,
+    terrain: Option<&ResolvedTerrainGrid>,
+    team_id: u64,
+) -> Option<(i16, i16)> {
+    let zone = teams.teams.get(&team_id)?.zone?;
+    match team_target_cell_of_coord(entities, voxel_anims, terrain_objects, terrain, zone)? {
+        TeamTarget::Cell { x, y } => Some((x, y)),
+        TeamTarget::Object(_) => None,
     }
 }
 
