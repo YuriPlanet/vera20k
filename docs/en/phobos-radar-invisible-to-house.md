@@ -33,8 +33,8 @@ The value is a comma-separated list of houses; each token adds one:
 - `none`: no house, so the pixels are always drawn.
 
 `enemies` is the default when no rules pass supplies a readable value, which is
-how stock `RadarInvisible` plays. `<default>` clears the value; an empty pass
-keeps it and an unknown token is ignored.
+how stock `RadarInvisible` plays. `<default>` clears the value; an empty or
+unknown pass keeps it.
 
 The test is asked from the object's owner towards the viewing player, as
 Phobos' `EnumFunctions::CanTargetHouse(flags, pTechno->Owner,

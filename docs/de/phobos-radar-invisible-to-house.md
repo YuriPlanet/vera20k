@@ -39,7 +39,7 @@ hinzu:
 
 `enemies` ist der Standard, wenn keine Regelschicht einen lesbaren Wert
 liefert; so verhält sich das originale `RadarInvisible`. `<default>` löscht den
-Wert; eine leere Schicht behält ihn, und ein unbekanntes Token wird ignoriert.
+Wert; eine leere oder unbekannte Schicht behält ihn.
 
 Die Prüfung fragt vom Besitzer des Objekts zum betrachtenden Spieler, wie
 Phobos' `EnumFunctions::CanTargetHouse(flags, pTechno->Owner,

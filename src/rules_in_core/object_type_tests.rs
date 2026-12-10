@@ -3,6 +3,36 @@
 
 use crate::rules::ini_parser::IniSection;
 use crate::rules::ini_parser::ini_value::TechnoTypeCategory;
+
+#[test]
+fn radar_invisible_to_house_reads_nullable_passes() {
+    use crate::rules::ini_parser::IniFile;
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::phobos_shields::AffectedHouse;
+    use crate::rules::ruleset::RuleSet;
+
+    let read = |patch: &str| {
+        let mut layers = RulesLayerStack::new(IniFile::from_str(
+            "[VehicleTypes]\n0=DOT\n\
+             [DOT]\nRadarInvisible=yes\nRadarInvisibleToHouse=owner\n",
+        ));
+        layers.push(
+            RulesLayerKind::GameMode,
+            IniFile::from_str(&format!("[DOT]\nRadarInvisibleToHouse={patch}\n")),
+        );
+        let rules = RuleSet::from_rules_layers(&layers).expect("RadarInvisibleToHouse layers");
+        rules.object("DOT").expect("DOT").radar_invisible_to_house
+    };
+
+    // Phobos `Nullable<AffectedHouse>` with `allowNone=false`: an empty or
+    // unknown pass keeps the previous value; `<default>` clears it, which the
+    // gate reads as enemies.
+    assert_eq!(read("owner"), AffectedHouse::OWNER);
+    assert_eq!(read(""), AffectedHouse::OWNER);
+    assert_eq!(read("<default>"), AffectedHouse::ENEMIES);
+    assert_eq!(read("bogus"), AffectedHouse::OWNER);
+}
+
 #[test]
 fn self_heal_gain_type_parses_nullable_and_resolves_class_defaults() {
     use crate::rules::ini_parser::IniFile;

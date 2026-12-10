@@ -739,9 +739,11 @@ impl ObjectType {
             radar: section.read_bool("Radar", false),
             radar_invisible: section.read_bool("RadarInvisible", false),
             radar_invisible_to_house: crate::rules::phobos_switch::phobos_read(|| {
-                // Phobos `Nullable<AffectedHouse>`: every rules pass replaces
-                // the value; an empty pass keeps it, `<default>` clears it and
-                // an unknown token is ignored. With no value the use site asks
+                // Phobos `Nullable<AffectedHouse>` (`allowNone=false`): every
+                // rules pass replaces the value; an empty pass keeps it,
+                // `<default>` resets it and an unknown token is ignored.
+                // Phobos also resets on a whitespace-only pass, which VERA's
+                // INI parser trims to empty. With no value the use site asks
                 // for enemies, as stock `RadarInvisible` plays.
                 section.read_string_with(
                     "RadarInvisibleToHouse",

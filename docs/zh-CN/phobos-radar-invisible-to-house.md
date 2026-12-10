@@ -26,7 +26,7 @@ RadarInvisibleToHouse=enemies   ; none、owner/self、allies/ally、team、
 - `all`：所有所属方，包括中立所属方。
 - `none`：没有所属方，因此像素始终绘制。
 
-没有任何规则层提供可读值时，默认是 `enemies`，也就是原版 `RadarInvisible` 的表现。`<default>` 会清空该值；空值保留原值，无法识别的标记则被忽略。
+没有任何规则层提供可读值时，默认是 `enemies`，也就是原版 `RadarInvisible` 的表现。`<default>` 会清空该值；空值或无法识别的标记则被忽略（保留原值）。
 
 判断方向是从对象所属方指向查看的玩家，与 Phobos 的
 `EnumFunctions::CanTargetHouse(flags, pTechno->Owner, HouseClass::CurrentPlayer)`

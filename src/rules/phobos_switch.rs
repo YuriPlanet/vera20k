@@ -26,11 +26,12 @@
 //! eligibility (a TechnoType's
 //! `AllowAirstrike` and a WarheadType's `AirstrikeTargets`), and the
 //! alternate fire FLH space/carrier gates (`[General]` and a TechnoType's
-//! `AlternateFLH.OnTurret` and `AlternateFLH.ApplyVehicle`), and the
-//! building-provided self-heal caps, sharing switches, pip frames/offsets and
-//! a TechnoType's `SelfHealGainType`, and DigitalDisplay
-//! (`[DigitalDisplayTypes]`, the `[AudioVisual]` default lists and
-//! `DigitalDisplay.Health.FakeAtDisguise`, and a TechnoType's
+//! `AlternateFLH.OnTurret` and `AlternateFLH.ApplyVehicle`), and the live
+//! radar invisibility by house (a TechnoType's `RadarInvisibleToHouse` when
+//! `RadarInvisible` is set), and the building-provided self-heal caps, sharing
+//! switches, pip frames/offsets and a TechnoType's `SelfHealGainType`, and
+//! DigitalDisplay (`[DigitalDisplayTypes]`, the `[AudioVisual]` default lists
+//! and `DigitalDisplay.Health.FakeAtDisguise`, and a TechnoType's
 //! `DigitalDisplayTypes`, `DigitalDisplay.Disable`,
 //! `DigitalDisplay.Health.FakeAtDisguise`, `HealthBar.Permanent`,
 //! `HealthBar.Hide`, `HealthBar.HidePips` and
