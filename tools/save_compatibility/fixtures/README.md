@@ -68,7 +68,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-ore-spawners-0e5acfe8e.sav` | `0e5acfe8e` (Phobos ore spawners, PR #6010) | `skirmish` |
 | `phobos-pip-scale-b6e9c163d.sav` | `b6e9c163db` (Phobos PipScale and Weeder pips, PR #6023) | `skirmish` |
 | `main-2eb13ccd5f.sav` | `2eb13ccd5f` (Phobos custom insignia on the PipScale writer, PR #6022) | `skirmish` |
-| `per-factory-c6d78d57e.sav` | `c6d78d57e` (experimental per-factory production queues) | `skirmish` |
+| `phobos-jumpjet-climb.sav` | `04032b47a2` (Phobos Jumpjet climb, OmniFire, PipScale and insignia) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -169,12 +169,6 @@ The Phobos PipScale writer `b6e9c163db` adds each House's four weed-storage
 slots (`Economy::weed_storage`), layout `0xB79B9874`. The ore-spawner world
 converts with four empty bales; older worlds also gain the ore-spawner
 constructor values.
-
-The per-factory queue writer `c6d78d57e` stores the orders waiting for a
-factory (`ProductionState::demand`) and appends `FactoryHolder::PlayerBuilding`
-and the three per-factory `Command` orders, layout `0xB6D25159`. Older worlds
-played without `[General] PerFactoryQueues=`: they convert with no waiting
-order.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

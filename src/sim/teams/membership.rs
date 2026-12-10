@@ -56,7 +56,7 @@ pub fn member_type_identity(entity: &GameEntity) -> TeamMemberTypeIdentity {
 /// member's own clears. It writes only the team (its head's initiated
 /// byte, its centre and the altered bytes), and the idle entry reads
 /// only the member's own team (`+0x5D4`), which the unlink cleared.
-pub(crate) fn team_remove_member(
+pub fn team_remove_member(
     object_placement_scope_depth: u32,
     entities: &mut EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -223,9 +223,99 @@ fn head_member(teams: &dyn TeamRoster, team_id: u64) -> Option<u64> {
     teams.team(team_id)?.members().next()
 }
 
+/// TeamFlash6EF5F0 for one member: the signed store to Techno+F0, as the
+/// team's walk of +54/+5D8 and Script50's inline loop (6E9CFF..6E9D18) make
+/// it. Neither asks TechnoFlash6F9DD0 or filters dead, limbo, disguised or
+/// foreign members. Original Steam gamemd; trigger_flash_team's native
+/// dispatch/member controls and team_creation's signed countdown rows.
+pub(crate) fn team_flash_member(entities: &mut EntityStore, member: u64, frames: i32) {
+    if let Some(flashing) = entities.flashing_mut(member) {
+        flashing.start(frames);
+    }
+}
+
+/// TeamTypeFlash6F1F30, called by TAction104 at6DF574. Matching teams
+/// in live registration order flash all their linked members, including
+/// teams owned by another House. Member writes have no callback and do
+/// not change the registry, so the existing order can be read directly.
+pub(crate) fn flash_teams_of_type(
+    entities: &mut EntityStore,
+    teams: &dyn TeamRoster,
+    team_type: InternedId,
+    frames: i32,
+) {
+    for team in teams.teams_in_order() {
+        if team.team_type_id() == Some(team_type) {
+            for member in team.members() {
+                team_flash_member(entities, member, frames);
+            }
+        }
+    }
+}
+
+/// `TeamClass::Add_Member @ 0x006EA500`'s store of the team's group on the
+/// member it linked (`0x006EA57C`).
+pub fn team_member_set_group(entities: &mut EntityStore, member: u64, group: i32) {
+    if let Some(entity) = entities.get_mut(member) {
+        entity.assign_object_group(group);
+    }
+}
+
+/// `Add_Member`'s store of the team type's `AreTeamMembersRecruitable` into
+/// the member's `+0x422` (`0x006EA5F5`).
+pub fn team_member_set_recruitable(entities: &mut EntityStore, member: u64, recruitable: bool) {
+    if let Some(entity) = entities.get_mut(member) {
+        entity
+            .seldom
+            .base_defense_response
+            .set_team_recruitable(recruitable);
+    }
+}
+
+/// A member a team stopped while it held a target it cannot fire at: its
+/// next scans narrow.
+pub fn team_member_stopped_cannot_fire(entities: &mut EntityStore, member: u64) {
+    if let Some(entity) = entities.get_mut(member) {
+        entity
+            .seldom
+            .foot_retarget_after_stop
+            .mark_stopped_cannot_fire();
+    }
+}
+
+/// Every one of `members` takes its next visit, asleep or not
+/// (`world::idle_sleep`).
+pub fn team_members_wake(entities: &mut EntityStore, members: &[u64]) {
+    for &member in members {
+        entities.wake(member);
+    }
+}
+
+/// [`team_remove_all_members`] over the object substrate.
+pub fn team_release_members(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    teams: &mut dyn TeamRoster,
+    houses: &Houses,
+    triggers: &mut TriggerRuntime,
+    team_id: u64,
+) {
+    team_remove_all_members(
+        &mut substrate.entities,
+        &mut substrate.call_follow_ups,
+        session,
+        object_placement_scope,
+        teams,
+        houses,
+        triggers,
+        team_id,
+    )
+}
+
 impl Simulation {
     /// [`team_remove_member`] over this world.
-    pub(crate) fn team_remove_member(&mut self, team_id: u64, entity_id: u64, no_idle: bool) {
+    pub fn team_remove_member(&mut self, team_id: u64, entity_id: u64, no_idle: bool) {
         team_remove_member(
             self.object_placement_scope_depth(),
             &mut self.substrate.entities,
@@ -238,5 +328,10 @@ impl Simulation {
             entity_id,
             no_idle,
         )
+    }
+
+    /// [`team_flash_member`] over this world.
+    pub fn team_flash_member(&mut self, member: u64, frames: i32) {
+        team_flash_member(&mut self.substrate.entities, member, frames);
     }
 }

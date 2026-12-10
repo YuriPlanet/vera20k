@@ -1481,6 +1481,13 @@ pub struct ObjectType {
     /// When true, this unit does NOT appear on enemy radar even when in line of sight.
     /// RadarInvisible= in rules.ini. Used by subs, Night Hawk, dolphins, giant squid.
     pub radar_invisible: bool,
+    /// Phobos `RadarInvisibleToHouse=` (`TechnoTypeExt::RadarInvisibleToHouse`,
+    /// `src/Ext/TechnoType/Body.cpp`): the houses a `RadarInvisible=` type's
+    /// live-radar pixels are hidden from, replacing the stock non-owner and
+    /// non-allied test in `RenderCellPixel` (`src/Ext/Techno/Hooks.cpp`, hook
+    /// `0x655DDD`).
+    /// `RadarInvisible=` gates it; an absent value means enemies.
+    pub radar_invisible_to_house: crate::rules::phobos_shields::AffectedHouse,
     /// `RadarVisible=`. In active `RenderCellPixel` this restores an otherwise
     /// skipped Insignificant/passive-owner entry. It does not override shroud
     /// or an earlier hostile `RadarInvisible` rejection.
@@ -1807,8 +1814,29 @@ pub struct ObjectType {
     /// nine parameters below rather than a gate on them.
     pub jumpjet: bool,
     /// The `TechnoTypeClass+0xD70..+0xD90` jumpjet block. Present on every
-    /// type, as in gamemd; only the Jumpjet locomotor ever reads it.
+    /// type, as in gamemd; only the Jumpjet locomotor ever reads it. Seeded
+    /// from `[JumpjetControls]` only when Phobos is on.
     pub jumpjet_params: JumpjetParams,
+    /// The per-type jumpjet keys read over the constructor seeds, for a game
+    /// that keeps Phobos off.
+    pub jumpjet_params_stock: JumpjetParams,
+    /// Phobos `JumpjetClimbIgnoreBuilding=`: when flying over a building,
+    /// measure the reference height from the terrain floor instead of the
+    /// building top. Resolved from `[General]` when the type omits it.
+    pub jumpjet_climb_ignore_building: bool,
+    /// Phobos `JumpjetRotateOnCrash=`, defaulting to
+    /// `[JumpjetControls] RotateOnCrash=`.
+    pub jumpjet_rotate_on_crash: bool,
+    /// Phobos `JumpjetAllowLayerDeviation=`, defaulting to
+    /// `[JumpjetControls] AllowLayerDeviation=`.
+    pub jumpjet_allow_layer_deviation: bool,
+    /// Phobos `CrashROT=`: the crash fall's `FacingClass::SetROT` turn rate.
+    /// `-1` keeps the stock `0x2D00` spin.
+    pub jumpjet_crash_rot: i32,
+    /// Phobos `NoTurret.TrackTarget=`: an `OmniFire=yes` weapon's `REARM`
+    /// answer may turn the hull too, instead of only `OK`. `None` inherits
+    /// `[General] NoTurret.TrackTarget=`.
+    pub no_turret_track_target: Option<bool>,
 
     // -- Deploy / undeploy fields --
     /// `DeploysInto=` (+404), the BuildingType this unit deploys into (AMCV

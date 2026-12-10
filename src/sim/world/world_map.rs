@@ -85,6 +85,16 @@ pub struct WorldMap {
 }
 
 impl WorldMap {
+    /// The resolved terrain grid, once a scenario bound one.
+    pub fn resolved_terrain(&self) -> Option<&ResolvedTerrainGrid> {
+        self.resolved_terrain.as_ref()
+    }
+
+    /// The live overlay grid, once a scenario bound one.
+    pub fn overlay_grid(&self) -> Option<&crate::sim::overlay_grid::OverlayGrid> {
+        self.overlay_grid.as_ref()
+    }
+
     /// A world's map before a scenario binds one.
     pub(super) fn new() -> Self {
         Self {

@@ -1378,7 +1378,7 @@ impl EntityStore {
     /// Monotonic counter bumped whenever [`Self::change_owner`] transfers an
     /// entity to a different owner.
     #[inline]
-    pub(crate) const fn owner_changes(&self) -> u64 {
+    pub const fn owner_changes(&self) -> u64 {
         self.owner_changes
     }
 
@@ -3633,18 +3633,18 @@ impl EntityStore {
             .filter(|&id| self.category_of(id) == Some(EntityCategory::Unit))
     }
 
-    pub(crate) fn building_registry_at(&self, index: usize) -> Option<u64> {
+    pub fn building_registry_at(&self, index: usize) -> Option<u64> {
         self.cols.building_registry.get(index).copied()
     }
-    pub(crate) fn building_registry_len(&self) -> usize {
+    pub fn building_registry_len(&self) -> usize {
         self.cols.building_registry.len()
     }
 
-    pub(crate) fn foot_registry_at(&self, index: usize) -> Option<u64> {
+    pub fn foot_registry_at(&self, index: usize) -> Option<u64> {
         self.cols.foot_registry.get(index).copied()
     }
 
-    pub(crate) fn foot_registry_len(&self) -> usize {
+    pub fn foot_registry_len(&self) -> usize {
         self.cols.foot_registry.len()
     }
 

@@ -382,7 +382,7 @@ impl RawCellOccupationGrid {
 
     /// Monotonic counter bumped on every raw occupation mutation.
     #[inline]
-    pub(crate) const fn writes(&self) -> u64 {
+    pub const fn writes(&self) -> u64 {
         self.writes
     }
 

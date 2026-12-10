@@ -1528,7 +1528,7 @@ fn ares_power_plant(
 /// What the Construction Yard's exit answers `Factory_AI`
 /// (`BuildingClass::Exit_Object @ 0x00443C60`'s return value).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BuildingExit {
+pub enum BuildingExit {
     /// 0: nothing was placed; the yard abandons the object.
     Failed,
     /// 1: units were told to clear the site; the yard tries again later.

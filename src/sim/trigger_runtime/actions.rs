@@ -1369,8 +1369,9 @@ impl Simulation {
                     let team_id = self
                         .interner
                         .intern(&self.trigger_runtime.definitions.team_types[team]);
-                    self.team_script_vm.flash_teams_of_type(
-                        &mut self.substrate,
+                    crate::sim::teams::flash_teams_of_type(
+                        &mut self.substrate.entities,
+                        &*self.team_script_vm,
                         team_id,
                         value.unwrap_or(0),
                     );

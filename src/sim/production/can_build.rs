@@ -811,7 +811,7 @@ fn ares_owned_build_limit_count(
 /// `10021BEB..10021C46` and in HouseClass_CanInstantiateTeam `100240D0`):
 /// signed wrapping capacity left under `BuildLimit=`. A negative limit
 /// counts what the house produced, zero or more what it owns now.
-pub(crate) fn ares_build_limit_remaining(
+pub fn ares_build_limit_remaining(
     entities: &EntityStore,
     interner: &StringInterner,
     houses: &Houses,
@@ -1423,7 +1423,7 @@ fn ready_product_factory(
 /// eligible primary wins; without one, return the last eligible building.
 /// Human PLACE4FB1DA retains this transient identity through its radio/release
 /// path. Existing null-test callers consume this same result.
-pub(crate) fn find_factory(
+pub fn find_factory(
     entities: &EntityStore,
     interner: &StringInterner,
     type_tech_levels: &TypeTechLevels,

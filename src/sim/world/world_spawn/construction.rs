@@ -892,7 +892,7 @@ impl TypeFacts {
     }
 
     /// The BuildingType registry index, `-1` for any other type.
-    pub(crate) fn base_plan_type_index(&self) -> i32 {
+    pub fn base_plan_type_index(&self) -> i32 {
         self.building.base_plan_type_index
     }
 

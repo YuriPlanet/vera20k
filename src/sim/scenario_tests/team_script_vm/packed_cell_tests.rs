@@ -11,7 +11,7 @@ use crate::sim::light_sources::rebuild_lighting_sources_after_load;
 use crate::sim::movement::ground_pose::object_distance_to;
 use crate::sim::snapshot::GameSnapshot;
 use crate::sim::team_script_vm::actions::canonical_team_cell;
-use crate::sim::team_script_vm::orders::team_member_assign_target;
+use crate::sim::teams::orders::team_member_assign_target;
 use crate::sim::team_script_vm::team_ai::team_target_coord;
 use crate::sim::trigger_runtime::install_team_ai_registry;
 use crate::sim::world::effective_shared_cell_dummy;

@@ -738,7 +738,7 @@ pub(crate) fn attach_object_trigger_tag(
 /// Team constructor6E8D76..6E8D99 allocates an independent Tag rather
 /// than sharing the map TagType instance. Team+70 itself is uncounted;
 /// members enter the ordinary Object5F5B50 reference-count funnel.
-pub(crate) fn attach_team_trigger_tag(
+pub fn attach_team_trigger_tag(
     interner: &StringInterner,
     session: &ScenarioSession,
     rng: &mut SimRng,
@@ -760,7 +760,7 @@ pub(crate) fn attach_team_trigger_tag(
 impl Simulation {
     /// Destructor6E8E75..6E8EAB follows member removal. Only a zero-reference
     /// Tag is queued, then the direct Team pointer is cleared without a draw.
-    pub(crate) fn clear_team_trigger_tag(
+    pub fn clear_team_trigger_tag(
         substrate: &mut ObjectSubstrate,
         trigger_runtime: &mut TriggerRuntime,
         team: u64,

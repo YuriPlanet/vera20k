@@ -494,7 +494,7 @@ fn query_foot_zone(
         .ok_or_else(|| "Foot precheck requires native zone topology".into())
 }
 
-pub(crate) fn coord_cell(coord: DriveCoord) -> (i16, i16) {
+pub fn coord_cell(coord: DriveCoord) -> (i16, i16) {
     (
         crate::util::lepton::lepton_to_cell_packed(coord.x),
         crate::util::lepton::lepton_to_cell_packed(coord.y),

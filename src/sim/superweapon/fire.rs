@@ -113,7 +113,7 @@ impl Simulation {
         )
     }
 
-    pub(crate) fn fire_super_weapon_selected(
+    pub fn fire_super_weapon_selected(
         &mut self,
         rules: &RuleSet,
         owner: InternedId,

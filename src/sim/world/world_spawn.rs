@@ -1939,7 +1939,7 @@ pub fn construct_object_limbo_at_height<'k>(
 impl Simulation {
     /// Retain the already selected Type::CreateInstance pointer through the
     /// same constructor/store/children/tracking transaction (Factory4C9C70).
-    pub(crate) fn construct_resolved_object_limbo_at_height<'k>(
+    pub fn construct_resolved_object_limbo_at_height<'k>(
         &mut self,
         obj: &ObjectType,
         owner: impl Into<InternKey<'k>>,
@@ -2049,7 +2049,7 @@ impl Simulation {
     /// Both coordinate and height-level callers use the same Unlimbo body.
     /// `ObjectClass::Unlimbo @ 0x005F4EC0`'s coordinate, put over Location `+0x9C` as the
     /// request its SetLocation (vt+0x1B4 at `0x005F4FA8`) stores.
-    pub(crate) fn reveal_constructed_object_at_coord_with_overlay_context(
+    pub fn reveal_constructed_object_at_coord_with_overlay_context(
         &mut self,
         stable_id: u64,
         coord: crate::sim::components::DriveCoord,
@@ -2792,7 +2792,7 @@ impl Simulation {
     /// limbo. The stable ID and constructor RNG draw stay spent, while the
     /// transient store and its tracking are undone exactly once (the
     /// destructor's Remove_Tracking).
-    pub(crate) fn discard_constructed_limbo(
+    pub fn discard_constructed_limbo(
         &mut self,
         stable_id: u64,
         rules: &RuleSet,

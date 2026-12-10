@@ -2055,9 +2055,8 @@ impl Simulation {
         result.target()
     }
 }
-
 impl Simulation {
-    /// [`direct_greatest_threat`] for a test outside the simulation.
+    /// [`Self::direct_greatest_threat`] for a test outside the simulation.
     #[cfg(any(test, feature = "test-support"))]
     pub fn direct_greatest_threat_for_test(
         &mut self,
@@ -2066,33 +2065,7 @@ impl Simulation {
         scanner: u64,
         mask: ScanMission,
     ) -> Option<TargetKind> {
-        direct_greatest_threat(
-            self.playfield_bounds(),
-            self.playfield_size_height(),
-            &mut self.substrate,
-            &self.bombs,
-            &self.interner,
-            &self.type_tech_levels,
-            &self.terrain_objects,
-            &self.session,
-            &mut self.scenario_rng,
-            &self.fog,
-            &self.house_alliances,
-            &self.active_wave_links,
-            &*self.team_script_vm,
-            &self.houses,
-            &mut self.scan_batch,
-            self.map.zone_grid.as_ref(),
-            self.map.path_grid.as_deref(),
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
-            self.map.bridge_state.as_ref(),
-            &self.power_states,
-            rules,
-            overlay_registry,
-            scanner,
-            mask,
-        )
+        self.direct_greatest_threat(rules, overlay_registry, scanner, mask)
     }
 }
 

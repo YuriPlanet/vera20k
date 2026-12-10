@@ -231,7 +231,7 @@ impl HouseSpatialThreat {
 
 /// 56BCD0: resolve the Cell through the canonical fixed-stride/dummy owner
 /// before reading that Cell's retained signed coordinate and the House map.
-pub(crate) fn house_threat_at_cell(
+pub fn house_threat_at_cell(
     houses: &Houses,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     owner: InternedId,

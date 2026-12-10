@@ -255,6 +255,11 @@ const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns
 // as the value an older world needs.
 const PHOBOS_INSIGNIA: u32 = 0xF14A_5A5B;
 const PROCESSED_TYPE_INSIGNIA: (&str, &[&str]) = ("ProcessedType", &["phobos_insignia"]);
+/// This writer also stores `JumpjetFlightParams.crash_rot`; a crash rotation
+/// of `-1` keeps the stock `0x2D00` spin.
+const PHOBOS_JUMPJET_CLIMB: u32 = 0xF7DB_4561;
+const CRASH_ROT: (&str, &[&str]) = ("JumpjetFlightParams", &["crash_rot"]);
+const NEG_ONE_I32: &[u8] = &[0xFF, 0xFF, 0xFF, 0xFF];
 /// `PhobosSpawnsTiberium::ctor()` as the codec writes it: type 0, range 1,
 /// growth stage `{3}`, one cell per animation and no particle. An old stock
 /// save restored with the launch setting On must get these Phobos defaults,
@@ -271,7 +276,7 @@ const PHOBOS_SPAWNER_CTOR: &[u8] = &[
 // `PlayerBuilding` and `Command` the three per-factory orders, appended so
 // the older tags keep their places. Every earlier world played without the
 // switch, so it converts with no waiting order.
-const PER_FACTORY_QUEUES: u32 = 0xB6D2_5159;
+const PER_FACTORY_QUEUES: u32 = 0xD0D3_C2A0;
 const PER_FACTORY_DEMAND: (&str, &[&str]) = ("ProductionState", &["demand"]);
 
 /// An empty `AttachEffectList` as the codec writes it: one zero length.
@@ -2319,23 +2324,32 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
-        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE | PHOBOS_INSIGNIA => &[],
+        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS | PHOBOS_PIP_SCALE | PHOBOS_INSIGNIA
+        | PHOBOS_JUMPJET_CLIMB => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
     // only the custom-insignia extension is newer. No earlier writer stores
     // the per-factory waiting orders.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_INSIGNIA {
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_JUMPJET_CLIMB {
         &[PER_FACTORY_DEMAND]
+    } else if source == PHOBOS_INSIGNIA {
+        &[CRASH_ROT, PER_FACTORY_DEMAND]
     } else if source == PHOBOS_PIP_SCALE {
-        &[PROCESSED_TYPE_INSIGNIA, PER_FACTORY_DEMAND]
+        &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT, PER_FACTORY_DEMAND]
     } else if source == PHOBOS_ORE_SPAWNERS {
-        &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA, PER_FACTORY_DEMAND]
+        &[
+            WEED_STORAGE,
+            PROCESSED_TYPE_INSIGNIA,
+            CRASH_ROT,
+            PER_FACTORY_DEMAND,
+        ]
     } else {
         &[
             TERRAIN_READ_SPAWNER,
             WEED_STORAGE,
             PROCESSED_TYPE_INSIGNIA,
+            CRASH_ROT,
             PER_FACTORY_DEMAND,
         ]
     };
@@ -2353,6 +2367,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
                 PHOBOS_SPAWNER_CTOR,
             ),
             ("Economy", "weed_storage", EMPTY_WEED_STORAGE),
+            ("JumpjetFlightParams", "crash_rot", NEG_ONE_I32),
         ],
         // Six manager caches lived on GameEntity until the manager-store
         // writer moved them into the envelope block.
@@ -2369,7 +2384,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | EXTRA_UPGRADE_CRATES
             | PHOBOS_ATTACH_EFFECT
             | BOT_SEATS
-            | PHOBOS_ORE_SPAWNERS => &[],
+            | PHOBOS_ORE_SPAWNERS
+            | PHOBOS_PIP_SCALE
+            | PHOBOS_INSIGNIA
+            | PHOBOS_JUMPJET_CLIMB => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2407,7 +2425,10 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | EXTRA_UPGRADE_CRATES
             | PHOBOS_ATTACH_EFFECT
             | BOT_SEATS
-            | PHOBOS_ORE_SPAWNERS => &[],
+            | PHOBOS_ORE_SPAWNERS
+            | PHOBOS_PIP_SCALE
+            | PHOBOS_INSIGNIA
+            | PHOBOS_JUMPJET_CLIMB => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2762,7 +2783,8 @@ mod tests {
                 TERRAIN_READ_SPAWNER,
                 WEED_STORAGE,
                 PROCESSED_TYPE_INSIGNIA,
-                PER_FACTORY_DEMAND
+                CRASH_ROT,
+                PER_FACTORY_DEMAND,
             ]
         );
 
@@ -2785,14 +2807,19 @@ mod tests {
     }
 
     #[test]
-    fn the_ore_spawner_writer_lacks_the_later_house_and_insignia() {
+    fn the_ore_spawner_writer_lacks_the_later_house_insignia_and_crash_rotation() {
         let previous = previous_layout(PHOBOS_ORE_SPAWNERS).unwrap();
         assert!(previous.absent_fields.is_empty());
         assert!(previous.absent_variants.is_empty());
         assert!(previous.removed_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[WEED_STORAGE, PROCESSED_TYPE_INSIGNIA, PER_FACTORY_DEMAND]
+            &[
+                WEED_STORAGE,
+                PROCESSED_TYPE_INSIGNIA,
+                CRASH_ROT,
+                PER_FACTORY_DEMAND
+            ]
         );
 
         let state = crate::sim::economy::Economy::default();
@@ -2807,21 +2834,35 @@ mod tests {
     }
 
     #[test]
-    fn the_pip_scale_writer_lacks_the_custom_insignia() {
+    fn the_pip_scale_writer_lacks_the_later_insignia_and_crash_rotation() {
         let previous = previous_layout(PHOBOS_PIP_SCALE).unwrap();
         assert!(previous.absent_fields.is_empty());
         assert_eq!(
             previous.common_absent_fields,
-            &[PROCESSED_TYPE_INSIGNIA, PER_FACTORY_DEMAND]
+            &[PROCESSED_TYPE_INSIGNIA, CRASH_ROT, PER_FACTORY_DEMAND]
         );
     }
 
-    /// The custom-insignia writer lacks only the per-factory waiting orders,
-    /// and a production state it wrote reads back with none.
     #[test]
-    fn the_insignia_writer_lacks_only_the_per_factory_waiting_orders() {
+    fn the_insignia_writer_lacks_only_the_jumpjet_crash_rotation() {
         let previous = previous_layout(PHOBOS_INSIGNIA).unwrap();
         assert!(previous.absent_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
+        assert_eq!(
+            previous.common_absent_fields,
+            &[CRASH_ROT, PER_FACTORY_DEMAND]
+        );
+    }
+
+    /// The jumpjet-climb writer lacks only the per-factory waiting orders,
+    /// and a production state it wrote reads back with none.
+    #[test]
+    fn the_jumpjet_climb_writer_lacks_only_the_per_factory_waiting_orders() {
+        let previous = previous_layout(PHOBOS_JUMPJET_CLIMB).unwrap();
+        assert!(previous.absent_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        assert!(previous.removed_fields.is_empty());
         assert_eq!(previous.common_absent_fields, &[PER_FACTORY_DEMAND]);
 
         let state = crate::sim::production::ProductionState::default();
