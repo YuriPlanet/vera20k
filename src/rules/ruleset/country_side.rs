@@ -634,10 +634,11 @@ impl RuleSet {
     /// Phobos `FlyNoWobbles`, resolved the way the hook at original `0x4CF8B1`
     /// resolves it: the TechnoType's own value, then `[AudioVisual]`, then the
     /// retail rule that branch reads in an unmodified game (`IsDropship`).
-    /// `true` skips the `FlyLocomotionClass::Draw_Point` wobble.
-    #[cfg(feature = "phobos")]
+    /// `true` skips the `FlyLocomotionClass::Draw_Point` wobble. Phobos off
+    /// keeps the retail `IsDropship` branch even when a layer carries the key.
     pub fn fly_no_wobbles_for(&self, ty: &ObjectType) -> bool {
-        crate::rules::phobos_fly_wobble::resolve(
+        crate::rules::phobos_fly_wobble::resolve_enabled(
+            self.phobos(),
             ty.fly_no_wobbles(),
             self.fly_no_wobbles,
             ty.is_dropship(),

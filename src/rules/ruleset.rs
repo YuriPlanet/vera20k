@@ -884,7 +884,6 @@ pub struct RuleSet {
     /// Phobos `[AudioVisual] FlyNoWobbles=`: the default a TechnoType's own
     /// `FlyNoWobbles` overrides. `None` keeps the retail rule, where
     /// `IsDropship` alone disables the Fly wobble.
-    #[cfg(feature = "phobos")]
     fly_no_wobbles: Option<bool>,
     /// Phobos `[AudioVisual] ShowPowerPlantEnhancerRange=`: the rules switch
     /// for the placement-time enhancer rings.

@@ -945,7 +945,6 @@ impl ObjectType {
     }
 
     /// Phobos `AircraftTypeExt::FlyNoWobbles`, unset when the key is absent.
-    #[cfg(feature = "phobos")]
     pub(crate) const fn fly_no_wobbles(&self) -> Option<bool> {
         self.fly_no_wobbles
     }

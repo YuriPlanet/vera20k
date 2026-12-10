@@ -569,8 +569,8 @@
     },
     "de/phobos-fly-no-wobbles.md": {
       "source": "en/phobos-fly-no-wobbles.md",
-      "sourceHash": "5b62ae02f78ccf7a65c96b8b1c3d8fa5c6a19c17c8c405928cc0c2f9577ac326",
-      "translationHash": "a2d53f40f8866a94606047ffadc019de5e0b7470d5789a410dbf3e8510083d07"
+      "sourceHash": "774717c8afcb39bac8725aa68c33f8e500d593409d851c12c034fea5deb45865",
+      "translationHash": "082c0f4489d227f2b1151e9ec0171052b12a247104519d707c09cf5d891cb6bf"
     },
     "de/phobos-guard-range.md": {
       "source": "en/phobos-guard-range.md",
@@ -1464,8 +1464,8 @@
     },
     "zh-CN/phobos-fly-no-wobbles.md": {
       "source": "en/phobos-fly-no-wobbles.md",
-      "sourceHash": "5b62ae02f78ccf7a65c96b8b1c3d8fa5c6a19c17c8c405928cc0c2f9577ac326",
-      "translationHash": "0cc3acb276a1345e2fb3ddfc4ce3a2fa4f22af63ff77f3ca3fcc0daf0004c624"
+      "sourceHash": "774717c8afcb39bac8725aa68c33f8e500d593409d851c12c034fea5deb45865",
+      "translationHash": "6d1f08ea1d82cd51bd9ada81d83d63acb3b2a1e418c9fc8cae44b0ebb66789be"
     },
     "zh-CN/phobos-guard-range.md": {
       "source": "en/phobos-guard-range.md",

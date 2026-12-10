@@ -212,7 +212,7 @@ pub fn facing_step_screen_position(
 /// from physical XYZ projection; Aircraft414613 and Foot4DAF6D each add it.
 ///
 /// `no_wobbles` is the value original 4CF8B1 branches on. Retail reads
-/// `TechnoType+C95` (`IsDropship`) there; a Phobos build feeds the resolved
+/// `TechnoType+C95` (`IsDropship`) there; VERA feeds the RuleSet's resolved
 /// `FlyNoWobbles` value instead, so the flag and not the type field decides.
 pub fn fly_draw_point_y(
     frame: u32,
