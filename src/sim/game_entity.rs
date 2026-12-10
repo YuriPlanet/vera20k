@@ -813,8 +813,9 @@ pub struct Seldom {
     #[serde(default)]
     pub(crate) phobos_placement: crate::sim::house_tracking::PhobosPlacement,
     /// Phobos `TechnoExt::WHAnimRemainingCreationInterval`: shared by every
-    /// interval-bearing warhead this Techno fires.
-    #[serde(default)]
+    /// interval-bearing warhead this Techno fires. Transient across a save,
+    /// like the per-warhead runtime counters: a load restarts the gate.
+    #[serde(skip)]
     pub(crate) wh_anim_remaining_creation_interval:
         crate::sim::warhead_anim::TechnoWarheadAnimInterval,
     /// The raw signed type `Sight=`, a [`SightFacts`] that

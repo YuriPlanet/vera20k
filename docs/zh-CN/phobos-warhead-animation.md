@@ -71,5 +71,6 @@ Conventional.IgnoreUnits=          ; 布尔值；缺省时回退到 [General]
 
 开关只覆盖上述键；关闭时保留原版选择、原版全局 `[CombatDamage] SplashList`
 和原版 `Inviso` 散点。`SplashList` 为空且 `SplashList.PickRandom=yes` 时仍会
-消耗一次原生 `RandomRanged(0, -1)` 抽取，与 Phobos 一致。本功能不加载 Phobos
-DLL，也不代表完整的 mod 兼容性。
+消耗一次原生 `RandomRanged(0, -1)` 抽取，与 Phobos 一致。`CreationInterval`
+计数器不进入存档，和按弹头类型共享的运行时计数器一样，读档后门控重新开始。
+本功能不加载 Phobos DLL，也不代表完整的 mod 兼容性。

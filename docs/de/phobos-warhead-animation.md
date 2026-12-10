@@ -86,5 +86,7 @@ Der Schalter deckt nur diese Schlüssel ab; ausgeschaltet bleiben die
 Original-Auswahl, die globale `[CombatDamage] SplashList` und die
 Original-`Inviso`-Streuung erhalten. Eine leere `SplashList` mit
 `SplashList.PickRandom=yes` verbraucht weiterhin den nativen Zug
-`RandomRanged(0, -1)`, wie Phobos. Diese Funktion lädt keine Phobos-DLLs und
+`RandomRanged(0, -1)`, wie Phobos. Die `CreationInterval`-Zähler überleben
+Speichern und Laden nicht, wie die Laufzeitzähler je WarheadType: Nach dem
+Laden beginnt das Gate von vorn. Diese Funktion lädt keine Phobos-DLLs und
 begründet keine vollständige Mod-Kompatibilität.

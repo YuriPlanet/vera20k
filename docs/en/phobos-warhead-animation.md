@@ -81,5 +81,7 @@ explosions) still create their single animation.
 The switch covers these keys only; with it off the stock selection, the stock
 global `[CombatDamage] SplashList` and the stock `Inviso` scatter remain. An
 empty `SplashList` with `SplashList.PickRandom=yes` still consumes the native
-`RandomRanged(0, -1)` draw, matching Phobos. This feature does not load Phobos
-DLLs or establish complete mod compatibility.
+`RandomRanged(0, -1)` draw, matching Phobos. The `CreationInterval` counters are
+transient across a save and load, like the per-warhead runtime counters: a load
+restarts the gate. This feature does not load Phobos DLLs or establish complete
+mod compatibility.
