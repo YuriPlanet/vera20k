@@ -1,4 +1,4 @@
-//! What the world may ask of computer teams.
+//! What the world may ask of computer teams, and what it keeps of them.
 //!
 //! The team scripts (`sim::team_script_vm`) own every live team, its members
 //! and its script. The other areas of the simulation read and tell the teams
@@ -8,6 +8,12 @@
 //! whoever implements it in a box. The team scripts' own passes over the
 //! world (each team's update, the computer's team creation) are still
 //! `Simulation` methods the frame calls by name.
+//!
+//! Two things about teams are this module's own, so that a world can be
+//! started, saved, described and brought up from an older save without the
+//! team scripts: the definitions teams are built from ([`TeamDefinitions`],
+//! read from the AI registry here), and the shape live teams are saved in
+//! ([`SavedTeams`]).
 //!
 //! ## Dependency rules
 //! - Names only world parts and plain values; never the team scripts.
