@@ -202,7 +202,7 @@ describe('campaignMeta', () => {
     const dejaVu = getMissionFlavor('SOV02SMD.MAP');
     expect(dejaVu.locationEn).toContain('Black Forest');
     expect(dejaVu.theater).toBe('Snow');
-    expect(dejaVu.art).toBe('/assets/campaign/theaters/snow.webp');
+    expect(dejaVu.art).toBe('/assets/campaign/missions/sov02smd.webp');
     expect(dejaVu.briefingZh.length).toBeGreaterThan(10);
 
     const moon = getMissionFlavor('SOV06LMD.MAP');
@@ -211,15 +211,22 @@ describe('campaignMeta', () => {
 
     const transylvania = getMissionFlavor('SOV07TMD.MAP');
     expect(transylvania.theater).toBe('Temperate');
-    expect(transylvania.art).toBe('/assets/campaign/theaters/temperate.webp');
+    expect(transylvania.art).toBe('/assets/campaign/missions/sov07tmd.webp');
 
     const sydney = getMissionFlavor('ALL05UMD.MAP');
     expect(sydney.theater).toBe('Urban');
-    expect(sydney.art).toBe('/assets/campaign/theaters/urban.webp');
+    expect(sydney.art).toBe('/assets/campaign/missions/all05umd.webp');
 
     const seattle = getMissionFlavor('ALL03UMD.MAP');
     expect(seattle.theater).toBe('Urban');
     expect(seattle.art).toBe('/assets/campaign/missions/all03umd.webp');
+
+    // All 14 retail campaign missions resolve to unique artwork
+    const retailMissionArts = [
+      'ALL01UMD', 'ALL02UMD', 'ALL03UMD', 'ALL04DMD', 'ALL05UMD', 'ALL06UMD', 'ALL07SMD',
+      'SOV01UMD', 'SOV02SMD', 'SOV03UMD', 'SOV04DMD', 'SOV05UMD', 'SOV06LMD', 'SOV07TMD',
+    ].map((id) => getMissionFlavor(`${id}.MAP`).art);
+    expect(new Set(retailMissionArts).size).toBe(14);
 
     // Directory-prefixed mod scenarios still resolve cleanly
     const prefixed = getMissionFlavor('campaigns/mod/ALL04DMD.MAP');

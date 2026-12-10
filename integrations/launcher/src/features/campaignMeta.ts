@@ -23,7 +23,18 @@ export const CAMPAIGN_THEATER_BACKDROPS: Readonly<Record<CampaignTheater, string
 };
 
 export const CAMPAIGN_MISSION_ART: Readonly<Record<string, string>> = {
+  ALL01UMD: '/assets/campaign/missions/all01umd.webp',
+  ALL02UMD: '/assets/campaign/missions/all02umd.webp',
   ALL03UMD: '/assets/campaign/missions/all03umd.webp',
+  ALL05UMD: '/assets/campaign/missions/all05umd.webp',
+  ALL06UMD: '/assets/campaign/missions/all06umd.webp',
+  ALL07SMD: '/assets/campaign/missions/all07smd.webp',
+  SOV01UMD: '/assets/campaign/missions/sov01umd.webp',
+  SOV02SMD: '/assets/campaign/missions/sov02smd.webp',
+  SOV03UMD: '/assets/campaign/missions/sov03umd.webp',
+  SOV04DMD: '/assets/campaign/missions/sov04dmd.webp',
+  SOV05UMD: '/assets/campaign/missions/sov05umd.webp',
+  SOV07TMD: '/assets/campaign/missions/sov07tmd.webp',
 };
 
 /** Neutral orbital bottom-left scrim so theater backdrops keep true color fidelity while titles stay high-contrast. */
@@ -216,7 +227,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ซานฟรานซิสโก, สหรัฐอเมริกา',
     locationVi: 'San Francisco, Hoa Kỳ',
     theater: 'Urban',
-    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
+    art: CAMPAIGN_MISSION_ART.ALL01UMD,
     briefingEn:
       "Power up Einstein's Time Machine on Alcatraz Island and hold off Yuri's coastal assault before the Psychic Dominator activates.",
     briefingZh:
@@ -241,7 +252,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ฮอลลีวูด, สหรัฐอเมริกา',
     locationVi: 'Hollywood, Hoa Kỳ',
     theater: 'Urban',
-    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
+    art: CAMPAIGN_MISSION_ART.ALL02UMD,
     briefingEn:
       "Liberate Los Angeles from Yuri's Grinders and rally local resistance forces to reclaim the city.",
     briefingZh:
@@ -316,7 +327,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ซิดนีย์, ออสเตรเลีย',
     locationVi: 'Sydney, Úc',
     theater: 'Urban',
-    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
+    art: CAMPAIGN_MISSION_ART.ALL05UMD,
     briefingEn:
       "Infiltrate Yuri's cloning facility in Sydney Harbor and stop him from replacing Allied world leaders.",
     briefingZh:
@@ -341,7 +352,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ลอนดอน, สหราชอาณาจักร',
     locationVi: 'London, Vương Quốc Anh',
     theater: 'Urban',
-    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
+    art: CAMPAIGN_MISSION_ART.ALL06UMD,
     briefingEn:
       'Defend Parliament House during the Allied-Soviet peace treaty signing while Yuri launches a massive surprise attack.',
     briefingZh:
@@ -366,7 +377,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'เตียร์ราเดลฟวยโก, แอนตาร์กติกา',
     locationVi: 'Tierra del Fuego, Nam Cực',
     theater: 'Snow',
-    art: CAMPAIGN_THEATER_BACKDROPS.Snow,
+    art: CAMPAIGN_MISSION_ART.ALL07SMD,
     briefingEn:
       "Coordinate a joint Allied-Soviet assault across the frozen archipelago to destroy Yuri's final Psychic Dominator fortress.",
     briefingZh:
@@ -391,7 +402,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ซานฟรานซิสโก, สหรัฐอเมริกา',
     locationVi: 'San Francisco, Hoa Kỳ',
     theater: 'Urban',
-    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
+    art: CAMPAIGN_MISSION_ART.SOV01UMD,
     briefingEn:
       "Capture the Allied Time Machine in San Francisco before Yuri's fleet locks down the bay and rewrites history.",
     briefingZh:
@@ -416,7 +427,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'แบล็กฟอเรสต์, เยอรมนี',
     locationVi: 'Rừng Đen, Đức',
     theater: 'Snow',
-    art: CAMPAIGN_THEATER_BACKDROPS.Snow,
+    art: CAMPAIGN_MISSION_ART.SOV02SMD,
     briefingEn:
       "Push through Allied Prism defenses in the Black Forest and eliminate Einstein's laboratory before the Chronosphere comes online.",
     briefingZh:
@@ -441,7 +452,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ลอนดอน, สหราชอาณาจักร',
     locationVi: 'London, Vương Quốc Anh',
     theater: 'Urban',
-    art: CAMPAIGN_THEATER_BACKDROPS.Urban,
+    art: CAMPAIGN_MISSION_ART.SOV03UMD,
     briefingEn:
       "Break Yuri's Psychic Beacon controlling Allied forces in London and secure the Thames riverfront for the Soviet Union.",
     briefingZh:
@@ -466,7 +477,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'คาซาบลังกา, โมร็อกโก',
     locationVi: 'Casablanca, Ma-rốc',
     theater: 'Desert',
-    art: CAMPAIGN_THEATER_BACKDROPS.Desert,
+    art: CAMPAIGN_MISSION_ART.SOV04DMD,
     briefingEn:
       "Locate Premier Romanov's downed aircraft in the North African desert and escort him safely to the Soviet evacuation airport.",
     briefingZh:
@@ -491,7 +502,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'เกาะอีสเตอร์, แปซิฟิก',
     locationVi: 'Đảo Phục Sinh, Thái Bình Dương',
     theater: 'Temperate',
-    art: CAMPAIGN_THEATER_BACKDROPS.Temperate,
+    art: CAMPAIGN_MISSION_ART.SOV05UMD,
     briefingEn:
       "Clear Yuri's submarine pens and coastal defenses across the Pacific archipelago to uncover his off-world escape plan.",
     briefingZh:
@@ -541,7 +552,7 @@ const YR_MISSION_FLAVOR: Record<string, MissionFlavorMeta> = {
     locationTh: 'ทรานซิลเวเนีย, โรมาเนีย',
     locationVi: 'Transylvania, Romania',
     theater: 'Temperate',
-    art: CAMPAIGN_THEATER_BACKDROPS.Temperate,
+    art: CAMPAIGN_MISSION_ART.SOV07TMD,
     briefingEn:
       "Storm Yuri's ancestral fortress in Transylvania, shatter his Psychic Dominator, and bring an end to his empire.",
     briefingZh:
