@@ -1080,11 +1080,13 @@ fn super_weapon_click_command(
             target_rx: cell.0,
             target_ry: cell.1,
         }
-    } else if let Some(building_id) = source_building_id.filter(|_| {
+    } else if let Some(building_id) = source_building_id.filter(|&building| {
+        // The stock SPECIAL_PLACE (0x12) fires the charge owner's shot; only
+        // another building needs VERA's per-building record (0x35).
         sim.super_weapons()
             .get(&owner_id)
             .and_then(|supers| supers.get(&sw_type_id))
-            .is_some_and(|inst| inst.charge_owner().is_some())
+            .is_some_and(|inst| inst.launch_needs_building_record(building))
     }) {
         let effective_owner = if sim.session().has_custom_control_grants() {
             sim.control_projection()

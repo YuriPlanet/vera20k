@@ -63,12 +63,14 @@ impl Simulation {
         overlays: Option<&OverlayTypeRegistry>,
         effects: &mut FrameEffects<'_>,
     ) -> bool {
-        if let Some(bid) = preferred_building
-            && !super_instance(&mut self.super_weapons, owner, sw_type_id)
+        // The building chosen on the left support powers bar may be lost or
+        // have fired by the time its launch runs (another click, the lockstep
+        // delay): the next charged shot launches instead, as SPECIAL_PLACE
+        // launches it, and a house with none charged is refused there.
+        let preferred_building = preferred_building.filter(|&bid| {
+            super_instance(&mut self.super_weapons, owner, sw_type_id)
                 .is_some_and(|instance| instance.is_building_ready(bid))
-        {
-            return false;
-        }
+        });
         if rules.ares_form()
             && rules.super_weapon_uses_ai_targeting(self.interner.resolve(sw_type_id))
         {

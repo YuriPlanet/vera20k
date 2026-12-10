@@ -10,7 +10,8 @@ Deformation, the setting also reaches campaign missions.
 
 The sidebar keeps one button for each superweapon. A launch uses the first charged shot, and the
 button is ready again at once while another shot is charged. The experimental left support powers
-bar instead shows one button for each building and launches the shot of the building clicked. When more than one shot is charged,
+bar instead shows one button for each building and launches the shot of the building clicked; if
+that building is lost or has fired before the launch runs, the next charged shot goes instead. When more than one shot is charged,
 the button shows how many in its top right corner. Each shot takes the full recharge time, and low
 power holds all of them. Losing a building loses that building's own charge; if it was the one the
 sidebar counts, the fullest charge left takes its place. A spy in a superweapon building costs one

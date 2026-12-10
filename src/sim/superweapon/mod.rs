@@ -869,6 +869,14 @@ impl SuperWeaponInstance {
         self.charge_owner
     }
 
+    /// Whether a launch from `building` needs VERA's per-building record
+    /// (`SuperBuildingPlaceRecord`, 0x35): only while another building holds
+    /// the shot the stock SPECIAL_PLACE (0x12) fires, the charge owner. A
+    /// house with one such building never needs it.
+    pub fn launch_needs_building_record(&self, building: u64) -> bool {
+        self.charge_owner.is_some_and(|owner| owner != building)
+    }
+
     /// Whether `building` currently holds a ready shot on this Super.
     /// When the Super does not track per-building charges, falls back to
     /// `self.is_ready`.
