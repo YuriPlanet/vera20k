@@ -843,11 +843,11 @@ impl RuleSet {
                     .phobos_super_weapon_metadata
                     .insert(name.to_ascii_uppercase(), availability);
             }
-            for (name, gathering) in processed.ore_gathering_states() {
-                if let Some(handle) = rules.type_handle_in_category(ObjectCategory::Vehicle, name) {
-                    let unit = &mut rules.object_list[handle.0 as usize];
-                    unit.project_ore_gathering(gathering);
-                }
+        }
+        for (name, gathering) in processed.ore_gathering_states() {
+            if let Some(handle) = rules.type_handle_in_category(ObjectCategory::Vehicle, name) {
+                let unit = &mut rules.object_list[handle.0 as usize];
+                unit.project_ore_gathering(gathering);
             }
         }
         if crate::rules::ares_switch::ares_way() {

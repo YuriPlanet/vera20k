@@ -2,13 +2,22 @@
 layout: default
 title: "Optionale benutzerdefinierte Phobos-Sammelanimationen"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optionale benutzerdefinierte Phobos-Sammelanimationen
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, um die drei `OreGathering.*`-Schlüssel von Phobos `UnitTypeExt` auf einem `VehicleTypes`-Eintrag zu lesen. Standard-Builds zeichnen das wörtliche `OREGATH.SHP` mit seinen 15 Frames pro Fläche, genau wie das Original.
+Diese Phobos-Funktion läuft in jedem Build. Sie liest die drei
+`OreGathering.*`-Schlüssel von Phobos `UnitTypeExt` auf einem
+`VehicleTypes`-Eintrag, wenn Phobos im Spiel aktiv ist: durch `[General]
+Phobos=yes` oder durch den Schlüssel selbst. Ein Original-Spiel oder
+`[General] Phobos=no` zeichnet das wörtliche `OREGATH.SHP` mit seinen 15 Frames
+pro Fläche, genau wie das Original.
 
 In `rulesmd.ini`:
 

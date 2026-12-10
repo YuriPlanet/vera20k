@@ -2,11 +2,18 @@
 layout: default
 title: "可选的 Phobos 自定义采矿动画"
 lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # 可选的 Phobos 自定义采矿动画
 
-用 `--features phobos` 构建后，可在 `VehicleTypes` 条目上读取 Phobos `UnitTypeExt` 的三个 `OreGathering.*` 键。默认构建绘制 `OREGATH.SHP` 本体，每个朝向 15 帧，与原版完全一致。
+本功能在每个构建中都会运行。当 Phobos 参与对局时——`[General] Phobos=yes`，
+或 INI 自身包含这些键——会在 `VehicleTypes` 条目上读取 Phobos `UnitTypeExt` 的
+三个 `OreGathering.*` 键。原版对局，或 `[General] Phobos=no`，仍绘制字面
+`OREGATH.SHP` 本体，每个朝向 15 帧，与原版完全一致。
 
 在 `rulesmd.ini` 中：
 

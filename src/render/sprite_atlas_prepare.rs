@@ -835,7 +835,6 @@ pub fn prepare_sprite_atlas(
 
     // Rules and theater bindings are fixed for this atlas's lifetime; a
     // refresh retains its registered files and resident custom gather frames.
-    #[cfg(feature = "phobos")]
     if previous_atlas.is_none()
         && let Some(rules) = rules
     {

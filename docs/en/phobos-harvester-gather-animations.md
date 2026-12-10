@@ -2,14 +2,19 @@
 layout: default
 title: "Optional Phobos custom gather animations"
 lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optional Phobos custom gather animations
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-read Phobos `UnitTypeExt`'s three `OreGathering.*` keys on a `VehicleTypes`
-entry. Default builds draw the literal `OREGATH.SHP` with its 15 frames per
-facing, exactly as the original does.
+This Phobos feature runs in every build. It reads Phobos `UnitTypeExt`'s three
+`OreGathering.*` keys on a `VehicleTypes` entry when Phobos plays in the game:
+`[General] Phobos=yes`, or the key itself. A stock game, or `[General]
+Phobos=no`, draws the literal `OREGATH.SHP` with its 15 frames per facing,
+exactly as the original does.
 
 In `rulesmd.ini`:
 

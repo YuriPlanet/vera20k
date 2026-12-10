@@ -6,7 +6,6 @@ use crate::rules::ini_parser::{IniSection, is_native_none_type_name};
 use crate::rules::sound_ini::SoundRegistry;
 use crate::util::native_x87::NativeF64Bits;
 
-#[cfg(feature = "phobos")]
 use super::PhobosOreGathering;
 use super::SelfHealGainType;
 use super::WEAPON_SLOT_PRIMARY;
@@ -194,12 +193,10 @@ impl ObjectType {
 
     /// Phobos `UnitTypeExt`'s gather-overlay lists. Every list is empty for a
     /// type that authors none, which is the constructor state.
-    #[cfg(feature = "phobos")]
     pub fn ore_gathering(&self) -> &PhobosOreGathering {
         &self.ore_gathering
     }
 
-    #[cfg(feature = "phobos")]
     pub(crate) fn project_ore_gathering(&mut self, gathering: &PhobosOreGathering) {
         self.ore_gathering = gathering.clone();
     }

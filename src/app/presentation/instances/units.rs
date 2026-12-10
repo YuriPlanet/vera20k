@@ -3708,7 +3708,6 @@ fn harvest_overlay<'a>(
     let frame = sim.session().binary_frame();
     let facing = entity.body_facing_current(frame);
     let counter = entity.body_frame_counter.get();
-    #[cfg(feature = "phobos")]
     match gather_animation(rules, object, sim, entity) {
         Ok(Some((anim, frames_per_dir))) => {
             let (type_id, palette_context) = anim
@@ -3723,8 +3722,10 @@ fn harvest_overlay<'a>(
         }
         Ok(None) => {}
         Err(error) => {
-            log::warn!("Cannot draw ore gathering: {error}");
-            return None;
+            // A cell whose resource art cannot resolve is outside the custom
+            // selection: the native hook's `GetContainedTiberiumIndex` would
+            // answer -1 and still draw OREGATH.SHP, so keep the stock overlay.
+            log::warn!("Cannot read the ore gathering cell: {error}");
         }
     }
     Some(HarvestOverlay {
@@ -3740,13 +3741,15 @@ fn harvest_overlay<'a>(
 /// empty `Tiberiums=` list means slot 0 for every resource; an empty `Anims=`
 /// list keeps OREGATH.SHP and only takes the custom frame count. `None` means
 /// the cell holds no resource, which leaves the stock draw.
-#[cfg(feature = "phobos")]
 fn gather_animation<'a>(
     rules: &'a crate::rules::ruleset::RuleSet,
     object: &'a crate::rules::object_type::ObjectType,
     sim: &crate::sim::world::Simulation,
     entity: &crate::app::presentation::frame::ObjectRecord,
 ) -> Result<Option<(Option<&'a str>, i32)>, crate::rules::overlay_types::TiberiumImageError> {
+    if !rules.phobos() {
+        return Ok(None);
+    }
     let gathering = object.ore_gathering();
     let Some(grid) = sim.overlay_grid() else {
         return Ok(None);
@@ -3760,27 +3763,33 @@ fn gather_animation<'a>(
     else {
         return Ok(None);
     };
-    Ok((|| {
-        let slot = if gathering.tiberiums.is_empty() {
-            0
-        } else {
-            gathering
-                .tiberiums
-                .iter()
-                .position(|index| *index == i32::from(resource.tiberium_type.0))?
-        };
-        let anim = gathering.anims.get(slot).map(String::as_str);
-        // A slot past the shorter list, or a non-positive frame count, would read
-        // out of the vector or divide-fault the native `%`; both keep the stock
-        // 15-frame row here.
-        let frames = gathering
-            .frames_per_dir
-            .get(slot)
-            .filter(|frames| **frames > 0)
-            .copied()
-            .unwrap_or(STOCK_GATHER_FRAMES_PER_DIR);
-        Some((anim, frames))
-    })())
+    Ok(gather_slot(gathering, i32::from(resource.tiberium_type.0)))
+}
+
+/// Select the Phobos gather-overlay slot for a resource index. An empty
+/// `Tiberiums=` list means slot 0 for every resource; a missing slot keeps the
+/// stock image, and a missing or non-positive `FramesPerDir=` entry keeps the
+/// stock 15-frame row.
+fn gather_slot<'a>(
+    gathering: &'a crate::rules::object_type::PhobosOreGathering,
+    tiberium_index: i32,
+) -> Option<(Option<&'a str>, i32)> {
+    let slot = if gathering.tiberiums.is_empty() {
+        0
+    } else {
+        gathering
+            .tiberiums
+            .iter()
+            .position(|index| *index == tiberium_index)?
+    };
+    let anim = gathering.anims.get(slot).map(String::as_str);
+    let frames = gathering
+        .frames_per_dir
+        .get(slot)
+        .filter(|frames| **frames > 0)
+        .copied()
+        .unwrap_or(STOCK_GATHER_FRAMES_PER_DIR);
+    Some((anim, frames))
 }
 
 /// The gather overlay's frame (`0x0073D1E2..0x0073D273`): `(Foot+0x538 + Frame)
@@ -3944,6 +3953,56 @@ mod tests {
         assert_eq!(oregath_frame(7, 20, 0x2000, 15), Some(102));
         // A negative sum leaves a negative remainder, which row 0 cannot hold.
         assert_eq!(oregath_frame(u32::MAX - 20, 0, 0xE000, 15), None);
+    }
+
+    /// Phobos' `OreGathering.Tiberiums=`, `Anims=` and `FramesPerDir=` are
+    /// parallel lists; an empty tiberium list selects slot 0, a missing slot
+    /// keeps the stock image, and a missing or non-positive frame count keeps
+    /// the literal 15.
+    #[test]
+    fn gather_slot_follows_the_phobos_parallel_lists() {
+        use crate::rules::object_type::PhobosOreGathering;
+
+        let two = PhobosOreGathering {
+            anims: vec!["A".into(), "B".into()],
+            tiberiums: vec![0, 2],
+            frames_per_dir: vec![10, 20],
+        };
+        assert_eq!(gather_slot(&two, 0), Some((Some("A"), 10)));
+        assert_eq!(gather_slot(&two, 2), Some((Some("B"), 20)));
+        assert_eq!(gather_slot(&two, 1), None);
+
+        let every_resource = PhobosOreGathering {
+            anims: vec!["A".into()],
+            tiberiums: Vec::new(),
+            frames_per_dir: Vec::new(),
+        };
+        assert_eq!(
+            gather_slot(&every_resource, 7),
+            Some((Some("A"), STOCK_GATHER_FRAMES_PER_DIR))
+        );
+
+        let missing_anim = PhobosOreGathering {
+            anims: Vec::new(),
+            tiberiums: vec![0],
+            frames_per_dir: vec![8],
+        };
+        assert_eq!(
+            gather_slot(&missing_anim, 0),
+            Some((None, 8)),
+            "an absent Anims= entry keeps OREGATH.SHP but takes the slot's frames"
+        );
+
+        let non_positive = PhobosOreGathering {
+            anims: vec!["A".into()],
+            tiberiums: vec![0],
+            frames_per_dir: vec![0],
+        };
+        assert_eq!(
+            gather_slot(&non_positive, 0),
+            Some((Some("A"), STOCK_GATHER_FRAMES_PER_DIR)),
+            "a zero frame count falls back instead of dividing by zero"
+        );
     }
 
     /// Phobos' `UnitClass_DrawIt_OreGath @ 0x73D223` keeps the same row and
