@@ -2,6 +2,10 @@
 layout: default
 title: "Phobos AlternateFLH-Feuerursprünge"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Phobos AlternateFLH-Feuerursprünge

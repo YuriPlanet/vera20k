@@ -1,3 +1,13 @@
+---
+layout: default
+title: "Phobos 备用 FLH 发射原点"
+lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Phobos 备用 FLH 发射原点
 
 本功能存在于所有构建中。只要规则或 Art 中出现任一 Phobos 备用 FLH 键，或者

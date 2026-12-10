@@ -538,6 +538,30 @@
       "updated": "2026-12-10T16:22:43Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-alternate-flh.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hooks, FLH transforms and fire_coord tests checked",
+      "hash": "4a2948d27cb6764be01b48a33f92bf6f4bfc92c0c230b0d72078ddb4ed1c6cbc",
+      "updated": "2026-12-10T16:39:09Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-alternate-flh.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hooks, FLH transforms and fire_coord tests checked",
+      "hash": "3090da6cc0b54a3295ff162287d86150cf2182806ad67cc7ba5f465e3181763d",
+      "updated": "2026-12-10T16:39:09Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-alternate-flh.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hooks, FLH transforms and fire_coord tests checked",
+      "hash": "1c2360defd138449b0a2d28ae763028bc008f5e02c6cfc2cb1c7d31d1843e1be",
+      "updated": "2026-12-10T16:39:09Z",
+      "ai": true,
+      "human": false
     }
   }
 }

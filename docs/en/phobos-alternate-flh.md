@@ -1,3 +1,13 @@
+---
+layout: default
+title: "Phobos alternate FLH origins"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Phobos alternate FLH origins
 
 This feature is in every build. A game plays it when its rules or Art entries
