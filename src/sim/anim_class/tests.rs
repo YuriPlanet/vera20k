@@ -38,8 +38,8 @@ mod owner_attachment;
 /// Phobos' `AnimClass_AI_Early @ 0x423B95` replacement of the stock
 /// `HideIfNoOre` test: the anim's cell `Get_Tiberium_Value @ 0x00485020`
 /// hides it at or below `abs(HideIfNoOre.Threshold=)`, not only at zero.
+/// Stock rules keep the equality, so the threshold is inert with Phobos off.
 #[test]
-#[cfg(feature = "phobos")]
 fn hide_if_no_ore_threshold_moves_the_value_cut_off() {
     use crate::sim::overlay_grid::OverlayGrid;
     use crate::sim::world::Simulation;
@@ -48,16 +48,19 @@ fn hide_if_no_ore_threshold_moves_the_value_cut_off() {
         "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n{}",
         crate::sim::tiberium::test_support::tiberium_rules_text(),
     ));
-    let mut rules = RuleSet::from_ini(&ini).expect("twinkle rules");
-    let mut art = ArtRegistry::from_ini(&IniFile::from_str(
-        "[TWNK1]\nLoopCount=-1\nDetailLevel=2\nHideIfNoOre=true\n\
-         HideIfNoOre.Threshold=-60\nRate=450\n",
-    ));
-    art.bind_anim_frame_count_for_test("TWNK1", 8);
-    rules.replace_art_registry_for_test(art);
     let overlays = crate::rules::overlay_types::OverlayTypeRegistry::from_ini(&ini, None);
+    let make_rules = || {
+        let mut rules = RuleSet::from_ini(&ini).expect("twinkle rules");
+        let mut art = ArtRegistry::from_ini(&IniFile::from_str(
+            "[TWNK1]\nLoopCount=-1\nDetailLevel=2\nHideIfNoOre=true\n\
+             HideIfNoOre.Threshold=-60\nRate=450\n",
+        ));
+        art.bind_anim_frame_count_for_test("TWNK1", 8);
+        rules.replace_art_registry_for_test(art);
+        rules
+    };
 
-    let hidden_over = |density: u8| {
+    let hidden_over = |rules: &RuleSet, density: u8| {
         let mut sim = Simulation::new();
         sim.session.set_map_width_for_test(16);
         sim.session.set_map_height_for_test(16);
@@ -85,7 +88,7 @@ fn hide_if_no_ore_threshold_moves_the_value_cut_off() {
             &mut sim.map.smudge_grid,
             &mut sim.dirty_cells,
             &mut sim.alpha_shapes,
-            &rules,
+            rules,
             AnimClassSpawnDescriptor {
                 loop_count: -1,
                 ..runtime_descriptor(type_id, 0)
@@ -99,7 +102,7 @@ fn hide_if_no_ore_threshold_moves_the_value_cut_off() {
         .expect("the twinkle constructs");
         sim.visit_anim(
             id,
-            &rules,
+            rules,
             Some(&overlays),
             &mut crate::sim::world::FrameEffects::default(),
         )
@@ -110,10 +113,28 @@ fn hide_if_no_ore_threshold_moves_the_value_cut_off() {
             .hidden
     };
 
+    // With Phobos off the threshold is read but not consulted: 50 draws.
+    let stock = make_rules();
+    assert_eq!(
+        stock
+            .art()
+            .anim_runtime_config("TWNK1")
+            .expect("the twinkle art")
+            .hide_if_no_ore_threshold,
+        -60,
+        "every build reads the threshold"
+    );
+    assert!(
+        !hidden_over(&stock, 1),
+        "the stock test hides only at zero, so 50 draws"
+    );
+
     // `TiberiumClass::Value` times `OverlayData + 1`, so 50 against the
     // threshold's 60 and 125 over it.
-    assert!(hidden_over(1), "50 <= abs(-60) hides the twinkle");
-    assert!(!hidden_over(4), "125 > 60 leaves it drawing");
+    let mut phobos = make_rules();
+    phobos.set_phobos_for_test(true);
+    assert!(hidden_over(&phobos, 1), "50 <= abs(-60) hides the twinkle");
+    assert!(!hidden_over(&phobos, 4), "125 > 60 leaves it drawing");
 }
 
 #[test]
