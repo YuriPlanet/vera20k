@@ -711,6 +711,52 @@ mod tests {
         assert_eq!(defenses(AiProfile::Vera), allied as usize);
     }
 
+    /// In YR a house that plays VERA AI takes VERA AI's defense count ahead
+    /// of its side's Ares `AI.BaseDefenseCounts=`; Original AI takes the Ares
+    /// list, and retail's own `*BaseDefenseCounts=` is not consulted for
+    /// either.
+    #[test]
+    fn yr_vera_ai_counts_defenses_ahead_of_ares_side_counts() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let rules = planner_rules(
+            "HARV",
+            "Americans,Russians,YuriCountry",
+            "0,0,0",
+            "1,1,1",
+            "1,1,1",
+            "4,4,4",
+            "7,7,7",
+            "",
+            "[Allied]\nAI.BaseDefenseCounts=2,2,2\n\
+             [Soviet]\nAI.BaseDefenseCounts=5,5,5\n\
+             [Third]\nAI.BaseDefenseCounts=8,8,8\n",
+        );
+        assert_eq!(
+            rules.side_base_defense_counts(0),
+            Some(&[2, 2, 2][..]),
+            "the fixture must read Ares' side counts"
+        );
+        let normal = HouseDifficulty::Normal;
+        for (side, original, vera) in [(0, 2, 22), (1, 5, 24), (2, 8, 24)] {
+            assert_eq!(
+                yr_base_defense_count(&rules, AiProfile::Original, side, normal),
+                original,
+                "side {side} Original AI"
+            );
+            assert_eq!(
+                yr_base_defense_count(&rules, AiProfile::Vera, side, normal),
+                vera,
+                "side {side} VERA AI"
+            );
+        }
+        let defenses = |profile| {
+            let (plan, _) = generated_values_for(&rules, "Americans", 0, normal, profile, 7);
+            values(&plan).iter().filter(|&&node| node == -1).count()
+        };
+        assert_eq!(defenses(AiProfile::Original), 2);
+        assert_eq!(defenses(AiProfile::Vera), 22);
+    }
+
     /// game.exe's FirstBuildableFromArray (`0x004EF600`) refuses a type
     /// whose super weapon the shell turned off even when it is `[AI]
     /// BuildTech=`, which gamemd lets through.
