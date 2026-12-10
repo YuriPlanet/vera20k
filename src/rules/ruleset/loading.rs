@@ -2194,7 +2194,6 @@ impl RuleSet {
             #[cfg(feature = "phobos")]
             invulnerability_globals:
                 crate::rules::invulnerability_rules::InvulnerabilityGlobals::from_ini(ini),
-            #[cfg(feature = "phobos")]
             phobos_warhead_anim:
                 crate::rules::phobos_warhead_anim::PhobosWarheadAnimGlobals::from_ini(ini),
             digital_display_types,

@@ -814,7 +814,6 @@ pub struct Seldom {
     pub(crate) phobos_placement: crate::sim::house_tracking::PhobosPlacement,
     /// Phobos `TechnoExt::WHAnimRemainingCreationInterval`: shared by every
     /// interval-bearing warhead this Techno fires.
-    #[cfg(feature = "phobos")]
     #[serde(default)]
     pub(crate) wh_anim_remaining_creation_interval:
         crate::sim::warhead_anim::TechnoWarheadAnimInterval,
@@ -2735,7 +2734,6 @@ impl GameEntity {
                 tracking_facts: Default::default(),
                 house_tracking_latches: Default::default(),
                 phobos_placement: Default::default(),
-                #[cfg(feature = "phobos")]
                 wh_anim_remaining_creation_interval: Default::default(),
                 #[cfg(feature = "debug-tools")]
                 debug_log: None,

@@ -116,11 +116,7 @@ fn damage_band<'a>(list: &'a [impl AsRef<str>], damage: i32, step: i32) -> Optio
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SelectedAnim {
     pub name: InternedId,
-    /// Only the Phobos Bullet tail reads this.
-    #[cfg_attr(
-        not(feature = "phobos"),
-        expect(dead_code, reason = "the Phobos tail reads it")
-    )]
+    /// Whether the water splash list supplied it.
     pub splashed: bool,
 }
 
@@ -169,12 +165,10 @@ pub(crate) fn select_with_context(
     // Phobos `WarheadTypeExt::CreateAnimsOnZeroDamage` (`0x48A4F3`): a zero
     // packet normally returns no animation; the key (or its `[General]`
     // fallback) lets selection continue with damage 0.
-    #[cfg(feature = "phobos")]
-    let create_zero_damage = warhead
-        .phobos_anim
-        .create_anims_on_zero_damage(&rules.phobos_warhead_anim);
-    #[cfg(not(feature = "phobos"))]
-    let create_zero_damage = false;
+    let create_zero_damage = rules.phobos()
+        && warhead
+            .phobos_anim
+            .create_anims_on_zero_damage(&rules.phobos_warhead_anim);
     if damage == 0 && !create_zero_damage {
         return None;
     }
@@ -202,15 +196,19 @@ pub(crate) fn select_with_context(
         if coordinate.z < floor.wrapping_add(2 * crate::util::lepton::LEPTONS_PER_LEVEL as i32) {
             // Phobos `WarheadTypeClass_AnimList_SplashList` (`0x48A551`): a
             // present per-warhead list replaces the global list; a present
-            // empty list stays empty and selects nothing.
-            #[cfg(feature = "phobos")]
-            let splash_names = warhead.phobos_anim.splash_list_names(rules);
-            #[cfg(not(feature = "phobos"))]
-            let splash_names = rules.combat_damage.splash_list.as_slice();
-            #[cfg(feature = "phobos")]
-            let pick_random = warhead.phobos_anim.splash_list_pick_random;
-            #[cfg(not(feature = "phobos"))]
-            let pick_random = false;
+            // empty list stays empty and selects nothing. With the Phobos
+            // switch off the stock global list is used unchanged.
+            let splash_names: Vec<&str> = if rules.phobos() {
+                warhead.phobos_anim.splash_list_names(rules)
+            } else {
+                rules
+                    .combat_damage
+                    .splash_list
+                    .iter()
+                    .map(String::as_str)
+                    .collect()
+            };
+            let pick_random = rules.phobos() && warhead.phobos_anim.splash_list_pick_random;
             // Phobos evaluates the PickRandom range before its `size() > 0`
             // check, so an empty list still consumes the native
             // `RandomRanged(0, -1)` (one swapped-bounds draw).
@@ -289,10 +287,8 @@ pub(crate) fn select_with_context(
     if warhead.anim_list.is_empty() {
         return None;
     }
-    #[cfg(feature = "phobos")]
-    let pick_random = warhead.em_effect || warhead.phobos_anim.anim_list_pick_random;
-    #[cfg(not(feature = "phobos"))]
-    let pick_random = warhead.em_effect;
+    let pick_random =
+        warhead.em_effect || (rules.phobos() && warhead.phobos_anim.anim_list_pick_random);
     let name = if pick_random {
         let index = rng.next_range_i32_inclusive(
             0,
@@ -344,7 +340,6 @@ pub(crate) fn explosion_effect(
 /// this tail: a `MakeInfantry=` type uses `MakeInfantryOwner`, a
 /// `CreateUnit=` type overrides it with `CreateUnit.Owner`, and anything else
 /// keeps the invoker House. `Random` draws one House in native array order.
-#[cfg(feature = "phobos")]
 fn anim_owner_house(
     interner: &crate::sim::intern::StringInterner,
     rng: &mut crate::sim::rng::SimRng,
@@ -397,8 +392,8 @@ fn anim_owner_house(
 /// Phobos' `BulletClass_Logics_DamageAnimSelected` (`0x469C46`) late tail:
 /// place the animation against the cell floor, expand CreateAll lists, gate
 /// on the shared creation interval, and scatter each constructed animation
-/// independently.
-#[cfg(feature = "phobos")]
+/// independently. With the Phobos switch off this is the stock single
+/// animation at the caller's already-scattered placement.
 pub(crate) fn bullet_effects(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     playfield_size_height: Option<i32>,
@@ -419,6 +414,9 @@ pub(crate) fn bullet_effects(
     crit_active: bool,
     invoker_house: Option<InternedId>,
 ) -> Vec<ExplosionEffect> {
+    if !rules.phobos() {
+        return vec![placed_effect(selection.name, placement)];
+    }
     // `MapClass::GetCellFloorHeight 0x00578080` runs before the interval
     // queue. `PlayAnimAboveSurface` lifts the animation to the floor;
     // `PlayAnimUnderground=no` then drops it when the floor is still above
@@ -518,12 +516,13 @@ pub(crate) fn bullet_effects(
             warhead.phobos_anim.anim_list_scatter_max,
         )
     };
-    let allow_scatter = scatter_max >= 0 || scatter_min >= 0 || inviso;
+    let allow_scatter = scatter_max >= 0 || scatter_min >= 0 || (inviso && !selection.splashed);
     let mut effects = Vec::with_capacity(types.len());
     for type_id in types {
         let coordinate = if allow_scatter {
             let distance = if scatter_max >= 0 || scatter_min >= 0 {
-                rng.next_range_i32_inclusive(scatter_min, scatter_max)
+                // A missing bound is Phobos' 0.0 default, not the -1 sentinel.
+                rng.next_range_i32_inclusive(scatter_min.max(0), scatter_max.max(0))
             } else {
                 32
             };
@@ -1005,7 +1004,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, tests_sim_combat_d_z, feature = "phobos"))]
+#[cfg(all(test, tests_sim_combat_d_z))]
 mod phobos_enhancement_tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;
@@ -1023,6 +1022,35 @@ mod phobos_enhancement_tests {
 
     fn name(interner: &crate::sim::intern::StringInterner, id: InternedId) -> String {
         interner.resolve(id).to_owned()
+    }
+
+    fn run_effects(
+        world: &mut Simulation,
+        rules: &RuleSet,
+        selection: SelectedAnim,
+        placement: ProjectileCoord,
+    ) -> Vec<ExplosionEffect> {
+        let warhead_ref = world.interner.intern("WH");
+        bullet_effects(
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate.entities,
+            &mut world.interner,
+            &mut world.scenario_rng,
+            &mut world.warhead_anim_runtime,
+            &mut world.houses,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            rules,
+            rules.warhead("WH").unwrap(),
+            warhead_ref,
+            selection,
+            false,
+            placement,
+            0,
+            false,
+            None,
+        )
     }
 
     #[test]
@@ -1135,6 +1163,149 @@ mod phobos_enhancement_tests {
                 .map(|effect| name(&world.interner, effect.shp_name))
                 .collect::<Vec<_>>(),
             vec!["A", "B"]
+        );
+    }
+
+    #[test]
+    fn phobos_master_switch_off_keeps_stock_selection() {
+        let rules = animation_rules(
+            "AnimList.PickRandom=yes\nAnimList.CreateAll=yes\n",
+            "G1,G2",
+            "Phobos=no",
+        );
+        assert!(!rules.phobos(), "the master switch keeps Phobos off");
+        let mut world = Simulation::with_seed(7);
+        let before = world.scenario_rng.native_state_hex();
+        let selected = select_with_context(
+            &mut world.interner,
+            &mut world.scenario_rng,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &world.lightning_storm,
+            &rules,
+            rules.warhead("WH").unwrap(),
+            50,
+            0,
+            ProjectileCoord::new(0, 0, 0),
+            false,
+        )
+        .unwrap();
+        assert_eq!(name(&world.interner, selected.name), "B");
+        assert_eq!(
+            world.scenario_rng.native_state_hex(),
+            before,
+            "PickRandom stays inert with Phobos off"
+        );
+        let effects = run_effects(
+            &mut world,
+            &rules,
+            selected,
+            ProjectileCoord::new(2_560, 5_120, 0),
+        );
+        assert_eq!(effects.len(), 1, "CreateAll stays inert with Phobos off");
+        assert_eq!(name(&world.interner, effects[0].shp_name), "B");
+    }
+
+    #[test]
+    fn splash_list_override_and_create_all() {
+        let rules = animation_rules("SplashList=C,D\nSplashList.CreateAll=yes\n", "G1,G2", "");
+        let mut world = Simulation::with_seed(7);
+        let selected = select_with_context(
+            &mut world.interner,
+            &mut world.scenario_rng,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &world.lightning_storm,
+            &rules,
+            rules.warhead("WH").unwrap(),
+            50,
+            2,
+            ProjectileCoord::new(0, 0, 0),
+            false,
+        )
+        .expect("a water hit selects the per-warhead SplashList");
+        assert!(selected.splashed);
+        assert_eq!(name(&world.interner, selected.name), "D");
+        let effects = run_effects(
+            &mut world,
+            &rules,
+            selected,
+            ProjectileCoord::new(2_560, 5_120, 0),
+        );
+        assert_eq!(
+            effects
+                .iter()
+                .map(|effect| name(&world.interner, effect.shp_name))
+                .collect::<Vec<_>>(),
+            vec!["C", "D"]
+        );
+    }
+
+    #[test]
+    fn creation_interval_gates_repeated_detonations() {
+        let rules = animation_rules(
+            "AnimList.CreateAll=yes\nAnimList.CreationInterval=2\n",
+            "",
+            "",
+        );
+        let mut world = Simulation::with_seed(7);
+        let selected = select_with_context(
+            &mut world.interner,
+            &mut world.scenario_rng,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &world.lightning_storm,
+            &rules,
+            rules.warhead("WH").unwrap(),
+            50,
+            0,
+            ProjectileCoord::new(0, 0, 0),
+            false,
+        )
+        .unwrap();
+        let placement = ProjectileCoord::new(2_560, 5_120, 0);
+        assert_eq!(
+            run_effects(&mut world, &rules, selected, placement).len(),
+            2
+        );
+        assert!(run_effects(&mut world, &rules, selected, placement).is_empty());
+        assert!(run_effects(&mut world, &rules, selected, placement).is_empty());
+        assert_eq!(
+            run_effects(&mut world, &rules, selected, placement).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn scatter_consumes_the_configured_draws() {
+        let rules = animation_rules(
+            "AnimList.CreateAll=yes\nAnimList.ScatterMin=1\nAnimList.ScatterMax=1\n",
+            "",
+            "",
+        );
+        let mut world = Simulation::with_seed(7);
+        let selected = select_with_context(
+            &mut world.interner,
+            &mut world.scenario_rng,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &world.lightning_storm,
+            &rules,
+            rules.warhead("WH").unwrap(),
+            50,
+            0,
+            ProjectileCoord::new(0, 0, 0),
+            false,
+        )
+        .unwrap();
+        let placement = ProjectileCoord::new(2_560, 5_120, 0);
+        let before = world.scenario_rng.native_state_hex();
+        let effects = run_effects(&mut world, &rules, selected, placement);
+        assert_eq!(effects.len(), 2);
+        assert_ne!(
+            world.scenario_rng.native_state_hex(),
+            before,
+            "each constructed animation consumes its own scatter draw"
         );
     }
 }

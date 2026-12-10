@@ -42,7 +42,6 @@ pub(crate) mod ares_tunnel; // Ares building tunnels (TunnelTypes.cpp, 100097D0)
 pub(crate) mod ares_veterancy; // Ares UpdateVeterancy 10046AF0 and academies
 #[cfg(any(test, feature = "test-support"))]
 pub use vera20k_sim_base::sim::health_ratio_fixture;
-#[cfg(feature = "phobos")]
 pub use vera20k_sim_base::sim::warhead_anim;
 pub use vera20k_sim_base::sim::{
     StageClass, Touched, ai_buildable, base_plan, dirty_cells, door, game_options, intern,
