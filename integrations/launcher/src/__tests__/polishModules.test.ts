@@ -311,6 +311,51 @@ describe('campaignMeta', () => {
       'SOV07TMD.MAP',
     ]);
     expect(normalized[1].missions?.[5].briefing).toBe('Soviet 6');
+
+    // BATTLEMD.INI mod reusing [ALL1]/[SOV1] with custom scenarios must NOT pull in inherited retail debug entries,
+    // and debug_only ALL01/SOV01 entries must never be merged.
+    const modWithInheritedRetailDebug: ProbeCampaign[] = [
+      {
+        id: 'SOV1',
+        scenario: 'MOD_S01.MAP',
+        name: 'Mod Soviet 01',
+        debug_only: false,
+        missions: [{ scenario: 'MOD_S01.MAP', name: 'Mod Soviet 01', briefing: 'Custom mod' }],
+      },
+      {
+        id: 'SOV01',
+        scenario: 'SOV01DEBUG.MAP',
+        name: 'Debug 01',
+        debug_only: true,
+        missions: [{ scenario: 'SOV01DEBUG.MAP', name: 'Debug 01', briefing: '' }],
+      },
+      {
+        id: 'SOV02',
+        scenario: 'SOV02SMD.MAP',
+        name: 'Operation: Deja Vu',
+        debug_only: true,
+        missions: [{ scenario: 'SOV02SMD.MAP', name: 'Operation: Deja Vu', briefing: 'Retail 2' }],
+      },
+    ];
+    const modNormalized = normalizeProbeCampaigns(modWithInheritedRetailDebug);
+    expect(modNormalized).toHaveLength(1);
+    expect(modNormalized[0].missions?.map((m) => m.scenario)).toEqual(['MOD_S01.MAP']);
+
+    // All-debug_only probe arrays return intact without duplicating merged missions across tabs.
+    const allDebug: ProbeCampaign[] = [
+      { id: 'SOV1', scenario: 'SOV01UMD.MAP', name: 'S1', debug_only: true, missions: [{ scenario: 'SOV01UMD.MAP', name: 'S1', briefing: '' }] },
+      { id: 'SOV02', scenario: 'SOV02SMD.MAP', name: 'S2', debug_only: true, missions: [{ scenario: 'SOV02SMD.MAP', name: 'S2', briefing: '' }] },
+    ];
+    const allDebugNormalized = normalizeProbeCampaigns(allDebug);
+    expect(allDebugNormalized).toHaveLength(2);
+    expect(allDebugNormalized[0].missions?.map((m) => m.scenario)).toEqual(['SOV01UMD.MAP']);
+
+    // Blank camp.scenario with empty missions must not synthesize an empty mission row.
+    const blankLead: ProbeCampaign[] = [
+      { id: 'SOV1', scenario: '   ', name: 'Broken', debug_only: false, missions: [] },
+      { id: 'SOV02', scenario: 'SOV02SMD.MAP', name: 'S2', debug_only: true, missions: [{ scenario: 'SOV02SMD.MAP', name: 'S2', briefing: '' }] },
+    ];
+    expect(normalizeProbeCampaigns(blankLead)[0].missions).toEqual([]);
   });
 
   it('groups flat single-mission mod catalogs (e.g. Mental Omega) into clean faction/track tabs while keeping retail YR intact', () => {

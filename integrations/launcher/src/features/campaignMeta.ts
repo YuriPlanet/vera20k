@@ -1055,35 +1055,52 @@ function extractFlatCampaignGroupLabel(c: ProbeCampaign): string {
  * repairing a truncated retail `ALL1`/`SOV1` chain from the probe's own
  * `ALL02..`/`SOV02..` `debug_only` follow-up entries (for instance when a loose
  * override on mission 1 carries `EndOfGame=yes` and cuts off `MAPSELMD` chaining).
- * Never synthesizes missions absent from the probe output, so mods stay untouched.
+ * Verifies both the primary track and each appended follow-up scenario are known
+ * retail missions for that faction so `BATTLEMD.INI` mods stay untouched.
  */
 export function normalizeProbeCampaigns(raw: readonly ProbeCampaign[]): ProbeCampaign[] {
   if (raw.length === 0) return [];
   const primary = raw.filter((c) => !c.debug_only);
-  const selected = primary.length > 0 ? primary : [...raw];
+  if (primary.length === 0) return [...raw];
   const debugEntries = raw.filter((c) => c.debug_only);
-  if (debugEntries.length === 0) return selected;
+  if (debugEntries.length === 0) return primary;
 
-  return selected.map((camp) => {
+  const isKnownRetailForPrefix = (scenario: string, prefix: 'ALL' | 'SOV'): boolean => {
+    const baseName = scenario.trim().split(/[\\/]/).pop() || '';
+    const key = baseName.toUpperCase().replace(/\.(MAP|YRM|MPR)$/i, '');
+    if (!key.startsWith(prefix)) return false;
+    return getMissionFlavor(scenario).isKnownRetail;
+  };
+
+  return primary.map((camp) => {
     const cidUp = camp.id.trim().toUpperCase();
-    const prefix = cidUp === 'ALL1' ? 'ALL' : cidUp === 'SOV1' ? 'SOV' : null;
+    const prefix: 'ALL' | 'SOV' | null = cidUp === 'ALL1' ? 'ALL' : cidUp === 'SOV1' ? 'SOV' : null;
     if (!prefix) return camp;
+
+    const baseMissions =
+      camp.missions && camp.missions.length > 0
+        ? [...camp.missions]
+        : normalizeCampaignScenarioKey(camp.scenario)
+          ? [{ scenario: camp.scenario, name: camp.name || camp.description || camp.scenario, briefing: '' }]
+          : [];
+    const leadScenario = baseMissions[0]?.scenario || camp.scenario;
+    if (!leadScenario || !isKnownRetailForPrefix(leadScenario, prefix)) {
+      return camp;
+    }
 
     const pattern = new RegExp(`^${prefix}(\\d{2})$`);
     const followUps = debugEntries
       .map((entry) => {
         const match = entry.id.trim().toUpperCase().match(pattern);
-        return match ? { order: Number(match[1]), entry } : null;
+        if (!match) return null;
+        const order = Number(match[1]);
+        return order >= 2 ? { order, entry } : null;
       })
       .filter((x): x is { order: number; entry: ProbeCampaign } => x !== null)
       .sort((a, b) => a.order - b.order);
 
     if (followUps.length === 0) return camp;
 
-    const baseMissions =
-      camp.missions && camp.missions.length > 0
-        ? [...camp.missions]
-        : [{ scenario: camp.scenario, name: camp.name || camp.description || camp.scenario, briefing: '' }];
     const seen = new Set(baseMissions.map((m) => normalizeCampaignScenarioKey(m.scenario)));
     let added = false;
 
@@ -1091,10 +1108,12 @@ export function normalizeProbeCampaigns(raw: readonly ProbeCampaign[]): ProbeCam
       const entryMissions =
         entry.missions && entry.missions.length > 0
           ? entry.missions
-          : [{ scenario: entry.scenario, name: entry.name || entry.description || entry.scenario, briefing: '' }];
+          : normalizeCampaignScenarioKey(entry.scenario)
+            ? [{ scenario: entry.scenario, name: entry.name || entry.description || entry.scenario, briefing: '' }]
+            : [];
       for (const m of entryMissions) {
         const key = normalizeCampaignScenarioKey(m.scenario);
-        if (!key || seen.has(key)) continue;
+        if (!key || seen.has(key) || !isKnownRetailForPrefix(m.scenario, prefix)) continue;
         seen.add(key);
         baseMissions.push(m);
         added = true;
