@@ -66,22 +66,25 @@ fn scene() -> (Simulation, RuleSet, u64, Vec<u64>) {
         .power_off();
     let owner = sim.intern("Americans");
     let script = sim.intern("CONVERSION");
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: script,
-        source: TeamAiDefinitionSource::FixedAimd,
-        actions: vec![
-            TeamScriptAction {
-                action_id: 68,
-                argument: 99,
-            },
-            TeamScriptAction {
-                action_id: 5,
-                argument: 1,
-            },
-        ],
-    });
+    sim.team_script_vm
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: script,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: vec![
+                TeamScriptAction {
+                    action_id: 68,
+                    argument: 99,
+                },
+                TeamScriptAction {
+                    action_id: 5,
+                    argument: 1,
+                },
+            ],
+        });
     let team = sim
         .team_script_vm
+        .vm_mut()
         .create_team(owner, script, members.clone(), 0);
     (sim, rules, team, members)
 }
@@ -150,7 +153,7 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         count,
         "same instances, not replacements"
     );
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.members().collect::<Vec<_>>(), members);
     assert!(state.advance_pending());
     assert_eq!(state.cursor(), 0);
@@ -511,10 +514,11 @@ fn script68_converts_in_place_keeps_team_and_updates_native_counts_health_ammo_a
         .unwrap();
     assert_ne!(recreated, light_id);
     restored.team_step_script(team, &rules, None, &mut FrameEffects::empty());
-    assert_eq!(restored.team_script_vm.team(team).unwrap().cursor(), 1);
+    assert_eq!(restored.team_script_vm.vm().team(team).unwrap().cursor(), 1);
     assert_eq!(
         restored
             .team_script_vm
+            .vm()
             .team_for_member(members[0])
             .map(|(team, _)| team),
         Some(team)
@@ -567,7 +571,7 @@ fn a_stock_game_keeps_script68_inert_without_type_or_count_writes() {
         "OLD"
     );
     assert_eq!(sim.entities().get(members[0]).unwrap().health.current(), 50);
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.cursor(), 0);
     assert!(!state.advance_pending());
     let owner = sim.interner.get("Americans").unwrap();

@@ -62,11 +62,11 @@ impl Simulation {
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        if !self.team_script_vm.teams.contains_key(&team_id) {
+        if !self.team_script_vm.vm().teams.contains_key(&team_id) {
             return;
         }
         // The walk reads a copy: a member's join or move can change the list.
-        let members = self.team_script_vm.copy_members(team_id);
+        let members = self.team_script_vm.vm_mut().copy_members(team_id);
         'walk: {
             let mut unloaded = true;
             for (position, &member) in members.iter().enumerate() {
@@ -81,7 +81,7 @@ impl Simulation {
                     &self.session,
                     &self.object_placement_scope,
                     &self.house_alliances,
-                    &mut self.team_script_vm,
+                    self.team_script_vm.vm_mut(),
                     &self.houses,
                     &self.map,
                     team_id,
@@ -95,7 +95,7 @@ impl Simulation {
                 };
                 if !member_is_live_joined(
                     entity,
-                    team_member_initiated(&self.team_script_vm, team_id, position, member),
+                    team_member_initiated(self.team_script_vm.vm(), team_id, position, member),
                     self.object_placement_scope_active(),
                 ) || entity.passenger_role().passenger_count() == 0
                 {
@@ -165,9 +165,9 @@ impl Simulation {
                 break 'walk;
             }
             let transport_class =
-                team_air_transports(&self.interner, &self.team_script_vm, team_id, rules)
+                team_air_transports(&self.interner, self.team_script_vm.vm(), team_id, rules)
                     .then_some(EntityCategory::Aircraft);
-            let vm = &self.team_script_vm;
+            let vm = self.team_script_vm.vm();
             let returns = vm
                 .teams
                 .get(&team_id)
@@ -190,7 +190,7 @@ impl Simulation {
                         &mut self.substrate.entities,
                         &mut self.substrate.call_follow_ups,
                         &self.session,
-                        &mut self.team_script_vm,
+                        self.team_script_vm.vm_mut(),
                         &self.houses,
                         &mut self.trigger_runtime,
                         team_id,
@@ -265,7 +265,7 @@ impl Simulation {
                         &mut self.substrate.entities,
                         &mut self.substrate.call_follow_ups,
                         &self.session,
-                        &mut self.team_script_vm,
+                        self.team_script_vm.vm_mut(),
                         &self.houses,
                         &mut self.trigger_runtime,
                         team_id,
@@ -306,11 +306,11 @@ impl Simulation {
                     self.apply_call_follow_ups(rules, frame_effects);
                 }
             }
-            if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+            if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                 team.advance_pending = true;
             }
         }
-        self.team_script_vm.restore_member_ids(members);
+        self.team_script_vm.vm_mut().restore_member_ids(members);
     }
 
     /// Script action 9 (`TeamClass::Script_Deploy @ 0x006ED4D0`, `first`
@@ -341,11 +341,11 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        if !self.team_script_vm.teams.contains_key(&team_id) {
+        if !self.team_script_vm.vm().teams.contains_key(&team_id) {
             return;
         }
         // The walk reads a copy: a member's join or move can change the list.
-        let members = self.team_script_vm.copy_members(team_id);
+        let members = self.team_script_vm.vm_mut().copy_members(team_id);
         let mut deployed = true;
         for (position, &member) in members.iter().enumerate() {
             team_member_join_up(
@@ -359,7 +359,7 @@ impl Simulation {
                 &self.session,
                 &self.object_placement_scope,
                 &self.house_alliances,
-                &mut self.team_script_vm,
+                self.team_script_vm.vm_mut(),
                 &self.houses,
                 &self.map,
                 team_id,
@@ -373,7 +373,7 @@ impl Simulation {
             };
             if !member_is_live_joined(
                 entity,
-                team_member_initiated(&self.team_script_vm, team_id, position, member),
+                team_member_initiated(self.team_script_vm.vm(), team_id, position, member),
                 self.object_placement_scope_active(),
             ) {
                 continue;
@@ -530,9 +530,9 @@ impl Simulation {
                 );
             }
         }
-        if deployed && let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+        if deployed && let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
             team.advance_pending = true;
         }
-        self.team_script_vm.restore_member_ids(members);
+        self.team_script_vm.vm_mut().restore_member_ids(members);
     }
 }

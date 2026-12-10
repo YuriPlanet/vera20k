@@ -146,7 +146,7 @@ impl Simulation {
             &self.interner,
             &self.session,
             &mut self.scenario_rng,
-            &mut self.team_script_vm,
+            self.team_script_vm.vm_mut(),
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             &mut self.trigger_runtime,
@@ -261,7 +261,7 @@ impl Simulation {
             && !ares_reinforcement_house_valid(
                 &self.interner,
                 &self.session,
-                &self.team_script_vm,
+                self.team_script_vm.vm(),
                 &self.houses,
                 team_type,
                 rules,
@@ -269,11 +269,12 @@ impl Simulation {
         {
             return (false, None);
         }
-        let Some(definition) = self.team_script_vm.team_types.get(&team_type).copied() else {
+        let Some(definition) = self.team_script_vm.vm().team_types.get(&team_type).copied() else {
             return (false, None);
         };
         let Some(task_force) = self
             .team_script_vm
+            .vm()
             .task_forces
             .get(&definition.task_force_id)
         else {
@@ -284,13 +285,19 @@ impl Simulation {
         }
         let metadata = self
             .team_script_vm
+            .vm()
             .team_type_ini
             .get(&team_type)
             .copied()
             .unwrap_or_default();
         //65D90F..65D970: an empty referenced program gains Guard(0), in
         //that same ScriptType owner. No duplicate fallback Script instance.
-        let Some(script) = self.team_script_vm.scripts.get_mut(&definition.script_id) else {
+        let Some(script) = self
+            .team_script_vm
+            .vm_mut()
+            .scripts
+            .get_mut(&definition.script_id)
+        else {
             return (false, None);
         };
         if script.actions.is_empty() {
@@ -305,7 +312,7 @@ impl Simulation {
         let Some(owner) = team_type_house(
             &self.interner,
             &self.session,
-            &self.team_script_vm,
+            self.team_script_vm.vm(),
             &self.houses,
             team_type,
             rules,
@@ -480,7 +487,7 @@ impl Simulation {
             && !ares_reinforcement_house_valid(
                 &self.interner,
                 &self.session,
-                &self.team_script_vm,
+                self.team_script_vm.vm(),
                 &self.houses,
                 team_type,
                 rules,
@@ -488,11 +495,12 @@ impl Simulation {
         {
             return (false, None);
         }
-        let Some(definition) = self.team_script_vm.team_types.get(&team_type).copied() else {
+        let Some(definition) = self.team_script_vm.vm().team_types.get(&team_type).copied() else {
             return (false, None);
         };
         if self
             .team_script_vm
+            .vm()
             .task_forces
             .get(&definition.task_force_id)
             .is_none_or(|task_force| task_force.entries.is_empty())
@@ -501,11 +509,17 @@ impl Simulation {
         }
         let metadata = self
             .team_script_vm
+            .vm()
             .team_type_ini
             .get(&team_type)
             .copied()
             .unwrap_or_default();
-        let Some(script) = self.team_script_vm.scripts.get_mut(&definition.script_id) else {
+        let Some(script) = self
+            .team_script_vm
+            .vm_mut()
+            .scripts
+            .get_mut(&definition.script_id)
+        else {
             // A missing ScriptType allocation is outside the installed VM's
             // definition closure. Do not manufacture a second script owner.
             log::warn!("Chrono reinforcement requires a resolved ScriptType");
@@ -695,7 +709,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                self.team_script_vm.vm(),
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,
@@ -775,7 +789,7 @@ impl Simulation {
         let review = team_type_house(
             &self.interner,
             &self.session,
-            &self.team_script_vm,
+            self.team_script_vm.vm(),
             &self.houses,
             team_type,
             rules,
@@ -860,6 +874,7 @@ impl Simulation {
             .mark();
         let metadata = self
             .team_script_vm
+            .vm()
             .team_type_ini
             .get(&team_type)
             .copied()
@@ -1014,15 +1029,21 @@ impl Simulation {
         rules: &RuleSet,
         effects: &mut FrameEffects<'_>,
     ) -> Option<Vec<u64>> {
-        let definition = *self.team_script_vm.team_types.get(&team_type)?;
+        let definition = *self.team_script_vm.vm().team_types.get(&team_type)?;
         let metadata = self
             .team_script_vm
+            .vm()
             .team_type_ini
             .get(&team_type)
             .copied()
             .unwrap_or_default();
         let task_force_id = definition.task_force_id;
-        let entries = &self.team_script_vm.task_forces.get(&task_force_id)?.entries;
+        let entries = &self
+            .team_script_vm
+            .vm()
+            .task_forces
+            .get(&task_force_id)?
+            .entries;
         let full_cargo = metadata
             .full
             .then(|| {
@@ -1059,7 +1080,7 @@ impl Simulation {
         let owner = team_type_house(
             &self.interner,
             &self.session,
-            &self.team_script_vm,
+            self.team_script_vm.vm(),
             &self.houses,
             team_type,
             rules,
@@ -1068,7 +1089,7 @@ impl Simulation {
             &self.interner,
             &self.session,
             &mut self.scenario_rng,
-            &mut self.team_script_vm,
+            self.team_script_vm.vm_mut(),
             self.map.resolved_terrain.as_ref(),
             &mut self.trigger_runtime,
             team_type,
@@ -1076,6 +1097,7 @@ impl Simulation {
         )?;
         let state = self
             .team_script_vm
+            .vm_mut()
             .teams
             .get_mut(&team)
             .expect("constructed Team");
@@ -1084,8 +1106,12 @@ impl Simulation {
         //65DDAB/65DDD1: scan all TaskForce entries, regardless of amount,
         // using the existing aircraft-transport decision6EF470. When any
         // type is Naval, only naval transports enter the carrier chain.
-        let air_transports = team_air_transports(&self.interner, &self.team_script_vm, team, rules);
-        let entries = self.team_script_vm.task_force_entries_of(task_force_id);
+        let air_transports =
+            team_air_transports(&self.interner, self.team_script_vm.vm(), team, rules);
+        let entries = self
+            .team_script_vm
+            .vm()
+            .task_force_entries_of(task_force_id);
         let any_naval = entries.iter().any(|entry| {
             rules
                 .object_in_category(
@@ -1096,6 +1122,7 @@ impl Simulation {
         });
         let has_unload_script = self
             .team_script_vm
+            .vm()
             .scripts
             .get(&definition.script_id)
             .is_some_and(|script| script.actions.iter().any(|action| action.action_id == 8));
@@ -1105,7 +1132,11 @@ impl Simulation {
         // whole simulation, and nothing they run writes TaskForce
         // definitions (only the registry install does).
         for index in 0..entries.len() {
-            let Some(entry) = self.team_script_vm.task_force_entry(task_force_id, index) else {
+            let Some(entry) = self
+                .team_script_vm
+                .vm()
+                .task_force_entry(task_force_id, index)
+            else {
                 break;
             };
             let Some(object) = rules.object_in_category(
@@ -1169,7 +1200,7 @@ impl Simulation {
                     &self.object_placement_scope,
                     &self.fog,
                     &self.house_alliances,
-                    &mut self.team_script_vm,
+                    self.team_script_vm.vm_mut(),
                     &self.houses,
                     &self.map,
                     &self.ares_firestorm,
@@ -1185,6 +1216,7 @@ impl Simulation {
                 //was not the first one AddMember prepended.
                 if let Some(link) = self
                     .team_script_vm
+                    .vm_mut()
                     .teams
                     .get_mut(&team)
                     .and_then(|team| team.members.iter_mut().find(|link| link.id == member))
@@ -1216,7 +1248,7 @@ impl Simulation {
                 &mut self.substrate,
                 &self.session,
                 &self.object_placement_scope,
-                &mut self.team_script_vm,
+                self.team_script_vm.vm_mut(),
                 &self.houses,
                 &mut self.trigger_runtime,
                 team,
@@ -1464,7 +1496,7 @@ impl Simulation {
                                 &self.debug_tools,
                                 &self.fog,
                                 &self.house_alliances,
-                                &self.team_script_vm,
+                                self.team_script_vm.vm(),
                                 &self.houses,
                                 self.map.resolved_terrain.as_ref(),
                                 self.map.overlay_grid.as_ref(),

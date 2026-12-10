@@ -420,7 +420,7 @@ fn fighters(rules: &RuleSet, steady: bool) -> Simulation {
     crate::sim::team_script_vm::join_team_for_test(
         &sim.substrate.entities,
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &[TANK],
         false,
         false,

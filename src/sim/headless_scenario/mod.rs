@@ -2322,10 +2322,10 @@ mod retail_construction_tests {
                     .filter(|occupant| members.contains(occupant))
                     .map(|occupant| (frame, occupant));
             }
-            let line = sim
-                .team_script_vm
+            let vm = sim.team_script_vm.vm();
+            let line = vm
                 .team(team)
-                .map(|team| (team.cursor(), team.current_action(&sim.team_script_vm)));
+                .map(|team| (team.cursor(), team.current_action(vm)));
             if passed.is_none() && line.is_none_or(|(cursor, _)| cursor >= 2) {
                 passed = Some((frame, line));
             }
@@ -2516,6 +2516,7 @@ mod retail_construction_tests {
             .runtime
             .simulation
             .team_script_vm
+            .vm_mut()
             .seek_line_for_test(team, 3);
         // The phase of each chopper's jumpjet, its height, whether it is
         // deployed and its mission.

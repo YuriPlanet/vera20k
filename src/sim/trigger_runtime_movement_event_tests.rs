@@ -342,24 +342,30 @@ fn team(
     head: bool,
     leaving: bool,
 ) -> u64 {
-    let cell = (15 + sim.team_script_vm.teams_in_order().count() as u16, 15);
+    let cell = (
+        15 + sim.team_script_vm.vm().teams_in_order().count() as u16,
+        15,
+    );
     let actor = spawn_event_ingress_unit(sim, rules, owner, cell);
     let member_type = crate::sim::team_script_vm::member_type_identity(
         sim.substrate.entities.get(actor).unwrap(),
     );
     let script = sim.interner.intern("CONTROL_SCRIPT");
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: script,
-        source: crate::rules::team_ai_ini::TeamAiDefinitionSource::FixedAimd,
-        actions: vec![TeamScriptAction {
-            action_id: 5,
-            argument: 999,
-        }],
-    });
+    sim.team_script_vm
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: script,
+            source: crate::rules::team_ai_ini::TeamAiDefinitionSource::FixedAimd,
+            actions: vec![TeamScriptAction {
+                action_id: 5,
+                argument: 999,
+            }],
+        });
     let id = if let Some(name) = name {
         let typ = sim.interner.intern(name);
         let task = sim.interner.intern("CONTROL_TASK_FORCE");
         sim.team_script_vm
+            .vm_mut()
             .register_task_force(TeamTaskForceDefinition {
                 id: task,
                 source: crate::rules::team_ai_ini::TeamAiDefinitionSource::FixedAimd,
@@ -369,19 +375,21 @@ fn team(
                     count: 1,
                 }],
             });
-        sim.team_script_vm.register_team_type(TeamTypeDefinition {
-            id: typ,
-            script_id: script,
-            task_force_id: task,
-            priority: 0,
-            is_base_defense: false,
-            suicide: false,
-            aggressive: false,
-            combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-            base_zone_relation_enforced: true,
-            transport_crossing_required: false,
-        });
-        sim.team_script_vm.create_team_from_type(
+        sim.team_script_vm
+            .vm_mut()
+            .register_team_type(TeamTypeDefinition {
+                id: typ,
+                script_id: script,
+                task_force_id: task,
+                priority: 0,
+                is_base_defense: false,
+                suicide: false,
+                aggressive: false,
+                combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+                base_zone_relation_enforced: true,
+                transport_crossing_required: false,
+            });
+        sim.team_script_vm.vm_mut().create_team_from_type(
             owner,
             typ,
             &[TeamScriptMember {
@@ -392,6 +400,7 @@ fn team(
         )
     } else {
         sim.team_script_vm
+            .vm_mut()
             .create_team(owner, script, vec![actor], 0)
     };
     if leaving {
@@ -529,7 +538,7 @@ fn twelve_original_team_predicates_keep_type_head_leaving_house_and_persistence_
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.session,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
@@ -621,7 +630,7 @@ fn fourteen_original_near_waypoint_distance_controls_reuse_the_numeric_owner() {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.session,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
@@ -643,7 +652,7 @@ fn fourteen_original_near_waypoint_distance_controls_reuse_the_numeric_owner() {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.session,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
@@ -660,7 +669,7 @@ fn fourteen_original_near_waypoint_distance_controls_reuse_the_numeric_owner() {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.session,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,
@@ -682,10 +691,10 @@ fn empty_leaving_team_recalc_raises_before_destruction_and_cleans_one_shot_tags(
     let (mut sim, rules, registry, houses) = event_ingress_fixture();
     let (tag, _) = install(&mut sim, &rules, "23,1,MATCH");
     let id = team(&mut sim, &rules, houses[0], Some("MATCH"), false, true);
-    assert!(sim.team_script_vm.team(id).is_some());
+    assert!(sim.team_script_vm.vm().team(id).is_some());
     let before = rng(&sim);
     sim.run_team_ai_pass(&rules, Some(&registry), &mut FrameEffects::default());
-    assert!(sim.team_script_vm.team(id).is_none());
+    assert!(sim.team_script_vm.vm().team(id).is_none());
     sim.flush_pending_delete();
     assert!(sim.trigger_runtime.tag(tag).is_none());
     assert!(sim.trigger_runtime.globals_set.contains(&7));

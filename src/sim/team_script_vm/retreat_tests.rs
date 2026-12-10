@@ -50,7 +50,7 @@ fn retail_guard_retreat(ramp: bool) {
         ));
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &mut sim.trigger_runtime,
         &registry,
         &rules,
@@ -78,7 +78,7 @@ fn retail_guard_retreat(ramp: bool) {
         &sim.interner,
         &sim.session,
         &mut sim.scenario_rng,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &sim.houses,
         sim.map.resolved_terrain.as_ref(),
         &mut sim.trigger_runtime,
@@ -89,12 +89,12 @@ fn retail_guard_retreat(ramp: bool) {
     .unwrap();
     for _ in 0..6 {
         sim.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
-        let state = &sim.team_script_vm.teams[&team];
+        let state = &sim.team_script_vm.vm().teams[&team];
         if state.members.len() == 6 && state.formed {
             break;
         }
     }
-    let state = &sim.team_script_vm.teams[&team];
+    let state = &sim.team_script_vm.vm().teams[&team];
     assert_eq!(state.members.len(), 6, "stock TaskForce must be recruited");
     assert!(state.formed && state.has_been_full);
     let casualties: Vec<_> = state
@@ -122,7 +122,7 @@ fn retail_guard_retreat(ramp: bool) {
     sim.reset_planning_after_player_load();
     let before_rng = rng(&sim);
     let timers = {
-        let state = &sim.team_script_vm.teams[&team];
+        let state = &sim.team_script_vm.vm().teams[&team];
         (state.guard_timer, state.suspend_timer)
     };
     let mut restored = snapshot_copy(&sim, &rules, &overlays);
@@ -130,11 +130,11 @@ fn retail_guard_retreat(ramp: bool) {
     for world in [&mut sim, &mut restored] {
         world.run_team_ai_pass(&rules, None, &mut FrameEffects::default());
         assert_eq!(rng(world), before_rng, "retreat must not draw RNG");
-        let state = &world.team_script_vm.teams[&team];
+        let state = &world.team_script_vm.vm().teams[&team];
         assert_eq!((state.guard_timer, state.suspend_timer), timers);
     }
     assert_same_hash(&sim, &restored);
-    let state = &sim.team_script_vm.teams[&team];
+    let state = &sim.team_script_vm.vm().teams[&team];
     assert_eq!(state.members.len(), 2);
     assert!(state.under_strength && !state.formed);
     let Some(TeamTarget::Cell { x, y }) = state.focus else {
@@ -157,7 +157,7 @@ fn retail_guard_retreat(ramp: bool) {
                 Some(NavTargetRef::cell(x as u16, y as u16))
             );
             assert_eq!(
-                sim.team_script_vm.member_team.get(&member.id).copied(),
+                sim.team_script_vm.vm().member_team.get(&member.id).copied(),
                 Some(team)
             );
         }
@@ -285,7 +285,7 @@ fn foot_nearby_matches_original_whole_infantry_and_unit_admission() {
             &sim.debug_tools,
             &sim.fog,
             &sim.house_alliances,
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),
@@ -334,15 +334,20 @@ fn retreat_building_selection_matches_original_controls() {
             members.push(id);
         }
         let script = sim.interner.intern("RETREAT");
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::Scenario,
-            actions: vec![TeamScriptAction {
-                action_id: 58,
-                argument: 0,
-            }],
-        });
-        let team = sim.team_script_vm.create_team(owner, script, members, 100);
+        sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::Scenario,
+                actions: vec![TeamScriptAction {
+                    action_id: 58,
+                    argument: 0,
+                }],
+            });
+        let team = sim
+            .team_script_vm
+            .vm_mut()
+            .create_team(owner, script, members, 100);
         for building in row["buildings"]
             .as_array()
             .unwrap()
@@ -419,7 +424,7 @@ fn retreat_building_selection_matches_original_controls() {
         let before_rng = rng(&sim);
         sim.team_under_strength_retreat(team, &rules, None, &mut FrameEffects::default());
         let (x, y) = pair(&row["focus"]);
-        let state = &sim.team_script_vm.teams[&team];
+        let state = &sim.team_script_vm.vm().teams[&team];
         assert_eq!(
             state.focus,
             Some(TeamTarget::Cell { x, y }),

@@ -283,14 +283,14 @@ impl Simulation {
             .session
             .rule_policy()
             .unfilled_team_timeout(rules.general.dissolve_unfilled_team_delay);
-        let teams: Vec<u64> = self.team_script_vm.teams.keys().copied().collect();
+        let teams: Vec<u64> = self.team_script_vm.vm().teams.keys().copied().collect();
         let dummy = crate::sim::world::effective_shared_cell_dummy(
             self.map.resolved_terrain.as_ref(),
             &self.map.shared_cell_dummy,
         );
         // `ftol([AI] PatrolScan= * 900)`, found once for the pass.
         let patrol_period = rules.general.patrol_scan_frames();
-        self.team_script_vm.sync_action3_cache();
+        self.team_script_vm.vm_mut().sync_action3_cache();
         self.substrate
             .occupancy
             .sync_entity_slots(&self.substrate.entities);
@@ -299,7 +299,7 @@ impl Simulation {
                 self.object_placement_scope_depth(),
                 &self.substrate.entities,
                 &self.interner,
-                &self.team_script_vm,
+                self.team_script_vm.vm(),
                 &self.scan_batch,
                 self.session.binary_frame(),
                 patrol_period,
@@ -323,7 +323,7 @@ impl Simulation {
                 &self.fog,
                 &self.house_alliances,
                 &self.active_wave_links,
-                &self.team_script_vm,
+                self.team_script_vm.vm(),
                 &self.houses,
                 &mut self.scan_batch,
                 self.map.zone_grid.as_ref(),
@@ -340,21 +340,21 @@ impl Simulation {
         let mut prep =
             super::parallel_team::prepare_team_pass(&self.team_prep_view(rules, &dummy), &teams);
         for (at, &team_id) in teams.iter().enumerate() {
-            let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+            let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
                 continue;
             };
             let runs_now = || {
                 team_own_turn(&self.scan_batch, self.session.binary_frame(), team_id)
                     || !team_update_can_wait(
                         &self.session,
-                        &self.team_script_vm,
+                        self.team_script_vm.vm(),
                         &self.houses,
                         team,
                     )
             };
             // The answer the precompute's walk found, while the team is as
             // it was then.
-            let runs = match prep.turn(at, &self.team_script_vm) {
+            let runs = match prep.turn(at, self.team_script_vm.vm()) {
                 Some(runs) => {
                     debug_assert!(
                         !crate::sim::touch_log::live_read_check_enabled() || runs == runs_now(),
@@ -377,7 +377,7 @@ impl Simulation {
             }
         }
         finish_batched_scans(&mut self.scan_batch);
-        self.team_script_vm.sync_action3_cache();
+        self.team_script_vm.vm_mut().sync_action3_cache();
     }
 
     /// What the team pass's precompute reads ([`super::parallel_team`]).
@@ -401,7 +401,7 @@ impl Simulation {
             debug_tools: &self.debug_tools,
             fog: &self.fog,
             alliances: &self.house_alliances,
-            teams: &self.team_script_vm,
+            teams: self.team_script_vm.vm(),
             houses: &self.houses,
             ext_modules: &self.ext_modules,
             scan_batch: &self.scan_batch,
@@ -576,7 +576,7 @@ impl Simulation {
         // VERA: the teams of a house whose `Forces` a Wasm module claimed
         // stand as they are until the claim goes (RFC 0001 6i,
         // `sim::ext_modules::claims`).
-        if let Some(team) = self.team_script_vm.teams.get(&team_id)
+        if let Some(team) = self.team_script_vm.vm().teams.get(&team_id)
             && module_claims(
                 &self.houses,
                 &self.ext_modules,
@@ -586,7 +586,7 @@ impl Simulation {
         {
             return;
         }
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
             return;
         };
         // `0x006E9149..0x006E9174`: a suspended team waits out its timer.
@@ -596,11 +596,11 @@ impl Simulation {
         // Taken for writing only to wake it: a team taken so is one the
         // teams' index of named objects reads again.
         if team.suspended
-            && let Some(team) = self.team_script_vm.teams.get_mut(&team_id)
+            && let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id)
         {
             team.suspended = false;
         }
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
             return;
         };
         let center_eligible = !team.altered
@@ -618,14 +618,14 @@ impl Simulation {
                 }
             }
         }
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
             return;
         };
         if team.formed && team.under_strength {
             self.team_under_strength_retreat(team_id, rules, registry, frame_effects);
             prep.invalidate();
         }
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
             return;
         };
         // `0x006E91AD..0x006E91F5`: a full team forms: its members are
@@ -635,6 +635,7 @@ impl Simulation {
         if !team.formed && (team.full_strength || team.forced_active) {
             let team = self
                 .team_script_vm
+                .vm_mut()
                 .teams
                 .get_mut(&team_id)
                 .expect("resolved above");
@@ -649,22 +650,22 @@ impl Simulation {
             team.cursor = -1;
             team.advance_pending = true;
         }
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
             return;
         };
         if team.reforming || team.formed || team.zone.is_none() || team.closest_member.is_none() {
-            let is_action_10 = team.current_action(&self.team_script_vm) == 10;
+            let is_action_10 = team.current_action(self.team_script_vm.vm()) == 10;
             if center_eligible
                 && let Some((zone, closest)) = prep.take_precomputed_center(
                     team_id,
                     is_action_10,
-                    &self.team_script_vm,
+                    self.team_script_vm.vm(),
                     &self.substrate.entities,
                     &self.substrate.occupancy,
                     &self.substrate.raw_cell_occupation,
                 )
             {
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                     team.zone = zone;
                     team.closest_member = closest;
                 }
@@ -684,7 +685,7 @@ impl Simulation {
                     &self.debug_tools,
                     &self.fog,
                     &self.house_alliances,
-                    &mut self.team_script_vm,
+                    self.team_script_vm.vm_mut(),
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
                     self.map.overlay_grid.as_ref(),
@@ -696,7 +697,7 @@ impl Simulation {
         }
         self.team_recruit_short_entries(team_id, rules, frame_effects, prep);
 
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
             return;
         };
         // `0x006E929B..0x006E9339`: an empty team that has been full, or
@@ -719,7 +720,7 @@ impl Simulation {
                 &mut self.substrate,
                 &self.session,
                 &self.object_placement_scope,
-                &mut self.team_script_vm,
+                self.team_script_vm.vm_mut(),
                 &self.houses,
                 &mut self.trigger_runtime,
                 team_id,
@@ -744,7 +745,7 @@ impl Simulation {
         }
         if team.reforming || team.under_strength || warping {
             let regrouped = self.team_regroup(team_id, rules, frame_effects);
-            if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+            if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                 team.reforming = !regrouped;
             }
             return;
@@ -784,15 +785,21 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
         prep: &mut super::parallel_team::TeamPassPrep,
     ) {
-        if !self.team_script_vm.teams.get(&team_id).is_some_and(|team| {
-            team_recruits(&self.session, &self.team_script_vm, &self.houses, team)
-        }) {
+        if !self
+            .team_script_vm
+            .vm()
+            .teams
+            .get(&team_id)
+            .is_some_and(|team| {
+                team_recruits(&self.session, self.team_script_vm.vm(), &self.houses, team)
+            })
+        {
             return;
         }
         let mut walks = super::membership::RecruitWalks::default();
         let mut slot = 0;
         loop {
-            let vm = &self.team_script_vm;
+            let vm = self.team_script_vm.vm();
             let Some(team) = vm.teams.get(&team_id) else {
                 return;
             };
@@ -817,7 +824,7 @@ impl Simulation {
                     &self.object_placement_scope,
                     &self.fog,
                     &self.house_alliances,
-                    &mut self.team_script_vm,
+                    self.team_script_vm.vm_mut(),
                     &self.houses,
                     &self.map,
                     &self.ares_firestorm,
@@ -864,7 +871,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) -> TeamRecalcOutcome {
-        let vm = &mut self.team_script_vm;
+        let vm = self.team_script_vm.vm_mut();
         let Some(team) = vm.teams.get(&team_id) else {
             return TeamRecalcOutcome::DestroyedCleanEmpty;
         };
@@ -898,7 +905,7 @@ impl Simulation {
                     &mut self.substrate,
                     &self.session,
                     &self.object_placement_scope,
-                    &mut self.team_script_vm,
+                    self.team_script_vm.vm_mut(),
                     &self.houses,
                     &mut self.trigger_runtime,
                     team_id,
@@ -1215,15 +1222,16 @@ impl Simulation {
         frame_effects: &mut FrameEffects<'_>,
     ) -> bool {
         use crate::sim::mission::MissionType;
-        if !self.team_script_vm.teams.contains_key(&team_id) {
+        if !self.team_script_vm.vm().teams.contains_key(&team_id) {
             return true;
         }
         // The walk reads a copy: a member's join or move can change the list.
-        let members = self.team_script_vm.copy_members(team_id);
+        let members = self.team_script_vm.vm_mut().copy_members(team_id);
         let mut regrouped = true;
         for (position, &member) in members.iter().enumerate() {
             let Some(zone) = self
                 .team_script_vm
+                .vm()
                 .teams
                 .get(&team_id)
                 .map(|team| team.zone)
@@ -1247,7 +1255,7 @@ impl Simulation {
                 &self.session,
                 &self.object_placement_scope,
                 &self.house_alliances,
-                &mut self.team_script_vm,
+                self.team_script_vm.vm_mut(),
                 &self.houses,
                 &self.map,
                 team_id,
@@ -1259,11 +1267,12 @@ impl Simulation {
             let Some(entity) = self.substrate.entities.get(member) else {
                 continue;
             };
-            let initiated = team_member_initiated(&self.team_script_vm, team_id, position, member);
+            let initiated =
+                team_member_initiated(self.team_script_vm.vm(), team_id, position, member);
             if !member_is_live_joined(entity, initiated, self.object_placement_scope_active()) {
                 continue;
             }
-            let stray = team_stray(&self.team_script_vm, team_id, rules);
+            let stray = team_stray(self.team_script_vm.vm(), team_id, rules);
             let mission = entity.mission.effective().known();
             let area_guarding_target =
                 mission == Some(MissionType::AreaGuard) && entity.attack_target.target().is_some();
@@ -1352,7 +1361,7 @@ impl Simulation {
                 self.apply_call_follow_ups(rules, frame_effects);
             }
         }
-        self.team_script_vm.restore_member_ids(members);
+        self.team_script_vm.vm_mut().restore_member_ids(members);
         regrouped
     }
 
@@ -1368,7 +1377,7 @@ impl Simulation {
         registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
     ) {
-        let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
+        let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) else {
             return;
         };
         team.formed = false;
@@ -1392,7 +1401,7 @@ impl Simulation {
             &self.debug_tools,
             &self.fog,
             &self.house_alliances,
-            &mut self.team_script_vm,
+            self.team_script_vm.vm_mut(),
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
@@ -1400,7 +1409,7 @@ impl Simulation {
             team_id,
             rules,
         );
-        let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
+        let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) else {
             return;
         };
         if team.zone.is_none() {
@@ -1491,7 +1500,7 @@ impl Simulation {
                     self.object_placement_scope_depth(),
                     &self.substrate.entities,
                     &self.interner,
-                    &self.team_script_vm,
+                    self.team_script_vm.vm(),
                     team_id,
                     rules,
                 ) else {
@@ -1511,7 +1520,7 @@ impl Simulation {
                     &self.debug_tools,
                     &self.fog,
                     &self.house_alliances,
-                    &self.team_script_vm,
+                    self.team_script_vm.vm(),
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
                     self.map.overlay_grid.as_ref(),
@@ -1537,7 +1546,7 @@ impl Simulation {
             }
             _ => focus,
         };
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+        if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
             team.focus = focus;
         }
         self.team_coordinate_move(team_id, rules, registry, frame_effects);
@@ -2009,7 +2018,7 @@ mod tests {
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                sim.team_script_vm.vm(),
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
@@ -2036,7 +2045,7 @@ mod tests {
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                sim.team_script_vm.vm(),
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
@@ -2077,12 +2086,17 @@ mod tests {
             let team = crate::sim::team_script_vm::join_team_for_test(
                 &sim.substrate.entities,
                 &mut sim.interner,
-                &mut sim.team_script_vm,
+                sim.team_script_vm.vm_mut(),
                 &[member],
                 false,
                 false,
             );
-            let state = sim.team_script_vm.teams.get_mut(&team).expect("team");
+            let state = sim
+                .team_script_vm
+                .vm_mut()
+                .teams
+                .get_mut(&team)
+                .expect("team");
             state.formed = true;
             state.focus = None;
             crate::sim::team_script_vm::team_ai::team_took_damage(
@@ -2092,7 +2106,7 @@ mod tests {
                 &sim.interner,
                 &sim.terrain_objects,
                 &sim.house_alliances,
-                &mut sim.team_script_vm,
+                sim.team_script_vm.vm_mut(),
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),
                 sim.session.binary_frame(),
@@ -2101,7 +2115,13 @@ mod tests {
                 &rules,
                 None,
             );
-            let focus = sim.team_script_vm.teams.get(&team).expect("team").focus;
+            let focus = sim
+                .team_script_vm
+                .vm()
+                .teams
+                .get(&team)
+                .expect("team")
+                .focus;
             assert_eq!(
                 focus == Some(TeamTarget::Object(attacker)),
                 retaliate,

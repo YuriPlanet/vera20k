@@ -30,6 +30,7 @@ use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(test, feature = "test-support"))]
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::object_type::ObjectCategory;
 use crate::rules::rule_policy::TeamLimitScope;
@@ -50,29 +51,29 @@ pub mod orders;
 mod parallel_team;
 mod registry_install;
 mod reinforcements;
+mod roster;
 mod super_actions;
 pub mod team_ai;
 mod team_array;
 
-pub(crate) use actions::member_team_is_moving_outside_playfield;
+pub use crate::sim::teams::{
+    TeamAiInstallDiagnostic, TeamMemberTypeIdentity, TeamTarget, TeamTypeDefinition,
+};
 pub use actions::team_assign_mission_target;
 pub(crate) use actions::team_fire_once_complete;
-pub(crate) use actions::team_leader;
 pub(crate) use actions::team_scan_limit;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use actions::{member_team_is_moving_outside_playfield, team_leader};
 use definitions::Definitions;
 pub(crate) use membership::destroy_team;
-pub(crate) use membership::leave_team;
-pub(crate) use membership::suspend_teams_for_base_defense;
-pub(crate) use membership::team_add_member;
 #[cfg(test)]
 pub(crate) use membership::team_can_add;
-pub(crate) use membership::team_has_entered_map;
-pub(crate) use membership::team_remove_member;
 pub(crate) use membership::team_type_can_recruit;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use membership::{suspend_teams_for_base_defense, team_add_member};
 pub use reinforcements::create_team;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use reinforcements::trigger_create_team;
-pub(crate) use team_ai::team_stray;
-pub(crate) use team_ai::team_took_damage;
 use team_array::TeamArray;
 
 /// One resolved ScriptType action record.
@@ -93,16 +94,6 @@ pub struct TeamScriptDefinition {
     pub source: TeamAiDefinitionSource,
 }
 
-/// A category-distinct TechnoType identity retained from native pointer
-/// resolution. The ID alone is insufficient for custom rules that register
-/// the same name in multiple native type families. TaskForce entries and
-/// AITrigger token 6 both store this shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct TeamMemberTypeIdentity {
-    pub category: ObjectCategory,
-    pub id: InternedId,
-}
-
 /// One TaskForce requirement. `member_type` is the resolved native identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamTaskForceEntry {
@@ -118,35 +109,6 @@ pub struct TeamTaskForceDefinition {
     pub group: i32,
     pub entries: Vec<TeamTaskForceEntry>,
     pub source: TeamAiDefinitionSource,
-}
-
-/// The resolved ScriptType and TaskForce attachments carried by a TeamType.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TeamTypeDefinition {
-    pub id: InternedId,
-    pub script_id: InternedId,
-    pub task_force_id: InternedId,
-    /// Signed TeamType `Priority=` consumed by House base-defence suspension.
-    pub priority: i32,
-    /// TeamType `IsBaseDefense=` byte used by responder admission/assignment.
-    pub is_base_defense: bool,
-    /// TeamType `Suicide=` (`+0xAF`, read at `0x006F1271`, constructor 0):
-    /// a member of such a team never retaliates (`ShouldRetaliate
-    /// 0x00708A2C..0x00708A54`).
-    #[serde(default)]
-    pub suicide: bool,
-    /// TeamType `Aggressive=` (`+0xAD`, read at `0x006F12A9`, constructor 0 at
-    /// `0x006F0741`): a computer member on Move with no target passes the
-    /// passive-acquire gate without CanAcquireTarget (`0x0070929A..0x007092EC`).
-    #[serde(default)]
-    pub aggressive: bool,
-    /// `TeamTypeClass+0xEC`: post-load fold of resolved TaskForce movement rows.
-    pub combined_movement_zone: MovementZone,
-    /// `TeamTypeClass+0xF0`: whether AI eligibility compares House base zones.
-    pub base_zone_relation_enforced: bool,
-    /// `TeamTypeClass+0xF1`: require separation under the combined row and
-    /// connectivity under the native Amphibious row.
-    pub transport_crossing_required: bool,
 }
 
 /// The TeamType's other INI fields, beside the definition, and where it was
@@ -461,40 +423,6 @@ impl AiTriggerFeedbackRules {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TeamAiInstallDiagnostic {
-    UnknownTaskForceMember {
-        task_force_id: String,
-        member_type: String,
-        source: TeamAiDefinitionSource,
-    },
-    MissingTeamTypeScript {
-        team_type_id: String,
-        script_id: String,
-        source: TeamAiDefinitionSource,
-    },
-    MissingTeamTypeTaskForce {
-        team_type_id: String,
-        task_force_id: String,
-        source: TeamAiDefinitionSource,
-    },
-    MissingAiTriggerTeamType {
-        trigger_id: String,
-        team_type_id: String,
-        source: TeamAiDefinitionSource,
-    },
-    UnknownAiTriggerOwner {
-        trigger_id: String,
-        owner: String,
-        source: TeamAiDefinitionSource,
-    },
-    UnknownAiTriggerObject {
-        trigger_id: String,
-        object_type: String,
-        source: TeamAiDefinitionSource,
-    },
-}
-
 /// A candidate member passed to a test seam's TaskForce admission.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -530,41 +458,6 @@ pub struct TeamMember {
     /// `Stray=` of the team's centre. Only team code reads it, and the Foot
     /// CRC; the byte outlives a removal natively, which nothing reads.
     initiated: bool,
-}
-
-/// An `AbstractClass*` a team keeps: its centre (`+0x34`), mission target
-/// (`+0x3C`) or move target (`+0x40`). A cell is the `CellClass` at those
-/// coordinates. Invalid lookup tokens name the shared Dummy allocation;
-/// its live coordinate can change after another map miss. Native pointer
-/// comparisons use NavTargetRef::same_pointer; GetCoords uses the retained
-/// target-coordinate owner rather than coordinate equality or another lookup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum TeamTarget {
-    Cell { x: i16, y: i16 },
-    Object(u64),
-}
-
-impl TeamTarget {
-    /// The target as a member's TarCom (`+0x2B4`) holds it.
-    pub const fn target_kind(self) -> crate::sim::combat::TargetKind {
-        match self {
-            Self::Cell { x, y } => crate::sim::combat::TargetKind::Cell(x as u16, y as u16),
-            Self::Object(id) => crate::sim::combat::TargetKind::Entity(id),
-        }
-    }
-}
-
-impl From<crate::sim::combat::TargetKind> for TeamTarget {
-    /// A TarCom or ArchiveTarget (`+0x218`) as a team target.
-    fn from(target: crate::sim::combat::TargetKind) -> Self {
-        match target {
-            crate::sim::combat::TargetKind::Cell(x, y) => Self::Cell {
-                x: x as i16,
-                y: y as i16,
-            },
-            crate::sim::combat::TargetKind::Entity(id) => Self::Object(id),
-        }
-    }
 }
 
 /// Persistent `TeamClass` state (constructor `0x006E8A90`).

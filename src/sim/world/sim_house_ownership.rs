@@ -49,7 +49,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::sensor_lifecycle::add_unit_sensors_at_current;
 use crate::sim::sensor_lifecycle::ares_sensor_array_dispatch;
 use crate::sim::sensor_lifecycle::remove_unit_sensors_at_current;
-use crate::sim::team_script_vm::leave_team;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::world::CallFollowUps;
 use crate::sim::world::gap_generator::reapply_building_gap_after_owner_change;
@@ -1139,7 +1138,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -1686,12 +1685,12 @@ impl Simulation {
                 .get(&new_owner)
                 .is_some_and(|house| house.is_human())
         {
-            leave_team(
-                self.object_placement_scope_depth(),
+            let placement_scope_depth = self.object_placement_scope_depth();
+            self.team_script_vm.leave_team(
+                placement_scope_depth,
                 &mut self.substrate.entities,
                 &mut self.substrate.call_follow_ups,
                 &self.session,
-                &mut self.team_script_vm,
                 &self.houses,
                 &mut self.trigger_runtime,
                 stable_id,
@@ -2150,7 +2149,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,

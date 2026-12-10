@@ -160,7 +160,7 @@ use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::trigger_runtime::module_stock_event_holds;
 use crate::sim::trigger_runtime::stock_team_type_name;
@@ -529,7 +529,7 @@ pub(super) fn module_event_admits(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     power_states: &PowerStates,

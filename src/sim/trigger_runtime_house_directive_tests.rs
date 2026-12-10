@@ -611,15 +611,18 @@ fn house_directive_target_kind_reaches_first_own_team_threat_scan_and_real_super
     let other = sim.spawn_object("TANK", "H2", 16, 15, 0, &rules).unwrap();
     let script = sim.interner.intern("EMPTY");
     sim.team_script_vm
+        .vm_mut()
         .register_script(crate::sim::team_script_vm::TeamScriptDefinition {
             id: script,
             actions: Vec::new(),
             source: crate::rules::team_ai_ini::TeamAiDefinitionSource::FixedAimd,
         });
     sim.team_script_vm
+        .vm_mut()
         .create_team(houses[2], script, vec![other], 0);
     let team = sim
         .team_script_vm
+        .vm_mut()
         .create_team(houses[0], script, vec![leader], 0);
     sim.houses
         .get_mut(&houses[0])
@@ -680,7 +683,7 @@ fn house_directive_target_kind_reaches_first_own_team_threat_scan_and_real_super
         &mut sim.substrate,
         &sim.session,
         &sim.object_placement_scope,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &sim.houses,
         &mut sim.trigger_runtime,
         team,

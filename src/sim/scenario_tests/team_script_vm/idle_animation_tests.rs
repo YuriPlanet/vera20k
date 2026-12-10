@@ -28,12 +28,12 @@ fn recruited_infantry_plays_idle_two_across_reload_then_finishes_its_script() {
     // a moving member's later Infantry movement action can replace its Doing.
     for _ in 0..400 {
         frame(&mut scene);
-        if scene.sim().team_script_vm.team(team).unwrap().cursor() == 1 {
+        if scene.sim().team_script_vm.vm().team(team).unwrap().cursor() == 1 {
             break;
         }
     }
     let sim = scene.sim();
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.cursor(), 1);
     assert!(state.refusal().is_none(), "{:?}", state.refusal());
     assert!(state.advance_pending());
@@ -53,7 +53,7 @@ fn recruited_infantry_plays_idle_two_across_reload_then_finishes_its_script() {
     for _ in 0..400 {
         frame(&mut scene);
         let sim = scene.sim();
-        if sim.team_script_vm.team(team).is_none() {
+        if sim.team_script_vm.vm().team(team).is_none() {
             break;
         }
         completed_animation |= matches!(doing(sim, member), DO_READY | DO_GUARD);
@@ -64,7 +64,7 @@ fn recruited_infantry_plays_idle_two_across_reload_then_finishes_its_script() {
         "Doing/Stage completes the requested idle"
     );
     assert!(
-        sim.team_script_vm.team(team).is_none(),
+        sim.team_script_vm.vm().team(team).is_none(),
         "Script13 reaches EOF"
     );
     assert!(sim.team_script_vm.team_for_member(member).is_none());
@@ -80,7 +80,7 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
         return;
     };
     frame(&mut scene);
-    let state = scene.sim().team_script_vm.team(team).unwrap();
+    let state = scene.sim().team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.cursor(), 1);
     assert!(!state.advance_pending(), "Guard consumes the prior advance");
     let sim = &mut scene.runtime.simulation;
@@ -107,7 +107,7 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.zone_grid.as_ref(),
             &sim.map.path_grid,
@@ -154,7 +154,13 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
         rng_state(&sim.scenario_rng, &sim.main_rng, &sim.mapgen_rng),
         rng
     );
-    assert!(sim.team_script_vm.team(team).unwrap().advance_pending());
+    assert!(
+        sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .advance_pending()
+    );
     let owner = sim.interner.resolve(actor.owner()).to_owned();
     for (kind, x) in [("HTNK", 40), ("ORCA", 45)] {
         let id = sim.spawn_object(kind, &owner, x, 85, 0, rules).unwrap();
@@ -175,7 +181,7 @@ fn idle_request_respects_action_refusal_and_other_foot_classes_are_empty_receive
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             &sim.map,
             &sim.ares_firestorm,
@@ -223,7 +229,7 @@ fn campaign_triggered_team_plays_both_idle_variants_then_releases_its_member() {
     for _ in 0..600 {
         runtime.advance_frame_for_tooling(&[], 22).unwrap();
         let sim = &runtime.simulation;
-        if let Some(team) = sim.team_script_vm.first_team_of_type(ty) {
+        if let Some(team) = sim.team_script_vm.vm().first_team_of_type(ty) {
             observed = Some(team.id());
             assert!(team.refusal().is_none(), "{:?}", team.refusal());
             if team.cursor() == 1 {
@@ -241,7 +247,7 @@ fn campaign_triggered_team_plays_both_idle_variants_then_releases_its_member() {
     }
     let sim = &runtime.simulation;
     assert!(first && second, "both parsed Script13 commands execute");
-    assert!(sim.team_script_vm.team(observed.unwrap()).is_none());
+    assert!(sim.team_script_vm.vm().team(observed.unwrap()).is_none());
     assert!(sim.team_script_vm.team_for_member(member).is_none());
     assert!(sim.entities().get(member).unwrap().lifecycle.object_alive());
 }

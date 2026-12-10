@@ -218,7 +218,7 @@ fn replay_with(row: &Value, plant: bool, extra: &[(usize, &str)]) -> Replay {
     let script = sim.interner.intern("SCRIPT");
     let task_force = sim.interner.intern("TASKFORCE");
     let team_type = sim.interner.intern("TEAMTYPE");
-    let vm = &mut sim.team_script_vm;
+    let vm = sim.team_script_vm.vm_mut();
     vm.register_script(TeamScriptDefinition {
         id: script,
         source: TeamAiDefinitionSource::FixedAimd,
@@ -312,7 +312,7 @@ fn the_chronoshift_scan_arguments_match_native() {
             continue;
         }
         let Replay { sim, team, .. } = replay(&row, false);
-        let mission = team_quarry_mission(&sim.team_script_vm, team, int(&row["argument"]));
+        let mission = team_quarry_mission(sim.team_script_vm.vm(), team, int(&row["argument"]));
         for event in events {
             calls += 1;
             let native = ScanMission::Quarry {
@@ -348,7 +348,7 @@ fn the_team_leader_matches_native() {
             sim.object_placement_scope_depth(),
             &sim.substrate.entities,
             &sim.interner,
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             team,
             &rules,
         )
@@ -403,7 +403,7 @@ fn ares_iron_curtain_action_matches_ai_mode_and_group() {
             Vec::new()
         };
         assert_eq!(fired, expected, "group read {extra:?}");
-        assert!(sim.team_script_vm.teams[&team].advance_pending);
+        assert!(sim.team_script_vm.vm().teams[&team].advance_pending);
     }
 }
 
@@ -475,7 +475,7 @@ fn ra2_iron_curtain_action_matches_native() {
         let name = &row["name"];
         assert_eq!(fired, expected, "{name}");
         assert_eq!(
-            sim.team_script_vm.teams[&team].advance_pending,
+            sim.team_script_vm.vm().teams[&team].advance_pending,
             flag(&row["complete"]),
             "{name}"
         );

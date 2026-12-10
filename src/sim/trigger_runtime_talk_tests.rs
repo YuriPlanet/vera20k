@@ -144,7 +144,7 @@ fn talk_dispatch_uses_first_team_head_and_current_player_reveal_without_rng() {
     let team = crate::sim::team_script_vm::join_team_for_test(
         &sim.substrate.entities,
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &[first, second],
         false,
         false,
@@ -152,13 +152,13 @@ fn talk_dispatch_uses_first_team_head_and_current_player_reveal_without_rng() {
     crate::sim::team_script_vm::join_team_for_test(
         &sim.substrate.entities,
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &[third],
         false,
         false,
     );
     assert_eq!(
-        sim.team_script_vm.team(team).unwrap().members().next(),
+        sim.team_script_vm.vm().team(team).unwrap().members().next(),
         Some(first)
     );
     sim.substrate
@@ -304,7 +304,7 @@ fn talk_reveal_passes_native_s28_height_gate_to_the_shared_visibility_owner() {
         crate::sim::team_script_vm::join_team_for_test(
             &sim.substrate.entities,
             &mut sim.interner,
-            &mut sim.team_script_vm,
+            sim.team_script_vm.vm_mut(),
             &[actor],
             false,
             false,
@@ -332,7 +332,7 @@ fn nested_discovery_speech_overrides_outer_request_in_native_write_order() {
     crate::sim::team_script_vm::join_team_for_test(
         &sim.substrate.entities,
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &[actor],
         false,
         false,

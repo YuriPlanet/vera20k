@@ -38,8 +38,6 @@ use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
-use crate::sim::team_script_vm::leave_team;
-use crate::sim::team_script_vm::team_fire_once_complete;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 #[cfg(all(test, tests_sim_combat_d_z))]
@@ -708,7 +706,7 @@ fn admit_attacker_fire<'r>(
                         &world.house_alliances,
                         &mut world.lifecycle_test_events,
                         &mut world.sound_events,
-                        &world.team_script_vm,
+                        &*world.team_script_vm,
                         &world.houses,
                         world.map.zone_grid.as_ref(),
                         &world.map.path_grid,
@@ -820,7 +818,7 @@ fn admit_attacker_fire<'r>(
                 &world.house_alliances,
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
-                &world.team_script_vm,
+                &*world.team_script_vm,
                 &world.houses,
                 world.map.zone_grid.as_ref(),
                 &world.map.path_grid,
@@ -861,7 +859,7 @@ fn admit_attacker_fire<'r>(
                 &world.house_alliances,
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
-                &world.team_script_vm,
+                &*world.team_script_vm,
                 &world.houses,
                 world.map.zone_grid.as_ref(),
                 &world.map.path_grid,
@@ -952,7 +950,7 @@ fn admit_attacker_fire<'r>(
                 &world.house_alliances,
                 &mut world.lifecycle_test_events,
                 &mut world.sound_events,
-                &world.team_script_vm,
+                &*world.team_script_vm,
                 &world.houses,
                 world.map.zone_grid.as_ref(),
                 &world.map.path_grid,
@@ -3704,7 +3702,7 @@ fn fireat_tail(
             &mut world.substrate.entities,
             &world.interner,
             &world.session,
-            &mut world.team_script_vm,
+            &mut *world.team_script_vm,
             &world.houses,
             snap.stable_id,
             snap.target,
@@ -3763,8 +3761,9 @@ fn fireat_tail(
     if weapon.fire_once {
         // Native Abstract+0x14 bit 4 admits Foot receivers, not buildings.
         if snap.category != EntityCategory::Structure {
-            team_fire_once_complete(
-                world.playfield_bounds(),
+            let playfield_bounds = world.playfield_bounds();
+            world.team_script_vm.team_fire_once_complete(
+                playfield_bounds,
                 &world.substrate.occupancy,
                 &mut world.substrate.entities,
                 &world.substrate.miners,
@@ -3774,7 +3773,6 @@ fn fireat_tail(
                 &world.terrain_objects,
                 &world.session,
                 &world.house_alliances,
-                &mut world.team_script_vm,
                 &world.houses,
                 world.map.resolved_terrain.as_ref(),
                 world.map.overlay_grid.as_ref(),
@@ -3951,12 +3949,12 @@ fn commit_fire_bookkeeping(
                 drainer_id,
                 rules,
             );
-            leave_team(
-                world.object_placement_scope_depth(),
+            let placement_scope_depth = world.object_placement_scope_depth();
+            world.team_script_vm.leave_team(
+                placement_scope_depth,
                 &mut world.substrate.entities,
                 &mut world.substrate.call_follow_ups,
                 &world.session,
-                &mut world.team_script_vm,
                 &world.houses,
                 &mut world.trigger_runtime,
                 drainer_id,

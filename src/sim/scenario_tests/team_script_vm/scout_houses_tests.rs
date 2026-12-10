@@ -18,7 +18,10 @@ fn scout_marks_a_house_without_buildings_then_completes() {
             .register(HouseState::new(house, 0, None, false, 0, 10));
     }
     let script = sim.interner.intern("Scout");
-    let team = sim.team_script_vm.create_team(owner, script, Vec::new(), 0);
+    let team = sim
+        .team_script_vm
+        .vm_mut()
+        .create_team(owner, script, Vec::new(), 0);
     let action = TeamScriptAction {
         action_id: 48,
         argument: 0,
@@ -32,7 +35,13 @@ fn scout_marks_a_house_without_buildings_then_completes() {
         None,
         &mut FrameEffects::default(),
     );
-    assert!(!sim.team_script_vm.team(team).unwrap().advance_pending());
+    assert!(
+        !sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .advance_pending()
+    );
     assert!(sim.houses[&owner].has_scouted_house(peer));
     assert!(!sim.houses[&peer].has_scouted_house(owner));
     assert_ne!(sim.state_hash(), unmarked_hash);
@@ -49,7 +58,7 @@ fn scout_marks_a_house_without_buildings_then_completes() {
         None,
         &mut FrameEffects::default(),
     );
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert!(state.refusal().is_none());
     assert!(state.advance_pending(), "all peer houses have been scouted");
     let late = sim.interner.intern("Late");
@@ -64,7 +73,13 @@ fn scout_marks_a_house_without_buildings_then_completes() {
         &mut FrameEffects::default(),
     );
     assert!(sim.houses[&owner].has_scouted_house(late));
-    assert!(!sim.team_script_vm.team(team).unwrap().advance_pending());
+    assert!(
+        !sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .advance_pending()
+    );
 }
 
 #[test]
@@ -97,6 +112,7 @@ fn scout_draws_from_the_global_building_array_including_dead_and_limbo_entries()
     let script = sim.interner.intern("Scout");
     let team = sim
         .team_script_vm
+        .vm_mut()
         .create_team(owner, script, vec![member], 0);
     sim.scenario_rng = SimRng::answering(0, 1, 0);
     let mut expected = sim.scenario_rng.clone();
@@ -113,14 +129,18 @@ fn scout_draws_from_the_global_building_array_including_dead_and_limbo_entries()
         None,
         &mut FrameEffects::default(),
     );
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.scout_house_for_test(), Some(peer));
     assert!(state.mission_target_for_test().is_some());
     assert!(!state.advance_pending());
     assert!(!sim.houses[&owner].has_scouted_house(peer));
     assert_eq!(sim.scenario_rng.logical_state(), expected.logical_state());
     let selected_hash = sim.state_hash();
-    sim.team_script_vm.team_mut_for_test(team).unwrap().set_scout_house_for_test(Some(third));
+    sim.team_script_vm
+        .vm_mut()
+        .team_mut_for_test(team)
+        .unwrap()
+        .set_scout_house_for_test(Some(third));
     assert_ne!(sim.state_hash(), selected_hash);
 }
 
@@ -168,6 +188,7 @@ fn retail_coop_scout_action_moves_after_reload_and_releases_its_team_slot() {
         if scene
             .sim()
             .team_script_vm
+            .vm()
             .team(team)
             .unwrap()
             .scout_house_for_test()
@@ -177,7 +198,7 @@ fn retail_coop_scout_action_moves_after_reload_and_releases_its_team_slot() {
         }
         frame(&mut scene);
     }
-    let state = scene.sim().team_script_vm.team(team).unwrap();
+    let state = scene.sim().team_script_vm.vm().team(team).unwrap();
     assert!(state.refusal().is_none());
     let peer = state
         .scout_house_for_test()
@@ -188,19 +209,19 @@ fn retail_coop_scout_action_moves_after_reload_and_releases_its_team_slot() {
     let owner = state.owner();
     let origin = scene.sim().entities().get(member).unwrap().position.clone();
     reload(&mut scene);
-    let state = scene.sim().team_script_vm.team(team).unwrap();
+    let state = scene.sim().team_script_vm.vm().team(team).unwrap();
     assert_eq!(state.scout_house_for_test(), Some(peer));
     assert_eq!(state.mission_target_for_test(), Some(target));
     for _ in 0..800 {
         frame(&mut scene);
-        if scene.sim().team_script_vm.team(team).is_none() {
+        if scene.sim().team_script_vm.vm().team(team).is_none() {
             break;
         }
     }
     let sim = scene.sim();
     assert!(sim.houses[&owner].has_scouted_house(peer));
     assert!(
-        sim.team_script_vm.team(team).is_none(),
+        sim.team_script_vm.vm().team(team).is_none(),
         "Scout reaches script EOF"
     );
     assert!(sim.team_script_vm.team_for_member(member).is_none());

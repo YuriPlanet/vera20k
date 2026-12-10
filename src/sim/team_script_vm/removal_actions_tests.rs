@@ -47,7 +47,7 @@ fn self_destruct_scene() -> Option<(Simulation, RuleSet, InternedId)> {
     );
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &mut sim.trigger_runtime,
         &registry,
         &rules,
@@ -77,6 +77,7 @@ fn script31_uses_fatal_damage_and_finishes_the_death_weapon_chain() {
     let script = sim.interner.get("SUICIDE-SCRIPT").unwrap();
     let team = sim
         .team_script_vm
+        .vm_mut()
         .create_team(owner, script, members.clone(), 0);
 
     sim.team_step_script(team, &rules, None, &mut Default::default());
@@ -99,7 +100,7 @@ fn script31_uses_fatal_damage_and_finishes_the_death_weapon_chain() {
             < 500,
         "the script must run DeathWeapon, rather than dispose of the unit"
     );
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert!(state.advance_pending());
     assert!(state.refusal().is_none());
 }
@@ -135,9 +136,10 @@ fn script31_skips_unmarked_and_limbo_members_and_still_advances() {
         )
         .unwrap();
     let script = sim.interner.get("SUICIDE-SCRIPT").unwrap();
-    let team = sim
-        .team_script_vm
-        .create_team(owner, script, vec![unmarked, live, limbo], 0);
+    let team =
+        sim.team_script_vm
+            .vm_mut()
+            .create_team(owner, script, vec![unmarked, live, limbo], 0);
 
     sim.team_step_script(team, &rules, None, &mut Default::default());
 
@@ -160,7 +162,13 @@ fn script31_skips_unmarked_and_limbo_members_and_still_advances() {
         sim.substrate.entities.get(limbo).unwrap().health.current(),
         200
     );
-    assert!(sim.team_script_vm.team(team).unwrap().advance_pending());
+    assert!(
+        sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .advance_pending()
+    );
 }
 
 fn removal_rules() -> RuleSet {
@@ -199,21 +207,24 @@ fn script37_caches_native_next_and_uses_ordered_limbo_uninit_before_drain() {
             })
             .collect();
         let script = sim.interner.intern("DELETE MEMBERS");
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::Scenario,
-            actions: vec![TeamScriptAction {
-                action_id: 37,
-                argument: 0,
-            }],
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::Scenario,
+                actions: vec![TeamScriptAction {
+                    action_id: 37,
+                    argument: 0,
+                }],
+            });
         let team = sim
             .team_script_vm
+            .vm_mut()
             .create_team(owner, script, members.clone(), 0);
         sim.clear_lifecycle_test_events_for_test();
         sim.sound_events.clear_for_test();
         sim.team_step_script(team, &rules, None, &mut Default::default());
-        let state = sim.team_script_vm.team(team).unwrap();
+        let state = sim.team_script_vm.vm().team(team).unwrap();
         assert_eq!(state.advance_pending(), row["advance"] == 1);
         assert_eq!(
             state.member_count(),
@@ -271,7 +282,7 @@ fn script37_caches_native_next_and_uses_ordered_limbo_uninit_before_drain() {
                 "Script37 is not a damage/RecordKill caller"
             );
             assert!(!entity.lifecycle.cell_marked());
-            assert!(!sim.team_script_vm.member_team.contains_key(&member));
+            assert!(!sim.team_script_vm.vm().member_team.contains_key(&member));
             assert_eq!(sim.sound_events.iter().filter(|event|
                 matches!(event, SimSoundEvent::ObjectSoundDetached { owner } if *owner == member)
             ).count(), 1, "FootLimbo detaches its sound once; UnInit's repeated Limbo does not");

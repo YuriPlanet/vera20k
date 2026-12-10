@@ -91,7 +91,7 @@ impl Simulation {
         } else {
             f64::from(rules.general.close_enough) / 256.0
         };
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+        if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
             team.phobos_move_close_enough = Some(
                 crate::util::native_x87::NativeF64Bits::from_bits(distance.to_bits()),
             );
@@ -101,12 +101,8 @@ impl Simulation {
 
     /// `ScriptExt::SetMoveMissionEndMode` (action 12002): only 0..=2 is
     /// stored; an invalid argument leaves the previous mode untouched.
-    pub fn team_action_phobos_set_move_mission_end_mode(
-        &mut self,
-        team_id: u64,
-        argument: i32,
-    ) {
-        if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+    pub fn team_action_phobos_set_move_mission_end_mode(&mut self, team_id: u64, argument: i32) {
+        if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
             if (0..=2).contains(&argument) {
                 team.phobos_move_mission_end_mode = argument;
             }
@@ -137,7 +133,7 @@ impl Simulation {
         // `12000` only stores the attempt count and does not start it either.
         // They are kept in source order like the attack action.
         let no_wait_loop = {
-            let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
+            let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) else {
                 return;
             };
             if team.phobos_wait_no_target_counter > 0 {
@@ -155,7 +151,7 @@ impl Simulation {
             }
         };
 
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
             return;
         };
         let members: Vec<(usize, u64)> = team
@@ -188,7 +184,7 @@ impl Simulation {
             self.object_placement_scope_depth(),
             &self.substrate.entities,
             &self.interner,
-            &self.team_script_vm,
+            self.team_script_vm.vm(),
             team_id,
             rules,
         );
@@ -201,7 +197,7 @@ impl Simulation {
         if !leader_available || aircraft_without_ammo {
             // `Mission_Move` 63–95: clear the saved pick, a positive close
             // enough value and any pending wait, then step to the next line.
-            if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+            if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                 team.phobos_attack_item = None;
                 if close_enough(team) > 0.0 {
                     team.phobos_move_close_enough = None;
@@ -221,6 +217,7 @@ impl Simulation {
 
         let focus = self
             .team_script_vm
+            .vm()
             .teams
             .get(&team_id)
             .and_then(|team| match team.focus {
@@ -232,6 +229,7 @@ impl Simulation {
         if let Some(focus) = focus {
             let mode = self
                 .team_script_vm
+                .vm()
                 .teams
                 .get(&team_id)
                 .map_or(0, |team| team.phobos_move_mission_end_mode);
@@ -244,7 +242,7 @@ impl Simulation {
                 registry,
                 frame_effects,
             ) {
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                     team.phobos_move_mission_end_mode = 0;
                     team.phobos_attack_item = None;
                     if close_enough(team) >= 0.0 {
@@ -268,7 +266,7 @@ impl Simulation {
         match acquire {
             MoveAcquire::Stay => return,
             MoveAcquire::Finish => {
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                     team.advance_pending = true;
                 }
                 return;
@@ -276,7 +274,7 @@ impl Simulation {
             MoveAcquire::NoTarget => {
                 // `Mission_Move` 171–207. `Completed()` on the never-started
                 // timer is false, so both 30-frame arms below are skipped.
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                     if !no_wait_loop && team.phobos_wait_no_target_timer.completed(frame) {
                         team.phobos_wait_no_target_counter = 30;
                         team.phobos_wait_no_target_timer = CdTimer::started(frame, 30);
@@ -312,7 +310,7 @@ impl Simulation {
                 // The focus is a team-level Techno pointer; the destination
                 // below is set per member. The naval arm reads the target
                 // cell; only the ordinary arm runs the kick-out search.
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                     team.focus = Some(TeamTarget::Object(target_id));
                     team.phobos_wait_no_target_attempts = 0;
                     team.phobos_wait_no_target_timer = CdTimer::default();
@@ -385,6 +383,7 @@ impl Simulation {
             if profile.random {
                 let saved = self
                     .team_script_vm
+                    .vm()
                     .teams
                     .get(&team_id)
                     .and_then(|team| team.phobos_attack_item);
@@ -417,7 +416,7 @@ impl Simulation {
                     ) else {
                         return MoveAcquire::NoTarget;
                     };
-                    if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                    if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                         team.phobos_attack_item = Some(chosen);
                     }
                     list_index = Some(index);
@@ -437,7 +436,7 @@ impl Simulation {
             } else {
                 // `Mission_Move_List` clears the saved random entry before
                 // checking the list.
-                if let Some(team) = self.team_script_vm.teams.get_mut(&team_id) {
+                if let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) {
                     team.phobos_attack_item = None;
                 }
                 let Ok(index) = usize::try_from(argument) else {
@@ -458,7 +457,7 @@ impl Simulation {
             PhobosTargetType::from_argument(argument)
         };
         let mission = team_phobos_move_mission(
-            &self.team_script_vm,
+            self.team_script_vm.vm(),
             team_id,
             target,
             list_index,
@@ -480,7 +479,7 @@ impl Simulation {
             &self.fog,
             &self.house_alliances,
             &self.active_wave_links,
-            &self.team_script_vm,
+            self.team_script_vm.vm(),
             &self.houses,
             &mut self.scan_batch,
             self.map.zone_grid.as_ref(),
@@ -628,7 +627,7 @@ impl Simulation {
                 &self.debug_tools,
                 &self.fog,
                 &self.house_alliances,
-                &self.team_script_vm,
+                self.team_script_vm.vm(),
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
                 self.map.overlay_grid.as_ref(),
@@ -757,7 +756,7 @@ impl Simulation {
         };
         let focus_cell_x = focus_entity.position.rx();
         let focus_cell_y = focus_entity.position.ry();
-        let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+        let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
             return false;
         };
         let close = if close_enough(team) > 0.0 {
@@ -838,7 +837,12 @@ impl Simulation {
                             self.phobos_move_queue(member, MissionType::Move, rules);
                         }
                     } else {
-                        if team_member_initiated(&self.team_script_vm, team_id, position, member) {
+                        if team_member_initiated(
+                            self.team_script_vm.vm(),
+                            team_id,
+                            position,
+                            member,
+                        ) {
                             force_next = true;
                         }
                         if aircraft && ammo <= 0 {

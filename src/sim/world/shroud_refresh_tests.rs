@@ -1162,7 +1162,7 @@ fn no_edge_make_enemy_matches_native_human_source_controls() {
                 &mut sim.house_alliances,
                 &mut sim.sound_events,
                 &sim.projectiles,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &mut sim.houses,
                 &mut sim.reveal_viewers,
                 &sim.map.path_grid,

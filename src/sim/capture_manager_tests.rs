@@ -483,7 +483,7 @@ fn native_decide_unit_fate_corpus() {
             &sim.fog,
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
-            &mut sim.team_script_vm,
+            &mut *sim.team_script_vm,
             &mut sim.houses,
             &sim.map,
             &mut sim.power_states,
@@ -613,6 +613,7 @@ fn a_captive_leaving_its_team_hunts_after_its_idle_entry() {
     let russians = sim.interner.intern("Russians");
     let script = sim.interner.intern("RUSSIAN_SCRIPT");
     sim.team_script_vm
+        .vm_mut()
         .create_team(russians, script, vec![tank], 0);
 
     assert!(sim.capture_unit(
@@ -1905,6 +1906,7 @@ fn ra2_capture_and_release_match_game_exe() {
             let russians = sim.interner.intern("Russians");
             let script = sim.interner.intern("RUSSIAN_SCRIPT");
             sim.team_script_vm
+                .vm_mut()
                 .create_team(russians, script, vec![victim], 0);
         }
         if case == "capture_fails_already_controlled" {

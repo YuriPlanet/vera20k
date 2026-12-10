@@ -44,7 +44,7 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
         return;
     };
     let sim = scene.sim();
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert!(state.refusal().is_none(), "{:?}", state.refusal());
     let target = state.mission_target_for_test().expect("Script22 selects a Cell");
     assert!(matches!(target, TeamTarget::Cell { .. }));
@@ -76,7 +76,11 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
     let before = sim.scenario_rng.logical_state();
     sim.team_step_script(team, rules, None, &mut FrameEffects::default());
     assert_eq!(
-        sim.team_script_vm.team(team).unwrap().mission_target_for_test(),
+        sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .mission_target_for_test(),
         Some(target)
     );
     assert_eq!(
@@ -86,13 +90,13 @@ fn recruited_scout_keeps_its_selected_shrouded_cell_after_reload_then_finishes()
     );
     for _ in 0..1_000 {
         frame(&mut scene);
-        if scene.sim().team_script_vm.team(team).is_none() {
+        if scene.sim().team_script_vm.vm().team(team).is_none() {
             break;
         }
     }
     let sim = scene.sim();
     assert!(
-        sim.team_script_vm.team(team).is_none(),
+        sim.team_script_vm.vm().team(team).is_none(),
         "the scout arrives and reaches script EOF"
     );
     assert!(sim.team_script_vm.team_for_member(member).is_none());
@@ -121,7 +125,7 @@ fn a_revealed_player_map_returns_the_scout_to_its_center_without_a_search_draw()
     };
     let sim = &mut scene.runtime.simulation;
     let rules = &scene.runtime.resources.rules;
-    let state = sim.team_script_vm.team(team).unwrap();
+    let state = sim.team_script_vm.vm().team(team).unwrap();
     assert!(state.refusal().is_none(), "{:?}", state.refusal());
     let center = state.zone_for_test().unwrap();
     assert_eq!(state.mission_target_for_test(), Some(center));
@@ -144,11 +148,15 @@ fn a_revealed_player_map_returns_the_scout_to_its_center_without_a_search_draw()
         "no shrouded candidate means no Scenario RNG request"
     );
     assert_eq!(
-        sim.team_script_vm.team(team).unwrap().mission_target_for_test(),
+        sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .mission_target_for_test(),
         Some(center)
     );
     frame(&mut scene);
-    assert!(scene.sim().team_script_vm.team(team).is_none());
+    assert!(scene.sim().team_script_vm.vm().team(team).is_none());
     assert!(
         scene
             .sim()
@@ -183,7 +191,14 @@ fn script_22_refuses_the_other_mode_even_with_offline_topology() {
         None,
         &mut FrameEffects::default(),
     );
-    assert!(sim.team_script_vm.team(team).unwrap().refusal().is_some());
+    assert!(
+        sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .refusal()
+            .is_some()
+    );
     assert_eq!(sim.scenario_rng.logical_state(), before);
 }
 
@@ -235,7 +250,7 @@ pub(super) fn campaign_scene(
     bootstrap::initialize_campaign_current_house(&mut sim.session, &mut sim.houses, &map.ini);
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &mut sim.trigger_runtime,
         &teams,
         &rules,
@@ -300,7 +315,7 @@ fn campaign_startup_runs_an_authored_scout_through_its_timed_trigger() {
     for _ in 0..500 {
         runtime.advance_frame_for_tooling(&[], 22).unwrap();
         let sim = &runtime.simulation;
-        if let Some(team) = sim.team_script_vm.first_team_of_type(ty) {
+        if let Some(team) = sim.team_script_vm.vm().first_team_of_type(ty) {
             observed = Some(team.id());
             assert!(team.refusal().is_none(), "{:?}", team.refusal());
             if team.cursor() == 0 {
@@ -314,7 +329,7 @@ fn campaign_startup_runs_an_authored_scout_through_its_timed_trigger() {
     }
     assert!(scouted, "the campaign Team executes its scouting action");
     let team = observed.expect("the campaign timed Trigger4 creates its Team");
-    assert!(runtime.simulation.team_script_vm.team(team).is_none());
+    assert!(runtime.simulation.team_script_vm.vm().team(team).is_none());
     assert!(
         runtime
             .simulation

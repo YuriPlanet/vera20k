@@ -58,8 +58,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::sensor_lifecycle::refresh_unit_sensor_at_per_cell;
 use crate::sim::slave_manager::begin_slave_hunt;
 use crate::sim::superweapon::SuperWeapons;
-use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::member_team_is_moving_outside_playfield;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::visceroid::ares_visceroid_merge;
@@ -118,7 +117,7 @@ fn foot_is_leaving_map(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
     rules: &RuleSet,
@@ -128,10 +127,9 @@ fn foot_is_leaving_map(
     };
     if !entity.in_playfield()
         || teams.team_for_member(id).is_some()
-            && !member_team_is_moving_outside_playfield(
+            && !teams.member_team_is_moving_outside_playfield(
                 playfield_bounds,
                 session,
-                teams,
                 terrain,
                 id,
             )
@@ -271,7 +269,7 @@ impl Simulation {
                 &self.session,
                 &mut self.scenario_rng,
                 &mut self.lifecycle_test_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 self.map.path_grid.as_deref(),
@@ -394,7 +392,7 @@ impl Simulation {
             &self.debug_tools,
             &self.fog,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
@@ -1992,7 +1990,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -2216,7 +2214,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -2499,7 +2497,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -2578,7 +2576,7 @@ impl Simulation {
                         &self.substrate.entities,
                         &self.terrain_objects,
                         &self.session,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         self.map.resolved_terrain.as_ref(),
                         id,
                     ),
@@ -2589,7 +2587,7 @@ impl Simulation {
                         &self.interner,
                         &self.terrain_objects,
                         &self.session,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         self.map.resolved_terrain.as_ref(),
                         id,
                         rules,
@@ -2764,7 +2762,7 @@ fn per_cell_range_stop(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,

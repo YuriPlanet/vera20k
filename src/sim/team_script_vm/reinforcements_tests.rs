@@ -190,24 +190,29 @@ fn shared_team_waypoint_predicate_matches_original_exits_and_dummy_writes() {
         let owner = sim.interner.intern("OWNER");
         let script = sim.interner.intern("SCRIPT");
         let index = input["index"].as_u64().unwrap_or(7) as u32;
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::Scenario,
-            actions: vec![
-                TeamScriptAction {
-                    action_id: input["action"].as_i64().unwrap_or(3) as i32,
-                    argument: index as i32,
-                },
-                TeamScriptAction {
-                    action_id: 2,
-                    argument: 0,
-                },
-            ],
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::Scenario,
+                actions: vec![
+                    TeamScriptAction {
+                        action_id: input["action"].as_i64().unwrap_or(3) as i32,
+                        argument: index as i32,
+                    },
+                    TeamScriptAction {
+                        action_id: 2,
+                        argument: 0,
+                    },
+                ],
+            });
         // Original execution supplies precisely this prior formed Team and
         // member→Team reference; the predicate never reads the member object.
-        let team = sim.team_script_vm.create_team(owner, script, vec![99], 0);
-        let state = sim.team_script_vm.teams.get_mut(&team).unwrap();
+        let team = sim
+            .team_script_vm
+            .vm_mut()
+            .create_team(owner, script, vec![99], 0);
+        let state = sim.team_script_vm.vm_mut().teams.get_mut(&team).unwrap();
         state.formed = input["formed"].as_bool().unwrap_or(true);
         state.cursor = input["cursor"].as_i64().unwrap_or(0) as i32;
         let cell = (
@@ -232,7 +237,7 @@ fn shared_team_waypoint_predicate_matches_original_exits_and_dummy_writes() {
             member_team_is_moving_outside_playfield(
                 sim.playfield_bounds(),
                 &sim.session,
-                &sim.team_script_vm,
+                sim.team_script_vm.vm(),
                 sim.map.resolved_terrain.as_ref(),
                 99
             ),
@@ -297,14 +302,18 @@ fn flash_team_type_matches_original_member_writes_across_houses() {
                 .map(|member| member.as_u64().unwrap() + 1)
                 .collect();
             let owner = owners[definition["owner"].as_u64().unwrap() as usize];
-            let team = sim.team_script_vm.create_team(owner, script, members, 0);
+            let team = sim
+                .team_script_vm
+                .vm_mut()
+                .create_team(owner, script, members, 0);
             sim.team_script_vm
+                .vm_mut()
                 .teams
                 .get_mut(&team)
                 .unwrap()
                 .team_type_id = Some(types[usize::from(definition["type"] == "other")]);
         }
-        let teams_before = serde_json::to_string(&sim.team_script_vm).unwrap();
+        let teams_before = serde_json::to_string(sim.team_script_vm.vm()).unwrap();
         let rng_before = [
             sim.scenario_rng.native_state_hex(),
             sim.main_rng.native_state_hex(),
@@ -312,7 +321,7 @@ fn flash_team_type_matches_original_member_writes_across_houses() {
         ];
         Simulation::flash_teams_of_type(
             &mut sim.substrate,
-            &sim.team_script_vm,
+            sim.team_script_vm.vm(),
             types[0],
             int(&row["read"]["value"]),
         );
@@ -330,7 +339,7 @@ fn flash_team_type_matches_original_member_writes_across_houses() {
             "{row}"
         );
         assert_eq!(
-            serde_json::to_string(&sim.team_script_vm).unwrap(),
+            serde_json::to_string(sim.team_script_vm.vm()).unwrap(),
             teams_before
         );
         assert_eq!(
@@ -353,14 +362,16 @@ fn script50_uses_the_existing_signed_flash_owner_and_original_countdown() {
         let mut sim = Simulation::new();
         let owner = sim.interner.intern("OWNER");
         let script = sim.interner.intern("SCRIPT");
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::Scenario,
-            actions: vec![TeamScriptAction {
-                action_id: 50,
-                argument: int(&input["argument"]),
-            }],
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::Scenario,
+                actions: vec![TeamScriptAction {
+                    action_id: 50,
+                    argument: int(&input["argument"]),
+                }],
+            });
         let initial = row["initial"].as_array().unwrap();
         let members: Vec<_> = initial
             .iter()
@@ -379,9 +390,10 @@ fn script50_uses_the_existing_signed_flash_owner_and_original_countdown() {
             .collect();
         let team = sim
             .team_script_vm
+            .vm_mut()
             .create_team(owner, script, members.clone(), 0);
         if input["first"].as_bool().unwrap() {
-            let state = sim.team_script_vm.teams.get_mut(&team).unwrap();
+            let state = sim.team_script_vm.vm_mut().teams.get_mut(&team).unwrap();
             state.cursor = -1;
             state.advance_pending = true;
         }
@@ -403,7 +415,7 @@ fn script50_uses_the_existing_signed_flash_owner_and_original_countdown() {
             "{input}"
         );
         assert_eq!(
-            sim.team_script_vm.teams[&team].advance_pending,
+            sim.team_script_vm.vm().teams[&team].advance_pending,
             row["advance"].as_bool().unwrap(),
             "{input}"
         );
@@ -604,7 +616,7 @@ pub(crate) fn reinforcement_world(
     );
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &mut sim.trigger_runtime,
         &registry,
         rules,
@@ -854,6 +866,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
         );
         assert_eq!(
             sim.team_script_vm
+                .vm()
                 .team_for_member(plane.stable_id())
                 .is_some(),
             row["plane"]["team_present"].as_bool().unwrap(),
@@ -886,7 +899,7 @@ fn droppod_reinforcement_carrier_matches_original_constructor_cargo_and_orders()
             expected(&row["plane"]["cargo"]),
             "{input}"
         );
-        let team = sim.team_script_vm.teams.values().next().unwrap();
+        let team = sim.team_script_vm.vm().teams.values().next().unwrap();
         assert_eq!(
             team.members().map(native_id).collect::<Vec<_>>(),
             expected(&row["members"]),
@@ -1105,8 +1118,8 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
             values(&row["cargo_before"]),
             "{input}"
         );
-        let team = *sim.team_script_vm.teams.keys().next().unwrap();
-        let team_members: Vec<_> = sim.team_script_vm.teams[&team].members().collect();
+        let team = *sim.team_script_vm.vm().teams.keys().next().unwrap();
+        let team_members: Vec<_> = sim.team_script_vm.vm().teams[&team].members().collect();
         assert_eq!(
             native_ids(&team_members),
             values(&row["members_before"]),
@@ -1172,6 +1185,7 @@ fn full_reinforcement_members_cargo_and_scalar_cleanup_match_original() {
         );
         let remaining: Vec<_> = sim
             .team_script_vm
+            .vm()
             .teams
             .get(&team)
             .map(|state| state.members().collect())
@@ -1240,7 +1254,7 @@ fn action7_real_members_match_original_identity_rng_placement_and_cleanup() {
             )
         });
         assert_eq!(review, expected_review, "{input}");
-        let team = sim.team_script_vm.teams.values().next().unwrap();
+        let team = sim.team_script_vm.vm().teams.values().next().unwrap();
         let expected = row["members"].as_array().unwrap();
         assert_eq!(team.members.len(), expected.len(), "{input}");
         for (member, native) in team.members.iter().zip(expected) {
@@ -1372,14 +1386,16 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
         sim.resolve_type_handles(&rules);
         let owner = sim.interner.intern("OWNER");
         let script = sim.interner.intern("SCRIPT");
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::Scenario,
-            actions: vec![TeamScriptAction {
-                action_id: 3,
-                argument: 4,
-            }],
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::Scenario,
+                actions: vec![TeamScriptAction {
+                    action_id: 3,
+                    argument: 4,
+                }],
+            });
         // This replay boundary is the declared prior member list used by
         // original6EC7D0; it does not manufacture a campaign reinforcement.
         let members: Vec<_> = prior
@@ -1411,9 +1427,11 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
             .collect();
         let team = sim
             .team_script_vm
+            .vm_mut()
             .create_team(owner, script, members.clone(), 0);
         for (member, state) in sim
             .team_script_vm
+            .vm_mut()
             .teams
             .get_mut(&team)
             .unwrap()
@@ -1429,7 +1447,7 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
                     sim.object_placement_scope_depth(),
                     &sim.substrate.entities,
                     &sim.interner,
-                    &sim.team_script_vm,
+                    sim.team_script_vm.vm(),
                     team,
                     &rules,
                 )
@@ -1439,7 +1457,7 @@ fn shared_leader_matches_original_script3_signed_ratings_and_live_joined_gates()
                 sim.object_placement_scope_depth(),
                 &sim.substrate.entities,
                 &sim.interner,
-                &sim.team_script_vm,
+                sim.team_script_vm.vm(),
                 team,
                 &rules,
             )
@@ -1489,8 +1507,8 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
         )
         .0
     );
-    let team = *sim.team_script_vm.teams.keys().next().unwrap();
-    for (member, prior) in sim.team_script_vm.teams[&team]
+    let team = *sim.team_script_vm.vm().teams.keys().next().unwrap();
+    for (member, prior) in sim.team_script_vm.vm().teams[&team]
         .members
         .iter()
         .zip(row["prior_members"].as_array().unwrap())
@@ -1511,7 +1529,7 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
     assert_eq!(row["constructor_entry"], true);
     assert!(row["preparation"].is_null());
     let native_prior = &row["caller_prior"];
-    let prior = &sim.team_script_vm.teams[&team];
+    let prior = &sim.team_script_vm.vm().teams[&team];
     assert_eq!(prior.formed, native_prior["formed"].as_bool().unwrap());
     assert_eq!(prior.altered, native_prior["altered"].as_bool().unwrap());
     assert_eq!(
@@ -1528,29 +1546,29 @@ fn script3_real_members_match_original_outside_move_and_rng_continuation() {
         SimRng::from_native_state_hex_for_test(row["rng_before"]["mapgen"].as_str().unwrap());
     sim.run_team_ai_pass(&rules, Some(&overlay), &mut FrameEffects::default());
     assert_eq!(
-        sim.team_script_vm.teams[&team].formed,
+        sim.team_script_vm.vm().teams[&team].formed,
         row["dispatch"]["formed"].as_bool().unwrap()
     );
     assert_eq!(
-        sim.team_script_vm.teams[&team].altered,
+        sim.team_script_vm.vm().teams[&team].altered,
         row["dispatch"]["altered"].as_bool().unwrap()
     );
     assert_eq!(
-        sim.team_script_vm.teams[&team].cursor,
+        sim.team_script_vm.vm().teams[&team].cursor,
         int(&row["dispatch"]["cursor"])
     );
     assert_eq!(
-        sim.team_script_vm.teams[&team].mission_target,
+        sim.team_script_vm.vm().teams[&team].mission_target,
         Some(TeamTarget::Cell {
             x: int(&row["mission_target"][0]) as i16,
             y: int(&row["mission_target"][1]) as i16,
         })
     );
     assert_eq!(
-        sim.team_script_vm.teams[&team].advance_pending,
+        sim.team_script_vm.vm().teams[&team].advance_pending,
         row["advance"].as_bool().unwrap()
     );
-    for (member, native) in sim.team_script_vm.teams[&team]
+    for (member, native) in sim.team_script_vm.vm().teams[&team]
         .members
         .iter()
         .zip(row["members_after"].as_array().unwrap())
@@ -1612,14 +1630,16 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
         )
         .0
     );
-    let reinforcement = *sim.team_script_vm.teams.keys().next().unwrap();
-    let mut original_members: Vec<_> = sim.team_script_vm.teams[&reinforcement].members().collect();
+    let reinforcement = *sim.team_script_vm.vm().teams.keys().next().unwrap();
+    let mut original_members: Vec<_> = sim.team_script_vm.vm().teams[&reinforcement]
+        .members()
+        .collect();
     original_members.sort_unstable();
     destroy_team(
         &mut sim.substrate,
         &sim.session,
         &sim.object_placement_scope,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &sim.houses,
         &mut sim.trigger_runtime,
         reinforcement,
@@ -1637,7 +1657,7 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
             &sim.interner,
             &sim.session,
             &mut sim.scenario_rng,
-            &mut sim.team_script_vm,
+            sim.team_script_vm.vm_mut(),
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             &mut sim.trigger_runtime,
@@ -1653,7 +1673,7 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
         &sim.session,
         &mut sim.object_placement_scope,
         &mut sim.scenario_rng,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &sim.houses,
         &sim.map,
         &mut sim.trigger_runtime,
@@ -1672,6 +1692,7 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
         sim.run_team_ai_pass(&rules, Some(&overlay), &mut FrameEffects::default());
         if sim
             .team_script_vm
+            .vm()
             .teams
             .get(&team)
             .is_some_and(|team| team.cursor == 0 && team.advance_pending)
@@ -1681,6 +1702,7 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
     }
     let state = sim
         .team_script_vm
+        .vm()
         .teams
         .get(&team)
         .expect("the flash action ran before the script end");
@@ -1704,11 +1726,11 @@ fn action4_recruits_real_released_members_then_script50_and_cleanup_share_owners
     }
     sim.run_team_ai_pass(&rules, Some(&overlay), &mut FrameEffects::default());
     assert!(
-        sim.team_script_vm.team(team).is_none(),
+        sim.team_script_vm.vm().team(team).is_none(),
         "the ordinary script-end destructor removes the Team"
     );
     for id in original_members {
-        assert_eq!(sim.team_script_vm.team_for_member(id), None);
+        assert_eq!(sim.team_script_vm.vm().team_for_member(id), None);
         assert!(sim.entities().get(id).unwrap().lifecycle.object_alive());
     }
     assert_eq!(

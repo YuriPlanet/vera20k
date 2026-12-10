@@ -133,7 +133,7 @@ impl Simulation {
             &self.debug_tools,
             &self.fog,
             &self.house_alliances,
-            &mut self.team_script_vm,
+            self.team_script_vm.vm_mut(),
             &self.houses,
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
@@ -141,7 +141,7 @@ impl Simulation {
             team_id,
             rules,
         );
-        let Some(team) = self.team_script_vm.teams.get_mut(&team_id) else {
+        let Some(team) = self.team_script_vm.vm_mut().teams.get_mut(&team_id) else {
             return;
         };
         // Not Assign_Mission_Target: preserve mission_target and do not
@@ -150,6 +150,7 @@ impl Simulation {
         self.team_coordinate_move(team_id, rules, registry, frame_effects);
         let Some(TeamTarget::Object(friendly)) = self
             .team_script_vm
+            .vm()
             .teams
             .get(&team_id)
             .and_then(|team| team.zone)
@@ -158,13 +159,14 @@ impl Simulation {
         };
         let mut member = self
             .team_script_vm
+            .vm()
             .teams
             .get(&team_id)
             .and_then(|team| team.members().next());
         // Where the walk meets each member, while the list stays as it is.
         let mut position = 0;
         while let Some(id) = member {
-            let Some(team) = self.team_script_vm.teams.get(&team_id) else {
+            let Some(team) = self.team_script_vm.vm().teams.get(&team_id) else {
                 return;
             };
             member = team.next_member_after(id);

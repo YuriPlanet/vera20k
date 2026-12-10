@@ -597,7 +597,7 @@ fn brutal_vera_replaces_a_capped_harvester_with_the_next_legal_unit() {
         &f.sim.session,
         &f.sim.debug_tools,
         &mut f.sim.scenario_rng,
-        &f.sim.team_script_vm,
+        &*f.sim.team_script_vm,
         &mut f.sim.houses,
         &f.sim.trigger_runtime,
         &f.sim.ext_modules,

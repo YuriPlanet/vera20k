@@ -1339,11 +1339,13 @@ fn script_type_id_past_the_saved_interner_refuses_the_load() {
 
     let mut sim = Simulation::new();
     let unknown = crate::sim::intern::InternedId::from_index(9_999);
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: unknown,
-        actions: Vec::new(),
-        source: crate::rules::team_ai_ini::TeamAiDefinitionSource::FixedAimd,
-    });
+    sim.team_script_vm
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: unknown,
+            actions: Vec::new(),
+            source: crate::rules::team_ai_ini::TeamAiDefinitionSource::FixedAimd,
+        });
     let bytes = GameSnapshot::save(&sim, 0, 0, "unknown-script", 0);
     let Err(error) = GameSnapshot::load(&bytes).unwrap().restore_player_world(
         crate::sim::world::SnapshotProcessState::Live(&Simulation::new()),

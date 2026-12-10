@@ -249,10 +249,11 @@ fn retail_soviet_tank_team_completes_its_stock_attack_script() {
         if selected.is_none() {
             selected = sim
                 .team_script_vm
+                .vm()
                 .first_team_of_type(ty)
                 .map(|team| team.id());
         }
-        if let Some(team) = selected.and_then(|id| sim.team_script_vm.team(id)) {
+        if let Some(team) = selected.and_then(|id| sim.team_script_vm.vm().team(id)) {
             assert!(team.refusal().is_none(), "{:?}", team.refusal());
             cursors.insert(team.cursor());
             for id in team.members() {
@@ -321,7 +322,7 @@ fn retail_soviet_tank_team_completes_its_stock_attack_script() {
         let sim = scene.sim();
         if step % 1_000 == 0 {
             let state = selected
-                .and_then(|id| sim.team_script_vm.team(id))
+                .and_then(|id| sim.team_script_vm.vm().team(id))
                 .map(|team| {
                     (
                         team.cursor(),

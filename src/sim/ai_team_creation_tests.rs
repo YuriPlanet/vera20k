@@ -149,12 +149,15 @@ fn selector_fixture(row: &Value) -> SelectorFixture {
     house.set_enemy_house_for_test(flag(&row["enemy"]).then_some(enemy));
     let script = sim.interner.intern("SCRIPT");
     let task_force = sim.interner.intern("TASKFORCE");
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: script,
-        actions: Vec::new(),
-        source: TeamAiDefinitionSource::FixedAimd,
-    });
     sim.team_script_vm
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: script,
+            actions: Vec::new(),
+            source: TeamAiDefinitionSource::FixedAimd,
+        });
+    sim.team_script_vm
+        .vm_mut()
         .register_task_force(TeamTaskForceDefinition {
             id: task_force,
             group: -1,
@@ -164,18 +167,20 @@ fn selector_fixture(row: &Value) -> SelectorFixture {
     let mut team_types = Vec::new();
     for (slot, base_defense) in row["team_types"].as_array().unwrap().iter().enumerate() {
         let id = sim.interner.intern(&format!("TEAMTYPE{slot}"));
-        sim.team_script_vm.register_team_type(TeamTypeDefinition {
-            id,
-            script_id: script,
-            task_force_id: task_force,
-            priority: 0,
-            is_base_defense: flag(base_defense),
-            suicide: false,
-            aggressive: false,
-            combined_movement_zone: MovementZone::Normal,
-            base_zone_relation_enforced: false,
-            transport_crossing_required: false,
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_team_type(TeamTypeDefinition {
+                id,
+                script_id: script,
+                task_force_id: task_force,
+                priority: 0,
+                is_base_defense: flag(base_defense),
+                suicide: false,
+                aggressive: false,
+                combined_movement_zone: MovementZone::Normal,
+                base_zone_relation_enforced: false,
+                transport_crossing_required: false,
+            });
         team_types.push(id);
     }
     let mut teams = Vec::new();
@@ -187,7 +192,7 @@ fn selector_fixture(row: &Value) -> SelectorFixture {
         };
         let team_type = team_types[index(&team["type"])];
         let created = dword(&team["created"]);
-        let vm = &mut sim.team_script_vm;
+        let vm = sim.team_script_vm.vm_mut();
         teams.push(if team.get("formed").is_some_and(flag) {
             vm.create_team_from_type(team_owner, team_type, &[], created)
         } else {
@@ -206,7 +211,7 @@ fn selector_fixture(row: &Value) -> SelectorFixture {
     for (slot, trigger) in row["triggers"].as_array().unwrap().iter().enumerate() {
         let id = sim.interner.intern(&format!("TRIGGER{slot}"));
         let weight = u64::from_str_radix(trigger[2].as_str().unwrap(), 16).unwrap();
-        sim.team_script_vm.register_ai_trigger(ai_trigger(
+        sim.team_script_vm.vm_mut().register_ai_trigger(ai_trigger(
             id,
             team_types[index(&trigger[0])],
             trigger[1]
@@ -271,7 +276,15 @@ fn the_selector_matches_the_original() {
         assert_eq!(picked, native_picked, "{context}: picked");
         let autocreate: Vec<i32> = team_types
             .iter()
-            .map(|&id| i32::from(sim.team_script_vm.team_type_ini(id).unwrap().autocreate))
+            .map(|&id| {
+                i32::from(
+                    sim.team_script_vm
+                        .vm()
+                        .team_type_ini(id)
+                        .unwrap()
+                        .autocreate,
+                )
+            })
             .collect();
         assert_eq!(
             autocreate,
@@ -286,6 +299,7 @@ fn the_selector_matches_the_original() {
         assert_eq!(asked, native_asked, "{context}: eligibility asked");
         let live: Vec<u64> = sim
             .team_script_vm
+            .vm()
             .teams_in_order()
             .map(|team| team.id())
             .collect();
@@ -567,8 +581,9 @@ fn a_non_finite_saved_weight_draws_as_zero() {
         ["BROKEN", "KEPT", "BROKENTEAM", "KEPTTEAM"].map(|name| sim.interner.intern(name));
     let nan = NativeF64Bits::from_bits(f64::NAN.to_bits());
     sim.team_script_vm
+        .vm_mut()
         .register_ai_trigger(ai_trigger(broken, broken_team, None, nan));
-    sim.team_script_vm.register_ai_trigger(ai_trigger(
+    sim.team_script_vm.vm_mut().register_ai_trigger(ai_trigger(
         kept,
         kept_team,
         None,

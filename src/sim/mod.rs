@@ -218,6 +218,7 @@ pub mod self_heal; // Phobos GainedSelfHeal shared house counts
 
 // --- Trigger runtime (map trigger evaluation during gameplay) ---
 pub mod team_script_vm;
+pub mod teams; // what the world may ask of its teams
 pub mod trigger_runtime;
 // Wasm extension modules: pure state, ABI data types, and runtime hook slots
 // (RFC 0001). The Wasm execution runtime lives above `vera20k-sim` in `vera20k-sim-ext`.

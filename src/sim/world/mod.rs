@@ -343,7 +343,7 @@ use crate::sim::projectile::{
 };
 use crate::sim::rng::{MainRng, SimRng, SimRngLogicalState, SimRngLogicalView};
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::trigger_runtime::{TriggerEffect, TriggerRuntime};
 #[cfg(test)]
 use crate::sim::vision;
@@ -1219,7 +1219,7 @@ pub struct Simulation {
     pub(crate) bunker_wall_events: gated::BunkerWallEvents,
     /// Resolved TeamClass/ScriptType runtime; scenario INI parsing remains a
     /// separate refused boundary until its record grammar is evidenced.
-    pub(crate) team_script_vm: TeamScriptVm,
+    pub(crate) team_script_vm: Box<dyn TeamRoster>,
     /// Phobos `ScenarioExt::AutoDeathObjects`: limboed types whose behavior is
     /// set. Ares initial-payload admissions register them; the scenario sweep
     /// visits them each frame. Saved and hashed.

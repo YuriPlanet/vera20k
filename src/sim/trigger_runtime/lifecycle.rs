@@ -51,7 +51,7 @@ pub(crate) fn validate_restored_trigger_runtime(
     terrain_objects: &TerrainObjectStore,
     projectiles: &ProjectileStore,
     waves: &WaveStore,
-    teams: &crate::sim::team_script_vm::TeamScriptVm,
+    teams: &dyn crate::sim::teams::TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     smudge_grid: Option<&SmudgeGrid>,
@@ -286,7 +286,7 @@ impl Simulation {
     ) -> Vec<crate::sim::team_script_vm::TeamAiInstallDiagnostic> {
         install_team_ai_registry(
             &mut self.interner,
-            &mut self.team_script_vm,
+            &mut *self.team_script_vm,
             &mut self.trigger_runtime,
             registry,
             rules,
@@ -307,26 +307,21 @@ impl Simulation {
 /// (`nOwnerMode` stays 0) or condition object (null) did not resolve.
 pub fn install_team_ai_registry(
     interner: &mut StringInterner,
-    teams: &mut crate::sim::team_script_vm::TeamScriptVm,
+    teams: &mut dyn crate::sim::teams::TeamRoster,
     triggers: &mut crate::sim::trigger_runtime::TriggerRuntime,
     registry: &crate::rules::team_ai_ini::TeamAiIniRegistry,
     rules: &crate::rules::ruleset::RuleSet,
-) -> Vec<crate::sim::team_script_vm::TeamAiInstallDiagnostic> {
+) -> Vec<crate::sim::teams::TeamAiInstallDiagnostic> {
     // Cold callers stage the same physical Team prefix. Ordinary loaders
     // already prepared the map and its action-created identities; never
     // replay those reads or replace that tail during AI installation.
     let staged = (!triggers.definitions_prepared).then(|| RuntimeDefinitions::read_teams(registry));
     let definitions = staged.as_ref().unwrap_or(&triggers.definitions);
-    let (vm, diagnostics) = crate::sim::team_script_vm::TeamScriptVm::from_prepared_ini_registry(
-        registry,
-        definitions,
-        &mut *interner,
-        rules,
-    );
+    let diagnostics =
+        teams.install_prepared_ini_registry(registry, definitions, &mut *interner, rules);
     if let Some(definitions) = staged {
         triggers.definitions = definitions;
     }
-    *teams = vm;
     for diagnostic in &diagnostics {
         log::warn!("Team AI install diagnostic: {diagnostic:?}");
     }

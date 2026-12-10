@@ -93,19 +93,23 @@ fn script42_and_class_turns_match_original_controls() {
         let owner = sim.interner.intern("OWNER");
         let script = sim.interner.intern("SCRIPT");
         let argument = row["argument"].as_i64().unwrap() as i32;
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::Scenario,
-            actions: vec![TeamScriptAction {
-                action_id: 42,
-                argument,
-            }],
-        });
+        sim.team_script_vm
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::Scenario,
+                actions: vec![TeamScriptAction {
+                    action_id: 42,
+                    argument,
+                }],
+            });
         let team = sim
             .team_script_vm
+            .vm_mut()
             .create_team(owner, script, ids.clone(), 0);
         for (member, input) in sim
             .team_script_vm
+            .vm_mut()
             .teams
             .get_mut(&team)
             .unwrap()
@@ -134,7 +138,11 @@ fn script42_and_class_turns_match_original_controls() {
             &mut FrameEffects::default(),
         );
         assert_eq!(
-            sim.team_script_vm.team(team).unwrap().advance_pending(),
+            sim.team_script_vm
+                .vm()
+                .team(team)
+                .unwrap()
+                .advance_pending(),
             row["finished"].as_bool().unwrap(),
             "{row}"
         );

@@ -60,7 +60,7 @@ fn scene_keyed(scripts: &str, rules: &str, team_keys: &str) -> (Simulation, Rule
         TeamAiIniRegistry::from_sources(&IniFile::from_str(""), &map, RulePolicy::stock_campaign());
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        sim.team_script_vm.vm_mut(),
         &mut sim.trigger_runtime,
         &registry,
         &rules,
@@ -71,6 +71,7 @@ fn scene_keyed(scripts: &str, rules: &str, team_keys: &str) -> (Simulation, Rule
 fn team(sim: &mut Simulation, owner: InternedId, members: &[u64]) -> u64 {
     let script = sim.interner.get("RUN").unwrap();
     sim.team_script_vm
+        .vm_mut()
         .create_team(owner, script, members.to_vec(), 0)
 }
 
@@ -97,10 +98,11 @@ fn script18_moves_members_into_a_new_team_and_deletes_the_old_one() {
 
     run(&mut sim, &rules, old);
 
-    assert!(sim.team_script_vm.team(old).is_none());
+    assert!(sim.team_script_vm.vm().team(old).is_none());
     let new_type = sim.interner.get("NEWTEAM").unwrap();
     let new: Vec<_> = sim
         .team_script_vm
+        .vm()
         .teams_in_order()
         .filter(|team| team.team_type_id() == Some(new_type))
         .collect();
@@ -135,7 +137,7 @@ fn script18_deletes_a_human_teams_tag_after_its_members_join() {
 
     run(&mut sim, &rules, old);
 
-    assert!(sim.team_script_vm.team(old).is_none());
+    assert!(sim.team_script_vm.vm().team(old).is_none());
     assert_ne!(sim.trigger_runtime.object_tag(truck), Some(old_tag));
     let queued = sim.substrate.pending_delete.tickets();
     assert!(queued.contains(&crate::sim::world::DeferredDeleteTicket::Tag(old_tag)));
@@ -152,7 +154,7 @@ fn script18_keeps_a_team_whose_argument_names_no_team_type() {
 
     run(&mut sim, &rules, old);
 
-    let state = sim.team_script_vm.team(old).unwrap();
+    let state = sim.team_script_vm.vm().team(old).unwrap();
     assert_eq!(state.members().collect::<Vec<_>>(), [truck]);
     assert!(!state.advance_pending());
     assert_eq!(
@@ -200,7 +202,13 @@ fn script44_swaps_the_truck_type_only_and_script29_starts_production() {
     assert_eq!(truck.health.current(), 77);
     let tank = sim.entities().get(tank).unwrap();
     assert_eq!(sim.interner.resolve(tank.type_ref()), "TANK");
-    assert!(sim.team_script_vm.team(team).unwrap().advance_pending());
+    assert!(
+        sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .advance_pending()
+    );
 
     assert!(!sim.houses[&owner].ai_activation().production);
     run(&mut sim, &rules, team);
@@ -270,7 +278,13 @@ fn script28_reduces_ore_under_each_member() {
     let grid = sim.map.overlay_grid.as_ref().unwrap();
     assert_eq!(grid.cell(8, 8).overlay_data, 146);
     assert_eq!(grid.cell(8, 9).overlay_data, 255);
-    assert!(sim.team_script_vm.team(team).unwrap().advance_pending());
+    assert!(
+        sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .advance_pending()
+    );
 }
 
 /// Case 36 reveals the whole map to the player (0x00577F30, NULL); case 35
@@ -299,5 +313,11 @@ fn script36_reveals_and_script35_shrouds_the_whole_map_again() {
     for (x, y) in far {
         assert!(!sim.fog.is_cell_revealed(owner, x, y), "{x},{y}");
     }
-    assert!(sim.team_script_vm.team(team).unwrap().advance_pending());
+    assert!(
+        sim.team_script_vm
+            .vm()
+            .team(team)
+            .unwrap()
+            .advance_pending()
+    );
 }

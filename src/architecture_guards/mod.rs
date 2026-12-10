@@ -2855,7 +2855,8 @@ const ROOTS: &[(&str, &str)] = &[
 /// state only through its operations. A raw container, primitive, enum or
 /// open struct in a root slot would let any module write that state directly.
 /// `Option`, `Box`, `Arc`, `Rc` and `Sparse` wrappers are looked
-/// through.
+/// through. A trait object is an owner too: it has no fields to reach, only
+/// its trait's operations.
 #[test]
 fn composition_root_slots_are_owner_types() {
     // Root slots that are not owner structs, each with its reason.
@@ -3021,6 +3022,9 @@ fn owner_type_verdict(
         "f32", "f64",
     ];
     let base = slot_base_type(ty);
+    if base.starts_with("dyn ") {
+        return Ok(());
+    }
     if base.is_empty() || base.starts_with(['(', '[', '&']) || RAW.contains(&base) {
         return Err("is a raw value or container".to_string());
     }

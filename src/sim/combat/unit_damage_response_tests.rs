@@ -198,6 +198,7 @@ fn computer_crusher_charges_a_crushable_attacker() {
         let owner = sim.interner.get("Russians").unwrap();
         let script = sim.interner.intern("Script");
         sim.team_script_vm
+            .vm_mut()
             .create_team(owner, script, vec![rhino], 0);
         gi
     }));

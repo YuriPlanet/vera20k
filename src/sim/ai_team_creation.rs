@@ -181,7 +181,7 @@ pub(crate) fn update_team_creation(
             &sim.interner,
             &sim.session,
             &mut sim.scenario_rng,
-            &mut sim.team_script_vm,
+            sim.team_script_vm.vm_mut(),
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             &mut sim.trigger_runtime,
@@ -249,7 +249,7 @@ fn select_team_types(
                 &sim.production,
                 &sim.session,
                 &sim.debug_tools,
-                &sim.team_script_vm,
+                sim.team_script_vm.vm(),
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 sim.map.resolved_terrain.as_ref(),
@@ -294,18 +294,18 @@ pub(crate) fn select_team_types_with(
     let mut picked = Vec::new();
     let roll = draw(sim, 1, 100);
     if roll <= ratio && triggers_active {
-        let (mut teams, defense_teams) = count_teams(&sim.team_script_vm, owner);
+        let (mut teams, defense_teams) = count_teams(sim.team_script_vm.vm(), owner);
         let mut defense_full = false;
         if teams < team_cap || defense_teams < teams / 2 {
             defense_full = max_defensive < defense_teams;
-        } else if let Some(oldest) = oldest_defense_team(&sim.team_script_vm, owner) {
+        } else if let Some(oldest) = oldest_defense_team(sim.team_script_vm.vm(), owner) {
             teams -= 1;
             defense_full = true;
             destroy_team(
                 &mut sim.substrate,
                 &sim.session,
                 &sim.object_placement_scope,
-                &mut sim.team_script_vm,
+                sim.team_script_vm.vm_mut(),
                 &sim.houses,
                 &mut sim.trigger_runtime,
                 oldest,
@@ -317,7 +317,7 @@ pub(crate) fn select_team_types_with(
             picked = draw_ai_trigger(sim, rules, owner, enemy, defense_full, eligible, draw);
         }
     }
-    let vm = &sim.team_script_vm;
+    let vm = sim.team_script_vm.vm();
     let cancelled = vm.teams_in_order().any(|team| {
         team.owner() == owner
             && team.is_forming()
@@ -329,7 +329,7 @@ pub(crate) fn select_team_types_with(
         return Vec::new();
     }
     for &team_type in &picked {
-        sim.team_script_vm.mark_autocreate(team_type);
+        sim.team_script_vm.vm_mut().mark_autocreate(team_type);
     }
     picked
 }
@@ -395,7 +395,7 @@ fn draw_ai_trigger(
     let mut entries: Vec<(Option<InternedId>, Option<InternedId>, i32)> = Vec::new();
     let mut priority = false;
     let mut total: i32 = 0;
-    for (trigger, record) in sim.team_script_vm.ai_triggers_in_order() {
+    for (trigger, record) in sim.team_script_vm.vm().ai_triggers_in_order() {
         if !eligible(sim, trigger, enemy, defense_full) {
             continue;
         }

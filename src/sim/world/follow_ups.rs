@@ -24,7 +24,6 @@ use crate::sim::entity_store::EntityStore;
 use crate::sim::movement::DestinationTiming;
 use crate::sim::movement::locomotor::LocomotorState;
 use crate::sim::slave_manager::reset_live_slaves;
-use crate::sim::team_script_vm::team_remove_member;
 use crate::sim::world::fly_process::fly_flight_step_tail;
 use crate::sim::world::lifecycle::begin_particle_system_retirement;
 use crate::sim::world::lifecycle::finish_particle_system_retirement;
@@ -1720,12 +1719,12 @@ impl Simulation {
                     );
                 }
                 CallFollowUp::TeamRemove { team, id } => {
-                    team_remove_member(
-                        self.object_placement_scope_depth(),
+                    let placement_scope_depth = self.object_placement_scope_depth();
+                    self.team_script_vm.team_remove_member(
+                        placement_scope_depth,
                         &mut self.substrate.entities,
                         &mut self.substrate.call_follow_ups,
                         &self.session,
-                        &mut self.team_script_vm,
                         &self.houses,
                         &mut self.trigger_runtime,
                         team,

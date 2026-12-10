@@ -54,7 +54,7 @@ fn enter_power_plant(runtime: &mut SimRuntime, team: u64, spy: u64, cell: (u16, 
     assert!(sim.team_script_vm.team_for_member(spy).is_none());
     // RemoveMember6EA870 marks the emptied Team altered. The next TeamAI
     // recount6EA3E0 destroys it; consumption happens after this frame's pass.
-    let emptied = sim.team_script_vm.team(team).unwrap();
+    let emptied = sim.team_script_vm.vm().team(team).unwrap();
     assert!(emptied.members().next().is_none() && emptied.altered_for_test());
     assert_eq!(sim.entities().get(plant).unwrap().owner(), owner);
     assert_eq!(sim.entities().get(plant).unwrap().health, health);
@@ -66,7 +66,7 @@ fn enter_power_plant(runtime: &mut SimRuntime, team: u64, spy: u64, cell: (u16, 
         runtime.advance_frame_for_tooling(&[], 22).unwrap();
         let sim = &runtime.simulation;
         assert!(
-            sim.team_script_vm.team(team).is_none(),
+            sim.team_script_vm.vm().team(team).is_none(),
             "next Team visit cleans up"
         );
         let power = &sim.power_states[&owner];
@@ -93,7 +93,7 @@ fn recruited_spy_waits_at_empty_waypoint_across_reload_then_infiltrates() {
     };
     let target = Some(TeamTarget::Cell { x: 36, y: 85 });
     for _ in 0..20 {
-        let state = scene.sim().team_script_vm.team(team).unwrap();
+        let state = scene.sim().team_script_vm.vm().team(team).unwrap();
         assert!(state.refusal().is_none(), "{:?}", state.refusal());
         assert_eq!(state.mission_target_for_test(), target);
         assert!(
@@ -107,6 +107,7 @@ fn recruited_spy_waits_at_empty_waypoint_across_reload_then_infiltrates() {
         scene
             .sim()
             .team_script_vm
+            .vm()
             .team(team)
             .unwrap()
             .mission_target_for_test(),
@@ -125,7 +126,11 @@ fn campaign_trigger_recruits_spy_and_its_waypoint_order_reaches_building_entry()
     let mut formed = None;
     for _ in 0..120 {
         runtime.advance_frame_for_tooling(&[], 22).unwrap();
-        if let Some(team) = runtime.simulation.team_script_vm.first_team_of_type(ty)
+        if let Some(team) = runtime
+            .simulation
+            .team_script_vm
+            .vm()
+            .first_team_of_type(ty)
             && team.formed()
             && team.cursor() == 0
         {
@@ -155,6 +160,7 @@ fn expired_spy_target_advances_without_discovering_its_replacement() {
         scene
             .sim()
             .team_script_vm
+            .vm()
             .team(team)
             .unwrap()
             .refusal()
@@ -174,6 +180,7 @@ fn expired_spy_target_advances_without_discovering_its_replacement() {
         scene
             .sim()
             .team_script_vm
+            .vm()
             .team(team)
             .unwrap()
             .mission_target_for_test(),
@@ -186,6 +193,7 @@ fn expired_spy_target_advances_without_discovering_its_replacement() {
     sim.uninit_with_context(plant, UninitContext::new(rules));
     assert!(
         sim.team_script_vm
+            .vm()
             .team(team)
             .unwrap()
             .mission_target_for_test()
@@ -196,13 +204,13 @@ fn expired_spy_target_advances_without_discovering_its_replacement() {
         .unwrap();
     for _ in 0..30 {
         frame(&mut scene);
-        if scene.sim().team_script_vm.team(team).is_none() {
+        if scene.sim().team_script_vm.vm().team(team).is_none() {
             break;
         }
     }
     let sim = scene.sim();
     assert!(
-        sim.team_script_vm.team(team).is_none(),
+        sim.team_script_vm.vm().team(team).is_none(),
         "NULL advances to EOF"
     );
     assert!(sim.team_script_vm.team_for_member(spy).is_none());
