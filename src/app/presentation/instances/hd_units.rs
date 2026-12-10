@@ -86,10 +86,11 @@ fn body_image_for(
     if variant
         && let Some(object) = object.filter(|object| object.no_spawn_alt())
     {
-        return Some(
-            crate::rules::voxel_frame_catalog::object_no_spawn_alt_variant_id(object, Some(rules))
-                .into(),
-        );
+        let expected =
+            crate::rules::voxel_frame_catalog::object_no_spawn_alt_variant_id(object, Some(rules));
+        if type_id.eq_ignore_ascii_case(&expected) {
+            return Some(expected.into());
+        }
     }
     rules
         .ares()
@@ -292,6 +293,7 @@ Turret=no
             body_image_for(&rules, "DREDWO", object("VLAD")).as_deref(),
             Some("DREDWO")
         );
+        assert_eq!(body_image_for(&rules, "VLADWO", object("VLAD")), None);
         assert_eq!(
             body_image_for(&rules, "DESTWO", object("DEST")).as_deref(),
             Some("DESTWO")

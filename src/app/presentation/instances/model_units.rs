@@ -74,6 +74,11 @@ pub(super) fn declared_model_of<'r>(
         return None;
     }
     let object = object.filter(|object| object.no_spawn_alt())?;
+    let expected =
+        crate::rules::voxel_frame_catalog::object_no_spawn_alt_variant_id(object, Some(rules));
+    if !type_id.eq_ignore_ascii_case(&expected) {
+        return None;
+    }
     let declared = rules.loaded_voxel_model(&object.id)?.declared_model()?;
     Some(declared.no_spawn_alt.as_ref().unwrap_or(declared))
 }
