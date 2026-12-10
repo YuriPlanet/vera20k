@@ -20,7 +20,7 @@ pub fn fixture() -> (
     fixture_with_rules("")
 }
 
-pub(crate) fn fixture_with_rules(
+pub fn fixture_with_rules(
     extra: &str,
 ) -> (
     Simulation,

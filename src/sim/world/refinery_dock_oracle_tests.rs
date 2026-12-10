@@ -20,29 +20,20 @@
 //! reproduced by the scene (a busy slot, an offline refinery) rather than
 //! supplied, and a Find_Nearby_Passable_Cell miss is wheel-impassable ground.
 
-use super::lifecycle_tests::common_raw_terrain_cell;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ini_parser::IniFile;
-use crate::rules::locomotor_type::MovementZone;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::components::NavTargetRef;
 use crate::sim::miner::CargoBale;
 use crate::sim::mission::authority::LiveReadyInputProvider;
 use crate::sim::mission::authority::mission_queue_exact;
 use crate::sim::mission::{MissionId, MissionType};
 use crate::sim::movement::FacingClass;
-use crate::sim::overlay_grid::OverlayGrid;
-use crate::sim::pathfinding::{PathGrid, zone_map::ZoneGrid};
 use crate::sim::radio::{self};
 use crate::sim::slave_manager::slave_deposit;
 use crate::sim::world::Simulation;
-use crate::sim::world::sim_construction::intern_rule_type_ids;
-use crate::sim::world::sim_construction::resolve_type_handles;
-use crate::sim::world::sim_state_access::install_resolved_terrain_for_new_map;
 use crate::sim::world::sim_state_access::install_session_admission;
 use serde_json::Value;
-use std::sync::Arc;
 
 pub(super) const RULES: &str = "[VehicleTypes]\n0=HARV\n1=MTNK\n\
     [HARV]\nStrength=1000\nSpeed=4\nROT=5\nHarvester=yes\nDock=GAREFN\nStorage=40\n\
@@ -390,66 +381,7 @@ pub(super) fn world_with(
     ini: &IniFile,
     edit: impl FnOnce(&mut ResolvedTerrainGrid),
 ) -> Simulation {
-    let mut terrain = ResolvedTerrainGrid::from_cells(
-        33,
-        33,
-        (0..33)
-            .flat_map(|y| (0..33).map(move |x| common_raw_terrain_cell(x, y, 0, false)))
-            .collect(),
-    );
-    // The scenes' native map is Clear: the Recalc(-1) a Mark runs keeps it.
-    crate::map::resolved_terrain::install_clear_test_catalog(&mut terrain, 0);
-    let terrain_rules = crate::rules::terrain_rules::TerrainRules::from_ini(ini);
-    let costs = terrain_rules
-        .semantics_for_land_type(0)
-        .unwrap()
-        .speed_costs;
-    for y in 0..33 {
-        for x in 0..33 {
-            let c = terrain.cell_mut_for_test(x, y).unwrap();
-            c.speed_costs = costs;
-            c.base_speed_costs = costs;
-        }
-    }
-    edit(&mut terrain);
-    // Map width 12: every cell the rows use (x + y > 12, y - x < 12) is
-    // inside the playfield diamond.
-    let bounds =
-        crate::map::playfield::PlayfieldBounds::from_normalized_local_size(12, 0, 0, 32, 32);
-    let bridges =
-        BridgeRuntimeState::from_resolved_terrain_with_map_size(&terrain, true, 300, (32, 32));
-    let path = PathGrid::from_resolved_terrain(&terrain);
-    let zones = ZoneGrid::build_with_native_map_context(
-        &path,
-        &terrain,
-        bridges.endpoint_records(),
-        Some((32, 32)),
-        Some(bounds),
-    );
-    assert!(zones.hierarchy_for(MovementZone::Normal).is_some());
-    let mut sim = Simulation::with_seed(31);
-    intern_rule_type_ids(&mut sim.interner, rules);
-    resolve_type_handles(&mut sim.interner, &mut sim.rule_handles, rules);
-    sim.playfield_bounds = Some(bounds);
-    sim.playfield_size_height = Some(32);
-    sim.session.set_map_width_for_test(33);
-    sim.session.set_map_height_for_test(33);
-    sim.map.overlay_grid = Some(OverlayGrid::new(33, 33));
-    sim.map.bridge_state = Some(bridges);
-    sim.map.zone_grid = Some(zones.into());
-    sim.map.path_grid = Some(Arc::new(path));
-    install_resolved_terrain_for_new_map(
-        &mut sim.terrain_objects,
-        &mut sim.houses,
-        &mut sim.movement_pass_cache,
-        &mut sim.map.resolved_terrain,
-        &mut sim.map.shared_cell_dummy,
-        &mut sim.map.real_cell_bridge_flags_0x1180,
-        &mut sim.map.dynamic_terrain_cells,
-        &mut sim.map.ice_cracks,
-        terrain,
-    );
-    sim
+    Simulation::dock_oracle_world_for_test(rules, ini, edit)
 }
 
 pub(super) fn scene(input: &Value) -> Scene {

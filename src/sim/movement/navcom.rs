@@ -271,6 +271,11 @@ impl NavigationState {
         self.nav_com
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn nav_com_aux_for_test(&self) -> Option<NavTargetRef> {
+        self.nav_com_aux()
+    }
+
     /// `Foot+0x5A0`, NavCom's auxiliary slot.
     pub(crate) fn nav_com_aux(&self) -> Option<NavTargetRef> {
         self.overflow.nav_com_aux
@@ -361,7 +366,7 @@ impl NavigationState {
 
     /// A fixture's NavComAux.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_nav_com_aux_for_test(&mut self, nav_com_aux: Option<NavTargetRef>) {
+    pub fn set_nav_com_aux_for_test(&mut self, nav_com_aux: Option<NavTargetRef>) {
         if nav_com_aux.is_some() || self.overflow.is_stored() {
             self.overflow.nav_com_aux = nav_com_aux;
         }
@@ -535,10 +540,23 @@ impl NavigationState {
         self.pending_destination_setter = pending;
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn path_threat_coefficient_for_test(&self) -> crate::util::native_x87::NativeF64Bits {
+        self.path_threat_coefficient()
+    }
+
     /// Retained Foot+530 input to4DC760. Team AvoidThreats overrides this
     /// value at the getter; it does not mutate the stored coefficient.
     pub(crate) const fn path_threat_coefficient(&self) -> crate::util::native_x87::NativeF64Bits {
         self.threat_avoidance_coefficient
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn path_threat_coefficient_for_team_for_test(
+        &self,
+        avoids_threats: bool,
+    ) -> crate::util::native_x87::NativeF64Bits {
+        self.path_threat_coefficient_for_team(avoids_threats)
     }
 
     /// Foot4DC760 reads its TeamType+F2 override without changing Foot+530.

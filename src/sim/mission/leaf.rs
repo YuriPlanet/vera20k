@@ -253,6 +253,11 @@ impl MissionLeafState {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_foot_firing_sequence_for_test(&mut self, raw: u8) {
+        self.set_foot_firing_sequence(raw)
+    }
+
     /// Raw Foot+68D state. Its active nonzero producer is Infantry5206B0's
     /// store520912; class target-change51B20E and Unit736DF0 clear it.
     /// No ordinary Unit/Aircraft nonzero producer is claimed here. Native
@@ -497,6 +502,11 @@ impl InfantryMissionLeaf {
 
     pub(crate) const fn water_state(&self) -> i32 {
         self.water_state
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn pending_deploy_for_test(&self) -> u8 {
+        self.pending_deploy()
     }
 
     pub(crate) const fn pending_deploy(&self) -> u8 {

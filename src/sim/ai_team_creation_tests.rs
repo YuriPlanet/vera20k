@@ -20,71 +20,9 @@ use crate::sim::team_script_vm::{TeamScriptDefinition, TeamTaskForceDefinition};
 use crate::sim::timer::CdTimer;
 use crate::util::native_x87::{NativeF32Bits, NativeF64Bits};
 use serde_json::Value;
-
-pub(crate) fn rows(section: &str) -> Vec<Value> {
-    let oracle: Value =
-        serde_json::from_str(crate::test_fixture::text("tools/ai_team_oracle.json")).unwrap();
-    oracle[section].as_array().unwrap().clone()
-}
-
-/// A dword as the original held it; the stubs record arguments unsigned.
-pub(crate) fn dword(value: &Value) -> i32 {
-    value.as_i64().unwrap() as u32 as i32
-}
-
-pub(crate) fn dwords(value: &Value) -> Vec<i32> {
-    value.as_array().unwrap().iter().map(dword).collect()
-}
-
-pub(crate) fn flag(value: &Value) -> bool {
-    value.as_bool().unwrap()
-}
-
-pub(crate) fn index(value: &Value) -> usize {
-    usize::try_from(value.as_u64().unwrap()).unwrap()
-}
-
-pub(crate) fn events<'a>(row: &'a Value, kind: &str) -> Vec<&'a Value> {
-    row["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|event| event[0] == kind)
-        .collect()
-}
-
-/// The original's draws, `(low, high, answer)`, all on the Scenario RNG
-/// (`Scenario+0x218`).
-pub(crate) fn native_draws(row: &Value) -> Vec<(i32, i32, i32)> {
-    events(row, "draw")
-        .into_iter()
-        .map(|draw| {
-            assert_eq!(draw[1], 0x218, "a draw off the Scenario RNG");
-            (dword(&draw[2]), dword(&draw[3]), dword(&draw[4]))
-        })
-        .collect()
-}
-
-/// `RandomRanged` answering a row's `answers` in order.
-pub(crate) struct Draws {
-    answers: std::vec::IntoIter<i32>,
-    pub(crate) asked: Vec<(i32, i32, i32)>,
-}
-
-impl Draws {
-    pub(crate) fn new(row: &Value) -> Self {
-        Self {
-            answers: dwords(&row["answers"]).into_iter(),
-            asked: Vec::new(),
-        }
-    }
-
-    pub(crate) fn draw(&mut self, low: i32, high: i32) -> i32 {
-        let value = self.answers.next().expect("an answer for every draw");
-        self.asked.push((low, high, value));
-        value
-    }
-}
+use crate::sim::ai_team_oracle_fixture::{
+    Draws, dword, dwords, events, flag, index, native_draws, rows,
+};
 
 /// An AI trigger `id` of `weight` whose bounds pin that weight, so the
 /// feedback of an evicted team (`TeamClass::~TeamClass`, which the selector
@@ -325,7 +263,7 @@ fn the_selector_matches_the_original() {
             .map(|(_, &id)| id)
             .collect();
         assert_eq!(live, native_live, "{context}: teams left");
-        assert_eq!(draws.asked, native_draws(row), "{context}: draws");
+        assert_eq!(draws.asked(), native_draws(row), "{context}: draws");
     }
 }
 

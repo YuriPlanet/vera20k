@@ -955,3 +955,11 @@ mod postmortem_delay_tests {
         assert_eq!(armed_duration("1e39"), 0);
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+impl EntityDamageEvent {
+    /// Sets the receiver call's `ignore_defenses` argument.
+    pub fn set_ignore_defenses_for_test(&mut self, ignore_defenses: bool) {
+        self.receiver_flags.ignore_defenses = ignore_defenses;
+    }
+}

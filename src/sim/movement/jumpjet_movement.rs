@@ -1191,7 +1191,7 @@ mod tests {
                 0
             };
             let mut raw = RawCellOccupationGrid::default();
-            raw.mark_ground_infantry(
+            raw.mark_ground_infantry_for_test(
                 10,
                 10,
                 input["ground"].as_u64().unwrap_or(0) as u8,

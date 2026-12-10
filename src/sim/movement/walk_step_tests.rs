@@ -117,8 +117,11 @@ fn idle_walk_scold_tails_match_original_through_ordinary_process() {
         let mut actor = GameEntity::test_default(1, "E1", "Americans", 9, 10);
         actor.set_category_for_test(EntityCategory::Infantry);
         actor.locomotor = Some(LocomotorState::for_test_kind(LocomotorKind::Walk));
-        if let crate::sim::movement::locomotion::LocomotorRuntimePayload::Walk(state) =
-            actor.locomotor.as_mut().unwrap().runtime_payload_mut()
+        if let crate::sim::movement::locomotion::LocomotorRuntimePayload::Walk(state) = actor
+            .locomotor
+            .as_mut()
+            .unwrap()
+            .runtime_payload_mut_for_test()
         {
             // Supplied retained byte at the native tail boundary.
             state.set_animation_moving_for_test(true);

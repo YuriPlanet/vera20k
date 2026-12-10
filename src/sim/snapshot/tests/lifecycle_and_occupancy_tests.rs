@@ -15,10 +15,10 @@ fn gsi_04_12_raw_occupation_snapshot_roundtrip_preserves_both_planes() {
     sim.substrate.raw_cell_occupation.mark_deck(17, 23, 0xC4);
     sim.substrate
         .raw_cell_occupation
-        .mark_ground_infantry(17, 23, 0x04, ground_owner);
+        .mark_ground_infantry_for_test(17, 23, 0x04, ground_owner);
     sim.substrate
         .raw_cell_occupation
-        .mark_deck_infantry(17, 23, 0x08, deck_owner);
+        .mark_deck_infantry_for_test(17, 23, 0x08, deck_owner);
     sim.substrate.raw_cell_occupation.mark_ground(2, 31, 0x02);
     // Native in-scenario load restarts Scenario RNG from Seed0; isolate
     // occupation-plane persistence on that same post-load cursor.

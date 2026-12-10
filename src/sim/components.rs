@@ -203,7 +203,7 @@ impl FootPathRuntime {
 
     /// A fixture's blockage latch.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_path_blocked_for_test(&mut self, blocked: bool) {
+    pub fn set_path_blocked_for_test(&mut self, blocked: bool) {
         self.path_blocked = blocked;
     }
 
@@ -221,7 +221,7 @@ impl FootPathRuntime {
 
     /// A fixture's path retries.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_retries_left_for_test(&mut self, retries: u32) {
+    pub fn set_retries_left_for_test(&mut self, retries: u32) {
         self.retries_left = retries;
     }
 
@@ -232,13 +232,13 @@ impl FootPathRuntime {
 
     /// A fixture's movement timer.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_movement_timer_for_test(&mut self, timer: crate::sim::timer::CdTimer) {
+    pub fn set_movement_timer_for_test(&mut self, timer: crate::sim::timer::CdTimer) {
         self.movement_timer = timer;
     }
 
     /// A fixture's blockage timer.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_blocked_timer_for_test(&mut self, timer: crate::sim::timer::CdTimer) {
+    pub fn set_blocked_timer_for_test(&mut self, timer: crate::sim::timer::CdTimer) {
         self.blocked_timer = timer;
     }
 
@@ -412,17 +412,13 @@ impl FootPathQueue {
 
     /// A fixture's direction words.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_directions_for_test(&mut self, directions: Vec<u8>) {
+    pub fn set_directions_for_test(&mut self, directions: Vec<u8>) {
         self.directions = directions;
     }
 
     /// A fixture's queue.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn for_test(
-        directions: Vec<u8>,
-        cursor: u16,
-        reference_cell: Option<(i16, i16)>,
-    ) -> Self {
+    pub fn for_test(directions: Vec<u8>, cursor: u16, reference_cell: Option<(i16, i16)>) -> Self {
         Self {
             directions,
             cursor,

@@ -744,6 +744,17 @@ impl Simulation {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn assign_destination_represented_for_test(
+        &mut self,
+        receiver: u64,
+        requested: Option<NavTargetRef>,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> Result<(), MissionAuthorityError> {
+        self.assign_destination_represented(receiver, requested, rules, frame_effects)
+    }
+
     /// Dispatch the same concrete destination owner used by Override/Restore,
     /// without changing a mission or its Target: vt+0x480(requested, 1).
     /// AreaGuard and Rescue require its synchronous Move_To/path/timer effects

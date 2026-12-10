@@ -47,6 +47,11 @@ impl HouseTeamCreation {
         self.ratio = section.read_int("RatioAITriggerTeam", self.ratio);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn restart_for_test(&mut self, frame: i32, delay: i32) {
+        self.restart(frame, delay)
+    }
+
     /// Restart the team timer at `frame` for `delay` frames.
     pub(crate) fn restart(&mut self, frame: i32, delay: i32) {
         self.timer.start(frame, delay);

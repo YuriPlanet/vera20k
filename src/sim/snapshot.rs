@@ -21,6 +21,7 @@ pub mod player_restore;
 pub mod repository;
 pub(super) mod retired_driver;
 mod saved_ids;
+pub use saved_ids::SavedIdError;
 #[path = "snapshot/saved_local_view.rs"]
 pub mod saved_local_view;
 #[path = "snapshot/scenario_resources.rs"]
