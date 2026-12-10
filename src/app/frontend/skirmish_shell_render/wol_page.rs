@@ -430,7 +430,7 @@ pub(crate) fn surrender_draw(
     strings: &Strings,
 ) -> (
     Option<SurrenderDraw>,
-    crate::app::presentation::window_ui::SurrenderTexts,
+    crate::app::window_ui_surface::SurrenderTexts,
 ) {
     if match_state.match_presentation.in_game_menu
         != crate::ui::pause_menu::InGameMenuState::Surrender

@@ -66,7 +66,7 @@ fn rescan_scene(
     assert_eq!(free.len(), 1, "the refinery comes with a harvester");
     if !harvester {
         for id in free {
-            sim.despawn_entity(id);
+            sim.despawn_entity_for_test(id);
         }
     }
     let mut scene = Scene {

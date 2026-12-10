@@ -442,7 +442,7 @@ impl BuildingOccupants {
         }
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn add_for_test(&mut self, id: u64) {
+    pub fn add_for_test(&mut self, id: u64) {
         self.add(id);
     }
 
@@ -451,7 +451,7 @@ impl BuildingOccupants {
         self.ids = ids;
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_fire_index_for_test(&mut self, index: i32) {
+    pub fn set_fire_index_for_test(&mut self, index: i32) {
         self.fire_index = index;
     }
 }
@@ -923,6 +923,11 @@ impl PassengerRole {
     /// The Building vector is independent of Cargo and the carrier relation.
     pub fn occupants(&self) -> &BuildingOccupants {
         &self.occupants
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn occupants_mut_for_test(&mut self) -> &mut BuildingOccupants {
+        self.occupants_mut()
     }
 
     /// The vector's cursor and expiry steps; admission and transfer, which

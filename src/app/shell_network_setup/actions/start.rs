@@ -99,7 +99,7 @@ pub(super) fn request_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -125,7 +125,7 @@ pub(super) fn request_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -152,7 +152,7 @@ pub(super) fn request_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -189,7 +189,7 @@ pub(super) fn request_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -208,7 +208,7 @@ pub(super) fn request_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -226,7 +226,7 @@ pub(super) fn request_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -248,7 +248,7 @@ pub(super) fn request_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -299,7 +299,7 @@ pub(super) fn request_start(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets,
                     strings,
@@ -322,7 +322,7 @@ pub(super) fn request_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -359,7 +359,7 @@ pub(super) fn request_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -378,7 +378,7 @@ pub(super) fn request_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -443,7 +443,7 @@ pub(super) fn request_start(
         .clone();
     let banned = crate::app::shell_network_setup::bans::banned_countries(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         launch.options.bans,
     );
     let resolved = frontend
@@ -533,7 +533,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -557,7 +557,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 strings,
@@ -583,7 +583,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -603,7 +603,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -625,7 +625,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -657,7 +657,7 @@ pub(in crate::app::shell_network_setup) fn request_campaign_start(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             strings,
@@ -885,7 +885,7 @@ fn mode_start(
                     crate::app::shell_rules::active_rules(
                         rules_source,
                         shell_rules,
-                        &match_state.sim_runtime,
+                        match_state.sim_runtime.rules(),
                     ),
                     process_assets,
                     strings,

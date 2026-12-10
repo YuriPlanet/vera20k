@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VERA 20 000 LAUNCHER",
+  "productName": "VERA 20000 LAUNCHER",
   "identifier": "org.yuriplanet.vera20k.desktop-launcher",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -11,7 +11,7 @@
   "app": {
     "windows": [
       {
-        "title": "VERA 20 000 LAUNCHER",
+        "title": "VERA 20000 LAUNCHER",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,

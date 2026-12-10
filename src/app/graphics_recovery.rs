@@ -266,7 +266,7 @@ impl App {
                 });
         }
         let outcome_banner_art = state.process_assets.manager().and_then(|assets| {
-            crate::app::presentation::outcome_banner::OutcomeBannerArt::build(
+            crate::app::outcome_banner_art::OutcomeBannerArt::build(
                 &gpu,
                 &parts.batch_renderer,
                 assets,
@@ -415,7 +415,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             ),
             &state.process_assets,
         );

@@ -1,7 +1,7 @@
 """Native references for the computer's team creation and unit choices.
 
 Run python -m tools.ai_team_oracle --check (or explicit --write).
-Rust consumer: src/sim/ai_team_creation_tests.rs.
+Rust consumer: src/sim/team_script_vm/ai_team_creation_tests.rs.
 
 Sections, each executed in a fresh emulator per case:
 - choosers: the Unit, Infantry and Aircraft choosers 0x4FEA60, 0x4FEEE0 and
@@ -19,7 +19,7 @@ Sections, each executed in a fresh emulator per case:
 
 Control flow the Rust tests do not compare here (the other eligibility
 gates, which counter a condition reads, the Super lookup) rests on
-instruction reading; see src/sim/ai_team_creation.rs.
+instruction reading; see src/sim/team_script_vm/ai_team_creation.rs.
 """
 from pathlib import Path
 import struct

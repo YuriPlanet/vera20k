@@ -281,7 +281,10 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
             return false;
         };
         // 0x0055E4E2: PlayerPtr's selected beacon picks the branch.
-        if beacons::own_selected(&state.match_state) {
+        if beacons::own_selected(
+            &state.match_state.match_presentation.beacons,
+            &state.match_state.sim_runtime,
+        ) {
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
                 &state.frontend.screen,
@@ -330,7 +333,10 @@ pub(crate) fn commit_text(state: &mut AppState, text: &str) {
     }
     // VERA: the label shows the committed text now (see the module notes).
     if state.match_state.match_presentation.chat.target != ChatTarget::Skirmish
-        && beacons::own_selected(&state.match_state)
+        && beacons::own_selected(
+            &state.match_state.match_presentation.beacons,
+            &state.match_state.sim_runtime,
+        )
     {
         follow_label(&state.platform.ime, &mut state.match_state, None);
     }
@@ -373,7 +379,42 @@ fn follow_label(
         .unwrap_or_default();
     text.extend(composition(ime).unwrap_or_default());
     text.push(u16::from(b'_'));
-    beacons::edit_beacon_message(match_state, Some(&text), BeaconTarget::Selected, false);
+    edit_beacon_and_apply(match_state, Some(&text), BeaconTarget::Selected, false);
+}
+
+fn edit_beacon_and_apply(
+    match_state: &mut MatchState,
+    text: Option<&[u16]>,
+    target: BeaconTarget,
+    broadcast: bool,
+) {
+    let mode = match_state.session_mode();
+    let effects = beacons::edit_beacon_message(
+        &mut match_state.match_presentation.beacons,
+        &match_state.sim_runtime,
+        &mut match_state.session,
+        mode,
+        text,
+        target,
+        broadcast,
+    );
+    if let Some(((rx, ry), _)) = effects.radar_event
+        && let Some(runtime) = match_state.sim_runtime.runtime()
+    {
+        let tick = runtime.simulation.session().tick();
+        let rules = &runtime.resources.rules;
+        if let Some(minimap) = match_state.match_presentation.minimap.as_mut() {
+            minimap.admit_radar_event(
+                crate::sim::radar::RadarEventRequest::new(
+                    crate::sim::radar::RadarEventType::BeaconPlaced,
+                    rx,
+                    ry,
+                ),
+                tick,
+                Some(rules),
+            );
+        }
+    }
 }
 
 /// A right press or release (key 2 or `0x802`) ends an open edit; the game
@@ -510,7 +551,7 @@ fn open_edit(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 local,
@@ -526,7 +567,7 @@ fn open_edit(
     );
     let rgb = crate::app::input::messages::player_line_rgb(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         local,
     );
     let presentation = &mut match_state.match_presentation;
@@ -565,7 +606,7 @@ fn open_beacon_edit(
     let prefix = strings.text("TXT_BEACON_MESSAGE");
     let rgb = crate::app::input::messages::player_line_rgb(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         local,
     );
     let list = &mut match_state.match_presentation.message_list;
@@ -573,7 +614,7 @@ fn open_beacon_edit(
         list.hide_edit();
     }
     let cursor = [u16::from(b'_')];
-    beacons::edit_beacon_message(match_state, Some(&cursor), BeaconTarget::Selected, false);
+    edit_beacon_and_apply(match_state, Some(&cursor), BeaconTarget::Selected, false);
     true
 }
 
@@ -601,7 +642,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 );
                 if let Some(local) = local_house(&state.match_state.sim_runtime)
                     && let Some(name) = crate::app::presentation::house_ui::house_ui_name(
@@ -617,7 +658,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     );
                     let rgb = crate::app::input::messages::player_line_rgb(
                         &state.match_state,
@@ -651,7 +692,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         state.process_assets.audio_catalog(),
                         &mut state.audio.sfx_player,
@@ -708,7 +749,10 @@ fn apply_input(state: &mut AppState, key: EditKey) {
     // 0x0055E642..0x0055E734: result 1 with an own beacon selected, results
     // 2 and 4 and an open composition update the first selected beacon;
     // Escape clears and sends its label instead.
-    let own = beacons::own_selected(&state.match_state);
+    let own = beacons::own_selected(
+        &state.match_state.match_presentation.beacons,
+        &state.match_state.sim_runtime,
+    );
     if (own && result == EditInput::Typed)
         || matches!(
             result,
@@ -717,12 +761,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
         || composition(&state.platform.ime).is_some()
     {
         if key == EditKey::Escape {
-            beacons::edit_beacon_message(
-                &mut state.match_state,
-                None,
-                BeaconTarget::Selected,
-                true,
-            );
+            edit_beacon_and_apply(&mut state.match_state, None, BeaconTarget::Selected, true);
         } else {
             follow_label(
                 &state.platform.ime,
@@ -734,7 +773,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
     // 0x0055E77B..0x0055E7AE: results 3 and 4 with an own beacon selected
     // send the buffer as its label, and no line.
     if matches!(result, EditInput::Sent(_) | EditInput::Overflowed(_)) && own {
-        beacons::edit_beacon_message(
+        edit_beacon_and_apply(
             &mut state.match_state,
             Some(&typed),
             BeaconTarget::Selected,
@@ -779,7 +818,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -811,7 +850,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     ),
                     state.process_assets.audio_catalog(),
                     &mut state.audio.sfx_player,
@@ -850,7 +889,7 @@ fn apply_input(state: &mut AppState, key: EditKey) {
                         &state.frontend.screen,
                     ),
                     &state.shell_rules,
-                    &state.match_state.sim_runtime,
+                    state.match_state.sim_runtime.rules(),
                 ),
                 state.process_assets.audio_catalog(),
                 &mut state.audio.sfx_player,
@@ -926,7 +965,7 @@ fn ready_skirmish_cheats(state: &mut AppState) -> Result<(), &'static str> {
     if !state.settings.skirmish_cheats() {
         return Err("VERA:CheatDisabled");
     }
-    crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
     skirmish_input_available(&state.match_state)
         .then_some(())
         .ok_or("VERA:CheatUnavailable")
@@ -1128,11 +1167,23 @@ fn apply_skirmish_cheat(
     use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
     use crate::i18n::{tr, tr_fill};
     use crate::sim::skirmish_cheats::CheatEffect;
-    sim_tick::prepare_replay_recording(match_state, process_assets);
+    sim_tick::prepare_replay_recording(
+        &match_state.sim_runtime,
+        &match_state.session,
+        &match_state.startup,
+        &mut match_state.match_diagnostics,
+        match_state.loaded_map_source.as_ref(),
+        match_state.loaded_map_hash,
+        match_state
+            .live_network
+            .as_ref()
+            .is_some_and(|live| live.dispatches_every_frame()),
+        process_assets,
+    );
     let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Command) else {
         return Err("VERA:CheatUnavailable");
     };
-    let result = match match_state.match_diagnostics.replay_log.as_mut() {
+    let result = match match_state.match_diagnostics.replay_log_mut() {
         Some(log) => log.apply_skirmish_cheat(&mut rt.simulation, &rt.resources.rules, command),
         None => rt
             .simulation
@@ -1251,7 +1302,7 @@ fn send(
         .unwrap_or_default();
     let rgb = crate::app::input::messages::player_line_rgb(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         local,
     );
     crate::app::input::messages::post_chat_line(
@@ -1396,7 +1447,7 @@ pub(crate) fn receive_packet(
     text: &str,
 ) {
     let rgb = crate::app::input::messages::packet_player_line_rgb(
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         color,
     );
     crate::app::input::messages::post_chat_line(

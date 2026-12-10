@@ -8,12 +8,12 @@ use crate::map::preview::PreviewSourceBounds;
 /// The menus' largest picture: eight times their 144 x 112 preview box, so
 /// the enlarged preview (`frontend::preview_zoom`) shows it at about its own
 /// size on a 1080p window; the box shrinks it.
-pub(crate) const MAX_PICTURE: (u32, u32) = (1152, 896);
+pub const MAX_PICTURE: (u32, u32) = (1152, 896);
 
 /// A field resource the menus' pictures mark, as map library previews do,
 /// so the fields show at preview size: ore yellow, gems purple.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Resource {
+pub enum Resource {
     Ore,
     Gems,
 }
@@ -29,9 +29,9 @@ impl Resource {
 
 /// One ore or gem cell: its centre on the terrain in world pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Field {
-    pub(crate) centre: (f32, f32),
-    pub(crate) resource: Resource,
+pub struct Field {
+    pub centre: (f32, f32),
+    pub resource: Resource,
 }
 
 /// A cell's diamond reaches this far from its centre, in world pixels.
@@ -39,29 +39,29 @@ const CELL_HALF: (f32, f32) = (30.0, 15.0);
 
 /// A rectangle of VERA world pixels at zoom 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct WorldRect {
-    pub(crate) x: i32,
-    pub(crate) y: i32,
-    pub(crate) w: u32,
-    pub(crate) h: u32,
+pub struct WorldRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
 }
 
 /// A world rectangle with fractional edges, in VERA world pixels at zoom 1:
 /// where a map's own preview sits (`super::placement`).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Place {
-    pub(crate) x: f64,
-    pub(crate) y: f64,
-    pub(crate) w: f64,
-    pub(crate) h: f64,
+pub struct Place {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
 }
 
 impl Place {
-    pub(crate) fn right(self) -> f64 {
+    pub fn right(self) -> f64 {
         self.x + self.w
     }
 
-    pub(crate) fn bottom(self) -> f64 {
+    pub fn bottom(self) -> f64 {
         self.y + self.h
     }
 }
@@ -86,7 +86,7 @@ impl WorldRect {
     /// east and up by the world's row bias. A picture of exactly this
     /// rectangle keeps the markers on their starts; the menus draw it when a
     /// map's own preview matches no place (`super::placement`).
-    pub(crate) fn of_preview_bounds(bounds: &PreviewSourceBounds) -> Option<Self> {
+    pub fn of_preview_bounds(bounds: &PreviewSourceBounds) -> Option<Self> {
         let bias = crate::util::lepton::absolute_leptons_to_screen(0, 0, 0);
         let x = i64::from(bounds.origin_x) * 60 - 15_360 + bias.0 as i64;
         let y = i64::from(bounds.origin_y) * 30 + bias.1 as i64;
@@ -100,7 +100,7 @@ impl WorldRect {
 
     /// The world rectangle the camera can show
     /// (`input::camera::tactical_view_area`), in whole pixels.
-    pub(crate) fn of_view_area((x, y, w, h): (f32, f32, f32, f32)) -> Option<Self> {
+    pub fn of_view_area((x, y, w, h): (f32, f32, f32, f32)) -> Option<Self> {
         let (w, h) = (w.round(), h.round());
         (w >= 1.0 && h >= 1.0).then(|| Self {
             x: x.round() as i32,
@@ -119,7 +119,7 @@ impl WorldRect {
     }
 
     /// The part both rectangles cover, if any.
-    pub(crate) fn intersect(self, other: Self) -> Option<Self> {
+    pub fn intersect(self, other: Self) -> Option<Self> {
         let x = self.x.max(other.x);
         let y = self.y.max(other.y);
         let right = self.right().min(other.right());
@@ -133,7 +133,7 @@ impl WorldRect {
     }
 
     /// The smallest rectangle covering both.
-    pub(crate) fn union(self, other: Self) -> Self {
+    pub fn union(self, other: Self) -> Self {
         let x = self.x.min(other.x);
         let y = self.y.min(other.y);
         Self {
@@ -145,7 +145,7 @@ impl WorldRect {
     }
 
     /// The whole world pixels `place` touches, if they fit.
-    pub(crate) fn covering(place: Place) -> Option<Self> {
+    pub fn covering(place: Place) -> Option<Self> {
         let (x, y) = (place.x.floor(), place.y.floor());
         let (right, bottom) = (place.right().ceil(), place.bottom().ceil());
         Some(Self {
@@ -160,9 +160,9 @@ impl WorldRect {
 /// One frame of the picture: the camera's top-left to ask for, and the world
 /// rectangle this frame alone fills.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Tile {
-    pub(crate) camera: (i32, i32),
-    pub(crate) fills: WorldRect,
+pub struct Tile {
+    pub camera: (i32, i32),
+    pub fills: WorldRect,
 }
 
 /// The frames that cover `wanted` with a battlefield of `visible` pixels,
@@ -171,7 +171,7 @@ pub(crate) struct Tile {
 /// preview can show rows the tactical view never scrolls to. Neighbouring
 /// frames fill the gaps between their positions, so no world pixel is
 /// counted twice.
-pub(crate) fn tiles(wanted: WorldRect, visible: (u32, u32)) -> Vec<Tile> {
+pub fn tiles(wanted: WorldRect, visible: (u32, u32)) -> Vec<Tile> {
     let columns = axis(wanted.x, wanted.w, visible.0.max(1) as i64);
     let rows = axis(wanted.y, wanted.h, visible.1.max(1) as i64);
     let mut out = Vec::with_capacity(columns.len() * rows.len());
@@ -220,7 +220,7 @@ fn axis(start: i32, length: u32, visible: i64) -> Vec<(i32, i32, u32)> {
 
 /// The picture being drawn: `area` shrunk by a whole factor, each pixel the
 /// mean of the world pixels it covers, black where no frame reached.
-pub(crate) struct Canvas {
+pub struct Canvas {
     area: WorldRect,
     factor: u32,
     width: u32,
@@ -231,7 +231,7 @@ pub(crate) struct Canvas {
 
 impl Canvas {
     /// The smallest whole factor that fits `area` in `largest`.
-    pub(crate) fn new(area: WorldRect, largest: (u32, u32)) -> Option<Self> {
+    pub fn new(area: WorldRect, largest: (u32, u32)) -> Option<Self> {
         let factor = area
             .w
             .div_ceil(largest.0.max(1))
@@ -250,7 +250,7 @@ impl Canvas {
     /// Add the world pixels of `fills` from a frame whose top-left BGRA pixel
     /// shows world point `camera`. `frame` is `frame_width` pixels wide;
     /// only its first `battlefield` columns and rows are the battlefield.
-    pub(crate) fn add(
+    pub fn add(
         &mut self,
         fills: WorldRect,
         camera: (i32, i32),
@@ -294,7 +294,7 @@ impl Canvas {
     }
 
     /// The finished picture.
-    pub(crate) fn finish(self) -> Picture {
+    pub fn finish(self) -> Picture {
         let block = self.factor * self.factor;
         let rgb = self
             .sums
@@ -313,19 +313,19 @@ impl Canvas {
 
 /// A finished picture: `width` x `height` packed RGB pixels whose top-left
 /// one starts at `area`'s top-left, each `factor` world pixels across.
-pub(crate) struct Picture {
-    pub(crate) area: WorldRect,
-    pub(crate) factor: u32,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) rgb: Vec<u8>,
+pub struct Picture {
+    pub area: WorldRect,
+    pub factor: u32,
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
 }
 
 impl Picture {
     /// Tint each pixel whose centre lies on a field's cell, the 60 x 30
     /// diamond around its centre: three fifths the resource's colour, two
     /// the ground's, so the ground's shading still shows through.
-    pub(crate) fn mark_fields(&mut self, fields: &[Field]) {
+    pub fn mark_fields(&mut self, fields: &[Field]) {
         let factor = self.factor as f32;
         let (half_w, half_h) = (CELL_HALF.0 / factor, CELL_HALF.1 / factor);
         // A pixel on the edge two cells share takes one mark, not two.
@@ -360,7 +360,7 @@ impl Picture {
     /// `largest` with `shape`'s proportions (the part's own when None),
     /// never more pixels than the part has: the whole pixels the place
     /// covers, resized by area. None when the place shows none of them.
-    pub(crate) fn part(
+    pub fn part(
         &self,
         place: Place,
         shape: Option<(u32, u32)>,
@@ -408,49 +408,12 @@ impl Picture {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
-    use crate::map::preview::PreviewStartPoint;
 
     fn rect(x: i32, y: i32, w: u32, h: u32) -> WorldRect {
         WorldRect { x, y, w, h }
-    }
-
-    #[test]
-    fn header_rectangle_puts_each_waypoint_in_its_own_world_cell() {
-        // Normandy's [Header]: StartX=208, StartY=55, Width=95, Height=95.
-        let bounds = PreviewSourceBounds {
-            origin_x: 208,
-            origin_y: 55,
-            width: 95,
-            height: 95,
-            start_points: vec![PreviewStartPoint { x: 0, y: 0 }],
-        };
-        let area = WorldRect::of_preview_bounds(&bounds).unwrap();
-        assert_eq!(area, rect(-2880, 1665, 5700, 2850));
-        for (rx, ry) in [(30, 70), (55, 41), (90, 12)] {
-            let header = crate::app::loading::composition::project_waypoint(
-                crate::map::waypoints::Waypoint { index: 0, rx, ry },
-            );
-            let world = crate::util::lepton::absolute_leptons_to_screen(
-                i32::from(rx) * 256 + 128,
-                i32::from(ry) * 256 + 128,
-                0,
-            );
-            // The marker's per-mille place over the header rectangle is the
-            // waypoint's own header unit, 60 x 30 world pixels.
-            assert_eq!(
-                (world.0 as i32 - area.x).div_euclid(60),
-                header.x - bounds.origin_x,
-                "cell {rx},{ry}"
-            );
-            assert_eq!(
-                (world.1 as i32 - area.y).div_euclid(30),
-                header.y - bounds.origin_y,
-                "cell {rx},{ry}"
-            );
-        }
     }
 
     #[test]

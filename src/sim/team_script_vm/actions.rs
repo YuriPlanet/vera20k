@@ -131,7 +131,7 @@ mod coordinate_move;
 pub(crate) use coordinate_move::SimTeamCoordinateMove;
 pub use coordinate_move::team_phobos_attack_mission;
 pub(super) use coordinate_move::team_phobos_move_mission;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 pub(super) use coordinate_move::team_quarry_mission;
 
 /// Whether the dispatch has a port of `action_id`'s handler. Mode-specific
@@ -2769,20 +2769,20 @@ pub(super) fn target_building_pick(
     if only_enemy { enemy_best } else { any_best }
 }
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 #[path = "force_facing_tests.rs"]
 mod force_facing_tests;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 #[path = "removal_actions_tests.rs"]
 mod removal_tests;
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 #[path = "transport_actions_tests.rs"]
 mod transport_tests;
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 #[path = "unpanic_tests.rs"]
 mod unpanic_tests;
 
-#[cfg(all(test, tests_sim_t_z))]
+#[cfg(all(test, tests_sim_teams))]
 #[path = "world_actions_tests.rs"]
 mod world_actions_tests;

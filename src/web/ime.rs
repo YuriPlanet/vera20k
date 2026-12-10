@@ -72,7 +72,7 @@ fn same(target: Option<EventTarget>, element: &JsValue) -> bool {
 
 fn push(event: Ime) {
     EVENTS.with(|events| events.borrow_mut().push_back(event));
-    super::wake();
+    super::host::wake();
 }
 
 /// Copy a key the game owns to the canvas, unbubbled: winit reads this one, and
@@ -249,7 +249,7 @@ fn is_active(element: &web_sys::Element) -> bool {
 }
 
 /// Show the edit while a chat edit takes keys, hand focus back when it stops.
-pub(crate) fn set_allowed(allowed: bool) {
+pub fn set_allowed(allowed: bool) {
     if allowed && edit_elements().is_none() {
         match Edit::new(super::canvas()) {
             Ok(edit) => EDIT.with(|slot| *slot.borrow_mut() = Some(edit)),
@@ -274,7 +274,7 @@ pub(crate) fn set_allowed(allowed: bool) {
 }
 
 /// Place the edit over `x, y, width, height` in window pixels.
-pub(crate) fn set_area(x: i32, y: i32, width: u32, height: u32) {
+pub fn set_area(x: i32, y: i32, width: u32, height: u32) {
     let Some((canvas, textarea)) = edit_elements() else {
         return;
     };
@@ -294,7 +294,7 @@ pub(crate) fn set_area(x: i32, y: i32, width: u32, height: u32) {
 
 /// A click on the canvas, or a host focusing it, must not end text entry. Focus
 /// the player gave to something else on the page stays there.
-pub(crate) fn keep_focus() {
+pub fn keep_focus() {
     if let Some((canvas, textarea)) = edit_elements()
         && is_active(&canvas)
     {
@@ -303,12 +303,12 @@ pub(crate) fn keep_focus() {
 }
 
 /// The input-method events since the last call, oldest first.
-pub(crate) fn take_events() -> VecDeque<Ime> {
+pub fn take_events() -> VecDeque<Ime> {
     EVENTS.with(|events| std::mem::take(&mut *events.borrow_mut()))
 }
 
 /// Remove the edit and its listeners with the engine that owned them.
-pub(crate) fn remove() {
+pub fn remove() {
     let edit = EDIT.with(|slot| slot.borrow_mut().take());
     if let Some((canvas, textarea)) = edit.as_ref().map(|edit| (&edit.canvas, &edit.textarea))
         && is_active(textarea)

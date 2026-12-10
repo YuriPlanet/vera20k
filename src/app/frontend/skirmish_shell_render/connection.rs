@@ -88,7 +88,7 @@ pub(crate) fn render_connection_shell<R>(
         dialogs,
         shell_layout,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         strings,
         settings,
         &DIALOG,
@@ -117,7 +117,7 @@ pub(crate) fn render_connection_shell<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 ui,
@@ -165,7 +165,7 @@ pub(crate) fn render_connection_shell<R>(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 strings,
                 ui,

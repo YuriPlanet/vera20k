@@ -417,7 +417,7 @@ fn wind_down_retired(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             true,
@@ -425,17 +425,17 @@ fn wind_down_retired(
     }
     play_radar_sound_loop(
         audio,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         false,
     );
     set_detail_floor(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         false,
     );
     if let Some(input) = pause {
-        crate::app::match_runtime::scenario_pause::apply_pause_service(
+        crate::app::input::campaign_input::apply_pause_service(
             platform,
             renderer,
             diag,
@@ -506,7 +506,7 @@ fn radar_ai(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets,
             true,
@@ -516,7 +516,7 @@ fn radar_ai(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             true,
         );
@@ -627,7 +627,7 @@ fn play_head(
         .radar_movies
         .set_scenario_pause(pause)
     {
-        crate::app::match_runtime::scenario_pause::apply_pause_service(
+        crate::app::input::campaign_input::apply_pause_service(
             platform,
             renderer,
             diag,
@@ -736,7 +736,7 @@ fn play_head(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets.audio_catalog(),
             &mut audio.sfx_player,
@@ -758,14 +758,14 @@ fn play_head(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 true,
             );
         }
         if let Some(input) = service {
-            crate::app::match_runtime::scenario_pause::apply_pause_service(
+            crate::app::input::campaign_input::apply_pause_service(
                 platform,
                 renderer,
                 diag,
@@ -788,7 +788,7 @@ fn play_head(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 false,
@@ -798,7 +798,7 @@ fn play_head(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 false,
             );
@@ -881,7 +881,7 @@ pub(crate) fn retire(
         radar.retire_movies();
     }
     if held {
-        crate::app::match_runtime::scenario_pause::apply_pause_service(
+        crate::app::input::campaign_input::apply_pause_service(
             platform,
             renderer,
             diag,

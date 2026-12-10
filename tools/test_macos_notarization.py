@@ -85,7 +85,7 @@ class MacNotarizationTests(unittest.TestCase):
 
     def test_verification_checks_the_named_app_and_the_program_its_info_plist_names(self):
         # The launcher's program is not named after its app, as the game's is.
-        launcher = "VERA 20 000 LAUNCHER.app"
+        launcher = "VERA 20000 LAUNCHER.app"
         for named in ("vera20k-desktop-launcher", "missing-program"):
             with self.subTest(named=named), tempfile.TemporaryDirectory() as temporary:
                 image = Path(temporary) / "launcher.dmg"

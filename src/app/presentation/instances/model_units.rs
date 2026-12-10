@@ -51,26 +51,35 @@ use crate::rules::voxel_frame_catalog::NO_SPAWN_ALT_SUFFIX;
 
 /// The declared model `type_id`, the drawn type of a unit's voxel draw
 /// (`instances::units::drawn_model_id`), draws, if any. A `NoSpawnAlt=`
-/// unit with its spawns away draws `<type>WO`, as `%sWO` names its VXL: when
+/// unit with its spawns away draws `<Image>WO`, as `%sWO` names its VXL: when
 /// the type declares `Model=`, that is the model's `NAMEWO.glb`, else the
-/// main model ([`DeclaredModel::no_spawn_alt`]).
+/// main model ([`DeclaredModel::no_spawn_alt`]). `object` is the drawn unit's
+/// own record, whose `NoSpawnAlt=` picks the pair: after the pair is named
+/// from `Image=` its stripped base is the donor, which need not be a
+/// `NoSpawnAlt` type itself, so the model is the drawn type's own admission,
+/// not the donor's.
 pub(super) fn declared_model_of<'r>(
     rules: &'r crate::rules::ruleset::RuleSet,
     type_id: &str,
+    object: Option<&crate::rules::object_type::ObjectType>,
 ) -> Option<&'r Arc<DeclaredModel>> {
     if let Some(loaded) = rules.loaded_voxel_model(type_id) {
         return loaded.declared_model();
     }
-    let split = type_id.len().checked_sub(NO_SPAWN_ALT_SUFFIX.len())?;
-    let (base, suffix) = (type_id.get(..split)?, type_id.get(split..)?);
-    if !suffix.eq_ignore_ascii_case(NO_SPAWN_ALT_SUFFIX)
-        || !rules
-            .object(base)
-            .is_some_and(|object| object.no_spawn_alt())
-    {
+    let suffix = type_id
+        .len()
+        .checked_sub(NO_SPAWN_ALT_SUFFIX.len())
+        .and_then(|split| type_id.get(split..))?;
+    if !suffix.eq_ignore_ascii_case(NO_SPAWN_ALT_SUFFIX) {
         return None;
     }
-    let declared = rules.loaded_voxel_model(base)?.declared_model()?;
+    let object = object.filter(|object| object.no_spawn_alt())?;
+    let expected =
+        crate::rules::voxel_frame_catalog::object_no_spawn_alt_variant_id(object, Some(rules));
+    if !type_id.eq_ignore_ascii_case(&expected) {
+        return None;
+    }
+    let declared = rules.loaded_voxel_model(&object.id)?.declared_model()?;
     Some(declared.no_spawn_alt.as_ref().unwrap_or(declared))
 }
 
@@ -142,7 +151,7 @@ pub(crate) fn begin_model_frame(state: &mut AppState, camera_zoom: f32) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     )
     .is_some_and(|rules| rules.declares_models())
     {
@@ -330,14 +339,20 @@ pub(super) fn emit_model_unit(
         draw.draw_state,
         bounds,
     );
+    let frame = state
+        .match_state
+        .match_presentation
+        .frame(&state.match_state.sim_runtime);
     let split = super::foot_depth::unit_bridge_split(
         &state.match_state.sim_runtime,
+        frame.as_deref(),
         draw.entity,
         true,
         draw.depth_xyz,
     );
     let z_adjust = super::foot_depth::unit_z_adjust(
         &state.match_state.sim_runtime,
+        frame.as_deref(),
         draw.entity,
         true,
         Some(draw.depth_xyz),

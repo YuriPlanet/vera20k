@@ -66,15 +66,14 @@ const NOTES: [&str; 10] = [
 /// A match plays a mod's map additions unless it is a campaign mission, a
 /// cooperative one too, or on a random map, which reads its rules while it is
 /// made.
-pub(crate) fn reach(startup: &crate::app::match_bootstrap::LoadingStartup) -> bool {
-    startup.match_spec().rules().mod_map_additions()
-        && !crate::map::rmg::is_seed_selection(startup.physical_map_file())
+pub fn reach(mod_map_additions: bool, physical_map_file: &str) -> bool {
+    mod_map_additions && !crate::map::rmg::is_seed_selection(physical_map_file)
 }
 
 /// What a mod's folder adds to each map, in the order the game lists the
 /// folder: a later file's keys win over an earlier one's.
 #[derive(Debug)]
-pub(crate) struct MapAdditions {
+pub struct MapAdditions {
     names: Vec<String>,
     files: Vec<IniFile>,
 }
@@ -84,7 +83,7 @@ impl MapAdditions {
     /// the same merge as other additions. The client may also ask for map
     /// object replacement or another mode-dependent INI. Those are not a
     /// plain INI merge and must not be silently ignored.
-    pub(crate) fn client_mode(
+    pub fn client_mode(
         assets: &crate::assets::asset_manager::AssetManager,
         map: &str,
         mode: &crate::skirmish_launch::SkirmishLaunchMode,
@@ -170,7 +169,7 @@ impl MapAdditions {
     /// listed. `roots` are the INI files this game reads under names
     /// `config.toml` can pick: the Rules, Art, AI, sound and theater files. An
     /// addition that cannot be read is the error, which a player is shown.
-    pub(crate) fn read(dir: &Path, roots: &[String]) -> Result<Option<Self>, String> {
+    pub fn read(dir: &Path, roots: &[String]) -> Result<Option<Self>, String> {
         let listing = match crate::util::case_insensitive_path::native_listing(dir) {
             Ok(listing) => listing,
             Err(error) => {
@@ -225,17 +224,17 @@ impl MapAdditions {
         Ok(Some(additions))
     }
 
-    pub(crate) fn names(&self) -> &[String] {
+    pub fn names(&self) -> &[String] {
         &self.names
     }
 
-    pub(crate) fn files(&self) -> &[IniFile] {
+    pub fn files(&self) -> &[IniFile] {
         &self.files
     }
 
     /// What the additions hold, in their order, as one digest for the network
     /// rules agreement (`ProcessAssets::multiplayer_rules_digest`).
-    pub(crate) fn digest(&self) -> String {
+    pub fn digest(&self) -> String {
         let mut bytes = b"VERA20k map additions v1\0".to_vec();
         for file in &self.files {
             bytes.extend_from_slice(file.multiplayer_digest().as_bytes());
@@ -277,7 +276,7 @@ fn read_file(path: &Path) -> Result<IniFile, String> {
     IniFile::from_bytes(&bytes).map_err(|error| error.to_string())
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::assets::asset_manager::test_support::audio_test_install;

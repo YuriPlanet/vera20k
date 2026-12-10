@@ -374,6 +374,11 @@ impl CaptureManagerState {
         })
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn victims_for_test(&self) -> impl DoubleEndedIterator<Item = u64> + '_ {
+        self.victims()
+    }
+
     /// The controlled objects, in node order.
     pub(crate) fn victims(&self) -> impl DoubleEndedIterator<Item = u64> + '_ {
         self.nodes.iter().map(|node| node.victim)
@@ -1339,6 +1344,18 @@ fn announce_controlled_building(
 }
 
 impl Simulation {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn capture_unit_for_test(
+        &mut self,
+        controller_id: u64,
+        target_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) -> bool {
+        self.capture_unit(controller_id, target_id, rules, registry, frame_effects)
+    }
+
     /// `CaptureManagerClass::CaptureUnit @ 0x00471D40`.
     pub(crate) fn capture_unit(
         &mut self,
@@ -2589,6 +2606,17 @@ impl Simulation {
         true
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn free_all_captures_for_test(
+        &mut self,
+        controller_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    ) {
+        self.free_all_captures(controller_id, rules, registry, frame_effects)
+    }
+
     /// `CaptureManagerClass::FreeAll @ 0x00472140`: every victim, newest node
     /// first.
     pub(crate) fn free_all_captures(
@@ -3292,3 +3320,10 @@ fn capture_decision(table: &[i32], roll: i32) -> Option<u8> {
 #[cfg(all(test, tests_sim_c_g))]
 #[path = "capture_manager_tests.rs"]
 mod tests;
+
+#[cfg(any(test, feature = "test-support"))]
+impl MindControlLink {
+    pub fn set_controller_for_test(&mut self, controller: Option<u64>) {
+        self.controller = controller;
+    }
+}

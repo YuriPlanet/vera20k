@@ -7,6 +7,7 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
+use super::state::DebugOverlays;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::presentation::instances::in_view;
@@ -44,97 +45,6 @@ fn cost_to_tint(cost: u8) -> [f32; 3] {
         66..=80 => COST_ROUGH_TINT,
         81..=95 => COST_SLOW_TINT,
         _ => COST_NORMAL_TINT,
-    }
-}
-
-/// A renderer-native diagnostic overlay that the Ctrl+Shift dev chord or the
-/// dashboard's debug tools switch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DebugOverlay {
-    /// PathGrid walkability as the terrain-cost wash, with the selected
-    /// movers' paths (P / F9).
-    TerrainCosts,
-    /// Terrain (blue) and overlay (yellow) cell outlines (L).
-    CellGrid,
-    /// Elevation, brighter = higher, bridge decks in blue (K).
-    Heightmap,
-    /// The selected units' remaining route as a numbered line, so the shape
-    /// and the step order both read at a glance (O). Independent of the
-    /// terrain-cost wash: the two answer different questions, and the route is
-    /// useful with the cost grid off.
-    FootPath,
-}
-
-/// Which debug overlays draw, and the SpeedType the terrain-cost wash reads.
-#[derive(Default)]
-pub(crate) struct DebugOverlays {
-    terrain_costs: bool,
-    cell_grid: bool,
-    heightmap: bool,
-    foot_path: bool,
-    /// The SpeedType cycled to with `[` / `]`; `None` derives it from the
-    /// selected unit.
-    terrain_cost_speed_type: Option<SpeedType>,
-}
-
-impl DebugOverlays {
-    /// Whether `overlay` draws.
-    pub(crate) fn shows(&self, overlay: DebugOverlay) -> bool {
-        match overlay {
-            DebugOverlay::TerrainCosts => self.terrain_costs,
-            DebugOverlay::CellGrid => self.cell_grid,
-            DebugOverlay::Heightmap => self.heightmap,
-            DebugOverlay::FootPath => self.foot_path,
-        }
-    }
-
-    /// Flip `overlay` and say whether it now draws; the others keep theirs.
-    /// Turning the terrain-cost wash off forgets its cycled SpeedType, so
-    /// reopening it defaults back to "auto from selected unit".
-    #[cfg(feature = "dev-overlays")]
-    pub(crate) fn toggle(&mut self, overlay: DebugOverlay) -> bool {
-        let switch = match overlay {
-            DebugOverlay::TerrainCosts => &mut self.terrain_costs,
-            DebugOverlay::CellGrid => &mut self.cell_grid,
-            DebugOverlay::Heightmap => &mut self.heightmap,
-            DebugOverlay::FootPath => &mut self.foot_path,
-        };
-        *switch = !*switch;
-        let shown = *switch;
-        if overlay == DebugOverlay::TerrainCosts && !shown {
-            self.terrain_cost_speed_type = None;
-        }
-        shown
-    }
-
-    /// The SpeedType the terrain-cost wash shows: the one cycled to, else the
-    /// selected unit's, which `selected` reads only when needed.
-    pub(crate) fn terrain_cost_speed_type(
-        &self,
-        selected: impl FnOnce() -> SpeedType,
-    ) -> SpeedType {
-        self.terrain_cost_speed_type.unwrap_or_else(selected)
-    }
-
-    /// Step the terrain-cost wash's SpeedType forward or back from the one it
-    /// shows and keep it until the wash turns off. Nothing while it is off.
-    #[cfg(feature = "dev-overlays")]
-    pub(crate) fn cycle_terrain_cost_speed_type(
-        &mut self,
-        forward: bool,
-        selected: impl FnOnce() -> SpeedType,
-    ) -> Option<SpeedType> {
-        if !self.terrain_costs {
-            return None;
-        }
-        let current = self.terrain_cost_speed_type(selected);
-        let next = if forward {
-            current.cycle_next()
-        } else {
-            current.cycle_prev()
-        };
-        self.terrain_cost_speed_type = Some(next);
-        Some(next)
     }
 }
 
@@ -1005,6 +915,7 @@ mod tests {
     #[cfg(feature = "dev-overlays")]
     #[test]
     fn closing_the_cost_wash_forgets_its_speed_type_and_leaves_the_other_overlays() {
+        use super::super::state::DebugOverlay;
         let mut overlays = DebugOverlays::default();
         assert_eq!(
             overlays.cycle_terrain_cost_speed_type(true, || SpeedType::Track),

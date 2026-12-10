@@ -23,7 +23,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Result, anyhow};
 use serde_json::Value;
 
 use super::{
@@ -84,12 +84,11 @@ use sign_in::{
     sign_in_credential,
 };
 
-// The deployment sets this at build time; a runtime override supports staging.
-const PUBLIC_LOBBY_URL: &str = "https://lobby.vera20k.org";
-const DEFAULT_LOBBY_URL: &str = match option_env!("VERA20K_LOBBY_URL") {
-    Some(value) => value,
-    None => PUBLIC_LOBBY_URL,
-};
+#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
+use crate::app::lobby_http::DEFAULT_LOBBY_URL;
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
+use crate::app::lobby_http::lobby_base_url;
+pub(crate) use crate::app::lobby_http::lobby_get;
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const RELAY_TIMEOUT: Duration = Duration::from_secs(30);
 const EXIT_CLEANUP_TIMEOUT: Duration = Duration::from_secs(90);
@@ -116,81 +115,7 @@ const WATCH_ADMISSION_TIMEOUT: Duration = Duration::from_secs(240);
 /// to before its line's own text stands ([`super::lobby_phrases`]).
 pub(super) const CHAT_LIMIT_BYTES: usize = 2048;
 
-/// The configured lobby's HTTPS origin: the build's, or `VERA20K_LOBBY_URL`
-/// for staging.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn lobby_base_url() -> Result<String> {
-    let base = std::env::var("VERA20K_LOBBY_URL").unwrap_or_else(|_| DEFAULT_LOBBY_URL.to_owned());
-    ensure!(
-        base.starts_with("https://") && !base[8..].chars().any(|ch| matches!(ch, '@' | '?' | '#')),
-        "the online lobby needs its configured HTTPS service"
-    );
-    Ok(base)
-}
 
-/// The configured lobby's answer to a public read ([`lobby_get`]).
-pub(crate) struct LobbyAnswer {
-    pub(crate) status: u16,
-    pub(crate) etag: Option<String>,
-    pub(crate) body: Box<dyn std::io::Read>,
-}
-
-/// `GET <path>` from the configured lobby, for the reads that need no
-/// session (`/v1/stats`, the map library), with `If-None-Match` when
-/// `if_none_match` is given. Blocking: worker threads only. Its timeouts are
-/// per read, not the session agent's 12 s in all, so a library map still
-/// arrives on a slow line.
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) fn lobby_get(path: &str, if_none_match: Option<&str>) -> Result<LobbyAnswer> {
-    let url = format!("{}{path}", lobby_base_url()?.trim_end_matches('/'));
-    public_get(&url, if_none_match)
-}
-
-#[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-fn public_get(url: &str, if_none_match: Option<&str>) -> Result<LobbyAnswer> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_connect(Some(std::time::Duration::from_secs(15)))
-        .timeout_recv_response(Some(std::time::Duration::from_secs(30)))
-        .timeout_per_read(Some(std::time::Duration::from_secs(30)))
-        .build()
-        .into();
-    let mut request = agent.get(url).header("User-Agent", http::USER_AGENT);
-    if let Some(tag) = if_none_match {
-        request = request.header("If-None-Match", tag);
-    }
-    let response = request
-        .call()
-        .with_context(|| format!("cannot reach {url}"))?;
-    Ok(LobbyAnswer {
-        status: response.status().as_u16(),
-        etag: response
-            .headers()
-            .get("ETag")
-            .and_then(|tag| tag.to_str().ok())
-            .map(str::to_owned),
-        body: Box::new(response.into_body().into_reader()),
-    })
-}
-
-/// The browser build starts no worker thread for these reads
-/// ([`crate::app::worker::THREADS`]).
-#[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-pub(crate) fn lobby_get(_path: &str, _if_none_match: Option<&str>) -> Result<LobbyAnswer> {
-    anyhow::bail!("the browser build reads the lobby only through its session")
-}
-
-/// Optional gallery metadata for the official lobby. A custom lobby owns its
-/// own catalog and never contacts the production website for these categories.
-pub(crate) fn gallery_categories_get() -> Result<Option<LobbyAnswer>> {
-    #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-    if lobby_base_url()?.trim_end_matches('/') == PUBLIC_LOBBY_URL {
-        return public_get("https://vera20k.org/maps/categories.json", None).map(Some);
-    }
-    Ok(None)
-}
 
 /// The departing visit's same HTTP/cleanup owner survives the menu teardown.
 /// Native WOL_Main77B532 releases WOLAPI786080 after logout785EA0. VERA's
@@ -997,7 +922,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         );
                         notice(
                             &mut state.frontend,
@@ -1024,7 +949,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             notice(
                 &mut state.frontend,
@@ -1161,7 +1086,7 @@ pub(super) fn poll(state: &mut AppState) -> Option<Instant> {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         show_problem_line(
             &mut state.frontend,
@@ -1332,7 +1257,7 @@ fn fail_start(state: &mut AppState, text: &str) {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         notice(
             &mut state.frontend,

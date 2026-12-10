@@ -1,11 +1,22 @@
+---
+layout: default
+title: "Phobos alternate FLH origins"
+lang: en
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
+---
+
 # Phobos alternate FLH origins
 
 This feature is in every build. A game plays it when its rules or Art entries
 hold any Phobos alternate-FLH key, or when `[General] Phobos=yes` turns Phobos
-on; with Phobos off the original fire origin stays. The keys choose whether an
-alternate firing offset follows the turret or the hull, whether a Unit
-passenger may fire from its open-topped carrier's ports, an optional sixth
-port, and a per-burst extra-turret offset for unit types.
+on; with Phobos off the original fire origin stays, with one exception listed
+under Residuals. The keys choose whether an alternate firing offset follows
+the turret or the hull, whether a Unit passenger may fire from its open-topped
+carrier's ports, an optional sixth port, and a per-burst extra-turret offset
+for unit types.
 
 ```ini
 [General]                         ; rulesmd.ini
@@ -62,12 +73,15 @@ The stock reader fills `AlternateFLH0` through `AlternateFLH4` for every type;
 each missing entry defaults to the first weapon's FLH, not zero.
 `AlternateFLH5=` is a separate optional entry: absent means there is no sixth
 port, while a present `0,0,0` is a real sixth port at the origin. Reading the
-key alone turns Phobos on.
+key alone turns Phobos on. Phobos keeps reading `AlternateFLH6`,
+`AlternateFLH7` and up until the first missing key; VERA stops at
+`AlternateFLH5` (see Residuals).
 
 An open-topped carrier maps cargo position `k` (one-based from the head) to
-port `k-1`. A sixth passenger therefore asks `AlternateFLH5`; a position past
-the sixth has no Phobos entry and stays the stock zero FLH. The port follows
-the same turret/hull gate as ports zero through four.
+port `k-1`. A sixth passenger therefore asks `AlternateFLH5`. In VERA a
+position past the sixth stays the stock zero FLH; under Phobos it takes
+`AlternateFLH6` and up when those keys were read. The sixth port follows the
+same turret/hull gate as ports zero through four.
 
 ## `ExtraTurretCount`, `ExtraTurretOffsetN` and `BurstPerTurret`
 
@@ -114,11 +128,11 @@ A Unit carrier can itself be an open-topped passenger. Phobos calls
 own `UnitClass` override. VERA follows the same chain: it starts with the
 direct carrier, then while that carrier is a Unit inside another open-topped
 transport and the outer carrier has `AlternateFLH.ApplyVehicle=yes`, it moves
-to the outer carrier. The final port, position, transform and facings come
-from the outermost allowed carrier; the rider's aim facing is still the
-rider's. An outer `no` stops at the innermost carrier that allowed the port.
-An Infantry rider recurses in the same way because its stock GetFLH also asks
-the transport.
+to the outer carrier. The walk never enters an outer carrier with `no`, even
+when a carrier further out says `yes`. The final port, position, transform and
+facings come from the last carrier it entered; the rider's aim facing is still
+the rider's. An Infantry rider recurses in the same way because its stock
+GetFLH also asks the transport.
 
 ## Burst parity
 
@@ -138,9 +152,10 @@ is retained for `BurstPerTurret`; only the mirror reduces it to parity.
 - `Ext/UnitType/Body.cpp` gates the numbered offsets and `BurstPerTurret` on
   `ExtraTurretCount > 0`, and `ApplyTurretOffsetUnit` chooses between
   `TurretOffset` and `ExtraTurretOffsets[turIdx]`.
-- `Ext/TechnoType/Body.cpp` reads `AlternateFLH0` through `AlternateFLH5`;
-  the first five entries default to the primary weapon FLH, and the sixth is
-  appended only when its key exists.
+- `Ext/TechnoType/Body.cpp` always reads `AlternateFLH0` through
+  `AlternateFLH4`, each defaulting to the primary weapon FLH, then keeps
+  reading `AlternateFLH5`, `AlternateFLH6` and up until the first missing key.
+  The GetFLH hook uses any entry it read.
 - `Ext/Techno/Body.Internal.cpp` is `GetFLHAbsoluteCoords`: it applies the
   turret matrix only when `allowOnTurret && (pType->Turret || !isFoot)`, and
   applies the selected multi-turret offset before that transform.
@@ -164,3 +179,17 @@ is retained for `BurstPerTurret`; only the mirror reduces it to parity.
 - `sim/combat/fire_coord.rs` — the alternate-arm choice, hull-space facings,
   sixth port, burst/turret selection, recursive open-topped carrier port and
   the focused regressions.
+
+## Residuals
+
+- VERA reads the alternate ports only through `AlternateFLH5`. Phobos also
+  reads `AlternateFLH6` and up until the first missing key, so under Phobos a
+  seventh or later passenger of an open-topped carrier that takes the carrier
+  port (an Infantry passenger, or a Unit passenger when the carrier has
+  `AlternateFLH.ApplyVehicle=yes`) fires from those ports; in VERA it keeps
+  the stock zero FLH.
+- With Phobos off, VERA still answers port 5 from an authored `AlternateFLH5`,
+  for example for a sixth Infantry passenger of an open-topped carrier. Stock
+  gamemd has no sixth port and uses the zero FLH there. This needs `[General]
+  Phobos=no` or the launch setting off, since the key otherwise turns Phobos
+  on.

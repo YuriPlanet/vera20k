@@ -110,6 +110,8 @@ pub mod spy_infiltration; // BuildingClass::Infiltrate (a spy's effects on the b
 pub mod telemetry;
 pub mod temporal;
 pub mod tesla_charging;
+#[cfg(any(test, feature = "test-support"))] // the crates above
+pub mod test_hooks;
 pub(crate) mod vehicle_theft;
 
 // --- Pure read-only deterministic engine-data services (gamemd-exact lookup tables) ---
@@ -217,7 +219,6 @@ pub mod houses;
 pub mod self_heal; // Phobos GainedSelfHeal shared house counts
 
 // --- Trigger runtime (map trigger evaluation during gameplay) ---
-pub mod team_script_vm;
 pub mod teams; // what the world may ask of its teams
 pub mod trigger_runtime;
 // Wasm extension modules: pure state, ABI data types, and runtime hook slots
@@ -229,7 +230,8 @@ pub(crate) use ext_state as ext_modules;
 pub mod ai_build_need;
 #[cfg(all(test, tests_sim_a_b))]
 mod ai_buildable_parent_tests;
-pub(crate) mod ai_team_creation;
+#[cfg(any(test, feature = "test-support"))] // the team scripts' tests above
+pub mod ai_team_oracle_fixture;
 pub mod ai_unit_choice;
 pub use vera20k_sim_base::sim::commander_state;
 pub mod commander_bridge;

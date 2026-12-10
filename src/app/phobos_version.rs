@@ -49,7 +49,7 @@ const NIGHTLY: bool = false;
 
 /// Whether any description prints. Native compiles the draw hook's block out
 /// of a stable release, which leaves the screen as retail left it.
-pub(crate) const SHOWS_DESCRIPTION: bool = PRERELEASE_SUFFIX.is_some() || NIGHTLY;
+pub const SHOWS_DESCRIPTION: bool = PRERELEASE_SUFFIX.is_some() || NIGHTLY;
 
 /// `VERSION_LONG_STR`: the full four-part version.
 fn version_long() -> String {
@@ -59,7 +59,7 @@ fn version_long() -> String {
 /// `PRODUCT_VERSION`: `v` plus the numeric version, plus the pre-release
 /// suffix when the build is one. Nightly and local builds append their Git
 /// commit and ref, which this binary does not know at run time.
-pub(crate) fn product_version() -> String {
+pub fn product_version() -> String {
     let numeric = version_long();
     match (PRERELEASE_SUFFIX, NIGHTLY) {
         (Some(suffix), false) => format!("{VERSION_PREFIX}{numeric}-{suffix}"),
@@ -69,7 +69,7 @@ pub(crate) fn product_version() -> String {
 
 /// `Phobos::VersionDescription`: the product name, the version and the build
 /// type's warning sentence.
-pub(crate) fn version_description() -> String {
+pub fn version_description() -> String {
     let text = format!("{PRODUCT_NAME} {}", product_version());
     if NIGHTLY {
         format!("{text}. DO NOT SHIP IN MODS!")
@@ -80,7 +80,7 @@ pub(crate) fn version_description() -> String {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

@@ -7,79 +7,37 @@
 
 use crate::util::time::{Duration, Instant};
 
-use crate::ui::game_screen::GameScreen;
+pub const FILE_NAME: &str = crate::sim::snapshot::repository::AUTOSAVE_FILE_NAME;
 
-pub(crate) const FILE_NAME: &str = crate::sim::snapshot::repository::AUTOSAVE_FILE_NAME;
-
-/// The autosave schedule, held by [`super::PersistenceState`].
+/// The autosave schedule, held by `PersistenceState`.
 #[derive(Debug, Default)]
-pub(crate) struct Autosave {
+pub struct Autosave {
     /// When the running match was first seen or last saved.
     since: Option<Instant>,
     /// The frame of the last save: a match that stands still is not saved again.
     frame: Option<u32>,
 }
 
-/// Every event-loop turn.
-pub(crate) fn poll(
-    platform: &crate::app::PlatformState,
-    renderer: &crate::app::renderer_state::RendererState,
-    screen: &GameScreen,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    persistence: &mut super::PersistenceState,
-    settings: &super::options_profile::RetailOptionsProfile,
-    audio: &crate::app::audio_runtime::AppAudioRuntime,
-    diag: &crate::app::diagnostics::state::DiagnosticsState,
-    process_assets: &crate::app::process_assets::ProcessAssets,
-) {
-    let minutes = settings.autosave_minutes();
-    let frame = match_state
-        .sim_runtime
-        .runtime()
-        .map(|runtime| runtime.simulation.session().binary_frame());
-    let in_match = *screen == GameScreen::InGame && frame.is_some();
-    let single_player = match_state.session_mode().is_single_player();
-    let now = Instant::now();
-    let autosave = &mut persistence.autosave;
-    if !in_match {
-        *autosave = Autosave::default();
-        return;
+impl Autosave {
+    pub fn reset(&mut self) {
+        *self = Self::default();
     }
-    let since = *autosave.since.get_or_insert(now);
-    if !is_due(
-        minutes,
-        now.duration_since(since),
-        single_player,
-        frame,
-        autosave.frame,
-    ) {
-        return;
+
+    pub fn should_save(
+        &mut self,
+        now: Instant,
+        minutes: u8,
+        single_player: bool,
+        frame: Option<u32>,
+    ) -> bool {
+        let since = *self.since.get_or_insert(now);
+        is_due(minutes, now.duration_since(since), single_player, frame, self.frame)
     }
-    let map = match_state
-        .sim_runtime
-        .runtime()
-        .map(|runtime| runtime.simulation.session().map_name().to_owned())
-        .unwrap_or_default();
-    let map = map.rsplit_once('.').map_or(map.as_str(), |(stem, _)| stem);
-    match crate::app::persistence::commands::autosave_game(
-        platform,
-        renderer,
-        screen,
-        match_state,
-        persistence,
-        settings,
-        audio,
-        diag,
-        process_assets,
-        &format!("Autosave {map}"),
-    ) {
-        Ok(path) => log::info!("Autosave: {}", path.display()),
-        Err(error) => log::warn!("Autosave failed: {error}"),
+
+    pub fn mark_saved(&mut self, now: Instant, frame: Option<u32>) {
+        self.since = Some(now);
+        self.frame = frame;
     }
-    persistence.autosave = Autosave {
-        since: Some(Instant::now()),
-        frame,
-    };
 }
 
 /// Whether an offline match that ran `elapsed` since its last save is saved
@@ -98,7 +56,7 @@ fn is_due(
         && frame != saved_frame
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

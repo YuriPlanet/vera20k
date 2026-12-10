@@ -203,7 +203,7 @@ impl SlaveNode {
 
     /// See the field.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) const fn slave(&self) -> Option<u64> {
+    pub const fn slave(&self) -> Option<u64> {
         self.slave
     }
 

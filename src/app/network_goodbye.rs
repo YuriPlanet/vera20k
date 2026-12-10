@@ -39,7 +39,7 @@ impl App {
                 return false;
             }
             if state.match_state.live_network.is_some() {
-                crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+                crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
                 crate::app::lan_service::return_transport(
                     &mut state.frontend,
                     &mut state.match_state,
@@ -112,7 +112,7 @@ fn say_goodbye(state: &mut AppState) {
     // The worker hands Queue_AI back to the live transport. Give that frame
     // its ordinary exchange pass before the goodbye takes the transport.
     if state.match_state.live_network.is_some() && !state.device_loss.is_lost() {
-        crate::app::match_runtime::sim_tick::finish_threaded_frame(state);
+        crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
     }
     let online =
         state.match_state.session_mode() == crate::app::match_runtime::session::SessionMode::Wol;

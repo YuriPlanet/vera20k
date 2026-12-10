@@ -37,7 +37,7 @@ impl WolCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             &state.settings,
                         )
@@ -620,7 +620,7 @@ impl WolCapture {
                                     &state.frontend.screen,
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime,
+                                state.match_state.sim_runtime.rules(),
                             ),
                             &state.settings,
                         )
@@ -1656,7 +1656,7 @@ impl WolCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.process_assets,
                         &state.strings,
@@ -1683,7 +1683,7 @@ impl WolCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.process_assets,
                         &state.strings,
@@ -1709,7 +1709,7 @@ impl WolCapture {
                                     &state.frontend.screen
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime
+                                state.match_state.sim_runtime.rules()
                             ),
                             &state.process_assets,
                             &state.strings,
@@ -1759,7 +1759,7 @@ impl WolCapture {
                                     &state.frontend.screen
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime
+                                state.match_state.sim_runtime.rules()
                             ),
                             &state.process_assets,
                             &state.strings,
@@ -1773,7 +1773,7 @@ impl WolCapture {
                             &state.frontend.screen,
                         ),
                         &state.shell_rules,
-                        &state.match_state.sim_runtime,
+                        state.match_state.sim_runtime.rules(),
                     )
                     .and_then(|rules| rules.trigger_house_type_index("French"))
                     .map(|index| i32::from(index.0));
@@ -1790,7 +1790,7 @@ impl WolCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.process_assets,
                         &state.strings,
@@ -1888,7 +1888,7 @@ impl WolCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.process_assets,
                         &state.strings,
@@ -1970,7 +1970,7 @@ impl WolCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.process_assets,
                         &state.strings,
@@ -2021,7 +2021,7 @@ impl WolCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.process_assets,
                         &state.strings,
@@ -2039,7 +2039,7 @@ impl WolCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.process_assets,
                         &state.strings,
@@ -2143,7 +2143,7 @@ impl WolCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.process_assets,
                         &state.strings,
@@ -2170,7 +2170,7 @@ impl WolCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.process_assets,
                         &state.strings,
@@ -2229,7 +2229,7 @@ impl WolCapture {
                                         &state.frontend.screen
                                     ),
                                     &state.shell_rules,
-                                    &state.match_state.sim_runtime
+                                    state.match_state.sim_runtime.rules()
                                 ),
                                 &state.process_assets,
                                 &state.strings,
@@ -2265,7 +2265,7 @@ impl WolCapture {
                                     &state.frontend.screen
                                 ),
                                 &state.shell_rules,
-                                &state.match_state.sim_runtime
+                                state.match_state.sim_runtime.rules()
                             ),
                             &state.process_assets,
                             &state.strings,
@@ -2292,7 +2292,7 @@ impl WolCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.process_assets,
                         &state.strings,
@@ -2467,7 +2467,7 @@ impl WolCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.process_assets,
                         &state.strings,
@@ -2504,7 +2504,7 @@ impl WolCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.process_assets,
                         &state.strings,
@@ -2588,7 +2588,7 @@ impl WolCapture {
                                 &state.frontend.screen,
                             ),
                             &state.shell_rules,
-                            &state.match_state.sim_runtime,
+                            state.match_state.sim_runtime.rules(),
                         ),
                         &state.process_assets,
                         &state.strings,

@@ -24,7 +24,7 @@ use crate::render::skirmish_shell_chrome::SkirmishShellChromeAtlas;
 
 /// The shell's art that outlives a page.
 #[derive(Default)]
-pub(crate) struct ShellArt {
+pub struct ShellArt {
     /// Built at startup, dropped while a match runs and built again for the
     /// first shell screen after it ([`Self::ensure_main_menu_chrome`]).
     main_menu_chrome: Option<MainMenuShellChromeAtlas>,
@@ -61,15 +61,15 @@ impl From<SkirmishPreviewTexture> for MapPreview {
 /// Map Previews, the box's size, and whether the screen draws map pictures
 /// (`app::shell_maps::menus_draw_pictures`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct EmptyMapPreview {
-    pub(crate) map: usize,
-    pub(crate) hd_setting: bool,
-    pub(crate) preview_box: (i32, i32),
-    pub(crate) menus_draw: bool,
+pub struct EmptyMapPreview {
+    pub map: usize,
+    pub hd_setting: bool,
+    pub preview_box: (i32, i32),
+    pub menus_draw: bool,
 }
 
 /// The texture the map preview box shows, and what it was made from.
-pub(crate) struct SkirmishPreviewTexture {
+pub struct SkirmishPreviewTexture {
     selected_map_idx: usize,
     texture: BatchTexture,
     /// The size the preview box fits: the texture's own, or for VERA's
@@ -112,27 +112,27 @@ pub(crate) struct SkirmishPreviewTexture {
 impl ShellArt {
     /// The art the process starts with: the main menu's chrome when startup
     /// built it.
-    pub(crate) fn new(main_menu_chrome: Option<MainMenuShellChromeAtlas>) -> Self {
+    pub fn new(main_menu_chrome: Option<MainMenuShellChromeAtlas>) -> Self {
         Self {
             main_menu_chrome,
             ..Self::default()
         }
     }
 
-    pub(crate) fn main_menu_chrome(&self) -> Option<&MainMenuShellChromeAtlas> {
+    pub fn main_menu_chrome(&self) -> Option<&MainMenuShellChromeAtlas> {
         self.main_menu_chrome.as_ref()
     }
 
-    pub(crate) fn skirmish_chrome(&self) -> Option<&SkirmishShellChromeAtlas> {
+    pub fn skirmish_chrome(&self) -> Option<&SkirmishShellChromeAtlas> {
         self.skirmish_chrome.as_ref()
     }
 
-    pub(crate) fn in_game_pictures(&self) -> &PlayerPictures {
+    pub fn in_game_pictures(&self) -> &PlayerPictures {
         &self.in_game_pictures
     }
 
     /// The map preview box's texture, while it shows one.
-    pub(crate) fn map_preview(&self) -> Option<&SkirmishPreviewTexture> {
+    pub fn map_preview(&self) -> Option<&SkirmishPreviewTexture> {
         match self.map_preview.as_ref() {
             Some(MapPreview::Texture(texture)) => Some(texture),
             _ => None,
@@ -149,7 +149,7 @@ impl ShellArt {
     /// The main menu's chrome atlas, built here unless it is there.
     /// `Ok(false)` without the process asset manager; a failed build's error
     /// otherwise, which the caller shows (`App::ensure_main_menu_shell_chrome`).
-    pub(crate) fn ensure_main_menu_chrome(
+    pub fn ensure_main_menu_chrome(
         &mut self,
         renderer: &RendererState,
         process_assets: &ProcessAssets,
@@ -179,7 +179,7 @@ impl ShellArt {
 
     /// Drop the Skirmish shell's chrome before a build of another style: a
     /// failed rebuild must not keep painting the old profile.
-    pub(crate) fn drop_skirmish_chrome(&mut self) {
+    pub fn drop_skirmish_chrome(&mut self) {
         self.skirmish_chrome = None;
     }
 
@@ -188,7 +188,7 @@ impl ShellArt {
     /// `settings_dir`, and the dialog background the last game load resolved
     /// ([`Self::use_dialog_background`]). False when it cannot be built
     /// (`App::ensure_skirmish_shell_chrome`).
-    pub(crate) fn build_skirmish_chrome(
+    pub fn build_skirmish_chrome(
         &mut self,
         renderer: &RendererState,
         assets: &AssetManager,
@@ -216,7 +216,7 @@ impl ShellArt {
     /// A match starts. The Skirmish shell's chrome draws nothing in it until
     /// the in-game menu or a network dialog opens, and the main menu's until
     /// the first shell screen after it: each builds its atlas again then.
-    pub(crate) fn release_chrome(&mut self) {
+    pub fn release_chrome(&mut self) {
         self.skirmish_chrome = None;
         self.main_menu_chrome = None;
     }
@@ -225,7 +225,7 @@ impl ShellArt {
     /// (`Game_LoadUI_LoadSideData`). The Skirmish shell's chrome carries the
     /// side's three dialog slots, so a changed pair drops it and the next
     /// paint builds it again with the side's art.
-    pub(crate) fn use_dialog_background(&mut self, pair: Option<(String, String)>) {
+    pub fn use_dialog_background(&mut self, pair: Option<(String, String)>) {
         if self.dialog_background != pair {
             self.dialog_background = pair;
             self.skirmish_chrome = None;
@@ -236,7 +236,7 @@ impl ShellArt {
     /// `page`'s read at once: the match's start decodes it, not its first
     /// Esc, which builds the Skirmish shell's art again for the frame it
     /// opens in.
-    pub(crate) fn prepare_in_game_pictures(
+    pub fn prepare_in_game_pictures(
         &mut self,
         renderer: &RendererState,
         folder: Option<PathBuf>,
@@ -247,12 +247,12 @@ impl ShellArt {
     }
 
     /// The match retires, and with it the pictures behind its menus.
-    pub(crate) fn release_in_game_pictures(&mut self) {
+    pub fn release_in_game_pictures(&mut self) {
         self.in_game_pictures = Default::default();
     }
 
     /// The preview box shows nothing until a page makes its preview again.
-    pub(crate) fn clear_map_preview(&mut self) {
+    pub fn clear_map_preview(&mut self) {
         self.map_preview = None;
     }
 
@@ -260,7 +260,7 @@ impl ShellArt {
     /// preview made with HD Map Previews on that shows the map's own preview,
     /// black while it waits, or nothing, goes, so the page makes it again,
     /// with the picture when it is that map's.
-    pub(crate) fn map_picture_drawn(&mut self) {
+    pub fn map_picture_drawn(&mut self) {
         let made_again = match &self.map_preview {
             Some(MapPreview::Texture(texture)) => {
                 texture.hd_setting && texture.hd_picture.is_none()
@@ -277,7 +277,7 @@ impl ShellArt {
     /// (`received`: its arrival number and picture), or nothing until it
     /// arrives (`0x005E1D3B` skips a null preview). The texture stays while
     /// the same arrival shows.
-    pub(crate) fn show_received_preview(
+    pub fn show_received_preview(
         &mut self,
         renderer: &RendererState,
         received: Option<(u32, &DecodedPreview)>,
@@ -308,7 +308,7 @@ impl ShellArt {
     /// (`generated`: the Generate it came from and the image), or nothing
     /// before the first Generate. The texture stays while the same
     /// generation shows.
-    pub(crate) fn show_generated_preview(
+    pub fn show_generated_preview(
         &mut self,
         renderer: &RendererState,
         map: usize,
@@ -342,7 +342,7 @@ impl ShellArt {
     /// `map`'s own preview, `thumbnail` at its own size, or nothing without
     /// one or when the device cannot hold it. `hd_setting` is Options' HD Map
     /// Previews as it was made.
-    pub(crate) fn show_map_thumbnail(
+    pub fn show_map_thumbnail(
         &mut self,
         renderer: &RendererState,
         map: usize,
@@ -363,7 +363,7 @@ impl ShellArt {
     /// own, will fill, `shape`, while VERA's picture of the map is drawn with
     /// HD Map Previews on: the start markers stand where the picture puts
     /// them. Nothing without a shape.
-    pub(crate) fn show_map_awaiting_picture(
+    pub fn show_map_awaiting_picture(
         &mut self,
         renderer: &RendererState,
         map: usize,
@@ -396,20 +396,20 @@ impl ShellArt {
     /// it stays while the page shows the box for the same ([`EmptyMapPreview`])
     /// and goes with another preview, the page's clear, or, when made with HD
     /// Map Previews on, a drawn picture ([`Self::map_picture_drawn`]).
-    pub(crate) fn show_empty_map_preview(&mut self, empty: EmptyMapPreview) {
+    pub fn show_empty_map_preview(&mut self, empty: EmptyMapPreview) {
         self.map_preview = Some(MapPreview::Empty(empty));
     }
 
     /// Whether the box shows nothing for `empty`
     /// ([`Self::show_empty_map_preview`]).
-    pub(crate) fn shows_empty_map_preview(&self, empty: EmptyMapPreview) -> bool {
+    pub fn shows_empty_map_preview(&self, empty: EmptyMapPreview) -> bool {
         matches!(&self.map_preview, Some(MapPreview::Empty(shown)) if *shown == empty)
     }
 
     /// VERA's own picture of `map` ([`picture_fits`]), for a preview box
     /// `preview_box` large that fits it as a `fit` picture, shrunk here by
     /// area to `shown`, the size the box shows it at.
-    pub(crate) fn show_map_picture(
+    pub fn show_map_picture(
         &mut self,
         renderer: &RendererState,
         map: usize,
@@ -438,7 +438,7 @@ impl ShellArt {
 
     /// The preview's map briefing, read with `read` of its map the first
     /// time the enlarged preview shows it.
-    pub(crate) fn read_map_briefing(&mut self, read: impl FnOnce(usize) -> Option<String>) {
+    pub fn read_map_briefing(&mut self, read: impl FnOnce(usize) -> Option<String>) {
         if let Some(preview) = self.map_preview_mut()
             && preview.briefing.is_none()
         {
@@ -448,7 +448,7 @@ impl ShellArt {
 
     /// The enlarged preview's texture of the picture, made for drawing it
     /// `shown` large unless the one there was.
-    pub(crate) fn make_zoom_texture(&mut self, renderer: &RendererState, shown: (i32, i32)) {
+    pub fn make_zoom_texture(&mut self, renderer: &RendererState, shown: (i32, i32)) {
         let Some(preview) = self.map_preview_mut() else {
             return;
         };
@@ -464,7 +464,7 @@ impl ShellArt {
     }
 
     /// The enlarged preview closed: its texture goes.
-    pub(crate) fn release_zoom_texture(&mut self) {
+    pub fn release_zoom_texture(&mut self) {
         if let Some(preview) = self.map_preview_mut() {
             preview.zoom = None;
         }
@@ -474,7 +474,7 @@ impl ShellArt {
     /// The screens that show them make them again. Only the browser's
     /// graphics recovery (`app::graphics_recovery`) loses a device.
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) fn drop_device_art(&mut self) {
+    pub fn drop_device_art(&mut self) {
         self.skirmish_chrome = None;
         self.main_menu_chrome = None;
         self.map_preview = None;
@@ -508,48 +508,48 @@ impl SkirmishPreviewTexture {
     }
 
     /// The map the preview belongs to.
-    pub(crate) fn map(&self) -> usize {
+    pub fn map(&self) -> usize {
         self.selected_map_idx
     }
 
     /// The size the preview box fits, as width and height.
-    pub(crate) fn size(&self) -> (u32, u32) {
+    pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
-    pub(crate) fn texture(&self) -> &BatchTexture {
+    pub fn texture(&self) -> &BatchTexture {
         &self.texture
     }
 
     /// The enlarged preview's texture, while it shows.
-    pub(crate) fn zoom_texture(&self) -> Option<&BatchTexture> {
+    pub fn zoom_texture(&self) -> Option<&BatchTexture> {
         self.zoom.as_ref().map(|(texture, _)| texture)
     }
 
     /// The map's briefing, once read ([`ShellArt::read_map_briefing`]).
-    pub(crate) fn briefing(&self) -> Option<&str> {
+    pub fn briefing(&self) -> Option<&str> {
         self.briefing.as_ref().and_then(Option::as_deref)
     }
 
     /// Whether it holds a LAN guest's received `Preview.bin`.
-    pub(crate) fn is_received(&self) -> bool {
+    pub fn is_received(&self) -> bool {
         self.received_preview.is_some()
     }
 
     /// Whether it holds the random-map setup dialog's generated image.
-    pub(crate) fn is_generated(&self) -> bool {
+    pub fn is_generated(&self) -> bool {
         self.setup_preview_generation.is_some()
     }
 
     /// Whether it is black while VERA's picture of its map is drawn.
-    pub(crate) fn awaits_picture(&self) -> bool {
+    pub fn awaits_picture(&self) -> bool {
         self.awaits_picture
     }
 
     /// Whether it is the chooser's own preview of `map`, made with HD Map
     /// Previews `hd_setting` and, when it holds VERA's picture of the map,
     /// for a preview box `preview_box` large.
-    pub(crate) fn shows_map(&self, map: usize, hd_setting: bool, preview_box: (i32, i32)) -> bool {
+    pub fn shows_map(&self, map: usize, hd_setting: bool, preview_box: (i32, i32)) -> bool {
         // A setup-dialog preview happens to carry the selected index too, so it
         // has to be rejected explicitly or closing the dialog would leave the
         // generated image standing in for the chooser's own thumbnail.
@@ -562,7 +562,7 @@ impl SkirmishPreviewTexture {
 }
 
 /// Whether the device can hold `picture` as one texture.
-pub(crate) fn picture_fits(renderer: &RendererState, picture: &DecodedPreview) -> bool {
+pub fn picture_fits(renderer: &RendererState, picture: &DecodedPreview) -> bool {
     let limit = renderer.gpu.device().limits().max_texture_dimension_2d;
     preview_fits_texture(picture.width, picture.height, picture.rgba.len(), limit)
 }
@@ -612,7 +612,7 @@ fn picture_texture(
     texture
 }
 
-#[cfg(all(test, tests_app_frontend))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
 

@@ -14,6 +14,6 @@ use crate::ui::game_screen::GameScreen;
 /// while the world is on screen is a VERA leftover — the quickplay shortcut
 /// loads a match under `Init_Game`'s logo — and the match's own pump serves the
 /// arbiter again.
-pub(crate) fn movie_owns_the_audio_pump(movie_playing: bool, screen: &GameScreen) -> bool {
+pub fn movie_owns_the_audio_pump(movie_playing: bool, screen: &GameScreen) -> bool {
     movie_playing && !matches!(screen, GameScreen::InGame)
 }

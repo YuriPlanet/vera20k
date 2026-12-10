@@ -95,7 +95,7 @@ pub struct PreparedNetworkStartup {
     local_map_source: Option<crate::map::source::LoadedMapSource>,
     local_map_effective_digest: Option<String>,
     local_random_map_preview: Option<crate::map::source::LoadedMapSource>,
-    pub(crate) seed: MatchSeed,
+    pub seed: MatchSeed,
     mode: crate::app::match_runtime::session::SessionMode,
     host: bool,
     max_ahead_frames: i32,
@@ -109,19 +109,19 @@ pub struct PreparedNetworkStartup {
 /// The verified map and admitted rules for a network campaign. The source
 /// and path belong to this client and never enter the replay blueprint.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct PreparedCampaignStart {
-    pub(crate) authored: crate::sim::scenario_bootstrap::AuthoredCampaignStart,
+pub struct PreparedCampaignStart {
+    pub authored: crate::sim::scenario_bootstrap::AuthoredCampaignStart,
     /// The exact map House for each admitted command source, in source order.
-    pub(crate) primary_houses: Vec<String>,
-    pub(crate) map_source: crate::map::source::LoadedMapSource,
-    pub(crate) map_effective_digest: String,
-    pub(crate) map_name: String,
-    pub(crate) local_source: Option<i8>,
-    pub(crate) game_speed: i32,
+    pub primary_houses: Vec<String>,
+    pub map_source: crate::map::source::LoadedMapSource,
+    pub map_effective_digest: String,
+    pub map_name: String,
+    pub local_source: Option<i8>,
+    pub game_speed: i32,
 }
 
 impl PreparedNetworkStartup {
-    pub(crate) fn new(
+    pub fn new(
         launch: SkirmishLaunchSession,
         seed: u32,
         mode: crate::app::match_runtime::session::SessionMode,
@@ -151,23 +151,23 @@ impl PreparedNetworkStartup {
         }
     }
 
-    pub(crate) fn with_carry_over(mut self, record: CampaignCarryOver) -> Self {
+    pub fn with_carry_over(mut self, record: CampaignCarryOver) -> Self {
         self.carry_over = Some(record);
         self
     }
 
-    pub(crate) fn with_campaign(mut self, start: PreparedCampaignStart) -> Self {
+    pub fn with_campaign(mut self, start: PreparedCampaignStart) -> Self {
         self.authored_campaign = Some(start);
         // Map House and Super constructors spend the prefix during the load.
         self.native_id_prefix = None;
         self
     }
 
-    pub(crate) fn authored_campaign(&self) -> Option<&PreparedCampaignStart> {
+    pub fn authored_campaign(&self) -> Option<&PreparedCampaignStart> {
         self.authored_campaign.as_ref()
     }
 
-    pub(crate) fn with_local_map_source(
+    pub fn with_local_map_source(
         mut self,
         source: Option<crate::map::source::LoadedMapSource>,
         effective_digest: Option<String>,
@@ -177,47 +177,47 @@ impl PreparedNetworkStartup {
         self
     }
 
-    pub(crate) fn with_random_map_preview(
+    pub fn with_random_map_preview(
         mut self,
         source: Option<crate::map::source::LoadedMapSource>,
     ) -> Self {
         self.local_random_map_preview = source;
         self
     }
-    pub(crate) fn random_map_preview(&self) -> Option<&crate::map::source::LoadedMapSource> {
+    pub fn random_map_preview(&self) -> Option<&crate::map::source::LoadedMapSource> {
         self.local_random_map_preview.as_ref()
     }
-    pub(crate) fn effective_map_digest(&self) -> Option<&str> {
+    pub fn effective_map_digest(&self) -> Option<&str> {
         self.authored_campaign()
             .map(|start| start.map_effective_digest.as_str())
             .or(self.local_map_effective_digest.as_deref())
     }
-    pub(crate) fn local_map_source(&self) -> Option<&crate::map::source::LoadedMapSource> {
+    pub fn local_map_source(&self) -> Option<&crate::map::source::LoadedMapSource> {
         self.authored_campaign()
             .map(|start| &start.map_source)
             .or(self.local_map_source.as_ref())
     }
 
-    pub(crate) fn carry_over(&self) -> Option<&CampaignCarryOver> {
+    pub fn carry_over(&self) -> Option<&CampaignCarryOver> {
         self.carry_over.as_ref()
     }
 
-    pub(crate) fn max_ahead_frames(&self) -> i32 {
+    pub fn max_ahead_frames(&self) -> i32 {
         self.max_ahead_frames
     }
-    pub(crate) fn native_id_prefix(&self) -> Option<u32> {
+    pub fn native_id_prefix(&self) -> Option<u32> {
         self.native_id_prefix
     }
-    pub(crate) fn wol_start(&self) -> &crate::app::match_runtime::session::WolStartTerms {
+    pub fn wol_start(&self) -> &crate::app::match_runtime::session::WolStartTerms {
         &self.wol_start
     }
     pub fn launch_session(&self) -> &SkirmishLaunchSession {
         &self.launch
     }
-    pub(crate) fn mode(&self) -> crate::app::match_runtime::session::SessionMode {
+    pub fn mode(&self) -> crate::app::match_runtime::session::SessionMode {
         self.mode
     }
-    pub(crate) fn host(&self) -> bool {
+    pub fn host(&self) -> bool {
         self.host
     }
 }
@@ -337,7 +337,7 @@ impl PreparedCampaignStartup {
     /// (`LoadedMapSource::restored_loose_lookup`): `launch_dir`, the outgoing
     /// campaign's external folder, or the game's own. A save cannot make
     /// Restart or the next mission open a network share or a device.
-    pub(crate) fn from_saved_scenario(
+    pub fn from_saved_scenario(
         campaigns: &crate::rules::campaigns::CampaignRegistry,
         simulation: &Simulation,
         source: &crate::map::source::LoadedMapSource,
@@ -402,7 +402,7 @@ impl PreparedCampaignStartup {
 
     /// The folder this campaign's loose maps are read from besides the game's:
     /// an external launch's, or the saved map's after a load.
-    pub(crate) fn scenario_directory(&self) -> Option<&std::path::Path> {
+    pub fn scenario_directory(&self) -> Option<&std::path::Path> {
         self.launch_options.as_ref()?.scenario_directory.as_deref()
     }
 
@@ -547,7 +547,7 @@ pub fn prepare_campaign_startup(
 /// filename;683B0A stores the supplied index. See campaign_start_prefix.json.
 /// Named shell starts and external starts share this constructor and consume
 /// the seed only after checked catalog admission succeeds.
-pub(crate) fn prepare_campaign_startup_at_index(
+pub fn prepare_campaign_startup_at_index(
     campaigns: &crate::rules::campaigns::CampaignRegistry,
     campaign_index: usize,
     difficulty: i32,
@@ -617,23 +617,23 @@ pub enum LoadingStartup {
 /// The credential-free rule and execution choices for an admitted startup.
 /// The startup keeps ownership of map, seed, room state and transport.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct MatchSpec {
+pub struct MatchSpec {
     topology: ExecutionTopology,
     rules: RulePolicy,
 }
 
 impl MatchSpec {
-    pub(crate) const fn topology(self) -> ExecutionTopology {
+    pub const fn topology(self) -> ExecutionTopology {
         self.topology
     }
 
-    pub(crate) const fn rules(self) -> RulePolicy {
+    pub const fn rules(self) -> RulePolicy {
         self.rules
     }
 }
 
 impl LoadingStartup {
-    pub(crate) fn authored_campaign(
+    pub fn authored_campaign(
         &self,
     ) -> Option<crate::sim::scenario_bootstrap::AuthoredCampaignLaunch<'_>> {
         let (start, local_source) = match self {
@@ -651,7 +651,7 @@ impl LoadingStartup {
         })
     }
 
-    pub(crate) fn authored_campaign_speed(&self) -> Option<i32> {
+    pub fn authored_campaign_speed(&self) -> Option<i32> {
         match self {
             Self::Network(startup) => startup.authored_campaign().map(|start| start.game_speed),
             Self::AuthoredCampaignReplay { game_speed, .. } => Some(*game_speed),
@@ -659,14 +659,14 @@ impl LoadingStartup {
         }
     }
 
-    pub(crate) fn is_replay(&self) -> bool {
+    pub fn is_replay(&self) -> bool {
         matches!(
             self,
             Self::Replay { .. } | Self::AuthoredCampaignReplay { .. }
         )
     }
 
-    pub(crate) fn match_spec(&self) -> MatchSpec {
+    pub fn match_spec(&self) -> MatchSpec {
         let mut spec =
             self.match_spec_for_construction(self.session_mode().bootstrap_rule_profile());
         if let Self::Replay { launch, .. } = self
@@ -679,7 +679,7 @@ impl LoadingStartup {
 
     /// The admitted map family controls construction even when a replay's
     /// recorded session mode is different. Execution still follows the record.
-    pub(crate) fn match_spec_for_construction(&self, profile: BootstrapRuleProfile) -> MatchSpec {
+    pub fn match_spec_for_construction(&self, profile: BootstrapRuleProfile) -> MatchSpec {
         let class = self.launch_session().map(|launch| launch.mode.class);
         let mode = self.session_mode();
         if let Some(authored) = self.authored_campaign() {
@@ -707,7 +707,7 @@ impl LoadingStartup {
 
     /// The match seed of a typed startup, which `ScenarioBootstrapRng::new`
     /// seeds the load's Scenario and Main streams with.
-    pub(crate) fn match_seed(&self) -> Option<u32> {
+    pub fn match_seed(&self) -> Option<u32> {
         match self {
             Self::Network(startup) => Some(startup.seed.value),
             Self::Replay { seed, .. }
@@ -719,7 +719,7 @@ impl LoadingStartup {
         }
     }
 
-    pub(crate) fn native_id_prefix(&self) -> Option<u32> {
+    pub fn native_id_prefix(&self) -> Option<u32> {
         match self {
             Self::Network(startup) => startup.native_id_prefix(),
             Self::Replay {
@@ -729,7 +729,7 @@ impl LoadingStartup {
         }
     }
 
-    pub(crate) fn physical_map_file(&self) -> &str {
+    pub fn physical_map_file(&self) -> &str {
         if let Self::AuthoredCampaignReplay { local_map, .. } = self {
             return local_map;
         }
@@ -776,7 +776,7 @@ impl LoadingStartup {
     /// (`SkirmishLaunchSession::seats_computers`); a load without a launch,
     /// a campaign's or a campaign room's, always does. The room's rules
     /// agreement answers alike (`MatchSession::network_seats_computers`).
-    pub(crate) fn ai_file(
+    pub fn ai_file(
         &self,
         assets: &crate::assets::asset_manager::AssetManager,
     ) -> crate::rules::retail_sources::AiFile {
@@ -825,7 +825,7 @@ impl LoadingStartup {
     /// offline Battle 5 (`0x0052E10F`), or the exact network/recorded mode.
     /// A generic map load uses skirmish mode; the admitted map family
     /// separately sets the rules for fresh construction.
-    pub(crate) fn session_mode(&self) -> crate::app::match_runtime::session::SessionMode {
+    pub fn session_mode(&self) -> crate::app::match_runtime::session::SessionMode {
         use crate::app::match_runtime::session::SessionMode;
         match self {
             Self::Network(startup) => startup.mode(),
@@ -839,7 +839,7 @@ impl LoadingStartup {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn seed_or_else(&self, unverified_fallback: impl FnOnce() -> u32) -> u32 {
         match self {
             Self::Network(startup) => startup.seed.value,
@@ -1122,7 +1122,7 @@ pub fn accepted_tick_is_admitted(
     })
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_match))]
 mod tests {
     use super::*;
     use crate::skirmish_launch::{
@@ -1218,7 +1218,10 @@ mod tests {
             offline_startup.session_mode(),
             SessionMode::from_game_mode(5)
         );
-        assert!(crate::app::mod_additions::reach(&offline_startup));
+        assert!(crate::app::mod_additions::reach(
+            offline_startup.match_spec().rules().mod_map_additions(),
+            offline_startup.physical_map_file(),
+        ));
         let offline = offline_startup.match_spec();
         assert_eq!(offline.topology(), ExecutionTopology::LocalOffline);
         assert_eq!(offline.rules(), RulePolicy::stock_multiplayer());
@@ -1278,7 +1281,10 @@ mod tests {
             co_op.rules(),
             co_op.rules().with_ares_psychic_reveal_exclusions(false)
         );
-        assert!(!crate::app::mod_additions::reach(&network));
+        assert!(!crate::app::mod_additions::reach(
+            network.match_spec().rules().mod_map_additions(),
+            network.physical_map_file(),
+        ));
 
         let spec = serde_json::to_value(co_op).unwrap();
         assert_eq!(spec.as_object().unwrap().len(), 2);

@@ -230,7 +230,7 @@ pub(crate) fn options_page_layout(
         rules,
         settings,
     )?;
-    let battle = App::match_zoom_geometry(platform, &renderer.gpu, settings);
+    let battle = crate::app::renderer_state::match_zoom_geometry(platform, &renderer.gpu, settings);
     let menu = current_layout(platform, renderer, frontend, match_state, rules, settings)?;
     Some(
         LauncherOptionsLayout::in_game(
@@ -448,7 +448,7 @@ fn run_options_page(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             process_assets.audio_catalog(),
             &mut audio.sfx_player,
@@ -485,7 +485,7 @@ fn options_page_pointer(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     ) else {
         return false;
@@ -934,7 +934,7 @@ fn close_page(
         let options = &mut match_state.match_presentation.in_game_options;
         options.game_speed = u32::try_from(stored).unwrap_or(0);
         settings.choose_game_speed(stored);
-        crate::app::persistence::options::apply_in_game_speed(match_state);
+        crate::app::persistence::commands::apply_in_game_speed(match_state);
     }
     if speed.is_some() || !page.untouched(settings) {
         App::commit_in_game_options_page(
@@ -1071,7 +1071,7 @@ pub(crate) fn sync(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     )?;
     let page_layout = options_page_layout(
@@ -1079,7 +1079,7 @@ pub(crate) fn sync(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     );
     if let (Some(page_layout), Some(page)) = (
@@ -1127,7 +1127,7 @@ pub(super) fn pointer(
         renderer,
         frontend,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         settings,
     ) else {
         return;
@@ -1185,7 +1185,7 @@ pub(super) fn pointer(
     let mut sounds = UiSounds::default();
     let events = super::dialog_page::take_cues(&mut sounds, events);
     play_ui_sounds(
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,
@@ -1231,7 +1231,7 @@ pub(super) fn pointer(
                         crate::app::shell_rules::active_rules(
                             rules_source,
                             shell_rules,
-                            &match_state.sim_runtime,
+                            match_state.sim_runtime.rules(),
                         ),
                         process_assets.audio_catalog(),
                         &mut audio.sfx_player,
@@ -1289,7 +1289,7 @@ fn activate(
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets.audio_catalog(),
                 &mut audio.sfx_player,

@@ -102,7 +102,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             &state.frontend.screen,
         ),
         &state.shell_rules,
-        &state.match_state.sim_runtime,
+        state.match_state.sim_runtime.rules(),
     );
     let kick = phase.in_progress()
         && kicks_guest(
@@ -345,7 +345,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::wol::chat(
                 &state.renderer,
@@ -368,7 +368,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::wol::emote(
                 &state.renderer,
@@ -391,7 +391,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             if let Some(view) = super::view(
                 &state.renderer,
@@ -483,7 +483,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             crate::app::shell_lan::append_room_chat(
                 &state.renderer,
@@ -517,7 +517,7 @@ pub(crate) fn apply_action(state: &mut AppState, action: SetupAction) {
             let rules = crate::app::shell_rules::active_rules(
                 rules_source,
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             super::room_notice(
                 &state.renderer,
@@ -569,7 +569,7 @@ fn toggle(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     )
@@ -667,7 +667,7 @@ fn trackbar(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     )
@@ -803,7 +803,7 @@ fn select(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     )
@@ -1091,7 +1091,7 @@ fn join(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     )
@@ -1157,7 +1157,7 @@ fn drop_row(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     )
@@ -1313,7 +1313,7 @@ pub(super) fn accept(
         shell_layout,
         maps,
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, &match_state.sim_runtime),
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
         process_assets,
         strings,
     )

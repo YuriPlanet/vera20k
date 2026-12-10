@@ -13,22 +13,10 @@ use crate::sim::world::{ClientWorld, SimSoundEvent, Simulation};
 #[path = "bridge_child_sound_tests.rs"]
 mod bridge_child_sound_tests;
 
-#[cfg(all(test, tests_app_match))]
-#[path = "selection_voice_tests.rs"]
-mod selection_voice_tests;
-
-#[cfg(all(test, tests_app_match))]
-#[path = "sound_boundary_tests.rs"]
-mod sound_boundary_tests;
-
-#[cfg(all(test, tests_app_match))]
-#[path = "building_death_sound_tests.rs"]
-mod building_death_sound_tests;
-
 /// Adapt the Simulation-owned normal Select voice request to the existing
 /// audio event queue. Its Main RNG admission and draw belong to Simulation;
 /// device playback and pending voice replacement remain in audio.
-pub(crate) fn selection_voice_event(
+pub fn selection_voice_event(
     sim: &mut Simulation,
     rules: &RuleSet,
     entity_id: u64,
@@ -44,7 +32,7 @@ pub(crate) fn selection_voice_event(
 /// QueueMegaMission6FFD42's default command acknowledgement. Simulation
 /// owns the ordered-list Main draw and QueueVoice708D90 admission; the
 /// existing unit voice queue owns pending replacement and eventual playback.
-pub(crate) fn default_order_voice_event(
+pub fn default_order_voice_event(
     sim: &mut Simulation,
     rules: &RuleSet,
     entity_id: u64,
@@ -63,7 +51,7 @@ pub(crate) fn default_order_voice_event(
 /// `0x00459C20` included). A Building's garrison or absorber self-unload
 /// reaches it too (`BuildingClass::ClickedAction_Object @ 0x004434F2..
 /// 0x00443562`); its factory arm queues an event instead and stays silent.
-pub(crate) fn deploy_order_voice_event(
+pub fn deploy_order_voice_event(
     sim: &mut Simulation,
     rules: &RuleSet,
     entity_id: u64,
@@ -86,12 +74,12 @@ pub(crate) fn deploy_order_voice_event(
 /// is the sim's resolved object type, never a lookup or a guess. A disabled
 /// switch passes `None`, so no row and no name lookup follows.
 fn collect_eva_object(
-    hud_text: &mut Option<&mut Vec<crate::app::input::messages::HudMessage>>,
+    hud_text: &mut Option<&mut Vec<crate::app::match_runtime::hud_message::HudMessage>>,
     label: &'static str,
     type_id: crate::sim::intern::InternedId,
 ) {
     if let Some(messages) = hud_text.as_deref_mut() {
-        messages.push(crate::app::input::messages::HudMessage::EvaObjectLine { label, type_id });
+        messages.push(crate::app::match_runtime::hud_message::HudMessage::EvaObjectLine { label, type_id });
     }
 }
 
@@ -100,11 +88,11 @@ fn collect_eva_object(
 /// attack, infiltration). Same gate: a disabled switch passes `None`, so no
 /// row is collected at all.
 fn collect_eva_text(
-    hud_text: &mut Option<&mut Vec<crate::app::input::messages::HudMessage>>,
+    hud_text: &mut Option<&mut Vec<crate::app::match_runtime::hud_message::HudMessage>>,
     label: &'static str,
 ) {
     if let Some(messages) = hud_text.as_deref_mut() {
-        messages.push(crate::app::input::messages::HudMessage::EvaTextLine { label });
+        messages.push(crate::app::match_runtime::hud_message::HudMessage::EvaTextLine { label });
     }
 }
 
@@ -142,14 +130,14 @@ fn collect_eva_text(
 /// `hud_text` collects VERA's optional detailed EVA text rows on the same
 /// arms that admit the voice, so text and voice share every gate; `None`
 /// (the switch off, tests, child bridges) builds no row.
-pub(super) fn dispatch_sim_sound_events(
+pub fn dispatch_sim_sound_events(
     events: impl IntoIterator<Item = SimSoundEvent>,
     sim: ClientWorld<'_>,
     rules: &RuleSet,
     local_owner_name: Option<&str>,
     admit_radar: &mut dyn FnMut(crate::sim::radar::RadarEventRequest) -> bool,
     output: &mut SoundEventQueue,
-    mut hud_text: Option<&mut Vec<crate::app::input::messages::HudMessage>>,
+    mut hud_text: Option<&mut Vec<crate::app::match_runtime::hud_message::HudMessage>>,
 ) {
     // The superweapons' Ares arms and the slam sound follow how the Rules
     // were read.
@@ -1218,12 +1206,12 @@ fn super_weapon_detection_admitted(
 /// old owner is the player (`HouseClass::Player` outside a campaign), then
 /// `Message.Capture` when the new owner is; an empty label prints nothing.
 /// The sim fills these labels only when Ares plays (`RuleSet::ares`).
-pub(super) fn ares_tech_capture_messages(
+pub fn ares_tech_capture_messages(
     events: &[SimSoundEvent],
     sim: &crate::sim::world::Simulation,
     local_owner_name: Option<&str>,
-) -> Vec<crate::app::input::messages::HudMessage> {
-    use crate::app::input::messages::HudMessage;
+) -> Vec<crate::app::match_runtime::hud_message::HudMessage> {
+    use crate::app::match_runtime::hud_message::HudMessage;
     let local = local_owner_name.and_then(|name| sim.interner().get(name));
     let mut lines = Vec::new();
     for event in events {
@@ -1260,13 +1248,13 @@ pub(super) fn ares_tech_capture_messages(
 /// 10032ED0, firer the owner) and `Message.Activate` when UnitDelivery's
 /// deferment ends (10075DE0, firer the owner). The caller asks for them only
 /// when the Rules were read the Ares way (`RuleSet::ares_form`).
-pub(super) fn ares_superweapon_messages(
+pub fn ares_superweapon_messages(
     events: &[SimSoundEvent],
     sim: &crate::sim::world::Simulation,
     rules: &crate::rules::ruleset::RuleSet,
     local_owner_name: Option<&str>,
-) -> Vec<crate::app::input::messages::HudMessage> {
-    use crate::app::input::messages::HudMessage;
+) -> Vec<crate::app::match_runtime::hud_message::HudMessage> {
+    use crate::app::match_runtime::hud_message::HudMessage;
     use crate::rules::superweapon_type::AresSuperWeaponMessage as M;
     let interner = sim.interner();
     let local = local_owner_name.and_then(|name| interner.get(name));
@@ -1434,7 +1422,7 @@ fn owner_is_local(
 /// `EVA_YouAreVictorious` (`0x00824C2C`) and `Flag_To_Lose 0x004FCDA1`
 /// `EVA_YouHaveLost` (`0x00824C08`), both with `EDX = -1` (the entry's own
 /// type; stock rows are STANDARD NORMAL). The side column is the consumer's.
-pub(crate) fn outcome_eva_event(
+pub fn outcome_eva_event(
     kind: crate::sim::house_state::HouseOutcomeKind,
     campaign: bool,
 ) -> &'static str {
@@ -1448,7 +1436,7 @@ pub(crate) fn outcome_eva_event(
     }
 }
 
-pub(crate) fn anim_world_sound_source(
+pub fn anim_world_sound_source(
     world: crate::sim::anim_class::AnimWorldCoord,
 ) -> SoundSource {
     let (rx, ry, sub_x, sub_y, _) = world.to_cell_sub_z();
@@ -1458,7 +1446,7 @@ pub(crate) fn anim_world_sound_source(
 
 /// What one superweapon `Type=` case plays when it fires.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) struct SuperWeaponLaunchCue<'a> {
+pub struct SuperWeaponLaunchCue<'a> {
     /// `[AudioVisual]` (or the type's own `StartSound=`) cue name, if any.
     pub sound_id: Option<&'a str>,
     /// `true` when the cue plays at the target coordinate. Every launch cue
@@ -1498,7 +1486,7 @@ pub(crate) struct SuperWeaponLaunchCue<'a> {
 /// `0x00A8B538` is the client-side defeated/spectating flag
 /// (`HouseClass::MPlayer_Defeated @ 0x004FC205` sets it to 1); the dispatch
 /// reads it as [`crate::sim::world::Simulation::local_player_defeated`].
-pub(crate) fn superweapon_launch_cue<'a>(
+pub fn superweapon_launch_cue<'a>(
     kind: crate::rules::superweapon_type::SuperWeaponKind,
     general: &'a crate::rules::ruleset::GeneralRules,
     start_sound: Option<&'a str>,
@@ -1586,12 +1574,12 @@ pub(crate) fn superweapon_launch_cue<'a>(
 /// `Msg:LightningStormActive` (`LightningStorm::PrintMessage @ 0x0053AE00`)
 /// or `Msg:DominatorActive` (`PsyDom::PrintMessage @ 0x0053B410`).
 /// House4F8D5C posts low power only for its local owner, after EVA4F8D14.
-pub(super) fn hud_messages(
+pub fn hud_messages(
     events: &[SimSoundEvent],
     interner: &crate::sim::intern::StringInterner,
     local_owner_name: Option<&str>,
-) -> Vec<crate::app::input::messages::HudMessage> {
-    use crate::app::input::messages::HudMessage;
+) -> Vec<crate::app::match_runtime::hud_message::HudMessage> {
+    use crate::app::match_runtime::hud_message::HudMessage;
     events
         .iter()
         .filter_map(|event| match *event {
@@ -1664,7 +1652,7 @@ fn cloak_sound_for_app(
 #[cfg(all(test, tests_app_match))]
 mod tests {
     use super::*;
-    use crate::app::input::messages::HudMessage;
+    use crate::app::match_runtime::hud_message::HudMessage;
     use crate::util::fixed_math::SimFixed;
 
     fn dispatch_rules() -> RuleSet {

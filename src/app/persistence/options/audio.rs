@@ -6,7 +6,7 @@ use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::ui_sound::{UiSound, UiSounds};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AudioVolume {
+pub enum AudioVolume {
     Score,
     Sound,
     Voice,
@@ -16,7 +16,7 @@ pub(crate) enum AudioVolume {
 /// previews then put their GenericBeep in `sounds`, for the caller to play
 /// right after. Accepted Back setters are [`set_volume`]: unconditional and
 /// cue-silent (55FAA0 and6B68C3..6B69B5).
-pub(crate) fn apply_volume(
+pub fn apply_volume(
     audio: &mut AppAudioRuntime,
     sounds: &mut UiSounds,
     settings: &mut RetailOptionsProfile,
@@ -38,7 +38,7 @@ pub(crate) fn apply_volume(
 }
 
 /// Store a channel's volume in the profile, then set its output from it.
-pub(crate) fn set_volume(
+pub fn set_volume(
     audio: &mut AppAudioRuntime,
     settings: &mut RetailOptionsProfile,
     channel: AudioVolume,

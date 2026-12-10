@@ -336,7 +336,7 @@ impl App {
                 &state.frontend.screen,
             ),
             &state.shell_rules,
-            &state.match_state.sim_runtime,
+            state.match_state.sim_runtime.rules(),
         );
         let events = Self::campaign_pointer(
             &state.renderer.gpu,
@@ -358,7 +358,7 @@ impl App {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             Self::handle_campaign_mouse_move(
                 &state.renderer.gpu,

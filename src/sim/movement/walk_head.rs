@@ -670,13 +670,13 @@ mod tests {
                 0
             };
             let mut raw = RawCellOccupationGrid::default();
-            raw.mark_ground_infantry(
+            raw.mark_ground_infantry_for_test(
                 10,
                 10,
                 i["ground"].as_u64().unwrap() as u8,
                 InternedId::from_index(41),
             );
-            raw.mark_deck_infantry(
+            raw.mark_deck_infantry_for_test(
                 10,
                 10,
                 i["deck"].as_u64().unwrap() as u8,
@@ -932,8 +932,8 @@ mod tests {
             z: 0,
         };
         raw_at(&mut raw, owner, coord, true, None, None);
-        raw.mark_ground_infantry(3, 4, 8, other);
-        raw.mark_deck_infantry(3, 4, 4, owner);
+        raw.mark_ground_infantry_for_test(3, 4, 8, other);
+        raw.mark_deck_infantry_for_test(3, 4, 4, owner);
         raw_at(&mut raw, owner, coord, false, None, None);
         assert_eq!(raw.ground_bits(3, 4), 8);
         assert_eq!(raw.ground_infantry_owner(3, 4), Some(other));

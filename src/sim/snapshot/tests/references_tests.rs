@@ -2,7 +2,6 @@
 //! refused, projectile and spawn pointers resolve atomically, terrain
 //! targets keep their identity, and process dummies stay unserialized.
 
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::snapshot::saved_ids::{SavedIdError, check_saved_interned_ids};
 use crate::sim::world::effective_shared_cell_dummy;
@@ -1328,43 +1327,6 @@ fn bullet_warhead_id_past_the_saved_interner_refuses_the_load() {
             field: "warhead",
             id: unknown.index(),
         },
-    );
-}
-
-/// The Team VM's saved ids (here a ScriptType's) are resolved by name when
-/// Teams are made and traced, so one past the saved interner refuses the load.
-/// No list names the field: the walk over the saved state finds it.
-#[test]
-fn script_type_id_past_the_saved_interner_refuses_the_load() {
-    use crate::sim::team_script_vm::TeamScriptDefinition;
-
-    let mut sim = Simulation::new();
-    crate::sim::team_script_vm::attach(&mut sim);
-    let unknown = crate::sim::intern::InternedId::from_index(9_999);
-    sim.team_script_vm
-        .vm_mut()
-        .register_script(TeamScriptDefinition {
-            id: unknown,
-            actions: Vec::new(),
-            source: crate::rules::team_ai_ini::TeamAiDefinitionSource::FixedAimd,
-        });
-    let bytes = GameSnapshot::save(&sim, 0, 0, "unknown-script", 0);
-    let Err(error) = GameSnapshot::load(&bytes).unwrap().restore_player_world(
-        crate::sim::world::SnapshotProcessState::Live(&Simulation::new()),
-        crate::rules::ruleset::RuleSet::empty_for_test(),
-        flat_terrain(8, 8),
-        Default::default(),
-        PlayerSaveCells::FixtureBaseline,
-    ) else {
-        panic!("a ScriptType id past the saved interner must refuse the load");
-    };
-    assert_eq!(
-        error,
-        SnapshotRestoreError::UnknownSavedId(SavedIdError::Unknown {
-            owner: "TeamScriptVm",
-            field: "scripts",
-            id: unknown.index(),
-        }),
     );
 }
 

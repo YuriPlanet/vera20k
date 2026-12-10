@@ -1217,6 +1217,10 @@ mod select_anim_rules_tests;
 mod approach_rules_tests;
 
 #[cfg(all(test, tests_rules_a_n))]
+#[path = "patrol_scan_rules_tests.rs"]
+mod patrol_scan_rules_tests;
+
+#[cfg(all(test, tests_rules_a_n))]
 #[path = "chrono_beam_rules_tests.rs"]
 mod chrono_beam_rules_tests;
 

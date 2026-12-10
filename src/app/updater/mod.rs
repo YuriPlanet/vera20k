@@ -332,7 +332,7 @@ fn advance(state: &mut AppState) -> Option<Instant> {
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.match_state.sim_runtime,
+                state.match_state.sim_runtime.rules(),
             );
             if crate::app::state::main_menu_at_rest(
                 &state.platform,

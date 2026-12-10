@@ -50,6 +50,7 @@ pub(crate) fn install_gameplay(
     // rules too, so a launcher's relay match, which no lobby compared,
     // refuses games that would desync.
     let mut multiplayer = super::shell_network_setup::agreement::local(
+        &super::local_build_version(),
         config.game_config(),
         &match_state.session,
         process_assets,
@@ -330,7 +331,11 @@ pub(crate) fn return_transport(
     frontend: &mut crate::app::frontend::state::FrontendState,
     match_state: &mut crate::app::match_runtime::state::MatchState,
 ) {
-    crate::app::match_runtime::network_quality::capture_pending_desync(match_state);
+    crate::app::match_runtime::network_quality::capture_pending_desync(
+        &match_state.sim_runtime,
+        match_state.live_network.as_ref(),
+        &mut match_state.network_quality,
+    );
     if let Some(report) =
         crate::app::match_runtime::network_quality::close(&mut match_state.network_quality)
     {

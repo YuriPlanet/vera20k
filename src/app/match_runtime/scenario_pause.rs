@@ -1,43 +1,35 @@
 //! System-clock620 for the shared ScenarioPause684060/684180 owner.
 //! Simulation's ScenarioSession owns62C/630 and the input-lock transitions.
 //! This leaf supplies no gameplay clock, RNG or competing pause counter.
-use crate::app::audio_runtime::AppAudioRuntime;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
+
 use crate::app::match_diagnostics::MatchDiagnosticsState;
 use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::process_assets::ProcessAssets;
-use crate::app::renderer_state::RendererState;
-use crate::app::strings::Strings;
-use crate::app::{AppState, PlatformState};
 use crate::sim::replay::{ReplayLog, ScenarioPauseInput, ScenarioServiceInput};
 use crate::sim::scenario_session::ScenarioPauseChange;
 use crate::sim::timer::CdTimer;
 use crate::sim::world::Simulation;
 
 #[derive(Debug, Default)]
-pub(crate) struct ScenarioPauseClock {
+pub struct ScenarioPauseClock {
     timer: CdTimer,
 }
 
 impl ScenarioPauseClock {
     /// PostRead683571 records the current bucket, even for duration0;
     /// preserve signed elapsed behavior across the low32 millisecond wrap.
-    fn after_load(wall_ms: u64) -> Self {
+    pub fn after_load(wall_ms: u64) -> Self {
         Self {
             timer: CdTimer::started(bucket(wall_ms), 0),
         }
     }
 
-    fn rearm(&mut self, duration: i32, wall_ms: u64) {
+    pub fn rearm(&mut self, duration: i32, wall_ms: u64) {
         if duration != 0 {
             self.timer.start(bucket(wall_ms), duration.wrapping_mul(60));
         }
     }
 
-    pub(super) fn elapsed(&self, wall_ms: u64) -> bool {
+    pub fn elapsed(&self, wall_ms: u64) -> bool {
         self.timer.remaining(bucket(wall_ms)) <= 0
     }
 }
@@ -50,7 +42,7 @@ const fn bucket(wall_ms: u64) -> i32 {
 /// Share its admission with message Manage55DDA5; a radar flag alone misses
 /// timed Action110 and other consumers of the same Scenario pause owner.
 /// Source: original gamemd.exe instructions.
-pub(crate) fn blocks_main_tick(mode: super::session::SessionMode, paused: bool) -> bool {
+pub fn blocks_main_tick(mode: super::session::SessionMode, paused: bool) -> bool {
     paused
         && matches!(
             mode,
@@ -58,29 +50,27 @@ pub(crate) fn blocks_main_tick(mode: super::session::SessionMode, paused: bool) 
         )
 }
 
-pub(crate) fn enter(
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
-    duration: i32,
-    outermost: bool,
+/// Main_Tick55D7C2..55D82E: whether a timed pause in offline modes0/5 has
+/// elapsed and should dispatch `ScenarioPauseInput::ExpireTimedPause`.
+pub fn timed_pause_due(
+    mode: super::session::SessionMode,
+    clock: &ScenarioPauseClock,
+    sim_runtime: &SimHost,
     wall_ms: u64,
-) {
-    let mode = match_state.session_mode();
-    enter_with_owners(
-        &mut match_state.match_presentation.scenario_pause,
-        &mut match_state.scenario_elapsed_clock,
+) -> bool {
+    matches!(
         mode,
-        audio.sfx_player.as_mut(),
-        duration,
-        outermost,
-        wall_ms,
-    );
+        super::session::SessionMode::Campaign | super::session::SessionMode::Skirmish
+    ) && clock.elapsed(wall_ms)
+        && sim_runtime
+            .runtime()
+            .is_some_and(|rt| rt.simulation.session().scenario_pause_timed())
 }
 
 /// ScenarioPause684060's physical effects also run at an in-frame Action110
 /// boundary, before a following outcome cue can reach Vox. The same clocks
 /// and SFX owner serve both callers. Source: original gamemd.exe instructions.
-pub(crate) fn enter_with_owners(
+pub fn enter_with_owners(
     clock: &mut ScenarioPauseClock,
     elapsed: &mut super::frame_pacer::ScenarioElapsedClock,
     mode: super::session::SessionMode,
@@ -104,26 +94,9 @@ pub(crate) fn enter_with_owners(
     }
 }
 
-pub(crate) fn resume(
-    screen: &crate::ui::game_screen::GameScreen,
-    match_state: &mut crate::app::match_runtime::state::MatchState,
-    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
-    wall_ms: u64,
-) {
-    let elapsed_paused = match_state.elapsed_clock_paused(screen);
-    let audio_paused = match_state.presentation_paused(screen);
-    resume_with_owners(
-        &mut match_state.scenario_elapsed_clock,
-        audio.sfx_player.as_mut(),
-        elapsed_paused,
-        audio_paused,
-        wall_ms,
-    );
-}
-
 /// ScenarioResume684180 releases this hold through the existing elapsed and
 /// SFX owners; another local pause remains effective at either caller.
-pub(crate) fn resume_with_owners(
+pub fn resume_with_owners(
     elapsed: &mut super::frame_pacer::ScenarioElapsedClock,
     sfx: Option<&mut crate::audio::sfx::SfxPlayer>,
     elapsed_paused: bool,
@@ -138,137 +111,36 @@ pub(crate) fn resume_with_owners(
     }
 }
 
-/// Main_Tick55D7C2..55D82E: only modes0/5 inspect620. Restored timers
-/// begin at zero (PostRead683571..68358E); a saved timed hold releases on
-/// the first live poll, while untimed holds remain with their existing owner.
-pub(crate) fn poll(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    audio: &mut AppAudioRuntime,
-    settings: &RetailOptionsProfile,
-    wall_ms: u64,
-) {
-    if matches!(
-        match_state.session_mode(),
-        super::session::SessionMode::Campaign | super::session::SessionMode::Skirmish
-    ) && match_state
-        .match_presentation
-        .scenario_pause
-        .elapsed(wall_ms)
-        && let Some(rt) = match_state.sim_runtime.runtime()
-        && rt.simulation.session().scenario_pause_timed()
-    {
-        apply_pause_service(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
-            strings,
-            audio,
-            settings,
-            ScenarioPauseInput::ExpireTimedPause,
-        );
-    }
-}
-
-/// Ordered external pause ingress shared by timers, Radar and the narrative
-/// barrier. A pause service changes only ScenarioPause684060/684180, so its
-/// change goes to the handlers [`super::sim_tick::apply_trigger_effects`]
-/// runs for the same effects, in the same order.
-pub(crate) fn apply_pause_service(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    audio: &mut AppAudioRuntime,
-    settings: &RetailOptionsProfile,
+/// Ordered external pause ingress against the installed world (recording the
+/// transition when a replay is active). Returns the resulting pause change so
+/// higher layers can apply clock/audio and input-lock effects.
+pub fn apply_pause_transition(
+    runtime: &mut SimHost,
+    diagnostics: &mut MatchDiagnosticsState,
     input: ScenarioPauseInput,
-) {
-    let change = apply_live_service(
-        &mut match_state.sim_runtime,
-        &mut match_state.match_diagnostics,
+) -> ScenarioPauseChange {
+    apply_live_service(
+        runtime,
+        diagnostics,
         input,
         ScenarioPauseInput::apply,
         ReplayLog::apply_scenario_pause,
-    );
-    match change {
-        ScenarioPauseChange::NoEffect => {}
-        ScenarioPauseChange::Pause {
-            duration,
-            outermost,
-            lock_input,
-        } => {
-            let now = super::frame_pacer::wall_clock_ms();
-            enter(match_state, audio, duration, outermost, now);
-            if lock_input {
-                crate::app::input::campaign_input::apply_lock_effect(
-                    platform,
-                    renderer,
-                    diag,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    process_assets,
-                    strings,
-                    audio,
-                    settings,
-                    true,
-                    false,
-                );
-            }
-        }
-        ScenarioPauseChange::Resume { unlock_input } => {
-            if let Some(was_locked) = unlock_input {
-                crate::app::input::campaign_input::apply_lock_effect(
-                    platform,
-                    renderer,
-                    diag,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    process_assets,
-                    strings,
-                    audio,
-                    settings,
-                    false,
-                    was_locked,
-                );
-            }
-            let now = super::frame_pacer::wall_clock_ms();
-            resume(&frontend.screen, match_state, audio, now);
-        }
-    }
+    )
 }
 
-/// Main_Tick55D83A's visit to53B560 while the scenario is paused. It can
-/// yield any trigger effect, so the general effect pass applies them.
-pub(crate) fn apply_chrono_screen_step(state: &mut AppState) {
-    let effects = apply_live_service(
-        &mut state.match_state.sim_runtime,
-        &mut state.match_state.match_diagnostics,
+/// Main_Tick55D83A's visit to53B560 while the scenario is paused, returning the
+/// trigger effects emitted by the step.
+pub fn step_chrono_screen_service(
+    runtime: &mut SimHost,
+    diagnostics: &mut MatchDiagnosticsState,
+) -> Vec<crate::sim::trigger_runtime::TriggerEffect> {
+    apply_live_service(
+        runtime,
+        diagnostics,
         ScenarioServiceInput::StepChronoScreen,
         ScenarioServiceInput::apply,
         ReplayLog::apply_scenario_service,
-    );
-    super::sim_tick::apply_trigger_effects(state, &effects);
+    )
 }
 
 /// Both paths' world write: `apply_recorded` when this match records a
@@ -293,22 +165,6 @@ fn apply_live_service<I, T: Default>(
         Some(log) => apply_recorded(log, &mut rt.simulation, input),
         None => apply(input, &mut rt.simulation),
     }
-}
-
-/// Retire only this world's physical clock. Saved62C/630 remain simulation
-/// state; a failed load cannot release the outgoing world's authoritative hold.
-pub(crate) fn load_clock(
-    presentation: &mut crate::app::presentation::state::MatchPresentationState,
-    wall_ms: u64,
-) {
-    presentation.scenario_pause = ScenarioPauseClock::after_load(wall_ms);
-}
-
-pub(crate) fn reset_clock(
-    presentation: &mut crate::app::presentation::state::MatchPresentationState,
-) {
-    presentation.scenario_pause = ScenarioPauseClock::default();
-    presentation.narrative_sync = Default::default();
 }
 
 #[cfg(all(test, tests_app_match))]

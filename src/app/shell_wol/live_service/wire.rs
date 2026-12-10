@@ -536,7 +536,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::app::shell_network_setup::maps::{AssetMetadata, GeneratedMapManifest};
+    use crate::app::match_protocol::maps::{AssetMetadata, GeneratedMapManifest};
     use crate::map::source::TransferResource;
     use crate::skirmish_launch::{
         AiDifficulty, HostRules, LaunchCountry, LaunchHumanRole, LaunchStartPosition, LaunchTeam,

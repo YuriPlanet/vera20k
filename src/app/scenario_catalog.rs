@@ -9,9 +9,9 @@
 //! are borrows, and the only mutable access re-projects when it drops, so the
 //! two lists cannot drift.
 
-use crate::app::loading::init::MapMenuEntry;
-use crate::app::match_runtime::session::NetworkMapMetadata;
+use crate::app::session_types::NetworkMapMetadata;
 use crate::assets::asset_manager::AssetManager;
+use crate::map::scenario_menu::MapMenuEntry;
 use crate::map::skirmish_scenarios::SkirmishScenarioRecord;
 use crate::map::source::LoadedMapSource;
 use crate::rules::ini_parser::IniFile;
@@ -19,7 +19,7 @@ use std::path::Path;
 
 /// Qualified local lookup result, borrowed from the one scenario catalog.
 /// No record is fabricated for an unavailable or transferred file.
-pub(crate) struct VerifiedNetworkMap<'a> {
+pub struct VerifiedNetworkMap<'a> {
     pub record: &'a SkirmishScenarioRecord,
     /// A WOL guest previews only a map read from a mixfile.
     pub source: LoadedMapSource,
@@ -28,14 +28,14 @@ pub(crate) struct VerifiedNetworkMap<'a> {
 impl VerifiedNetworkMap<'_> {
     /// The record's title as network text, as a host publishes it
     /// ([`ScenarioCatalog::network_map_metadata`]).
-    pub(crate) fn title(&self) -> String {
+    pub fn title(&self) -> String {
         network_map_title(&self.record.display_name, &self.record.file_name)
     }
 }
 
 // Legacy map headers widen each byte. In network display text, the Windows-1252
 // punctuation must be printable Unicode: the lobby rejects C0 and C1 controls.
-pub(crate) fn network_map_title(title: &str, file: &str) -> String {
+pub fn network_map_title(title: &str, file: &str) -> String {
     const C1: [char; 32] = [
         '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0',
         '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ',
@@ -55,20 +55,20 @@ pub(crate) fn network_map_title(title: &str, file: &str) -> String {
     text
 }
 
-pub(crate) fn network_map_digest(ini: &IniFile) -> String {
+pub fn network_map_digest(ini: &IniFile) -> String {
     // ReadString69536B/5E5339: original literals81BFE0/831898/83189C.
     ini.section_or_empty("Digest")
         .read_string("1", "No digest here mate. Nope.", 0x20)
 }
 
-pub(crate) struct ScenarioCatalog {
+pub struct ScenarioCatalog {
     records: Vec<SkirmishScenarioRecord>,
     /// Always exactly `records.iter().map(to_map_menu_entry)`.
     shell_maps: Vec<MapMenuEntry>,
 }
 
 impl ScenarioCatalog {
-    pub(crate) fn from_records(records: Vec<SkirmishScenarioRecord>) -> Self {
+    pub fn from_records(records: Vec<SkirmishScenarioRecord>) -> Self {
         let mut catalog = Self {
             records,
             shell_maps: Vec::new(),
@@ -77,16 +77,16 @@ impl ScenarioCatalog {
         catalog
     }
 
-    pub(crate) fn records(&self) -> &[SkirmishScenarioRecord] {
+    pub fn records(&self) -> &[SkirmishScenarioRecord] {
         &self.records
     }
 
     /// The first row with a file here. Online rows name no local file.
-    pub(crate) fn first_local_index(&self) -> Option<usize> {
+    pub fn first_local_index(&self) -> Option<usize> {
         self.records.iter().position(|record| !record.is_online())
     }
 
-    pub(crate) fn shell_maps(&self) -> &[MapMenuEntry] {
+    pub fn shell_maps(&self) -> &[MapMenuEntry] {
         &self.shell_maps
     }
 
@@ -94,7 +94,7 @@ impl ScenarioCatalog {
     /// This never adds a chooser record or treats a filename as proof of bytes.
     /// `ares`: Ares.dll is loaded (the game is read the Ares way), which a
     /// seed's effective digest reads.
-    pub(crate) fn network_map_metadata(
+    pub fn network_map_metadata(
         &self,
         file: &str,
         root: &Path,
@@ -146,7 +146,7 @@ impl ScenarioCatalog {
     ///6951F0 and ParsePacket5E51F8: registered name, existence, exact physical
     /// length, then case-sensitive [Digest]1 text. No computed checksum is used.
     /// CD prompting is a service boundary; unavailable physical sources returnNone.
-    pub(crate) fn verify_network_map(
+    pub fn verify_network_map(
         &self,
         file: &str,
         metadata: &NetworkMapMetadata,
@@ -196,7 +196,7 @@ impl ScenarioCatalog {
     /// native metadata and explicit start capacity must match the accepted map.
     /// `ares`: Ares.dll is loaded (the game is read the Ares way), which a
     /// seed's effective digest reads.
-    pub(crate) fn verify_transferred_network_map(
+    pub fn verify_transferred_network_map(
         loaded: &crate::map::source::LoadedMapIni,
         metadata: &NetworkMapMetadata,
         seed: bool,
@@ -240,7 +240,7 @@ impl ScenarioCatalog {
 
     /// `ares`: Ares.dll is loaded (the game is read the Ares way); see
     /// [`Self::verify_transferred_network_map`].
-    pub(crate) fn verify_network_map_input(
+    pub fn verify_network_map_input(
         &self,
         file: &str,
         metadata: &NetworkMapMetadata,
@@ -256,7 +256,7 @@ impl ScenarioCatalog {
 
     /// Re-expand the admitted physical map after changing room rules or taking
     /// over as host. Its local name can differ from the previous host's.
-    pub(crate) fn recheck_host_map(
+    pub fn recheck_host_map(
         &self,
         file: &str,
         metadata: &NetworkMapMetadata,
@@ -336,7 +336,7 @@ impl ScenarioCatalog {
     /// Mutable access to the records. The guard re-projects the shell map
     /// entries when it drops, so every mutation path — including the modal's
     /// random-map sentinel upsert — keeps the projection exact.
-    pub(crate) fn records_mut(&mut self) -> RecordsMut<'_> {
+    pub fn records_mut(&mut self) -> RecordsMut<'_> {
         RecordsMut { catalog: self }
     }
 
@@ -349,7 +349,7 @@ impl ScenarioCatalog {
     }
 }
 
-pub(crate) struct RecordsMut<'a> {
+pub struct RecordsMut<'a> {
     catalog: &'a mut ScenarioCatalog,
 }
 
@@ -372,7 +372,7 @@ impl Drop for RecordsMut<'_> {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use crate::map::skirmish_scenarios::SkirmishScenarioSource;

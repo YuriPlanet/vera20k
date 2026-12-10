@@ -478,7 +478,7 @@ pub(crate) fn withholds_verdict_line(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             profile,
         );
@@ -533,7 +533,7 @@ pub(crate) fn owe_the_verdict_a_clip(
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
             profile,
         ) {
@@ -677,7 +677,7 @@ impl CommanderFeedback {
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         ) {
             self.retire();
@@ -688,7 +688,7 @@ impl CommanderFeedback {
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
-                &match_state.sim_runtime,
+                match_state.sim_runtime.rules(),
             ),
         ) else {
             // Not a skirmish, no world, or no personalities at all.
@@ -705,7 +705,7 @@ impl CommanderFeedback {
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 scan,
@@ -717,7 +717,7 @@ impl CommanderFeedback {
                 crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
-                    &match_state.sim_runtime,
+                    match_state.sim_runtime.rules(),
                 ),
                 process_assets,
                 observed,

@@ -1,0 +1,132 @@
+[package]
+name = "vera20k-app-leaf"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "VERA20k client leaf layer: one-job owners, settings, platform glue, renderer/audio/process-asset owners, and shared client vocabulary"
+publish = false
+# The manifest sits in `src/app/leaf/` and declares each leaf module at its
+# original `src/app/...`, `src/touch_hud.rs` and `src/web/...` paths so rustc
+# names every file and test identically to when they lived in `vera20k`.
+build = "../../app_leaf_build.rs"
+autobins = false
+autotests = false
+autoexamples = false
+autobenches = false
+
+[lib]
+path = "lib.rs"
+
+# Test groups: the module path prefixes each one owns; the longest prefix
+# decides. `python -m tools.group_tests check` holds the test modules to it.
+[package.metadata.test-groups]
+app-leaf = ["app", "touch_hud", "web", "browser_"]
+
+[features]
+# Browser host support; forwarded by the client crate.
+wasm = [
+    "vera20k-core/wasm",
+    "vera20k-i18n/wasm",
+    "vera20k-ui/wasm",
+    "vera20k-audio/wasm",
+    "vera20k-render/wasm",
+    "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures",
+    "dep:js-sys",
+    "dep:web-sys",
+    "getrandom/wasm_js",
+]
+wasm-threads = ["wasm", "vera20k-core/wasm-threads", "vera20k-render/wasm-threads", "dep:rayon"]
+ui-fonts = ["vera20k-render/ui-fonts"]
+dev-overlays = ["vera20k-core/dev-overlays"]
+video = ["vera20k-audio/video"]
+telemetry-dashboard = ["vera20k-core/telemetry", "dep:sha1"]
+debug-tools = ["telemetry-dashboard", "dev-overlays", "vera20k-core/debug-tools"]
+perf = ["vera20k-core/telemetry", "vera20k-render/perf"]
+# Test helpers higher client crates' tests use; their dev-dependencies enable it.
+test-support = [
+    "vera20k-core/test-support",
+    "vera20k-i18n/test-support",
+    "vera20k-ui/test-support",
+    "vera20k-audio/test-support",
+    "vera20k-render/test-support",
+]
+# A focused test build (tools/README.md, "Test groups").
+test-focus = []
+tests-app-leaf = []
+
+[dependencies]
+vera20k-core = { path = "../.." }
+vera20k-gui = { path = "../../../crates/gui" }
+vera20k-i18n = { path = "../../i18n" }
+vera20k-ui = { path = "../../ui" }
+vera20k-audio = { path = "../../audio" }
+vera20k-render = { path = "../../render" }
+
+base64 = "0.22"
+getrandom = { version = "=0.3.4" }
+sha1 = { version = "=0.10.6", optional = true }
+wgpu = { workspace = true }
+winit = { workspace = true }
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
+bytemuck = { version = "1", features = ["derive"] }
+glam = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+log = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+rodio = { version = "0.22", default-features = false, features = ["playback"] }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+tempfile = "=3.27.0"
+ureq = { version = "3.5", default-features = false, features = ["rustls", "json", "platform-verifier"] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys = { version = "0.3", optional = true }
+web-sys = { version = "0.3", optional = true, features = ["Window", "Document", "HtmlCanvasElement", "Element", "HtmlElement", "AudioContext", "BaseAudioContext", "CompositionEvent", "CssStyleDeclaration", "DomRect", "Event", "EventTarget", "FocusEvent", "HtmlTextAreaElement", "KeyboardEvent", "KeyboardEventInit", "Node", "UiEvent"] }
+rayon = { version = "1.11", optional = true, features = ["web_spin_lock"] }
+wgpu = { workspace = true, features = ["webgl"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11-dl = "2.21"
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, features = ["android-game-activity"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAlert", "NSApplication", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSCursor", "NSEvent", "NSFont", "NSImage", "NSImageRep", "NSImageView", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSTextField", "NSView", "NSWindow", "objc2-core-foundation", "block2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSGeometry", "NSLocale", "NSString", "NSURL", "objc2-core-foundation"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
+arboard = { version = "3.7", default-features = false }
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_System_Com",
+    "Win32_UI_Shell_Common",
+]
+
+[dev-dependencies]
+vera20k-core = { path = "../..", features = ["dev-overlays", "test-support"] }
+vera20k-i18n = { path = "../../i18n", features = ["test-support"] }
+vera20k-ui = { path = "../../ui", features = ["test-support"] }
+vera20k-audio = { path = "../../audio", features = ["test-support"] }
+vera20k-render = { path = "../../render", features = ["test-support"] }
+vera20k-asset-tools = { path = "../../asset_tools" }
+
+[lints]
+workspace = true

@@ -39,13 +39,13 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// One map the library offers.
 #[derive(Debug, Clone)]
-pub(crate) struct OnlineMap {
-    pub(crate) sha256: String,
+pub struct OnlineMap {
+    pub sha256: String,
     /// `[Basic] Name=`.
-    pub(crate) name: String,
+    pub name: String,
     /// The local `.map` basename derived from its catalog name.
-    pub(crate) file_name: String,
-    pub(crate) byte_length: usize,
+    pub file_name: String,
+    pub byte_length: usize,
     /// Its Choose Map row, read from the header (source ordinal unset).
     record: SkirmishScenarioRecord,
     /// The catalog's copy of the map's header lines, for its preview.
@@ -135,7 +135,7 @@ struct Download {
 
 /// The library's catalog and the one download Choose Map may run.
 #[derive(Default)]
-pub(crate) struct MapLibrary {
+pub struct MapLibrary {
     phase: Phase<Vec<OnlineMap>>,
     categories: Phase<HashMap<String, Vec<String>>>,
     folders: OnlineMapFolders,
@@ -146,23 +146,23 @@ pub(crate) struct MapLibrary {
 }
 
 /// What a library poll brought.
-pub(crate) struct LibraryNews {
+pub struct LibraryNews {
     /// The catalog or its categories arrived: an open Choose Map lists them
     /// again.
-    pub(crate) refresh: bool,
+    pub refresh: bool,
     /// A star moved to a local row as the catalog's rows were added.
-    pub(crate) stars_moved: bool,
+    pub stars_moved: bool,
 }
 
 const FAVORITES_FILE: &str = "MapFavorites.txt";
 
 impl MapLibrary {
-    pub(crate) fn folders(&self) -> OnlineMapFolders {
+    pub fn folders(&self) -> OnlineMapFolders {
         self.folders.clone()
     }
 
     /// The library entry behind an Online Choose Map row.
-    pub(crate) fn online_map(&self, record: &SkirmishScenarioRecord) -> Option<&OnlineMap> {
+    pub fn online_map(&self, record: &SkirmishScenarioRecord) -> Option<&OnlineMap> {
         let SkirmishScenarioSource::Online(sha256) = &record.source else {
             return None;
         };
@@ -170,22 +170,22 @@ impl MapLibrary {
     }
 
     /// The library's map with these bytes.
-    pub(crate) fn map_by_sha256(&self, sha256: &str) -> Option<&OnlineMap> {
+    pub fn map_by_sha256(&self, sha256: &str) -> Option<&OnlineMap> {
         self.maps.iter().find(|map| map.sha256 == sha256)
     }
 
     /// The starred maps, by `favorite_key`.
-    pub(crate) fn favorites(&self) -> &BTreeSet<String> {
+    pub fn favorites(&self) -> &BTreeSet<String> {
         &self.favorites
     }
 
     /// Whether a map download runs.
-    pub(crate) fn downloading(&self) -> bool {
+    pub fn downloading(&self) -> bool {
         self.download.is_some()
     }
 
     /// The running download's bytes received and its length.
-    pub(crate) fn download_progress(&self) -> Option<(u64, u64)> {
+    pub fn download_progress(&self) -> Option<(u64, u64)> {
         self.download.as_ref().map(|download| {
             let received = download.received.load(Ordering::Relaxed);
             (received as u64, download.length as u64)
@@ -193,7 +193,7 @@ impl MapLibrary {
     }
 
     /// What an empty Online Maps list says.
-    pub(crate) fn empty_online_maps_text(&self) -> String {
+    pub fn empty_online_maps_text(&self) -> String {
         crate::i18n::tr(match self.phase {
             Phase::NotStarted | Phase::Fetching { .. } => "VERA:OnlineMapsLoading",
             Phase::Failed { .. } => "VERA:OnlineMapsUnavailable",
@@ -203,7 +203,7 @@ impl MapLibrary {
 
     /// When the library wants to be polled again: soon while a read or a
     /// download runs, at a failed read's retry while `online`.
-    pub(crate) fn next_poll(&self, online: bool) -> Option<Instant> {
+    pub fn next_poll(&self, online: bool) -> Option<Instant> {
         let next = Instant::now() + POLL_INTERVAL;
         [
             self.download.as_ref().map(|_| next),
@@ -217,7 +217,7 @@ impl MapLibrary {
 
     /// Starts the catalog read once the player is `online`, then takes the
     /// catalog, whose rows join `catalog`, and its categories.
-    pub(crate) fn poll_reads(
+    pub fn poll_reads(
         &mut self,
         catalog: &mut ScenarioCatalog,
         config: &crate::app::config::Config,
@@ -257,7 +257,7 @@ impl MapLibrary {
     /// disk under their playable local names; true when a star moved to a
     /// local row, which [`Self::save_favorites`] keeps. Also run when the
     /// scenario catalog is rebuilt.
-    pub(crate) fn append_online_records(
+    pub fn append_online_records(
         &mut self,
         catalog: &mut ScenarioCatalog,
         config: &crate::app::config::Config,
@@ -288,7 +288,7 @@ impl MapLibrary {
 
     /// The running download, once it has ended: its map's SHA-256 and its
     /// bytes, or why it failed.
-    pub(crate) fn take_finished_download(&mut self) -> Option<(String, Result<Vec<u8>>)> {
+    pub fn take_finished_download(&mut self) -> Option<(String, Result<Vec<u8>>)> {
         let result = match self.download.as_ref()?.result.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return None,
@@ -299,7 +299,7 @@ impl MapLibrary {
     }
 
     /// Fetch `map` while Use Map's box waits; what the box says next.
-    pub(crate) fn start_download(&mut self, map: OnlineMap) -> ChooseMapPromptKind {
+    pub fn start_download(&mut self, map: OnlineMap) -> ChooseMapPromptKind {
         let cancel = Arc::new(AtomicBool::new(false));
         let received = Arc::new(AtomicUsize::new(0));
         let sha256 = map.sha256.clone();
@@ -324,7 +324,7 @@ impl MapLibrary {
     }
 
     /// Cancel in the box, or the box closing: drop a running download.
-    pub(crate) fn cancel_download(&mut self) {
+    pub fn cancel_download(&mut self) {
         if let Some(download) = self.download.take() {
             download.cancel.store(true, Ordering::Relaxed);
         }
@@ -332,7 +332,7 @@ impl MapLibrary {
 
     /// Star or unstar a map. The library owns the stars; an open Choose Map
     /// gets a fresh copy.
-    pub(crate) fn set_favorite(&mut self, key: String, starred: bool) {
+    pub fn set_favorite(&mut self, key: String, starred: bool) {
         if starred {
             self.favorites.insert(key);
         } else {
@@ -341,7 +341,7 @@ impl MapLibrary {
     }
 
     /// Keep the stars for later runs.
-    pub(crate) fn save_favorites(&self, config: &crate::app::config::Config) {
+    pub fn save_favorites(&self, config: &crate::app::config::Config) {
         let Some(path) = favorites_path(config) else {
             return;
         };
@@ -360,7 +360,7 @@ impl MapLibrary {
     /// The stars from earlier runs, read as Choose Map opens; a missing or
     /// unreadable file stars nothing. A line is an online map's SHA-256 or
     /// another map's lower-case file name.
-    pub(crate) fn read_favorites(
+    pub fn read_favorites(
         &mut self,
         config: &crate::app::config::Config,
     ) -> std::collections::BTreeSet<String> {
@@ -383,7 +383,7 @@ impl MapLibrary {
     /// ([`crate::map::source::keep_received_map`]) and lists it in
     /// `catalog`: the library row for these bytes becomes the kept file's
     /// row, and a file that no row names yet gets one.
-    pub(crate) fn keep(
+    pub fn keep(
         &mut self,
         catalog: &mut ScenarioCatalog,
         maps_dir: &Path,
@@ -521,7 +521,7 @@ fn catalog_header(maps: &Maps, record_index: usize) -> Option<&[u8]> {
 }
 
 /// A bundled or downloadable map supplies its own preview bytes to the chooser.
-pub(crate) fn catalog_preview(
+pub fn catalog_preview(
     maps: &Maps,
     record_index: usize,
 ) -> Option<crate::map::preview::DecodedPreview> {
@@ -536,7 +536,7 @@ pub(crate) fn catalog_preview(
 /// briefing_text`): an online row's from its catalog header, which keeps the
 /// map's whole `[Basic]` section, a loose map's from its file and the active
 /// string table. The retail maps in mixfiles carry none.
-pub(crate) fn briefing(
+pub fn briefing(
     config: &crate::app::config::Config,
     maps: &Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -558,7 +558,7 @@ pub(crate) fn briefing(
         ),
         SkirmishScenarioSource::LooseMap(_) => {
             let path = crate::map::source::local_map_path(
-                crate::app::state::ra2_dir(config, process_assets)?,
+                crate::app::config::ra2_dir(config, process_assets)?,
                 &record.file_name,
             )
             .ok()?;
@@ -698,7 +698,7 @@ mod fetch {
 
     use anyhow::{Context, Result, bail, ensure};
 
-    use crate::app::shell_wol::lobby_get;
+    use crate::app::lobby_http::{gallery_categories_get, lobby_get};
 
     /// A curated library of a few hundred maps is a few MB.
     const MAX_CATALOG_BYTES: u64 = 32 * 1024 * 1024;
@@ -740,7 +740,7 @@ mod fetch {
         struct Feed {
             categories: std::collections::HashMap<String, Vec<String>>,
         }
-        let Some(answer) = crate::app::shell_wol::gallery_categories_get()? else {
+        let Some(answer) = gallery_categories_get()? else {
             return Ok(Default::default());
         };
         ensure!(
@@ -797,7 +797,7 @@ mod fetch {
         }
     }
 
-    #[cfg(all(test, tests_app))]
+    #[cfg(all(test, tests_app_leaf))]
     mod tests {
         use super::*;
 
@@ -813,7 +813,7 @@ mod fetch {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_leaf))]
 mod tests {
     use super::*;
     use base64::Engine;
