@@ -2,6 +2,10 @@
 layout: default
 title: "Optionaler Phobos-Sprengkopf-Selbstschaden"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optionaler Phobos-Sprengkopf-Selbstschaden

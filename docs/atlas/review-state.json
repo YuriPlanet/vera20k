@@ -1,7 +1,7 @@
 {
   "version": 2,
   "description": "Reviewed pages for the docs Atlas (docs/atlas/index.html). Keys are paths relative to docs/; status is todo, ok, issue, or fixed; ai and human record who reviewed the page and may both be true. hash is the file hash at review time. Replace this file with the atlas Save review file output.",
-  "generated": "2026-12-10",
+  "generated": "2026-12-11",
   "files": {
     "en/npatch.md": {
       "status": "ok",
@@ -512,6 +512,30 @@
       "note": "AI review after warhead decloaking moved into every build behind the Phobos switch, including the shield path",
       "hash": "af8ca6279bc6ac95689b753521c28d0e5179aee1094b288293f15530e8856e1e",
       "updated": "2026-12-10T01:56:06Z",
+      "ai": true,
+      "human": false
+    },
+    "en/phobos-allow-damage-on-self.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hooks, rule reads and VERA tests checked",
+      "hash": "3f14c416031207892e6544c85480981329a00c450b763d40d5da4d2541eb089e",
+      "updated": "2026-12-10T16:22:43Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-allow-damage-on-self.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hooks, rule reads and VERA tests checked",
+      "hash": "eefbd10cf85fbabd8fb47f3a707332a15139d98786fe0d07846af40fa889cbbb",
+      "updated": "2026-12-10T16:22:43Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-allow-damage-on-self.md": {
+      "status": "ok",
+      "note": "AI review: Phobos hooks, rule reads and VERA tests checked",
+      "hash": "906a2dc22e7c9e6ad633a88162608d1188152ce1805082d1ad0a20329001270f",
+      "updated": "2026-12-10T16:22:43Z",
       "ai": true,
       "human": false
     }

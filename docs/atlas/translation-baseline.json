@@ -509,8 +509,8 @@
     },
     "de/phobos-allow-damage-on-self.md": {
       "source": "en/phobos-allow-damage-on-self.md",
-      "sourceHash": "509ecb4449b4d6e2ac86155bc250398a733b58a04e69410caafe82918f78e75a",
-      "translationHash": "4605844474db490203e6d72d70e6de95bebb1d84dc993c1e11d465344cb1f6b6"
+      "sourceHash": "3f14c416031207892e6544c85480981329a00c450b763d40d5da4d2541eb089e",
+      "translationHash": "eefbd10cf85fbabd8fb47f3a707332a15139d98786fe0d07846af40fa889cbbb"
     },
     "de/phobos-attach-effect.md": {
       "source": "en/phobos-attach-effect.md",
@@ -1404,8 +1404,8 @@
     },
     "zh-CN/phobos-allow-damage-on-self.md": {
       "source": "en/phobos-allow-damage-on-self.md",
-      "sourceHash": "509ecb4449b4d6e2ac86155bc250398a733b58a04e69410caafe82918f78e75a",
-      "translationHash": "3b60fa8e962432f069e9f9f224a5e76f1279042ee98f724d5038296cfc153153"
+      "sourceHash": "3f14c416031207892e6544c85480981329a00c450b763d40d5da4d2541eb089e",
+      "translationHash": "906a2dc22e7c9e6ad633a88162608d1188152ce1805082d1ad0a20329001270f"
     },
     "zh-CN/phobos-attach-effect.md": {
       "source": "en/phobos-attach-effect.md",
