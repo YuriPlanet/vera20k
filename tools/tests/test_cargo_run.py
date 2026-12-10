@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -228,6 +229,19 @@ class CargoRunTests(unittest.TestCase):
         self.assertEqual(cargo_run.in_background(sorted, [2, 1])(), [1, 2])
         with self.assertRaises(ZeroDivisionError):
             cargo_run.in_background(divmod, 1, 0)()
+
+    def test_a_group_check_still_running_is_not_waited_for(self):
+        release = threading.Event()
+        wait = cargo_run.in_background(lambda: release.wait() and ['src/a.rs: tests_x'])
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            cargo_run.report_stale_groups(wait, block=False)
+        self.assertEqual(stderr.getvalue(), '')
+        release.set()
+        wait()  # finished now
+        with redirect_stderr(stderr):
+            cargo_run.report_stale_groups(wait, block=False)
+        self.assertIn('Test groups: 1 out of step', stderr.getvalue())
 
     def test_lock_excludes_other_process_and_releases_after_owner_exit(self):
         lock = self.root / 'build.lock'

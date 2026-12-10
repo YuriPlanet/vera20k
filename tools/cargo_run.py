@@ -362,12 +362,13 @@ def save_source_hashes(path: Path, hashes: dict, seen: set) -> None:
               file=sys.stderr, flush=True)
 
 
-def report_stale_groups(wait) -> None:
-    """Print what the advisory group check found; a check that fails only advises too."""
+def report_stale_groups(wait, block: bool = True) -> None:
+    """Print what the advisory group check found; a check that fails only advises too.
+    Without BLOCK, a check still running is left unreported rather than waited for."""
     if wait is None:
         return
     try:
-        stale = wait()
+        stale = wait(block)
     except Exception as error:
         print(f'Test groups: not checked ({error})', file=sys.stderr, flush=True)
         return
@@ -377,7 +378,8 @@ def report_stale_groups(wait) -> None:
 
 
 def in_background(function, *args):
-    """Start `function(*args)` on a daemon thread; the returned call waits for it."""
+    """Start `function(*args)` on a daemon thread. The returned call waits for it and
+    gives its value; called with False, it gives None while the work still runs."""
     outcome = {}
 
     def work():
@@ -389,8 +391,10 @@ def in_background(function, *args):
     thread = threading.Thread(target=work, daemon=True)
     thread.start()
 
-    def wait():
-        thread.join()
+    def wait(block: bool = True):
+        thread.join(None if block else 0)
+        if thread.is_alive():
+            return None
         if 'error' in outcome:
             raise outcome['error']
         return outcome['value']
@@ -889,14 +893,17 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                 with times.timing('cache retention'):
                     automatic_locked(root, store, policy, volumes)
         shared.close()
-        report_stale_groups(stale_groups)
+        failed = 0
         if record:
             with times.timing('tests'):
                 failed = run_recorded_tests(record)
-            if failed:
-                return failed
-            if source_identity(root, hashes) != before:
-                raise ValueError('Source changed during the tests; result is not a validation')
+        # The group check ran while Cargo built. A build that finished first, such
+        # as one with nothing to compile, does not wait for it.
+        report_stale_groups(stale_groups, block=False)
+        if failed:
+            return failed
+        if record and source_identity(root, hashes) != before:
+            raise ValueError('Source changed during the tests; result is not a validation')
     return 0
 
 
