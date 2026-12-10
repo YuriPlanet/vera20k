@@ -671,6 +671,22 @@ mod tests {
     }
 
     #[test]
+    fn refinery_normal_active_anim_joins_the_phobos_config_hash() {
+        let stock_plain = refinery_active_anim_rules(false, false).simulation_config_hash();
+        let stock_key = refinery_active_anim_rules(true, false).simulation_config_hash();
+        let phobos_plain = refinery_active_anim_rules(false, true).simulation_config_hash();
+        let phobos_key = refinery_active_anim_rules(true, true).simulation_config_hash();
+        assert_eq!(
+            stock_plain, stock_key,
+            "Phobos off: the unused key must not change an identity"
+        );
+        assert_ne!(
+            phobos_key, phobos_plain,
+            "Phobos plays it: the game is not the same one"
+        );
+    }
+
+    #[test]
     fn original_1176_storage_rows_drive_real_initial_and_update_slots() {
         let corpus: serde_json::Value = serde_json::from_str(crate::test_fixture::text(
             "tools/spatial_oracle/building_storage_animation.json",

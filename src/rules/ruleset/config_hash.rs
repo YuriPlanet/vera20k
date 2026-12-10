@@ -20,8 +20,8 @@ impl RuleSet {
     /// [`StateHasher`](crate::util::state_hasher::StateHasher).
     pub fn simulation_config_hash(&self) -> u64 {
         let mut hasher = crate::util::state_hasher::StateHasher::new();
-        // v35: Phobos `Refinery.UseNormalActiveAnim=` joins the building slots.
-        b"rules-simulation-config-v35".hash(&mut hasher);
+        // v34: Country starting-veterancy; optional extensions add domains below.
+        b"rules-simulation-config-v34".hash(&mut hasher);
         self.source_ini_hash.hash(&mut hasher);
         // Phobos' attack script actions read `[AITargetTypes]`; a stock game
         // has neither the section nor the actions, so it adds no tag.
@@ -2290,6 +2290,14 @@ impl RuleSet {
             .filter(|object| object.category == ObjectCategory::Building)
             .map(|object| (object.id.to_ascii_uppercase(), object))
             .collect::<BTreeMap<_, _>>();
+        // Phobos `Refinery.UseNormalActiveAnim=` changes the opening slots and
+        // the storage update, and ART is not part of `source_ini_hash`. Present,
+        // it adds a tag; absent, nothing is added, so older saves keep theirs.
+        let plays_refinery_normal = buildings.values().any(|object| {
+            self.art_registry
+                .resolve_metadata_entry(&object.id, &object.image)
+                .is_some_and(|entry| entry.refinery_use_normal_active_anim)
+        });
         for (name, object) in buildings {
             name.hash(hasher);
             object.powered.hash(hasher);
@@ -2303,9 +2311,6 @@ impl RuleSet {
                 .hash(hasher);
             entry.is_some_and(|e| e.is_anim_delayed_fire).hash(hasher);
             entry.is_some_and(|e| e.silo_damage).hash(hasher);
-            entry
-                .is_some_and(|e| e.refinery_use_normal_active_anim)
-                .hash(hasher);
             let mut slots = self
                 .art_registry
                 .resolve_metadata_entry(&object.id, &object.image)
@@ -2322,6 +2327,9 @@ impl RuleSet {
                 .unwrap_or_default();
             slots.sort_by_key(|config| config.native_slot);
             slots.hash(hasher);
+        }
+        if self.phobos() && plays_refinery_normal {
+            b"phobos-refinery-normal-active-anim-v1".hash(hasher);
         }
     }
 
