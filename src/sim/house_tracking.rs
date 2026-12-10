@@ -969,16 +969,22 @@ impl HouseTracking {
         self.force_values
     }
 
-    /// The on-map count of one type of `category` (`0x0049FAE0` on
-    /// `+0x5564`, `+0x5578`, `+0x558C` or `+0x5550`).
-    pub fn active_count(&self, category: EntityCategory, type_id: InternedId) -> i32 {
-        let counts = match category {
+    fn active_type_map(&self, category: EntityCategory) -> &BTreeMap<InternedId, i32> {
+        match category {
             EntityCategory::Unit => &self.active_unit_types,
             EntityCategory::Infantry => &self.active_infantry_types,
             EntityCategory::Aircraft => &self.active_aircraft_types,
             EntityCategory::Structure => &self.active_building_types,
-        };
-        counts.get(&type_id).copied().unwrap_or(0)
+        }
+    }
+
+    /// The on-map count of one type of `category` (`0x0049FAE0` on
+    /// `+0x5564`, `+0x5578`, `+0x558C` or `+0x5550`).
+    pub fn active_count(&self, category: EntityCategory, type_id: InternedId) -> i32 {
+        self.active_type_map(category)
+            .get(&type_id)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Iterate the retained on-map type counters for `category`. These are the
@@ -988,13 +994,9 @@ impl HouseTracking {
         &self,
         category: EntityCategory,
     ) -> impl Iterator<Item = (InternedId, i32)> + '_ {
-        let counts = match category {
-            EntityCategory::Unit => &self.active_unit_types,
-            EntityCategory::Infantry => &self.active_infantry_types,
-            EntityCategory::Aircraft => &self.active_aircraft_types,
-            EntityCategory::Structure => &self.active_building_types,
-        };
-        counts.iter().map(|(&type_id, &count)| (type_id, count))
+        self.active_type_map(category)
+            .iter()
+            .map(|(&type_id, &count)| (type_id, count))
     }
 
     /// The sum of the four on-map counters' totals (`CounterClass+0x10` of
