@@ -1935,6 +1935,25 @@ impl RuleSet {
                 b"phobos-alternate-flh5-v1".hash(&mut hasher);
                 alternate5.hash(&mut hasher);
             }
+            // Phobos' `AlternateFLHs` of an open-topped type, whose riders
+            // fire from them, where they answer apart from the stock five and
+            // `AlternateFLH5`: a later rules pass appended its ports again, or
+            // a key after `AlternateFLH5` added one. A game whose types read
+            // their ports once, with none after the sixth, keeps its identity.
+            let alternate_flhs = Self::by_upper_id(
+                self.object_list
+                    .iter()
+                    .filter(|object| object.open_topped)
+                    .filter_map(|object| {
+                        object
+                            .distinct_phobos_alternate_fire_flhs()
+                            .map(|ports| (&object.id, ports))
+                    }),
+            );
+            if !alternate_flhs.is_empty() {
+                b"phobos-alternate-flhs-v1".hash(&mut hasher);
+                alternate_flhs.hash(&mut hasher);
+            }
             let multi_turret = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
                 (object.extra_turret_count() > 0).then(|| {
                     (
@@ -2230,7 +2249,7 @@ impl RuleSet {
                     .collect::<Vec<_>>();
                 let ports = object.open_topped.then(|| {
                     (0..5)
-                        .map(|port| object.alternate_fire_flh(port))
+                        .map(|port| object.alternate_fire_flh(port, self.phobos))
                         .collect::<Vec<_>>()
                 });
                 let turret_offset =

@@ -10,13 +10,12 @@ support:
 
 # Phobos alternate FLH origins
 
-This feature is in every build. A game plays it when its rules or Art entries
-hold any Phobos alternate-FLH key, or when `[General] Phobos=yes` turns Phobos
-on; with Phobos off the original fire origin stays, with one exception listed
-under Residuals. The keys choose whether an alternate firing offset follows
-the turret or the hull, whether a Unit passenger may fire from its open-topped
-carrier's ports, an optional sixth port, and a per-burst extra-turret offset
-for unit types.
+This feature is in every build. A game plays it when Phobos reads one of the
+keys below from its rules or Art entries, or when `[General] Phobos=yes` turns
+Phobos on; with Phobos off the original fire origin stays. The keys choose
+whether an alternate firing offset follows the turret or the hull, whether a
+Unit passenger may fire from its open-topped carrier's ports, optional ports
+after the stock five, and a per-burst extra-turret offset for unit types.
 
 ```ini
 [General]                         ; rulesmd.ini
@@ -27,6 +26,7 @@ AlternateFLH.ApplyVehicle=no      ; boolean, default no
 AlternateFLH.OnTurret=            ; nullable boolean, unset uses [General]
 AlternateFLH.ApplyVehicle=        ; nullable boolean, unset uses [General]
 AlternateFLH5=100,20,0            ; optional sixth port
+AlternateFLH6=110,0,0             ; optional seventh port, and so on
 
 [UNIT]                            ; a VehicleType, Art section
 ExtraTurretCount=2                ; integer, default 0
@@ -36,11 +36,17 @@ BurstPerTurret=2                  ; integer, default 0
 ```
 
 Both per-type gates are nullable. An unset or empty value takes the `[General]`
-default; `yes` and `no` set it for that type. Reading any key above in either
-layer is a Phobos input and turns Phobos on for that game. `[General]
-Phobos=no` keeps this feature off, and the launch setting is the outer answer.
-A save, replay and every player in an online match carry the same parsed values
-with the rules.
+default; `yes` and `no` set it for that type. Any key above that Phobos finds
+in either layer is a Phobos input and turns Phobos on for that game; Phobos
+looks for `AlternateFLH6` and up only after a set `AlternateFLH5`, so they
+alone change nothing. `[General] Phobos=no` keeps this feature off, and the
+launch setting is the outer answer. A save, replay and every player in an
+online match carry the same parsed values with the rules.
+
+A save from an earlier VERA build has no Phobos port list (see below). Under
+Phobos it answers as it did: the five stock ports, then `AlternateFLH5`, then
+the zero FLH. With Phobos off its sixth passenger now fires from the zero FLH
+too, where those builds wrongly took `AlternateFLH5`.
 
 ## `AlternateFLH.OnTurret`
 
@@ -67,21 +73,36 @@ when its type is neither a building nor `Turret=yes`. That is Phobos'
 `GetFLHAbsoluteCoords` still testing `Turret || !isFoot`; no third key
 controls it. With Phobos off, VERA keeps the stock transform.
 
-## `AlternateFLH5`, the sixth port
+## `AlternateFLH0` and up, Phobos' port list
 
 The stock reader fills `AlternateFLH0` through `AlternateFLH4` for every type;
-each missing entry defaults to the first weapon's FLH, not zero.
-`AlternateFLH5=` is a separate optional entry: absent means there is no sixth
-port, while a present `0,0,0` is a real sixth port at the origin. Reading the
-key alone turns Phobos on. Phobos keeps reading `AlternateFLH6`,
-`AlternateFLH7` and up until the first missing key; VERA stops at
-`AlternateFLH5` (see Residuals).
+each missing entry defaults to the first weapon's FLH, not zero. Phobos reads
+those five keys again into a list of its own, with its own number parser,
+which also accepts `$`-prefixed and `h`-suffixed numbers and a space before a
+comma. It then keeps reading `AlternateFLH5`, `AlternateFLH6` and up, and the
+first of these that sets nothing ends the list: an absent key, an empty value,
+`<default>`, `none`, `<none>`, or text that is not three numbers. So
+`AlternateFLH6` is read only after a set `AlternateFLH5`, and a key after a
+gap is never read. A set `0,0,0` is a real port at the origin.
 
-An open-topped carrier maps cargo position `k` (one-based from the head) to
-port `k-1`. A sixth passenger therefore asks `AlternateFLH5`. In VERA a
-position past the sixth stays the stock zero FLH; under Phobos it takes
-`AlternateFLH6` and up when those keys were read. The sixth port follows the
-same turret/hull gate as ports zero through four.
+Every read of a type appends to the list. `ReadTypeData @ 0x00679A10` reads a
+type again on each later rules pass with the type's own section, such as a
+game mode or map that changes the type, and Phobos then reads its Art again.
+Phobos means its loop to overwrite a port it already holds, but its test,
+`AlternateFLHs.size() < i`, is never true, so the second read's ports follow
+the first read's, and so on. VERA does the same: a five-port carrier read
+twice gives its sixth passenger `AlternateFLH0` again. When the later pass
+also changes `Image=`, the first five ports keep the earlier Art section's
+values.
+
+With Phobos on, every port answers from this list, the first five included,
+and a port after its last entry is the zero FLH. An open-topped carrier maps
+cargo position `k` (one-based from the head of its cargo list) to port `k-1`,
+so a sixth passenger asks the sixth entry, which a single read fills from
+`AlternateFLH5`. These ports follow the same turret/hull gate as the first
+five, and mind-control links start from the first five. With Phobos off only
+the five stock ports exist, read anew by each pass, so every position after
+the fifth is the zero FLH whatever Art holds.
 
 ## `ExtraTurretCount`, `ExtraTurretOffsetN` and `BurstPerTurret`
 
@@ -113,9 +134,9 @@ enters the simulation config hash, and the selected offsets and
 
 The key is read from the **transport's** Art section, never from the
 passenger's. For a Unit passenger in an open-topped transport, `yes` lets it
-fire from the carrier's `AlternateFLH[k-1]`, where `k` is its one-based cargo
-position from the head. `no` (the default) falls back to the passenger's own
-weapon FLH.
+fire from the carrier's port `k-1` (see above), where `k` is its one-based
+position from the head of the cargo list. `no` (the default) falls back to the
+passenger's own weapon FLH.
 
 An Infantry passenger keeps the carrier port regardless of
 `AlternateFLH.ApplyVehicle`; the carrier's `AlternateFLH.OnTurret` still picks
@@ -154,8 +175,11 @@ is retained for `BurstPerTurret`; only the mirror reduces it to parity.
   `TurretOffset` and `ExtraTurretOffsets[turIdx]`.
 - `Ext/TechnoType/Body.cpp` always reads `AlternateFLH0` through
   `AlternateFLH4`, each defaulting to the primary weapon FLH, then keeps
-  reading `AlternateFLH5`, `AlternateFLH6` and up until the first missing key.
-  The GetFLH hook uses any entry it read.
+  reading `AlternateFLH5`, `AlternateFLH6` and up until a key sets nothing,
+  and appends them all to `AlternateFLHs` on every read of the type. The
+  GetFLH hook answers a negative index from that list, and zero past its end.
+- `ReadTypeData @ 0x00679A10` reads a type again on every later rules pass
+  with the type's own section.
 - `Ext/Techno/Body.Internal.cpp` is `GetFLHAbsoluteCoords`: it applies the
   turret matrix only when `allowOnTurret && (pType->Turret || !isFoot)`, and
   applies the selected multi-turret offset before that transform.
@@ -164,32 +188,22 @@ is retained for `BurstPerTurret`; only the mirror reduces it to parity.
 
 ## Where VERA20K owns it
 
-- `rules/weapon_offsets.rs` — the retained nullable ART fields, the optional
-  sixth port, the sparse extra-turret table and their getters.
+- `rules/weapon_offsets.rs` — the retained nullable ART fields, Phobos' port
+  list beside the stock five, the sparse extra-turret table and their getters.
 - `rules/object_type/queries.rs` — the TechnoType queries, including
-  `alternate_fire_flh_five()`, `extra_turret_count()`, `extra_turret_offset()`
-  and `burst_per_turret()`.
+  `alternate_fire_flh()`, `alternate_fire_flh_five()`,
+  `distinct_phobos_alternate_fire_flhs()`, `extra_turret_count()`,
+  `extra_turret_offset()` and `burst_per_turret()`.
 - `rules/native_processing/pass_techno.rs` — reads the unit multi-turret keys
   only for the Vehicle family.
 - `rules/ruleset/general.rs` — the `[General]` defaults and reads.
 - `rules/ruleset/config_hash.rs` — the global and per-type values in the
-  Phobos rules digest.
+  Phobos rules digest, with an open-topped type's port list where it answers
+  apart from the stock five and `AlternateFLH5`.
 - `util/flh_transform.rs` — the three-axis turret-offset transform shared by
   stock X offsets and Phobos `CoordStruct` offsets.
 - `sim/combat/fire_coord.rs` — the alternate-arm choice, hull-space facings,
-  sixth port, burst/turret selection, recursive open-topped carrier port and
-  the focused regressions.
-
-## Residuals
-
-- VERA reads the alternate ports only through `AlternateFLH5`. Phobos also
-  reads `AlternateFLH6` and up until the first missing key, so under Phobos a
-  seventh or later passenger of an open-topped carrier that takes the carrier
-  port (an Infantry passenger, or a Unit passenger when the carrier has
-  `AlternateFLH.ApplyVehicle=yes`) fires from those ports; in VERA it keeps
-  the stock zero FLH.
-- With Phobos off, VERA still answers port 5 from an authored `AlternateFLH5`,
-  for example for a sixth Infantry passenger of an open-topped carrier. Stock
-  gamemd has no sixth port and uses the zero FLH there. This needs `[General]
-  Phobos=no` or the launch setting off, since the key otherwise turns Phobos
-  on.
+  the Phobos ports, burst/turret selection, recursive open-topped carrier port
+  and the focused regressions.
+- `sim/snapshot/migration.rs` — converts an older save without Phobos' port
+  list.
