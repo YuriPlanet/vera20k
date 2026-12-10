@@ -7,7 +7,7 @@ Phobos 改变电脑方部署机动建造车、重设基地中心、放置建造�
 | `AIAutoDeployMCV=` | yes | 已拥有建造场的电脑方让机动建造车留在 Guard，不再部署（`UnitClass_Mission_Guard_AIAutoDeployMCV @ 0x740A11`，`NumConYards > 0` 时跳过 `0x740A50`）。 |
 | `AISetBaseCenter=` | yes | 设为 `no` 时，拥有一个以上建造场的电脑方再部署时不写基地中心、不重跑 `RefreshBuildOptionsAfterDeploy`、不重新集结（`UnitClass_TryToDeploy_AISetBaseCenter @ 0x739889`，`NumConYards > 1` 时跳过 `0x73992B`）。 |
 | `AIBiasSpawnCell=` | no | 拥有一个以上建造场的电脑方把基地中心改到离出生点最近的存活建造场（`HouseClass_AIHouseUpdate_CheckAIBaseCenter @ 0x4FD538`）。单人战役忽略；距离平方超过 131072 的建造场不改变中心。 |
-| `AIForbidConYard=` | no | 该方不再放置 `ConstructionYard=yes` 建筑：节点被标记为已放置且不再重试，建造失败（`0x42EB8E`、`0x4451F8`），计划继续执行下一步。电脑方因此也不再维修建造场。 |
+| `AIForbidConYard=` | no | 该方不再放置 `ConstructionYard=yes` 建筑：节点被标记为已放置且不再重试，建造失败（`0x42EB8E`、`0x4451F8`），计划继续执行下一步。电脑方因此也不再维修建造场（`0x00450630` 的自动维修起点 `0x004506B2` 被跳过；低信用出售仍会发生）。 |
 | `AINodeWallsOnly=` | no | 电脑方只在起点格属于同类型围墙基地节点时才自动连接该方向的围墙（`0x5885D1`、`0x5887C1`）。 |
 | `AICleanWallNode=` | no | 八格邻域内没有 `ProtectWithWall=yes` 建筑的围墙被拒绝放置，其围墙节点被移除（`0x4451F8`，失败路径 `0x4454E6`）。 |
 

@@ -963,3 +963,78 @@ fn a_wall_run_starts_only_from_a_base_node() {
         (20, 20)
     ));
 }
+
+/// Phobos `[AI] AIForbidConYard=yes`: the computer leaves its Construction
+/// Yard unrepaired. `BuildingClass::UpdateRepairAndPower` starts no auto
+/// repair for it (`0x004506B2`), while another damaged building still starts
+/// one.
+#[test]
+fn ai_forbid_con_yard_leaves_the_yard_unrepaired() {
+    let rules = RuleSet::from_ini_with_fixed_art_for_test(
+        &IniFile::from_str(
+            "[General]\nRepairStep=4\n[AI]\nAIForbidConYard=yes\n\
+             [InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n\
+             [BuildingTypes]\n0=YARD\n1=PLAIN\n\
+             [YARD]\nConstructionYard=yes\nStrength=1000\nCost=3000\n\
+             ClickRepairable=yes\nRepairable=yes\n\
+             [PLAIN]\nStrength=1000\nCost=800\nClickRepairable=yes\nRepairable=yes\n",
+        ),
+        &IniFile::from_str("[YARD]\nFoundation=4x4\n[PLAIN]\nFoundation=2x2\n"),
+    )
+    .unwrap();
+    assert!(rules.general.ai_forbid_con_yard);
+    let mut sim = Simulation::new();
+    let owner = sim.interner.intern("AIHouse");
+    let mut house = HouseState::new(owner, 0, None, false, 10_000, 10);
+    house.set_current_iq_for_test(4);
+    sim.houses.register(house);
+    for (id, name) in [(1u64, "YARD"), (2u64, "PLAIN")] {
+        let kind = sim.interner.intern(name);
+        let mut building = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+            id,
+            12,
+            12,
+            0,
+            0,
+            owner,
+            crate::sim::combat::Health::new(500),
+            kind,
+            crate::map::entities::EntityCategory::Structure,
+            0,
+            5,
+            false,
+        );
+        building
+            .seldom
+            .ai_sell_repair
+            .set_ai_repairable_for_test(true);
+        sim.substrate.entities.insert(building);
+    }
+    sim.update_repair_and_power(
+        &rules,
+        1,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let yard = sim.substrate.entities.get(1).unwrap();
+    assert!(
+        !yard.building.repairing.is_on(),
+        "the yard stays unrepaired"
+    );
+    assert!(
+        !sim.houses[&owner].repair_start_latch(),
+        "and no auto repair is latched for it"
+    );
+
+    sim.update_repair_and_power(
+        &rules,
+        2,
+        None,
+        &mut crate::sim::world::FrameEffects::default(),
+    );
+    let plain = sim.substrate.entities.get(2).unwrap();
+    assert!(
+        plain.building.repairing.is_on(),
+        "another damaged building still starts its repair"
+    );
+}
