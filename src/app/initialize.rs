@@ -1399,6 +1399,8 @@ impl App {
                                 center_pause_menu_background: false,
                                 show_power_plant_enhancer_range: phobos_client
                                     .show_power_plant_enhancer_range,
+                                show_weeds_counter: phobos_client.show_weeds_counter,
+                                weeds_counter_ui: Default::default(),
                                 placement_preview_art: Default::default(),
                                 sw_sidebar: crate::app::presentation::sw_sidebar::SwSidebarState {
                                     required_significance: phobos_client

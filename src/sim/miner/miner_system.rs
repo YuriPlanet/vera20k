@@ -867,6 +867,7 @@ fn harvest_looking(
                     super::ore_scan::HarvesterKey::LongScan,
                     rules.tiberium_long_scan(),
                 ));
+                let field = harvest_field(interner, snap.type_id, rules);
                 match search_for_tiberium(
                     playfield_bounds,
                     playfield_size_height,
@@ -887,6 +888,7 @@ fn harvest_looking(
                     ares_firestorm,
                     rules,
                     overlay_registry,
+                    field,
                     id,
                     range,
                 )? {
@@ -1093,9 +1095,32 @@ fn arm_stage(substrate: &mut ObjectSubstrate, id: u64, now: u32, rate: u32) {
         .restart_native_stage(id, 0, now as i32, rate as i32);
 }
 
-/// `HarvesterLoadRate=` as the StageClass rate (Rules+0x1520).
-fn load_rate(rules: &RuleSet) -> u32 {
-    rules.general.harvester_load_rate as u32
+/// `HarvesterLoadRate=` as the StageClass rate (Rules+0x1520). A Weeder's
+/// weed arm arms the same stage at three times that (`0x0073D4F4`).
+fn load_rate(field: super::ore_scan::HarvestField, rules: &RuleSet) -> u32 {
+    let rate = rules.general.harvester_load_rate.max(0) as u32;
+    if field == super::ore_scan::HarvestField::Weed {
+        rate.saturating_mul(3)
+    } else {
+        rate
+    }
+}
+
+/// The resource arm a miner works: a `Weeder=` type reads weeds at three
+/// times the stage rate (`0x0073D4F4`), every other `Harvester=` type ore.
+fn harvest_field(
+    interner: &StringInterner,
+    type_id: InternedId,
+    rules: &RuleSet,
+) -> super::ore_scan::HarvestField {
+    if interner
+        .object_type(type_id, rules)
+        .is_some_and(|object| object.weeder)
+    {
+        super::ore_scan::HarvestField::Weed
+    } else {
+        super::ore_scan::HarvestField::Ore
+    }
 }
 
 /// `UnitClass::Mission_Harvest @ 0x0073E5E0` state 1 (HARVESTING),
@@ -1148,12 +1173,13 @@ fn harvest_cutting(
         at = match at {
             CuttingAt::Enter => {
                 let now = session.binary_frame();
+                let field = harvest_field(interner, snap.type_id, rules);
                 if substrate
                     .entities
                     .stage(id)
                     .is_some_and(|stage| stage.rate() == 0)
                 {
-                    arm_stage(&mut *substrate, id, now, load_rate(rules));
+                    arm_stage(&mut *substrate, id, now, load_rate(field, rules));
                 }
                 if substrate
                     .entities
@@ -1209,6 +1235,7 @@ fn harvest_cutting(
                         ares_firestorm,
                         rules,
                         overlay_registry,
+                        field,
                         id,
                         range,
                     )?;
@@ -1237,6 +1264,7 @@ fn harvest_cutting(
                     ares_firestorm,
                     rules,
                     overlay_registry,
+                    field,
                     id,
                     range,
                 )? {
@@ -1379,12 +1407,19 @@ fn harvest_ore_tick(
         return Ok(true);
     }
     let cell = (snap.rx, snap.ry);
-    let harvester = interner
-        .object_type(snap.type_id, rules)
-        .is_some_and(|object| object.harvester);
-    if !harvester
+    let object = interner.object_type(snap.type_id, rules);
+    let weeder = object.is_some_and(|object| object.weeder);
+    let harvester = object.is_some_and(|object| object.harvester);
+    // `0x0073E62F`: a type with neither arm answers non-harvester; the
+    // Weeder arm is the stock-dormant `0x0073E9A0` test Phobos clears.
+    if (!harvester && !weeder)
         || snap.miner.is_full()
-        || !super::ore_scan::cell_is_tiberium_land(
+        || !super::ore_scan::cell_has_harvest_field(
+            if weeder {
+                super::ore_scan::HarvestField::Weed
+            } else {
+                super::ore_scan::HarvestField::Ore
+            },
             resolved_terrain.as_ref(),
             overlay_grid.as_ref(),
             overlay_registry,
@@ -1393,6 +1428,34 @@ fn harvest_ore_tick(
     {
         arm_stage(&mut *substrate, id, now, 0);
         return Ok(false);
+    }
+    if weeder {
+        // `0x0073D4A6..0x0073D570`: `Reduce_Weed` only redraws the vein
+        // field, then one bale is added, and a second when the hold is still
+        // below full. No Tiberium reduction and no resource value: the
+        // house store counts bales through `GiveWeed`.
+        let remaining = snap
+            .miner
+            .capacity_bales
+            .saturating_sub(snap.miner.cargo.len() as u16);
+        let amount = remaining.min(2);
+        if amount > 0 {
+            snap.miner.add_bales(
+                CargoBale {
+                    tiberium_type: crate::rules::tiberium_type::TiberiumTypeId(0),
+                    resource_type: super::ResourceType::Ore,
+                    value: 0,
+                },
+                amount,
+            );
+        }
+        arm_stage(
+            &mut *substrate,
+            id,
+            now,
+            load_rate(super::ore_scan::HarvestField::Weed, rules),
+        );
+        return Ok(amount > 0);
     }
     let request = snap
         .miner
@@ -1418,7 +1481,12 @@ fn harvest_ore_tick(
         return Ok(false);
     };
     snap.miner.add_bales(bale, reduction.removed_amount);
-    arm_stage(&mut *substrate, id, now, load_rate(rules));
+    arm_stage(
+        &mut *substrate,
+        id,
+        now,
+        load_rate(super::ore_scan::HarvestField::Ore, rules),
+    );
     Ok(true)
 }
 

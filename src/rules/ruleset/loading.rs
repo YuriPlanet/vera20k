@@ -1678,6 +1678,18 @@ impl RuleSet {
                 })
             })
             .collect();
+        let side_weeds_counter: Vec<crate::rules::phobos_weeds_counter::WeedsCounterSideSettings> =
+            country_side_registry
+                .side_ids
+                .iter()
+                .map(|name| {
+                    ini.section(name)
+                    .map(
+                        crate::rules::phobos_weeds_counter::WeedsCounterSideSettings::from_section,
+                    )
+                    .unwrap_or_default()
+                })
+                .collect();
         let sw_sidebar = crate::rules::phobos_sw_sidebar::SuperWeaponSidebarGlobals::from_ini(ini);
         #[cfg(feature = "phobos")]
         let selection_flash =
@@ -2093,6 +2105,7 @@ impl RuleSet {
             ),
             #[cfg(feature = "phobos")]
             side_gdi_positions,
+            side_weeds_counter,
             sw_sidebar,
             #[cfg(feature = "phobos")]
             selection_flash,

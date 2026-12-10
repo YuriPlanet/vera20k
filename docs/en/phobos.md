@@ -83,6 +83,7 @@ Supported extensions:
 - [Custom gather animations](phobos-harvester-gather-animations.md)
 - [Ore-stage animation hiding](phobos-hide-if-no-ore-threshold.md)
 - [Refinery active animations](phobos-refinery-active-anims.md) (`Refinery.UseNormalActiveAnim` fills the ordinary building slots)
+- [Veinholes and weeds](phobos-veins-weeds.md) (`Weeder=` harvesting and storage, the sidebar weed total, `UseWeeds` Supers)
 - [RevealToAll radius](phobos-reveal-to-all-radius.md) (`RevealToAll.Radius` sets the radius its reveal shows)
 - [Carryall pickup voice](phobos-voice-pickup.md) (`VoicePickup` replaces VoiceMove when a carryall lifts a vehicle)
 - [Superweapon techno gates](phobos-superweapon-technos.md)

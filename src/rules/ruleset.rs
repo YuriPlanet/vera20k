@@ -869,6 +869,9 @@ pub struct RuleSet {
     side_extensions: Vec<crate::rules::ares_side_extension::AresSideExtension>,
     /// Uppercase side identity -> source-order index.
     side_indices: HashMap<String, SideIdx>,
+    /// Phobos `[SOME SIDE] Sidebar.WeedsCounter.*`, in `[Sides]` order: the
+    /// offset and single nullable colour of the sidebar weed total.
+    side_weeds_counter: Vec<crate::rules::phobos_weeds_counter::WeedsCounterSideSettings>,
     /// Phobos `[SOMESIDE] Sidebar.GDIPositions=`, in `[Sides]` order.
     /// The first side defaults to GDI positions; all others default to the
     /// NOD table. Unlike SideExt+88 this is read in stock games too.

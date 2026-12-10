@@ -155,6 +155,7 @@ pub mod phobos_power_plant_enhancer;
 #[cfg(feature = "phobos")]
 pub mod phobos_selection_flash;
 pub mod phobos_sw_sidebar;
+pub mod phobos_weeds_counter;
 #[cfg(feature = "phobos")]
 pub mod phobos_warhead_anim;
 pub mod phobos_radiation;

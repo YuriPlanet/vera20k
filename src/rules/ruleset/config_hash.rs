@@ -386,6 +386,8 @@ impl RuleSet {
             self.side_gdi_positions.hash(&mut hasher);
         }
         if self.phobos {
+            b"phobos-sidebar-weeds-counter-v1".hash(&mut hasher);
+            self.side_weeds_counter.hash(&mut hasher);
             b"phobos-radiation-types-v1".hash(&mut hasher);
             self.radiation.radiation_types.hash(&mut hasher);
             // The remaining global radiation values have no catalog entry of

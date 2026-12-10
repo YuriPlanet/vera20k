@@ -101,6 +101,8 @@ mod targeting;
 pub(crate) mod unit_delivery;
 #[cfg(all(test, tests_sim_superweapon))]
 mod view_admission_tests;
+#[cfg(all(test, tests_sim_superweapon))]
+mod weed_charge_tests;
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
@@ -2104,6 +2106,53 @@ pub fn superweapon_views_for_owner(
     views
 }
 
+/// The decision `SuperClass_AI_UseWeeds` (hook `0x6CBD2C`) makes on one visit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WeedChargeStep {
+    /// The Super is (or just became) ready.
+    pub ready: bool,
+    /// This visit consumed `UseWeeds.Amount` from the House store.
+    pub consumed: bool,
+    /// Frames the readiness timer should hold this visit.
+    pub timer_left: i32,
+}
+
+/// Phobos `SuperClass_AI_UseWeeds`: enough weeds consume one charge and are
+/// ready; otherwise the timer only stages the building's animation at 15
+/// frames once the store reaches `ReadinessAnimationPercentage`, or 915 frames
+/// (past the 60-second animation threshold) below it.
+pub(crate) fn weed_charge_step(
+    total: i64,
+    amount: i32,
+    readiness_percentage: f64,
+    already_ready: bool,
+) -> WeedChargeStep {
+    if already_ready {
+        return WeedChargeStep {
+            ready: true,
+            consumed: false,
+            timer_left: 0,
+        };
+    }
+    if amount > 0 && total >= i64::from(amount) {
+        return WeedChargeStep {
+            ready: true,
+            consumed: true,
+            timer_left: 0,
+        };
+    }
+    let threshold = readiness_percentage * f64::from(amount.max(0));
+    WeedChargeStep {
+        ready: false,
+        consumed: false,
+        timer_left: if amount > 0 && total as f64 >= threshold {
+            15
+        } else {
+            915
+        },
+    }
+}
+
 /// House4F8E28..4F8E84: each existing stock Super's AI6CBCA0, in type
 /// registry order, after this House's power/teams/EVA and before its defeat.
 /// Hold/revoke50AF10 and grant50B1D0 have their own reached caller phases.
@@ -2126,6 +2175,58 @@ pub(crate) fn tick_house_superweapon_instances(
         };
         // An exact-name hit in the rules' map for the order's own name.
         let sw = rules.super_weapon(name);
+        // Phobos `SuperClass_AI_UseWeeds` (hook 0x6CBD2C): a weed-charged
+        // Super never follows its recharge timer. Each AI visit starts the
+        // timer at 0 when the owner holds enough weeds (consuming them once),
+        // or at 15 / 915 frames only so the building's readiness animation
+        // changes; readiness itself comes from the store.
+        if let Some(sw) = sw
+            && sw.use_weeds
+        {
+            let amount = sw
+                .use_weeds_amount
+                .unwrap_or(rules.general.weed_capacity)
+                .max(0);
+            let (ready, consumed) = {
+                let Some(house) = sim.houses.get_mut(&owner) else {
+                    continue;
+                };
+                let total = house.economy().weed_storage_total();
+                let Some(instance) = sim.super_weapons.instance_mut(&owner, &type_id) else {
+                    continue;
+                };
+                let step = weed_charge_step(
+                    total,
+                    amount,
+                    sw.use_weeds_readiness_animation_percentage,
+                    instance.is_ready,
+                );
+                if step.consumed {
+                    house.economy_mut().take_weed(amount);
+                }
+                instance.is_ready = step.ready;
+                instance.charge_start_tick = current_frame as i32;
+                instance.charge_duration = 0;
+                instance
+                    .store_charge_timer(CdTimer::started(current_frame as i32, step.timer_left));
+                if step.ready && step.consumed {
+                    instance.mark_ready(current_frame);
+                }
+                (step.ready, step.consumed)
+            };
+            if consumed {
+                sim.sound_events.emit(SimSoundEvent::SuperWeaponReady {
+                    owner,
+                    sw_type: type_id,
+                });
+            }
+            if ready {
+                // Native returns through the charged exit; the ordinary
+                // ReadyFrame/EVA tail below is not reached for a weed Super.
+                continue;
+            }
+            continue;
+        }
         let (fade, ready, drain_ended) = {
             let instance = sim
                 .super_weapons

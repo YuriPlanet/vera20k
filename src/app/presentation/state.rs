@@ -235,6 +235,11 @@ pub(crate) struct MatchPresentationState {
     /// Phobos `[Phobos] ShowPowerPlantEnhancerRange` (source default false):
     /// the client half of the placement-time enhancer ring switch.
     pub(crate) show_power_plant_enhancer_range: bool,
+    /// Phobos `[Phobos] ShowWeedsCounter` (source default true): the client
+    /// half of the sidebar weed total.
+    pub(crate) show_weeds_counter: bool,
+    /// Phobos `uimd.ini [Sidebar] WeedsCounter.*` for this match.
+    pub(crate) weeds_counter_ui: crate::rules::phobos_weeds_counter::WeedsCounterUi,
     /// Phobos placement preview SHP cache for the current placing type. A
     /// `RefCell`: the placement-preview draw fills it over the shared match.
     pub(crate) placement_preview_art:

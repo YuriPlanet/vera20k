@@ -92,6 +92,7 @@ pub(crate) fn fallback_map_load_result() -> init::MapLoadResult {
             sidebar_chrome: None,
             match_layout_ini: None,
             sw_sidebar_ui: crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi::default(),
+            weeds_counter_ui: crate::rules::phobos_weeds_counter::WeedsCounterUi::default(),
             center_pause_menu_background: false,
             sw_sidebar_art: None,
             outcome_banner_side_art: None,
@@ -261,6 +262,7 @@ pub(crate) fn install_world_presentation(
     );
     match_state.match_presentation.center_pause_menu_background =
         assets.center_pause_menu_background;
+    match_state.match_presentation.weeds_counter_ui = assets.weeds_counter_ui;
     match_state.match_presentation.sw_sidebar_art = assets.sw_sidebar_art;
     let significance = match_state
         .match_presentation

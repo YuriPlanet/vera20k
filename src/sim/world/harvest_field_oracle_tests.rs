@@ -514,6 +514,7 @@ fn scan_for_tiberium_matches_the_original_ring_scan() {
             &s.sim.ares_firestorm,
             &s.rules,
             Some(registry()),
+            crate::sim::miner::ore_scan::HarvestField::Ore,
             s.miner,
             input["range"].as_i64().unwrap() as i32,
         )
@@ -721,6 +722,7 @@ fn campaign_player_scan_rejects_unexplored_ore() {
             &scene.sim.ares_firestorm,
             &scene.rules,
             Some(registry()),
+            crate::sim::miner::ore_scan::HarvestField::Ore,
             scene.miner,
             6,
         )
