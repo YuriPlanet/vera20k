@@ -17,7 +17,7 @@ pub(crate) mod ore_scan;
 mod refinery_dock;
 mod store;
 pub(crate) use refinery_dock::UnloadImage;
-pub(crate) use store::MinerStore;
+pub use store::MinerStore;
 
 #[cfg(all(test, tests_sim_h_o))]
 #[path = "outbound_drive_tests.rs"]
@@ -343,7 +343,7 @@ impl Miner {
 
     /// Install a fixture's hold.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_cargo_for_test(&mut self, cargo: Vec<CargoBale>) {
+    pub fn set_cargo_for_test(&mut self, cargo: Vec<CargoBale>) {
         self.cargo = cargo;
     }
 

@@ -7,10 +7,10 @@
 //! cash, and `Added_To_Game @ 0x00502B83` merges a building's store
 //! (`+0x33C`) that nothing filled either. The `Weeder=` deposit
 //! (`0x004F9700`, called at `0x0073E48E`) writes the separate store
-//! `+0x314`, which is not ported. Raw native Save/Load preserves these
-//! slots, so the empty-store boundary does not extend to arbitrary native
-//! saves. The tools/house_money_oracle.py controls supply an empty store and
-//! a finite native HouseType `IncomeMult`.
+//! `+0x314`, kept here as [`Economy::give_weed`]. Raw native Save/Load
+//! preserves these slots, so the empty-store boundary does not extend to
+//! arbitrary native saves. The tools/house_money_oracle.py controls supply an
+//! empty store and a finite native HouseType `IncomeMult`.
 //!
 //! Ares fills those stores (`Refinery.UseStorage`, Ares
 //! `HouseClass_GiveTiberium_Storage @ 10024290`), so the wallet keeps them
@@ -47,6 +47,14 @@ pub struct Economy {
     /// Ares fills; empty unless the money takes its Ares form.
     #[serde(default)]
     storage: AresTiberiumStorage,
+    /// House `+0x314`: the weed store shared by the House's `Weeder=`
+    /// buildings. `HouseClass::GiveWeed @ 0x004F9700` fills one request's
+    /// slot one unit at a time until the total reaches `[General]
+    /// WeedCapacity=` (Rules `+0x17D0`); a Weeder building's Tiberium pips
+    /// read the total through `GetWeedStoragePercentage @ 0x004F9750`.
+    /// Retail defines no `Weeder=` building, so the store stays empty there.
+    #[serde(default)]
+    weed_storage: [i64; 4],
 }
 
 impl Economy {
@@ -61,7 +69,52 @@ impl Economy {
             spent_credits: 0,
             score: 0,
             storage: AresTiberiumStorage::new(),
+            weed_storage: [0; 4],
         }
+    }
+
+    /// The total in House `+0x314`, the sum `StorageClass::GetTotalAmount
+    /// @ 0x006C9650` gives `GetWeedStoragePercentage`.
+    pub fn weed_storage_total(&self) -> i64 {
+        self.weed_storage
+            .iter()
+            .copied()
+            .fold(0_i64, i64::saturating_add)
+    }
+
+    /// `HouseClass::GetWeedStoragePercentage @ 0x004F9750`: total over
+    /// `[General] WeedCapacity=`, with an empty store answering zero. Native
+    /// divides by the signed capacity as written; a zero or negative capacity
+    /// is clamped to zero here so custom data cannot make the HUD read a
+    /// non-finite value.
+    pub fn weed_storage_percentage(&self, capacity: i32) -> f64 {
+        let total = self.weed_storage_total();
+        if total == 0 || capacity <= 0 {
+            0.0
+        } else {
+            total as f64 / f64::from(capacity)
+        }
+    }
+
+    /// `HouseClass::GiveWeed @ 0x004F9700`: add `amount` units of `slot` until
+    /// the House's weed total reaches `capacity`. The native loop adds one
+    /// unit at a time and stops when the capacity is met; integer amounts
+    /// make `min(amount, free)` the same result. A non-positive amount,
+    /// capacity or slot index adds nothing.
+    pub fn give_weed(&mut self, amount: i32, slot: usize, capacity: i32) {
+        if amount <= 0 || capacity <= 0 {
+            return;
+        }
+        let total = self.weed_storage_total();
+        let free = i64::from(capacity).saturating_sub(total).max(0);
+        let add = i64::from(amount).min(free);
+        if add == 0 {
+            return;
+        }
+        let Some(stored) = self.weed_storage.get_mut(slot) else {
+            return;
+        };
+        *stored = stored.saturating_add(add);
     }
 
     /// Ares' tiberium storage (`sim::ares_tiberium_storage`), empty unless
@@ -225,6 +278,25 @@ impl Economy {
     }
 }
 
+impl crate::sim::world::Simulation {
+    /// A Wasm module's `SetScore` action: house `owner`'s score takes
+    /// `score` (`Economy::set_score`). A house that is gone keeps none.
+    pub fn set_house_score(&mut self, owner: crate::sim::intern::InternedId, score: i32) {
+        if let Some(house) = self.houses.get_mut(&owner) {
+            house.economy_mut().set_score(score);
+        }
+    }
+
+    /// A Wasm module's `AddScore` action: `points` more on house `owner`'s
+    /// score, wrapping as the kill and capture awards add
+    /// (`Economy::add_score`).
+    pub fn add_house_score(&mut self, owner: crate::sim::intern::InternedId, points: i32) {
+        if let Some(house) = self.houses.get_mut(&owner) {
+            house.economy_mut().add_score(points);
+        }
+    }
+}
+
 #[cfg(all(test, tests_sim_c_g))]
 mod tests {
     use super::*;
@@ -340,5 +412,40 @@ mod tests {
                 row["name"]
             );
         }
+    }
+
+    /// `GiveWeed` (`0x004F9700`) adds a request's slot one unit at a time
+    /// until `WeedCapacity` is met; `GetWeedStoragePercentage` (`0x004F9750`)
+    /// divides that total by the capacity and answers zero for an empty store.
+    #[test]
+    fn give_weed_caps_the_house_store_and_reports_its_percentage() {
+        let mut wallet = Economy::new(0);
+        wallet.give_weed(10, 0, 56);
+        assert_eq!(wallet.weed_storage_total(), 10);
+        assert_eq!(wallet.weed_storage_percentage(56), 10.0 / 56.0);
+
+        // A second request fills its slot only up to the remaining free
+        // capacity; the excess is lost, as the native loop stops at the cap.
+        wallet.give_weed(50, 1, 56);
+        assert_eq!(wallet.weed_storage_total(), 56);
+        assert_eq!(wallet.weed_storage[0], 10);
+        assert_eq!(wallet.weed_storage[1], 46);
+        assert_eq!(wallet.weed_storage_percentage(56), 1.0);
+
+        // A full store, a non-positive request, a bad slot or capacity add
+        // nothing.
+        wallet.give_weed(1, 2, 56);
+        wallet.give_weed(0, 0, 56);
+        wallet.give_weed(-5, 0, 56);
+        wallet.give_weed(3, 4, 56);
+        assert_eq!(wallet.weed_storage_total(), 56);
+
+        let mut zero = Economy::new(0);
+        zero.give_weed(5, 0, 0);
+        assert_eq!(zero.weed_storage_total(), 0);
+
+        let empty = Economy::new(0);
+        assert_eq!(empty.weed_storage_percentage(0), 0.0);
+        assert_eq!(empty.weed_storage_percentage(-1), 0.0);
     }
 }

@@ -39,7 +39,7 @@ impl ScenarioCountdown {
 impl ScenarioSession {
     /// gamemd.exe FUN_004c6180 @0x004C6180, 4C61B4..4C61DD, stores the
     /// signed remainder even when the countdown is stopped.
-    pub(crate) fn campaign_countdown_frames(&self) -> i32 {
+    pub fn campaign_countdown_frames(&self) -> i32 {
         self.scenario_countdown
             .timer
             .remaining(self.binary_frame as i32)

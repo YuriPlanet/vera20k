@@ -546,7 +546,7 @@ fn crate_predicates_match_all_original_controls_and_registration_classes() {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.session,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 &sim.power_states,

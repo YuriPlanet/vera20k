@@ -82,6 +82,18 @@ pub(crate) fn entity_layer(
     {
         return DisplayLayer::GROUND;
     }
+    if kind == Some(LocomotorKind::Jumpjet)
+        && rules.is_some_and(|(rules, _)| rules.phobos())
+        && entity
+            .locomotor
+            .as_ref()
+            .and_then(|l| l.jumpjet_runtime())
+            .is_some_and(|runtime| !runtime.params().allow_layer_deviation())
+    {
+        // Phobos `In_Which_Layer` hook: cruise height becomes INT32_MAX, so
+        // every airborne height stays in Air.
+        return DisplayLayer::AIR;
+    }
     let cruise_height = if kind == Some(LocomotorKind::Jumpjet) {
         entity
             .locomotor
@@ -504,7 +516,9 @@ impl Simulation {
     }
 }
 
-pub(crate) fn entity_display_layer(
+/// The display layer object `id` draws on, as the display registry files
+/// it; `None` for no such object.
+pub fn entity_display_layer(
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,
     terrain: Option<&ResolvedTerrainGrid>,

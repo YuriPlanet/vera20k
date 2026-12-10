@@ -49,7 +49,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -636,7 +636,7 @@ impl Simulation {
             &self.terrain_objects,
             &self.session,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             self.map.resolved_terrain.as_ref(),
@@ -703,7 +703,7 @@ impl Simulation {
                             &self.house_alliances,
                             &mut self.lifecycle_test_events,
                             &mut self.sound_events,
-                            &self.team_script_vm,
+                            &*self.team_script_vm,
                             &self.houses,
                             self.map.zone_grid.as_ref(),
                             &self.map.path_grid,
@@ -761,7 +761,7 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &self.active_wave_links,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 &self.map,
                 &self.power_states,
@@ -919,7 +919,7 @@ fn approach_infantry_deploy_arm(
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     power_states: &PowerStates,
@@ -1501,7 +1501,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,
@@ -1688,7 +1688,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,
@@ -1791,16 +1791,8 @@ impl Simulation {
                         NativeCellQuery::canonical(self.map.resolved_terrain.as_ref().unwrap())
                             .lookup_world(x, y);
                     // The empty coordinate is the origin.
-                    Self::place_infantry_spot_in_cell(
-                        &self.interner,
-                        &mut self.scenario_rng,
-                        &self.substrate,
-                        &self.map.resolved_terrain,
-                        rules,
-                        cell,
-                        own,
-                    )?
-                    .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 })
+                    self.place_infantry_spot_in_cell(rules, cell, own)?
+                        .unwrap_or(DriveCoord { x: 0, y: 0, z: 0 })
                 } else {
                     DriveCoord::from(cell_center(radial.into(), 0))
                 };
@@ -1994,7 +1986,7 @@ impl Simulation {
                     playfield_bounds,
                     &self.substrate.entities,
                     &self.interner,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     self.map.resolved_terrain.as_ref(),
@@ -2034,7 +2026,7 @@ impl Simulation {
                     playfield_bounds,
                     &self.substrate.entities,
                     &self.interner,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     self.map.resolved_terrain.as_ref(),
@@ -2137,7 +2129,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,
@@ -2244,7 +2236,7 @@ fn approach_nav_center(
 /// When the mover's cell centre lies at most 384 (`0x007E9240`) from the
 /// Target's cell centre (the same cell or a neighbour), it asks for the
 /// spot in its own cell that the Target's coordinate `target_center`
-/// prefers ([`Self::place_infantry_spot_in_cell`]). A spot strictly nearer
+/// prefers ([`super::bump_crush::place_infantry_spot_in_cell`]). A spot strictly nearer
 /// the Target's cell centre becomes its Locomotor's immediate destination
 /// ([`Self::foot_force_immediate_destination`]; both callers pass no-move
 /// false), and the body then sends it to the Target's cell. Answers
@@ -2263,7 +2255,7 @@ fn approach_close_range_spot(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -2334,7 +2326,7 @@ fn approach_close_range_spot(
     //4D5E99..5EC6: PlaceInfantryInCell(out, Target->Center, 0, 0, 1) on
     // this->GetCell().
     let cell = query_object_cell(&cells, location);
-    let spot = Simulation::place_infantry_spot_in_cell(
+    let spot = super::bump_crush::place_infantry_spot_in_cell(
         &*interner,
         &mut *rng,
         &*substrate,
@@ -2642,7 +2634,7 @@ fn build_approach_key(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: &ResolvedTerrainGrid,
     overlays: Option<&OverlayGrid>,
@@ -2785,7 +2777,7 @@ fn plan_foot_approach_readonly(
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zones: &ZoneGrid,
     path_grid: Option<&PathGrid>,
@@ -3277,7 +3269,7 @@ pub(crate) fn answer_batched_approaches(
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     trigger_runtime: &TriggerRuntime,
@@ -3292,7 +3284,7 @@ pub(crate) fn answer_batched_approaches(
     approach_batch.clear();
     if !path_batch_active
         || deferred_phase1.is_empty()
-        || trigger_runtime.module_decides(vera20k_wasm_ext::decide::EVENT_APPROACH_POINT)
+        || trigger_runtime.module_decides(vera20k_wasm_ext_abi::decide::EVENT_APPROACH_POINT)
     {
         return;
     }
@@ -3450,7 +3442,7 @@ fn take_validated_batched_approach(
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
@@ -3467,7 +3459,7 @@ fn take_validated_batched_approach(
         .binary_search_by_key(&id, |&(actor_id, _)| actor_id)
         .ok()?;
     let answer = approach_batch.answers[index].1.take()?;
-    if trigger_runtime.module_decides(vera20k_wasm_ext::decide::EVENT_APPROACH_POINT) {
+    if trigger_runtime.module_decides(vera20k_wasm_ext_abi::decide::EVENT_APPROACH_POINT) {
         return None;
     }
     let (terrain, zones) = (resolved_terrain?, zone_grid?);

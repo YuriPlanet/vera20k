@@ -331,7 +331,7 @@ pub fn selects_infantry_bridge_layer(has_high_bridge: bool, level: u8, input_z: 
 /// Original 0x47C46B..0x47C48C (inside 0x0047C3D0): FILD both signed deltas,
 /// square and sum them in x87, then Sqrt_Approx 0x4CAC40 and the truncating
 /// Math_ftol 0x7C5F00. Low-byte extraction and list admission belong to callers.
-pub(crate) fn native_xy_distance(dx: i32, dy: i32) -> i32 {
+pub fn native_xy_distance(dx: i32, dy: i32) -> i32 {
     crate::util::native_x87::sqrt_approx_length([dx, dy])
 }
 

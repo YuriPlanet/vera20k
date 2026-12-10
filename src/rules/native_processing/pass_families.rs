@@ -610,7 +610,6 @@ impl RulesPassProcessor {
                             theater,
                             tree_strength,
                         );
-                        #[cfg(feature = "phobos")]
                         {
                             // `TerrainTypeExt::LoadFromINI` is hooked at
                             // 0x0071E0A6, the end of this same ReadINI body, so

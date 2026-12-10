@@ -125,6 +125,7 @@ RULES = [
     (("lightning-storm-concurrency",), "gameplay/world", "gameplay"),
     (("movie-subtitles", "opus-audio", "widescreen", "hd-art", "zoom-one-pass"), "ui", "ui"),
     (("replay-video",), "architecture", "architecture"),
+    (("telemetry-dashboard",), "architecture", "architecture"),
     (("behavior-rule-engine-roadmap",), "architecture", "architecture"),
     (("modding", "dormant-stock-rules", "personal-rules"), "rules", "rules"),
     (("interface-layout", "menu-reference", "skirmish-colors"), "ui", "ui"),

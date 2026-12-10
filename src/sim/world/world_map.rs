@@ -19,27 +19,22 @@ pub struct WorldMap {
     /// Retained native navigation base plane/raw movement rows plus the live
     /// derived hierarchy. ZoneGrid saves only its own retained base state;
     /// LoadContent67E8CD rebuilds hierarchy after bound Cell/object restoration.
-    #[doc(hidden)]
-    pub zone_grid: Option<ZoneGrid>,
+    pub(crate) zone_grid: Option<ZoneGrid>,
     /// Canonical dynamic navigation projection. Every reader reads it at its
     /// point of use; a republish replaces the `Arc` without mutating readers'
     /// shared copies.
     #[serde(skip)]
-    #[doc(hidden)]
-    pub path_grid: Option<Arc<PathGrid>>,
+    pub(crate) path_grid: Option<Arc<PathGrid>>,
     /// The marked-structure movement cells last published into `path_grid`.
     #[serde(skip)]
-    #[doc(hidden)]
-    pub structure_navigation_cells: super::sim_navigation_rebuild::StructureNavigationCells,
+    pub(crate) structure_navigation_cells: super::sim_navigation_rebuild::StructureNavigationCells,
     #[serde(skip)]
-    #[doc(hidden)]
-    pub resolved_terrain: Option<ResolvedTerrainGrid>,
+    pub(crate) resolved_terrain: Option<ResolvedTerrainGrid>,
     /// Process-global MapClass fallback CellClass identity. Native owns this at
     /// `0x00ABDC50`, outside Scenario serialization; live in-scenario loads
     /// retain the current handle and rebuilt terrain is rebound to it.
     #[serde(skip, default)]
-    #[doc(hidden)]
-    pub shared_cell_dummy: SharedCellDummy,
+    pub(crate) shared_cell_dummy: SharedCellDummy,
     /// Shared Map+11C/+120 traversal for synchronous RevealZone578850/578710.
     /// Nested discovery actions overwrite this same cursor; never restore an
     /// outer cursor. Every exposed traversal resets before consuming it, and
@@ -53,22 +48,19 @@ pub struct WorldMap {
     /// (`allocated_map_cells`) steps it, a cell's work may move it, and a
     /// nested walk overwrites it. Scratch, not saved or hashed.
     #[serde(skip)]
-    #[doc(hidden)]
-    pub native_allocated_cell_cursor:
+    pub(crate) native_allocated_cell_cursor:
         Option<crate::map::resolved_terrain::NativeAllocatedCellCursor>,
     /// Serialized value authority for allocated real CellClass bridge bits.
     /// The derived terrain grid is skipped; load installs its pristine map
     /// template and then writes these saved values directly back onto real
     /// cells. This is value state, never a setter/replay log.
     #[serde(default)]
-    #[doc(hidden)]
-    pub real_cell_bridge_flags_0x1180: RealCellBridgeFlags0x1180,
+    pub(crate) real_cell_bridge_flags_0x1180: RealCellBridgeFlags0x1180,
     /// Exact value projection of runtime isometric-tile replacement. The
     /// parsed terrain grid is derived/skipped and receives these values before
     /// overlay/bridge/navigation reconstruction on restore.
     #[serde(default)]
-    #[doc(hidden)]
-    pub dynamic_terrain_cells: crate::map::resolved_terrain::DynamicTerrainCells,
+    pub(crate) dynamic_terrain_cells: crate::map::resolved_terrain::DynamicTerrainCells,
     /// Firestorm 2.0 MapClass+0x14C, the cracked ice waiting to freeze over
     /// (`ice`, docs/en/ts-ice.md). Empty unless the map runs ice.
     #[serde(default)]
@@ -76,28 +68,33 @@ pub struct WorldMap {
     /// The second step of the last terrain dent, Firestorm's one pending
     /// slot (`terrain_deformation`). Only terrain deformation fills it.
     pub(super) terrain_dent: Option<super::terrain_deformation::PendingTerrainDent>,
-    #[doc(hidden)]
-    pub bridge_state: Option<BridgeRuntimeState>,
+    pub(crate) bridge_state: Option<BridgeRuntimeState>,
     /// Resident Map+D4 ordered collapse coordinates. Independent of optional
     /// geometry so even standalone fallout/save retains its native publication.
     /// The bridge damage controller owns its mutations and synchronous drain.
-    #[doc(hidden)]
-    pub pending_bridge_collapses: super::bridge_orchestrator::PendingBridgeCells,
+    pub(crate) pending_bridge_collapses: super::bridge_orchestrator::PendingBridgeCells,
     /// Per-cell mutable overlay state (ore density, wall damage, bridge frames).
     /// Seeded from map [OverlayPack] at init, mutated during gameplay.
-    #[doc(hidden)]
-    pub overlay_grid: Option<crate::sim::overlay_grid::OverlayGrid>,
+    pub(crate) overlay_grid: Option<crate::sim::overlay_grid::OverlayGrid>,
     /// Persistent MapClass scenario-crate slots, including accepted ghosts and
     /// their native timer words. This is authoritative save/hash state.
-    #[doc(hidden)]
-    pub crate_authority: crate::sim::crates::CrateAuthority,
+    pub(crate) crate_authority: crate::sim::crates::CrateAuthority,
     /// Per-cell smudge state (craters, scorches). Seeded from map [Smudge]
     /// entries at init, mutated by combat death-handling at runtime.
-    #[doc(hidden)]
-    pub smudge_grid: Option<crate::sim::smudge_grid::SmudgeGrid>,
+    pub(crate) smudge_grid: Option<crate::sim::smudge_grid::SmudgeGrid>,
 }
 
 impl WorldMap {
+    /// The resolved terrain grid, once a scenario bound one.
+    pub fn resolved_terrain(&self) -> Option<&ResolvedTerrainGrid> {
+        self.resolved_terrain.as_ref()
+    }
+
+    /// The live overlay grid, once a scenario bound one.
+    pub fn overlay_grid(&self) -> Option<&crate::sim::overlay_grid::OverlayGrid> {
+        self.overlay_grid.as_ref()
+    }
+
     /// A world's map before a scenario binds one.
     pub(super) fn new() -> Self {
         Self {

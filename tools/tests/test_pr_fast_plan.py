@@ -446,8 +446,11 @@ class TestPrFastPlan(unittest.TestCase):
             ('src/net/lockstep.rs', {'vera20k-net': ('net',)}),
             ('src/skirmish_launch/mod.rs', {'vera20k-skirmish-launch': ('skirmish-launch',)}),
             ('src/play_cli/mod.rs', {'vera20k-play-cli': ('play-cli',)}),
-            ('src/headless_scenario/mod.rs', {'vera20k-headless': ('scenario',)}),
-            ('src/sim_in_headless/world/ice_tests.rs', {'vera20k-headless': ('sim-headless-world',)}),
+            ('src/headless_scenario/mod.rs', {'vera20k-headless': ('vera-ai',)}),
+            ('src/headless_scenario/ext_module_tests/ext_modules_bot_tests.rs',
+             {'vera20k-headless': ('sim-ext-modules',)}),
+            ('src/sim/headless_scenario/mod.rs', {'vera20k-sim': ('scenario',)}),
+            ('src/sim/scenario_tests/world/ice_tests.rs', {'vera20k-sim': ('sim-headless-world',)}),
         )
         for path, expected in cases:
             with self.subTest(path=path):

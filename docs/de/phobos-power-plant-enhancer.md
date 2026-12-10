@@ -2,13 +2,17 @@
 layout: default
 title: "Optionale Phobos-Kraftwerksverstärker"
 lang: de
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # Optionale Phobos-Kraftwerksverstärker
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Ein Build mit `--features phobos` ist nötig, damit Gebäude die Leistung von Kraftwerken in der Nähe erhöhen, den Schadensverlust einer Anlage skalieren und beim Platzieren einer Anlage die Reichweite der Verstärker anzeigen können.
+Dieses Phobos-Merkmal steckt in jedem Build, auch im Release-Build, und spielt in einem Spiel, dessen Regeln einen seiner Schlüssel enthalten; ein solcher Schlüssel schaltet Phobos für dieses Spiel ein ([der Schalter](phobos.md#der-phobos-schalter)). Retail-Daten enthalten keinen, ein Retail-Spiel läuft also wie das Original. Gebäude können damit die Leistung naher Kraftwerke erhöhen, den Schadensverlust einer Anlage skalieren und beim Platzieren einer Anlage die Reichweite der Verstärker anzeigen.
 
 ```ini
 [SOMEBUILDING]                     ; rulesmd.ini BuildingType

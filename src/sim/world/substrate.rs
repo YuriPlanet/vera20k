@@ -199,7 +199,7 @@ impl DeferredDeleteQueue {
         self.rebuild_prefix();
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn tickets(&self) -> Vec<DeferredDeleteTicket> {
+    pub fn tickets_for_test(&self) -> Vec<DeferredDeleteTicket> {
         self.entries.iter().flatten().copied().collect()
     }
     /// Check every derived index against the sole serialized order source.
@@ -442,123 +442,100 @@ impl ObjectKind {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ObjectSubstrate {
     /// Monotonic per-instance id source shared by every object store.
-    #[doc(hidden)]
-    pub next_stable_object_id: StableIdCursor,
+    pub(crate) next_stable_object_id: StableIdCursor,
     /// Monotonic source for the independently ordered AirTracker. Cell lists
     /// keep their own insertion order. See `EnterOrderCounter`.
-    #[doc(hidden)]
-    pub next_air_tracker_order: EnterOrderCounter,
+    pub(crate) next_air_tracker_order: EnterOrderCounter,
     /// LogicClass active-object vector — the authority on AI visitation order.
     /// Tail-append on reveal, compacting-remove on conceal. Serialized verbatim.
     #[serde(default)]
-    #[doc(hidden)]
-    pub logic: LogicVector,
+    pub(crate) logic: LogicVector,
     /// Independent persistent DisplayClass layers, including the Ground vector
     /// read by crate effects. Never reconstructed from Logic or storage order.
-    #[doc(hidden)]
-    pub display: super::display_layers::DisplayLayers,
+    pub(crate) display: super::display_layers::DisplayLayers,
     /// Actual CellClass-style memberships/order, preserved across save/restore.
     /// Cell483C10/4839F0 saves and swizzles its ground/deck heads; rebuilding
     /// from current locomotor phase or terrain cannot recover those histories.
-    #[doc(hidden)]
-    pub occupancy: OccupancyGrid,
+    pub(crate) occupancy: OccupancyGrid,
     /// Authoritative raw CellClass occupation bytes. These destructive
     /// OR/AND-not bytes are serialized verbatim and are never rebuilt from
     /// entity lists.
     #[serde(default)]
-    #[doc(hidden)]
-    pub raw_cell_occupation: RawCellOccupationGrid,
+    pub(crate) raw_cell_occupation: RawCellOccupationGrid,
     /// Separate authoritative building hidden-object counters. Serialized
     /// verbatim because RemoveOccupy's enter-only cancellation is not
     /// reconstructible from the currently placed entity set.
     #[serde(default)]
-    #[doc(hidden)]
-    pub hidden_occupation: HiddenOccupationGrid,
+    pub(crate) hidden_occupation: HiddenOccupationGrid,
     /// Authoritative CellClass `+0xE0` AltObject slots — the one airborne
     /// object each cell holds. Serialized verbatim: a hovering Jumpjet's claim
     /// is not reconstructible from its position or locomotor phase.
     #[serde(default)]
-    #[doc(hidden)]
-    pub air_slots: AirSlotGrid,
+    pub(crate) air_slots: AirSlotGrid,
     /// Authoritative CellClass `+0xDC` per-house Building base reservations,
     /// including the single shared dummy CellClass mask.
     #[serde(default)]
-    #[doc(hidden)]
-    pub base_reservations: CellReservationGrid,
+    pub(crate) base_reservations: CellReservationGrid,
     /// Plain-struct entity storage (dense, in stable_id order, + infantry registry).
     /// The authoritative object store — serialized verbatim (NOT skipped).
-    #[doc(hidden)]
-    pub entities: EntityStore,
+    pub(crate) entities: EntityStore,
     /// Authoritative controller→CaptureManagerClass records. Entity manager
     /// boxes are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
-    #[doc(hidden)]
-    pub capture_managers: crate::sim::capture_manager::CaptureManagerStore,
+    pub(crate) capture_managers: crate::sim::capture_manager::CaptureManagerStore,
     /// Authoritative parent→SpawnManagerClass records. Entity manager boxes
     /// are derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
-    #[doc(hidden)]
-    pub spawn_managers: crate::sim::spawn_manager::SpawnManagerStore,
+    pub(crate) spawn_managers: crate::sim::spawn_manager::SpawnManagerStore,
     /// Authoritative master→SlaveManagerClass records. No entity slot
     /// mirrors them: a current save carries the table, and an old layout's
     /// entity cache is moved here by the layout converter.
     #[serde(skip)]
-    #[doc(hidden)]
-    pub slave_managers: crate::sim::slave_manager::SlaveManagerStore,
+    pub(crate) slave_managers: crate::sim::slave_manager::SlaveManagerStore,
     /// Authoritative entity→CloakRuntime records. Entity cloak boxes are
     /// derived read/save caches; a load rebuilds this table.
     #[serde(skip)]
-    #[doc(hidden)]
-    pub cloaks: crate::sim::cloak_disguise::CloakStore,
+    pub(crate) cloaks: crate::sim::cloak_disguise::CloakStore,
     /// Authoritative entity→Miner records (harvester hold and latches). The
     /// entity carries no copy; a load rebuilds this table.
     #[serde(skip)]
-    #[doc(hidden)]
-    pub miners: crate::sim::miner::MinerStore,
+    pub(crate) miners: crate::sim::miner::MinerStore,
     /// Synchronous Phobos limbo hook controls; stable saves restore enabled/idle.
     #[serde(skip)]
-    #[doc(hidden)]
-    pub phobos_limbo_control: crate::sim::world::gated::PhobosLimboControl,
+    pub(crate) phobos_limbo_control: crate::sim::world::gated::PhobosLimboControl,
     /// Separate AnimClass registry sharing the global object ID namespace and
     /// LogicVector with entities.
     #[serde(default)]
-    #[doc(hidden)]
-    pub anims: AnimStore,
+    pub(crate) anims: AnimStore,
     /// What new discoveries left for the world
     /// ([`crate::sim::world::DiscoveryFollowUp`]); never saved: the world
     /// applies them in the frame that left them.
     #[serde(skip)]
-    #[doc(hidden)]
-    pub discovery_follow_ups: crate::sim::world::DiscoveryFollowUps,
+    pub(crate) discovery_follow_ups: crate::sim::world::DiscoveryFollowUps,
     /// What calls left for the world ([`crate::sim::world::CallFollowUp`]):
     /// the locomotor stops' follow-ups and damage notes. Never saved: the
     /// caller that called into the chain applies them before it goes on.
     #[serde(skip)]
-    #[doc(hidden)]
-    pub call_follow_ups: crate::sim::world::CallFollowUps,
+    pub(crate) call_follow_ups: crate::sim::world::CallFollowUps,
     /// `VoxelAnimClass` registry — the flying VXL debris a death throws. Shares
     /// the global object-ID namespace and the LogicVector with entities and
     /// anims, exactly as native's `VoxelAnimClass::Constructor` does through
     /// `AbstractClass::Create_ID` and `ObjectClass::Unlimbo`.
     #[serde(default)]
-    #[doc(hidden)]
-    pub voxel_anims: VoxelAnimStore,
+    pub(crate) voxel_anims: VoxelAnimStore,
     #[serde(default)]
-    #[doc(hidden)]
-    pub spotlights: super::spotlight::SpotlightStore,
+    pub(crate) spotlights: super::spotlight::SpotlightStore,
     /// ParticleSystemClass registry. Systems share the global object-ID
     /// namespace and LogicVector; individual particles remain container-owned.
     #[serde(default)]
-    #[doc(hidden)]
-    pub particle_systems: ParticleSystemStore,
+    pub(crate) particle_systems: ParticleSystemStore,
     /// Deferred-delete queue (the native `PendingDeleteList`). Ordered tickets may
     /// survive a Rust snapshot boundary: between enqueue and the ordinary late
     /// drain an entity remains resolvable in storage while its independent
     /// lifecycle facts describe dead/limbo/cell/logic state. Serialized verbatim;
     /// the state hash folds queue identities in insertion order.
     #[serde(default)]
-    #[doc(hidden)]
-    pub pending_delete: DeferredDeleteQueue,
+    pub(crate) pending_delete: DeferredDeleteQueue,
     /// Buildings whose Temporal online latch changed since the last factory
     /// sweep, in order, for the Ares factory queue refresh
     /// (`building_power::ares_refresh_temporal_factories`). Empty in a game

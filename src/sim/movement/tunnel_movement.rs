@@ -53,7 +53,7 @@ pub(crate) const NULL_COORD: DriveCoord = DriveCoord { x: 0, y: 0, z: 0 };
 pub(crate) const TUNNEL_MOVEMENT_SPEED: i32 = 19;
 /// The owner's Z underground: DugIn sinks to it (`0x00728FB0..0x00728FCB`)
 /// and ProcessDigging aims at it (`0x007295E6`).
-pub(crate) const TUNNEL_DEPTH_Z: i32 = -0x100;
+pub const TUNNEL_DEPTH_Z: i32 = -0x100;
 /// `Z_Adjust`'s dig depth, in native Z-buffer rows: the globals
 /// `[0x00844A98]` and `[0x00844A9C]` it reads are both 45.
 pub const TUNNEL_DIG_Z_ADJUST_ROWS: i32 = 45;

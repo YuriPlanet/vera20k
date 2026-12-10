@@ -341,7 +341,7 @@ fn guarding_ifv_scans_to_its_selected_gunners_range() {
             &sim.fog,
             &sim.house_alliances,
             &sim.active_wave_links,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.zone_grid.as_ref(),
             sim.map.path_grid.as_deref(),
@@ -482,4 +482,137 @@ fn vhp_scan_matches_original_integer_slices() {
             "{row}"
         );
     }
+}
+
+/// A guarding scanner at (10,10) with `GuardRange=5` — a five-cell walk, so
+/// the band returns sit on rings 1 (`radius/4`) and 2 (`radius/2`) — beside a
+/// weak enemy on ring 1 and a `SpecialThreatValue=1` one on ring 4. Answers
+/// what the Guard-mask scan picks with `[General]` holding `general`. The
+/// coefficient defaults are retail's, so a candidate's score is its base plus
+/// the `SpecialThreatValue` term: 100000 against 100200.
+fn band_early_return_pick(general: &str) -> (Option<u64>, u64, u64) {
+    band_pick(general, (11, 10))
+}
+
+/// [`band_early_return_pick`] with the weak enemy on `near` instead of ring 1,
+/// so a test can leave the `radius/4` ring empty and meet the `radius/2`
+/// compare alone.
+fn band_pick(general: &str, near: (u16, u16)) -> (Option<u64>, u64, u64) {
+    let rules = RuleSet::from_ini(&IniFile::from_str(&format!(
+        "[General]\n\
+         MyEffectivenessCoefficientDefault=200\n\
+         TargetEffectivenessCoefficientDefault=-200\n\
+         TargetSpecialThreatCoefficientDefault=200\n\
+         TargetStrengthCoefficientDefault=-200\n\
+         TargetDistanceCoefficientDefault=-10\n\
+         {general}\
+         [VehicleTypes]\n0=GUARD\n1=NEAR\n2=FAR\n\
+         [GUARD]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nSight=10\nGuardRange=5\n\
+         Primary=Gun\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+         [NEAR]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nSight=6\nThreatPosed=1\n\
+         SpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+         [FAR]\nStrength=300\nArmor=heavy\nSpeed=6\nROT=5\nSight=6\nThreatPosed=1\n\
+         SpecialThreatValue=1\nSpeedType=Track\nMovementZone=Normal\n\
+         Locomotor={{4A582741-9839-11D1-B709-00A024DDAFD1}}\n\
+         [WeaponTypes]\n0=Gun\n\
+         [Gun]\nDamage=25\nROF=30\nRange=8\nProjectile=Shell\nSpeed=100\nWarhead=AP\n\
+         [Shell]\nInviso=yes\n\
+         [Warheads]\n0=AP\n\
+         [AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n"
+    )))
+    .expect("rules");
+    let mut sim = crate::sim::arena_fixture::rival_arena(&rules, 17);
+    crate::sim::world::intern_rule_type_ids(&mut sim.interner, &rules);
+    sim.resolve_type_handles(&rules);
+    let scanner = sim
+        .spawn_object("GUARD", "Americans", 10, 10, 0, &rules)
+        .expect("scanner");
+    let near = sim
+        .spawn_object("NEAR", "Russians", near.0, near.1, 0, &rules)
+        .expect("near enemy");
+    let far = sim
+        .spawn_object("FAR", "Russians", 14, 10, 0, &rules)
+        .expect("far enemy");
+    // The player has seen them: the campaign scan gate needs +0x41B.
+    crate::sim::arena_fixture::discover(&mut sim, near);
+    crate::sim::arena_fixture::discover(&mut sim, far);
+    let frame = sim.session.binary_frame();
+    sim.substrate
+        .mission_assign_exact(
+            scanner,
+            crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Guard),
+            frame,
+        )
+        .expect("guard mission");
+    let pick = crate::sim::world::greatest_threat_represented(
+        sim.playfield_bounds(),
+        sim.playfield_size_height(),
+        &mut sim.substrate,
+        &sim.bombs,
+        &sim.interner,
+        &sim.type_tech_levels,
+        &sim.terrain_objects,
+        &sim.session,
+        &mut sim.scenario_rng,
+        &sim.fog,
+        &sim.house_alliances,
+        &sim.active_wave_links,
+        &*sim.team_script_vm,
+        &sim.houses,
+        sim.map.zone_grid.as_ref(),
+        sim.map.path_grid.as_deref(),
+        sim.map.resolved_terrain.as_ref(),
+        sim.map.overlay_grid.as_ref(),
+        &sim.power_states,
+        &rules,
+        None,
+        scanner,
+        super::super::ScanMission::Guard,
+        None,
+    )
+    .and_then(super::super::TargetKind::object_id);
+    (pick, near, far)
+}
+
+/// gamemd returns from the ring walk as soon as it holds a candidate on the
+/// `radius/4` or `radius/2` ring (`0x006F9AFF` / `0x006F9B0A` jump to
+/// `0x006F9B49`). So the adjacent enemy ends the walk before the scanner ever
+/// reaches the higher-scored one four cells out.
+#[test]
+fn a_guard_scan_stops_at_the_band_ring_over_a_farther_threat() {
+    let (pick, near, _far) = band_early_return_pick("");
+    assert_eq!(pick, Some(near), "the band return keeps the ring-1 enemy");
+}
+
+/// Phobos `[General] DisableOveroptimizationInTargeting=yes`
+/// (`Hooks.Targeting.cpp:88-92`) hooks `0x006F9AF4`, length 6, and resumes at
+/// `0x006F9B1B`: both band compares are skipped, so the walk reaches ring 4 and
+/// the `SpecialThreatValue` enemy outranks the adjacent one.
+#[test]
+fn disabling_the_targeting_overoptimization_walks_past_the_band_ring() {
+    let (pick, _near, far) = band_early_return_pick("DisableOveroptimizationInTargeting=yes\n");
+    assert_eq!(
+        pick,
+        Some(far),
+        "the whole walk runs, so the greater threat wins"
+    );
+}
+
+/// The second compare (`0x006F9B01..0x006F9B0A`, `JZ 0x006F9B49`) ends the walk
+/// on its own: with nothing on `radius/4`, the enemy on `radius/2` — ring 2 of
+/// this five-cell scan — still stops it before the ring-4 threat. Phobos' switch
+/// takes that compare away with the first.
+#[test]
+fn a_guard_scan_also_stops_at_the_half_ring() {
+    let (pick, near, _far) = band_pick("", (12, 10));
+    assert_eq!(pick, Some(near), "the radius/2 band keeps the ring-2 enemy");
+
+    let (pick, _near, far) = band_pick("DisableOveroptimizationInTargeting=yes\n", (12, 10));
+    assert_eq!(
+        pick,
+        Some(far),
+        "the whole walk runs, so the greater threat wins"
+    );
 }

@@ -2,13 +2,17 @@
 layout: default
 title: "可选的 Phobos 自定义矿石生成器"
 lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # 可选的 Phobos 自定义矿石生成器
 
 *本页由机器初译；术语、代码与路径保持原样，歧义以英文原文为准。*
 
-用 `--features phobos` 构建后，就会读取 `TerrainTypes` 条目上 Phobos `TerrainTypeExt` 的五个 `SpawnsTiberium.*` 键。默认构建保留原版生成器：在八个相邻格之一生成一格密度为 3、类型与源相同的资源。
+本功能已在所有构建中可用。`TerrainTypes` 条目上的任一 `SpawnsTiberium.*` 键都是 Phobos 读取，会打开本局的 Phobos 开关。开关关闭时，原版生成器保留本格/八邻格扫描、源资源类型或 Riparius 回退和密度 3；开关打开时，生成器才使用下面的扩展字段。
 
 在 `rulesmd.ini` 中：
 
@@ -39,6 +43,6 @@ SpawnsTiberium.Particle=           ; ParticleType
 
 - `[Tiberiums]` 之外的 `SpawnsTiberium.Type=`，在源本身没有矿石、需要该回退时，会在原生代码里解引用 `TiberiumClass::Array` 的空槽。VERA 不催生任何东西，因此该生成器不产出格子，也不再继续扩散。只有自定义数据会走到这里。
 
-这些扩展字段按类型保留在规则流程的所有者里，随类型的其余部分一起进入模拟配置哈希，并随保留的规则记录跨越存档边界。存档会记录构建能力，无法在另一种模式下加载，因此 Phobos 生成器不会意外地按原版扫描重放。
+这些扩展字段按类型保留在规则流程的所有者里；只有在 Phobos 开关打开时，它们才随类型的其余部分一起进入模拟配置哈希，并随保留的规则记录跨越存档边界。存档记录的是运行时开关，而不是构建能力：旧存档会转换到当前布局；开关关闭的存档会精确重放原版扫描，开关打开的存档则保留自定义生成器。因此 Phobos 生成器不会意外地按原版扫描重放。
 
 本功能不加载 Phobos DLL，也不建立完整的 mod 兼容性。

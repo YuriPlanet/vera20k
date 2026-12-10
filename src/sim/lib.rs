@@ -31,7 +31,7 @@ compile_error!("browser builds require --features wasm");
 // Lower crates at the exact `crate::...` paths the simulation expects.
 use vera20k_map::{map, rng_continuation, rules, skirmish_modes};
 use vera20k_rules::assets;
-use vera20k_skirmish_launch::{bot_files, skirmish_launch};
+use vera20k_skirmish_launch::skirmish_launch;
 use vera20k_util::util;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -39,3 +39,8 @@ use vera20k_rules::test_fixture;
 
 #[path = "mod.rs"]
 pub mod sim;
+
+// This crate's tests load scenarios without the modules and drivers of the
+// crates above it.
+#[cfg(test)]
+use sim::headless_scenario::driverless as headless_scenario;

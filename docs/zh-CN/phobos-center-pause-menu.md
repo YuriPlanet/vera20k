@@ -2,11 +2,17 @@
 layout: default
 title: "可选的 Phobos 居中暂停菜单背景"
 lang: zh-CN
+support:
+  - extension: Phobos
+    state: implemented
+    optional: true
 ---
 
 # 可选的 Phobos 居中暂停菜单背景
 
-用 `--features phobos` 构建，并在 `uimd.ini` 中设 `[Sidebar] CenterPauseMenuBackground=yes`，即可把活动场景的模态背景按自身尺寸摆在战场正中。默认 `no`，此时 VERA 改为把美术拉伸铺满整个战场，因为 VERA 的外框可以取任意尺寸（`InGameShellLayout::with_battlefield_background`）。
+每个 VERA20K 构建都包含此 Phobos 功能。在 `uimd.ini` 中设 `[Sidebar] CenterPauseMenuBackground=yes`，即可把活动场景的模态背景按自身尺寸摆在战场正中。默认 `no`，此时 VERA 改为把美术拉伸铺满整个战场，因为 VERA 的外框可以取任意尺寸（`InGameShellLayout::with_battlefield_background`）。
+
+`uimd.ini` 是客户端表现层，因此该键独立生效：它不需要、也不会开启对局的 Phobos 开关；后者由规则在 UI 文件加载之前决定。
 
 ```ini
 [Sidebar]

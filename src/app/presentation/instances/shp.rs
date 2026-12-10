@@ -2776,16 +2776,20 @@ fn emit_building_anims(
                 )
             }
         } else {
+            let custom_intensity = rules.map_or(0, |rules| {
+                crate::app::presentation::lighting::custom_tint(building, sim, rules).1
+            });
+            let light = crate::app::presentation::lighting::anim_palette_light(
+                light_grid,
+                cell,
+                config,
+                false,
+                instance.remap().as_ref(),
+                1000,
+            );
             (
                 tint,
-                crate::app::presentation::lighting::anim_palette_light(
-                    light_grid,
-                    cell,
-                    config,
-                    false,
-                    instance.remap().as_ref(),
-                    1000,
-                ),
+                light.with_brightness(light.brightness().wrapping_add(custom_intensity)),
             )
         };
         // Preserve the existing body's color-word path. The shared pass

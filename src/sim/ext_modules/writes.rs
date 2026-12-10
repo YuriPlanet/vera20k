@@ -15,11 +15,8 @@ use vera20k_wasm_ext::{Invalid, Status};
 use super::Host;
 use crate::map::entities::EntityCategory;
 use crate::rules::mission_data::MissionType;
-use crate::sim::building_power::set_building_offline;
-use crate::sim::building_power::set_building_online;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::Command;
-use crate::sim::world::entity_object_type;
 
 impl Host<'_, '_> {
     /// `Mission` writes and `SetMission`: the MEGAMISSION event a player's
@@ -41,13 +38,13 @@ impl Host<'_, '_> {
             return Ok(Status::Gone);
         };
         // RFC 0001 6j: a bot's units take missions from that bot alone.
-        let house = self.sim.houses.index_of(entity.owner());
-        if house.is_some_and(|index| self.sim.ext_modules.claims.is_bot_house(index))
+        let house = self.sim.houses().index_of(entity.owner());
+        if house.is_some_and(|index| self.sim.ext_modules().claims().is_bot_house(index))
             && self.seat_house() != house
         {
             return Ok(Status::Refused);
         }
-        let owner = self.sim.interner.resolve(entity.owner()).to_owned();
+        let owner = self.sim.interner().resolve(entity.owner()).to_owned();
         let (target, destination) = match mission {
             MissionType::Attack | MissionType::AreaGuard => (token, None),
             _ => (None, token),
@@ -77,25 +74,7 @@ impl Host<'_, '_> {
     /// type's `Ammo=`, then StartReloading (`0x006FB080`). An object without
     /// ammo or a positive `Ammo=` answers `Refused`.
     pub(super) fn write_ammo(&mut self, id: u64, count: i64) -> Status {
-        let sim = &mut *self.sim;
-        let Some(entity) = sim.substrate.entities.get(id) else {
-            return Status::Gone;
-        };
-        let Some(object) = entity_object_type(&sim.interner, entity, self.rules) else {
-            return Status::Refused;
-        };
-        let now = sim.session.binary_frame() as i32;
-        let Some(entity) = sim.substrate.entities.get_mut(id) else {
-            return Status::Gone;
-        };
-        let written = entity
-            .ammo_mut()
-            .is_some_and(|ammo| ammo.set_clamped(count, object.ammo));
-        if !written {
-            return Status::Refused;
-        }
-        entity.start_reloading_ammo(object, now);
-        Status::Ok
+        self.sim.set_ammo(id, count, self.rules)
     }
 
     /// `Online`: a building goes offline or online as stock actions 61 and
@@ -113,39 +92,13 @@ impl Host<'_, '_> {
             return Status::Ok;
         }
         let turned = if online {
-            set_building_online(
-                &mut self.sim.substrate,
-                &self.sim.interner,
-                &self.sim.session,
-                &mut self.sim.fog,
-                &self.sim.house_alliances,
-                &mut self.sim.lifecycle_outputs,
-                &mut self.sim.lighting_sources,
-                &mut self.sim.houses,
-                &self.sim.map,
-                &mut self.sim.power_states,
-                id,
-                self.rules,
-            )
+            self.sim
+                .go_building_online(id, self.rules, self.frame_effects)
         } else {
-            set_building_offline(
-                &mut self.sim.substrate,
-                &self.sim.interner,
-                &self.sim.session,
-                &mut self.sim.fog,
-                &self.sim.house_alliances,
-                &mut self.sim.lifecycle_outputs,
-                &mut self.sim.lighting_sources,
-                &mut self.sim.houses,
-                &self.sim.map,
-                &mut self.sim.power_states,
-                id,
-                self.rules,
-            )
+            self.sim
+                .go_building_offline(id, self.rules, self.frame_effects)
         };
         if turned {
-            self.sim
-                .apply_call_follow_ups(self.rules, self.frame_effects);
             Status::Ok
         } else {
             Status::Refused

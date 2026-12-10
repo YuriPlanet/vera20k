@@ -382,7 +382,7 @@ impl RawCellOccupationGrid {
 
     /// Monotonic counter bumped on every raw occupation mutation.
     #[inline]
-    pub(crate) const fn writes(&self) -> u64 {
+    pub const fn writes(&self) -> u64 {
         self.writes
     }
 
@@ -2195,5 +2195,16 @@ mod tests {
             grid.get(2000, 5).unwrap().as_slice()[0].slot,
             store.slot_of(999)
         );
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl OccupancyGrid {
+    /// [`Self::validate_memberships`] for a fixture's closing check.
+    pub fn validate_memberships_for_test(
+        &self,
+        entities: &crate::sim::entity_store::EntityStore,
+    ) -> Result<(), String> {
+        self.validate_memberships(entities)
     }
 }

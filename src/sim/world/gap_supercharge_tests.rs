@@ -449,7 +449,7 @@ fn an_allied_current_house_without_the_gap_keeps_the_charge_through_the_outage()
         &mut sim.house_alliances,
         &mut sim.sound_events,
         &sim.projectiles,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &mut sim.houses,
         &mut sim.reveal_viewers,
         &sim.map,

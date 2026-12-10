@@ -50,7 +50,7 @@ use crate::sim::intern::{InternedId, StringInterner};
 use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -287,7 +287,7 @@ pub(crate) fn should_retaliate(
     fog: &FogState,
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -507,7 +507,11 @@ pub(crate) fn should_retaliate(
         .is_none_or(|warhead| {
             // Ares 3.0 hook100543E0 replaces only this original threshold
             // with the independently retained Retaliate flag.
-            warhead.interaction(source_type.armor_id()).can_retaliate()
+            warhead
+                .interaction(crate::sim::shield::warhead_armor_for_target(
+                    interner, rules, source, warhead,
+                ))
+                .can_retaliate()
         })
 }
 

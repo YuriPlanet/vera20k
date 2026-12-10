@@ -614,7 +614,7 @@ pub struct ObjectPlacementScope {
 /// The bracket [`ObjectPlacementScope::open`] began, for
 /// [`ObjectPlacementScope::close`] to end.
 #[must_use = "close the placement scope it opened"]
-pub(crate) struct PlacementBracket(());
+pub struct PlacementBracket(());
 
 /// The depth [`ObjectPlacementScope::suspend`] cleared, for
 /// [`ObjectPlacementScope::resume`] to put back.
@@ -637,6 +637,15 @@ impl ObjectPlacementScope {
     pub(crate) fn close(&mut self, bracket: PlacementBracket) {
         let PlacementBracket(()) = bracket;
         self.depth = self.depth.wrapping_sub(1);
+    }
+
+    /// `operation` inside an [`Self::open`] bracket; it is given the depth
+    /// inside the bracket.
+    pub fn bracket<R>(&mut self, operation: impl FnOnce(u32) -> R) -> R {
+        let bracket = self.open();
+        let result = operation(self.depth);
+        self.close(bracket);
+        result
     }
 
     /// Clear the scope until [`Self::resume`] puts it back, so what runs in
@@ -675,7 +684,8 @@ impl Simulation {
         result
     }
 
-    pub(crate) fn object_placement_scope_active(&self) -> bool {
+    /// Whether an object placement scope is open.
+    pub fn object_placement_scope_active(&self) -> bool {
         self.object_placement_scope.active()
     }
 

@@ -9,40 +9,40 @@
 //!
 //! | ID | Name | Owner called |
 //! | --- | --- | --- |
-//! | 1000 | `FireWeapon` | `Simulation::commit_fire_visit` with `FireVisit::Direct`, the FireAt entry a mission calls once GetFireError (`0x006FC0B0`, range checked) answered Ok, as the deploy fire does; any other answer is `Refused`. Slot `value` 0 or 1, or the slot holding weapon `id`; aim at `cell`, else `other`, else the current target |
+//! | 1000 | `FireWeapon` | `Simulation::fire_weapon_now`: the direct FireAt visit (`FireVisit::Direct`) a mission makes once GetFireError (`0x006FC0B0`, range checked) answered Ok, as the deploy fire does; any other answer is `Refused`. Slot `value` 0 or 1, or the slot holding weapon `id`; aim at `cell`, else `other`, else the current target |
 //! | 1001 | `LaunchSuperWeapon` | `Simulation::fire_super_weapon` (HouseClass::Fire_SW `0x004FAE50`), manual target |
-//! | 1002 | `SpawnAnim` | `Simulation::trigger_play_anim_at_cell`, stock action 41's owner (PlayAnimAtWP `0x006E2290`) at a cell; `id` is the AnimType array index stock 41 takes, `house` optional |
-//! | 1003 | `AttachAnim` | `Simulation::spawn_anim_at_world` with the object as owner (SetOwnerObject `0x00424B50`), as team script action 51 (`0x006EF610`) attaches one: delay 0, one pass of the type's loops, draw flags `0x600`, at the object's GetCoords; `id` the AnimType array index. `value2` other than 0 holds its loops (`hold_loops`, as a Phobos AttachEffect's animation) for that many frames, or until `DetachAnim` when negative (`held::ActionHeld`) |
+//! | 1002 | `SpawnAnim` | `Simulation::play_anim_at_cell`, stock action 41's owner (PlayAnimAtWP `0x006E2290`) at a cell; `id` is the AnimType array index stock 41 takes, `house` optional |
+//! | 1003 | `AttachAnim` | `Simulation::attach_module_anim`: `spawn_anim_at_world` with the object as owner (SetOwnerObject `0x00424B50`), as team script action 51 (`0x006EF610`) attaches one: delay 0, one pass of the type's loops, draw flags `0x600`, at the object's GetCoords; `id` the AnimType array index. `value2` other than 0 holds its loops (`hold_loops`, as a Phobos AttachEffect's animation) for that many frames, or until `DetachAnim` when negative (`held::ActionHeld`) |
 //! | 1004 | `Remove` | `Simulation::uninit_with_context` |
 //! | 1005 | `Kill` | `Simulation::commit_direct_damage_receiver`, damage = health, `C4Warhead=`, defenses ignored (as stock action 32, `0x006E2050`) |
 //! | 1006 | `Damage` | `Simulation::commit_direct_damage_receiver` with the warhead, armor applied |
-//! | 1007 | `Heal` | the `Health` write `set` uses (no credit, clamped to Strength) at health + `value` |
-//! | 1008 | `CreateObject` | `construct_object_limbo_at_height`, `reveal_constructed_object_at_coord_with_overlay_context` (Unlimbo), `grand_opening` for buildings, `queue_entity_mission_deferred` |
+//! | 1007 | `Heal` | the `Health` write `set` uses (`Simulation::set_object_health`: no credit, clamped to Strength) at health + `value` |
+//! | 1008 | `CreateObject` | `Simulation::create_object_at`: constructed in limbo, then Unlimbo at the cell center; `grand_opening` for buildings, then the mission queued |
 //! | 1009 | `SetMission` | the `Mission` write `set` uses: the MEGAMISSION event a player's order sends, through the command receiver (`EventClass::Execute` `0x004C71F6`); `cell`, else `other`, is the mission's target or destination |
-//! | 1010 | `Teleport` | `Simulation::foot_chrono_warp_to` (Foot4DF7F0 / Infantry522FE0) at the coordinate House50D6D0 computes (`chrono_warp_coord`); `Nearby` leaves a blocked landing to the Teleport's own nearby search, `Fail` asks Can_Enter_Cell first; ground Units and Infantry only; ends the object's `Push` |
+//! | 1010 | `Teleport` | `Simulation::chrono_warp_to_cell`: the Chrono warp (Foot4DF7F0 / Infantry522FE0) to the coordinate House50D6D0 computes; `Nearby` leaves a blocked landing to the Teleport's own nearby search, `Fail` asks Can_Enter_Cell first; ground Units and Infantry only; ends the object's `Push` |
 //! | 1011 | `ClearTarget` | `Simulation::assign_target_represented(None)` (Assign_Target `0x006FCDB0`) |
-//! | 1012 | `ClearDisguise` | `DisguiseRuntime::clear`, the class ClearDisguise (Unit `0x00746720`) |
+//! | 1012 | `ClearDisguise` | `Simulation::clear_disguise`, the class ClearDisguise (Unit `0x00746720`) |
 //! | 1013 | `ClearMindControl` | `Simulation::free_unit` on the controller (CaptureManagerClass::FreeUnit `0x00471FF0`) |
-//! | 1014 | `AddExperience` | `Veterancy::award_kill` (VeterancyClass::Add `0x0074FF50`) as for a kill worth `value`, at the object's own Cost (no house cost factor), only for a `Trainable=` type |
+//! | 1014 | `AddExperience` | `Simulation::award_experience` (VeterancyClass::Add `0x0074FF50`) as for a kill worth `value`, at the object's own Cost (no house cost factor), only for a `Trainable=` type |
 //! | 1015 | `AddMoney` | `credit_income::add_credits` |
-//! | 1016 | `AllowType` | the house's forbidden types (`held::ActionHeld`), which CanBuild (`production::can_build`, `0x004F7870`) refuses like a room ban; 1 lifts the module's forbid |
+//! | 1016 | `AllowType` | `Simulation::set_module_type_allowed`: the house's forbidden types (`held::ActionHeld`), which CanBuild (`production::can_build`, `0x004F7870`) refuses like a room ban; 1 lifts the module's forbid |
 //! | 1017 | `SetOwner` | `Simulation::change_owner_with_rules` |
 //! | 1018 | `AddAmmo` | the `Ammo` write `set` uses at ammo + `value` |
-//! | 1019 | `AddPassenger` | `passenger::can_enter_transport` (the CAN_LOAD answer and alliance), then `passenger::board_passenger`, the PerCellProcess transport arm's boarding (Infantry `0x0051A3FC`, Unit `0x0073A6E8`), with the passenger anywhere on the map; a Unit or Aircraft transport only |
+//! | 1019 | `AddPassenger` | `Simulation::can_enter_transport` (the CAN_LOAD answer and alliance), then `passenger::board_passenger`, the PerCellProcess transport arm's boarding (Infantry `0x0051A3FC`, Unit `0x0073A6E8`), with the passenger anywhere on the map; a Unit or Aircraft transport only |
 //! | 1021 | `SetProperty` | `SimHost::set`, the one property writer |
 //! | 1022 | `Modify` | `SimHost::modify`, the modifier store's one entry |
-//! | 1023 | `RemoveModifiers` | `ModifierStore::remove_group` for the calling module's origin |
-//! | 1024 | `SetVar` | `Simulation::write_module_var`, the writer `var_set` uses: global scope ignores the target, house scope takes the `House` target (0 the trigger house), object scope the target object |
-//! | 1025 | `DetonateWeapon` | `Simulation::trigger_explosion_at_cell`, stock action 42's owner (DoExplosionAt `0x006E2390`) at a cell, with the optional source for credit |
-//! | 1026 | `DetonateWarhead` | `world_receiver::apply_area_damage` (Apply_area_damage `0x00489280`) at the cell center |
-//! | 1030 | `EndFor` | `crate::sim::world::house_defeat::flag_house_to_win` / `flag_house_to_lose` (`0x004FC9E0` / `0x004FCBD0`) |
-//! | 1031 | `SetScore` | `Economy::set_score` (`+0x54E8`) |
-//! | 1032 | `AddScore` | `Economy::add_score`, the kill and capture awards' writer |
+//! | 1023 | `RemoveModifiers` | `Simulation::remove_module_modifier_group` for the calling module's origin |
+//! | 1024 | `SetVar` | `write_module_var`, the writer `var_set` uses (`Simulation::set_module_var` for a declared variable, `Simulation::set_scenario_variable` for a Red Alert 2 one): global scope ignores the target, house scope takes the `House` target (0 the trigger house), object scope the target object |
+//! | 1025 | `DetonateWeapon` | `Simulation::detonate_weapon_at_cell`, stock action 42's owner (DoExplosionAt `0x006E2390`) at a cell, with the optional source for credit |
+//! | 1026 | `DetonateWarhead` | `Simulation::detonate_warhead_at`, Apply_area_damage (`0x00489280`) at the cell center |
+//! | 1030 | `EndFor` | `Simulation::flag_house_to_win` / `flag_house_to_lose` (`0x004FC9E0` / `0x004FCBD0`) |
+//! | 1031 | `SetScore` | `Simulation::set_house_score` (`+0x54E8`) |
+//! | 1032 | `AddScore` | `Simulation::add_house_score`, as the kill and capture awards add |
 //! | 1033 | `Log` | the module log |
 //! | 1042 | `RaiseEvent` | `Simulation::raise_module_event` for an object event, `offer_module_event` to each global trigger for a global one (`ini_names`) |
-//! | 1034 | `Convert` | `Simulation::convert_techno_type` (Ares ConvertToType `0x10043650`); a positive `value2` converts back through it after that many frames (`held::ActionHeld`); ends the object's `Push` |
+//! | 1034 | `Convert` | `Simulation::convert_for_module`: `convert_techno_type` (Ares ConvertToType `0x10043650`); a positive `value2` converts back through it after that many frames (`held::ActionHeld`); ends the object's `Push` |
 //! | 1035 | `Push` | `Simulation::start_module_push`, the forced-motion owner `motion` keeps: `value` leptons toward (negative: away from) `cell` over `value2` frames, each frame a module step at the object's locomotor Process; Units and Infantry on Drive, Ship, Walk, Mech or Hover, not warping |
-//! | 1046 | `DetachAnim` | `Simulation::destroy_anim_with_context` on the animations this origin's `AttachAnim` keeps on the object (`held::ActionHeld`), of AnimType `id` or every one for -1 |
+//! | 1046 | `DetachAnim` | `Simulation::detach_module_anims`: `destroy_anim_with_context` on the animations this origin's `AttachAnim` keeps on the object (`held::ActionHeld`), of AnimType `id` or every one for -1 |
 //! | 1045 | `SetFacing` | `Simulation::module_set_facing`: the active locomotor's Do_Turn (ILocomotion `+0x4C`, `movement::locomotor_do_turn`) toward body facing `value` (0..255) |
 //!
 //! Every other atomic action answers `(0, Unsupported)` and `has_kind`
@@ -74,10 +74,9 @@
 //!
 //! # Stock actions (5.2)
 //!
-//! Stock actions run through the map trigger executor
-//! (`Simulation::apply_live_trigger_action`, TActionClass::Execute
-//! `0x006DD8B0`) with no live trigger (`StockActionCall::into_untriggered_action`),
-//! and their effects are published; the operands are mapped to what
+//! Stock actions run through the map trigger executor (TActionClass::Execute
+//! `0x006DD8B0`) with no live trigger (`Simulation::run_stock_action`), and
+//! their effects are published; the operands are mapped to what
 //! `TActionClass::Read @ 0x006DD5B0` would have stored:
 //!
 //! | Kinds | Mapping |
@@ -112,8 +111,8 @@
 //! target, since the executor walks the live trigger's tagged objects:
 //! 14 (`SetOwner`), 32 (`Kill`), 60 (`production::sell_back`), 61 and 62
 //! (`go_building_offline` / `go_building_online`). 21 plays the EVA name
-//! through `emit_trigger_sound`, the network form of the executor's case 21
-//! (the simulation holds no EVA catalog to resolve an index).
+//! through `Simulation::play_eva`, the network form of the executor's case
+//! 21 (the simulation holds no EVA catalog to resolve an index).
 //!
 //! Unsupported stock actions:
 //! - a live trigger selects the house (`6E45E0` refuses a null trigger) or
@@ -127,36 +126,22 @@
 use vera20k_wasm_ext::{ActionParams, Invalid, SimHost, Status, VarScope, property_name};
 
 use super::modifiers::Stat;
+use super::triggers::SimExtTriggers;
 use super::{Host, ModuleSource};
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::NativeCellQuery;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::anim_class::trigger_play_anim_at_cell;
-use crate::sim::building_power::set_building_offline;
-use crate::sim::building_power::set_building_online;
-use crate::sim::combat::{RAD_NO_ATTACKER, TargetKind};
+use crate::sim::combat::TargetKind;
 use crate::sim::components::DriveCoord;
-use crate::sim::ext_modules::held::destroy_held_anim;
-use crate::sim::ext_modules::held::spawn_attached_anim;
-use crate::sim::ext_modules::modifiers::refresh_rates_after_removal;
-use crate::sim::ext_modules::motion::module_set_facing;
-use crate::sim::ext_modules::motion::start_module_push;
 use crate::sim::ext_modules::write_module_var;
 use crate::sim::intern::InternedId;
 use crate::sim::rng::SimRng;
 use crate::sim::trigger_runtime::stock_definition;
 use crate::sim::trigger_runtime::stock_team_type_name;
 use crate::sim::trigger_runtime::{StockActionCall, StockReference, StockReferenceKind};
-use crate::sim::world::chrono_warp_coord;
-use crate::sim::world::emit_trigger_sound;
-use crate::sim::world::entity_object_type;
-use crate::sim::world::flag_house_to_lose;
-use crate::sim::world::flag_house_to_win;
-use crate::sim::world::mover_can_enter;
-use crate::sim::world::trigger_explosion_at_cell;
-use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
+use crate::sim::world::{FrameEffects, Simulation, UninitContext};
 
 /// Atomic action IDs (appendix 5.3 order from 1000; open question 5).
 pub const FIRE_WEAPON: i32 = 1000;
@@ -458,17 +443,17 @@ impl Run<'_, '_, '_, '_> {
         use super::triggers::ModuleEvent;
         use vera20k_wasm_ext::triggers::EVENT_MODULE;
         let id = self.params.id;
-        let Some(global) = self.sim.ext_modules.ini.event_is_global(id) else {
+        let Some(global) = self.sim.ext_modules().ini().event_is_global(id) else {
             return invalid(format!("no module event {id}"));
         };
         let subject = if global { 0 } else { self.object(target)? };
         let other = self.source()?.unwrap_or(0);
         let house = match decode(self.params.house)? {
             Target::None => None,
-            Target::House(index) if index < self.sim.houses.order().len() => Some(index as u32),
+            Target::House(index) if index < self.sim.houses().order().len() => Some(index as u32),
             other => return invalid(format!("{other:?} is not a house")),
         };
-        if !self.sim.trigger_runtime.module_listens(EVENT_MODULE) {
+        if !self.sim.trigger_runtime().module_listens(EVENT_MODULE) {
             return Ok(0);
         }
         let event = ModuleEvent {
@@ -483,7 +468,7 @@ impl Run<'_, '_, '_, '_> {
         if global {
             for handle in self
                 .sim
-                .trigger_runtime
+                .trigger_runtime()
                 .module_triggers()
                 .global(EVENT_MODULE)
             {
@@ -524,7 +509,7 @@ impl Run<'_, '_, '_, '_> {
                 Some(house) => Ok(house),
                 None => invalid("house 0 in a direct action call".into()),
             },
-            Target::House(index) => match self.sim.houses.order().get(index) {
+            Target::House(index) => match self.sim.houses().order().get(index) {
                 Some(&house) => Ok(house),
                 None => status(Status::Gone),
             },
@@ -536,7 +521,7 @@ impl Run<'_, '_, '_, '_> {
     fn cell(&self, reference: i64) -> Act<(u16, u16)> {
         match decode(reference)? {
             Target::Cell(x, y) => Ok((x, y)),
-            Target::Waypoint(number) => match self.sim.session.waypoint_cell(number) {
+            Target::Waypoint(number) => match self.sim.session().waypoint_cell(number) {
                 Some((x, y)) => Ok((x as u16, y as u16)),
                 None => status(Status::NotFound),
             },
@@ -552,7 +537,7 @@ impl Run<'_, '_, '_, '_> {
     /// A stock waypoint operand: a waypoint reference that names a waypoint.
     fn waypoint(&self, reference: i64) -> Act<i32> {
         match decode(reference)? {
-            Target::Waypoint(number) if self.sim.session.waypoint_cell(number).is_some() => {
+            Target::Waypoint(number) if self.sim.session().waypoint_cell(number).is_some() => {
                 Ok(number)
             }
             Target::Waypoint(_) => status(Status::NotFound),
@@ -565,7 +550,7 @@ impl Run<'_, '_, '_, '_> {
 
     /// The coordinate of a cell's center on the ground.
     fn cell_center(&self, (x, y): (u16, u16)) -> Act<DriveCoord> {
-        let terrain = self.sim.map.resolved_terrain.as_ref();
+        let terrain = self.sim.resolved_terrain();
         let coord = terrain.and_then(|terrain| {
             let cells = NativeCellQuery::canonical(terrain);
             let cell = cells.lookup((x as i16, y as i16));
@@ -640,7 +625,7 @@ impl Run<'_, '_, '_, '_> {
             ADD_MONEY => {
                 let owner = self.house(target)?;
                 let amount = self.value_i32("AddMoney amount")?;
-                crate::sim::credit_income::add_credits(&mut self.sim.houses, owner, amount);
+                self.sim.add_credits(owner, amount);
                 Ok(0)
             }
             KILL => {
@@ -680,7 +665,7 @@ impl Run<'_, '_, '_, '_> {
                 let Some(type_id) = rules
                     .super_weapon_order
                     .get(index)
-                    .and_then(|name| self.sim.interner.get(name))
+                    .and_then(|name| self.sim.interner().get(name))
                 else {
                     return status(Status::Refused);
                 };
@@ -704,38 +689,12 @@ impl Run<'_, '_, '_, '_> {
                 let owner = self.house(target)?;
                 let rules = self.ctx.rules;
                 match self.params.arg {
-                    0 => flag_house_to_win(
-                        &self.sim.substrate.entities,
-                        &self.sim.interner,
-                        &mut self.sim.session,
-                        &self.sim.fog,
-                        &self.sim.house_alliances,
-                        &mut self.sim.trigger_effects,
-                        &mut self.sim.sound_events,
-                        &mut self.sim.houses,
-                        self.sim.map.resolved_terrain.as_ref(),
-                        &self.sim.super_weapons,
-                        owner,
-                        rules,
-                        false,
-                        self.ctx.frame_effects,
-                    ),
-                    1 => flag_house_to_lose(
-                        &self.sim.substrate.entities,
-                        &self.sim.interner,
-                        &mut self.sim.session,
-                        &self.sim.fog,
-                        &self.sim.house_alliances,
-                        &mut self.sim.trigger_effects,
-                        &mut self.sim.sound_events,
-                        &mut self.sim.houses,
-                        self.sim.map.resolved_terrain.as_ref(),
-                        &self.sim.super_weapons,
-                        owner,
-                        rules,
-                        false,
-                        self.ctx.frame_effects,
-                    ),
+                    0 => self
+                        .sim
+                        .flag_house_to_win(owner, rules, false, self.ctx.frame_effects),
+                    1 => self
+                        .sim
+                        .flag_house_to_lose(owner, rules, false, self.ctx.frame_effects),
                     arg => return invalid(format!("unknown Outcome {arg}")),
                 };
                 Ok(0)
@@ -743,7 +702,9 @@ impl Run<'_, '_, '_, '_> {
             SET_VAR => self.set_var(target),
             LOG => {
                 log::info!(target: "ext_module", "{}", self.ctx.text);
-                self.sim.ext_modules.log.push(self.ctx.text.to_owned());
+                self.sim
+                    .ext_modules_mut()
+                    .keep_log(self.ctx.text.to_owned());
                 Ok(0)
             }
             SET_PROPERTY => {
@@ -781,23 +742,7 @@ impl Run<'_, '_, '_, '_> {
             TELEPORT => self.teleport(target),
             CLEAR_DISGUISE => {
                 let id = self.object(target)?;
-                let sim = &mut *self.sim;
-                let disguised = sim.substrate.entities.get(id).and_then(|entity| {
-                    let disguise = entity.seldom.disguise.as_ref()?;
-                    disguise.is_disguised().then_some(entity.category())
-                });
-                if let Some(category) = disguised {
-                    // A worn look ends: a new look for the atlas check.
-                    sim.substrate.entities.note_look(id);
-                    if let Some(disguise) = sim
-                        .substrate
-                        .entities
-                        .get_mut(id)
-                        .and_then(|entity| entity.seldom.disguise.as_mut())
-                    {
-                        disguise.clear(category);
-                    }
-                }
+                self.sim.clear_disguise(id);
                 Ok(0)
             }
             CLEAR_MIND_CONTROL => {
@@ -833,26 +778,17 @@ impl Run<'_, '_, '_, '_> {
             PUSH => {
                 let id = self.object(target)?;
                 let cell = self.map_cell(self.params.cell)?;
-                answer(start_module_push(
-                    &mut self.sim.substrate.entities,
-                    &mut self.sim.ext_modules,
-                    id,
-                    cell,
-                    self.params.value,
-                    self.params.value2,
-                ))
+                answer(
+                    self.sim
+                        .start_module_push(id, cell, self.params.value, self.params.value2),
+                )
             }
             SET_FACING => {
                 let id = self.object(target)?;
                 let Ok(facing) = u8::try_from(self.params.value) else {
                     return invalid(format!("SetFacing facing {}", self.params.value));
                 };
-                answer(module_set_facing(
-                    &mut self.sim.substrate.entities,
-                    self.sim.session.binary_frame(),
-                    id,
-                    facing,
-                ))
+                answer(self.sim.module_set_facing(id, facing))
             }
             FIRE_WEAPON => self.fire_weapon(target),
             ATTACH_ANIM => self.attach_anim(target),
@@ -868,40 +804,8 @@ impl Run<'_, '_, '_, '_> {
                 {
                     return invalid(format!("no animation {anim_type}"));
                 }
-                let taken = self
-                    .sim
-                    .ext_modules
-                    .held
-                    .take_anims_of(id, anim_type, self.ctx.source);
-                for anim in taken {
-                    destroy_held_anim(
-                        self.sim.object_placement_scope_depth(),
-                        &mut self.sim.substrate,
-                        &mut self.sim.interner,
-                        &self.sim.building_upgrade_art_names,
-                        &mut self.sim.terrain_objects,
-                        &self.sim.ore_growth_config,
-                        &mut self.sim.ore_growth_state,
-                        &self.sim.session,
-                        &mut self.sim.scenario_rng,
-                        &mut self.sim.native_unique_ids,
-                        &mut self.sim.fog,
-                        &mut self.sim.lifecycle_test_events,
-                        &mut self.sim.sound_events,
-                        &mut self.sim.projectiles,
-                        &mut self.sim.waves,
-                        &mut self.sim.expiry_listeners,
-                        &mut self.sim.map.resolved_terrain,
-                        &self.sim.map.shared_cell_dummy,
-                        &mut self.sim.map.overlay_grid,
-                        &mut self.sim.map.smudge_grid,
-                        &mut self.sim.dirty_cells,
-                        &self.sim.power_states,
-                        &mut self.sim.alpha_shapes,
-                        anim,
-                        self.ctx.rules,
-                    );
-                }
+                self.sim
+                    .detach_module_anims(id, anim_type, self.ctx.source, self.ctx.rules);
                 Ok(0)
             }
             ALLOW_TYPE => {
@@ -914,7 +818,7 @@ impl Run<'_, '_, '_, '_> {
                 };
                 let Some(house) = self
                     .sim
-                    .houses
+                    .houses()
                     .index_of(owner)
                     .and_then(|index| u32::try_from(index).ok())
                 else {
@@ -922,19 +826,16 @@ impl Run<'_, '_, '_, '_> {
                 };
                 // `techno_type` checked the ID is a registry position.
                 let type_id = self.params.id as u32;
-                self.sim.ext_modules.held.allow_type(house, type_id, allow);
+                self.sim.set_module_type_allowed(house, type_id, allow);
                 Ok(0)
             }
             ADD_PASSENGER => self.add_passenger(target),
             SET_SCORE | ADD_SCORE => {
                 let owner = self.house(target)?;
                 let score = self.value_i32("score")?;
-                if let Some(house) = self.sim.houses.get_mut(&owner) {
-                    let economy = house.economy_mut();
-                    match kind {
-                        SET_SCORE => economy.set_score(score),
-                        _ => economy.add_score(score),
-                    }
+                match kind {
+                    SET_SCORE => self.sim.set_house_score(owner, score),
+                    _ => self.sim.add_house_score(owner, score),
                 }
                 Ok(0)
             }
@@ -980,34 +881,21 @@ impl Run<'_, '_, '_, '_> {
         // A house's modifiers are keyed by its reference (`modifiers`).
         let id = match decode(target)? {
             Target::House(index) => {
-                if self.sim.houses.order().get(index).is_none() {
+                if self.sim.houses().order().get(index).is_none() {
                     return status(Status::Gone);
                 }
                 super::house_ref(index) as u64
             }
             _ => self.object(target)?,
         };
-        let sim = &mut *self.sim;
-        let removed = sim.ext_modules.modifiers.remove_group(
-            &mut sim.substrate.entities,
-            &mut sim.houses,
+        self.sim.remove_module_modifier_group(
+            self.ctx.rules,
+            self.ctx.frame_effects,
             id,
             self.ctx.source,
             self.params.arg2,
             stat,
         );
-        refresh_rates_after_removal(
-            &sim.substrate.entities,
-            &sim.interner,
-            &mut sim.production,
-            &sim.houses,
-            &sim.power_states,
-            self.ctx.rules,
-            &removed,
-        );
-        for event in super::ModuleEvent::modifiers_expired(&removed) {
-            sim.raise_module_event(self.ctx.rules, self.ctx.frame_effects, event);
-        }
         Ok(0)
     }
 
@@ -1024,33 +912,14 @@ impl Run<'_, '_, '_, '_> {
             category: object.category,
             id: object.id.clone(),
         };
-        let original = self
-            .sim
-            .entities()
-            .get(id)
-            .and_then(|entity| entity_object_type(&self.sim.interner, entity, rules))
-            .map(
-                |object| crate::rules::superweapon_type::TechnoTypeReference {
-                    category: object.category,
-                    id: object.id.clone(),
-                },
-            );
-        let Some(original) = original else {
-            return status(Status::Refused);
-        };
-        if !self
-            .sim
-            .convert_techno_type(id, &destination, rules, self.ctx.frame_effects)
-        {
-            return status(Status::Refused);
+        let converted =
+            self.sim
+                .convert_for_module(id, &destination, frames, rules, self.ctx.frame_effects);
+        if converted {
+            Ok(0)
+        } else {
+            status(Status::Refused)
         }
-        let frame = self.sim.session.binary_frame();
-        self.sim
-            .ext_modules
-            .held
-            .note_conversion(id, original, frames, frame);
-        self.sim.ext_modules.motions.end_push(id);
-        Ok(0)
     }
 
     /// FireWeapon: the shooter's slot `value` (0 primary, 1 secondary), or
@@ -1059,8 +928,6 @@ impl Run<'_, '_, '_, '_> {
     /// GetFireError answers Ok.
     fn fire_weapon(&mut self, target: i64) -> Act<i64> {
         use crate::sim::combat::combat_weapon::resolve_weapon_index;
-        use crate::sim::combat::fire_error::FireError;
-        use crate::sim::combat::fire_error_world::FireSubject;
         let id = self.object(target)?;
         let rules = self.ctx.rules;
         let weapon_index = if self.params.id == -1 {
@@ -1077,18 +944,11 @@ impl Run<'_, '_, '_, '_> {
                 return invalid(format!("no weapon {}", self.params.id));
             };
             let sim = &*self.sim;
-            let slot = sim.substrate.entities.get(id).and_then(|actor| {
+            let slot = sim.entities().get(id).and_then(|actor| {
                 let obj = sim.object_type(actor.type_ref(), rules)?;
                 [0, 1].into_iter().find(|&slot| {
-                    resolve_weapon_index(
-                        rules,
-                        actor,
-                        obj,
-                        slot,
-                        &sim.substrate.entities,
-                        &sim.interner,
-                    )
-                    .is_some_and(|selected| selected.weapon_id.eq_ignore_ascii_case(&weapon.id))
+                    resolve_weapon_index(rules, actor, obj, slot, sim.entities(), sim.interner())
+                        .is_some_and(|selected| selected.weapon_id.eq_ignore_ascii_case(&weapon.id))
                 })
             });
             match slot {
@@ -1120,55 +980,19 @@ impl Run<'_, '_, '_, '_> {
                 other => return invalid(format!("{other:?} is not a FireWeapon target")),
             }
         };
-        let sim = &*self.sim;
-        let ready = sim.substrate.entities.get(id).is_some_and(|firer| {
-            firer.lifecycle.object_alive()
-                && !firer.lifecycle.in_limbo()
-                && sim.object_type(firer.type_ref(), rules).is_some_and(|obj| {
-                    FireSubject {
-                        occupancy: &sim.substrate.occupancy,
-                        entities: &sim.substrate.entities,
-                        bombs: &sim.bombs,
-                        voxel_anims: &sim.substrate.voxel_anims,
-                        interner: &sim.interner,
-                        terrain_objects: &sim.terrain_objects,
-                        session: &sim.session,
-                        alliances: &sim.house_alliances,
-                        active_wave_links: &sim.active_wave_links,
-                        houses: &sim.houses,
-                        terrain: sim.map.resolved_terrain.as_ref(),
-                        overlays: sim.map.overlay_grid.as_ref(),
-                        power_states: &sim.power_states,
-                        rules,
-                        fog: None,
-                        firer,
-                        obj,
-                        target: Some(aim),
-                        weapon_index,
-                    }
-                    .fire_error(true)
-                        == FireError::Ok
-                })
-        });
-        if !ready {
-            return status(Status::Refused);
-        }
-        let receipt = self.sim.commit_fire_visit(
-            crate::sim::combat::world_fire::FireVisit::Direct {
-                id,
-                target: aim,
-                weapon_index,
-            },
+        let fired = self.sim.fire_weapon_now(
+            id,
+            aim,
+            weapon_index,
             rules,
             self.ctx.overlay_registry,
             self.ctx.frame_effects,
         );
-        if receipt.bridge_state_changed {
-            self.sim.publish_trigger_effects([
-                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
-            ]);
+        if fired {
+            Ok(0)
+        } else {
+            status(Status::Refused)
         }
-        Ok(0)
     }
 
     /// AttachAnim: one pass of animation `id` (its array index, as
@@ -1183,65 +1007,21 @@ impl Run<'_, '_, '_, '_> {
             return invalid(format!("no animation {index}"));
         }
         let frames = self.params.value2;
-        let target = self
+        let attached = self
             .sim
-            .entities()
-            .get(id)
-            .filter(|entity| entity.lifecycle.object_alive());
-        let Some(target) = target else {
-            return status(Status::Refused);
-        };
-        let held = frames != 0;
-        if held && !self.sim.ext_modules.held.can_hold_anim() {
-            return status(Status::Refused);
-        }
-        let anim = if held && super::held::held_anim_hidden(target) {
-            None
+            .attach_module_anim(rules, id, index, self.ctx.source, frames);
+        if attached {
+            Ok(0)
         } else {
-            let Some(anim) = spawn_attached_anim(
-                self.sim.object_placement_scope_depth(),
-                &mut self.sim.substrate,
-                &mut self.sim.interner,
-                &mut self.sim.terrain_objects,
-                &self.sim.ore_growth_config,
-                &mut self.sim.ore_growth_state,
-                &self.sim.session,
-                &mut self.sim.scenario_rng,
-                &mut self.sim.native_unique_ids,
-                &mut self.sim.lifecycle_test_events,
-                &mut self.sim.sound_events,
-                &mut self.sim.projectiles,
-                &mut self.sim.waves,
-                &mut self.sim.map.resolved_terrain,
-                &self.sim.map.shared_cell_dummy,
-                &mut self.sim.map.overlay_grid,
-                &mut self.sim.map.smudge_grid,
-                &mut self.sim.dirty_cells,
-                &mut self.sim.alpha_shapes,
-                rules,
-                id,
-                index,
-                held,
-            ) else {
-                return status(Status::Refused);
-            };
-            Some(anim)
-        };
-        if held {
-            let frame = self.sim.session.binary_frame();
-            self.sim
-                .ext_modules
-                .held
-                .hold_anim(anim, id, index, self.ctx.source, frames, frame);
+            status(Status::Refused)
         }
-        Ok(0)
     }
 
     /// AddPassenger: the passenger (`other`) boards the transport (the
     /// target) as the PerCellProcess transport arm boards one, once the
     /// transport answers CAN_LOAD for it.
     fn add_passenger(&mut self, target: i64) -> Act<i64> {
-        use crate::sim::passenger::{BoardingArm, board_passenger, can_enter_transport};
+        use crate::sim::passenger::{BoardingArm, board_passenger};
         let carrier = self.object(target)?;
         let passenger = self.object(self.params.other)?;
         let rules = self.ctx.rules;
@@ -1262,22 +1042,7 @@ impl Run<'_, '_, '_, '_> {
             EntityCategory::Unit => BoardingArm::UnitTransport,
             _ => return status(Status::Refused),
         };
-        if carrier == passenger
-            || !can_enter_transport(
-                sim.playfield_bounds(),
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.house_alliances,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                &sim.ares_tunnels,
-                rules,
-                passenger,
-                carrier,
-            )
-        {
+        if carrier == passenger || !sim.can_enter_transport(rules, passenger, carrier) {
             return status(Status::Refused);
         }
         if board_passenger(
@@ -1324,27 +1089,11 @@ impl Run<'_, '_, '_, '_> {
         if points < 0 {
             return invalid(format!("negative experience {points}"));
         }
-        let rules = self.ctx.rules;
-        let sim = &mut *self.sim;
-        let object = sim
-            .substrate
-            .entities
-            .get(id)
-            .and_then(|entity| entity_object_type(&sim.interner, entity, rules));
-        let Some(object) = object.filter(|object| object.trainable) else {
-            return status(Status::Refused);
-        };
-        let cost = rules.cost_of(object, None);
-        if let Some(entity) = sim.substrate.entities.get_mut(id) {
-            entity.veterancy.award_kill(
-                cost,
-                points,
-                true,
-                rules.general.veteran_ratio,
-                rules.general.veteran_cap,
-            );
+        if self.sim.award_experience(id, points, self.ctx.rules) {
+            Ok(0)
+        } else {
+            status(Status::Refused)
         }
-        Ok(0)
     }
 
     /// SpawnAnim: stock action 41's owner at a cell.
@@ -1359,32 +1108,7 @@ impl Run<'_, '_, '_, '_> {
             0 => None,
             house => Some(self.house(house)?),
         };
-        if trigger_play_anim_at_cell(
-            self.sim.object_placement_scope_depth(),
-            &mut self.sim.substrate,
-            &mut self.sim.interner,
-            &mut self.sim.terrain_objects,
-            &self.sim.ore_growth_config,
-            &mut self.sim.ore_growth_state,
-            &self.sim.session,
-            &mut self.sim.scenario_rng,
-            &mut self.sim.native_unique_ids,
-            &mut self.sim.lifecycle_test_events,
-            &mut self.sim.sound_events,
-            &mut self.sim.projectiles,
-            &mut self.sim.waves,
-            &mut self.sim.houses,
-            &mut self.sim.map.resolved_terrain,
-            &self.sim.map.shared_cell_dummy,
-            &mut self.sim.map.overlay_grid,
-            &mut self.sim.map.smudge_grid,
-            &mut self.sim.dirty_cells,
-            &mut self.sim.alpha_shapes,
-            rules,
-            index,
-            cell,
-            house,
-        ) {
+        if self.sim.play_anim_at_cell(rules, index, cell, house) {
             Ok(0)
         } else {
             status(Status::Refused)
@@ -1403,42 +1127,14 @@ impl Run<'_, '_, '_, '_> {
             return invalid(format!("no weapon {}", self.params.id));
         };
         let source = self.source()?;
-        let source_house = source.and_then(|s| self.sim.entities().get(s).map(|e| e.owner()));
-        let detonated = trigger_explosion_at_cell(
-            self.sim.object_placement_scope_depth(),
-            &mut self.sim.substrate,
-            &mut self.sim.interner,
-            &mut self.sim.terrain_objects,
-            &self.sim.ore_growth_config,
-            &mut self.sim.ore_growth_state,
-            &self.sim.session,
-            &mut self.sim.scenario_rng,
-            &mut self.sim.native_unique_ids,
-            &mut self.sim.lifecycle_test_events,
-            &mut self.sim.sound_events,
-            &mut self.sim.combat_light_requests,
-            &mut self.sim.projectiles,
-            &mut self.sim.waves,
-            &mut self.sim.houses,
-            &self.sim.effect_anims,
-            &mut self.sim.map.resolved_terrain,
-            &self.sim.map.shared_cell_dummy,
-            &mut self.sim.map.overlay_grid,
-            &mut self.sim.map.smudge_grid,
-            &mut self.sim.dirty_cells,
-            &self.sim.lightning_storm,
-            &mut self.sim.alpha_shapes,
-            rules,
-            weapon,
-            cell,
-            (source.unwrap_or(RAD_NO_ATTACKER), source_house),
-        );
         // The damage lands before the module reads on.
-        self.sim
-            .apply_call_follow_ups(rules, self.ctx.frame_effects);
-        match detonated {
-            Some(()) => Ok(0),
-            None => status(Status::Refused),
+        if self
+            .sim
+            .detonate_weapon_at_cell(rules, weapon, cell, source, self.ctx.frame_effects)
+        {
+            Ok(0)
+        } else {
+            status(Status::Refused)
         }
     }
 
@@ -1470,23 +1166,7 @@ impl Run<'_, '_, '_, '_> {
             _ => return status(Status::Refused),
         };
         if fail {
-            let entry = mover_can_enter(
-                self.sim.playfield_bounds(),
-                self.sim.object_placement_scope_depth(),
-                &self.sim.substrate.occupancy,
-                &self.sim.substrate.raw_cell_occupation,
-                &self.sim.substrate.entities, &self.sim.substrate.slave_managers,
-                &self.sim.interner,
-                &self.sim.terrain_objects,
-                &self.sim.session,
-                &self.sim.debug_tools,
-                &self.sim.fog,
-                &self.sim.house_alliances,
-                &self.sim.team_script_vm,
-                &self.sim.houses,
-                self.sim.map.resolved_terrain.as_ref(),
-                self.sim.map.overlay_grid.as_ref(),
-                &self.sim.ares_firestorm,
+            let entry = self.sim.mover_can_enter(
                 id,
                 cell,
                 InfantryEntryArgs::REPAIR,
@@ -1497,32 +1177,16 @@ impl Run<'_, '_, '_, '_> {
                 return status(Status::Refused);
             }
         }
-        let warped = chrono_warp_coord(
-            &self.sim.substrate,
-            &self.sim.interner,
-            &mut self.sim.scenario_rng,
-            &self.sim.map.resolved_terrain,
+        let warped = self.sim.chrono_warp_to_cell(
+            id,
             cell,
             infantry,
             rules,
-        )
-        .and_then(|coord| {
-            let warped = self.sim.foot_chrono_warp_to(
-                id,
-                coord,
-                rules,
-                self.ctx.overlay_registry,
-                self.ctx.frame_effects,
-            );
-            self.sim
-                .apply_call_follow_ups(rules, self.ctx.frame_effects);
-            warped
-        });
+            self.ctx.overlay_registry,
+            self.ctx.frame_effects,
+        );
         match warped {
-            Ok(true) => {
-                self.sim.ext_modules.motions.end_push(id);
-                Ok(0)
-            }
+            Ok(true) => Ok(0),
             Ok(false) => status(Status::Refused),
             Err(why) => {
                 log::info!(target: "ext_module", "Teleport of {id} refused: {why}");
@@ -1534,29 +1198,19 @@ impl Run<'_, '_, '_, '_> {
     /// SetVar: the variable's declared scope picks the holder (appendix 5.3).
     fn set_var(&mut self, target: i64) -> Act<i64> {
         let var = self.params.id;
-        let scope = match self.sim.ext_modules.vars.scope(var) {
+        let scope = match self.sim.ext_modules().vars().scope(var) {
             // Red Alert 2 variables are global.
             None | Some(VarScope::Global) => 0,
             Some(VarScope::House) => {
                 let house = self.house(target)?;
-                match self.sim.houses.index_of(house) {
+                match self.sim.houses().index_of(house) {
                     Some(index) => super::house_ref(index),
                     None => return status(Status::Gone),
                 }
             }
             Some(VarScope::Object) => target,
         };
-        match write_module_var(
-            &self.sim.substrate.entities,
-            &self.sim.session,
-            &mut self.sim.scenario_rng,
-            &self.sim.houses,
-            &mut self.sim.trigger_runtime,
-            &mut self.sim.ext_modules,
-            scope,
-            var,
-            self.params.value,
-        )? {
+        match write_module_var(self.sim, scope, var, self.params.value)? {
             Status::Ok => Ok(0),
             other => status(other),
         }
@@ -1577,7 +1231,7 @@ impl Run<'_, '_, '_, '_> {
         let Some(c4) = rules.warhead(&rules.bridge_warheads.c4_name) else {
             return status(Status::Refused);
         };
-        let warhead = self.sim.interner.intern(&c4.id);
+        let warhead = self.sim.intern(&c4.id);
         self.receive_damage(id, health, warhead, true)
     }
 
@@ -1604,7 +1258,7 @@ impl Run<'_, '_, '_, '_> {
         if !alive {
             return status(Status::Refused);
         }
-        let warhead = self.sim.interner.intern(&warhead.id);
+        let warhead = self.sim.intern(&warhead.id);
         self.receive_damage(id, damage, warhead, false)
     }
 
@@ -1677,54 +1331,20 @@ impl Run<'_, '_, '_, '_> {
         }
         let rules = self.ctx.rules;
         let object = techno_type(self.ctx.rules, self.params.id)?;
-        let building = object.category == crate::rules::object_type::ObjectCategory::Building;
         let coord = self.cell_center(cell)?;
-        let Some(created) = self.sim.construct_object_limbo_at_height(
-            object.id.as_str(),
+        let mission =
+            (mission != MISSION_DEFAULT).then(|| crate::sim::mission::MissionId::from_raw(mission));
+        let Some(placed) = self.sim.create_object_at(
+            object,
             owner,
-            0,
-            0,
-            0,
-            0,
+            coord,
+            mission,
             rules,
+            self.ctx.overlay_registry,
             self.ctx.frame_effects,
         ) else {
             return status(Status::Refused);
         };
-        let placed = self
-            .sim
-            .reveal_constructed_object_at_coord_with_overlay_context(
-                created,
-                coord,
-                0,
-                PlacementEvidence::EvaluateMark,
-                rules,
-                self.ctx.overlay_registry,
-                self.ctx.frame_effects,
-            );
-        let Some(placed) = placed else {
-            let context = UninitContext::new(rules).with_effects(self.ctx.frame_effects);
-            self.sim.uninit_with_context(created, context);
-            return status(Status::Refused);
-        };
-        if building {
-            self.sim.grand_opening(
-                placed,
-                false,
-                false,
-                rules,
-                self.ctx.overlay_registry,
-                self.ctx.frame_effects,
-            );
-        }
-        if mission != MISSION_DEFAULT
-            && let Some(entity) = self.sim.substrate.entities.get_mut(placed)
-        {
-            crate::sim::mission::authority::queue_entity_mission_deferred(
-                entity,
-                crate::sim::mission::MissionId::from_raw(mission),
-            );
-        }
         // Wasm module `Birth` (appendix 4.3) for the object it made.
         let birth = super::ModuleEvent::birth(placed, None);
         self.sim
@@ -1744,29 +1364,16 @@ impl Run<'_, '_, '_, '_> {
         };
         let damage = self.value_i32("DetonateWarhead damage")?;
         let source = self.source()?;
-        let source_house = source.and_then(|s| self.sim.entities().get(s).map(|e| e.owner()));
         let coord = self.cell_center(cell)?;
-        let warhead_ref = self.sim.interner.intern(&warhead.id);
-        let applied = crate::sim::combat::world_receiver::apply_area_damage(
-            self.sim,
+        self.sim.detonate_warhead_at(
             rules,
             self.ctx.overlay_registry,
             crate::sim::projectile::ProjectileCoord::new(coord.x, coord.y, coord.z),
             damage,
             warhead,
-            true,
-            (
-                source.unwrap_or(crate::sim::combat::RAD_NO_ATTACKER),
-                source_house,
-                warhead_ref,
-            ),
+            source,
             self.ctx.frame_effects,
         );
-        if applied.bridge_state_changed {
-            self.sim.publish_trigger_effects([
-                crate::sim::trigger_runtime::TriggerEffect::BridgeStateChanged,
-            ]);
-        }
         Ok(0)
     }
 
@@ -1800,17 +1407,8 @@ impl Run<'_, '_, '_, '_> {
             Operands::Speech => {
                 // Case 21's network form: the EVA name reaches the client's
                 // announcer, which resolves it.
-                let reference = crate::rules::sound_ini::SoundReference::Name(
-                    self.ctx.text.to_ascii_uppercase(),
-                );
-                emit_trigger_sound(
-                    &mut self.sim.sound_events,
-                    &reference,
-                    crate::sim::world::TriggerSoundTarget::Eva,
-                );
-                self.ctx
-                    .frame_effects
-                    .flush_sound(|| self.sim.client_world(), self.ctx.rules);
+                self.sim
+                    .play_eva(self.ctx.text, self.ctx.rules, self.ctx.frame_effects);
                 return Ok(0);
             }
             Operands::Trigger | Operands::Tag => {
@@ -1822,7 +1420,7 @@ impl Run<'_, '_, '_, '_> {
                     Operands::Trigger => (StockReferenceKind::Trigger, StockReference::Trigger),
                     _ => (StockReferenceKind::Tag, StockReference::Tag),
                 };
-                match stock_definition(&self.sim.trigger_runtime, kind, self.ctx.text) {
+                match stock_definition(self.sim.trigger_runtime(), kind, self.ctx.text) {
                     Some(index) => call.reference = Some(wrap(index)),
                     None => return status(Status::NotFound),
                 }
@@ -1831,7 +1429,7 @@ impl Run<'_, '_, '_, '_> {
                 // 105 TalkBubble: −1 names no team, which clears the bubble.
                 if !(kind == 105 && params.id == -1) {
                     let team = usize::try_from(params.id).ok().filter(|&id| {
-                        stock_team_type_name(&self.sim.trigger_runtime, id).is_some()
+                        stock_team_type_name(self.sim.trigger_runtime(), id).is_some()
                     });
                     let Some(team) = team else {
                         return invalid(format!("no TeamType {}", params.id));
@@ -1916,19 +1514,12 @@ impl Run<'_, '_, '_, '_> {
                 }
             }
         }
-        // The map trigger executor (TActionClass::Execute 0x006DD8B0) with no live trigger,
-        // then the publication of its effects.
-        let (action, context) = call.into_untriggered_action();
-        let mut effects = Vec::new();
-        let handled = self.sim.apply_live_trigger_action(
-            &action,
-            context,
-            &mut effects,
+        let handled = self.sim.run_stock_action(
+            call,
             self.ctx.rules,
             self.ctx.overlay_registry,
             self.ctx.frame_effects,
         );
-        self.sim.publish_trigger_effects(effects);
         if handled {
             Ok(0)
         } else {
@@ -1966,48 +1557,12 @@ impl Run<'_, '_, '_, '_> {
                 self.ctx.overlay_registry,
                 self.ctx.frame_effects,
             ),
-            61 if building => {
-                let turned = set_building_offline(
-                    &mut self.sim.substrate,
-                    &self.sim.interner,
-                    &self.sim.session,
-                    &mut self.sim.fog,
-                    &self.sim.house_alliances,
-                    &mut self.sim.lifecycle_outputs,
-                    &mut self.sim.lighting_sources,
-                    &mut self.sim.houses,
-                    &self.sim.map,
-                    &mut self.sim.power_states,
-                    id,
-                    rules,
-                );
-                if turned {
-                    self.sim
-                        .apply_call_follow_ups(rules, self.ctx.frame_effects);
-                }
-                turned
-            }
-            62 if building => {
-                let turned = set_building_online(
-                    &mut self.sim.substrate,
-                    &self.sim.interner,
-                    &self.sim.session,
-                    &mut self.sim.fog,
-                    &self.sim.house_alliances,
-                    &mut self.sim.lifecycle_outputs,
-                    &mut self.sim.lighting_sources,
-                    &mut self.sim.houses,
-                    &self.sim.map,
-                    &mut self.sim.power_states,
-                    id,
-                    rules,
-                );
-                if turned {
-                    self.sim
-                        .apply_call_follow_ups(rules, self.ctx.frame_effects);
-                }
-                turned
-            }
+            61 if building => self
+                .sim
+                .go_building_offline(id, rules, self.ctx.frame_effects),
+            62 if building => self
+                .sim
+                .go_building_online(id, rules, self.ctx.frame_effects),
             _ => false,
         };
         if done { Ok(0) } else { status(Status::Refused) }

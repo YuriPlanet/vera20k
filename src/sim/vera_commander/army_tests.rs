@@ -192,9 +192,9 @@ fn a_ready_aircraft_needs_a_current_contact_to_attack() {
     let mut sim = Simulation::with_seed(5);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
     let aircraft = Own {
-        type_id: sim.interner.get("JET").unwrap(),
+        type_id: sim.interner().get("JET").unwrap(),
         kind: Kind::Air,
         hp: 200,
         category: EntityCategory::Aircraft,
@@ -204,7 +204,7 @@ fn a_ready_aircraft_needs_a_current_contact_to_attack() {
     let contact = Seen {
         id: 2,
         owner: sim.intern("Enemy"),
-        type_id: sim.interner.get("TANK").unwrap(),
+        type_id: sim.interner().get("TANK").unwrap(),
         kind: Kind::Vehicle,
         cell: (30, 30),
         hp: 300,
@@ -292,9 +292,9 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
     let mut sim = Simulation::with_seed(5);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
     let ready_jet = Own {
-        type_id: sim.interner.get("JET").unwrap(),
+        type_id: sim.interner().get("JET").unwrap(),
         kind: Kind::Air,
         hp: 200,
         category: EntityCategory::Aircraft,
@@ -313,7 +313,7 @@ fn strike_air_batches_two_aircraft_instead_of_staggering_one_by_one() {
     let contact = Seen {
         id: 10,
         owner: sim.intern("Enemy"),
-        type_id: sim.interner.get("TANK").unwrap(),
+        type_id: sim.interner().get("TANK").unwrap(),
         kind: Kind::Vehicle,
         cell: (30, 30),
         hp: 300,
@@ -400,11 +400,11 @@ fn cheap_scout_refuses_tanks_for_watching_and_keeps_post_death_cooldown() {
     let mut sim = Simulation::with_seed(9);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let mtnk = sim.interner.get("MTNK").unwrap();
-    let e1 = sim.interner.get("E1").unwrap();
-    let adog = sim.interner.get("ADOG").unwrap();
-    let powr = sim.interner.get("POWR").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mtnk = sim.interner().get("MTNK").unwrap();
+    let e1 = sim.interner().get("E1").unwrap();
+    let adog = sim.interner().get("ADOG").unwrap();
+    let powr = sim.interner().get("POWR").unwrap();
     let tuning = BrainTuning::default();
     let buildings = vec![(99, (120, 120), powr)];
     let memory = Memory::default();
@@ -576,9 +576,9 @@ fn cheap_scout_holds_at_rally_when_finding_route_is_lethal() {
     let mut sim = rival_arena_with_size(&rules, 11, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let e1 = sim.interner.get("E1").unwrap();
-    let tower = sim.interner.get("TOWER").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let e1 = sim.interner().get("E1").unwrap();
+    let tower = sim.interner().get("TOWER").unwrap();
     let gi = Own {
         type_id: e1,
         kind: Kind::Infantry,
@@ -697,15 +697,14 @@ fn smart_macro_caps_hidden_enemy_and_avoids_late_game_phantom_army() {
     let mut sim = rival_arena(&rules, 13);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let owner = sim.interner.get("Russians").unwrap();
+    let owner = sim.interner().get("Russians").unwrap();
     // Simulate heavy lifetime spending (100,000 credits) on buildings/trades.
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .economy_mut()
-        .set_spent_for_test(100_000);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let mtnk = sim.interner.get("MTNK").unwrap();
+    crate::sim::commander_bridge::fixtures::set_spent(
+        sim.houses_mut_for_test().get_mut(&owner).unwrap(),
+        100_000,
+    );
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mtnk = sim.interner().get("MTNK").unwrap();
     let own: Vec<Own> = (1..=4)
         .map(|id| Own {
             type_id: mtnk,
@@ -717,7 +716,7 @@ fn smart_macro_caps_hidden_enemy_and_avoids_late_game_phantom_army() {
         .collect();
     let mut view = huts_view(30_000, own, Vec::new());
     view.owner = owner;
-    view.enemies = vec![sim.interner.get("Americans").unwrap()];
+    view.enemies = vec![sim.interner().get("Americans").unwrap()];
     let memory = Memory::default();
     let mut enemy_units = Force::default();
     enemy_units.add(mtnk, profiles.get(mtnk).unwrap(), 300);
@@ -795,11 +794,10 @@ fn smart_macro_caps_hidden_enemy_and_avoids_late_game_phantom_army() {
 
     // Early in a match (< 4500), spotting a free starting building shouldn't
     // erase the opponent's unseen starting army.
-    sim.houses
-        .get_mut(&owner)
-        .unwrap()
-        .economy_mut()
-        .set_spent_for_test(4_000);
+    crate::sim::commander_bridge::fixtures::set_spent(
+        sim.houses_mut_for_test().get_mut(&owner).unwrap(),
+        4_000,
+    );
     let mut early_view = big_view;
     early_view.frame = 2_400;
     let mut tiny_seen_units = Force::default();
@@ -853,9 +851,9 @@ fn group_forces_keep_guard_credits_standing_base_defenses() {
     .unwrap();
     let mut sim = rival_arena(&rules, 5);
     sim.intern_rule_type_ids(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let mtnk = sim.interner.get("MTNK").unwrap();
-    let atesla = sim.interner.get("ATESLA").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mtnk = sim.interner().get("MTNK").unwrap();
+    let atesla = sim.interner().get("ATESLA").unwrap();
 
     let mut own: Vec<Own> = (1..=10u64)
         .map(|id| Own {
@@ -921,8 +919,8 @@ fn cheap_scout_releases_expensive_opening_tank_once_enemy_is_found() {
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 8, 48);
     sim.intern_rule_type_ids(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let mtnk = sim.interner.get("MTNK").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mtnk = sim.interner().get("MTNK").unwrap();
     let tuning = BrainTuning {
         cheap_scout: true,
         keep_scouting: true,
@@ -1012,11 +1010,11 @@ fn multi_tactics_two_prong_splits_fast_flank_wing_to_secondary_target() {
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 8, 64);
     sim.intern_rule_type_ids(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let mtnk = sim.interner.get("MTNK").unwrap();
-    let refn = sim.interner.get("GAREFN").unwrap();
-    let powr = sim.interner.get("GAPOWR").unwrap();
-    let enemy = sim.interner.intern("Enemy");
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mtnk = sim.interner().get("MTNK").unwrap();
+    let refn = sim.interner().get("GAREFN").unwrap();
+    let powr = sim.interner().get("GAPOWR").unwrap();
+    let enemy = sim.interner_mut_for_test().intern("Enemy");
 
     let tanks: Vec<Own> = (1..=12u64)
         .map(|id| Own {
@@ -1151,10 +1149,10 @@ fn multi_tactics_siege_chopper_deploys_at_standoff_and_undeploys_on_retreat() {
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 8, 40);
     sim.intern_rule_type_ids(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let schp = sim.interner.get("SCHP").unwrap();
-    let tesla = sim.interner.get("ATESLA").unwrap();
-    let enemy = sim.interner.intern("Enemy");
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let schp = sim.interner().get("SCHP").unwrap();
+    let tesla = sim.interner().get("ATESLA").unwrap();
+    let enemy = sim.interner_mut_for_test().intern("Enemy");
 
     let profile = profiles.get(schp).unwrap();
     assert!(profile.simple_deployer);
@@ -1258,11 +1256,11 @@ fn multi_tactics_floating_disc_drains_safe_power_plant_and_skips_heavy_aa() {
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 8, 40);
     sim.intern_rule_type_ids(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let disk = sim.interner.get("DISK").unwrap();
-    let powr = sim.interner.get("GAPOWR").unwrap();
-    let sam = sim.interner.get("NASAM").unwrap();
-    let enemy = sim.interner.intern("Enemy");
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let disk = sim.interner().get("DISK").unwrap();
+    let powr = sim.interner().get("GAPOWR").unwrap();
+    let sam = sim.interner().get("NASAM").unwrap();
+    let enemy = sim.interner_mut_for_test().intern("Enemy");
 
     assert!(profiles.get(disk).unwrap().drains_buildings);
     let discs: Vec<Own> = (1..=2u64)
@@ -1408,13 +1406,13 @@ fn multi_tactics_spy_disguises_then_infiltrates_and_c4_sabotages_building() {
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 8, 40);
     sim.intern_rule_type_ids(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let spy_ty = sim.interner.get("SPY").unwrap();
-    let e1_ty = sim.interner.get("E1").unwrap();
-    let dog_ty = sim.interner.get("DOG").unwrap();
-    let tany_ty = sim.interner.get("TANY").unwrap();
-    let powr_ty = sim.interner.get("GAPOWR").unwrap();
-    let enemy = sim.interner.intern("Enemy");
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let spy_ty = sim.interner().get("SPY").unwrap();
+    let e1_ty = sim.interner().get("E1").unwrap();
+    let dog_ty = sim.interner().get("DOG").unwrap();
+    let tany_ty = sim.interner().get("TANY").unwrap();
+    let powr_ty = sim.interner().get("GAPOWR").unwrap();
+    let enemy = sim.interner_mut_for_test().intern("Enemy");
 
     assert!(profiles.get(spy_ty).unwrap().spy);
     assert_eq!(profiles.get(spy_ty).unwrap().kind, Kind::Other);
@@ -1609,17 +1607,21 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
     let mut sim = rival_arena_with_size(&rules, 8, 40);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let owner = sim.interner.get("Russians").unwrap();
-    let schp_id = sim.spawn_object("SCHP", "Russians", 10, 10, 0, &rules).unwrap();
-    let tesla_id = sim.spawn_object("ATESLA", "Americans", 18, 10, 0, &rules).unwrap();
-    let profiles = Profiles::new(&sim.interner, &rules);
+    let owner = sim.interner().get("Russians").unwrap();
+    let schp_id = sim
+        .spawn_object("SCHP", "Russians", 10, 10, 0, &rules)
+        .unwrap();
+    let tesla_id = sim
+        .spawn_object("ATESLA", "Americans", 18, 10, 0, &rules)
+        .unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
 
     // 1. Mid-transition (landing_for_deploy): View::read(..., true) must report
     // deploy_transitioning=true, deployed=false; manage_siege_choppers must ONLY hold
     // and NOT emit Attack or a second DeployMcv.
-    sim.entity_mut_for_test(schp_id)
-        .unwrap()
-        .request_landing_for_deploy();
+    crate::sim::commander_bridge::fixtures::request_landing_for_deploy(
+        sim.entity_mut_for_test(schp_id).unwrap(),
+    );
     let view_mid = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
     let own_mid = view_mid.own.iter().find(|u| u.id == schp_id).unwrap();
     assert!(!own_mid.deployed, "landing_for_deploy must not count as fully deployed");
@@ -1660,8 +1662,8 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
     // 2. Fully deployed: attacks defense in range and holds.
     {
         let e = sim.entity_mut_for_test(schp_id).unwrap();
-        e.clear_landing_for_deploy();
-        e.mission_leaf.set_unit_deployed(1);
+        crate::sim::commander_bridge::fixtures::clear_landing_for_deploy(e);
+        crate::sim::commander_bridge::fixtures::set_unit_deployed(e, 1);
     }
     let view_dep = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
     let own_dep = view_dep.own.iter().find(|u| u.id == schp_id).unwrap();
@@ -1729,7 +1731,7 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
     // 3. Flying chopper hovering over an occupied ground cell must NOT deploy.
     {
         let e = sim.entity_mut_for_test(schp_id).unwrap();
-        e.mission_leaf.set_unit_deployed(0);
+        crate::sim::commander_bridge::fixtures::set_unit_deployed(e, 0);
     }
     state.orders.remove(&schp_id);
     sim.spawn_object("MTNK", "Russians", 11, 10, 0, &rules).unwrap();
@@ -1761,22 +1763,16 @@ fn multi_tactics_siege_chopper_transition_occupancy_and_wasm_domain() {
     );
 
     // 4. Wasm DOMAIN_ABILITIES claim suppresses manage_siege_choppers.
-    let schp2 = sim.spawn_object("SCHP", "Russians", 12, 10, 0, &rules).unwrap();
+    let schp2 = sim
+        .spawn_object("SCHP", "Russians", 12, 10, 0, &rules)
+        .unwrap();
     assert_eq!(
-        crate::sim::ext_modules::claim_for_test(
-            &sim.substrate.occupancy,
-            &mut sim.substrate.entities,
-            &sim.substrate.miners,
-            &sim.interner,
-            &mut sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &mut sim.ext_modules,
-            sim.session.binary_frame(),
+        sim.claim_for_test(
             "Russians",
-            vera20k_wasm_ext::DOMAIN_ABILITIES as u8,
-            &rules,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES as u8,
+            &rules
         ),
-        vera20k_wasm_ext::Status::Ok
+        vera20k_wasm_ext_abi::Status::Ok
     );
     let mut view_wasm = View::read(&sim, &rules, &profiles, owner, false, true).unwrap();
     view_wasm.frame = 900;
@@ -1821,12 +1817,12 @@ fn multi_tactics_flank_wing_excludes_slow_fliers_and_deployed_choppers() {
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 8, 60);
     sim.intern_rule_type_ids(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let zep = sim.interner.get("ZEP").unwrap();
-    let schp = sim.interner.get("SCHP").unwrap();
-    let refn = sim.interner.get("GAREFN").unwrap();
-    let powr = sim.interner.get("GAPOWR").unwrap();
-    let enemy = sim.interner.intern("Enemy");
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let zep = sim.interner().get("ZEP").unwrap();
+    let schp = sim.interner().get("SCHP").unwrap();
+    let refn = sim.interner().get("GAREFN").unwrap();
+    let powr = sim.interner().get("GAPOWR").unwrap();
+    let enemy = sim.interner_mut_for_test().intern("Enemy");
 
     // 6 slow Kirovs (Speed=5) + 4 deployed Siege Choppers: NONE may be drafted as fast flankers!
     let mut units: Vec<Own> = (1..=6u64)
@@ -1931,11 +1927,11 @@ fn multi_tactics_drain_fliers_per_disc_ordering_retreat_and_drainable_checks() {
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 8, 60);
     sim.intern_rule_type_ids(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let disk = sim.interner.get("DISK").unwrap();
-    let gapowr = sim.interner.get("GAPOWR").unwrap();
-    let capowr = sim.interner.get("CAPOWR").unwrap();
-    let enemy = sim.interner.intern("Enemy");
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let disk = sim.interner().get("DISK").unwrap();
+    let gapowr = sim.interner().get("GAPOWR").unwrap();
+    let capowr = sim.interner().get("CAPOWR").unwrap();
+    let enemy = sim.interner_mut_for_test().intern("Enemy");
 
     assert!(profiles.get(gapowr).unwrap().drainable);
     assert!(!profiles.get(capowr).unwrap().drainable);
@@ -2106,12 +2102,12 @@ fn multi_tactics_spy_falls_back_to_unguarded_target_when_top_target_has_dog() {
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 8, 40);
     sim.intern_rule_type_ids(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let spy_ty = sim.interner.get("SPY").unwrap();
-    let dog_ty = sim.interner.get("DOG").unwrap();
-    let powr_ty = sim.interner.get("GAPOWR").unwrap();
-    let refn_ty = sim.interner.get("GAREFN").unwrap();
-    let enemy = sim.interner.intern("Enemy");
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let spy_ty = sim.interner().get("SPY").unwrap();
+    let dog_ty = sim.interner().get("DOG").unwrap();
+    let powr_ty = sim.interner().get("GAPOWR").unwrap();
+    let refn_ty = sim.interner().get("GAREFN").unwrap();
+    let enemy = sim.interner_mut_for_test().intern("Enemy");
 
     let spy_disguised = Own {
         type_id: spy_ty,
@@ -2195,12 +2191,12 @@ fn multi_tactics_superweapon_safety_allies_invulnerable_footprints_and_bridges()
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 8, 40);
     sim.intern_rule_type_ids(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let e1 = sim.interner.get("E1").unwrap();
-    let mtnk = sim.interner.get("MTNK").unwrap();
-    let squid = sim.interner.get("SQUID").unwrap();
-    let cnst = sim.interner.get("NACNST").unwrap();
-    let enemy = sim.interner.intern("Enemy");
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let e1 = sim.interner().get("E1").unwrap();
+    let mtnk = sim.interner().get("MTNK").unwrap();
+    let squid = sim.interner().get("SQUID").unwrap();
+    let cnst = sim.interner().get("NACNST").unwrap();
+    let enemy = sim.interner_mut_for_test().intern("Enemy");
 
     // 1. Allied infantry and Organic non-infantry inside 3x3 both trigger safety check.
     let mut view = huts_view(500, Vec::new(), Vec::new());
@@ -2343,8 +2339,7 @@ fn multi_tactics_superweapon_safety_allies_invulnerable_footprints_and_bridges()
         "pure explored water 3x3 must be accepted"
     );
     water_sim
-        .map
-        .resolved_terrain
+        .resolved_terrain_mut_for_test()
         .as_mut()
         .unwrap()
         .cell_mut_for_test(11, 10)
@@ -2435,19 +2430,14 @@ fn multi_tactics_superweapon_safety_allies_invulnerable_footprints_and_bridges()
     let mut ic_sim = rival_arena_with_size(&ic_rules, 8, 40);
     ic_sim.intern_rule_type_ids(&ic_rules);
     ic_sim.resolve_type_handles(&ic_rules);
-    let ic_owner = ic_sim.interner.get("Russians").unwrap();
-    let ic_sw = ic_sim.interner.get("IronCurtainSpecial").unwrap();
-    let apoc = ic_sim.interner.get("APOC").unwrap();
+    let ic_owner = ic_sim.interner().get("Russians").unwrap();
+    let ic_sw = ic_sim.interner().get("IronCurtainSpecial").unwrap();
+    let apoc = ic_sim.interner().get("APOC").unwrap();
     let mut inst = crate::sim::superweapon::SuperWeaponInstance::new(ic_sw, ic_owner, 0);
     inst.set_is_active_for_test(true);
     inst.set_is_ready_for_test(true);
-    ic_sim
-        .super_weapons
-        .map_mut_for_test()
-        .entry(ic_owner)
-        .or_default()
-        .insert(ic_sw, inst);
-    let ic_profiles = Profiles::new(&ic_sim.interner, &ic_rules);
+    crate::sim::commander_bridge::fixtures::insert_super_weapon(&mut ic_sim, ic_owner, ic_sw, inst);
+    let ic_profiles = Profiles::new(ic_sim.interner(), &ic_rules);
     let ic_tanks: Vec<Own> = (1..=2u64)
         .map(|id| Own {
             type_id: apoc,
@@ -2462,7 +2452,7 @@ fn multi_tactics_superweapon_safety_allies_invulnerable_footprints_and_bridges()
     ic_view.owner = ic_owner;
     ic_view.seen.push(Seen {
         id: 999,
-        owner: ic_sim.interner.get("Americans").unwrap(),
+        owner: ic_sim.interner().get("Americans").unwrap(),
         type_id: apoc,
         kind: Kind::Vehicle,
         cell: (21, 20),
@@ -2514,11 +2504,11 @@ fn multi_tactics_flank_wing_mode_handoff_and_clean_sector_clear() {
     .unwrap();
     let mut sim = rival_arena_with_size(&rules, 8, 60);
     sim.intern_rule_type_ids(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let mtnk = sim.interner.get("MTNK").unwrap();
-    let refn = sim.interner.get("GAREFN").unwrap();
-    let powr = sim.interner.get("GAPOWR").unwrap();
-    let enemy = sim.interner.intern("Enemy");
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let mtnk = sim.interner().get("MTNK").unwrap();
+    let refn = sim.interner().get("GAREFN").unwrap();
+    let powr = sim.interner().get("GAPOWR").unwrap();
+    let enemy = sim.interner_mut_for_test().intern("Enemy");
 
     let tanks: Vec<Own> = (1..=12u64)
         .map(|id| Own {
@@ -2722,11 +2712,13 @@ fn engineers_single_claim_tech_shun_stalled_and_fallback_to_repair_or_base() {
     let mut sim = rival_arena_with_size(&rules, 77, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let eng_ty = sim.interner.get("ENGINEER").unwrap();
-    let refn_ty = sim.interner.get("GAREFN").unwrap();
-    let oil_id = sim.spawn_object("CAOILD", "Russians", 22, 10, 0, &rules).unwrap();
+    let eng_ty = sim.interner().get("ENGINEER").unwrap();
+    let refn_ty = sim.interner().get("GAREFN").unwrap();
+    let oil_id = sim
+        .spawn_object("CAOILD", "Russians", 22, 10, 0, &rules)
+        .unwrap();
 
-    let profiles = Profiles::new(&sim.interner, &rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
     let tuning = BrainTuning {
         smart_macro: true,
         routes: true,
@@ -2854,14 +2846,18 @@ fn engineers_repair_trip_stalls_tech_capture_logs_and_hut_fallback_works() {
     let mut sim = rival_arena_with_size(&rules, 88, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let eng_ty = sim.interner.get("ENGINEER").unwrap();
-    let refn_ty = sim.interner.get("GAREFN").unwrap();
-    let oil_ty = sim.interner.get("CAOILD").unwrap();
-    let gtwr_ty = sim.interner.get("GTWR").unwrap();
-    let oil_id = sim.spawn_object("CAOILD", "Russians", 48, 10, 0, &rules).unwrap();
-    let hut_id = sim.spawn_object("CABHUT", "Russians", 18, 22, 0, &rules).unwrap();
+    let eng_ty = sim.interner().get("ENGINEER").unwrap();
+    let refn_ty = sim.interner().get("GAREFN").unwrap();
+    let oil_ty = sim.interner().get("CAOILD").unwrap();
+    let gtwr_ty = sim.interner().get("GTWR").unwrap();
+    let oil_id = sim
+        .spawn_object("CAOILD", "Russians", 48, 10, 0, &rules)
+        .unwrap();
+    let hut_id = sim
+        .spawn_object("CABHUT", "Russians", 18, 22, 0, &rules)
+        .unwrap();
 
-    let profiles = Profiles::new(&sim.interner, &rules);
+    let profiles = Profiles::new(sim.interner(), &rules);
     let tuning = BrainTuning {
         smart_macro: true,
         routes: true,
@@ -3006,7 +3002,7 @@ fn engineers_repair_trip_stalls_tech_capture_logs_and_hut_fallback_works() {
     fb_view.base_center = (10, 10);
     fb_view.map_size = (64, 64);
     fb_view.tech = vec![(oil_id, (48, 10))];
-    let enemy_owner = sim.interner.get("Russians").unwrap();
+    let enemy_owner = sim.interner().get("Russians").unwrap();
     fb_view.enemies = vec![enemy_owner];
     // Line of enemy defenses forming a lethal wall across x=32 so any route to (48,10)
     // has way.lost >= ENGINEER_LOSS, while (48,10) itself is 16 cells away (passes `safe`).
@@ -3084,14 +3080,14 @@ fn engineers_repair_filters_and_hunt_or_ifv_handoff() {
     let mut sim = rival_arena_with_size(&rules, 93, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let eng_ty = sim.interner.get("ENGINEER").unwrap();
-    let fv_ty = sim.interner.get("FV").unwrap();
-    let tank_ty = sim.interner.get("HTNK").unwrap();
-    let yard_ty = sim.interner.get("GAYARD").unwrap();
-    let norep_ty = sim.interner.get("NOREPAIR").unwrap();
-    let cheap_ty = sim.interner.get("CHEAP").unwrap();
-    let refn_ty = sim.interner.get("GAREFN").unwrap();
-    let profiles = Profiles::new(&sim.interner, &rules);
+    let eng_ty = sim.interner().get("ENGINEER").unwrap();
+    let fv_ty = sim.interner().get("FV").unwrap();
+    let tank_ty = sim.interner().get("HTNK").unwrap();
+    let yard_ty = sim.interner().get("GAYARD").unwrap();
+    let norep_ty = sim.interner().get("NOREPAIR").unwrap();
+    let cheap_ty = sim.interner().get("CHEAP").unwrap();
+    let refn_ty = sim.interner().get("GAREFN").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
 
     // 1. Repair fallback ignores naval, unrepairable, cheap (<500), and >50% HP
     //    buildings, selecting only the eligible severely damaged land Refinery.
@@ -3275,11 +3271,11 @@ fn group_forces_raid_recall_preserves_trust_and_distrust_floor_decays_faster() {
     let mut sim = rival_arena_with_size(&rules, 81, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let owner = sim.interner.get("Americans").unwrap();
-    let enemy = sim.interner.get("Russians").unwrap();
-    let mtnk_ty = sim.interner.get("MTNK").unwrap();
-    let cnst_ty = sim.interner.get("GACNST").unwrap();
-    let profiles = Profiles::new(&sim.interner, &rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let enemy = sim.interner().get("Russians").unwrap();
+    let mtnk_ty = sim.interner().get("MTNK").unwrap();
+    let cnst_ty = sim.interner().get("GACNST").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
 
     // 1. Faster decay under GroupForces=yes: decays at DOUBT_FRAMES/2 (1800), not waiting 3600.
     let mut decay_state = ArmyState {
@@ -3530,12 +3526,12 @@ fn choose_target_prefers_main_army_reachable_and_downweights_mobile_refinery() {
     let mut sim = rival_arena_with_size(&rules, 83, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let mtnk_ty = sim.interner.get("MTNK").unwrap();
-    let disk_ty = sim.interner.get("DISK").unwrap();
-    let yarefn_ty = sim.interner.get("YAREFN").unwrap();
-    let yapowr_ty = sim.interner.get("YAPOWR").unwrap();
-    let cnst_ty = sim.interner.get("GACNST").unwrap();
-    let profiles = Profiles::new(&sim.interner, &rules);
+    let mtnk_ty = sim.interner().get("MTNK").unwrap();
+    let disk_ty = sim.interner().get("DISK").unwrap();
+    let yarefn_ty = sim.interner().get("YAREFN").unwrap();
+    let yapowr_ty = sim.interner().get("YAPOWR").unwrap();
+    let cnst_ty = sim.interner().get("GACNST").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
 
     // 1. Mobile refinery (YAREFN, cost 1500) vs fixed power plant (YAPOWR, cost 600) at
     //    equal distance: GroupForces=yes downweights YAREFN (3000/8=375 < 600) so it targets
@@ -3672,13 +3668,13 @@ fn group_forces_gather_thresholds_and_advance_retreat_rules() {
     let mut sim = rival_arena_with_size(&rules, 85, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let owner = sim.interner.get("Americans").unwrap();
-    let enemy = sim.interner.get("Russians").unwrap();
-    let mtnk_ty = sim.interner.get("MTNK").unwrap();
-    let dred_ty = sim.interner.get("DRED").unwrap();
-    let powr_ty = sim.interner.get("GAPOWR").unwrap();
-    let pill_ty = sim.interner.get("GAPILL").unwrap();
-    let profiles = Profiles::new(&sim.interner, &rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let enemy = sim.interner().get("Russians").unwrap();
+    let mtnk_ty = sim.interner().get("MTNK").unwrap();
+    let dred_ty = sim.interner().get("DRED").unwrap();
+    let powr_ty = sim.interner().get("GAPOWR").unwrap();
+    let pill_ty = sim.interner().get("GAPILL").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
 
     // 1. gather(): with 9 tanks = 18000 (>= 2/3 of full_attack_value 24000) vs 6000 defense
     //    (force >= 2x defense, raw_odds >= 120), high distrust (50%) stalls GroupForces=no
@@ -4011,10 +4007,8 @@ fn spawn_test_passenger(
         false,
     );
     entity.lifecycle.set_in_limbo_for_test(false);
-    entity
-        .passenger_role_mut()
-        .set_inside_transport(lift_id, false);
-    sim.substrate.entities.insert(entity);
+    crate::sim::commander_bridge::fixtures::set_inside_transport(&mut entity, lift_id, false);
+    sim.entities_mut_for_test().insert(entity);
 }
 
 #[test]
@@ -4056,23 +4050,23 @@ fn nighthawk_drops_board_only_combat_infantry_never_engineers_spies_or_dogs() {
     let mut sim = rival_arena_with_size(&rules, 91, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let owner = sim.interner.get("Americans").unwrap();
-    let enemy = sim.interner.get("Russians").unwrap();
-    let shad_ty = sim.interner.get("SHAD").unwrap();
-    let e1_ty = sim.interner.get("E1").unwrap();
-    let ggi_ty = sim.interner.get("GGI").unwrap();
-    let ghost_ty = sim.interner.get("GHOST").unwrap();
-    let tany_ty = sim.interner.get("TANY").unwrap();
-    let eng_ty = sim.interner.get("ENGINEER").unwrap();
-    let spy_ty = sim.interner.get("SPY").unwrap();
-    let dog_ty = sim.interner.get("ADOG").unwrap();
-    let snipe_ty = sim.interner.get("SNIPE").unwrap();
-    let cnst_ty = sim.interner.get("GACNST").unwrap();
-    let refn_ty = sim.interner.get("GAREFN").unwrap();
-    let weap_ty = sim.interner.get("GAWEAP").unwrap();
-    let powr_ty = sim.interner.get("GAPOWR").unwrap();
-    let yard_ty = sim.interner.get("GAYARD").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let enemy = sim.interner().get("Russians").unwrap();
+    let shad_ty = sim.interner().get("SHAD").unwrap();
+    let e1_ty = sim.interner().get("E1").unwrap();
+    let ggi_ty = sim.interner().get("GGI").unwrap();
+    let ghost_ty = sim.interner().get("GHOST").unwrap();
+    let tany_ty = sim.interner().get("TANY").unwrap();
+    let eng_ty = sim.interner().get("ENGINEER").unwrap();
+    let spy_ty = sim.interner().get("SPY").unwrap();
+    let dog_ty = sim.interner().get("ADOG").unwrap();
+    let snipe_ty = sim.interner().get("SNIPE").unwrap();
+    let cnst_ty = sim.interner().get("GACNST").unwrap();
+    let refn_ty = sim.interner().get("GAREFN").unwrap();
+    let weap_ty = sim.interner().get("GAWEAP").unwrap();
+    let powr_ty = sim.interner().get("GAPOWR").unwrap();
+    let yard_ty = sim.interner().get("GAYARD").unwrap();
 
     // Use lift IDs 3, 6, 9 (all id % 3 == 0) to also verify unique sorted pad assignment.
     let lifts: Vec<Own> = [3u64, 6, 9]
@@ -4281,17 +4275,17 @@ fn nighthawk_three_lift_team_undeploys_boarding_gis_waits_and_launches_together_
     let mut sim = rival_arena_with_size(&rules, 92, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let owner = sim.interner.get("Americans").unwrap();
-    let enemy = sim.interner.get("Russians").unwrap();
-    let shad_ty = sim.interner.get("SHAD").unwrap();
-    let e1_ty = sim.interner.get("E1").unwrap();
-    let ghost_ty = sim.interner.get("GHOST").unwrap();
-    let cnst_ty = sim.interner.get("GACNST").unwrap();
-    let refn_ty = sim.interner.get("GAREFN").unwrap();
-    let weap_ty = sim.interner.get("GAWEAP").unwrap();
-    let powr_ty = sim.interner.get("GAPOWR").unwrap();
-    let nasam_ty = sim.interner.get("NASAM").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let enemy = sim.interner().get("Russians").unwrap();
+    let shad_ty = sim.interner().get("SHAD").unwrap();
+    let e1_ty = sim.interner().get("E1").unwrap();
+    let ghost_ty = sim.interner().get("GHOST").unwrap();
+    let cnst_ty = sim.interner().get("GACNST").unwrap();
+    let refn_ty = sim.interner().get("GAREFN").unwrap();
+    let weap_ty = sim.interner().get("GAWEAP").unwrap();
+    let powr_ty = sim.interner().get("GAPOWR").unwrap();
+    let nasam_ty = sim.interner().get("NASAM").unwrap();
 
     let lifts: Vec<Own> = (1..=3u64)
         .map(|i| {
@@ -4647,16 +4641,37 @@ fn nighthawk_raiders_plant_c4_and_deploy_against_buildings_while_boarding_gis_do
     let mut sim = rival_arena_with_size(&rules, 93, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let owner = sim.interner.get("Americans").unwrap();
-    let enemy = sim.interner.get("Russians").unwrap();
-    let e1_ty = sim.interner.get("E1").unwrap();
-    let ghost_ty = sim.interner.get("GHOST").unwrap();
-    let cnst_ty = sim.interner.get("GACNST").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let enemy = sim.interner().get("Russians").unwrap();
+    let e1_ty = sim.interner().get("E1").unwrap();
+    let ghost_ty = sim.interner().get("GHOST").unwrap();
+    let cnst_ty = sim.interner().get("GACNST").unwrap();
 
-    let seal_raider = nighthawk_own(501, ghost_ty, Kind::Infantry, (48, 50), 125, EntityCategory::Infantry);
-    let gi_raider = nighthawk_own(502, e1_ty, Kind::Infantry, (48, 51), 125, EntityCategory::Infantry);
-    let gi_boarding = nighthawk_own(503, e1_ty, Kind::Infantry, (12, 10), 125, EntityCategory::Infantry);
+    let seal_raider = nighthawk_own(
+        501,
+        ghost_ty,
+        Kind::Infantry,
+        (48, 50),
+        125,
+        EntityCategory::Infantry,
+    );
+    let gi_raider = nighthawk_own(
+        502,
+        e1_ty,
+        Kind::Infantry,
+        (48, 51),
+        125,
+        EntityCategory::Infantry,
+    );
+    let gi_boarding = nighthawk_own(
+        503,
+        e1_ty,
+        Kind::Infantry,
+        (12, 10),
+        125,
+        EntityCategory::Infantry,
+    );
 
     let mut view = huts_view(
         11_000,
@@ -4781,16 +4796,16 @@ fn nighthawk_crossing_aborts_on_live_aa_home_emergency_and_lift_seats_needed() {
     let mut sim = rival_arena_with_size(&rules, 94, 64);
     sim.intern_rule_type_ids(&rules);
     sim.resolve_type_handles(&rules);
-    let profiles = Profiles::new(&sim.interner, &rules);
-    let owner = sim.interner.get("Americans").unwrap();
-    let enemy = sim.interner.get("Russians").unwrap();
-    let shad_ty = sim.interner.get("SHAD").unwrap();
-    let e1_ty = sim.interner.get("E1").unwrap();
-    let eng_ty = sim.interner.get("ENGINEER").unwrap();
-    let spy_ty = sim.interner.get("SPY").unwrap();
-    let dog_ty = sim.interner.get("ADOG").unwrap();
-    let cnst_ty = sim.interner.get("GACNST").unwrap();
-    let nasam_ty = sim.interner.get("NASAM").unwrap();
+    let profiles = Profiles::new(sim.interner(), &rules);
+    let owner = sim.interner().get("Americans").unwrap();
+    let enemy = sim.interner().get("Russians").unwrap();
+    let shad_ty = sim.interner().get("SHAD").unwrap();
+    let e1_ty = sim.interner().get("E1").unwrap();
+    let eng_ty = sim.interner().get("ENGINEER").unwrap();
+    let spy_ty = sim.interner().get("SPY").unwrap();
+    let dog_ty = sim.interner().get("ADOG").unwrap();
+    let cnst_ty = sim.interner().get("GACNST").unwrap();
+    let nasam_ty = sim.interner().get("NASAM").unwrap();
 
     let tuning = BrainTuning {
         air_drops: true,
@@ -4885,11 +4900,15 @@ fn nighthawk_crossing_aborts_on_live_aa_home_emergency_and_lift_seats_needed() {
 
     // 3. lift_seats_needed: 0 with no lifts, AirDrops=no, missing enemy base,
     //    active raid, or drop_fails >= 2; excludes engineers/spies/dogs/snipers.
-    let snipe_ty = sim.interner.get("SNIPE").unwrap();
-    let refn_ty = sim.interner.get("GAREFN").unwrap();
-    let weap_ty = sim.interner.get("GAWEAP").unwrap();
+    let snipe_ty = sim.interner().get("SNIPE").unwrap();
+    let refn_ty = sim.interner().get("GAREFN").unwrap();
+    let weap_ty = sim.interner().get("GAWEAP").unwrap();
     let mut mem_base = Memory::default();
-    for (id, ty, cell) in [(900, cnst_ty, (50, 50)), (901, refn_ty, (48, 52)), (902, weap_ty, (52, 48))] {
+    for (id, ty, cell) in [
+        (900, cnst_ty, (50, 50)),
+        (901, refn_ty, (48, 52)),
+        (902, weap_ty, (52, 48)),
+    ] {
         mem_base.objects.insert(
             id,
             super::super::view::Remembered {

@@ -30,7 +30,7 @@ mod production_types;
 mod wall_placement;
 
 // Re-export everything so external code can still use `production::X`.
-pub(crate) use self::factory::ALL_FACTORY_KINDS;
+pub use self::factory::ALL_FACTORY_KINDS;
 pub(crate) use self::factory::AbandonedObject;
 pub use self::factory::{
     CancelOutcome, Factory, FactoryHolder, FactoryRegistry, FactoryView, PRODUCTION_STEPS,
@@ -87,7 +87,8 @@ pub(crate) use self::production_sell::{
     archive_less_sale, sell_after_owner_change, sell_complete, sell_stage_one,
     sells_useless_repair_contact, type_refund, undeploy_target,
 };
-pub(crate) use self::production_sell::{leave_sell_back, sell_back};
+pub use self::production_sell::sell_back;
+pub(crate) use self::production_sell::leave_sell_back;
 pub(crate) use self::production_spawn::is_weapons_factory;
 pub use self::production_tech::{
     CameoDrawState, all_build_options_for_owner, build_options_for_types, cameo_draw_state,
@@ -101,9 +102,9 @@ pub use self::production_types::*;
 
 // Re-exports for external consumers (files outside production/ that previously
 // imported private submodules directly).
-pub(crate) use self::can_build::ares_build_limit_remaining;
+pub use self::can_build::ares_build_limit_remaining;
 pub use self::can_build::can_build;
-pub(crate) use self::can_build::find_factory;
+pub use self::can_build::find_factory;
 pub(crate) use self::can_build::object_find_factory;
 pub(crate) use self::can_build::player_factory_for_new_order;
 pub use self::can_build::{AresObjectFactory, ares_object_factory, can_select_factory_primary};
@@ -129,7 +130,8 @@ pub(in crate::sim) use self::factory_lifecycle::{
     recalculate_strips, recheck_commander_orders, refresh_factory_rates_for_house,
     update_single_factory_queue,
 };
-pub(in crate::sim) use self::production_queue::exit_produced_object;
+pub use self::production_queue::exit_produced_object;
+pub use crate::sim::ai_base_building::BuildingExit;
 pub(crate) use self::production_tech::factory_category_for_building;
 pub(crate) use self::wall_placement::{
     autofill_walls, linked_overlay_id as linked_wall_overlay_id,

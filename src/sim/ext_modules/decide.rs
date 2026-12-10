@@ -134,167 +134,42 @@
 //! - A decision nested in another module's call gets no merged rules text
 //!   (`rules_get` answers `Unsupported`): the outer call holds it.
 
-use std::collections::BTreeSet;
-
 use vera20k_wasm_ext::decide::{
-    DECIDABLE_EVENTS, DECIDE_BUDGET, DECISION_ONLY_EVENTS, DecideRecord, EVENT_COMMAND_ALLOWED,
-    EVENT_DEFEAT, EVENT_PRODUCTION_ALLOWED, EVENT_PRODUCTION_QUEUED, ResultArea, result_area_bytes,
-    result_len,
+    DECIDABLE_EVENTS, DECIDE_BUDGET, DECISION_ONLY_EVENTS, DecideRecord, EVENT_PRODUCTION_ALLOWED,
+    ResultArea, result_area_bytes, result_len,
 };
-use vera20k_wasm_ext::triggers::EventDef;
 use vera20k_wasm_ext::{
     EventRecord, Export, Invalid, NAME_PROJECTILE, NAME_WARHEAD, NAME_WEAPON, Status, TriggerDef,
 };
 
-use super::{ModuleEvent, ModuleSource, techno_type};
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
+use super::triggers::SimExtTriggersExtra;
+use super::{ModuleEvent, SimExtRuntime, ext_runtime_mut, ext_slots, ext_slots_mut, techno_type};
 use crate::rules::object_type::ObjectType;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::cell_rect::PlayfieldBounds;
-use crate::sim::command::Command;
 use crate::sim::ext_modules::disable_ext_module;
 use crate::sim::ext_modules::triggers::module_trigger_house;
-use crate::sim::houses::Houses;
-use crate::sim::intern::{InternedId, StringInterner};
+use crate::sim::ext_state::ModuleSource;
+use crate::sim::intern::InternedId;
 use crate::sim::production::{CanBuild, can_build};
 use crate::sim::rng::SimRng;
-use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::trigger_runtime::TriggerRuntime;
-use crate::sim::trigger_runtime::trigger_difficulty;
+use crate::sim::trigger_runtime::{ProductionAnswers, trigger_difficulty};
 use crate::sim::world::entity_object_type;
 use crate::sim::world::{FrameEffects, Simulation};
 
+pub use crate::sim::ext_state::decide::*;
+
 /// The `random` substreams drawn from within one frame (module docs).
 #[derive(Default)]
-pub(super) struct DecideState {
+pub(crate) struct DecideState {
     frame: u32,
     streams: Vec<(StreamKey, SimRng)>,
 }
 
-/// What one link of a decision chain did, when it was not passed over.
-enum Link {
-    Answered(i64),
-    /// Its decision pool was used up.
-    Unasked,
-}
-
-/// One decision (module docs), asked where the engine commits a result.
-/// The point builds it from the owners it holds, and nothing without a
-/// decider (`TriggerRuntime::module_decides`). The first caller holding the
-/// world answers it ([`Simulation::decide`]), since each link's handler
-/// reads the world through the module host; the point's own code then
-/// applies the [`Decided`] answer.
-///
-/// Boxed: a point on the damage chain's recursion (`commit_entity`) holds
-/// it as one pointer, so the chain's frames do not grow with it.
-pub(crate) struct DecideAsk<'r>(Box<Ask<'r>>);
-
-/// What a [`DecideAsk`] asks.
-struct Ask<'r> {
-    event: ModuleEvent,
-    /// The event's house index, or `None` for the trigger's house.
-    house: Option<u32>,
-    /// The bound TechnoType, or `None` for the subject's type.
-    type_id: Option<u32>,
-    native: i64,
-    /// The result a link that could not be asked passes on in place of the
-    /// previous one.
-    cached: Option<i64>,
-    /// Each link's record `value` and `value2` (`DamageIncoming`).
-    shape: Option<Box<LinkShape<'r>>>,
-    /// [`ResultArea::none`] for the kinds without a result area.
-    area: ResultArea,
-    /// Validates an answer for the kind, returning `None` to reject it.
-    accept: Box<dyn Fn(i64) -> Option<i64> + 'r>,
-}
-
-impl<'r> DecideAsk<'r> {
-    /// `event` with the native result `native`; `accept` validates each
-    /// link's answer for the kind.
-    pub(crate) fn new(
-        event: ModuleEvent,
-        native: i64,
-        accept: impl Fn(i64) -> Option<i64> + 'r,
-    ) -> Self {
-        Self(Box::new(Ask {
-            event,
-            house: None,
-            type_id: None,
-            native,
-            cached: None,
-            shape: None,
-            area: ResultArea::none(),
-            accept: Box::new(accept),
-        }))
-    }
-
-    /// For house index `house`, not the trigger's.
-    pub(crate) fn for_house(mut self, house: u32) -> Self {
-        self.0.house = Some(house);
-        self
-    }
-
-    /// For TechnoType `type_id`, not the subject's.
-    pub(crate) fn for_type(mut self, type_id: u32) -> Self {
-        self.0.type_id = Some(type_id);
-        self
-    }
-
-    /// A link that could not be asked passes `cached` on, when set.
-    pub(crate) fn cached(mut self, cached: Option<i64>) -> Self {
-        self.0.cached = cached;
-        self
-    }
-
-    /// A kind with a result area (`Fire`, `Launch`, `ProjectileFrame`,
-    /// `MissionStep`, `MoveFrame`, `PathFound`) going in holding `native`,
-    /// the native result's bytes (or none).
-    pub(crate) fn with_area(mut self, native: Vec<u8>) -> Self {
-        self.0.area = ResultArea::of(self.0.event.kind, native);
-        self
-    }
-
-    /// Each link's record `value` and `value2` from `shape`, given the
-    /// link's trigger event and its `previous` (`DamageIncoming`).
-    pub(crate) fn shaped(mut self, shape: impl Fn(&EventDef, i64) -> (i64, i64) + 'r) -> Self {
-        self.0.shape = Some(Box::new(shape));
-        self
-    }
-}
-
-/// A decision's result ([`Simulation::decide`]).
-pub(crate) struct Decided {
-    /// The last accepted answer; `None` leaves the native result in place.
-    pub(crate) answer: Option<i64>,
-    /// Some link was [`Link::Unasked`].
-    unasked: bool,
-    /// The result area as the last accepted link left it, cut to the bytes
-    /// its answer uses; as it went in when no link answered.
-    pub(crate) area: Vec<u8>,
-}
-
-impl Decided {
-    /// A yes/no kind's refusal: an answer of 0.
-    pub(crate) fn refuses(&self) -> bool {
-        self.answer == Some(0)
-    }
-
-    /// `Defeat`'s outcome: false when a decider vetoes or could not be
-    /// asked; the gate asks again next frame.
-    pub(crate) fn defeats(&self) -> bool {
-        !self.unasked && !self.refuses()
-    }
-}
-
 /// (module, subject creation serial, event kind).
-type StreamKey = (ModuleSource, u64, i32);
-
-/// A link's record `value` and `value2` from its trigger's event and its
-/// `previous` ([`DecideAsk::shaped`]).
-pub(crate) type LinkShape<'s> = dyn Fn(&EventDef, i64) -> (i64, i64) + 's;
+pub(crate) type StreamKey = (ModuleSource, u64, i32);
 
 impl DecideState {
-    fn roll_to(&mut self, frame: u32) {
+    pub(crate) fn roll_to(&mut self, frame: u32) {
         if self.frame != frame {
             *self = Self {
                 frame,
@@ -304,11 +179,16 @@ impl DecideState {
     }
 
     /// The substream for `key` this frame, continued if drawn from before.
-    fn take_stream(&mut self, seed: u64, key: StreamKey) -> SimRng {
+    pub(crate) fn take_stream(&mut self, seed: u64, key: StreamKey) -> SimRng {
         match self.streams.iter().position(|(k, _)| *k == key) {
             Some(at) => self.streams.swap_remove(at).1,
             None => substream(seed, key, self.frame),
         }
+    }
+
+    /// Keeps a substream drawn from this frame for the next draw of `key`.
+    pub(crate) fn put_back(&mut self, key: StreamKey, stream: SimRng) {
+        self.streams.push((key, stream));
     }
 }
 
@@ -327,6 +207,13 @@ const fn splitmix64(mut x: u64) -> u64 {
     x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     x ^ (x >> 31)
+}
+
+/// What one link of a decision chain did, when it was not passed over.
+enum Link {
+    Answered(i64),
+    /// Its decision pool was used up.
+    Unasked,
 }
 
 /// What `trigger_create` accepts of `decide_key` (appendix "Trigger
@@ -369,11 +256,108 @@ pub(super) fn check_decide_key(
     Ok((!def.actions.is_empty()).then_some(Status::Unsupported))
 }
 
-impl Simulation {
+pub(crate) trait SimExtDecide {
+    fn decide_impl(&mut self, rules: &RuleSet, ask: DecideAsk<'_>) -> Decided;
+    fn decide_production_allowed(&mut self, rules: &RuleSet);
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal decision link evaluator"
+)]
+trait SimExtDecidePriv {
+    fn ask_decider(
+        &mut self,
+        rules: &RuleSet,
+        handle: u64,
+        event: &ModuleEvent,
+        house: Option<u32>,
+        native: i64,
+        previous: i64,
+        shape: Option<&LinkShape<'_>>,
+        area: &mut ResultArea,
+    ) -> Option<Link>;
+}
+
+/// The `ProductionAllowed` step's asks (module docs): every house that is
+/// not defeated, in array order, and every bound type, ascending, with
+/// `last` the previous step's answers. Without a decider it answers nothing.
+fn production_allowed_answers(
+    sim: &mut Simulation,
+    rules: &RuleSet,
+    last: &ProductionAnswers,
+) -> ProductionAnswers {
+    let triggers = sim.trigger_runtime().module_triggers();
+    if !triggers.decides(EVENT_PRODUCTION_ALLOWED) {
+        return ProductionAnswers::default();
+    }
+    let types = triggers.decided_types(EVENT_PRODUCTION_ALLOWED);
+    let houses: Vec<(u32, InternedId)> = sim
+        .houses()
+        .order()
+        .iter()
+        .enumerate()
+        .filter(|(_, owner)| sim.houses().get(owner).is_some_and(|h| !h.is_defeated()))
+        .filter_map(|(index, owner)| Some((u32::try_from(index).ok()?, *owner)))
+        .collect();
+    let objects: Vec<(u32, &ObjectType)> = types
+        .iter()
+        .filter_map(|&id| Some((id, techno_type(rules, i32::try_from(id).ok()?)?)))
+        .collect();
+    let mut answers = ProductionAnswers::default();
+    for (house, owner) in houses {
+        for &(type_id, object) in &objects {
+            let native = can_build(
+                sim.entities(),
+                sim.interner(),
+                sim.type_tech_levels(),
+                sim.production(),
+                sim.session(),
+                sim.debug_tools(),
+                sim.houses(),
+                sim.trigger_runtime(),
+                sim.ext_modules(),
+                rules,
+                owner,
+                object,
+                false,
+                true,
+            ) == CanBuild::Yes;
+            let event = ModuleEvent {
+                id: type_id as i32,
+                ..ModuleEvent::new(EVENT_PRODUCTION_ALLOWED, 0)
+            };
+            let ask = DecideAsk::new(event, i64::from(native), allow_or_grant)
+                .for_house(house)
+                .for_type(type_id)
+                // An answer does not lapse because the budget did.
+                .cached(last.answer(house, type_id));
+            let decided = sim.decide_impl(rules, ask);
+            // The sidebar's native answer is the input to the decision.
+            // A module's veto and grant are shared with every CanBuild
+            // route.
+            if let Some(answer) = decided.answer {
+                answers.keep(house, type_id, answer);
+            }
+        }
+    }
+    answers
+}
+
+impl SimExtDecide for Simulation {
+    /// The `ProductionAllowed` step (module docs), at the start of the
+    /// module phase: asks for every house that is not defeated and every
+    /// bound type, and keeps the answers of 0 and 2 for CanBuild until the
+    /// next step ([`Simulation::production_allowed_step`]). Without a
+    /// decider it only clears what an earlier step kept.
+    fn decide_production_allowed(&mut self, rules: &RuleSet) {
+        self.production_allowed_step(|sim, last| production_allowed_answers(sim, rules, last));
+    }
+
     /// Answers `ask` (module docs: the chain). The point that built it
     /// applies the answer; the world answers it because each link's handler
     /// reads the world through the module host.
-    pub(crate) fn decide(&mut self, rules: &RuleSet, ask: DecideAsk<'_>) -> Decided {
+    fn decide_impl(&mut self, rules: &RuleSet, ask: DecideAsk<'_>) -> Decided {
         let Ask {
             event,
             house,
@@ -391,15 +375,15 @@ impl Simulation {
         };
         // No module to ask (or every one is in a call on the stack). A
         // calling module's own links find no slot below: no reentry.
-        if self.ext_modules.slots.is_empty() {
+        if ext_slots(self.ext_modules()).is_empty() {
             decided.area = area.bytes;
             return decided;
         }
-        let triggers = self.trigger_runtime.module_triggers();
+        let triggers = self.trigger_runtime().module_triggers();
         let type_id = type_id.or_else(|| {
             triggers.has_type_bindings().then_some(())?;
             let entity = self.entities().get(event.subject)?;
-            let object = entity_object_type(&self.interner, entity, rules)?;
+            let object = entity_object_type(self.interner(), entity, rules)?;
             rules.type_handle(&object.id).map(|handle| handle.0)
         });
         // A weapon, warhead or projectile type binding reaches the kinds
@@ -418,7 +402,7 @@ impl Simulation {
         };
         let mut handles = triggers.deciders(event.kind, event.subject, type_id, &weapons);
         // Mod first, then map; creation order within each (a stable sort).
-        handles.sort_by_key(|handle| triggers.get(*handle).map(|t| t.source));
+        handles.sort_by_key(|handle| triggers.get(*handle).map(|t| t.source()));
         for handle in handles {
             let previous = decided.answer.unwrap_or(native);
             let before = (result_area_bytes(event.kind) > 0).then(|| area.bytes.clone());
@@ -460,11 +444,12 @@ impl Simulation {
         decided.area = area.bytes;
         decided
     }
+}
 
+impl SimExtDecidePriv for Simulation {
     /// One link: `None` when the trigger is off, its clauses fail, its
     /// module is disabled, or the handler leaves `handled` 0 or faults
     /// (which stops the module).
-    #[allow(clippy::too_many_arguments)]
     fn ask_decider(
         &mut self,
         rules: &RuleSet,
@@ -476,28 +461,26 @@ impl Simulation {
         shape: Option<&LinkShape<'_>>,
         area: &mut ResultArea,
     ) -> Option<Link> {
-        let difficulty = trigger_difficulty(&self.session, &self.trigger_runtime);
-        let trigger = self.trigger_runtime.module_triggers().get(handle)?;
-        if !trigger.enabled || !trigger.admits_difficulty(difficulty) {
+        let difficulty = trigger_difficulty(self.session(), self.trigger_runtime());
+        let trigger = self.trigger_runtime().module_triggers().get(handle)?;
+        if !trigger.enabled() || !trigger.admits_difficulty(difficulty) {
             return None;
         }
-        let (source, key, fixed_house) = (trigger.source, trigger.decide_key, trigger.house);
-        let def = trigger.events.first()?.clone();
+        let (source, key, fixed_house) = (trigger.source(), trigger.decide_key(), trigger.house());
+        let def = trigger.events().first()?.clone();
         let clauses = def.clauses.clone();
-        let index = self
-            .ext_modules
-            .slots
+        let index = ext_slots(self.ext_modules())
             .iter()
             .position(|slot| slot.source == source)?;
-        let frame = self.session.binary_frame();
-        if self.ext_modules.slots[index].disabled.is_some() {
+        let frame = self.session().binary_frame();
+        if ext_slots(self.ext_modules())[index].disabled.is_some() {
             return None;
         }
         let house = house.or(fixed_house).or_else(|| {
             module_trigger_house(
-                &self.substrate.entities,
-                &self.interner,
-                &self.houses,
+                self.entities(),
+                self.interner(),
+                self.houses(),
                 rules,
                 event.subject,
             )
@@ -505,23 +488,20 @@ impl Simulation {
         if !self.module_clauses_hold(rules, source, &clauses, event, house) {
             return None;
         }
-        let triggers = self.trigger_runtime.module_triggers();
+        let triggers = self.trigger_runtime().module_triggers();
         if triggers.is_done(handle, event.subject) {
             return None;
         }
         // After the clauses and a spent one-time trigger: only a link that
         // would be asked counts as skipped. Before the latch: a skipped link
         // has not fired.
-        let (used, pool) = self.ext_modules.slots[index].decision_pool(frame, event.kind);
+        let (used, pool) =
+            ext_slots_mut(self.ext_modules_mut())[index].decision_pool(frame, event.kind);
         if *used >= pool {
             return Some(Link::Unasked);
         }
         // One event: the instance fires each time unless one-time and done.
-        if !self
-            .trigger_runtime
-            .module_triggers_mut()
-            .latch(handle, event.subject, 1)
-        {
+        if !self.module_triggers_mut().latch(handle, event.subject, 1) {
             return None;
         }
         let mut record = DecideRecord {
@@ -536,11 +516,14 @@ impl Simulation {
             (record.event.value, record.event.value2) = shape(&def, previous);
         }
         let stream_key = (source, event.subject, event.kind);
-        let seed = self.session.seed();
-        let decide = &mut self.ext_modules.decide;
+        let seed = self.session().seed();
+        let decide = &mut ext_runtime_mut(self.ext_modules_mut()).decide;
         decide.roll_to(frame);
         let mut stream = decide.take_stream(seed, stream_key);
-        std::mem::swap(&mut self.ext_modules.slots[index].rng, &mut stream);
+        std::mem::swap(
+            &mut ext_slots_mut(self.ext_modules_mut())[index].rng,
+            &mut stream,
+        );
         let result = self.with_ext_module(
             rules,
             Some(rules.overlay_registry()),
@@ -552,316 +535,24 @@ impl Simulation {
                 module.decide(&record, area, DECIDE_BUDGET, host)
             },
         );
-        std::mem::swap(&mut self.ext_modules.slots[index].rng, &mut stream);
-        self.ext_modules.decide.streams.push((stream_key, stream));
+        std::mem::swap(
+            &mut ext_slots_mut(self.ext_modules_mut())[index].rng,
+            &mut stream,
+        );
+        ext_runtime_mut(self.ext_modules_mut())
+            .decide
+            .put_back(stream_key, stream);
         match result {
             Ok((answer, spent)) => {
-                *self.ext_modules.slots[index]
+                *ext_slots_mut(self.ext_modules_mut())[index]
                     .decision_pool(frame, event.kind)
                     .0 += spent;
                 answer.map(Link::Answered)
             }
             Err(fault) => {
-                disable_ext_module(
-                    &mut self.trigger_effects,
-                    &mut self.trigger_runtime,
-                    &mut self.ext_modules,
-                    index,
-                    Export::Decide,
-                    fault,
-                );
+                disable_ext_module(self, index, Export::Decide, fault);
                 None
             }
         }
     }
-}
-
-/// `ProductionQueued` for `owner` adding `object` (module docs): the
-/// request, `None` without a decider or for a type or house it cannot name.
-/// A refusal ([`Decided::refuses`]) fails the request.
-pub(crate) fn production_queued_ask(
-    trigger_runtime: &TriggerRuntime,
-    houses: &Houses,
-    rules: &RuleSet,
-    owner: InternedId,
-    object: &ObjectType,
-) -> Option<DecideAsk<'static>> {
-    if !trigger_runtime.module_decides(EVENT_PRODUCTION_QUEUED) {
-        return None;
-    }
-    let (Some(type_id), Some(house)) = (
-        rules.type_handle(&object.id).map(|handle| handle.0),
-        houses.index_of(owner),
-    ) else {
-        return None;
-    };
-    let event = ModuleEvent {
-        id: type_id as i32,
-        ..ModuleEvent::new(EVENT_PRODUCTION_QUEUED, 0)
-    };
-    Some(
-        DecideAsk::new(event, 1, allow)
-            .for_house(house as u32)
-            .for_type(type_id),
-    )
-}
-
-/// `Defeat` for `owner` (module docs): the request, `None` without a
-/// decider or for a house it cannot name ([`Decided::defeats`]).
-pub(crate) fn defeat_ask(
-    trigger_runtime: &TriggerRuntime,
-    houses: &Houses,
-    owner: InternedId,
-) -> Option<DecideAsk<'static>> {
-    if !trigger_runtime.module_decides(EVENT_DEFEAT) {
-        return None;
-    }
-    let house = houses.index_of(owner)?;
-    Some(DecideAsk::new(ModuleEvent::new(EVENT_DEFEAT, 0), 1, allow).for_house(house as u32))
-}
-
-impl Simulation {
-    /// The `ProductionAllowed` step (module docs), at the start of the
-    /// module phase: asks for every house that is not defeated and every
-    /// bound type, and keeps the answers of 0 for CanBuild until the next
-    /// step. Without a decider it only clears what an earlier step kept.
-    pub(super) fn decide_production_allowed(&mut self, rules: &RuleSet) {
-        let triggers = self.trigger_runtime.module_triggers_mut();
-        if !triggers.decides(EVENT_PRODUCTION_ALLOWED) {
-            if triggers.refuses_any_production() || triggers.grants_any_production() {
-                let last = triggers.take_production_refusals();
-                let last_grants = triggers.take_production_grants();
-                recheck_changed_production(&mut self.houses, &last, &BTreeSet::new());
-                recheck_changed_production(&mut self.houses, &last_grants, &BTreeSet::new());
-            }
-            return;
-        }
-        let types = triggers.decided_types(EVENT_PRODUCTION_ALLOWED);
-        // `native` is CanBuild's own answer, with no module answer kept.
-        let last = triggers.take_production_refusals();
-        let last_grants = triggers.take_production_grants();
-        let houses: Vec<(u32, InternedId)> = self
-            .houses
-            .order()
-            .iter()
-            .enumerate()
-            .filter(|(_, owner)| self.houses.get(owner).is_some_and(|h| !h.is_defeated()))
-            .filter_map(|(index, owner)| Some((u32::try_from(index).ok()?, *owner)))
-            .collect();
-        let objects: Vec<(u32, &ObjectType)> = types
-            .iter()
-            .filter_map(|&id| Some((id, techno_type(rules, i32::try_from(id).ok()?)?)))
-            .collect();
-        let mut refusals = BTreeSet::new();
-        let mut grants = BTreeSet::new();
-        for (house, owner) in houses {
-            for &(type_id, object) in &objects {
-                let native = can_build(
-                    &self.substrate.entities,
-                    &self.interner,
-                    &self.type_tech_levels,
-                    &self.production,
-                    &self.session,
-                    &self.debug_tools,
-                    &self.houses,
-                    &self.trigger_runtime,
-                    &self.ext_modules,
-                    rules,
-                    owner,
-                    object,
-                    false,
-                    true,
-                ) == CanBuild::Yes;
-                let event = ModuleEvent {
-                    id: type_id as i32,
-                    ..ModuleEvent::new(EVENT_PRODUCTION_ALLOWED, 0)
-                };
-                let ask = DecideAsk::new(event, i64::from(native), allow_or_grant)
-                    .for_house(house)
-                    .for_type(type_id)
-                    // An answer does not lapse because the budget did.
-                    .cached(if last.contains(&(house, type_id)) {
-                        Some(0)
-                    } else {
-                        last_grants.contains(&(house, type_id)).then_some(2)
-                    });
-                let decided = self.decide(rules, ask);
-                // The sidebar's native answer is the input to the decision.
-                // A module's veto and grant are shared with every CanBuild
-                // route.
-                match decided.answer {
-                    Some(0) => {
-                        refusals.insert((house, type_id));
-                    }
-                    Some(2) => {
-                        grants.insert((house, type_id));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        recheck_changed_production(&mut self.houses, &last, &refusals);
-        recheck_changed_production(&mut self.houses, &last_grants, &grants);
-        let triggers = self.trigger_runtime.module_triggers_mut();
-        triggers.set_production_refusals(refusals);
-        triggers.set_production_grants(grants);
-    }
-}
-
-/// The tech-tree recheck (House+0x1FC) for each house whose kept
-/// `ProductionAllowed` answers changed between `before` and `after`, so
-/// its sidebar gains or drops the type at the late house step, as after
-/// any other change to what it may build.
-fn recheck_changed_production(
-    houses_owner: &mut Houses,
-    before: &BTreeSet<(u32, u32)>,
-    after: &BTreeSet<(u32, u32)>,
-) {
-    let mut houses: Vec<u32> = before
-        .symmetric_difference(after)
-        .map(|&(house, _)| house)
-        .collect();
-    houses.dedup();
-    for house in houses {
-        if let Some(owner) = houses_owner.order().get(house as usize).copied() {
-            houses_owner.request_house_tech_tree_recheck(owner);
-        }
-    }
-}
-
-/// Whether the latest `ProductionAllowed` step disallowed `object` to
-/// `owner`: CanBuild's entry check (module docs). One branch without a
-/// refusal kept.
-pub(crate) fn module_refuses_production(
-    houses: &Houses,
-    trigger_runtime: &TriggerRuntime,
-    rules: &RuleSet,
-    owner: InternedId,
-    object: &ObjectType,
-) -> bool {
-    let triggers = trigger_runtime.module_triggers();
-    if !triggers.refuses_any_production() {
-        return false;
-    }
-    let (Some(house), Some(type_id)) = (
-        houses
-            .index_of(owner)
-            .and_then(|index| u32::try_from(index).ok()),
-        rules.type_handle(&object.id).map(|handle| handle.0),
-    ) else {
-        return false;
-    };
-    triggers.refuses_production(house, type_id)
-}
-
-/// Whether the latest `ProductionAllowed` step answered 2 for `object` and
-/// `owner`: CanBuild then skips the technology gates (module docs).
-pub(crate) fn module_grants_production(
-    houses: &Houses,
-    trigger_runtime: &TriggerRuntime,
-    rules: &RuleSet,
-    owner: InternedId,
-    object: &ObjectType,
-) -> bool {
-    let triggers = trigger_runtime.module_triggers();
-    if !triggers.grants_any_production() {
-        return false;
-    }
-    let (Some(house), Some(type_id)) = (
-        houses
-            .index_of(owner)
-            .and_then(|index| u32::try_from(index).ok()),
-        rules.type_handle(&object.id).map(|handle| handle.0),
-    ) else {
-        return false;
-    };
-    triggers.grants_production(house, type_id)
-}
-
-/// `CommandAllowed` for `command` at the command receiver (module docs):
-/// one request per actor, each with `native` 1, in actor order; none
-/// without a decider or an actor. [`command_admission`] applies the answers.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn command_allowed_asks(
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    trigger_runtime: &TriggerRuntime,
-    rules: &RuleSet,
-    command: &Command,
-) -> Vec<(u64, DecideAsk<'static>)> {
-    if !trigger_runtime.module_decides(EVENT_COMMAND_ALLOWED) {
-        return Vec::new();
-    }
-    let Some(request) = super::orders::command_request(
-        playfield_bounds,
-        playfield_size_height,
-        interner,
-        session,
-        houses,
-        terrain,
-        rules,
-        command,
-    ) else {
-        return Vec::new();
-    };
-    request
-        .actors
-        .iter()
-        .map(|&actor| {
-            let event = ModuleEvent {
-                other: request.other,
-                cell: request.cell,
-                value: i64::from(request.number),
-                ..ModuleEvent::new(EVENT_COMMAND_ALLOWED, actor)
-            };
-            (actor, DecideAsk::new(event, 1, allow))
-        })
-        .collect()
-}
-
-/// What `CommandAllowed` leaves of `command`, when `asked` of its actors
-/// were asked and `allowed` were not refused.
-pub(crate) fn command_admission(
-    command: &Command,
-    asked: usize,
-    allowed: Vec<u64>,
-) -> CommandAdmission {
-    match command {
-        _ if allowed.len() == asked => CommandAdmission::Allowed,
-        Command::SetRally { rx, ry, .. } if !allowed.is_empty() => {
-            CommandAdmission::Narrowed(Command::SetRally {
-                rx: *rx,
-                ry: *ry,
-                producer_ids: allowed,
-            })
-        }
-        _ => CommandAdmission::Refused,
-    }
-}
-
-/// What `CommandAllowed` leaves of a command.
-pub(crate) enum CommandAdmission {
-    /// The command as sent.
-    Allowed,
-    /// Every actor was refused: the receiver does nothing.
-    Refused,
-    /// A rally point for the producers not refused.
-    Narrowed(Command),
-}
-
-/// A yes/no result: 1 or 0; anything else keeps the previous result.
-pub fn allow(answer: i64) -> Option<i64> {
-    matches!(answer, 0 | 1).then_some(answer)
-}
-
-/// `ProductionAllowed`'s result: 0 refuses, 1 keeps CanBuild's own answer,
-/// 2 allows past the technology, country and prerequisite gates (the room
-/// bans, `AllowType` forbids and build limits still hold); anything else
-/// keeps the previous result.
-pub fn allow_or_grant(answer: i64) -> Option<i64> {
-    matches!(answer, 0..=2).then_some(answer)
 }

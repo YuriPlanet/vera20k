@@ -3,7 +3,7 @@
 //! Per-object retained animation state for terrain objects with `IsAnimated=yes`.
 //! Idle animations roll `AnimationProbability`; a hit starts the native timer.
 //! `SpawnsTiberium=yes` resets the animation and emits ore at its midpoint.
-//! Under the Phobos capability, `SpawnsTiberium.CellsPerAnim/Type/Range/
+//! With the per-game Phobos switch on, `SpawnsTiberium.CellsPerAnim/Type/Range/
 //! GrowthStage/Particle` replace that single emission; see
 //! [docs/en/phobos-ore-spawners.md](../../docs/en/phobos-ore-spawners.md).
 //!
@@ -38,7 +38,6 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::terrain_fire::ares_spread_forest_fire;
 use crate::sim::terrain_object::TerrainObjectState;
 use crate::sim::terrain_object::TerrainObjectStore;
-#[cfg(feature = "phobos")]
 use crate::sim::tiberium::SpawnerSpread;
 use crate::sim::tiberium::spread_tiberium;
 use crate::sim::timer::CdTimer;
@@ -317,11 +316,13 @@ fn tick_terrain_animation(
     if map.overlay_grid.is_none() || map.resolved_terrain.is_none() {
         return Ok(());
     }
-    #[cfg(feature = "phobos")]
-    let ext = terrain_type.map(|ty| &ty.spawns_tiberium_ext);
+    let ext = if rules.phobos() {
+        terrain_type.map(|ty| &ty.spawns_tiberium_ext)
+    } else {
+        None
+    };
     // TerrainTypeExt::GetCellsPerAnim draws once after the native midpoint
     // reset. Single-valued/reversed ranges draw nothing, including zero attempts.
-    #[cfg(feature = "phobos")]
     let cells = ext.map_or(1, |ext| {
         let range = ext.cells_per_anim;
         if range.is_single() {
@@ -330,16 +331,11 @@ fn tick_terrain_animation(
             rng.next_range_i32_inclusive(range.low, range.high)
         }
     });
-    #[cfg(not(feature = "phobos"))]
-    let cells = 1;
-    #[cfg(feature = "phobos")]
     let spread_context = ext.map(|ext| SpawnerSpread {
         tiberium_type: ext.tiberium_type,
         range: ext.range,
         growth_stage: ext.growth_stage,
     });
-    #[cfg(not(feature = "phobos"))]
-    let spread_context = None;
     let mut placed_cells = Vec::new();
     let mut result = Ok(());
     for _ in 0..cells.max(0) {
@@ -402,7 +398,6 @@ fn tick_terrain_animation(
         );
     }
     result?;
-    #[cfg(feature = "phobos")]
     spawn_spawner_particle(
         &mut *substrate,
         &*interner,
@@ -426,8 +421,8 @@ fn tick_terrain_animation(
 /// for the named `ParticleTypeClass` on the Scenario's shared system. That
 /// system is the global at `0xA8ED78`, which `ScenarioSetup @ 0x00685040` fills
 /// with the literal GasCloudSys instance, so the ore spawner shares
-/// [`Simulation::spawn_gas_particle`]'s owner rather than a second one.
-#[cfg(feature = "phobos")]
+/// [`Simulation::spawn_gas_particle`]'s owner rather than a second one. The
+/// call is a no-op unless the per-game Phobos switch is on.
 fn spawn_spawner_particle(
     substrate: &mut crate::sim::world::ObjectSubstrate,
     interner: &StringInterner,
@@ -443,6 +438,9 @@ fn spawn_spawner_particle(
     rules: &crate::rules::ruleset::RuleSet,
     stable_id: u64,
 ) {
+    if !rules.phobos() {
+        return;
+    }
     let Some((type_ref, location)) = terrain_objects
         .objects()
         .get(&stable_id)
@@ -900,15 +898,20 @@ mod tests {
 
     impl SpawnWorld {
         fn new() -> Self {
+            Self::new_with_terrain_extra("")
+        }
+
+        fn new_with_terrain_extra(extra: &str) -> Self {
             let text = format!(
                 "[InfantryTypes]\n[VehicleTypes]\n[AircraftTypes]\n[BuildingTypes]\n\
                  [TerrainTypes]\n0=TIBTRE_HALF\n\
                  [TIBTRE_HALF]\nIsAnimated=yes\nSpawnsTiberium=yes\n\
-                 {}",
+                 {extra}{}",
                 crate::sim::tiberium::test_support::tiberium_rules_text(),
             );
             let ini = IniFile::from_str(&text);
-            let rules = RuleSet::from_ini(&ini).expect("spawn world rules");
+            let layers = crate::rules::native_processing::RulesLayerStack::new(ini.clone());
+            let rules = RuleSet::from_rules_layers(&layers).expect("spawn world rules");
             let registry = OverlayTypeRegistry::from_ini(&ini, None);
             let mut sim = crate::sim::world::Simulation::new();
             sim.map.overlay_grid = Some(OverlayGrid::new(32, 32));
@@ -1000,6 +1003,17 @@ mod tests {
                 .map(|(rx, ry, cell)| ((rx, ry), cell.overlay_data))
                 .collect()
         }
+
+        fn placed_with_overlay(&self) -> Vec<((u16, u16), Option<u8>, u8)> {
+            self.sim
+                .map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .iter_occupied()
+                .map(|(rx, ry, cell)| ((rx, ry), cell.overlay_id, cell.overlay_data))
+                .collect()
+        }
     }
 
     /// `CellClass::PlaceTiberium @ 0x0048728C` reveals a tree's new ore into
@@ -1060,6 +1074,95 @@ mod tests {
         let a = run(42);
         let b = run(42);
         assert_eq!(a, b, "same seed must produce identical state");
+    }
+
+    #[test]
+    fn absent_phobos_keys_keep_the_stock_spread() {
+        let mut world = SpawnWorld::new();
+        assert!(
+            !world.rules.phobos(),
+            "no SpawnsTiberium.* key may turn the switch on"
+        );
+        let mut spawners = BTreeMap::new();
+        spawners.insert(
+            (10, 10),
+            spawner(&mut world.sim.interner, "TIBTRE_HALF", 500_000),
+        );
+        let mut rng = SimRng::new(42);
+        for _ in 0..200 {
+            world.tick(&mut spawners, &mut rng);
+        }
+        assert!(!world.placed().is_empty(), "stock spawning still grows ore");
+    }
+
+    #[test]
+    fn phobos_cells_per_anim_zero_suppresses_the_midpoint_spread() {
+        let mut world = SpawnWorld::new_with_terrain_extra("SpawnsTiberium.CellsPerAnim=0\n");
+        assert!(
+            world.rules.phobos(),
+            "the key is a Phobos read and opens the per-game switch"
+        );
+        let mut spawners = BTreeMap::new();
+        spawners.insert(
+            (10, 10),
+            spawner(&mut world.sim.interner, "TIBTRE_HALF", 500_000),
+        );
+        let mut rng = SimRng::new(42);
+        for _ in 0..200 {
+            world.tick(&mut spawners, &mut rng);
+        }
+        assert!(
+            world.placed().is_empty(),
+            "zero cells per animation emits no ore"
+        );
+    }
+
+    #[test]
+    fn phobos_type_and_growth_stage_choose_gem_density() {
+        let mut world = SpawnWorld::new_with_terrain_extra(
+            "SpawnsTiberium.Type=1\nSpawnsTiberium.GrowthStage=5\n\
+             SpawnsTiberium.CellsPerAnim=4\n",
+        );
+        assert!(world.rules.phobos());
+        let mut spawners = BTreeMap::new();
+        spawners.insert(
+            (10, 10),
+            spawner(&mut world.sim.interner, "TIBTRE_HALF", 500_000),
+        );
+        let mut rng = SimRng::new(42);
+        for _ in 0..200 {
+            world.tick(&mut spawners, &mut rng);
+        }
+        let placed = world.placed_with_overlay();
+        assert!(!placed.is_empty(), "the custom spawner grows gems");
+        for ((rx, ry), overlay, density) in placed {
+            assert!(
+                (27..=38).contains(&overlay.expect("spawned overlay")),
+                "Type=1 selects a Cruentus gem overlay at ({rx}, {ry})"
+            );
+            assert_eq!(density, 5, "GrowthStage=5 is the written density");
+        }
+    }
+
+    #[test]
+    fn phobos_range_zero_restricts_the_candidate_to_the_source_cell() {
+        let mut world = SpawnWorld::new_with_terrain_extra(
+            "SpawnsTiberium.Range=0\nSpawnsTiberium.CellsPerAnim=4\n",
+        );
+        assert!(world.rules.phobos());
+        let mut spawners = BTreeMap::new();
+        spawners.insert(
+            (10, 10),
+            spawner(&mut world.sim.interner, "TIBTRE_HALF", 500_000),
+        );
+        let mut rng = SimRng::new(42);
+        for _ in 0..200 {
+            world.tick(&mut spawners, &mut rng);
+        }
+        assert!(
+            world.placed().is_empty(),
+            "Range=0 searches only the spawner's own cell, where the tree refuses ore"
+        );
     }
 
     fn retail_terrain_scene(

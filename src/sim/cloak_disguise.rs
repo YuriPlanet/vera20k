@@ -1103,6 +1103,28 @@ impl DisguiseRuntime {
 }
 
 impl crate::sim::world::Simulation {
+    /// The class ClearDisguise of object `id` (`DisguiseRuntime::clear`),
+    /// with the worn look's end noted for the atlas check. Whether `id` was
+    /// disguised.
+    pub fn clear_disguise(&mut self, id: u64) -> bool {
+        let entities = &mut self.substrate.entities;
+        let Some(category) = entities.get(id).and_then(|entity| {
+            let disguise = entity.seldom.disguise.as_ref()?;
+            disguise.is_disguised().then_some(entity.category())
+        }) else {
+            return false;
+        };
+        // A worn look ends: a new look for the atlas check.
+        entities.note_look(id);
+        if let Some(disguise) = entities
+            .get_mut(id)
+            .and_then(|entity| entity.seldom.disguise.as_mut())
+        {
+            disguise.clear(category);
+        }
+        true
+    }
+
     /// Forced GetDisguise(1): Infantry522640 and Unit7465B0, Steam
     /// gamemd. It reads retained Techno+518 without testing
     /// Disguised+1D8. Infantry alone falls back to Rules+D58/D5C/D60 by
@@ -1127,7 +1149,7 @@ impl crate::sim::world::Simulation {
 /// gamemd. It reads retained Techno+518 without testing
 /// Disguised+1D8. Infantry alone falls back to Rules+D58/D5C/D60 by
 /// PlayerPtr's planning side; NULL/other sides select the third slot.
-pub fn forced_disguise_type(
+pub(crate) fn forced_disguise_type(
     entities: &EntityStore,
     interner: &crate::sim::intern::StringInterner,
     session: &ScenarioSession,

@@ -36,10 +36,8 @@
 //! that TeamTypeClass::Can_Recruit admits (the membership owner). The later
 //! TeamClass recruitment, script execution and cleanup keep their existing owners.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::world::FrameEffects;
-use std::hash::{Hash, Hasher};
-
-use serde::{Deserialize, Serialize};
 
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
@@ -63,86 +61,20 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::superweapon::SuperWeapons;
 use crate::sim::superweapon::{super_nearly_ready, super_types_with_type};
 use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::team_script_vm::create_team;
-use crate::sim::team_script_vm::destroy_team;
 use crate::sim::team_script_vm::team_type_can_recruit;
 use crate::sim::team_script_vm::{
     TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamMemberTypeIdentity, TeamTypeDefinition,
 };
-use crate::sim::timer::CdTimer;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::world::Simulation;
 use crate::sim::world::TypeTechLevels;
-use crate::sim::world::gated::DebugTools;
+use crate::sim::world::DebugTools;
 use crate::sim::world::{civilian_side_house, last_civilian_side_house};
 use crate::util::native_x87::MaskedX87Chop53;
 
 /// The AI trigger weight that takes precedence (`0x006F0C72`): once one
 /// qualifies, only triggers of this weight compete.
 const PRIORITY_WEIGHT: i32 = 5000;
-
-/// A house's team creation state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct HouseTeamCreation {
-    /// `HouseClass+0x5798`/`+0x57A0`: the constructor starts it at the
-    /// construction frame, 0, for one frame (`0x004F5CCA..0x004F5CDB`);
-    /// `HouseState::set_difficulty` restarts it.
-    timer: CdTimer,
-    /// `HouseClass+0x565C`, the percent chance a pass picks an AI trigger:
-    /// constructor 100 (`0x004F5BDD`), followed by the map's exact-key read.
-    ratio: i32,
-}
-
-impl Default for HouseTeamCreation {
-    fn default() -> Self {
-        Self {
-            timer: CdTimer::started(0, 1),
-            ratio: 100,
-        }
-    }
-}
-
-impl HouseTeamCreation {
-    /// Active Execute76 at 0x006DF364 stores the signed +0x90 dword unchanged.
-    /// The selector 0x006F0AB0 consumes it on its next due pass; no timer reset.
-    pub(crate) fn set_trigger_ratio(&mut self, value: i32) {
-        self.ratio = value;
-    }
-
-    /// House ReadScenarioINI500D0D..500D25 uses the existing ratio as default;
-    /// its temporary team timer is then overwritten by outer SetDifficulty.
-    pub(crate) fn read_scenario_ratio(&mut self, section: &crate::rules::ini_parser::IniSection) {
-        self.ratio = section.read_int("RatioAITriggerTeam", self.ratio);
-    }
-
-    /// Restart the team timer at `frame` for `delay` frames.
-    pub(crate) fn restart(&mut self, frame: i32, delay: i32) {
-        self.timer.start(frame, delay);
-    }
-
-    /// Fold the timer and the ratio, each tagged and only off its
-    /// constructor value, so a house that never ran team creation hashes as
-    /// earlier schemas.
-    pub(crate) fn hash_state(&self, hasher: &mut impl Hasher) {
-        let constructed = Self::default();
-        if self.timer != constructed.timer {
-            b"house-team-timer-v1".hash(hasher);
-            self.timer.hash(hasher);
-        }
-        if self.ratio != constructed.ratio {
-            b"house-ai-trigger-ratio-v1".hash(hasher);
-            self.ratio.hash(hasher);
-        }
-    }
-
-    pub const fn timer(&self) -> CdTimer {
-        self.timer
-    }
-
-    pub const fn ratio(&self) -> i32 {
-        self.ratio
-    }
-}
 
 /// The team block of `HouseClass::Update` for house `owner` (see the module
 /// doc).
@@ -152,12 +84,12 @@ pub(crate) fn update_team_creation(
     owner: InternedId,
     frame_effects: &mut FrameEffects<'_>,
 ) {
-    let frame = sim.session.binary_frame() as i32;
-    let Some(house) = sim.houses.get(&owner) else {
+    let frame = sim.session().binary_frame() as i32;
+    let Some(house) = sim.houses().get(&owner) else {
         return;
     };
-    if !house.team_creation().timer.expired(frame)
-        || house.is_controlled_by_human(sim.session.rule_policy())
+    if !house.team_creation().timer().expired(frame)
+        || house.is_controlled_by_human(sim.session().rule_policy())
         || house.multiplay_passive()
     {
         return;
@@ -166,31 +98,19 @@ pub(crate) fn update_team_creation(
     // itself; the timer stays expired, as for a human house (RFC 0001 6i,
     // `sim::ext_modules::claims`).
     if module_claims(
-        &sim.houses,
-        &sim.ext_modules,
+        sim.houses(),
+        sim.ext_modules(),
         owner,
-        vera20k_wasm_ext::DOMAIN_FORCES,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
     ) {
         return;
     }
-    let admission = AiTriggerAdmission::resolve(&sim.session, house);
+    let admission = AiTriggerAdmission::resolve(sim.session(), house);
     let team_types = select_team_types(sim, rules, owner, admission, frame_effects);
     for team_type in team_types {
-        create_team(
-            sim.object_placement_scope_depth(),
-            &sim.interner,
-            &sim.session,
-            &mut sim.scenario_rng,
-            &mut sim.team_script_vm,
-            &sim.houses,
-            sim.map.resolved_terrain.as_ref(),
-            &mut sim.trigger_runtime,
-            team_type,
-            Some(owner),
-            rules,
-        );
+        sim.create_team(team_type, Some(owner), rules);
     }
-    if let Some(house) = sim.houses.get_mut(&owner) {
+    if let Some(house) = sim.houses().get(&owner) {
         // VERA improvement: a house that plays VERA AI restarts on VERA AI's
         // own `TeamDelays=` (docs/en/vera-ai.md).
         let delay = house.difficulty_value(house.ai_rules(rules).team_delays());
@@ -204,7 +124,7 @@ pub(crate) fn update_team_creation(
             .map_or(delay, |definition| {
                 crate::rules::personality::scale_team_delay(delay, definition.team_delay_percent)
             });
-        house.team_creation_mut().restart(frame, delay);
+        sim.restart_house_team_creation(owner, frame, delay);
     }
 }
 
@@ -243,20 +163,20 @@ fn select_team_types(
         owner,
         |sim, trigger, enemy, defense_full| {
             is_eligible(
-                &sim.substrate.entities,
-                &sim.interner,
-                &sim.type_tech_levels,
-                &sim.production,
-                &sim.session,
-                &sim.debug_tools,
-                &sim.team_script_vm,
-                &sim.houses,
-                sim.map.zone_grid.as_ref(),
-                sim.map.resolved_terrain.as_ref(),
-                &sim.power_states,
-                &sim.super_weapons,
-                &sim.trigger_runtime,
-                &sim.ext_modules,
+                sim.entities(),
+                sim.interner(),
+                sim.type_tech_levels(),
+                sim.production(),
+                sim.session(),
+                sim.debug_tools(),
+                sim.team_script_vm().vm(),
+                sim.houses(),
+                sim.zone_grid(),
+                sim.resolved_terrain(),
+                sim.power_states(),
+                sim.super_weapon_store(),
+                sim.trigger_runtime(),
+                sim.ext_modules(),
                 rules,
                 trigger,
                 owner,
@@ -265,7 +185,7 @@ fn select_team_types(
                 admission,
             )
         },
-        |sim, low, high| sim.scenario_rng.next_range_i32_inclusive(low, high),
+        |sim, low, high| sim.scenario_random_i32(low, high),
         frame_effects,
     )
 }
@@ -280,11 +200,11 @@ pub(crate) fn select_team_types_with(
     mut draw: impl FnMut(&mut Simulation, i32, i32) -> i32,
     frame_effects: &mut FrameEffects<'_>,
 ) -> Vec<InternedId> {
-    let Some(house) = sim.houses.get(&owner) else {
+    let Some(house) = sim.houses().get(&owner) else {
         return Vec::new();
     };
     let enemy = house.enemy_house();
-    let ratio = house.team_creation().ratio;
+    let ratio = house.team_creation().ratio();
     let triggers_active = house.ai_activation().ai_triggers_active;
     // VERA improvement: VERA AI's own caps for a house that plays it
     // (docs/en/vera-ai.md).
@@ -294,30 +214,21 @@ pub(crate) fn select_team_types_with(
     let mut picked = Vec::new();
     let roll = draw(sim, 1, 100);
     if roll <= ratio && triggers_active {
-        let (mut teams, defense_teams) = count_teams(&sim.team_script_vm, owner);
+        let (mut teams, defense_teams) = count_teams(sim.team_script_vm().vm(), owner);
         let mut defense_full = false;
         if teams < team_cap || defense_teams < teams / 2 {
             defense_full = max_defensive < defense_teams;
-        } else if let Some(oldest) = oldest_defense_team(&sim.team_script_vm, owner) {
+        } else if let Some(oldest) = oldest_defense_team(sim.team_script_vm().vm(), owner) {
             teams -= 1;
             defense_full = true;
-            destroy_team(
-                &mut sim.substrate,
-                &sim.session,
-                &sim.object_placement_scope,
-                &mut sim.team_script_vm,
-                &sim.houses,
-                &mut sim.trigger_runtime,
-                oldest,
-                rules,
-            );
+            sim.destroy_team(oldest, rules);
             sim.apply_call_follow_ups(rules, frame_effects);
         }
         if teams < team_cap {
             picked = draw_ai_trigger(sim, rules, owner, enemy, defense_full, eligible, draw);
         }
     }
-    let vm = &sim.team_script_vm;
+    let vm = sim.team_script_vm().vm();
     let cancelled = vm.teams_in_order().any(|team| {
         team.owner() == owner
             && team.is_forming()
@@ -329,7 +240,7 @@ pub(crate) fn select_team_types_with(
         return Vec::new();
     }
     for &team_type in &picked {
-        sim.team_script_vm.mark_autocreate(team_type);
+        sim.team_script_vm_mut().vm_mut().mark_autocreate(team_type);
     }
     picked
 }
@@ -388,14 +299,14 @@ fn draw_ai_trigger(
     mut draw: impl FnMut(&mut Simulation, i32, i32) -> i32,
 ) -> Vec<InternedId> {
     let personality = sim
-        .houses
+        .houses()
         .get(&owner)
         .and_then(|house| house.personality())
         .and_then(|index| rules.personalities().get(index));
     let mut entries: Vec<(Option<InternedId>, Option<InternedId>, i32)> = Vec::new();
     let mut priority = false;
     let mut total: i32 = 0;
-    for (trigger, record) in sim.team_script_vm.ai_triggers_in_order() {
+    for (trigger, record) in sim.team_script_vm().vm().ai_triggers_in_order() {
         if !eligible(sim, trigger, enemy, defense_full) {
             continue;
         }
@@ -407,7 +318,7 @@ fn draw_ai_trigger(
         let weight = match personality {
             Some(personality) => {
                 match personality.effective_weight(
-                    sim.interner.resolve(trigger.id),
+                    sim.interner().resolve(trigger.id),
                     native,
                     PRIORITY_WEIGHT,
                 ) {

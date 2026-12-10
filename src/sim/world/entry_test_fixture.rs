@@ -12,7 +12,7 @@ use crate::sim::{
 };
 use std::sync::Arc;
 
-pub(crate) fn fixture() -> (
+pub fn fixture() -> (
     Simulation,
     RuleSet,
     crate::rules::overlay_types::OverlayTypeRegistry,

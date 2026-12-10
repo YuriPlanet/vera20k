@@ -25,9 +25,9 @@ fn scene() -> (Simulation, RuleSet, u64, u64) {
 
 /// The store's lookups by id during `turn`, and those its id index answered.
 fn lookups_during(sim: &mut Simulation, turn: impl FnOnce(&mut Simulation)) -> (u64, u64) {
-    let before = sim.substrate.entities.lookups();
+    let before = sim.substrate.entities.lookups_for_test();
     turn(sim);
-    let after = sim.substrate.entities.lookups();
+    let after = sim.substrate.entities.lookups_for_test();
     (after.0 - before.0, after.1 - before.1)
 }
 
@@ -74,7 +74,7 @@ fn walk_and_mech_skip_the_drive_ship_slope_lookup() {
         }));
         sim.substrate.entities.focus(1);
 
-        let before = sim.substrate.entities.lookups();
+        let before = sim.substrate.entities.lookups_for_test();
         sample_ground_locomotor_slope(
             &mut sim.substrate.entities,
             sim.map.resolved_terrain.as_ref(),
@@ -82,7 +82,7 @@ fn walk_and_mech_skip_the_drive_ship_slope_lookup() {
             1,
         );
         assert_eq!(
-            sim.substrate.entities.lookups().0 - before.0,
+            sim.substrate.entities.lookups_for_test().0 - before.0,
             1,
             "{kind:?} took the Drive/Ship slope sampler"
         );

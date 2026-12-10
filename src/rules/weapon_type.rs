@@ -167,6 +167,10 @@ pub struct WeaponType {
     pub use_spark_particles: bool,
     /// Fires in all directions regardless of facing (+0x12b).
     pub omni_fire: bool,
+    /// Phobos `OmniFire.TurnToTarget=`: for an `OmniFire=yes` weapon, turn
+    /// the hull toward the target when firing while stationary. `None`
+    /// inherits `[General] OmniFire.TurnToTarget=`.
+    pub omni_fire_turn_to_target: Option<bool>,
     /// `DistributedWeaponFire=` (`+0x12C`, constructor default false at
     /// `WeaponTypeClass::Constructor @ 0x00771C70`); `ReadBool` is called by
     /// `WeaponTypeClass::ReadINI @ 0x00772080` at `0x0077271D`.
@@ -545,6 +549,9 @@ impl WeaponType {
             use_fire_particles: section.read_bool("UseFireParticles", false),
             use_spark_particles: section.read_bool("UseSparkParticles", false),
             omni_fire: section.read_bool("OmniFire", false),
+            omni_fire_turn_to_target: phobos_read(|| {
+                section.read_phobos_nullable_bool("OmniFire.TurnToTarget", None)
+            }),
             distributed_weapon_fire: section.read_bool("DistributedWeaponFire", false),
             is_railgun: section.read_bool("IsRailgun", false),
             lobber: section.read_bool("Lobber", false),

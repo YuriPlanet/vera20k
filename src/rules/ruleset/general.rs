@@ -2,6 +2,7 @@
 //! they start from and the INI readers that fill them.
 
 use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::jumpjet_params::{JumpjetDefaults, JumpjetParams};
 use crate::rules::phobos_switch::phobos_read;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_random::unit_draw_threshold;
@@ -230,6 +231,35 @@ pub struct GeneralRules {
     /// Phobos `[AudioVisual] Pips.SelfHeal.Buildings.Offset=` in pixels,
     /// before the foundation-height and art-`Height` terms.
     pub self_heal_pips_buildings_offset: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.Generic.Size=` — a mobile scale row's
+    /// per-slot `(X, Y)` step in pixels (default `4,0`).
+    pub pip_generic_size: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.Generic.Buildings.Size=` — a building scale
+    /// row's per-slot step (default `4,2`).
+    pub pip_generic_buildings_size: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.Ammo.Size=` — a mobile ammo row's step
+    /// (default `4,0`).
+    pub pip_ammo_size: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.Ammo.Buildings.Size=` — a building ammo
+    /// row's step (default `4,2`).
+    pub pip_ammo_buildings_size: [i32; 2],
+    /// Phobos `[AudioVisual] Pips.Tiberiums.Frames=` — PIPS frames per
+    /// Tiberium type, in type-index order. An empty list keeps the Phobos
+    /// fallback: frame 5 for type 1, frame 2 otherwise.
+    pub pip_tiberiums_frames: Vec<i32>,
+    /// Phobos `[AudioVisual] Pips.Tiberiums.EmptyFrame=` — the empty
+    /// Tiberium slot's PIPS frame (default 0).
+    pub pip_tiberiums_empty_frame: i32,
+    /// Phobos `[AudioVisual] Pips.Tiberiums.DisplayOrder=` — Tiberium type
+    /// indices in draw order. Duplicates and out-of-range indices are
+    /// dropped; types the list omits follow in ascending order.
+    pub pip_tiberiums_display_order: Vec<i32>,
+    /// Phobos `[AudioVisual] Pips.Tiberiums.WeedFrame=` — a Weeder's filled
+    /// PIPS frame (default 1).
+    pub pip_tiberiums_weed_frame: i32,
+    /// Phobos `[AudioVisual] Pips.Tiberiums.WeedEmptyFrame=` — a Weeder's
+    /// empty PIPS frame (default 0).
+    pub pip_tiberiums_weed_empty_frame: i32,
     /// `[General] VeteranRatio=` — how many times its own cost an object must
     /// destroy to gain one rank. `RulesClass+0x668`, read at `0x0066EEB0`.
     pub veteran_ratio: f64,
@@ -412,6 +442,22 @@ pub struct GeneralRules {
     /// Rules+420, [JumpjetControls] CruiseHeight. Object5F4260 uses this
     /// global threshold; linked Jumpjets instead use their own +2C height.
     pub display_cruise_height: i32,
+    /// Phobos `[JumpjetControls]`: the constructor seeds a TechnoType's
+    /// `Jumpjet*` block from this section again, plus the `Crash` and
+    /// `NoWobbles` keys the original never read here.
+    pub jumpjet_defaults: JumpjetDefaults,
+    /// Phobos `[General] JumpjetClimbPredictHeight=`: raise the reference
+    /// height from the whole path ahead, not just the next cell. Default no.
+    pub jumpjet_climb_predict_height: bool,
+    /// Phobos `[General] JumpjetClimbWithoutCutOut=`: keep horizontal speed
+    /// while the unit is still climbing over an obstacle. Default no.
+    pub jumpjet_climb_without_cutout: bool,
+    /// Phobos `[General] OmniFire.TurnToTarget=`: an `OmniFire=yes` weapon
+    /// whose unit is not moving turns its hull toward the target. Default no.
+    pub omni_fire_turn_to_target: bool,
+    /// Phobos `[General] NoTurret.TrackTarget=`: allow an `OmniFire=yes`
+    /// weapon's REARM answer to turn the hull too. Default no.
+    pub no_turret_track_target: bool,
     /// VERA: `[JumpjetControls] SmoothFacing=` (default no). When set, a
     /// Jumpjet's body no longer snaps to its locomotor's stale heading on
     /// take-off and turns at its ROT for an Unload
@@ -1438,9 +1484,10 @@ pub struct GeneralRules {
     pub clear_held_scroll_keys_on_pause: bool,
     /// Phobos `[General] BuildingTypeSelectable=` (default false): type select
     /// admits every building, not only the `UndeploysInto=` ones the retail ID
-    /// match admits (`0x00732C61..0x00732C83`). Phobos disables the switch
-    /// without Ares (`BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable`).
-    #[cfg(feature = "phobos")]
+    /// match admits (`0x00732C61..0x00732C83`). Read in every build as a Phobos
+    /// key; it acts only with Ares and Phobos running, because Phobos disables
+    /// the hook without Ares
+    /// (`BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable`).
     pub building_type_selectable: bool,
     /// Phobos `[General] AIFireSale=` (default true): whether a computer
     /// house on its last legs (`0x004FD879..0x004FD904`, no live
@@ -1457,6 +1504,11 @@ pub struct GeneralRules {
     /// computer house's yard deploy runs
     /// `HouseClass::MoveGroundForcesToBase @ 0x0050C920` (`0x00739926`).
     pub gather_when_mcv_deploy: bool,
+    /// Phobos `[General] UnitPowerDrain=` (default false): count the
+    /// `[TechnoType] Power=` value of present infantry, vehicles and aircraft
+    /// toward their owner's power. Positive values produce, negative values
+    /// drain; buildings keep their own native `Power=` accounting.
+    pub unit_power_drain: bool,
     /// Phobos `[General] ArtImageSwap=` (default false): a TechnoType's own
     /// ART section `Image=` names its visual SHP/VXL files without changing
     /// the ART keys read from that section.
@@ -1737,8 +1789,18 @@ pub struct GeneralRules {
     pub allow_damage_on_self: bool,
     /// Phobos `[General] DecloakDamagedTargets` (`RulesExt`, default true):
     /// the fallback for a warhead's `Nullable<bool>` when the warhead section
-    /// leaves it unset.
+    /// leaves it unset. The key is read in every build and only applied while
+    /// the Phobos switch is on.
     pub decloak_damaged_targets: bool,
+    /// Phobos `[General] DisableOveroptimizationInTargeting` (`RulesExt`,
+    /// default false): gamemd's ring walk returns as soon as it holds a
+    /// candidate on the `radius/4` or `radius/2` ring
+    /// (`0x006F9AE2..0x006F9B0A`), so a defence shoots the attacker at its feet
+    /// instead of a worse-placed but juicier one further out. This takes that
+    /// test away and the walk visits every ring up to its bound. The key is
+    /// read in every build and only applied while the Phobos switch is on
+    /// (`sim::combat::greatest_threat`).
+    pub disable_overoptimization_in_targeting: bool,
     /// Phobos `[CombatDamage] ROF.RandomDelay` (`RulesExt`,
     /// `PartialVector2D<int>`, default `{0, 2}`): the full rearm's jitter
     /// range for a weapon that leaves its own key unset.
@@ -2073,6 +2135,15 @@ impl Default for GeneralRules {
             self_heal_pips_infantry_offset: [25, -35],
             self_heal_pips_units_offset: [33, -32],
             self_heal_pips_buildings_offset: [15, 10],
+            pip_generic_size: [4, 0],
+            pip_generic_buildings_size: [4, 2],
+            pip_ammo_size: [4, 0],
+            pip_ammo_buildings_size: [4, 2],
+            pip_tiberiums_frames: Vec::new(),
+            pip_tiberiums_empty_frame: 0,
+            pip_tiberiums_display_order: Vec::new(),
+            pip_tiberiums_weed_frame: 1,
+            pip_tiberiums_weed_empty_frame: 0,
             veteran_ratio: VETERAN_RATIO_DEFAULT,
             veteran_cap: VETERAN_CAP_DEFAULT,
             computer_base_defense_response: 3,
@@ -2117,6 +2188,11 @@ impl Default for GeneralRules {
             flight_level: 500,
             attacking_aircraft_sight_range: 5,
             display_cruise_height: 400, // Rules constructor665C3A
+            jumpjet_defaults: JumpjetDefaults::default(),
+            jumpjet_climb_predict_height: false,
+            jumpjet_climb_without_cutout: false,
+            omni_fire_turn_to_target: false,
+            no_turret_track_target: false,
             jumpjet_smooth_facing: false,
             jumpjet_land_nearby: 0,
             ai_nearest_enemy: false,
@@ -2366,12 +2442,12 @@ impl Default for GeneralRules {
             unselectable_spawned_aircraft: true,
             reset_scenario_screen_shake: true,
             clear_held_scroll_keys_on_pause: true,
-            #[cfg(feature = "phobos")]
             building_type_selectable: false,
             ai_fire_sale: true,
             ai_fire_sale_delay: 0,
             ai_all_to_hunt: true,
             gather_when_mcv_deploy: true,
+            unit_power_drain: false,
             art_image_swap: false,
             alternate_flh_on_turret: true,
             alternate_flh_apply_vehicle: false,
@@ -2450,6 +2526,7 @@ impl Default for GeneralRules {
             infantry_auto_deploy: false,
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
+            disable_overoptimization_in_targeting: false,
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ini_value::PartialIntPair {
                 low: 0,
@@ -2733,12 +2810,69 @@ impl GeneralRules {
 
     pub fn from_ini(ini: &IniFile) -> Self {
         let defaults = Self::default();
-        // Separate ReadJumpjetControls674467..67447E, no General gate.
-        let display_cruise_height = ini
-            .section("JumpjetControls")
-            .map_or(defaults.display_cruise_height, |s| {
-                s.read_int("CruiseHeight", defaults.display_cruise_height)
-            });
+        // Separate ReadJumpjetControls674467..67447E, no General gate. Phobos
+        // also seeds the TechnoType block from this section again and adds
+        // `Crash=` and `NoWobbles=` as defaults the original never read here.
+        let jumpjet_controls = ini.section_or_empty("JumpjetControls");
+        let jumpjet_section = ini.section("JumpjetControls");
+        let stock_jumpjet = defaults.jumpjet_defaults.params.clone();
+        let display_cruise_height =
+            jumpjet_controls.read_int("CruiseHeight", defaults.display_cruise_height);
+        let jumpjet_cruise_height = jumpjet_section.map_or(stock_jumpjet.height, |section| {
+            section.read_int("CruiseHeight", stock_jumpjet.height)
+        });
+        let jumpjet_params = JumpjetParams {
+            turn_rate: jumpjet_controls.read_int("TurnRate", stock_jumpjet.turn_rate),
+            speed: SimFixed::saturating_from_num(
+                jumpjet_controls.read_int("Speed", stock_jumpjet.speed.to_num::<i32>()),
+            ),
+            climb: jumpjet_controls.read_float("Climb", stock_jumpjet.climb),
+            crash: phobos_read(|| jumpjet_controls.read_float("Crash", stock_jumpjet.crash)),
+            height: jumpjet_cruise_height,
+            accel: jumpjet_controls.read_float("Acceleration", stock_jumpjet.accel),
+            wobbles: jumpjet_controls.read_float("WobblesPerSecond", stock_jumpjet.wobbles),
+            deviation: jumpjet_controls.read_int("WobbleDeviation", stock_jumpjet.deviation),
+            no_wobbles: phobos_read(|| {
+                jumpjet_controls.read_bool("NoWobbles", stock_jumpjet.no_wobbles)
+            }),
+        };
+        let jumpjet_defaults = JumpjetDefaults {
+            params: jumpjet_params,
+            rotate_on_crash: phobos_read(|| {
+                jumpjet_controls
+                    .read_bool("RotateOnCrash", defaults.jumpjet_defaults.rotate_on_crash)
+            }),
+            allow_layer_deviation: phobos_read(|| {
+                jumpjet_controls.read_bool(
+                    "AllowLayerDeviation",
+                    defaults.jumpjet_defaults.allow_layer_deviation,
+                )
+            }),
+            climb_ignore_building: phobos_read(|| {
+                ini.section_or_empty("General").read_bool(
+                    "JumpjetClimbIgnoreBuilding",
+                    defaults.jumpjet_defaults.climb_ignore_building,
+                )
+            }),
+        };
+        let jumpjet_climb_predict_height = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("JumpjetClimbPredictHeight", false)
+        });
+        let jumpjet_climb_without_cutout = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("JumpjetClimbWithoutCutOut", false)
+        });
+        let omni_fire_turn_to_target = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("OmniFire.TurnToTarget", false)
+        });
+        // Phobos' compatibility key for the REARM answer: false by default,
+        // so a reloading OmniFire unit keeps its hull still.
+        let no_turret_track_target = phobos_read(|| {
+            ini.section_or_empty("General")
+                .read_bool("NoTurret.TrackTarget", false)
+        });
         // VERA key, not a gamemd one; absent means the original's snaps.
         let jumpjet_smooth_facing = ini
             .section("JumpjetControls")
@@ -2869,6 +3003,52 @@ impl GeneralRules {
         let airstrike_line_z_adjust = phobos_read(|| {
             audio_visual.read_ares_int("AirstrikeLineZAdjust", defaults.airstrike_line_z_adjust)
         });
+        // Phobos PipScale globals are `[AudioVisual]` reads, independent of
+        // ReadGeneral, so they bind before the missing-[General] return too.
+        let pip_generic_size = phobos_read(|| {
+            audio_visual.read_phobos_int_pair("Pips.Generic.Size", defaults.pip_generic_size)
+        });
+        let pip_generic_buildings_size = phobos_read(|| {
+            audio_visual.read_phobos_int_pair(
+                "Pips.Generic.Buildings.Size",
+                defaults.pip_generic_buildings_size,
+            )
+        });
+        let pip_ammo_size = phobos_read(|| {
+            audio_visual.read_phobos_int_pair("Pips.Ammo.Size", defaults.pip_ammo_size)
+        });
+        let pip_ammo_buildings_size = phobos_read(|| {
+            audio_visual
+                .read_phobos_int_pair("Pips.Ammo.Buildings.Size", defaults.pip_ammo_buildings_size)
+        });
+        let pip_tiberiums_frames = phobos_read(|| {
+            audio_visual
+                .read_phobos_int_list("Pips.Tiberiums.Frames")
+                .unwrap_or_else(|| defaults.pip_tiberiums_frames.clone())
+        });
+        let pip_tiberiums_empty_frame = phobos_read(|| {
+            audio_visual.read_phobos_int(
+                "Pips.Tiberiums.EmptyFrame",
+                defaults.pip_tiberiums_empty_frame,
+            )
+        });
+        let pip_tiberiums_display_order = phobos_read(|| {
+            audio_visual
+                .read_phobos_int_list("Pips.Tiberiums.DisplayOrder")
+                .unwrap_or_else(|| defaults.pip_tiberiums_display_order.clone())
+        });
+        let pip_tiberiums_weed_frame = phobos_read(|| {
+            audio_visual.read_phobos_int(
+                "Pips.Tiberiums.WeedFrame",
+                defaults.pip_tiberiums_weed_frame,
+            )
+        });
+        let pip_tiberiums_weed_empty_frame = phobos_read(|| {
+            audio_visual.read_phobos_int(
+                "Pips.Tiberiums.WeedEmptyFrame",
+                defaults.pip_tiberiums_weed_empty_frame,
+            )
+        });
         let mut ice = defaults.ice.clone();
         ice.read_audio_visual(&audio_visual);
         let Some(general) = ini.section("General") else {
@@ -2882,6 +3062,11 @@ impl GeneralRules {
                 iq_harvester,
                 iq_super_weapons,
                 display_cruise_height,
+                jumpjet_defaults,
+                jumpjet_climb_predict_height,
+                jumpjet_climb_without_cutout,
+                omni_fire_turn_to_target,
+                no_turret_track_target,
                 jumpjet_smooth_facing,
                 jumpjet_land_nearby,
                 ai_nearest_enemy,
@@ -2911,6 +3096,15 @@ impl GeneralRules {
                 color_add_use_8bit_rgb,
                 airstrike_line_color,
                 airstrike_line_z_adjust,
+                pip_generic_size,
+                pip_generic_buildings_size,
+                pip_ammo_size,
+                pip_ammo_buildings_size,
+                pip_tiberiums_frames,
+                pip_tiberiums_empty_frame,
+                pip_tiberiums_display_order,
+                pip_tiberiums_weed_frame,
+                pip_tiberiums_weed_empty_frame,
                 ..defaults
             };
         };
@@ -3099,6 +3293,15 @@ impl GeneralRules {
                     defaults.self_heal_pips_buildings_offset,
                 )
             }),
+            pip_generic_size,
+            pip_generic_buildings_size,
+            pip_ammo_size,
+            pip_ammo_buildings_size,
+            pip_tiberiums_frames,
+            pip_tiberiums_empty_frame,
+            pip_tiberiums_display_order,
+            pip_tiberiums_weed_frame,
+            pip_tiberiums_weed_empty_frame,
             veteran_ratio: general.read_double("VeteranRatio", VETERAN_RATIO_DEFAULT),
             veteran_cap: general.read_double("VeteranCap", VETERAN_CAP_DEFAULT),
             computer_base_defense_response: ai.read_int(
@@ -3183,6 +3386,11 @@ impl GeneralRules {
                 defaults.attacking_aircraft_sight_range,
             ),
             display_cruise_height,
+            jumpjet_defaults,
+            jumpjet_climb_predict_height,
+            jumpjet_climb_without_cutout,
+            omni_fire_turn_to_target,
+            no_turret_track_target,
             jumpjet_smooth_facing,
             jumpjet_land_nearby,
             ai_nearest_enemy,
@@ -3505,13 +3713,14 @@ impl GeneralRules {
             unselectable_spawned_aircraft: general.read_bool("UnselectableSpawnedAircraft", true),
             reset_scenario_screen_shake: general.read_bool("ResetScenarioScreenShake", true),
             clear_held_scroll_keys_on_pause: general.read_bool("ClearHeldScrollKeysOnPause", true),
-            #[cfg(feature = "phobos")]
-            building_type_selectable: crate::rules::ares_switch::ares_way()
-                && general.read_bool("BuildingTypeSelectable", false),
+            building_type_selectable: phobos_read(|| {
+                general.read_bool("BuildingTypeSelectable", false)
+            }),
             ai_fire_sale: phobos_read(|| general.read_bool("AIFireSale", true)),
             ai_fire_sale_delay: phobos_read(|| general.read_int("AIFireSaleDelay", 0)),
             ai_all_to_hunt: phobos_read(|| general.read_bool("AIAllToHunt", true)),
             gather_when_mcv_deploy: phobos_read(|| general.read_bool("GatherWhenMCVDeploy", true)),
+            unit_power_drain: phobos_read(|| general.read_bool("UnitPowerDrain", false)),
             art_image_swap: phobos_read(|| general.read_bool("ArtImageSwap", false)),
             alternate_flh_on_turret: phobos_read(|| {
                 general.read_bool("AlternateFLH.OnTurret", defaults.alternate_flh_on_turret)
@@ -3638,6 +3847,9 @@ impl GeneralRules {
             decloak_damaged_targets: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("DecloakDamagedTargets", true)
             }),
+            disable_overoptimization_in_targeting: crate::rules::phobos_switch::phobos_read(
+                || general.read_bool("DisableOveroptimizationInTargeting", false),
+            ),
             #[cfg(feature = "phobos")]
             rof_random_delay: crate::rules::ares_switch::not_ares_read(|| {
                 combat_damage.read_ares_partial_int_pair(

@@ -159,9 +159,9 @@ TargetZoneScanType=same  ; same、any 或 inrange
   `team_phobos_move_mission` 把房屋强制值覆盖到攻击和移动任务。
 - `sim/world/techno_ai/target_scan.rs` — 把实时桥记录传入 Phobos 攻击的直连
   扫描，供 33/37 使用。
-- `sim/team_script_vm.rs` — 队伍级的 `CloseEnough` 与
+- `sim/team_script_vm/mod.rs` — 队伍级的 `CloseEnough` 与
   `MoveMissionEndMode` 状态及世界哈希。
-- `sim/team_script_vm/orders.rs` — `SetDestination(cell, true)` 的
+- `sim/teams/orders.rs` — `SetDestination(cell, true)` 的
   `team_member_set_destination_keeping_queue`，保留刚排入的 `Move`。
 - `sim/house_state.rs` — `ForceOnlyTargetHouseEnemy` 的模式与结果。
 

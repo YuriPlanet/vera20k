@@ -73,6 +73,11 @@ impl RevealViewers {
         self.pass_clients.clone()
     }
 
+    /// Whether the object pass runs ([`Self::begin`] to [`Self::end`]).
+    pub(crate) fn in_pass(&self) -> bool {
+        self.pass_clients.is_some()
+    }
+
     /// The [`VisionConfig`] remembered for this pass, if `houses_len` matches.
     #[inline]
     pub(crate) fn pass_config(&self, houses_len: usize) -> Option<&VisionConfig> {

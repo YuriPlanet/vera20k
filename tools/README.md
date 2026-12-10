@@ -21,7 +21,7 @@ oracle families index their own fixtures and producers.
 | Run a committed test map headless or interactive, by scenario name | [capabilities](../docs/en/capabilities.md#test-maps), `python -m tools.run_test_map` |
 | Generate a large map, such as 500×500 with 30 starts | `python -m tools.scale_map large500.map --size 500 --starts 30` |
 | Time the 20,000-unit, 30-house battle: the simulation tick and the client frame, on the shipping profile | [the scale benchmark](../docs/en/scale-benchmark.md), `python -m tools.scale_bench` |
-| Rebuild the docs Atlas index, search index and per-document content packs | `python -m tools.build_docs_atlas` |
+| Rebuild the docs Atlas index, search index and per-document content packs to preview them locally; the [docs site workflow](../.github/workflows/docs-pages.yml) builds and publishes them, and they are not committed | `python -m tools.build_docs_atlas` |
 | Find a built or preserved host executable for shell use | `python -m tools.cargo_run --resolve asset --profile release` (below) |
 | Run retail corpus checks or export a decoder-baseline candidate | [retail corpus](retail_corpus.md) |
 | Check hermetic gameplay fixtures against production-selected retail sources | [retail fixture contracts](retail_fixture_contracts.md), ordinary library tests with `RA2_DIR` |
@@ -229,7 +229,8 @@ names to repair the group.
 A new `#[cfg(test)] mod tests` works without a group: it compiles in every test
 build. `python -m tools.group_tests tag` writes each test module's group, `check`
 lists the modules that are out of step, and a focused run prints the first of
-them. To add or split a group, edit the table and the features in the crate's
+them once Cargo finishes (it checks while Cargo builds; the check only advises).
+To add or split a group, edit the table and the features in the crate's
 Cargo.toml, then run `tag` and build the new groups once.
 
 ## Cargo ownership and labeled builds
@@ -329,6 +330,10 @@ replaced. This supports builds of selected binaries and `test --lib --no-run`;
 labels are not attached to checks or executed tests. A preserved test binary reads
 its fixtures from the checkout that built it when it runs (`src/test_fixture.rs`),
 so run it from that checkout while it still matches the manifest's source hash.
+
+A label hashes every source file again. An unlabelled run instead keeps each
+file's digest in the checkout's own Git directory (`cargo-run-sources.json`), and
+its next run reads only the files whose size, timestamps or file ID changed.
 
 The manifest identifies source and executable bytes; it is **not** a hermetic
 reproducibility claim. Ignored/local retail inputs, external dependencies, Cargo

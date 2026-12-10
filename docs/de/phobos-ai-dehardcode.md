@@ -35,3 +35,4 @@ Quelle: `src/Ext/House/Hooks.cpp` Hook bei `0x4FD8F7` (der `sell all and all in`
 ## Reste
 
 - Die Ares/Phobos-Tasten gelten nur für den No-Factory-Block; der Notstandsverkauf für den vierten Bundesstaat und die Jagden von `Manage_Build_Queue` bleiben bedingungslos, wie in Phobos.
+- Ein Wasm-Erweiterungsmodul, das `Forces` für das Haus beansprucht, überspringt diese Neugruppierung unabhängig vom Schlüsselwert ([was ein Anspruch übernimmt](../en/wasm-modules/status.md)); Phobos kennt keinen solchen Anspruch, und ohne einen verläuft der Pfad wie sein Hook.

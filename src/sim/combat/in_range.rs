@@ -1340,7 +1340,7 @@ pub(crate) fn assign_target_fire_teardown(
 
 /// [`can_fire_at_target`] for the object `id` against `target`, on the
 /// live map with the house alliances; false without a map.
-pub(crate) fn techno_can_fire_at_target(
+pub fn techno_can_fire_at_target(
     occupancy: &OccupancyGrid,
     entities: &crate::sim::entity_store::EntityStore,
     interner: &StringInterner,

@@ -6,9 +6,10 @@
 
 /// The opt-in trainer's state.
 #[cfg(feature = "debug-tools")]
-pub(crate) type DebugTools = crate::sim::cheats::DebugToolsState;
+pub type DebugTools = crate::sim::cheats::DebugToolsState;
+/// Builds without the debug tools keep no trainer state.
 #[cfg(not(feature = "debug-tools"))]
-pub(crate) type DebugTools = ();
+pub type DebugTools = ();
 
 /// The warhead Phobos is reflecting right now.
 pub(crate) type ReflectedWarhead = Option<crate::sim::intern::InternedId>;

@@ -25,7 +25,7 @@ use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::slave_manager::SlaveManager;
 use crate::sim::smudge_grid::SmudgeGrid;
 use crate::sim::superweapon::SuperWeapons;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -644,7 +644,7 @@ mod receiver {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.lighting_sources,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &mut self.houses,
                     &self.map,
                     &mut self.power_states,
@@ -891,12 +891,13 @@ mod receiver {
                 );
             }
             if category.is_foot() {
-                crate::sim::team_script_vm::leave_team(
-                    self.object_placement_scope_depth(),
+                let placement_scope_depth = self.object_placement_scope_depth();
+                crate::sim::teams::leave_team(
+                    placement_scope_depth,
                     &mut self.substrate.entities,
                     &mut self.substrate.call_follow_ups,
                     &self.session,
-                    &mut self.team_script_vm,
+                    &mut *self.team_script_vm,
                     &self.houses,
                     &mut self.trigger_runtime,
                     target,
@@ -1093,7 +1094,7 @@ mod receiver {
         lifecycle_test_events: &mut LifecycleTestEvents,
         sounds: &mut FrameChannel<SimSoundEvent>,
         lighting_sources: &mut LightingSources,
-        teams: &TeamScriptVm,
+        teams: &dyn TeamRoster,
         houses: &mut Houses,
         map: &crate::sim::world::WorldMap,
         power_states: &mut crate::sim::power_system::PowerStates,
@@ -1445,7 +1446,7 @@ mod receiver {
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
                     &mut self.lighting_sources,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &mut self.houses,
                     &self.map,
                     &mut self.power_states,

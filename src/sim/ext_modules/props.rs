@@ -214,7 +214,7 @@ impl Reader<'_> {
             "Layer" => match entity_display_layer(
                 self.entities,
                 self.interner,
-                self.map.resolved_terrain.as_ref(),
+                self.resolved_terrain,
                 id,
                 self.rules,
             ) {
@@ -346,8 +346,8 @@ impl Reader<'_> {
                         self.alliances,
                         self.active_wave_links,
                         self.houses,
-                        self.map.resolved_terrain.as_ref(),
-                        self.map.overlay_grid.as_ref(),
+                        self.resolved_terrain,
+                        self.overlay_grid,
                         self.power_states,
                         self.rules,
                         id,
@@ -407,7 +407,7 @@ impl Reader<'_> {
             house: Some(owner),
             ..View::default()
         };
-        let reach = i64::from(entity.seldom.sight.range().max(0)) * 256;
+        let reach = i64::from(entity.sight_range().max(0)) * 256;
         let [x, y] = position_world_xy(&entity.position);
         self.entities
             .values()
@@ -564,7 +564,7 @@ impl Reader<'_> {
                     self.session,
                     self.fog,
                     self.alliances,
-                    self.map.resolved_terrain.as_ref(),
+                    self.resolved_terrain,
                     self.rules,
                     entity,
                     viewer,
@@ -601,8 +601,8 @@ impl Reader<'_> {
             self.alliances,
             self.active_wave_links,
             self.houses,
-            self.map.resolved_terrain.as_ref(),
-            self.map.overlay_grid.as_ref(),
+            self.resolved_terrain,
+            self.overlay_grid,
             self.power_states,
             self.rules,
             shooter,

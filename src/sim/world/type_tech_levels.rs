@@ -40,7 +40,7 @@ impl TypeTechLevels {
         }
     }
 
-    pub(crate) fn get(&self, object: &ObjectType) -> i32 {
+    pub fn get(&self, object: &ObjectType) -> i32 {
         self.changed[Self::category_index(object.category)]
             .get(object.id.as_str())
             .copied()

@@ -105,7 +105,7 @@ pub fn tiberium_rules_text() -> String {
 }
 
 /// The overlay registry matching [`tiberium_rules_text`].
-pub(crate) fn overlay_registry() -> &'static OverlayTypeRegistry {
+pub fn overlay_registry() -> &'static OverlayTypeRegistry {
     static REGISTRY: OnceLock<OverlayTypeRegistry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
         OverlayTypeRegistry::from_ini(&IniFile::from_str(&tiberium_rules_text()), None)

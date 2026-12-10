@@ -2602,10 +2602,10 @@ impl App {
         ) {
             return;
         }
-        // WOL_Main's mode loop runs the whole online visit, its game rooms
-        // included, so the lobby music keeps playing there; only leaving the
-        // visit returns to PrepareSession's INTRO (0x0052E28E). VERA's room
-        // uses the NetworkSetup route, so ask for the visit, not the route.
+        // WOL_Main owns lobby music throughout the visit, including game
+        // rooms on the NetworkSetup route. PrepareSession plays INTRO on
+        // re-entry after a match (0x0052D9BF), which the visit does in
+        // reenter_wol_lobby_music, and on leaving WOL (0x0052E2C4).
         if frontend.wol.is_some() {
             return;
         }

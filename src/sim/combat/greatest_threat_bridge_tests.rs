@@ -344,7 +344,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
                 rng: &world.scenario_rng,
                 alliances: &world.house_alliances,
                 active_wave_links: &world.active_wave_links,
-                teams: &world.team_script_vm,
+                teams: &*world.team_script_vm,
                 houses: &world.houses,
                 bridge_state: world.map.bridge_state.as_ref(),
                 zone_grid: world.map.zone_grid.as_ref(),
@@ -377,7 +377,7 @@ fn original_dead_missing_cell_candidate_runs_fire_probe_before_health_rejection(
             rng: &world.scenario_rng,
             alliances: &world.house_alliances,
             active_wave_links: &world.active_wave_links,
-            teams: &world.team_script_vm,
+            teams: &*world.team_script_vm,
             houses: &world.houses,
             bridge_state: world.map.bridge_state.as_ref(),
             zone_grid: world.map.zone_grid.as_ref(),
@@ -507,7 +507,7 @@ fn phobos_bridge_repair_hut_types_read_the_linked_bridge_state() {
             .overlay_id = Some(overlay);
     };
     let pick = |sim: &mut crate::sim::world::Simulation, target| {
-        sim.direct_greatest_threat_for_test(
+        sim.direct_greatest_threat(
             rules,
             None,
             scanner,

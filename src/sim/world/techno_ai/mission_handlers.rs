@@ -45,7 +45,7 @@ use crate::sim::slave_manager::begin_slave_hunt;
 use crate::sim::slave_manager::infantry_mission_harvest;
 use crate::sim::slave_manager::reset_slave_manager;
 use crate::sim::slave_manager::slave_master_kick_due;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::tesla_charging::acquire_adjacent_tesla_coil;
 use crate::sim::trigger_runtime::TriggerRuntime;
@@ -313,7 +313,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 &sim.map.path_grid,
@@ -362,7 +362,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 &sim.map.path_grid,
@@ -588,7 +588,7 @@ pub(crate) fn dispatch_foot_mission(
                     &sim.fog,
                     &sim.house_alliances,
                     &sim.active_wave_links,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     &sim.houses,
                     &mut sim.scan_batch,
                     sim.map.zone_grid.as_ref(),
@@ -684,7 +684,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 &sim.map,
                 &sim.ares_firestorm,
@@ -749,7 +749,7 @@ pub(crate) fn dispatch_foot_mission(
                     &sim.house_alliances,
                     &mut sim.lifecycle_test_events,
                     &mut sim.sound_events,
-                    &sim.team_script_vm,
+                    &*sim.team_script_vm,
                     &sim.houses,
                     sim.map.zone_grid.as_ref(),
                     &sim.map.path_grid,
@@ -877,7 +877,7 @@ pub(crate) fn dispatch_foot_mission(
                         &sim.house_alliances,
                         &mut sim.lifecycle_test_events,
                         &mut sim.sound_events,
-                        &sim.team_script_vm,
+                        &*sim.team_script_vm,
                         &sim.houses,
                         sim.map.zone_grid.as_ref(),
                         &sim.map.path_grid,
@@ -1040,7 +1040,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.object_placement_scope,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 &sim.map,
                 &sim.ares_firestorm,
@@ -1127,7 +1127,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 &mut sim.map,
                 &mut sim.dirty_cells,
@@ -1182,7 +1182,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.object_placement_scope,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 &sim.map,
                 &sim.ares_firestorm,
@@ -1261,7 +1261,7 @@ pub(crate) fn dispatch_foot_mission(
                             &sim.houses,
                             &sim.ext_modules,
                             actor.owner(),
-                            vera20k_wasm_ext::DOMAIN_ABILITIES,
+                            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
                         )
                 }) =>
         {
@@ -1279,7 +1279,7 @@ pub(crate) fn dispatch_foot_mission(
                 &sim.house_alliances,
                 &mut sim.lifecycle_test_events,
                 &mut sim.sound_events,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 &sim.map.path_grid,
@@ -1600,7 +1600,7 @@ pub(in crate::sim::world) fn steady_due_handler(
                                     houses,
                                     ext_modules,
                                     entity.owner(),
-                                    vera20k_wasm_ext::DOMAIN_ABILITIES,
+                                    vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
                                 )
                                 || (entity.mission.mission_start_frame() as i32).wrapping_add(
                                     house.difficulty_value(
@@ -1820,7 +1820,7 @@ fn infantry_automatic_guard_delay(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -1850,7 +1850,7 @@ fn infantry_automatic_guard_delay(
             houses,
             ext_modules,
             actor.owner(),
-            vera20k_wasm_ext::DOMAIN_ABILITIES,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         )
         || !object.deployer
         || !object.deploy_fire
@@ -2015,7 +2015,7 @@ fn infantry_idle_guard_pick(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     ext_modules: &ExtModules,
     id: u64,
@@ -2034,7 +2034,7 @@ fn infantry_idle_guard_pick(
         houses,
         ext_modules,
         entity.owner(),
-        vera20k_wasm_ext::DOMAIN_FORCES,
+        vera20k_wasm_ext_abi::DOMAIN_FORCES,
     );
     let area_guard = if !human && !teamed && !claimed {
         house.is_some_and(|house| house.current_iq() >= rules.general.iq_guard_area)
@@ -2068,7 +2068,7 @@ pub fn infantry_idle_guard_pick_for_test(
     entities: &EntityStore,
     interner: &StringInterner,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     ext_modules: &ExtModules,
     id: u64,
@@ -2141,7 +2141,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.interner,
                 &self.session,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 &self.ext_modules,
                 id,
@@ -2183,7 +2183,7 @@ impl Simulation {
 /// ([`crate::sim::aircraft::enter_idle_mode_for`]) and Building `0x0044D6A0`
 /// ([`crate::sim::world::world_spawn::building_enter_idle_mode`]). Unlimbo's `(1, 1)` is
 /// [`techno_unlimbo_idle_mode`].
-pub(crate) fn enter_idle_mode(
+pub fn enter_idle_mode(
     sim: &mut Simulation,
     id: u64,
     rules: &RuleSet,
@@ -2541,7 +2541,7 @@ fn hunt_march_on_player(
             houses,
             ext_modules,
             entity.owner(),
-            vera20k_wasm_ext::DOMAIN_FORCES,
+            vera20k_wasm_ext_abi::DOMAIN_FORCES,
         )
     }) {
         return;
@@ -2703,7 +2703,7 @@ fn hunt_infantry_arm(
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.zone_grid.as_ref(),
             &sim.map.path_grid,
@@ -2911,7 +2911,7 @@ fn computer_capture_building(
             houses,
             ext_modules,
             entity.owner(),
-            vera20k_wasm_ext::DOMAIN_ABILITIES,
+            vera20k_wasm_ext_abi::DOMAIN_ABILITIES,
         )
     {
         return None;
@@ -3009,7 +3009,7 @@ fn area_guard_post_off_building(
         building_owner,
     ) || owner_is_human(session, houses, owner)
         // A house whose `Forces` a Wasm module claims (RFC 0001 6i).
-        || module_claims(houses, ext_modules, owner, vera20k_wasm_ext::DOMAIN_FORCES)
+        || module_claims(houses, ext_modules, owner, vera20k_wasm_ext_abi::DOMAIN_FORCES)
         || houses
             .get(&owner)
             .is_some_and(|house| house.commander_controls_units(rules))
@@ -3745,7 +3745,7 @@ fn guard_queues_sabotage(
     if entity.category() != EntityCategory::Infantry
         || owner_is_human(session, houses, entity.owner())
         // A house whose `Abilities` a Wasm module claims (RFC 0001 6i).
-        || module_claims(houses, ext_modules, entity.owner(), vera20k_wasm_ext::DOMAIN_ABILITIES)
+        || module_claims(houses, ext_modules, entity.owner(), vera20k_wasm_ext_abi::DOMAIN_ABILITIES)
         || entity.mission.current().known() == Some(MissionType::Sabotage)
         || !interner.object_type(entity.type_ref(), rules)
             .is_some_and(|object| {
@@ -3918,7 +3918,7 @@ fn harvester_guard_override_requeues_harvest(
             houses,
             ext_modules,
             entity.owner(),
-            vera20k_wasm_ext::DOMAIN_PRODUCTION,
+            vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
         ) {
             return false;
         }
