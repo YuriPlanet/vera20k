@@ -766,30 +766,9 @@ pub fn ares_time_to_build(
 
 /// `TechnoClass::Time_To_Build @ 0x006F47A0` for `owner` building `obj`:
 /// [`time_to_build`], or when Ares plays its replacement [`ares_time_to_build`].
-pub(super) fn object_time_to_build(
-    interner: &StringInterner,
-    houses: &crate::sim::houses::Houses,
-    power_states: &PowerStates,
-    live: &crate::sim::production::LiveProductionRules,
-    rules: &RuleSet,
-    owner: InternedId,
-    obj: &ObjectType,
-) -> i32 {
-    object_time_to_build_with_speed(
-        interner,
-        houses,
-        power_states,
-        live,
-        rules,
-        owner,
-        obj,
-        false,
-    )
-}
-
-/// Same as [`object_time_to_build`], with `single_factory_speed` forcing
-/// `factory_count = 1` for independent per-building queues (`PerFactoryQueues=yes`)
-/// so multiple factories run in parallel without stacking `MultipleFactory` speed.
+/// VERA's `single_factory_speed` forces `factory_count = 1` for the
+/// independent per-building queues (`PerFactoryQueues=yes`), so several
+/// factories build in parallel without stacking `MultipleFactory=` speed.
 pub(super) fn object_time_to_build_with_speed(
     interner: &StringInterner,
     houses: &crate::sim::houses::Houses,
@@ -1188,7 +1167,8 @@ impl FactoryRegistry {
         enqueue_order: u64,
         cost: i32,
     ) -> bool {
-        self.enqueue(
+        self.enqueue_at(
+            FactoryHolder::House(owner, category),
             owner,
             category,
             type_id,
@@ -1519,30 +1499,6 @@ impl FactoryRegistry {
     /// A freshly-armed build has no rate yet; the caller constructs its Techno
     /// and [`Factory::resume`] arms it. `cost` is resolved by the caller
     /// (which holds `&rules`) so this stays `&sim`-free.
-    fn enqueue(
-        &mut self,
-        owner: InternedId,
-        category: ProductionCategory,
-        type_id: InternedId,
-        enqueue_order: u64,
-        cost: i32,
-        max_queued: i32,
-        at_build_limit: bool,
-        force: bool,
-    ) -> EnqueueOutcome {
-        self.enqueue_at(
-            FactoryHolder::House(owner, category),
-            owner,
-            category,
-            type_id,
-            enqueue_order,
-            cost,
-            max_queued,
-            at_build_limit,
-            force,
-        )
-    }
-
     fn enqueue_at(
         &mut self,
         holder: FactoryHolder,

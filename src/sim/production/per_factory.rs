@@ -1416,6 +1416,62 @@ mod tests {
         assert_eq!(serde_json::from_str::<DemandQueue>(&saved).unwrap(), queue);
     }
 
+    fn advance(sim: &mut Simulation, rules: &RuleSet, frames: usize) {
+        for _ in 0..frames {
+            let _ = sim.advance_master_frame(
+                &[],
+                rules,
+                None,
+                16,
+                crate::sim::world::TickLane::Ordinary,
+                false,
+                &mut FrameEffects::default(),
+            );
+        }
+    }
+
+    /// The same orders play the same world, and the production state saved
+    /// through the save codec mid-build, slots and waiting orders included,
+    /// goes on exactly as the live one does.
+    #[test]
+    fn a_saved_production_state_goes_on_as_the_live_one() {
+        let start = || {
+            let (mut sim, rules, owner) = setup_sim();
+            place_building(&mut sim, &rules, 1, "GACNST", (4, 4));
+            place_building(&mut sim, &rules, 2, "GAWEAP", (8, 8));
+            let east = place_building(&mut sim, &rules, 3, "GAWEAP", (24, 24));
+            for scope in [&[][..], &[], &[], &[east]] {
+                order(&mut sim, &rules, owner, "MTNK", scope).expect("a tank order");
+            }
+            advance(&mut sim, &rules, 50);
+            (sim, rules)
+        };
+        let (mut live, rules) = start();
+        let (mut restored, _) = start();
+        assert_eq!(live.production.demands().len(), 2, "two orders still wait");
+        assert_eq!(restored.state_hash(), live.state_hash());
+
+        let saved = crate::util::save_codec::serialize(&restored.production).unwrap();
+        restored.production = crate::util::save_codec::deserialize(&saved).unwrap();
+        crate::sim::production::validate_restored_factory_state(
+            &restored.substrate.entities,
+            &restored.substrate.slave_managers,
+            &restored.interner,
+            &restored.production,
+            &rules,
+        )
+        .expect("the saved slots and orders restore");
+        assert_eq!(restored.state_hash(), live.state_hash());
+
+        advance(&mut live, &rules, 900);
+        advance(&mut restored, &rules, 900);
+        assert!(
+            live.production.demands().is_empty(),
+            "every order was taken"
+        );
+        assert_eq!(restored.state_hash(), live.state_hash());
+    }
+
     #[test]
     fn two_war_factories_deliver_mobiles_from_own_doors_independently() {
         let (mut sim, rules, owner) = setup_sim();
