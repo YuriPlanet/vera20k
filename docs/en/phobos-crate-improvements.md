@@ -13,7 +13,9 @@ support:
 This feature is in every build and switches on with the Phobos switch. Five
 keys change where crates appear and what the Unit crate gives: crates can be
 kept off water, the vehicle ceiling becomes configurable, a buildingless house
-can be denied its free MCV, and a drawn goodie can be rerolled.
+can be denied its free MCV, and a drawn goodie can be rerolled. While Phobos
+plays, the random placer also samples the scenario's playfield cells uniformly
+instead of the stock `MapRect` square.
 
 ```ini
 [CrateRules]                     ; rulesmd.ini
@@ -77,15 +79,29 @@ the MCV pre-empt and the harvester shortcuts do not roll: they choose a type
 without the random loop.
 
 gamemd retries forever when every goodie keeps being rejected. VERA stops
-after 1000 draws and returns no type, which leaves the Unit slot's anim and
+after 100,000 draws and returns no type, which leaves the Unit slot's anim and
 places no vehicle; a rules file with a 1.0 chance therefore cannot hang a tick.
+A valid chance just below 1.0 still succeeds: 0.9999 needs about 10,000 draws
+on average.
+
+## Distribution
+
+Phobos replaces the draw itself: it samples a diamond inside the client's
+`VisibleRect` and snaps with `MapClass::NearByLocation`, so crates spread more
+evenly across what the local player sees. A headless simulation has no client
+view, so a Phobos game samples the scenario's playfield instead: it draws over
+the stock `MapRect` square on the Scenario RNG and rejects any draw outside
+`IsCellInPlayfield` or without a `CellClass`, which makes every playfield cell
+equally likely. The stock sampler instead keeps those draws and lets the
+nearby-passable snap pull them back inward, which overweights the map edge. The
+live viewport restriction is not part of the simulation: a camera is
+presentation, and letting it choose crate cells would change saves, replays and
+online matches. Stock play keeps the stock draw and RNG stream; a Phobos game's
+stream differs from stock and from Phobos' own.
 
 ## Residual
 
-Phobos also replaces the draw itself: it samples a diamond inside the client's
-`VisibleRect` and snaps with `MapClass::NearByLocation`, so crates spread more
-evenly across what the local player sees. VERA's simulation is headless and
-has no client view, so it keeps the stock map-rectangle sampler: X then Y over
-`MapRect`, then the stock nearby-passable snap. `CrateOnlyOnLand` applies to
-that draw. The difference is the distribution and the RNG stream while Phobos
-crate keys are on; stock play is unchanged.
+The live-client viewport is the one part of Phobos' sampler this port cannot
+carry: VERA places crates across the whole playfield rather than only inside the
+current camera. Everything else — the land-only skip, the uniform playfield
+draw and the stock snap — is in the simulation.

@@ -1290,8 +1290,10 @@ pub(super) fn choose_unit_crate_type<'r>(
     // Phobos' `CellClass_GoodieCheck_CrateGoodie @ 0x4821BD` retries for as
     // long as a candidate is rejected; with every goodie at a reroll chance of
     // 1.0 gamemd never returns. Stop after this many draws (a rules-data-only
-    // divergence) so a pickup cannot hang the tick.
-    const MAX_DRAWS: u32 = 1000;
+    // divergence) so a pickup cannot hang the tick. The bound is high enough
+    // that a valid chance just below 1.0 (0.9999 needs about 10,000 draws on
+    // average) fails only in a vanishing tail, not in normal play.
+    const MAX_DRAWS: u32 = 100_000;
     for _ in 0..MAX_DRAWS {
         let index = scenario_rng.next_range_i32_inclusive(0, count.wrapping_sub(1));
         let Some(candidate) = usize::try_from(index)

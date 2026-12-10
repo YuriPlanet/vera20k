@@ -1044,6 +1044,141 @@ fn phobos_free_mcv_gates_the_preempt_and_stock_ignores_the_byte() {
     assert_eq!(mcv.owner(), owner);
 }
 
+/// Phobos patches the constructor's `FreeMCV` to 1 (`0x6656B3`): under Phobos
+/// an absent key still forces the MCV.
+#[test]
+fn phobos_free_mcv_defaults_on_when_the_key_is_absent() {
+    let ini = ARENA_RULES.replace("[CrateRules]\n", "[CrateRules]\nCrateOnlyOnLand=no\n");
+    let (mut sim, rules, registry, owner, actor) = arena_from_rules(&ini);
+    assert!(rules.phobos());
+    sim.session.game_options_mut_for_test().bases = true;
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let mcv = sim
+        .substrate
+        .entities
+        .values()
+        .find(|entity| sim.interner.resolve(entity.type_ref()) == "AMCV")
+        .expect("an absent FreeMCV plays as yes under Phobos");
+    assert_eq!(mcv.owner(), owner);
+    assert!(
+        !sim.substrate
+            .entities
+            .values()
+            .any(|entity| sim.interner.resolve(entity.type_ref()) == "TNK"
+                && entity.stable_id() != actor),
+        "the pre-empt skips the random goodie"
+    );
+}
+
+/// `[General] Phobos=no` keeps the `FreeMCV` byte ignored, as stock does.
+#[test]
+fn phobos_master_switch_off_ignores_free_mcv() {
+    let ini = ARENA_RULES
+        .replace("[General]\n", "[General]\nPhobos=no\n")
+        .replace(
+            "[CrateRules]\n",
+            "[CrateRules]\nCrateOnlyOnLand=no\nFreeMCV=no\n",
+        );
+    let (mut sim, rules, registry, owner, actor) = arena_from_rules(&ini);
+    assert!(!rules.phobos());
+    sim.session.game_options_mut_for_test().bases = true;
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    let mcv = sim
+        .substrate
+        .entities
+        .values()
+        .find(|entity| sim.interner.resolve(entity.type_ref()) == "AMCV")
+        .expect("Phobos=no keeps the stock pre-empt");
+    assert_eq!(mcv.owner(), owner);
+}
+
+/// `[General] Phobos=no` keeps `UnitCrateVehicleCap` and
+/// `CrateGoodie.RerollChance` from playing even when the keys are present.
+#[test]
+fn phobos_master_switch_off_ignores_the_cap_and_the_reroll() {
+    let ini = ARENA_RULES
+        .replace("[General]\n", "[General]\nPhobos=no\n")
+        .replace(
+            "[CrateRules]\n",
+            "[CrateRules]\nCrateOnlyOnLand=no\nUnitCrateVehicleCap=0\n",
+        )
+        .replace(
+            "[TNK]\nStrength=300\n",
+            "[TNK]\nStrength=300\nCrateGoodie.RerollChance=1.0\n",
+        );
+    let (mut sim, rules, registry, _owner, actor) = arena_from_rules(&ini);
+    assert!(!rules.phobos());
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .values()
+            .filter(|entity| sim.interner.resolve(entity.type_ref()) == "TNK")
+            .count(),
+        2,
+        "stock keeps the 50 cap and ignores the reroll"
+    );
+}
+
+/// Phobos' cap comparison is `OwnedUnits <= cap`: exactly at the cap still
+/// takes the Unit arm.
+#[test]
+fn phobos_unit_crate_vehicle_cap_at_the_count_still_gives_the_unit() {
+    let ini = ARENA_RULES.replace(
+        "[CrateRules]\n",
+        "[CrateRules]\nCrateOnlyOnLand=no\nUnitCrateVehicleCap=1\n",
+    );
+    let (mut sim, rules, registry, _owner, actor) = arena_from_rules(&ini);
+    let owner = sim.substrate.entities.get(actor).expect("actor").owner();
+    assert_eq!(sim.houses.get(&owner).unwrap().tracking().vehicles(), 1);
+    place_registered_crate(&mut sim, &registry, (21, 22), POWERUP_UNIT as u8);
+
+    assert!(!pickup_crate(
+        &mut sim,
+        &rules,
+        &registry,
+        (21, 22),
+        actor,
+        &mut crate::sim::world::FrameEffects::default()
+    ));
+    assert_eq!(
+        sim.substrate
+            .entities
+            .values()
+            .filter(|entity| sim.interner.resolve(entity.type_ref()) == "TNK")
+            .count(),
+        2,
+        "one vehicle at cap 1 is not over the cap"
+    );
+}
+
 /// Phobos `FreeMCV.CreditsThreshold`: the pre-empt needs more than the
 /// configured credits, not more than the stock 1500.
 #[test]

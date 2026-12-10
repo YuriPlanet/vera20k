@@ -12,7 +12,7 @@ support:
 
 *Maschinelle Erstübersetzung; Termini, Code und Pfade bleiben unverändert, im Zweifel gilt das englische Original.*
 
-Alle Builds enthalten diese Funktion; sie wird über den Phobos-Schalter aktiviert. Fünf Schlüssel ändern, wo Kisten erscheinen und was die Einheiten-Kiste liefert: Kisten lassen sich vom Wasser fernhalten, die Fahrzeugobergrenze wird konfigurierbar, einem Haus ohne Gebäude kann der freie MCV verweigert werden, und ein gezogener Goodie kann neu ausgewürfelt werden.
+Alle Builds enthalten diese Funktion; sie wird über den Phobos-Schalter aktiviert. Fünf Schlüssel ändern, wo Kisten erscheinen und was die Einheiten-Kiste liefert: Kisten lassen sich vom Wasser fernhalten, die Fahrzeugobergrenze wird konfigurierbar, einem Haus ohne Gebäude kann der freie MCV verweigert werden, und ein gezogener Goodie kann neu ausgewürfelt werden. Läuft Phobos, zieht der Zufallsplatzierer außerdem gleichmäßig über die spielbaren Zellen der Szene statt im Stock-`MapRect`-Quadrat.
 
 ```ini
 [CrateRules]                     ; rulesmd.ini
@@ -45,8 +45,12 @@ Mit der Lobby-Option Bases wird ein Haus ohne verfolgtes Gebäude, ohne verfolgt
 
 Nach dem Ziehen eines zufälligen Fahrzeugtyps wird ein `CrateGoodie=yes`-Kandidat mit dieser Wahrscheinlichkeit verworfen und erneut gezogen (`CellClass_GoodieCheck_CrateGoodie @ 0x4821BD`). Die Prüfung lautet `Wahrscheinlichkeit >= Scenario RandomDouble()`, verbraucht also eine zusätzliche Zufallszahl pro gezogenem Goodie; eine Wahrscheinlichkeit von 0 zieht nie, 1.0 verwirft jedes Goodie. Das Reroll läuft vor dem BaseUnit-Gate und verbraucht die Ziehung daher auch für eine Basiseinheit, die dieses Aufnehmen anschließend ablehnt. Der benannte `UnitCrateType=`, die MCV-Vorwegnahme und die Erntefahrzeug-Abkürzungen würfeln nicht: sie wählen einen Typ ohne die Zufallsschleife.
 
-gamemd wiederholt endlos, wenn jedes Goodie immer wieder verworfen wird. VERA stoppt nach 1000 Ziehungen und liefert keinen Typ, sodass nur die Animation des Einheiten-Slots läuft und kein Fahrzeug erscheint; eine Regeldatei mit Wahrscheinlichkeit 1.0 kann damit keinen Tick aufhängen.
+gamemd wiederholt endlos, wenn jedes Goodie immer wieder verworfen wird. VERA stoppt nach 100.000 Ziehungen und liefert keinen Typ, sodass nur die Animation des Einheiten-Slots läuft und kein Fahrzeug erscheint; eine Regeldatei mit Wahrscheinlichkeit 1.0 kann damit keinen Tick aufhängen. Eine gültige Wahrscheinlichkeit knapp unter 1.0 gelingt weiterhin: 0.9999 braucht im Mittel etwa 10.000 Ziehungen.
+
+## Verteilung
+
+Phobos ersetzt auch die Ziehung selbst: Es sampelt ein Rautenmuster innerhalb des clientseitigen `VisibleRect` und snappt mit `MapClass::NearByLocation`, sodass Kisten gleichmäßiger über das verteilt sind, was der lokale Spieler sieht. Eine headless Simulation hat keine Client-Ansicht, daher zieht ein Phobos-Spiel gleichmäßig über die spielbaren Zellen der Szene: Es zieht über das Stock-`MapRect`-Quadrat auf dem Scenario-RNG und verwirft jede Ziehung außerhalb von `IsCellInPlayfield` oder ohne `CellClass`, wodurch jede spielbare Zelle dieselbe Chance hat. Der Stock-Sammler behält diese Ziehungen und lässt den Nearby-Passable-Snap sie nach innen ziehen, was den Kartenrand übergewichtet. Die Live-Viewport-Einschränkung gehört nicht zur Simulation: Eine Kamera ist Darstellung, und sie über Kistenzellen entscheiden zu lassen würde Spielstände, Replays und Onlinematches ändern. Stock-Spiel behält Ziehung und Zufallsstrom; der Strom eines Phobos-Spiels unterscheidet sich von Stock und von Phobos selbst.
 
 ## Restabweichung
 
-Phobos ersetzt auch die Ziehung selbst: Es sampelt ein Rautenmuster innerhalb des clientseitigen `VisibleRect` und snappt mit `MapClass::NearByLocation`, sodass Kisten gleichmäßiger über das verteilt sind, was der lokale Spieler sieht. VERAs Simulation ist headless und hat keine Client-Ansicht, daher bleibt der Stock-Sammler über das Kartenrechteck: erst X, dann Y über `MapRect`, danach das Stock-Snapping zur nächsten passierbaren Zelle. `CrateOnlyOnLand` gilt für diese Ziehung. Die Abweichung betrifft die Verteilung und den Zufallsstrom, solange Phobos-Kistenschlüssel an sind; Stock-Spiel bleibt unverändert.
+Der Live-Client-Viewport ist der einzige Teil von Phobos' Sammler, den diese Portierung nicht tragen kann: VERA platziert Kisten über das gesamte Spielfeld statt nur innerhalb der aktuellen Kamera. Alles andere — der Land-Only-Skip, die gleichmäßige Spielfeld-Ziehung und der Stock-Snap — liegt in der Simulation.
