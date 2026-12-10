@@ -930,7 +930,7 @@ pub(crate) fn resolve_target_distance_endpoint(
 /// [`object_distance_to`] for a caller that already holds `&GameEntity`,
 /// avoiding a second id-index lookup on the source object.
 #[inline]
-pub(crate) fn entity_distance_to(
+pub fn entity_distance_to(
     entities: &crate::sim::entity_store::EntityStore,
     voxel_anims: &VoxelAnimStore,
     terrain_objects: &TerrainObjectStore,

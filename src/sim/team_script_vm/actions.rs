@@ -77,12 +77,11 @@ mod attack;
 
 use super::team_ai::{member_awaits_join_up, member_is_live_joined};
 use super::{TeamScriptAction, TeamScriptRefusal, TeamScriptState, TeamTarget, script_action_at};
-use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::find_nearby_cell::nearby_passable_cell;
 use crate::sim::find_nearby_cell::{NearbyArgs, NearbyFootprint, PassabilityArgs};
 use crate::sim::house_diplomacy::HouseAlliances;
-use crate::sim::house_threat::house_threat_at_cell;
+use crate::sim::world::house_threat_at_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::movement::find_blocking_object;
@@ -110,7 +109,6 @@ use crate::sim::world::entity_object_type;
 use crate::sim::world::house_base_coordinate;
 use crate::sim::world::house_by_country_index;
 use crate::sim::world::lifecycle::object_placement_scope_active;
-use crate::sim::world::mover_can_enter;
 use crate::sim::world::selected_weapon_fire_error;
 
 #[path = "mission_target.rs"]
@@ -213,7 +211,7 @@ impl Simulation {
                         .and_then(|entity| self.object_type(entity.type_ref(), rules))
                         .is_some_and(|object| object.passengers > 0);
                 if !carries {
-                    self.team_member_clear_archive_target(member);
+                    self.team_member_set_archive_target(member, None);
                 }
             }
             if (cursor as u32) >= count {
@@ -397,14 +395,14 @@ impl Simulation {
             // Its script argument is unused. Shared movement owns timers
             // and detach/EOF cleanup; only the search can request RNG.
             22 => {
-                let Some(local_view) = self.session().local_team_scout_view() else {
+                if self.session().local_team_scout_view().is_none() {
                     refuse_team_script_action(
                         self.team_script_vm_mut().vm_mut(),
                         team_id,
                         action.action_id,
                     );
                     return;
-                };
+                }
                 if first {
                     let origin = self
                         .team_script_vm()
@@ -415,7 +413,7 @@ impl Simulation {
                             team.zone
                                 .or_else(|| team.members().next().map(TeamTarget::Object))
                         });
-                    let Some(viewer) = local_view.current_house else {
+                    let Some(viewer) = self.session().current_house() else {
                         return;
                     };
                     let target = origin
@@ -642,11 +640,8 @@ impl Simulation {
                         .and_then(|team| team.next_member_after(current));
                     // Installed Ares dispatcher1003A110 sets Ext+B0 for67,
                     // clears it for64, then calls the same Foot vt+34C.
-                    if ares && let Some(foot) = self.substrate.entities.get_mut(current) {
-                        foot.seldom
-                            .ares
-                            .vehicle_driver
-                            .set_vehicle_seek(action.action_id != 64);
+                    if ares {
+                        self.team_member_set_vehicle_seek(current, action.action_id != 64);
                     }
                     let entered = self.foot_enter_nearest_occupiable(current, rules);
                     self.apply_call_follow_ups(rules, frame_effects);
@@ -689,20 +684,7 @@ impl Simulation {
                     .map(|team| team.members().collect())
                     .unwrap_or_default();
                 for member in members {
-                    let Some(object) = self
-                        .entities()
-                        .get(member)
-                        .and_then(|entity| self.object_type(entity.type_ref(), rules))
-                    else {
-                        continue;
-                    };
-                    if let Some(entity) = self.substrate.entities.get_mut(member) {
-                        if action.action_id == 19 {
-                            crate::sim::infantry::apply_panic_force(object, entity);
-                        } else {
-                            crate::sim::infantry::apply_unpanic_force(object, entity);
-                        }
-                    }
+                    self.team_member_panic(member, action.action_id == 19, rules);
                 }
                 if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
                     team.advance_pending = true;
@@ -833,8 +815,8 @@ impl Simulation {
                     .teams
                     .get(&team_id)
                     .map(TeamScriptState::owner);
-                if let Some(house) = owner.and_then(|owner| self.houses.get_mut(&owner)) {
-                    house.strategy_emergency_mut().set_state_four();
+                if let Some(owner) = owner {
+                    self.set_house_strategy_emergency_four(owner);
                 }
                 if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
                     team.advance_pending = true;
@@ -1124,8 +1106,8 @@ impl Simulation {
                     .teams
                     .get(&team_id)
                     .map(TeamScriptState::owner);
-                if let Some(house) = owner.and_then(|owner| self.houses.get_mut(&owner)) {
-                    house.enable_scripted_production();
+                if let Some(owner) = owner {
+                    self.enable_house_scripted_production(owner);
                 }
                 if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
                     team.advance_pending = true;
@@ -1269,16 +1251,9 @@ impl Simulation {
                 // The owner refused to unlink it; native cannot reach this.
                 break;
             }
-            self.substrate
-                .call_follow_ups
-                .push(crate::sim::world::CallFollowUp::TeamAdd {
-                    team: new_team,
-                    id: member,
-                });
+            self.queue_team_add(new_team, member);
         }
-        self.substrate
-            .call_follow_ups
-            .push(crate::sim::world::CallFollowUp::DestroyTeam { team: team_id });
+        self.queue_destroy_team(team_id);
     }
 }
 
@@ -1313,12 +1288,7 @@ impl Simulation {
                     .map(|team| team.members().collect())
                     .unwrap_or_default();
                 for member in members {
-                    let Some(world) = anim_owner_coords(
-                        self.entities(),
-                        self.terrain_objects(),
-                        self.resolved_terrain(),
-                        member,
-                    ) else {
+                    let Some(world) = self.anim_owner_coords(member) else {
                         continue;
                     };
                     let (rx, ry, sub_x, sub_y, level) = world.to_cell_sub_z();
@@ -1466,31 +1436,15 @@ impl Simulation {
                 team_id,
             ) {
                 use crate::sim::movement::infantry_entry::{EntryQueryMode, InfantryEntryArgs};
-                let entry = mover_can_enter(
-                    self.playfield_bounds(),
-                    self.object_placement_scope_depth(),
-                    self.occupancy(),
-                    self.raw_cell_occupation(),
-                    self.entities(),
-                    self.slave_managers(),
-                    self.interner(),
-                    self.terrain_objects(),
-                    self.session(),
-                    self.debug_tools(),
-                    self.fog(),
-                    self.house_alliances(),
-                    self.team_script_vm().vm(),
-                    self.houses(),
-                    self.resolved_terrain(),
-                    self.overlay_grid(),
-                    self.ares_firestorm(),
-                    leader,
-                    cell,
-                    InfantryEntryArgs::REPAIR,
-                    EntryQueryMode::SkipLocomotor,
-                    rules,
-                )
-                .expect("Team script3 uses its member's shared class entry receiver");
+                let entry = self
+                    .mover_can_enter(
+                        leader,
+                        cell,
+                        InfantryEntryArgs::REPAIR,
+                        EntryQueryMode::SkipLocomotor,
+                        rules,
+                    )
+                    .expect("Team script3 uses its member's shared class entry receiver");
                 if entry != 0 {
                     let speed = self
                         .entities()
@@ -1609,7 +1563,7 @@ impl Simulation {
     /// - Each team scans where the frame plus its own phase is a multiple of
     ///   the period ([`Self::patrol_scan_due`]), so the teams' scans spread
     ///   over the period instead of all falling on one frame, and, as the
-    ///   team updates on its own turn ([`Self::run_team_ai_pass`]), on the
+    ///   team updates on its own turn ([`Simulation::team_ai_pass`]), on the
     ///   first own turn from that frame. A team still scans once a period,
     ///   but up to a period less one frame (13 frames with retail's 14)
     ///   sooner or up to 16 later than natively, so it turns on a threat
@@ -1753,7 +1707,7 @@ pub(super) fn patrol_scan_due(
 /// Whether `Coordinate_Attack`'s leader check runs in `team_id`'s update:
 /// on frames where the signed `Frame % 8` is 4 (`0x006EB59A..0x006EB5AE`,
 /// [`attack_check_frame`]). A team that updates on its own turn (a
-/// sim-scale deviation, [`Self::run_team_ai_pass`]) checks on its own
+/// sim-scale deviation, [`Simulation::team_ai_pass`]) checks on its own
 /// turn when such a frame fell since its last one.
 fn team_attack_check_due(scans_batched: bool, binary_frame: u32, team_id: u64) -> bool {
     let frame = binary_frame as i32;
@@ -1855,7 +1809,7 @@ impl Simulation {
             {
                 continue;
             }
-            self.team_member_clear_archive_target(member);
+            self.team_member_set_archive_target(member, None);
             self.team_member_queue_mission_id(member, MissionId::from_raw(mission), rules);
             self.team_member_clear_target(member, rules);
             self.apply_call_follow_ups(rules, frame_effects);

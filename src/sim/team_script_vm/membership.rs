@@ -47,7 +47,7 @@ use super::{
     AiTriggerFeedbackRules, TeamMember, TeamMemberTypeIdentity, member_type_identity,
     script_action_at,
 };
-use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::world::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -57,7 +57,7 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::teams::{team_remove_all_members, team_remove_member};
+use crate::sim::teams::team_remove_member;
 use crate::sim::team_script_vm::team_ai::team_calc_center;
 use crate::sim::team_script_vm::team_ai::team_target_xy;
 use crate::sim::terrain_object::TerrainObjectStore;
@@ -68,7 +68,7 @@ use crate::sim::world::CallFollowUps;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
-use crate::sim::world::gated::DebugTools;
+use crate::sim::world::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 
@@ -225,8 +225,8 @@ pub(crate) fn team_type_can_recruit(
         .definitions
         .team_type_ini(team_type_id)
         .is_some_and(|metadata| metadata.autocreate);
-    if (!entity.seldom.base_defense_response.recruitable_a() && !autocreate)
-        || (!entity.seldom.base_defense_response.recruitable_b() && autocreate)
+    if (!entity.recruitable_a() && !autocreate)
+        || (!entity.recruitable_b() && autocreate)
         || current_type.is_some_and(|current| current.priority >= team_type.priority)
     {
         return false;
@@ -318,20 +318,17 @@ pub(crate) fn team_can_add(
         .team_type_id
         .and_then(|id| vm.definitions.team_type_ini(id));
     let autocreate = metadata.is_some_and(|metadata| metadata.autocreate);
-    if !entity.seldom.base_defense_response.recruitable_a() && !autocreate {
+    if !entity.recruitable_a() && !autocreate {
         return None;
     }
     let unloading = script_action_at(vm.definitions.script(team.script_id), team.cursor)
         .is_some_and(|action| action.action_id == 8);
-    if !entity.seldom.base_defense_response.recruitable_b()
-        && autocreate
-        && !(unloading || aircraft)
-    {
+    if !entity.recruitable_b() && autocreate && !(unloading || aircraft) {
         return None;
     }
     let ra2 = rules.ra2();
     // `0x006EA79B..0x006EA7A4`: one seeking a building's entry.
-    if !ra2 && entity.seldom.building_entry.seeking() {
+    if !ra2 && entity.seeking_building_entry() {
         return None;
     }
     if !ra2 && (entity.drain.target().is_some() || entity.bunker.link().installed_in().is_some()) {
@@ -426,12 +423,7 @@ pub(crate) fn team_add_member(
             false,
         );
         if call_follow_ups.len() > left {
-            call_follow_ups.push(crate::sim::world::CallFollowUp::TeamJoin {
-                team: team_id,
-                id: entity_id,
-                constrained,
-                slot,
-            });
+            call_follow_ups.team_join(team_id, entity_id, constrained, slot);
             return true;
         }
     }
@@ -527,9 +519,7 @@ pub(crate) fn team_join_member(
             .get(&team_id)
             .expect("the member was linked to this Team just above"),
     );
-    if let Some(entity) = entities.get_mut(entity_id) {
-        entity.assign_object_group(group);
-    }
+    crate::sim::teams::team_member_set_group(entities, entity_id, group);
     //6EA58C..6EA5B0: B3=0 inherits a nonNULL Team Tag on every member;
     //B3=1 requires signed Type+5E0 Passengers>0. The Tag owner preserves
     //the Object attachment when Team+70 is NULL (6EA582..6EA587).
@@ -560,8 +550,8 @@ pub(crate) fn team_join_member(
             alliances,
             &mut *teams,
             houses,
-            map.resolved_terrain.as_ref(),
-            map.overlay_grid.as_ref(),
+            map.resolved_terrain(),
+            map.overlay_grid(),
             ares_firestorm,
             team_id,
             rules,
@@ -571,13 +561,8 @@ pub(crate) fn team_join_member(
         team.altered = true;
         team.just_altered = true;
     }
-    if let Some(entity) = entities.get_mut(entity_id) {
-        // `+0x422` (`0x006EA5F5`).
-        entity
-            .seldom
-            .base_defense_response
-            .set_team_recruitable(recruitable);
-    }
+    // `+0x422` (`0x006EA5F5`).
+    crate::sim::teams::team_member_set_recruitable(entities, entity_id, recruitable);
     true
 }
 
@@ -744,7 +729,7 @@ impl Simulation {
             )
         }) {
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled()
+                !crate::sim::live_read_check_enabled()
                     || preindexed
                         .iter()
                         .copied()
@@ -762,7 +747,7 @@ impl Simulation {
             )
         } else if let Some(typed) = walks.typed(class, owned) {
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled()
+                !crate::sim::live_read_check_enabled()
                     || typed.iter().copied().eq(entities
                         .values()
                         .filter(|entity| {
@@ -838,9 +823,8 @@ pub(crate) fn destroy_team(
 ) {
     let feedback_rules = AiTriggerFeedbackRules::new(&rules.general);
     teams.record_trigger_outcome(team_id, &feedback_rules);
-    team_remove_all_members(
-        &mut substrate.entities,
-        &mut substrate.call_follow_ups,
+    crate::sim::teams::team_release_members(
+        substrate,
         session,
         object_placement_scope,
         teams,

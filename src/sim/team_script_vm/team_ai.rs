@@ -20,7 +20,6 @@
 use crate::map::entities::EntityCategory;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::combat::ScanMission;
 use crate::sim::components::DriveCoord;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::trigger_runtime::TeamTagOrder;
@@ -30,14 +29,13 @@ use crate::sim::world::Simulation;
 
 use super::{TeamScriptState, TeamTarget, script_action_at};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
-use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::world::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::in_range::techno_can_fire_at_target;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::module_claims;
-use crate::sim::find_nearby_cell::foot_nearby_location;
 use crate::sim::house_diplomacy::HouseAlliances;
-use crate::sim::house_threat::house_threat_at_cell;
+use crate::sim::world::house_threat_at_cell;
 use crate::sim::houses::Houses;
 use crate::sim::intern::StringInterner;
 use crate::sim::occupancy::OccupancyGrid;
@@ -50,7 +48,7 @@ use crate::sim::team_script_vm::follow_friendlies::team_follow_friendly_center;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::TypeTechLevels;
-use crate::sim::world::gated::DebugTools;
+use crate::sim::world::DebugTools;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::mover_can_enter;
 use crate::sim::world::owner_is_human;
@@ -273,10 +271,7 @@ impl Simulation {
             .rule_policy()
             .unfilled_team_timeout(rules.general.dissolve_unfilled_team_delay);
         let teams: Vec<u64> = self.team_script_vm().vm().teams.keys().copied().collect();
-        let dummy = crate::sim::world::effective_shared_cell_dummy(
-            self.resolved_terrain(),
-            self.shared_cell_dummy(),
-        );
+        let dummy = self.effective_shared_cell_dummy();
         // `ftol([AI] PatrolScan= * 900)`, found once for the pass.
         let patrol_period = rules.general.patrol_scan_frames();
         self.team_script_vm_mut().vm_mut().sync_action3_cache();
@@ -291,7 +286,7 @@ impl Simulation {
                 patrol_period,
                 rules,
             );
-            self.answer_batched_direct_scans(&leaders, ScanMission::Guard, rules, registry);
+            self.answer_team_patrol_scans(&leaders, rules, registry);
         }
         let mut prep =
             super::parallel_team::prepare_team_pass(&self.team_prep_view(rules, &dummy), &teams);
@@ -316,7 +311,7 @@ impl Simulation {
             let runs = match prep.turn(at, self.team_script_vm().vm()) {
                 Some(runs) => {
                     debug_assert!(
-                        !crate::sim::touch_log::live_read_check_enabled() || runs == runs_now(),
+                        !crate::sim::live_read_check_enabled() || runs == runs_now(),
                         "team {team_id}'s turn changed while the team did not"
                     );
                     runs
@@ -335,7 +330,6 @@ impl Simulation {
                 );
             }
         }
-        self.finish_batched_scans();
         self.team_script_vm_mut().vm_mut().sync_action3_cache();
     }
 
@@ -373,7 +367,7 @@ impl Simulation {
     }
 }
 
-/// The frames between a team's own turns ([`Self::run_team_ai_pass`]):
+/// The frames between a team's own turns ([`Simulation::team_ai_pass`]):
 /// `None`, every frame as natively, unless target scans are batched.
 pub(super) fn team_update_period(scans_batched: bool) -> Option<u32> {
     scans_batched.then_some(TEAM_UPDATE_PERIOD)
@@ -390,7 +384,7 @@ pub(super) fn team_own_turn(scans_batched: bool, binary_frame: u32, team_id: u64
 }
 
 /// Whether `team`'s update may wait for its own turn this frame
-/// ([`Self::run_team_ai_pass`]); false runs it now, as natively. What
+/// ([`Simulation::team_ai_pass`]); false runs it now, as natively. What
 /// changes the team outside its update or at its end, and what a timer
 /// ends, runs on the next frame; an action that counts its work in
 /// updates, or that is not listed here, runs every frame. Natively
@@ -1310,30 +1304,8 @@ impl Simulation {
                     continue;
                 };
                 let from = ((source.x / 256) as i16, (source.y / 256) as i16);
-                let Some((x, y)) = foot_nearby_location(
-                    self.playfield_bounds(),
-                    self.object_placement_scope_depth(),
-                    self.occupancy(),
-                    self.raw_cell_occupation(),
-                    self.entities(),
-                    self.slave_managers(),
-                    self.interner(),
-                    self.terrain_objects(),
-                    self.session(),
-                    self.debug_tools(),
-                    self.fog(),
-                    self.house_alliances(),
-                    self.team_script_vm().vm(),
-                    self.houses(),
-                    self.resolved_terrain(),
-                    self.overlay_grid(),
-                    self.ares_firestorm(),
-                    leader,
-                    from,
-                    target,
-                    2..4,
-                    rules,
-                ) else {
+                let Some((x, y)) = self.foot_nearby_location(leader, from, target, 2..4, rules)
+                else {
                     continue;
                 };
                 best_score = score;

@@ -42,9 +42,7 @@ use crate::sim::world::house_by_country_index;
 use crate::sim::world::house_by_trigger_selector;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 use crate::sim::world::map_cell_in_bounds;
-use crate::sim::world::mover_can_enter;
 use crate::sim::world::{FrameEffects, PlacementEvidence, Simulation, UninitContext};
-use crate::util::native_x87::NativeF64Bits;
 
 /// VERA's bound on the members one TaskForce entry gives a reinforcement.
 /// CreateMembers (`0x0065DD30`) constructs the entry's count (`N,TYPE`,
@@ -184,22 +182,21 @@ pub(crate) fn trigger_create_team(
     team_type: InternedId,
     rules: &RuleSet,
 ) -> Option<u64> {
-    let bracket = object_placement_scope.open();
-    let result = create_team(
-        object_placement_scope.depth(),
-        interner,
-        session,
-        &mut *rng,
-        &mut *teams,
-        houses,
-        map.resolved_terrain.as_ref(),
-        &mut *triggers,
-        team_type,
-        None,
-        rules,
-    );
-    object_placement_scope.close(bracket);
-    result
+    object_placement_scope.bracket(|depth| {
+        create_team(
+            depth,
+            interner,
+            session,
+            &mut *rng,
+            &mut *teams,
+            houses,
+            map.resolved_terrain(),
+            &mut *triggers,
+            team_type,
+            None,
+            rules,
+        )
+    })
 }
 
 impl Simulation {
@@ -325,20 +322,7 @@ impl Simulation {
                         .entities()
                         .get(building)
                         .is_some_and(|building| building.health.current() > 0)
-                        && crate::sim::docking::building_dock::building_has_clear_foundation_exit(
-                            self.playfield_bounds(),
-                            self.playfield_size_height(),
-                            self.occupancy(),
-                            self.raw_cell_occupation(),
-                            self.entities(),
-                            self.interner(),
-                            self.terrain_objects(),
-                            self.zone_grid(),
-                            self.resolved_terrain(),
-                            self.overlay_grid(),
-                            building,
-                            rules,
-                        )
+                        && self.building_has_clear_foundation_exit(building, rules)
                     {
                         receiver = Some(building);
                     }
@@ -353,7 +337,7 @@ impl Simulation {
             for member in members {
                 if crate::sim::production::exit_produced_object(
                     self, rules, receiver, member, origin, registry, effects,
-                ) == crate::sim::ai_base_building::BuildingExit::Placed
+                ) == crate::sim::production::BuildingExit::Placed
                 {
                     let _ = self.transmit_object_message_to_contact(
                         receiver,
@@ -612,9 +596,9 @@ impl Simulation {
                 self.discard_constructed_limbo(member, rules, effects);
                 continue;
             }
-            self.chrono_reinforcement_begin(member);
             //65EC30 calls the same Move_To718100 owner before raising271.
-            let moved = self.teleport_move_to(member, coord, rules, harvester, registry);
+            let moved =
+                self.chrono_reinforcement_move_to(member, coord, rules, harvester, registry);
             self.apply_call_follow_ups(rules, effects);
             if let Err(error) = moved {
                 log::warn!("Chrono reinforcement Move_To: {error}");
@@ -628,11 +612,9 @@ impl Simulation {
             return (false, None);
         }
         for member in successes.into_iter().rev() {
-            self.foot_mark_remove(member, rules, registry);
             //65F29F publishes pending3 after Mark0 and before Commence5B3570.
             //The same warp payload carries that pending value until state7.
-            self.chrono_reinforcement_publish(member);
-            let _ = self.mission_commence_exact(member, frame);
+            self.chrono_reinforcement_commence(member, frame, rules, registry);
             // Wasm module `Birth` (RFC 0001 appendix 4.3), once the member
             // has commenced its warp in.
             self.raise_module_event(rules, effects, ModuleEvent::birth(member, None));
@@ -688,12 +670,7 @@ impl Simulation {
         // Ares 3.0 TeamTypeClass_CreateInstance_Plane (1003A340, hook
         // 0x65DBB3): that owner's GetParadropPlane replaces the PDPLANE
         // literal.
-        let plane_type = crate::sim::superweapon::paradrop::house_paradrop_plane(
-            self.interner(),
-            self.houses(),
-            rules,
-            owner,
-        );
+        let plane_type = self.house_paradrop_plane(rules, owner);
         if rules
             .object_in_category(ObjectCategory::Aircraft, plane_type)
             .is_none()
@@ -711,7 +688,7 @@ impl Simulation {
         let Some(plane) = plane else {
             return false;
         };
-        self.mark_mission_only(plane);
+        self.mark_reinforcement_carrier(plane);
         let metadata = self
             .team_script_vm()
             .vm()
@@ -938,11 +915,11 @@ impl Simulation {
             for _ in 0..entry.count.min(REINFORCEMENT_ENTRY_LIMIT) {
                 // CreateMembers65DE36 calls the retained TaskForce Type's
                 // CreateObject virtual, shared with the existing typed ctor.
-                let placement_bracket = self.open_object_placement_scope();
+                let bracket = self.open_object_placement_scope();
                 let member = self.construct_resolved_object_limbo_at_height(
                     object, owner, 0, 0, 0, 0, rules, effects,
                 );
-                self.close_object_placement_scope(placement_bracket);
+                self.close_object_placement_scope(bracket);
                 let Some(member) = member else {
                     continue;
                 };
@@ -950,7 +927,7 @@ impl Simulation {
                 // after the concrete ctor zeroes storage, before veterancy.
                 // Positive u16 capacities are exact in the native f32 slot.
                 if full_storage > 0 {
-                    self.add_storage_bales(
+                    self.fill_reinforcement_storage(
                         member,
                         full_cargo.expect("Full storage preflight resolved slot0"),
                         u16::try_from(full_storage)
@@ -961,6 +938,7 @@ impl Simulation {
                 let bracket = self.open_object_placement_scope();
                 self.team_add_member(team, member, false, rules);
                 self.apply_call_follow_ups(rules, effects);
+
                 self.close_object_placement_scope(bracket);
                 //65DEE4 explicitly initiates each new member, even when it
                 //was not the first one AddMember prepended.
@@ -1034,7 +1012,7 @@ impl Simulation {
                     "Full reinforcement cargo must remain constructor-complete"
                 );
                 if air_transports && has_unload_script {
-                    self.mark_mission_only(transport);
+                    self.mark_reinforcement_carrier(transport);
                 }
             }
             transports.reverse();
@@ -1196,35 +1174,19 @@ impl Simulation {
                             ) {
                                 return None;
                             }
-                            (mover_can_enter(
-                                self.playfield_bounds(),
-                                self.object_placement_scope_depth(),
-                                self.occupancy(),
-                                self.raw_cell_occupation(),
-                                self.entities(),
-                                self.slave_managers(),
-                                self.interner(),
-                                self.terrain_objects(),
-                                self.session(),
-                                self.debug_tools(),
-                                self.fog(),
-                                self.house_alliances(),
-                                self.team_script_vm().vm(),
-                                self.houses(),
-                                self.resolved_terrain(),
-                                self.overlay_grid(),
-                                self.ares_firestorm(),
-                                member,
-                                candidate,
-                                InfantryEntryArgs {
-                                    direction: direction as i32,
-                                    height: -1,
-                                    previous_cell: None,
-                                },
-                                EntryQueryMode::CheckLocomotor,
-                                rules,
-                            )
-                            .expect("reinforcement uses its shared class admission receiver")
+                            (self
+                                .mover_can_enter(
+                                    member,
+                                    candidate,
+                                    InfantryEntryArgs {
+                                        direction: direction as i32,
+                                        height: -1,
+                                        previous_cell: None,
+                                    },
+                                    EntryQueryMode::CheckLocomotor,
+                                    rules,
+                                )
+                                .expect("reinforcement uses its shared class admission receiver")
                                 == 0)
                                 .then_some(candidate)
                         });
@@ -1304,11 +1266,7 @@ impl Simulation {
         );
         self.team_member_set_destination(member, Some(target), rules);
         self.apply_call_follow_ups(rules, effects);
-        if let Some(entity) = self.substrate.entities.get_mut(member) {
-            entity
-                .foot_speed
-                .set_speed_fraction_native_bits(NativeF64Bits::ONE.bits());
-        }
+        self.team_member_set_full_speed(member);
         self.tunnel_move_to(
             member,
             DriveCoord::cell(cell.0 as u16, cell.1 as u16, 0),

@@ -577,31 +577,15 @@ impl Simulation {
             };
             let candidate = (cell.0 as i16, cell.1 as i16);
             last_candidate = Some(candidate);
-            if crate::sim::world::mover_can_enter(
-                self.playfield_bounds(),
-                self.object_placement_scope_depth(),
-                self.occupancy(),
-                self.raw_cell_occupation(),
-                self.entities(),
-                self.slave_managers(),
-                self.interner(),
-                self.terrain_objects(),
-                self.session(),
-                self.debug_tools(),
-                self.fog(),
-                self.house_alliances(),
-                self.team_script_vm().vm(),
-                self.houses(),
-                self.resolved_terrain(),
-                self.overlay_grid(),
-                self.ares_firestorm(),
-                target_id,
-                candidate,
-                crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
-                crate::sim::movement::infantry_entry::EntryQueryMode::SkipLocomotor,
-                rules,
-            )
-            .is_ok_and(|code| code == 0)
+            if self
+                .mover_can_enter(
+                    target_id,
+                    candidate,
+                    crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,
+                    crate::sim::movement::infantry_entry::EntryQueryMode::SkipLocomotor,
+                    rules,
+                )
+                .is_ok_and(|code| code == 0)
             {
                 return Some(candidate);
             }

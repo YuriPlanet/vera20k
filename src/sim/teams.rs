@@ -57,8 +57,9 @@ use crate::sim::world::WorldMap;
 use crate::sim::world::gated::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 
-mod definitions;
 mod arrival;
+mod definitions;
+mod house_creation;
 mod membership;
 pub mod orders;
 mod registry_install;
@@ -70,11 +71,14 @@ pub use definitions::{
     TeamScriptAction, TeamScriptDefinition, TeamTaskForceDefinition, TeamTaskForceEntry,
     TeamTypeHouse, TeamTypeIniMetadata,
 };
+pub use house_creation::HouseTeamCreation;
 pub use membership::member_type_identity;
-pub(crate) use membership::{
-    flash_teams_of_type, leave_team, suspend_teams_for_base_defense, team_remove_all_members,
-    team_remove_member,
+pub use membership::{
+    team_member_set_group, team_member_set_recruitable, team_member_stopped_cannot_fire,
+    team_members_wake, team_release_members,
 };
+pub(crate) use membership::{flash_teams_of_type, leave_team, suspend_teams_for_base_defense};
+pub use membership::team_remove_member;
 pub use saved::SavedTeams;
 
 /// The resolved ScriptType and TaskForce attachments carried by a TeamType.
@@ -582,6 +586,8 @@ pub trait TeamRoster: Any + Send + Sync {
         owner: InternedId,
     ) -> Option<u64>;
 
+    /// `TeamClass::Calc_Center @ 0x006EAEE0` for team `team_id`: stores the
+    /// centre its live joined members give it.
     fn team_calc_center(
         &mut self,
         playfield_bounds: Option<PlayfieldBounds>,
@@ -609,7 +615,7 @@ pub trait TeamRoster: Any + Send + Sync {
 
 /// Read a world's teams out of its save: the definitions, and the live teams
 /// for the team scripts to build theirs from.
-pub(crate) fn read_saved<'de, D: serde::Deserializer<'de>>(
+pub fn read_saved<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<(TeamDefinitions, SavedTeams), D::Error> {
     saved::read(deserializer)

@@ -1,9 +1,9 @@
-//! Named operations on the world for the areas above it: each calls one
-//! owner-taking function with the owners it takes, so an area names no
-//! world field to change the world.
+//! Named operations and reads on the world for the areas above it, so an
+//! area names no world field. An operation calls one owner-taking function
+//! with the owners it takes; a read answers one value or one part.
 //!
 //! ## Dependency rules
-//! - One call per operation; the rule lives with the function it calls.
+//! - The rule lives with the function an operation calls, not here.
 
 use super::FrameEffects;
 use super::Simulation;
@@ -21,7 +21,12 @@ use crate::sim::radio::RadioResponse;
 
 impl Simulation {
     /// [`crate::sim::radio::transmit_object_message_to_contact`] over this world.
-    pub fn transmit_object_message_to_contact(&mut self, sender_sid: u64, msg: RadioMessage, rules: &RuleSet) -> RadioResponse {
+    pub fn transmit_object_message_to_contact(
+        &mut self,
+        sender_sid: u64,
+        msg: RadioMessage,
+        rules: &RuleSet,
+    ) -> RadioResponse {
         crate::sim::radio::transmit_object_message_to_contact(
             &mut self.substrate,
             &self.interner,
@@ -39,7 +44,12 @@ impl Simulation {
     }
 
     /// [`crate::sim::movement::foot_mark::foot_mark_remove`] over this world.
-    pub fn foot_mark_remove(&mut self, id: u64, rules: &RuleSet, registry: Option<&OverlayTypeRegistry>) -> bool {
+    pub fn foot_mark_remove(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) -> bool {
         crate::sim::movement::foot_mark::foot_mark_remove(
             self.playfield_bounds(),
             &mut self.substrate,
@@ -75,7 +85,11 @@ impl Simulation {
     }
 
     /// [`crate::sim::find_nearby_cell::nearby_shrouded_cell`] over this world.
-    pub fn nearby_shrouded_cell(&mut self, origin: crate::sim::combat::TargetKind, viewer: crate::sim::intern::InternedId) -> Option<crate::sim::components::NavTargetRef> {
+    pub fn nearby_shrouded_cell(
+        &mut self,
+        origin: crate::sim::combat::TargetKind,
+        viewer: crate::sim::intern::InternedId,
+    ) -> Option<crate::sim::components::NavTargetRef> {
         crate::sim::find_nearby_cell::nearby_shrouded_cell(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -165,9 +179,7 @@ impl Simulation {
 
     /// [`crate::sim::superweapon::lightning_storm::request_end`] over this world.
     pub fn lightning_storm_request_end(&mut self) {
-        crate::sim::superweapon::lightning_storm::request_end(
-            &mut self.lightning_storm,
-        )
+        crate::sim::superweapon::lightning_storm::request_end(&mut self.lightning_storm)
     }
 
     /// [`crate::sim::building_entry::foot_enter_grinder`] over this world.
@@ -238,7 +250,12 @@ impl Simulation {
     }
 
     /// [`crate::sim::trigger_runtime::talk_bubble_set_object_and_frame`] over this world.
-    pub fn talk_bubble_set_object_and_frame(&mut self, actor: Option<u64>, frame: i32, context: crate::sim::world::UninitContext<'_>) {
+    pub fn talk_bubble_set_object_and_frame(
+        &mut self,
+        actor: Option<u64>,
+        frame: i32,
+        context: crate::sim::world::UninitContext<'_>,
+    ) {
         crate::sim::trigger_runtime::talk_bubble_set_object_and_frame(
             self.playfield_bounds,
             self.playfield_size_height,
@@ -263,7 +280,13 @@ impl Simulation {
     }
 
     /// [`crate::sim::world::direct_greatest_threat`] over this world.
-    pub fn direct_greatest_threat(&mut self, rules: &RuleSet, overlay_registry: Option<&OverlayTypeRegistry>, scanner: u64, mask: ScanMission) -> Option<TargetKind> {
+    pub fn direct_greatest_threat(
+        &mut self,
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        scanner: u64,
+        mask: ScanMission,
+    ) -> Option<TargetKind> {
         crate::sim::world::direct_greatest_threat(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -322,7 +345,12 @@ impl Simulation {
     }
 
     /// [`crate::sim::movement::foot_mark::foot_mark_put`] over this world.
-    pub fn foot_mark_put(&mut self, id: u64, rules: &RuleSet, registry: Option<&OverlayTypeRegistry>) -> bool {
+    pub fn foot_mark_put(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) -> bool {
         crate::sim::movement::foot_mark::foot_mark_put(
             self.playfield_bounds(),
             self.object_placement_scope_depth(),
@@ -356,7 +384,13 @@ impl Simulation {
     }
 
     /// [`crate::sim::movement::tunnel_move_to`] over this world.
-    pub fn tunnel_move_to(&mut self, id: u64, to: DriveCoord, rules: &RuleSet, registry: Option<&OverlayTypeRegistry>) {
+    pub fn tunnel_move_to(
+        &mut self,
+        id: u64,
+        to: DriveCoord,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) {
         crate::sim::movement::tunnel_move_to(
             self.playfield_bounds(),
             &mut self.substrate,
@@ -375,12 +409,13 @@ impl Simulation {
         )
     }
 
-    /// Begins a pass of the object store and answers `scanners`' direct
-    /// scans for it ([`crate::sim::world::answer_batched_direct_scans`]).
-    pub fn answer_batched_direct_scans(
+    /// The team pass's batched patrol scans: begins a pass of the object
+    /// store and answers the Guard scans of `leaders`, the patrol leaders due
+    /// this frame ([`crate::sim::world::answer_batched_direct_scans`]). The
+    /// frame drops what no scan took when the team pass returns.
+    pub fn answer_team_patrol_scans(
         &mut self,
-        scanners: &[u64],
-        mask: ScanMission,
+        leaders: &[u64],
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
     ) {
@@ -410,22 +445,22 @@ impl Simulation {
             self.map.resolved_terrain.as_ref(),
             self.map.overlay_grid.as_ref(),
             &self.power_states,
-            scanners,
-            mask,
+            leaders,
+            ScanMission::Guard,
             rules,
             overlay_registry,
         )
     }
 
-    /// [`crate::sim::world::finish_batched_scans`] over this world.
-    pub fn finish_batched_scans(&mut self) {
-        crate::sim::world::finish_batched_scans(
-            &mut self.scan_batch,
-        )
-    }
-
     /// [`crate::sim::superweapon::lightning_storm::start`] over this world.
-    pub fn lightning_storm_start(&mut self, rules: &RuleSet, duration: i32, deferment: i32, cell: (i16, i16), owner: Option<InternedId>) {
+    pub fn lightning_storm_start(
+        &mut self,
+        rules: &RuleSet,
+        duration: i32,
+        deferment: i32,
+        cell: (i16, i16),
+        owner: Option<InternedId>,
+    ) {
         crate::sim::superweapon::lightning_storm::start(
             self.playfield_bounds(),
             self.playfield_size_height(),
@@ -487,11 +522,6 @@ impl Simulation {
         &self.ares_firestorm
     }
 
-    /// The cell the map answers for a coordinate outside it.
-    pub fn shared_cell_dummy(&self) -> &crate::map::resolved_terrain::SharedCellDummy {
-        &self.map.shared_cell_dummy
-    }
-
     /// Every house's superweapons.
     pub fn super_weapon_store(&self) -> &crate::sim::superweapon::SuperWeapons {
         &self.super_weapons
@@ -513,14 +543,9 @@ impl Simulation {
         self.scenario_rng.next_range_u32_inclusive(low, high)
     }
 
-    /// Queues one sound for this frame's listeners.
-    pub fn emit_sound(&mut self, event: super::SimSoundEvent) {
-        self.sound_events.emit(event);
-    }
-
     /// Opens an object placement scope
-    /// ([`super::ObjectPlacementScope::open`]); the caller closes it with
-    /// [`Self::close_object_placement_scope`].
+    /// ([`super::ObjectPlacementScope::open`]). The caller hands the bracket
+    /// to [`Self::close_object_placement_scope`] on every path out.
     pub fn open_object_placement_scope(&mut self) -> super::lifecycle::PlacementBracket {
         self.object_placement_scope.open()
     }
@@ -530,24 +555,154 @@ impl Simulation {
         self.object_placement_scope.close(bracket);
     }
 
-    /// `Set_ArchiveTarget` (`0x0070C610`), a plain store.
-    pub fn team_member_set_archive_target(&mut self, id: u64, target: Option<TargetKind>) {
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            entity.set_archive_target(target);
+    /// Queues one sound for this frame's listeners.
+    pub fn emit_sound(&mut self, event: super::SimSoundEvent) {
+        self.sound_events.emit(event);
+    }
+
+    /// [`crate::sim::anim_class::anim_owner_coords`] over this world.
+    pub fn anim_owner_coords(
+        &self,
+        owner_id: u64,
+    ) -> Option<crate::sim::anim_class::AnimWorldCoord> {
+        crate::sim::anim_class::anim_owner_coords(
+            &self.substrate.entities,
+            &self.terrain_objects,
+            self.map.resolved_terrain.as_ref(),
+            owner_id,
+        )
+    }
+
+    /// [`crate::sim::docking::building_dock::building_has_clear_foundation_exit`] over this world.
+    pub fn building_has_clear_foundation_exit(&self, building_id: u64, rules: &RuleSet) -> bool {
+        crate::sim::docking::building_dock::building_has_clear_foundation_exit(
+            self.playfield_bounds,
+            self.playfield_size_height,
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.interner,
+            &self.terrain_objects,
+            self.map.zone_grid.as_ref(),
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            building_id,
+            rules,
+        )
+    }
+
+    /// [`crate::sim::find_nearby_cell::foot_nearby_location`] over this world.
+    pub fn foot_nearby_location(
+        &self,
+        id: u64,
+        from: (i16, i16),
+        target: (i16, i16),
+        radii: std::ops::Range<i32>,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Option<(i16, i16)> {
+        crate::sim::find_nearby_cell::foot_nearby_location(
+            self.playfield_bounds,
+            self.object_placement_scope.depth(),
+            &self.substrate.occupancy,
+            &self.substrate.raw_cell_occupation,
+            &self.substrate.entities,
+            &self.substrate.slave_managers,
+            &self.interner,
+            &self.terrain_objects,
+            &self.session,
+            &self.debug_tools,
+            &self.fog,
+            &self.house_alliances,
+            &*self.team_script_vm,
+            &self.houses,
+            self.map.resolved_terrain.as_ref(),
+            self.map.overlay_grid.as_ref(),
+            &self.ares_firestorm,
+            id,
+            from,
+            target,
+            radii,
+            rules,
+        )
+    }
+
+    /// [`crate::sim::superweapon::paradrop::house_paradrop_plane`] over this world.
+    pub fn house_paradrop_plane<'r>(&self, rules: &'r RuleSet, owner: InternedId) -> &'r str {
+        crate::sim::superweapon::paradrop::house_paradrop_plane(
+            &self.interner,
+            &self.houses,
+            rules,
+            owner,
+        )
+    }
+
+    /// [`crate::sim::movement::ground_pose::resolve_target_distance_endpoint`] over this world.
+    pub fn resolve_target_distance_endpoint(
+        &self,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        target: crate::sim::combat::TargetKind,
+    ) -> Option<(DriveCoord, Option<(i32, i32)>)> {
+        crate::sim::movement::ground_pose::resolve_target_distance_endpoint(
+            &self.substrate.entities,
+            &self.substrate.voxel_anims,
+            &self.terrain_objects,
+            terrain,
+            target,
+        )
+    }
+
+    /// [`crate::sim::world::CallFollowUps::team_add`] over this world.
+    pub fn queue_team_add(&mut self, team: u64, id: u64) {
+        self.substrate.call_follow_ups.team_add(team, id)
+    }
+
+    /// [`crate::sim::world::CallFollowUps::destroy_team`] over this world.
+    pub fn queue_destroy_team(&mut self, team: u64) {
+        self.substrate.call_follow_ups.destroy_team(team)
+    }
+
+    /// [`crate::sim::house_state::HouseState::set_force_only_target_house_enemy`]
+    /// for house `owner`.
+    pub fn set_house_force_only_target_house_enemy(
+        &mut self,
+        owner: InternedId,
+        mode: Option<i32>,
+        random_value: bool,
+    ) {
+        if let Some(house) = self.houses.get_mut(&owner) {
+            house.set_force_only_target_house_enemy(mode, random_value);
         }
     }
 
-    /// A standing member's turn to `desired` through its locomotor
-    /// (`ILocomotion+0x4C`), as script action 42 asks it.
-    pub fn team_member_turn(&mut self, id: u64, desired: u16) {
-        let frame = self.session.binary_frame();
-        if let Some(entity) = self.substrate.entities.get_mut(id) {
-            crate::sim::movement::locomotor_do_turn(entity, desired, frame);
+    /// Marks house `peer` as scouted by house `owner`
+    /// ([`crate::sim::house_state::HouseState::mark_scouted_house`]).
+    pub fn mark_house_scouted(&mut self, owner: InternedId, peer: InternedId) {
+        if let Some((house, order)) = self.houses.get_mut_with_order(&owner) {
+            house.mark_scouted_house(peer, order);
         }
     }
 
-    /// [`ObjectSubstrate::team_member_clear_archive_target`] over this world.
-    pub fn team_member_clear_archive_target(&mut self, id: u64) {
-        self.substrate.team_member_clear_archive_target(id);
+    /// Script action 29 for house `owner`: its strategy emergency goes to
+    /// state 4.
+    pub fn set_house_strategy_emergency_four(&mut self, owner: InternedId) {
+        if let Some(house) = self.houses.get_mut(&owner) {
+            house.strategy_emergency_mut().set_state_four();
+        }
+    }
+
+    /// [`crate::sim::house_state::HouseState::enable_scripted_production`]
+    /// for house `owner`.
+    pub fn enable_house_scripted_production(&mut self, owner: InternedId) {
+        if let Some(house) = self.houses.get_mut(&owner) {
+            house.enable_scripted_production();
+        }
+    }
+
+    /// Restarts house `owner`'s AI team creation timer at `frame` for
+    /// `delay` frames.
+    pub fn restart_house_team_creation(&mut self, owner: InternedId, frame: i32, delay: i32) {
+        if let Some(house) = self.houses.get_mut(&owner) {
+            house.team_creation_mut().restart(frame, delay);
+        }
     }
 }

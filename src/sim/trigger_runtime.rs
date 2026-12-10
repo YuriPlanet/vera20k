@@ -407,7 +407,7 @@ pub use dispatch::tag_dispatch_trace_for_test;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use dispatch::trigger_local_is_set_for_test;
 pub(crate) use lifecycle::attach_object_trigger_tag;
-pub(crate) use lifecycle::attach_team_trigger_tag;
+pub use lifecycle::attach_team_trigger_tag;
 pub use lifecycle::classify_map_triggers;
 pub(crate) use lifecycle::delete_live_tag;
 #[cfg(test)]
@@ -639,7 +639,7 @@ impl TriggerRuntime {
 
     /// `TeamTypeClass::Array[index]` (`0x00A8ECA4`) by ID, in constructor
     /// order. None past its end, where native reads out of bounds.
-    pub(crate) fn team_type_at(&self, index: usize) -> Option<&str> {
+    pub fn team_type_at(&self, index: usize) -> Option<&str> {
         self.definitions.team_types.get(index).map(String::as_str)
     }
 
@@ -1032,7 +1032,7 @@ pub(crate) enum AresEventSource {
 
 /// The two native TeamClass event23 broadcasts use opposite array walks.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TeamTagOrder {
+pub enum TeamTagOrder {
     Forward,
     Reverse,
 }
@@ -1113,7 +1113,7 @@ impl TriggerRuntime {
         // A module trigger binding goes with its object (RFC 0001 section 7).
         self.module.forget_object(object);
     }
-    pub(crate) fn attach_team_member_trigger_tag(&mut self, team: u64, object: u64) {
+    pub fn attach_team_member_trigger_tag(&mut self, team: u64, object: u64) {
         // AddMember6EA582..6EA587 skips attachment when Team+70 is NULL,
         // retaining an authored Object Tag. The B3/Passengers admission gate
         // belongs to the shared Team caller; Object5F5B50 owns references.

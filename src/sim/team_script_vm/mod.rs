@@ -611,7 +611,7 @@ impl MemberTeams {
                 .is_none_or(|word| word & (1 << (*id % 64)) == 0)
         {
             debug_assert!(
-                !crate::sim::touch_log::live_read_check_enabled() || !self.teams.contains_key(id),
+                !crate::sim::live_read_check_enabled() || !self.teams.contains_key(id),
                 "member {id} is in a team its bit does not list"
             );
             return None;
@@ -1554,7 +1554,7 @@ impl TeamScriptState {
     fn member_initiated(&self, position: usize, id: u64) -> bool {
         let met = self.members.get(position).filter(|record| record.id == id);
         debug_assert!(
-            !crate::sim::touch_log::live_read_check_enabled()
+            !crate::sim::live_read_check_enabled()
                 || met.is_none()
                 || self.members.iter().position(|record| record.id == id) == Some(position),
             "member {id} is listed before position {position} too"

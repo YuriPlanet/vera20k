@@ -168,9 +168,7 @@ pub fn team_assign_mission_target(
                 // Every visit of an infantry member in the playfield sets the
                 // byte again (`InfantryClass::AI @ 0x0051BE3E`); a sleeping
                 // one must take that visit (`world::idle_sleep`).
-                for &member in &members {
-                    entities.wake(member);
-                }
+                crate::sim::teams::team_members_wake(entities, &members);
             }
         }
     }
@@ -299,11 +297,6 @@ pub(crate) fn team_scan_limit(
             member,
             rules,
         );
-        if let Some(entity) = entities.get_mut(member) {
-            entity
-                .seldom
-                .foot_retarget_after_stop
-                .mark_stopped_cannot_fire();
-        }
+        crate::sim::teams::team_member_stopped_cannot_fire(entities, member);
     }
 }

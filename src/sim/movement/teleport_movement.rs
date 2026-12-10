@@ -646,7 +646,8 @@ pub fn compute_chrono_delay(rules: &GeneralRules, distance_leptons: i32) -> u32 
 /// owner (vt+0x1D4/+0x1D8, `0x0071812E..0x0071814E`) refuses the request and
 /// loses its NavCom (`0x0071820F`).
 impl crate::sim::world::Simulation {
-    pub fn teleport_move_to(
+    #[cfg(test)]
+    pub(crate) fn teleport_move_to(
         &mut self,
         id: u64,
         requested: DriveCoord,

@@ -174,9 +174,7 @@ impl Simulation {
         };
         let mode = (0..=2).contains(&argument).then_some(argument);
         let random_value = mode == Some(2) && self.scenario_random_u32(0, 1) != 0;
-        if let Some(house) = self.houses.get_mut(&owner) {
-            house.set_force_only_target_house_enemy(mode, random_value);
-        }
+        self.set_house_force_only_target_house_enemy(owner, mode, random_value);
         if let Some(team) = self.team_script_vm_mut().vm_mut().teams.get_mut(&team_id) {
             team.advance_pending = true;
         }

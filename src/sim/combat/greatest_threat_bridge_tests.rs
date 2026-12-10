@@ -507,7 +507,7 @@ fn phobos_bridge_repair_hut_types_read_the_linked_bridge_state() {
             .overlay_id = Some(overlay);
     };
     let pick = |sim: &mut crate::sim::world::Simulation, target| {
-        sim.direct_greatest_threat_for_test(
+        sim.direct_greatest_threat(
             rules,
             None,
             scanner,

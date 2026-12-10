@@ -639,6 +639,15 @@ impl ObjectPlacementScope {
         self.depth = self.depth.wrapping_sub(1);
     }
 
+    /// `operation` inside an [`Self::open`] bracket; it is given the depth
+    /// inside the bracket.
+    pub fn bracket<R>(&mut self, operation: impl FnOnce(u32) -> R) -> R {
+        let bracket = self.open();
+        let result = operation(self.depth);
+        self.close(bracket);
+        result
+    }
+
     /// Clear the scope until [`Self::resume`] puts it back, so what runs in
     /// between uses ordinary admission even inside an initial-object scope.
     /// Each caller cites the native save, clear and restore it follows.

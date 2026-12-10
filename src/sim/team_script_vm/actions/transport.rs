@@ -135,7 +135,7 @@ impl Simulation {
                     self.apply_call_follow_ups(rules, frame_effects);
                     self.team_member_queue_mission(member, MissionType::Move, rules);
                     self.team_member_commence(member, rules);
-                    self.team_member_clear_archive_target(member);
+                    self.team_member_set_archive_target(member, None);
                 } else if (transport && matches!(argument, 2 | 3))
                     || (!transport && matches!(argument, 1 | 3))
                 {
@@ -208,7 +208,7 @@ impl Simulation {
             };
             let unit = entity.category() == EntityCategory::Unit;
             let building = unit
-                .then(|| crate::sim::mcv_deploy::deploys_into(self.interner(), entity, rules))
+                .then(|| crate::sim::world::deploys_into(self.interner(), entity, rules))
                 .flatten();
             let deployer = (unit && object.is_simple_deployer)
                 || (entity.category() == EntityCategory::Infantry && object.deployer);

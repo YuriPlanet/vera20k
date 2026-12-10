@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Additional GPLv3 Section 7 terms apply where applicable; see LEGAL.md.
 
-//! Narrow-component parallel ECS preparation for `run_team_ai_pass`.
+//! Narrow-component parallel ECS preparation for `team_ai_pass`.
 //!
 //! Splits per-frame team AI read-only work into two parallel batches before the
 //! serial team order loop:
@@ -35,7 +35,7 @@
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::ares_firestorm::FirestormHouses;
+use crate::sim::world::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::{ExtModules, module_claims};
@@ -57,7 +57,7 @@ use crate::sim::team_script_vm::{
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
-use crate::sim::world::gated::DebugTools;
+use crate::sim::world::DebugTools;
 use crate::sim::world::TypeTechLevels;
 use crate::util::lookup_hash::LookupMap;
 

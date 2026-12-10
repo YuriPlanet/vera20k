@@ -138,9 +138,7 @@ impl Simulation {
             }
         }
         if let Some(peer) = mark {
-            if let Some((house, order)) = self.houses.get_mut_with_order(&owner) {
-                house.mark_scouted_house(peer, order);
-            }
+            self.mark_house_scouted(owner, peer);
             self.team_script_vm_mut()
                 .vm_mut()
                 .teams

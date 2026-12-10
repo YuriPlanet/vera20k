@@ -260,7 +260,7 @@ impl Simulation {
     /// into the slot. Natively that revisit never ends while one of its
     /// Triggers keeps occurring, and it can first spring a sibling Trigger
     /// that Rust drops.
-    pub(crate) fn raise_team_left_map_tags(
+    pub fn raise_team_left_map_tags(
         &mut self,
         order: TeamTagOrder,
         rules: &crate::rules::ruleset::RuleSet,

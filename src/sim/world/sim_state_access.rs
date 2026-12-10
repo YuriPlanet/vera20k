@@ -1495,11 +1495,6 @@ impl Simulation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn team_script_vm_mut_for_test(&mut self) -> &mut dyn TeamRoster {
-        &mut *self.team_script_vm
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
     pub fn house_alliances_mut_for_test(&mut self) -> &mut HouseAllianceMap {
         self.house_alliances.as_map_mut_for_test()
     }

@@ -350,12 +350,62 @@ fn team_member_set_destination_mode(
     );
 }
 
-impl crate::sim::world::ObjectSubstrate {
-    /// `Set_ArchiveTarget(NULL)` (`0x0070C610`), a plain store.
-    pub fn team_member_clear_archive_target(&mut self, id: u64) {
-        if let Some(entity) = self.entities.get_mut(id) {
-            entity.set_archive_target(None);
-        }
+/// Script actions 19 and 41 on one member: `Panic` (Foot vt+0x518) or
+/// `UnPanic` (vt+0x51C). Nothing for a member without a type.
+pub fn team_member_panic(
+    entities: &mut EntityStore,
+    interner: &StringInterner,
+    id: u64,
+    panic: bool,
+    rules: &RuleSet,
+) {
+    let Some(entity) = entities.get_mut(id) else {
+        return;
+    };
+    let Some(object) = interner.object_type(entity.type_ref(), rules) else {
+        return;
+    };
+    if panic {
+        crate::sim::infantry::apply_panic_force(object, entity);
+    } else {
+        crate::sim::infantry::apply_unpanic_force(object, entity);
+    }
+}
+
+/// Ares' script actions 64 and 67 on one member, before its seek of an
+/// occupiable object (Foot vt+0x34C): whether it seeks a vehicle to drive.
+pub fn team_member_set_vehicle_seek(entities: &mut EntityStore, id: u64, seek: bool) {
+    if let Some(entity) = entities.get_mut(id) {
+        entity.seldom.ares.vehicle_driver.set_vehicle_seek(seek);
+    }
+}
+
+/// A member's speed fraction set to 1.0, as the tunnel reinforcement placement
+/// stores it before its Move_To.
+pub fn team_member_set_full_speed(entities: &mut EntityStore, id: u64) {
+    if let Some(entity) = entities.get_mut(id) {
+        entity
+            .foot_speed
+            .set_speed_fraction_native_bits(crate::util::native_x87::NativeF64Bits::ONE.bits());
+    }
+}
+
+/// `Set_ArchiveTarget` (`0x0070C610`), a plain store.
+pub fn team_member_set_archive_target(
+    entities: &mut EntityStore,
+    id: u64,
+    target: Option<crate::sim::combat::TargetKind>,
+) {
+    if let Some(entity) = entities.get_mut(id) {
+        entity.set_archive_target(target);
+    }
+}
+
+/// A standing member's turn to `desired` through its locomotor
+/// (`ILocomotion+0x4C`), as script action 42 asks it.
+pub fn team_member_turn(entities: &mut EntityStore, binary_frame: u32, id: u64, desired: u16) {
+    if let Some(entity) = entities.get_mut(id) {
+        crate::sim::movement::locomotor_do_turn(entity, desired, binary_frame);
     }
 }
 
@@ -510,5 +560,67 @@ impl crate::sim::world::Simulation {
             target,
             rules,
         )
+    }
+
+    /// [`team_member_panic`] over this world.
+    pub fn team_member_panic(&mut self, id: u64, panic: bool, rules: &RuleSet) {
+        team_member_panic(
+            &mut self.substrate.entities,
+            &self.interner,
+            id,
+            panic,
+            rules,
+        )
+    }
+
+    /// [`team_member_set_vehicle_seek`] over this world.
+    pub fn team_member_set_vehicle_seek(&mut self, id: u64, seek: bool) {
+        team_member_set_vehicle_seek(&mut self.substrate.entities, id, seek)
+    }
+
+    /// [`team_member_set_full_speed`] over this world.
+    pub fn team_member_set_full_speed(&mut self, id: u64) {
+        team_member_set_full_speed(&mut self.substrate.entities, id)
+    }
+
+    /// [`team_member_set_archive_target`] over this world.
+    pub fn team_member_set_archive_target(
+        &mut self,
+        id: u64,
+        target: Option<crate::sim::combat::TargetKind>,
+    ) {
+        team_member_set_archive_target(&mut self.substrate.entities, id, target)
+    }
+
+    /// [`team_member_turn`] over this world.
+    pub fn team_member_turn(&mut self, id: u64, desired: u16) {
+        team_member_turn(
+            &mut self.substrate.entities,
+            self.session.binary_frame(),
+            id,
+            desired,
+        )
+    }
+
+    /// [`crate::sim::world::ObjectSubstrate::mission_assign_exact`] over this
+    /// world: a team's `Assign_Mission` on a member.
+    pub fn mission_assign_exact(
+        &mut self,
+        receiver: u64,
+        requested: crate::sim::mission::MissionId,
+        now: u32,
+    ) -> Result<(), crate::sim::mission::authority::MissionAuthorityError> {
+        self.substrate
+            .mission_assign_exact(receiver, requested, now)
+    }
+
+    /// [`crate::sim::world::ObjectSubstrate::mission_commence_exact`] over
+    /// this world: a team's `Commence` on a member.
+    pub fn mission_commence_exact(
+        &mut self,
+        receiver: u64,
+        now: u32,
+    ) -> Result<bool, crate::sim::mission::authority::MissionAuthorityError> {
+        self.substrate.mission_commence_exact(receiver, now)
     }
 }

@@ -814,7 +814,7 @@ impl NearbyArgs {
     /// The shape most callers push: bridge cells allowed; no overlay,
     /// height, obstacle or occupancy test; no target cell, so the pick is
     /// the frame-counter modulo and draws no RNG; no quadrant skip.
-    pub(crate) const fn plain(passability: PassabilityArgs, footprint: NearbyFootprint) -> Self {
+    pub const fn plain(passability: PassabilityArgs, footprint: NearbyFootprint) -> Self {
         Self {
             passability,
             footprint,
@@ -973,7 +973,7 @@ pub(crate) fn foot_nearby_location(
 /// zone grids, the playfield, the radius cap from the map's Size
 /// ([`map_owned_radius_cap`]) and the current frame for the no-target
 /// pick. `None` when nothing passes or the map size is unknown.
-pub(crate) fn nearby_passable_cell(
+pub fn nearby_passable_cell(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,

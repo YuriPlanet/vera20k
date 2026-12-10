@@ -365,7 +365,7 @@ impl Simulation {
                 let Some(instance) = self
                     .interner()
                     .get(name)
-                    .and_then(|id| self.super_weapons.get(&owner)?.get(&id))
+                    .and_then(|id| self.super_weapons().get(&owner)?.get(&id))
                 else {
                     continue;
                 };

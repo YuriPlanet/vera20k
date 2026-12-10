@@ -161,7 +161,7 @@ TargetZoneScanType=same  ; same、any 或 inrange
   扫描，供 33/37 使用。
 - `sim/team_script_vm/mod.rs` — 队伍级的 `CloseEnough` 与
   `MoveMissionEndMode` 状态及世界哈希。
-- `sim/team_script_vm/orders.rs` — `SetDestination(cell, true)` 的
+- `sim/teams/orders.rs` — `SetDestination(cell, true)` 的
   `team_member_set_destination_keeping_queue`，保留刚排入的 `Move`。
 - `sim/house_state.rs` — `ForceOnlyTargetHouseEnemy` 的模式与结果。
 

@@ -56,7 +56,7 @@ pub fn member_type_identity(entity: &GameEntity) -> TeamMemberTypeIdentity {
 /// member's own clears. It writes only the team (its head's initiated
 /// byte, its centre and the altered bytes), and the idle entry reads
 /// only the member's own team (`+0x5D4`), which the unlink cleared.
-pub(crate) fn team_remove_member(
+pub fn team_remove_member(
     object_placement_scope_depth: u32,
     entities: &mut EntityStore,
     call_follow_ups: &mut CallFollowUps,
@@ -253,9 +253,69 @@ pub(crate) fn flash_teams_of_type(
     }
 }
 
+/// `TeamClass::Add_Member @ 0x006EA500`'s store of the team's group on the
+/// member it linked (`0x006EA57C`).
+pub fn team_member_set_group(entities: &mut EntityStore, member: u64, group: i32) {
+    if let Some(entity) = entities.get_mut(member) {
+        entity.assign_object_group(group);
+    }
+}
+
+/// `Add_Member`'s store of the team type's `AreTeamMembersRecruitable` into
+/// the member's `+0x422` (`0x006EA5F5`).
+pub fn team_member_set_recruitable(entities: &mut EntityStore, member: u64, recruitable: bool) {
+    if let Some(entity) = entities.get_mut(member) {
+        entity
+            .seldom
+            .base_defense_response
+            .set_team_recruitable(recruitable);
+    }
+}
+
+/// A member a team stopped while it held a target it cannot fire at: its
+/// next scans narrow.
+pub fn team_member_stopped_cannot_fire(entities: &mut EntityStore, member: u64) {
+    if let Some(entity) = entities.get_mut(member) {
+        entity
+            .seldom
+            .foot_retarget_after_stop
+            .mark_stopped_cannot_fire();
+    }
+}
+
+/// Every one of `members` takes its next visit, asleep or not
+/// (`world::idle_sleep`).
+pub fn team_members_wake(entities: &mut EntityStore, members: &[u64]) {
+    for &member in members {
+        entities.wake(member);
+    }
+}
+
+/// [`team_remove_all_members`] over the object substrate.
+pub fn team_release_members(
+    substrate: &mut crate::sim::world::ObjectSubstrate,
+    session: &ScenarioSession,
+    object_placement_scope: &ObjectPlacementScope,
+    teams: &mut dyn TeamRoster,
+    houses: &Houses,
+    triggers: &mut TriggerRuntime,
+    team_id: u64,
+) {
+    team_remove_all_members(
+        &mut substrate.entities,
+        &mut substrate.call_follow_ups,
+        session,
+        object_placement_scope,
+        teams,
+        houses,
+        triggers,
+        team_id,
+    )
+}
+
 impl Simulation {
     /// [`team_remove_member`] over this world.
-    pub(crate) fn team_remove_member(&mut self, team_id: u64, entity_id: u64, no_idle: bool) {
+    pub fn team_remove_member(&mut self, team_id: u64, entity_id: u64, no_idle: bool) {
         team_remove_member(
             self.object_placement_scope_depth(),
             &mut self.substrate.entities,

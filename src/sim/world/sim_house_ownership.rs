@@ -673,7 +673,7 @@ pub fn house_by_country_index(
 /// player selectors use the start-slot mapping; VERA extends A..H to
 /// A..AD for thirty players, with the same session-owned mapping.
 /// Executed Steam gamemd controls: trigger_all_change_house.json.
-pub(crate) fn house_by_trigger_selector(
+pub fn house_by_trigger_selector(
     interner: &StringInterner,
     session: &ScenarioSession,
     houses: &Houses,

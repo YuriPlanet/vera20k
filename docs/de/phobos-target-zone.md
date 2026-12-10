@@ -159,7 +159,7 @@ Ringlauf:
   direkten Phobos-Angriffsscan für 33/37 weiter.
 - `sim/team_script_vm/mod.rs` – teamweiter `CloseEnough`- und
   `MoveMissionEndMode`-Zustand samt Welthash.
-- `sim/team_script_vm/orders.rs` – `team_member_set_destination_keeping_queue`
+- `sim/teams/orders.rs` – `team_member_set_destination_keeping_queue`
   für `SetDestination(cell, true)`, das den zuvor eingereihten `Move` behält.
 - `sim/house_state.rs` – Modus und Ergebnis von `ForceOnlyTargetHouseEnemy`.
 

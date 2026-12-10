@@ -130,13 +130,7 @@ impl Simulation {
                 let aircraft = entity.category() == EntityCategory::Aircraft;
                 let distance = if focus_is_cacheable {
                     let endpoint = *cached_focus.get_or_insert_with(|| {
-                        crate::sim::movement::ground_pose::resolve_target_distance_endpoint(
-                            self.entities(),
-                            self.voxel_anims(),
-                            self.terrain_objects(),
-                            terrain,
-                            focus.target_kind(),
-                        )
+                        self.resolve_target_distance_endpoint(terrain, focus.target_kind())
                     });
                     match endpoint {
                         Some((to, foundation)) => {
@@ -217,7 +211,7 @@ impl Simulation {
                     }
                 } else {
                     if aggressive && entity.attack_target.target().is_some() {
-                        if !entity.seldom.tesla_charger.is_active() {
+                        if !entity.tesla_charger_active() {
                             continue;
                         }
                         //6EBDF3..6EBE0D recalls an automatic coil charger: the

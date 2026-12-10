@@ -14,6 +14,8 @@ use crate::sim::world::Simulation;
 
 impl Simulation {
     /// [`TeamRoster::team_join_member`] over this world.
+    /// Out of line: its owners would widen the follow-up applier's frame,
+    /// which the 2 MB Tag chain test bounds in unoptimized builds.
     #[inline(never)]
     pub fn team_join_member(
         &mut self,
@@ -52,6 +54,8 @@ impl Simulation {
     }
 
     /// [`TeamRoster::destroy_team`] over this world.
+    /// Out of line: its owners would widen the follow-up applier's frame,
+    /// which the 2 MB Tag chain test bounds in unoptimized builds.
     #[inline(never)]
     pub fn destroy_team(&mut self, team_id: u64, rules: &RuleSet) {
         TeamRoster::destroy_team(
@@ -67,6 +71,8 @@ impl Simulation {
     }
 
     /// [`TeamRoster::destroy_teams_of_type`] over this world.
+    /// Out of line: its owners would widen the follow-up applier's frame,
+    /// which the 2 MB Tag chain test bounds in unoptimized builds.
     #[inline(never)]
     pub fn destroy_teams_of_type(
         &mut self,
@@ -153,6 +159,8 @@ impl Simulation {
     }
 
     /// [`TeamRoster::team_add_member`] over this world.
+    /// Out of line: its owners would widen the follow-up applier's frame,
+    /// which the 2 MB Tag chain test bounds in unoptimized builds.
     #[inline(never)]
     pub fn team_add_member(
         &mut self,
@@ -219,7 +227,7 @@ impl Simulation {
 
     /// The frame's team step: every live team's update
     /// ([`Simulation::team_ai_pass`]), once the cell grid's object slots are
-    /// current.
+    /// current; then the batched scan answers no scan took are dropped.
     pub fn run_team_ai_pass(
         &mut self,
         rules: &RuleSet,
@@ -230,5 +238,6 @@ impl Simulation {
             .occupancy
             .sync_entity_slots(&self.substrate.entities);
         self.team_ai_pass(rules, registry, frame_effects);
+        crate::sim::world::finish_batched_scans(&mut self.scan_batch);
     }
 }

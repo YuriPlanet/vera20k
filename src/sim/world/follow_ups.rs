@@ -1229,6 +1229,29 @@ impl CallFollowUp {
 }
 
 impl CallFollowUps {
+    /// Leave a [`CallFollowUp::TeamAdd`] note: `id` joins `team` when the
+    /// notes apply.
+    pub fn team_add(&mut self, team: u64, id: u64) {
+        self.push(CallFollowUp::TeamAdd { team, id });
+    }
+
+    /// Leave a [`CallFollowUp::TeamJoin`] note: `id` joins `team` for the
+    /// TaskForce entry `slot` when the notes apply.
+    pub fn team_join(&mut self, team: u64, id: u64, constrained: bool, slot: usize) {
+        self.push(CallFollowUp::TeamJoin {
+            team,
+            id,
+            constrained,
+            slot,
+        });
+    }
+
+    /// Leave a [`CallFollowUp::DestroyTeam`] note: `team` is deleted when the
+    /// notes apply.
+    pub fn destroy_team(&mut self, team: u64) {
+        self.push(CallFollowUp::DestroyTeam { team });
+    }
+
     /// Leave `follow_up` for the world.
     pub(crate) fn push(&mut self, follow_up: CallFollowUp) {
         self.notes.push(follow_up);
@@ -1310,7 +1333,7 @@ impl CallFollowUps {
 
     /// How many wait: compared around a call, whether it left any.
     #[inline]
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.notes.len()
     }
 
