@@ -189,10 +189,18 @@ struct ModuleFacts {
     local_look: LocalLook,
     /// Captured only while the match has status templates.
     status: Option<StatusFacts>,
+    /// The live weapon slot an insignia's `WeaponN` selection reads.
+    current_weapon_number: i32,
+    /// A transport's cargo, which the passenger insignia and PipScale draw.
+    cargo: Option<Cargo>,
 }
 
 impl ModuleFacts {
     fn capture(entity: &GameEntity, at: &Capture<'_>, seen: Seen) -> Option<Box<Self>> {
+        let cargo = entity.passenger_role().cargo().map(|cargo| Cargo {
+            count: cargo.count(),
+            total_size: cargo.total_size(),
+        });
         let facts = Self {
             tint: entity.module_tint(),
             image: at
@@ -215,11 +223,15 @@ impl ModuleFacts {
                 .copied()
                 .unwrap_or_default(),
             status: at.status_amounts.then(|| StatusFacts::capture(entity, at)),
+            current_weapon_number: entity.current_weapon_number(),
+            cargo,
         };
         let plain = facts.tint.is_none()
             && facts.image.is_none()
             && facts.local_look == LocalLook::default()
-            && facts.status.is_none();
+            && facts.status.is_none()
+            && facts.current_weapon_number == 0
+            && facts.cargo.is_none();
         (!plain).then(|| Box::new(facts))
     }
 }
@@ -270,7 +282,6 @@ struct Answers {
     is_fully_deployed: bool,
     unit_deploying: bool,
     current_turret_index: i32,
-    current_weapon_number: i32,
     is_falling_down: bool,
     is_warped_out: bool,
     is_warping_in: bool,
@@ -308,7 +319,6 @@ impl Answers {
             is_fully_deployed: entity.is_fully_deployed(),
             unit_deploying: entity.unit_deploying(),
             current_turret_index: entity.current_turret_index(),
-            current_weapon_number: entity.current_weapon_number(),
             is_falling_down: entity.is_falling_down(),
             is_warped_out: entity.is_warped_out(),
             is_warping_in: entity.is_warping_in(),
@@ -940,7 +950,13 @@ impl ObjectRecord {
     }
 
     pub(crate) fn current_weapon_number(&self) -> i32 {
-        self.answers.current_weapon_number
+        self.module
+            .as_ref()
+            .map_or(0, |facts| facts.current_weapon_number)
+    }
+
+    pub(crate) fn cargo(&self) -> Option<&Cargo> {
+        self.module.as_ref().and_then(|facts| facts.cargo.as_ref())
     }
 
     pub(crate) fn is_falling_down(&self) -> bool {
@@ -1246,26 +1262,17 @@ impl Tether {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PassengerRole {
     inside_transport: bool,
-    cargo: Option<Cargo>,
 }
 
 impl PassengerRole {
     fn of(role: &crate::sim::passenger::PassengerRole) -> Self {
         Self {
             inside_transport: role.is_inside_transport(),
-            cargo: role.cargo().map(|cargo| Cargo {
-                count: cargo.count(),
-                total_size: cargo.total_size(),
-            }),
         }
     }
 
     pub(crate) fn is_inside_transport(&self) -> bool {
         self.inside_transport
-    }
-
-    pub(crate) fn cargo(&self) -> Option<&Cargo> {
-        self.cargo.as_ref()
     }
 }
 

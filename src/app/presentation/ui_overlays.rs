@@ -2201,7 +2201,7 @@ fn phobos_insignia_draw<'a>(
         .and_then(|index| usize::try_from(index).ok());
     let passengers = (object.passengers > 0)
         .then(|| {
-            let cargo = entity.passenger_role.cargo();
+            let cargo = entity.cargo();
             let index = if object.phobos_passengers_by_size {
                 cargo.map_or(0, crate::app::presentation::frame::Cargo::total_size)
             } else {
