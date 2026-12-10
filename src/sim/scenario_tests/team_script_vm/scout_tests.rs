@@ -1,5 +1,7 @@
 //! Script22 -> Map580BC0, using the process-current player's shroud.
 
+use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::rule_policy::RulePolicy;
 use crate::sim::movement::ground_pose::object_distance_to;

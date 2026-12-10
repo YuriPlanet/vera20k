@@ -31,6 +31,7 @@
 //!   (#2958), which its own test below checks;
 //! The dropped-as-bomb row includes the retained +8F passenger kill gate.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::refinery_dock_oracle_tests::{cell, world_with};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ini_parser::IniFile;

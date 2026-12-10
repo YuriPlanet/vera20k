@@ -1457,6 +1457,7 @@ pub(crate) mod driverless {
 
 #[cfg(all(test, tests_scenario))]
 mod retail_construction_tests {
+    use crate::sim::team_script_vm::passes::TeamRosterVm;
     use super::driverless::{load, load_session};
     use super::*;
     use crate::sim::rng::SimRng;

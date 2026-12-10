@@ -2,6 +2,7 @@
 //! Supplied prior state is shared with the existing Stop/action fixture;
 //! native outputs establish expected behavior, timers and complete RNG state.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use serde_json::Value;
 
 use super::{dispatch_foot_mission, infantry_automatic_guard_delay};

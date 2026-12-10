@@ -1,5 +1,7 @@
 //! Script13 -> Infantry521C60 -> shared Do_Action and Doing/Stage completion.
 
+use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::movement::infantry_action::foot_play_idle_animation;
 use crate::sim::movement::infantry_action::infantry_do_action;

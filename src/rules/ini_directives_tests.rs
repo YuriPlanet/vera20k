@@ -178,6 +178,57 @@ fn ini_directives_inheritance_fan_out_within_budget_copies_missing_keys() {
 }
 
 #[test]
+fn ini_directives_inherit_from_a_section_below_and_inside_an_included_file() {
+    // A parent may sit anywhere in the composed document, not only above the
+    // child, and an included file's own `$Inherits` expands too.
+    let expanded = expand(
+        "[$Include]\n0=child.ini\n[Child]\n$Inherits=Base\n",
+        &[("child.ini", "[Base]\nValue=base\n")],
+    );
+    assert!(expanded.diagnostics.is_empty());
+    assert_eq!(
+        text(&expanded.ini, "Child", "Value").as_deref(),
+        Some("base")
+    );
+    let below = expand("[Child]\n$Inherits=Base\n[Base]\nValue=base\n", &[]);
+    assert_eq!(text(&below.ini, "Child", "Value").as_deref(), Some("base"));
+}
+
+#[test]
+fn ini_directives_inheritance_prefers_the_left_parent() {
+    // `$Inherits=Left,Right`: a key both parents hold comes from the left one,
+    // and the right parent still supplies the keys only it holds.
+    let expanded = expand(
+        "[Child]\n$Inherits=Left,Right\n\
+         [Left]\nValue=left\n\
+         [Right]\nValue=right\nOnly=right\n",
+        &[],
+    );
+    assert!(expanded.diagnostics.is_empty());
+    assert_eq!(
+        text(&expanded.ini, "Child", "Value").as_deref(),
+        Some("left")
+    );
+    assert_eq!(
+        text(&expanded.ini, "Child", "Only").as_deref(),
+        Some("right")
+    );
+}
+
+#[test]
+fn ini_directives_inheritance_resolves_parents_like_the_native_crc() {
+    // Phobos reads a parent through the CRC lookup, which ignores case; the
+    // compatibility projection's exact map must behave the same. Empty list
+    // items are not sections and produce no diagnostic.
+    let expanded = expand("[Child]\n$Inherits=,base,\n[Base]\nValue=base\n", &[]);
+    assert!(expanded.diagnostics.is_empty());
+    assert_eq!(
+        text(&expanded.ini, "Child", "Value").as_deref(),
+        Some("base")
+    );
+}
+
+#[test]
 fn ini_directives_probe_vfs_sources_and_immutable_consumed_snapshots() {
     use crate::rules::retail_sources::select_ini_with_options;
     use crate::test_fixture::TestDirectory;
@@ -223,4 +274,58 @@ fn ini_directives_production_child_changes_effective_hash_and_survives_restore()
     let restored: IniFile = crate::util::save_codec::deserialize(&saved).unwrap();
     assert_eq!(text(&restored, "Unit", "Value").as_deref(), Some("a"));
     assert_eq!(a.ini.content_hash(), restored.content_hash());
+}
+
+/// The directives' switch is the document's own data, not the build's Phobos
+/// capability, so this scenario must hold in a `phobos` capability build too.
+#[test]
+fn ini_directives_every_build_expands_phobos_data_without_the_capability() {
+    use crate::rules::retail_sources::select_ini;
+    use crate::test_fixture::TestDirectory;
+
+    let dir = TestDirectory::new("ini-directives-every-build");
+    dir.write(
+        "root.ini",
+        b"[$Include]\n0=child.ini\n\
+          [Child]\nOwn=root\n$Inherits=Base\n\
+          [Base]\nInherited=parent\n",
+    );
+    dir.write("child.ini", b"[Included]\nValue=child\n");
+    // A loose game ships no `ares.mix`, so it reads the stock way; the
+    // document's `[$Include]` and `$Inherits=` still expand.
+    let assets = crate::assets::asset_manager::AssetManager::from_loose_root_for_test(dir.path());
+    let selected = select_ini(&assets, "root.ini").expect("directive root");
+    assert!(selected.directive_diagnostics.is_empty());
+    assert_eq!(selected.included_sources.len(), 1);
+    // `[$Include]` merged the child, and `$Inherits=` copied the parent into
+    // the child in the same read.
+    assert_eq!(
+        text(&selected.ini, "Included", "Value").as_deref(),
+        Some("child")
+    );
+    assert_eq!(
+        text(&selected.ini, "Child", "Inherited").as_deref(),
+        Some("parent")
+    );
+    assert_eq!(text(&selected.ini, "Child", "Own").as_deref(), Some("root"));
+}
+
+#[test]
+fn ini_directives_every_build_leaves_a_plain_document_unchanged() {
+    use crate::rules::ares_switch::read_ares_way;
+    use crate::rules::retail_sources::select_ini;
+    use crate::test_fixture::TestDirectory;
+
+    let root = "[Unit]\nValue=1\n[Unit]\nValue=2\n";
+    let dir = TestDirectory::new("ini-directives-plain");
+    dir.write("root.ini", root.as_bytes());
+    let assets = crate::assets::asset_manager::AssetManager::from_loose_root_for_test(dir.path());
+    let selected = select_ini(&assets, "root.ini").expect("plain root");
+    assert!(selected.directive_diagnostics.is_empty());
+    assert!(selected.included_sources.is_empty());
+    let _ares = read_ares_way(false);
+    assert_eq!(
+        selected.ini.content_hash(),
+        IniFile::from_str(root).content_hash()
+    );
 }

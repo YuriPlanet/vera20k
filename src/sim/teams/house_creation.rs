@@ -35,6 +35,12 @@ impl HouseTeamCreation {
         self.ratio = value;
     }
 
+    /// [`Self::set_trigger_ratio`] for a fixture's house.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_trigger_ratio_for_test(&mut self, value: i32) {
+        self.set_trigger_ratio(value)
+    }
+
     /// House ReadScenarioINI500D0D..500D25 uses the existing ratio as default;
     /// its temporary team timer is then overwritten by outer SetDifficulty.
     pub(crate) fn read_scenario_ratio(&mut self, section: &crate::rules::ini_parser::IniSection) {

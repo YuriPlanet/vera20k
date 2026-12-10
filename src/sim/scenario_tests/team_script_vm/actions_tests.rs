@@ -2,6 +2,13 @@
 //! the building actions 46 and 47, and for a member leaving its team inside
 //! an object-placement scope.
 
+use crate::sim::team_script_vm::passes::SimTeamTransport;
+use crate::sim::team_script_vm::passes::SimTeamActions;
+use crate::sim::team_script_vm::passes::SimTeamCoordinateMove;
+use crate::sim::team_script_vm::passes::SimTeamMembership;
+use crate::sim::team_script_vm::passes::SimTeamPhobosAttack;
+use crate::sim::team_script_vm::passes::SimTeamPhobosMove;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::rule_policy::RulePolicy;

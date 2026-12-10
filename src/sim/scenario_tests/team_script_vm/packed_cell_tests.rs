@@ -1,5 +1,7 @@
 //! Script4/6E95B3 through parsed Trigger4, recruitment and ordinary movement.
 
+use crate::sim::team_script_vm::passes::SimTeamAi;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::headless_scenario::{HeadlessScenario, battle_session, load_session};
 use crate::rules::ini_parser::IniFile;

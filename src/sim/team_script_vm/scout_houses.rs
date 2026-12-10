@@ -1,5 +1,7 @@
 //! Original gamemd.exe TeamClass::Script_Scout006EE800 (script action48).
 
+use crate::sim::team_script_vm::passes::SimTeamCoordinateMove;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::{FrameEffects, NearbyArgs, NearbyFootprint, PassabilityArgs, RuleSet, Simulation};
 use crate::rules::locomotor_type::MovementZone;
 use crate::rules::overlay_types::OverlayTypeRegistry;
@@ -9,12 +11,23 @@ use crate::sim::movement::ground_pose::position_world_coord;
 use crate::sim::team_script_vm::actions::canonical_team_cell;
 use crate::sim::team_script_vm::actions::team_leader;
 
-impl Simulation {
+/// The scout-houses action over the world.
+pub(crate) trait SimTeamScoutHouses {
+    fn team_action_scout_houses(
+        &mut self,
+        team_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        effects: &mut FrameEffects<'_>,
+    );
+}
+
+impl SimTeamScoutHouses for Simulation {
     /// 6EE81D..6EEAB7 chooses an unmarked House and one of its buildings;
     /// 6EEAF6..6EEB8D marks it after the leader stops moving. The action
     /// ignores both its argument and new-step flag. No private timer/detach;
     /// CoordinateMove/AssignMissionTarget retain their shared side effects.
-    pub(super) fn team_action_scout_houses(
+    fn team_action_scout_houses(
         &mut self,
         team_id: u64,
         rules: &RuleSet,

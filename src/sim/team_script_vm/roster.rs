@@ -728,31 +728,44 @@ impl TeamRoster for TeamScriptVm {
     }
 }
 
-impl dyn TeamRoster {
-    /// The team scripts in the world's box, for the team scripts' own code
-    /// (the `team_script_vm_handle_stays_with_the_team_scripts` guard).
-    pub(crate) fn vm(&self) -> &TeamScriptVm {
+/// The team scripts in the world's box, for the team scripts' own code
+/// (the `team_script_vm_handle_stays_with_the_team_scripts` guard).
+pub(crate) trait TeamRosterVm {
+    fn vm(&self) -> &TeamScriptVm;
+
+    /// See [`Self::vm`].
+    fn vm_mut(&mut self) -> &mut TeamScriptVm;
+}
+
+impl TeamRosterVm for dyn TeamRoster {
+    fn vm(&self) -> &TeamScriptVm {
         self.as_any()
             .downcast_ref()
             .expect("the team scripts are this world's teams")
     }
 
-    /// See [`Self::vm`].
-    pub(crate) fn vm_mut(&mut self) -> &mut TeamScriptVm {
+    fn vm_mut(&mut self) -> &mut TeamScriptVm {
         self.as_any_mut()
             .downcast_mut()
             .expect("the team scripts are this world's teams")
     }
+}
 
-    /// [`Self::vm`] for another crate's tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn vm_for_test(&self) -> &TeamScriptVm {
+/// [`TeamRosterVm`] for another crate's tests.
+#[cfg(any(test, feature = "test-support"))]
+pub trait TeamRosterVmForTest {
+    fn vm_for_test(&self) -> &TeamScriptVm;
+
+    fn vm_mut_for_test(&mut self) -> &mut TeamScriptVm;
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl TeamRosterVmForTest for dyn TeamRoster {
+    fn vm_for_test(&self) -> &TeamScriptVm {
         self.vm()
     }
 
-    /// [`Self::vm_mut`] for another crate's tests.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn vm_mut_for_test(&mut self) -> &mut TeamScriptVm {
+    fn vm_mut_for_test(&mut self) -> &mut TeamScriptVm {
         self.vm_mut()
     }
 }

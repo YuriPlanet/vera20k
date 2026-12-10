@@ -194,6 +194,14 @@ jobs:
     name: build (${{ matrix.target }})
     needs: prepare
     runs-on: ${{ matrix.os }}
+    # Linux builds in the container its matrix entry names; the others name
+    # none and build on the runner itself.
+    container:
+      image: ${{ matrix.container }}
+      env:
+        # setup-python's own folder for Python: the runner lends a container
+        # its host's tool cache, whose Pythons need the host's newer glibc.
+        AGENT_TOOLSDIRECTORY: /opt/hostedtoolcache
     # Two full shipping passes and the gameplay that trains this native target.
     timeout-minutes: 240
     strategy:
@@ -205,19 +213,25 @@ jobs:
             rust-target: x86_64-pc-windows-msvc
             program: vera20k.exe
             lto: fat
-          # The oldest supported Ubuntu runner, so the build also runs on
-          # distributions with an older glibc.
-          - os: ubuntu-22.04
+          # Built in Ubuntu 22.04, so the game needs no glibc newer than its
+          # 2.35 and runs on Ubuntu 22.04, Debian 12 and other distributions
+          # with a glibc older than the runner's. GitHub retires its 22.04
+          # runners in April 2027 (actions/runner-images#14254), so 22.04 is a
+          # container on a newer runner, its image pinned by digest like the
+          # actions; refresh it with them.
+          - os: ubuntu-24.04
+            container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
             target: linux-x64
             rust-target: x86_64-unknown-linux-gnu
             program: vera20k
             lto: fat
           # 64-bit ARM Linux, such as a Raspberry Pi 5 or Asahi Linux on an
-          # Apple Silicon Mac, on the oldest supported Ubuntu ARM runner for
-          # the same reason. Use thin LTO (with codegen-units = 1 and full PGO)
+          # Apple Silicon Mac, built in the same Ubuntu 22.04 for the same
+          # reason. Use thin LTO (with codegen-units = 1 and full PGO)
           # to keep the instrumented pass within the 16 GiB hosted runner's
           # memory limit (fat LTO hit exit 143 / runner shutdown on 48075671502).
-          - os: ubuntu-22.04-arm
+          - os: ubuntu-24.04-arm
+            container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
             target: linux-arm64
             rust-target: aarch64-unknown-linux-gnu
             program: vera20k
@@ -239,6 +253,25 @@ jobs:
             program: vera20k
             lto: fat
     steps:
+      # The container holds little more than apt, so it gets what the build
+      # used from the 22.04 runner: Git, without which the checkout fetches
+      # files but no repository; curl for rustup and the AppImage tools; a C
+      # compiler for the game's C libraries; the libraries GitHub's Python
+      # build links (actions/python-versions), OpenSSL among them for the
+      # retail data download; the game's ALSA library and pkg-config; and
+      # file and desktop-file-validate, which appimagetool refuses to start
+      # without.
+      - name: Set up the Ubuntu 22.04 container
+        if: matrix.container
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get -o Acquire::Retries=3 update
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            git ca-certificates curl build-essential \
+            libbz2-1.0 libffi8 libgdbm-compat4 libgdbm6 liblzma5 libncursesw6 \
+            libreadline8 libsqlite3-0 libssl3 libuuid1 zlib1g \
+            libasound2-dev pkg-config file desktop-file-utils
       # The program embeds text files (shaders, the capture contract); keep
       # their LF bytes instead of the Windows runner's CRLF checkout.
       - name: Check out with LF line endings
@@ -265,12 +298,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-targets: false
-      # The AppImage step also needs desktop-file-validate.
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config desktop-file-utils
       - name: Install Inno Setup 7.1.0
         if: runner.os == 'Windows'
         shell: pwsh
@@ -681,6 +708,8 @@ jobs:
       - name: Test the Linux AppImage
         if: runner.os == 'Linux'
         timeout-minutes: 10
+        # In a container a step runs sh unless it names a shell.
+        shell: bash
         env:
           NAME: ${{ steps.package.outputs.name }}
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -693,6 +722,11 @@ jobs:
           root="$work/squashfs-root"
           test "$(readlink "$root/AppRun")" = usr/bin/vera20k
           cmp "$root/usr/bin/vera20k" dist/pgo-optimized/vera20k
+          # Built in Ubuntu 22.04 (the matrix), the program needs no glibc
+          # newer than that system's 2.35: raising it drops players.
+          glibc="$(objdump -T "$root/usr/bin/vera20k" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -uV | tail -n 1)"
+          test "$(printf '%s\n' "$glibc" GLIBC_2.35 | sort -V | tail -n 1)" = GLIBC_2.35 \
+            || { echo "the program needs $glibc, newer than Ubuntu 22.04's 2.35" >&2; exit 1; }
           map=Arctic_Circle_16_Ice_Passages.map
           cmp "data/Maps/$map" "$root/usr/share/vera20k/Maps/$map"
           for file in vera_ice.mix vera_ice_tiles.ini; do
@@ -717,7 +751,7 @@ jobs:
           line=$(grep -oE 'Multiplayer build: [0-9]+\.[0-9]+\.[0-9]+:[0-9a-f]{64}$' "$data/logs/ra2.log" | head -n 1 || true)
           [[ $line == "Multiplayer build: $VERSION:"* ]] \
             || { echo 'the log names no multiplayer build of this version' >&2; exit 1; }
-          echo 'Linux AppImage: complete, and starting in its data folder.'
+          echo "Linux AppImage: complete, needing glibc ${glibc#GLIBC_} or later, and starting in its data folder."
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ runner.os == 'macOS' && format('{0}-unsigned', matrix.target) || matrix.target }}
@@ -810,10 +844,12 @@ jobs:
           - os: windows-latest
             target: windows-x64
             program: vera20k.exe
-          - os: ubuntu-22.04
+          # On the runner, not in the build's Ubuntu 22.04: these programs are
+          # never shipped, and the update test runs them on this same Ubuntu.
+          - os: ubuntu-24.04
             target: linux-x64
             program: vera20k
-          - os: ubuntu-22.04-arm
+          - os: ubuntu-24.04-arm
             target: linux-arm64
             program: vera20k
           - os: macos-15
@@ -836,11 +872,12 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.rust-target }}
-      # The Intel Mac leg adds its target to the cache key: rust-cache keys on
-      # the runner's OS and CPU, which both Mac legs share.
+      # Keyed by runner image and target: rust-cache keys on the OS family and
+      # CPU alone, which both Mac legs share, and build scripts compiled on a
+      # newer Ubuntu cannot run on an older one (the test job).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.rust-target }}
+          key: ${{ matrix.os }}-${{ matrix.target }}
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
@@ -974,10 +1011,14 @@ jobs:
           - os: windows-latest
             target: windows-x64
             program: vera20k.exe
-          - os: ubuntu-22.04
+          # The update-programs job's Ubuntu, whose glibc its programs need.
+          # On 22.04 itself, the shipped program only starts with -h, in the
+          # build's container: that checks what it links (glibc, ALSA), not
+          # the window, Vulkan and FUSE libraries it uses at run time.
+          - os: ubuntu-24.04
             target: linux-x64
             program: vera20k
-          - os: ubuntu-22.04-arm
+          - os: ubuntu-24.04-arm
             target: linux-arm64
             program: vera20k
           - os: macos-15

@@ -2,6 +2,7 @@
 //! refused, projectile and spawn pointers resolve atomically, terrain
 //! targets keep their identity, and process dummies stay unserialized.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::snapshot::saved_ids::{SavedIdError, check_saved_interned_ids};
 use crate::sim::world::effective_shared_cell_dummy;

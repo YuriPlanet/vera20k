@@ -1138,3 +1138,21 @@ impl Simulation {
 #[cfg(all(test, tests_sim_p_s))]
 #[path = "powered_unit_tests.rs"]
 mod tests;
+
+#[cfg(any(test, feature = "test-support"))]
+impl Simulation {
+    /// [`Self::techno_deactivate`] outside the frame that would call it.
+    pub fn techno_deactivate_for_test(
+        &mut self,
+        id: u64,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    ) {
+        self.techno_deactivate(id, rules, effects);
+    }
+
+    /// [`Self::techno_reactivate`] outside the frame that would call it.
+    pub fn techno_reactivate_for_test(&mut self, id: u64, rules: &RuleSet) {
+        self.techno_reactivate(id, rules)
+    }
+}

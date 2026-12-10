@@ -36,6 +36,7 @@
 //! that TeamTypeClass::Can_Recruit admits (the membership owner). The later
 //! TeamClass recruitment, script execution and cleanup keep their existing owners.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::world::FrameEffects;
 
 use crate::map::entities::EntityCategory;

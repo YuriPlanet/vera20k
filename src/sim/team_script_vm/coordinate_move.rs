@@ -1,10 +1,32 @@
 //! A team's move to its target: `TeamClass::Coordinate_Move` and the
 //! leader's quarry threat the script actions ask for.
 
+use crate::sim::team_script_vm::passes::SimTeamAi;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::components::DriveCoord;
 
-impl Simulation {
+/// A team's coordinated move over the world.
+pub(crate) trait SimTeamCoordinateMove {
+    fn team_coordinate_move(
+        &mut self,
+        team_id: u64,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_quarry_threat(
+        &mut self,
+        team_id: u64,
+        leader: u64,
+        quarry: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+    ) -> Option<crate::sim::combat::TargetKind>;
+}
+
+impl SimTeamCoordinateMove for Simulation {
     /// `Coordinate_Move @ 0x006EBAD0`: moves the team to its move target
     /// (falling back to its mission target; nothing without either). Each
     /// live member not yet joined joins or heads for the centre as in
@@ -26,7 +48,7 @@ impl Simulation {
     /// `Lagging_Units @ 0x006EBF50` is not consulted: it answers false
     /// unless `+0x7C` is set, which only `0x006EC119` would do, from no
     /// reachable path.
-    pub fn team_coordinate_move(
+    fn team_coordinate_move(
         &mut self,
         team_id: u64,
         rules: &RuleSet,
@@ -330,14 +352,12 @@ impl Simulation {
             .vm_mut()
             .restore_member_ids(members);
     }
-}
 
-impl Simulation {
     /// The leader's `Greatest_Threat` (vt+0x3C4) for a script argument's
     /// quarry, as actions 0 and 57 call it (`0x006ED120..0x006ED15E`,
     /// `0x006F0210..0x006F0253`), around a copy of the leader's Location
     /// with [`team_quarry_mission`].
-    pub(in crate::sim::team_script_vm) fn team_quarry_threat(
+    fn team_quarry_threat(
         &mut self,
         team_id: u64,
         leader: u64,

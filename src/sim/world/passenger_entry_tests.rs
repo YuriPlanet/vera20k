@@ -68,14 +68,7 @@ fn a_carrier_in_a_team_turns_infantry_away() {
     };
     assert_eq!(action(&sim, gi), Some(EntryClickAction::Enter));
     assert_eq!(action(&sim, tank), Some(EntryClickAction::NoEnter));
-    crate::sim::team_script_vm::join_team_for_test(
-        &sim.substrate.entities,
-        &mut sim.interner,
-        sim.team_script_vm.vm_mut(),
-        &[ifv],
-        false,
-        false,
-    );
+    crate::sim::team_script_vm::join_team_for_test(&mut sim, &[ifv], false, false);
     assert_eq!(action(&sim, gi), Some(EntryClickAction::NoEnter));
     assert_eq!(action(&sim, tank), Some(EntryClickAction::NoEnter));
 }

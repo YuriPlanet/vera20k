@@ -212,13 +212,13 @@ impl InfantryRuntime {
 
     /// Install a fixture's fear.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_fear_level_for_test(&mut self, fear: u16) {
+    pub fn set_fear_level_for_test(&mut self, fear: u16) {
         self.fear_level = fear;
     }
 
     /// Install a fixture's stance.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_is_prone_for_test(&mut self, prone: bool) {
+    pub fn set_is_prone_for_test(&mut self, prone: bool) {
         self.is_prone = prone;
     }
 

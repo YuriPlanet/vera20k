@@ -1,8 +1,74 @@
 //! Attack actions 0, 1, 15, 46, 47 and 59, plus `Coordinate_Attack`.
 
+use crate::sim::team_script_vm::passes::SimTeamAi;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 
-impl Simulation {
+/// The attack and spy actions over the world.
+pub(crate) trait SimTeamAttack {
+    fn team_action_attack_waypoint(
+        &mut self,
+        team_id: u64,
+        waypoint: i32,
+        first: bool,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_spy_waypoint(
+        &mut self,
+        team_id: u64,
+        waypoint: i32,
+        first: bool,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_attack_waypoint_building(
+        &mut self,
+        team_id: u64,
+        waypoint: i32,
+        first: bool,
+        rules: &RuleSet,
+        effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_attack_quarry(
+        &mut self,
+        team_id: u64,
+        quarry: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_attack_enemy_building(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        first: bool,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_action_move_to_enemy_building(
+        &mut self,
+        team_id: u64,
+        argument: i32,
+        rules: &RuleSet,
+        registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+
+    fn team_coordinate_attack(
+        &mut self,
+        team_id: u64,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+    );
+}
+
+impl SimTeamAttack for Simulation {
     /// Script1 / Team6EC9A0, dispatched at6E9605 in the supported retail
     /// gamemd. On the first visit, Scenario68BCE0 resolves the waypoint to
     /// its canonical Cell; Cell47C5A0 may replace it with a blocking object.
@@ -16,7 +82,7 @@ impl Simulation {
     /// Cell47C5A0's Terrain result retains the same Object identity as a
     /// Techno, so PointerExpired6EAE97..6EAEA4 clears it after destruction.
     /// Retained Dummy Cell identity remains a separate TeamTarget residual.
-    pub(super) fn team_action_attack_waypoint(
+    fn team_action_attack_waypoint(
         &mut self,
         team_id: u64,
         waypoint: i32,
@@ -70,7 +136,7 @@ impl Simulation {
     /// retain that Object; PointerExpired leaves NULL, which advances without
     /// another waypoint query. No outer ammo gate, RNG, timer or detach here.
     /// The shared CoordinateAttack owns Infiltrate infantry's Capture order.
-    pub(super) fn team_action_spy_waypoint(
+    fn team_action_spy_waypoint(
         &mut self,
         team_id: u64,
         waypoint: i32,
@@ -125,45 +191,7 @@ impl Simulation {
         }
         self.team_coordinate_attack(team_id, rules, effects);
     }
-}
 
-/// Shared Scenario68BCE0 -> Cell47C5A0 selection for Script1 and59.
-/// Structural bridge bit100 selects the native bridge blocker list;
-/// each action owns its distinct admission of the returned object.
-fn team_waypoint_blocker(
-    occupancy: &OccupancyGrid,
-    entities: &EntityStore,
-    terrain_objects: &TerrainObjectStore,
-    session: &ScenarioSession,
-    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
-    waypoint: i32,
-) -> Option<(TeamTarget, Option<BlockingObject>)> {
-    let cell = session.waypoint_cell(waypoint)?;
-    let target = canonical_team_cell(resolved_terrain, cell);
-    let TeamTarget::Cell { x, y } = target else {
-        unreachable!("canonical_team_cell returns a Cell target")
-    };
-    let layer = resolved_terrain.map_or(MovementLayer::Ground, |terrain| {
-        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
-        if cells.flags(cells.lookup(cell)) & 0x100 != 0 {
-            MovementLayer::Bridge
-        } else {
-            MovementLayer::Ground
-        }
-    });
-    Some((
-        target,
-        find_blocking_object(
-            occupancy,
-            entities,
-            terrain_objects,
-            (x as u16, y as u16),
-            layer,
-        ),
-    ))
-}
-
-impl Simulation {
     /// Script59 / Team6ECA70, distinct from Script1: the first waypoint
     /// query admits only a BuildingRTTI6 returned by shared Cell47C5A0.
     /// Empty ground, terrain and another Foot finish the action. Subsequent
@@ -172,7 +200,7 @@ impl Simulation {
     /// otherwise AssignMissionTarget(NULL) and +80 advance, in that order.
     /// Steam gamemd, original6ECA70..6ECB45 instructions and
     /// team_attack_waypoint_building's bounded control corpus.
-    pub(super) fn team_action_attack_waypoint_building(
+    fn team_action_attack_waypoint_building(
         &mut self,
         team_id: u64,
         waypoint: i32,
@@ -231,7 +259,7 @@ impl Simulation {
     /// has no mission target, or when every member carries ammunition
     /// (`Ammo=` above 0) and has none left; either way the team then attacks
     /// ([`Self::team_coordinate_attack`]).
-    pub(super) fn team_action_attack_quarry(
+    fn team_action_attack_quarry(
         &mut self,
         team_id: u64,
         quarry: i32,
@@ -276,33 +304,7 @@ impl Simulation {
         }
         self.team_coordinate_attack(team_id, rules, frame_effects);
     }
-}
 
-/// Every member carries ammunition (`Ammo=` above 0, type `+0x684`) and
-/// has none left (`+0x2FC`, [`member_ammo`]), as a team without members
-/// does. Actions 0 (`0x006ED17C..0x006ED19A`), 1
-/// (`0x006ECA11..0x006ECA3E`),59 (`0x006ECAF6..0x006ECB1A`) and46
-/// (`0x006EE396..0x006EE3BC`) walk the members from the first and stop
-/// attacking only then.
-fn team_out_of_ammo(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    teams: &TeamScriptVm,
-    team_id: u64,
-    rules: &RuleSet,
-) -> bool {
-    teams.teams.get(&team_id).is_none_or(|team| {
-        team.members().all(|member| {
-            entities.get(member).is_some_and(|entity| {
-                interner
-                    .object_type(entity.type_ref(), rules)
-                    .is_some_and(|object| object.ammo > 0 && member_ammo(entity, object) <= 0)
-            })
-        })
-    })
-}
-
-impl Simulation {
     /// Script action 46 (`0x006EE310`), attack enemy building: on its first
     /// frame a team with no mission target and a member takes as one the
     /// building [`Self::team_find_target_building`] picks for its first
@@ -324,7 +326,7 @@ impl Simulation {
     /// retarget (`0x006E9050`): the hit queues Hunt (`0x00518BF2`),
     /// Mission_Hunt's engineer arm sends it in on Capture, and
     /// `Coordinate_Attack` leaves a member on Capture.
-    pub(super) fn team_action_attack_enemy_building(
+    fn team_action_attack_enemy_building(
         &mut self,
         team_id: u64,
         argument: i32,
@@ -391,7 +393,7 @@ impl Simulation {
     /// ([`Self::team_building_approach_cell`]), or none. A team with a member
     /// that is still without one finishes the action. Either way the team
     /// moves ([`Self::team_coordinate_move`]).
-    pub(super) fn team_action_move_to_enemy_building(
+    fn team_action_move_to_enemy_building(
         &mut self,
         team_id: u64,
         argument: i32,
@@ -454,9 +456,7 @@ impl Simulation {
         }
         self.team_coordinate_move(team_id, rules, registry, frame_effects);
     }
-}
 
-impl Simulation {
     /// `Coordinate_Attack @ 0x006EB490`: the team attacks its move target,
     /// which falls back to its mission target. A cell target, for a team
     /// whose leader is not an aircraft, gives way to the object blocking the
@@ -475,7 +475,7 @@ impl Simulation {
     /// with a primary weapon and no ammunition, or, for a `Droppod=` team, a
     /// member in limbo. game.exe (`0x006B9BB0`) has neither the leader check
     /// nor the `Droppod=` limbo test.
-    pub(super) fn team_coordinate_attack(
+    fn team_coordinate_attack(
         &mut self,
         team_id: u64,
         rules: &RuleSet,
@@ -669,4 +669,64 @@ impl Simulation {
             .vm_mut()
             .restore_member_ids(members);
     }
+}
+
+/// Shared Scenario68BCE0 -> Cell47C5A0 selection for Script1 and59.
+/// Structural bridge bit100 selects the native bridge blocker list;
+/// each action owns its distinct admission of the returned object.
+fn team_waypoint_blocker(
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    terrain_objects: &TerrainObjectStore,
+    session: &ScenarioSession,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+    waypoint: i32,
+) -> Option<(TeamTarget, Option<BlockingObject>)> {
+    let cell = session.waypoint_cell(waypoint)?;
+    let target = canonical_team_cell(resolved_terrain, cell);
+    let TeamTarget::Cell { x, y } = target else {
+        unreachable!("canonical_team_cell returns a Cell target")
+    };
+    let layer = resolved_terrain.map_or(MovementLayer::Ground, |terrain| {
+        let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(terrain);
+        if cells.flags(cells.lookup(cell)) & 0x100 != 0 {
+            MovementLayer::Bridge
+        } else {
+            MovementLayer::Ground
+        }
+    });
+    Some((
+        target,
+        find_blocking_object(
+            occupancy,
+            entities,
+            terrain_objects,
+            (x as u16, y as u16),
+            layer,
+        ),
+    ))
+}
+
+/// Every member carries ammunition (`Ammo=` above 0, type `+0x684`) and
+/// has none left (`+0x2FC`, [`member_ammo`]), as a team without members
+/// does. Actions 0 (`0x006ED17C..0x006ED19A`), 1
+/// (`0x006ECA11..0x006ECA3E`),59 (`0x006ECAF6..0x006ECB1A`) and46
+/// (`0x006EE396..0x006EE3BC`) walk the members from the first and stop
+/// attacking only then.
+fn team_out_of_ammo(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    teams: &TeamScriptVm,
+    team_id: u64,
+    rules: &RuleSet,
+) -> bool {
+    teams.teams.get(&team_id).is_none_or(|team| {
+        team.members().all(|member| {
+            entities.get(member).is_some_and(|entity| {
+                interner
+                    .object_type(entity.type_ref(), rules)
+                    .is_some_and(|object| object.ammo > 0 && member_ammo(entity, object) <= 0)
+            })
+        })
+    })
 }

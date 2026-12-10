@@ -6,6 +6,7 @@
 
 use crate::headless_scenario::{HeadlessScenario, SIM_TICK_MS, battle_session, load_session};
 use crate::sim::world::Simulation;
+use crate::sim::team_script_vm::TeamRosterVmForTest;
 
 /// XMP03T4 with the local house idle and three computer houses: Russia
 /// (Hard), Yuri (Normal) and France (Easy). Returns the computer houses.

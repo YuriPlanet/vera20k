@@ -2,6 +2,7 @@
 //! planning and defense, waves, game end and result flags, lighting,
 //! difficulty and extra registered Houses.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::sim::teams::suspend_teams_for_base_defense;
 use crate::sim::world::flag_house_to_die;

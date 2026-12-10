@@ -2291,7 +2291,7 @@ impl GameEntity {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn take_cloak(&mut self) -> Option<Box<CloakRuntime>> {
+    pub fn take_cloak_for_test(&mut self) -> Option<Box<CloakRuntime>> {
         let _ = self.note_names();
         self.cloak.take()
     }
@@ -2440,7 +2440,7 @@ impl GameEntity {
         self.mark_nominal_survivor();
     }
 
-    pub(crate) fn set_native_unique_id_for_test(&mut self, native_unique_id: i32) {
+    pub fn set_native_unique_id_for_test(&mut self, native_unique_id: i32) {
         self.seldom.native_unique_id = native_unique_id;
     }
 
@@ -3785,5 +3785,36 @@ mod legacy_manager_cache {
         fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
             Ok(None)
         }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl GameEntity {
+    /// The infantry state (fear, prone) a fixture reads.
+    pub fn infantry_for_test(&self) -> Option<crate::sim::infantry::InfantryRuntime> {
+        self.infantry
+    }
+
+    /// The infantry state a fixture stages.
+    pub fn infantry_mut_for_test(&mut self) -> Option<&mut crate::sim::infantry::InfantryRuntime> {
+        self.infantry.as_mut()
+    }
+
+    /// The scenario line's two recruitment bytes, as the authored object's
+    /// construction stores them.
+    pub fn author_recruitable_for_test(&mut self, recruitable_a: bool, recruitable_b: bool) {
+        self.seldom
+            .base_defense_response
+            .author_recruitable(recruitable_a, recruitable_b)
+    }
+
+    /// The spotlight this carrier keeps, if any.
+    pub fn building_light_for_test(&self) -> Option<u64> {
+        self.building.building_light.light()
+    }
+
+    /// [`Self::firepower_multiplier`] for a fixture's assertion.
+    pub fn firepower_multiplier_for_test(&self) -> crate::util::native_x87::NativeF64Bits {
+        self.firepower_multiplier()
     }
 }

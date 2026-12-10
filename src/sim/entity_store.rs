@@ -1352,7 +1352,7 @@ impl EntityStore {
     /// How many lookups by id the store has answered, and how many of them
     /// through the id index rather than the focused slot (test builds only).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn lookups(&self) -> (u64, u64) {
+    pub fn lookups_for_test(&self) -> (u64, u64) {
         let count = |counter: &std::sync::atomic::AtomicU64| {
             counter.load(std::sync::atomic::Ordering::Relaxed)
         };

@@ -1,4 +1,5 @@
 //! Trigger controls through the shared House activation and ordinary team owners.
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::rule_policy::RulePolicy;
 use crate::sim::house_state::HouseAiActivationLatches;

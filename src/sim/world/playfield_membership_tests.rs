@@ -1,6 +1,7 @@
 //! Foot4DA63B..670 admits a BalloonHover actor before Process, using the
 //! retained physical Cell. Cruise does not substitute a PerCell callback.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::map::map_file::MapFile;
 use crate::rules::ini_parser::IniFile;

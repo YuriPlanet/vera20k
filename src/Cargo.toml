@@ -1,6 +1,6 @@
 [package]
 name = "vera20k-core"
-version = "0.4.8"
+version = "0.4.9"
 edition = "2024"
 license.workspace = true
 description = "VERA20k's GPU-free engine facade and standalone binaries, re-exporting its layered crates"

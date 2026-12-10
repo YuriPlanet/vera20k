@@ -1128,6 +1128,51 @@ pub fn light_building_for_test(
 }
 
 impl Simulation {
+    /// One object's Ares attachment update
+    /// ([`crate::sim::game_entity::update_ares_attach_effects`]) outside its
+    /// AI visit.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn update_ares_attach_effects_for_test(&mut self, id: u64, rules: &RuleSet) {
+        crate::sim::game_entity::update_ares_attach_effects(
+            self.object_placement_scope.depth(),
+            &mut self.substrate,
+            &mut self.interner,
+            &self.building_upgrade_art_names,
+            &mut self.terrain_objects,
+            &self.ore_growth_config,
+            &mut self.ore_growth_state,
+            &self.session,
+            &mut self.scenario_rng,
+            &mut self.native_unique_ids,
+            &mut self.fog,
+            &mut self.lifecycle_test_events,
+            &mut self.sound_events,
+            &mut self.projectiles,
+            &mut self.waves,
+            &mut self.expiry_listeners,
+            &mut self.map.resolved_terrain,
+            &self.map.shared_cell_dummy,
+            &mut self.map.overlay_grid,
+            &mut self.map.smudge_grid,
+            &mut self.dirty_cells,
+            &self.power_states,
+            &mut self.alpha_shapes,
+            id,
+            rules,
+        )
+    }
+
+    /// The ore growth rules and per-cell state a fixture's field starts from.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_ore_growth_for_test(
+        &mut self,
+        config: crate::sim::ore_growth::OreGrowthConfig,
+        state: crate::sim::ore_growth::OreGrowthState,
+    ) {
+        self.ore_growth_config = config;
+        self.ore_growth_state = state;
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn initialize_campaign_current_house_for_test(
         &mut self,

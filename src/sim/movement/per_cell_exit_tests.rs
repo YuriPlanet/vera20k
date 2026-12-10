@@ -1,6 +1,7 @@
 //! Foot PerCell4D8D67..4D8DA4: a promoted mobile outside the playfield
 //! asks its class IsLeavingMap before UnInit, then skips the Techno tail.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::team_ai_ini::TeamAiDefinitionSource;
 use crate::sim::combat::TargetKind;
