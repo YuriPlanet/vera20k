@@ -64,10 +64,6 @@ pub struct PhobosAirburstType {
     /// Phobos `BulletTypeExt::AAOnly`, `Valueable<bool>`, default false.
     /// The split projectile check reads it for the fired split BulletType.
     pub aa_only: bool,
-    /// Phobos `BallisticScatter.Min=`/`Max=` (`Nullable<Leptons>`), read in
-    /// cells and applied before the native `*2`.
-    pub ballistic_scatter_min: Option<i32>,
-    pub ballistic_scatter_max: Option<i32>,
 }
 
 impl Default for PhobosAirburstType {
@@ -95,8 +91,6 @@ impl Default for PhobosAirburstType {
             airburst_weapon_head_to_target: None,
             airburst_weapon_radial_fire_segments: 0,
             aa_only: false,
-            ballistic_scatter_min: None,
-            ballistic_scatter_max: None,
         }
     }
 }
@@ -170,10 +164,6 @@ impl PhobosAirburstType {
             value.airburst_weapon_radial_fire_segments,
         );
         value.aa_only = section.read_ares_bool("AAOnly", value.aa_only);
-        value.ballistic_scatter_min = section
-            .read_phobos_nullable_leptons("BallisticScatter.Min", value.ballistic_scatter_min);
-        value.ballistic_scatter_max = section
-            .read_phobos_nullable_leptons("BallisticScatter.Max", value.ballistic_scatter_max);
         value
     }
 

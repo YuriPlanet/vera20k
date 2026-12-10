@@ -1459,6 +1459,8 @@ impl RuleSet {
                         != &crate::rules::phobos_airburst::PhobosAirburstType::default()
                         || projectile.cluster_scatter_min != 0x100
                         || projectile.cluster_scatter_max != 0x200
+                        || projectile.bullet_type_ext.ballistic_scatter_min.is_some()
+                        || projectile.bullet_type_ext.ballistic_scatter_max.is_some()
                         || projectile.shrapnel_affects_ground.is_some()
                         || projectile.shrapnel_affects_buildings.is_some()
                         || projectile.shrapnel_ignore_hit_buildings.is_some()
@@ -1467,52 +1469,51 @@ impl RuleSet {
                             .shrapnel_obey_warhead_trigger_conditions
                             .is_some();
                     authored.then(|| {
-                            let fields = (
-                                (
-                                    value.splits,
-                                    value.airburst_spread.to_bits(),
-                                    value.retarget_accuracy.to_bits(),
-                                    value.retarget_self,
-                                    value.retarget_self_probability.to_bits(),
-                                ),
-                                (
-                                    value.around_target,
-                                    value.airburst_use_cluster,
-                                    value.airburst_random_clusters,
-                                    value.airburst_target_as_source,
-                                    value.airburst_target_as_source_skip_height,
-                                ),
-                                (
-                                    value.splits_targeting_distance,
-                                    value.splits_targeting_distance_cylindrical,
-                                    value.splits_allow_repeat_targets,
-                                    value.splits_target_cell_range,
-                                    value.splits_use_weapon_targeting,
-                                    value.airburst_weapon_apply_firepower_mult,
-                                    value.airburst_weapon_source_scatter_min,
-                                    value.airburst_weapon_source_scatter_max,
-                                    value.airburst_weapon_use_firing_effects,
-                                    value.airburst_weapon_head_to_target,
-                                    value.airburst_weapon_radial_fire_segments,
-                                    value.aa_only,
-                                ),
-                                (
-                                    projectile.cluster_scatter_min,
-                                    projectile.cluster_scatter_max,
-                                    value.ballistic_scatter_min,
-                                    value.ballistic_scatter_max,
-                                ),
-                                (
-                                    projectile.shrapnel_affects_ground,
-                                    projectile.shrapnel_affects_buildings,
-                                    projectile.shrapnel_ignore_hit_buildings,
-                                    projectile.shrapnel_use_weapon_targeting,
-                                    projectile.shrapnel_obey_warhead_trigger_conditions,
-                                ),
-                            );
-                            (id, fields)
-                        },
-                    )
+                        let fields = (
+                            (
+                                value.splits,
+                                value.airburst_spread.to_bits(),
+                                value.retarget_accuracy.to_bits(),
+                                value.retarget_self,
+                                value.retarget_self_probability.to_bits(),
+                            ),
+                            (
+                                value.around_target,
+                                value.airburst_use_cluster,
+                                value.airburst_random_clusters,
+                                value.airburst_target_as_source,
+                                value.airburst_target_as_source_skip_height,
+                            ),
+                            (
+                                value.splits_targeting_distance,
+                                value.splits_targeting_distance_cylindrical,
+                                value.splits_allow_repeat_targets,
+                                value.splits_target_cell_range,
+                                value.splits_use_weapon_targeting,
+                                value.airburst_weapon_apply_firepower_mult,
+                                value.airburst_weapon_source_scatter_min,
+                                value.airburst_weapon_source_scatter_max,
+                                value.airburst_weapon_use_firing_effects,
+                                value.airburst_weapon_head_to_target,
+                                value.airburst_weapon_radial_fire_segments,
+                                value.aa_only,
+                            ),
+                            (
+                                projectile.cluster_scatter_min,
+                                projectile.cluster_scatter_max,
+                                projectile.bullet_type_ext.ballistic_scatter_min,
+                                projectile.bullet_type_ext.ballistic_scatter_max,
+                            ),
+                            (
+                                projectile.shrapnel_affects_ground,
+                                projectile.shrapnel_affects_buildings,
+                                projectile.shrapnel_ignore_hit_buildings,
+                                projectile.shrapnel_use_weapon_targeting,
+                                projectile.shrapnel_obey_warhead_trigger_conditions,
+                            ),
+                        );
+                        (id, fields)
+                    })
                 }));
             if !phobos_projectiles.is_empty() {
                 b"phobos-airburst-splits-v2".hash(&mut hasher);
@@ -1526,7 +1527,8 @@ impl RuleSet {
                 b"phobos-shrapnel-globals-v1".hash(&mut hasher);
                 self.phobos_globals.hash(&mut hasher);
             }
-            let trigger_warheads = Self::by_upper_id(                self.warhead_entries()
+            let trigger_warheads = Self::by_upper_id(
+                self.warhead_entries()
                     .filter(|(_, warhead)| {
                         warhead.health_check()
                             || warhead.veterancy_check()
@@ -1551,34 +1553,34 @@ impl RuleSet {
                 trigger_warheads.hash(&mut hasher);
             }
             {
-            let can_target_houses = Self::by_upper_id(
-                self.weapon_entries()
-                    .filter(|(_, weapon)| {
-                        weapon.can_target_houses()
-                            != crate::rules::phobos_shields::AffectedHouse::ALL
-                    })
-                    .map(|(id, weapon)| (id, weapon.can_target_houses().bits())),
-            );
-            if !can_target_houses.is_empty() {
-                b"phobos-weapon-can-target-houses-v1".hash(&mut hasher);
-                can_target_houses.hash(&mut hasher);
-            }
-            let weapon_targeting = Self::by_upper_id(
-                self.weapon_entries()
-                    .filter(|(_, weapon)| {
-                        weapon.weapon_targeting()
-                            != crate::rules::phobos_airburst::PhobosWeaponTargeting::default()
-                    })
-                    .map(|(id, weapon)| (id, weapon.weapon_targeting())),
-            );
-            if !weapon_targeting.is_empty() {
-                b"phobos-weapon-targeting-v1".hash(&mut hasher);
-                weapon_targeting.len().hash(&mut hasher);
-                for (id, targeting) in &weapon_targeting {
-                    id.hash(&mut hasher);
-                    targeting.hash_state(&mut hasher);
+                let can_target_houses = Self::by_upper_id(
+                    self.weapon_entries()
+                        .filter(|(_, weapon)| {
+                            weapon.can_target_houses()
+                                != crate::rules::phobos_shields::AffectedHouse::ALL
+                        })
+                        .map(|(id, weapon)| (id, weapon.can_target_houses().bits())),
+                );
+                if !can_target_houses.is_empty() {
+                    b"phobos-weapon-can-target-houses-v1".hash(&mut hasher);
+                    can_target_houses.hash(&mut hasher);
                 }
-            }
+                let weapon_targeting = Self::by_upper_id(
+                    self.weapon_entries()
+                        .filter(|(_, weapon)| {
+                            weapon.weapon_targeting()
+                                != crate::rules::phobos_airburst::PhobosWeaponTargeting::default()
+                        })
+                        .map(|(id, weapon)| (id, weapon.weapon_targeting())),
+                );
+                if !weapon_targeting.is_empty() {
+                    b"phobos-weapon-targeting-v1".hash(&mut hasher);
+                    weapon_targeting.len().hash(&mut hasher);
+                    for (id, targeting) in &weapon_targeting {
+                        id.hash(&mut hasher);
+                        targeting.hash_state(&mut hasher);
+                    }
+                }
             }
         }
         Self::by_upper_id(self.super_weapons.iter().map(|(id, super_weapon)| {

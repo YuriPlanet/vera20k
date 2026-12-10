@@ -502,7 +502,7 @@ fn admit_bullet(
             rules,
             delivery.collision.flak_scatter,
             weapon,
-            bullet_type(weapon, rules),
+            projectile_type.unwrap_or_else(|| missing_projectile_fallback()),
             bullet.origin,
             bullet.target_position,
         );
@@ -688,16 +688,9 @@ fn inviso_fire_placement(
     }
     let default_max = rules.combat_damage.ballistic_scatter;
     let (min, max) = if rules.phobos() {
-        (
-            projectile_type
-                .phobos_airburst
-                .ballistic_scatter_min
-                .unwrap_or(0),
-            projectile_type
-                .phobos_airburst
-                .ballistic_scatter_max
-                .unwrap_or(default_max),
-        )
+        projectile_type
+            .bullet_type_ext
+            .launch_scatter_bounds(true, default_max)
     } else {
         (0, default_max)
     };

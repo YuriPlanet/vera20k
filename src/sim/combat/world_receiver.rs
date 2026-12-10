@@ -4389,7 +4389,7 @@ fn emit_detonation_anim(
     // Phobos jumps over this scatter (`DEFINE_JUMP(LJMP, 0x469AC1,
     // 0x469AF0)`): the light and the Iron Curtain anim keep the raw impact,
     // and its `0x469C46` tail scatters each animation itself.
-    let (x, y) = if inviso && !cfg!(feature = "phobos") {
+    let (x, y) = if inviso && !rules.phobos() {
         inviso_scatter::random_direction_coord(
             cell_grid(
                 playfield_bounds,
@@ -4682,15 +4682,13 @@ pub(crate) fn commit_projectile_detonations_inline(
             // axis pair before its special/damage chain (0x004690CE..0x0046912B).
             // The native tests either bound for nonzero, then calls the shared
             // RandomRanged @0x0065C7E0 on g_MainRng @0x00886B88, X before Y.
-            let shake_x = (!trigger_skip
-                && (warhead.shake_x_lo != 0 || warhead.shake_x_hi != 0))
+            let shake_x = (!trigger_skip && (warhead.shake_x_lo != 0 || warhead.shake_x_hi != 0))
                 .then(|| {
                     world
                         .main_rng
                         .next_range_i32_inclusive(warhead.shake_x_lo, warhead.shake_x_hi)
                 });
-            let shake_y = (!trigger_skip
-                && (warhead.shake_y_lo != 0 || warhead.shake_y_hi != 0))
+            let shake_y = (!trigger_skip && (warhead.shake_y_lo != 0 || warhead.shake_y_hi != 0))
                 .then(|| {
                     world
                         .main_rng

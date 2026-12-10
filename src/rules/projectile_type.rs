@@ -396,7 +396,11 @@ impl ProjectileType {
     /// switch off, the Ares reader still supplies the key; with it on, Phobos'
     /// `Splits=` wins and the Ares arm is not consulted.
     pub const fn splits(&self, phobos: bool) -> bool {
-        self.phobos_airburst.splits || (!phobos && self.bullet_type_ext.splits)
+        if phobos {
+            self.phobos_airburst.splits
+        } else {
+            self.bullet_type_ext.splits
+        }
     }
 
     /// Phobos `BulletTypeExt::Gravity`, unset when the key is absent.
@@ -522,7 +526,9 @@ impl ProjectileType {
             bullet_type_ext: if crate::rules::ares_switch::ares_way() {
                 crate::rules::ares_bullet_type::BulletTypeExtRules::from_section(section)
             } else {
-                Default::default()
+                crate::rules::ares_bullet_type::BulletTypeExtRules::from_phobos_scatter_only(
+                    section,
+                )
             },
             image: None,
             image_loads: Vec::new(),
@@ -762,7 +768,16 @@ mod tests {
     }
 
     #[test]
+    fn ares_split_key_still_drives_without_phobos() {
+        let _ares = crate::rules::ares_switch::read_ares_way(true);
+        let ini = IniFile::from_str("[Proj]\nSplits=yes\n");
+        let proj = ProjectileType::from_ini_section("Proj", ini.section("Proj").unwrap(), None);
+        assert!(proj.splits(false));
+    }
+
+    #[test]
     fn phobos_airburst_scatter_and_shrapnel_keys_read() {
+        let _ares = crate::rules::ares_switch::read_ares_way(false);
         let ini = IniFile::from_str(
             "[Proj]\nSplits=yes\nClusterScatter.Min=3\nClusterScatter.Max=4\n\
              BallisticScatter.Min=1\nBallisticScatter.Max=2\n\
@@ -770,15 +785,11 @@ mod tests {
              Shrapnel.IgnoreHitBuildings=yes\nShrapnel.UseWeaponTargeting=yes\n\
              Shrapnel.ObeyWarheadTriggerConditions=no\n",
         );
-        let proj = ProjectileType::from_ini_section(
-            "Proj",
-            ini.section("Proj").unwrap(),
-            None,
-        );
+        let proj = ProjectileType::from_ini_section("Proj", ini.section("Proj").unwrap(), None);
         assert!(proj.splits(true), "Phobos Splits= drives the Phobos arm");
         assert!(
-            proj.splits(false),
-            "the Ares reader sees the same key when Phobos is off"
+            !proj.splits(false),
+            "with Phobos off and no Ares reader, Splits= stays stock"
         );
         assert_eq!(
             proj.cluster_scatter_min,
@@ -788,16 +799,19 @@ mod tests {
             proj.cluster_scatter_max,
             4 * crate::util::lepton::LEPTONS_PER_CELL_I32
         );
-        assert!(proj.phobos_airburst.ballistic_scatter_min.is_some());
-        assert!(proj.phobos_airburst.ballistic_scatter_max.is_some());
+        assert_eq!(
+            proj.bullet_type_ext.ballistic_scatter_min,
+            Some(crate::util::lepton::LEPTONS_PER_CELL_I32)
+        );
+        assert!(
+            proj.bullet_type_ext.ballistic_scatter_max.is_some(),
+            "Phobos reads the Ares-owned scatter fields when Ares is off"
+        );
         assert_eq!(proj.shrapnel_affects_ground, Some(true));
         assert_eq!(proj.shrapnel_affects_buildings, Some(true));
         assert_eq!(proj.shrapnel_ignore_hit_buildings, Some(true));
         assert_eq!(proj.shrapnel_use_weapon_targeting, Some(true));
-        assert_eq!(
-            proj.shrapnel_obey_warhead_trigger_conditions,
-            Some(false)
-        );
+        assert_eq!(proj.shrapnel_obey_warhead_trigger_conditions, Some(false));
     }
 }
 

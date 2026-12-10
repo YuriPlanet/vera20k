@@ -784,10 +784,10 @@ impl WarheadType {
                 section.read_bool("AffectsAir", true)
             }),
             affects_below_percent: crate::rules::phobos_switch::phobos_read(|| {
-                section.read_double("AffectsBelowPercent", 1.0)
+                section.read_phobos_double("AffectsBelowPercent", 1.0)
             }),
             affects_above_percent: crate::rules::phobos_switch::phobos_read(|| {
-                section.read_double("AffectsAbovePercent", 0.0)
+                section.read_phobos_double("AffectsAbovePercent", 0.0)
             }),
             affects_veterancy: crate::rules::phobos_switch::phobos_read(|| {
                 crate::rules::phobos_airburst::read_affected_veterancy("AffectsVeterancy", section)
@@ -1127,9 +1127,11 @@ mod tests {
             threshold.affects_invoker_only_ignore_invoker_state,
             Some(false)
         );
-        assert!(threshold.affects_veterancy.contains(
-            crate::rules::phobos_airburst::AffectedVeterancy::VETERAN
-        ));
+        assert!(
+            threshold
+                .affects_veterancy
+                .contains(crate::rules::phobos_airburst::AffectedVeterancy::VETERAN)
+        );
 
         let stock = WarheadType::from_ini_section("Stock", ini.section("Stock").unwrap());
         assert!(!stock.health_check());

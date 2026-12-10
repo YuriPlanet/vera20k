@@ -114,6 +114,20 @@ impl BulletTypeExtRules {
         ext
     }
 
+    /// Phobos reads the same two `BulletTypeExt` scatter bounds without Ares.
+    /// The Ares reader owns the fields; this fills only them with Phobos'
+    /// `Nullable<Leptons>` parser so a Phobos-only game still gets the keys.
+    pub(crate) fn from_phobos_scatter_only(section: &IniSection) -> Self {
+        crate::rules::phobos_switch::phobos_read(|| {
+            let mut ext = Self::default();
+            ext.ballistic_scatter_min = section
+                .read_phobos_nullable_leptons("BallisticScatter.Min", ext.ballistic_scatter_min);
+            ext.ballistic_scatter_max = section
+                .read_phobos_nullable_leptons("BallisticScatter.Max", ext.ballistic_scatter_max);
+            ext
+        })
+    }
+
     /// A rotating projectile's frame for the 32-step table frame `facing`
     /// (BulletClass_GetAnimFrame, Ares.dll 1001A840, hook 0x468000): with
     /// `AnimLength` above one, `facing * AnimLength + (frame / AnimRate) %
