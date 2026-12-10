@@ -20,6 +20,11 @@ pub struct ObjectFallState {
     /// and writes it ([`Self::observe_falling_edge`]). Not in the world hash.
     #[serde(default)]
     was_falling: bool,
+    /// Phobos `TechnoExt::OnParachuted`, set while an in-air type change
+    /// starts a free fall and consumed by the landing hook. This is not
+    /// gamemd's Object+84 attached-Anim flag.
+    #[serde(default)]
+    on_parachuted: bool,
     dropped_as_bomb: bool,
 }
 
@@ -29,6 +34,7 @@ const DEFAULT_FALL_STATE: ObjectFallState = ObjectFallState {
     parachute_animation: None,
     falling: false,
     was_falling: false,
+    on_parachuted: false,
     dropped_as_bomb: false,
 };
 
@@ -76,6 +82,25 @@ impl ObjectFallState {
     #[inline]
     pub fn dropped_as_bomb(&self) -> bool {
         self.dropped_as_bomb
+    }
+
+    /// Phobos `TechnoExt::OnParachuted`: a transient marker set by the in-air
+    /// type-change branch and read once by the landing hook.
+    #[inline]
+    pub fn on_parachuted(&self) -> bool {
+        self.on_parachuted
+    }
+
+    #[inline]
+    pub fn set_on_parachuted(&mut self, on_parachuted: bool) {
+        self.on_parachuted = on_parachuted;
+    }
+
+    /// Read-and-clear at the top of Phobos `ObjectClass_Update_FallingDown_ToDead`
+    /// (`0x5F4021`).
+    #[inline]
+    pub fn take_on_parachuted(&mut self) -> bool {
+        std::mem::take(&mut self.on_parachuted)
     }
 
     #[inline]

@@ -99,6 +99,10 @@ fn nav_com_is(entity: &crate::sim::game_entity::GameEntity, object: u64) -> bool
 /// The reason a `Per_Cell_Process` call passes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PerCellReason {
+    /// Reason 0: the common Unit/Foot tail without an arrival's cell entry,
+    /// tiberium or mine arms. Phobos' landing hook calls
+    /// `UnitClass::UpdatePosition(PCPType::During)` with it.
+    During,
     /// Drive/Ship turn completion: the Foot body and Techno tail skip it
     /// (`0x004D85DE`, `0x006F509D`).
     TurnComplete,

@@ -136,6 +136,8 @@ impl Simulation {
             return false;
         };
         let old_locomotor = source.locomotor;
+        let source_was_aircraft = source.category == ObjectCategory::Aircraft;
+        let source_was_infantry = source.category == ObjectCategory::Infantry;
         if actor.temporal.is_warping_someone() {
             temporal_clear_linked_list(&mut self.substrate, id, rules, effects);
             self.apply_call_follow_ups(rules, effects);
@@ -326,10 +328,62 @@ impl Simulation {
             actor.locomotor = Some(LocomotorState::from_object_type(destination, frame));
         }
         let coords = ground_pose::object_get_coords(actor, self.map.resolved_terrain.as_ref());
+        let rx = actor.position.rx();
+        let ry = actor.position.ry();
+        let in_air = actor.lift.source().is_none()
+            && crate::sim::movement::air_movement::current_fly_height(
+                actor,
+                self.map.resolved_terrain.as_ref(),
+            ) > 0;
+        // Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:722-792`):
+        // an in-air, non-jumpjet object converted to a type that is neither
+        // Fly nor Hover starts a free fall. `abs != Aircraft` excludes an
+        // Aircraft source; a jumpjet source takes the branch above instead.
+        let free_fall = rules.phobos()
+            && !source_was_aircraft
+            && old_locomotor != LocomotorKind::Jumpjet
+            && !matches!(
+                destination.locomotor,
+                LocomotorKind::Fly | LocomotorKind::Hover
+            )
+            && in_air;
+        if free_fall {
+            let landing = self.falling_landing_cell_state(
+                rx,
+                ry,
+                destination.speed_type,
+                destination.movement_zone,
+            );
+            if let Some(actor) = self.substrate.entities.get_mut(id) {
+                if landing.blocked {
+                    // Phobos `Foot/Body.cpp:774-779`: an impassable landing
+                    // cell grants the crash death instead of a parachute.
+                    actor.begin_bomb_fall();
+                } else {
+                    // `Foot/Body.cpp:770`: IsFallingDown, then
+                    // `Foot/Body.cpp:783-784`: OnBridge is the landing cell's
+                    // deck and OnParachuted suppresses the custom landing hit.
+                    actor.begin_free_fall();
+                    actor.on_bridge.store(landing.on_bridge);
+                    actor.set_on_parachuted();
+                }
+            }
+            if source_was_infantry {
+                // `Foot/Body.cpp:787-791`: an Infantry source also plays the
+                // Paradrop sequence.
+                let _ = self.infantry_do_action(
+                    id,
+                    crate::sim::movement::infantry_action::DO_PARADROP,
+                    true,
+                    rules,
+                );
+            }
+        }
         if destination.balloon_hover
             && destination.deploy_to_land
             && destination.locomotor == LocomotorKind::Jumpjet
             && old_locomotor != LocomotorKind::Jumpjet
+            && !free_fall
         {
             jumpjet_move_to(
                 self.playfield_bounds(),

@@ -47,9 +47,24 @@ aktuelles Health verlieren, also den ursprünglichen Tod; der Typenwert
 Eine Aufprallzelle, die die Einheit nicht betreten kann (`IsClearToMove` mit
 ignorierten Infanterie- und Fahrzeugeinheiten, dem `SpeedType` und
 `MovementZone` des Typs sowie dem Brückendeck der Zelle), kostet immer das
-aktuelle Health, noch vor der EMP-Prüfung. Ein berechneter Schaden von null
-überspringt `ReceiveDamage`; bleibt die Einheit nach dem Aufprall am Leben,
-wird `IsABomb` gelöscht und sie gilt nicht mehr als abgeworfene Bombe.
+aktuelle Health, noch vor der EMP-Prüfung. Dieser Absturz und der EMP-Tod
+kehren vor der Aufprall-Nachbereitung zurück und lassen `IsABomb` gesetzt,
+wie bei Phobos. Ein berechneter Schaden von null überspringt `ReceiveDamage`;
+bleibt die Einheit nach dem Aufprall am Leben, wird `IsABomb` gelöscht und
+sie gilt nicht mehr als abgeworfene Bombe.
+
+Ein überlebender Infanterist löscht außerdem `ShouldDeploy`, spielt im Wasser
+`Swim` oder an Land `Ready`, sofern seine aktuelle Sequenz nicht bereits die
+von Phobos geprüfte ist, und zerstreut sich von der Aufprallzelle, sofern er
+nicht das Ende der Zelleninhalt-Liste ist. Ein überlebender Unit-Aufprall ruft
+`UnitClass::UpdatePosition(PCPType::During)` auf.
+
+Phobos setzt außerdem `OnParachuted`, wenn eine Typänderung ein
+Nicht-Jumpjet-Objekt in der Luft erfasst und ihm einen Nicht-Fly-/Nicht-Hover-
+Locomotor gibt. Für ein Objekt, das weiterhin `IsABomb` ist, verbraucht der
+nächste freie Aufprall dieses Flag und überspringt den benutzerdefinierten
+Anteilsschaden, sodass das umgewandelte Objekt ohne Sturzschaden landet; eine
+nicht betretbare Aufprallzelle tötet weiterhin durch den Absturz.
 
 Ist der Phobos-Schalter aus, bleibt der ursprüngliche Aufprallschaden
 unverändert: aktuelles Health über die C4-Warhead.
@@ -70,22 +85,19 @@ Fall-Update-Routine von `ObjectClass::AI`. Die Typwerte werden in
   je TechnoType.
 - `sim/movement/parachute_descent.rs` — der Aufprallzweig in `object_ai_fall`:
   Brücken-/Wassererkennung, Prüfung der nicht betretbaren Zelle, EMP-Gate,
-  Anteilsauflösung und der benutzerdefinierte Schadensbetrag.
+  Anteilsauflösung, der benutzerdefinierte Schadensbetrag und die
+  Nachbereitung für überlebende Infanterie und Units.
+- `sim/object_fall.rs`, `sim/game_entity.rs` — das temporäre
+  `OnParachuted`-Flag und der Start des freien Falls.
+- `sim/game_entity/type_conversion.rs` — der Luft-Typänderungszweig, der einen
+  freien Fall startet und `OnParachuted` setzt.
+- `sim/movement/per_cell.rs` — Reason 0 (`During`) für
+  `UpdatePosition` des überlebenden Units.
 - `rules/ruleset/config_hash.rs` — bei aktivem Phobos gehen globale und
   Typwerte in die Mehrspieler-Regelprüfsumme ein.
 
 ## Restpunkte
 
-- Phobos' temporäres `onParachuted`-Flag ist nicht modelliert. VERA wendet den
-  Aufprallzweig nur auf seine erhaltenen `was_dropped_as_bomb`-Objekte an;
-  eine gewöhnliche Fallschirmlandung nimmt auch den ursprünglichen
-  Aufprall-C4 nicht.
-- Die Darstellung nach einem überlebten Aufprall ist nicht portiert: Ein
-  überlebender Infanterist behält seine aktuelle Sequenz und seinen
-  Bereitschaftszustand, statt `Swim`/`Ready` zu spielen, `ShouldDeploy` zu
-  löschen und seine Aufprallzelle zu zerstreuen; ein überlebender Unit-Aufprall
-  ruft kein `UpdatePosition(PCPType::During)` auf. Der Aufprallzustand selbst
-  (Health, Wasser-/EMP-Auswahl und `IsABomb`-Löschung) ist implementiert.
 - Der benutzerdefinierte Anteil wird in binary64 berechnet und mit Rusts
   sättigender Float-zu-Integer-Konvertierung gegen null abgeschnitten. Phobos
   liest binary32 und verwendet einen nativen `static_cast<int>`; übliche

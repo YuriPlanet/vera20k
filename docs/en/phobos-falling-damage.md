@@ -43,9 +43,22 @@ stock death; the type's value overrides the global one.
 
 A landing cell the unit cannot enter (`IsClearToMove` with infantry and
 vehicles ignored, the type's `SpeedType` and `MovementZone`, and the cell's
-bridge deck) always takes the current Health, before the EMP test. A computed
-damage of zero skips `ReceiveDamage`; a landing that leaves the unit alive
-clears `IsABomb`, so it no longer counts as a dropped bomb.
+bridge deck) always takes the current Health, before the EMP test. That crash
+and the EMP death return before the landing cleanup, leaving `IsABomb` set,
+as Phobos does. A computed damage of zero skips `ReceiveDamage`; a landing
+that leaves the unit alive clears `IsABomb`, so it no longer counts as a
+dropped bomb.
+
+An Infantry survivor also clears `ShouldDeploy`, plays `Swim` in water or
+`Ready` on land unless its current sequence is already the one Phobos tests,
+and scatters from the landing cell unless it is the cell content's tail. A
+Unit survivor runs `UnitClass::UpdatePosition(PCPType::During)`.
+
+Phobos also sets `OnParachuted` when a type conversion catches a non-jumpjet
+object in the air and gives it a non-Fly/non-Hover locomotor. For an object
+that is still `IsABomb`, the next clear landing consumes that flag and skips
+the custom ratio hit, so the converted object lands without falling damage;
+an impassable landing cell still takes the crash death.
 
 With the Phobos switch off, the stock landing hit is unchanged: current Health
 through the C4 warhead.
@@ -65,22 +78,19 @@ Phobos `ObjectClass_Update_FallingDown_ToDead` at `0x5F4021`
 - `rules/object_type.rs`, `rules/object_type/reader.rs` — the per-TechnoType
   `Nullable` values.
 - `sim/movement/parachute_descent.rs` — the landing branch in `object_ai_fall`:
-  bridge/water classification, blocked-cell test, EMP gate, ratio resolution
-  and the custom damage amount.
+  bridge/water classification, blocked-cell test, EMP gate, ratio resolution,
+  the custom damage amount and the surviving Infantry/Unit tail.
+- `sim/object_fall.rs`, `sim/game_entity.rs` — the transient `OnParachuted`
+  flag and the free-fall start.
+- `sim/game_entity/type_conversion.rs` — the in-air conversion branch that
+  starts a free fall and sets `OnParachuted`.
+- `sim/movement/per_cell.rs` — reason 0 (`During`) for the Unit survivor's
+  `UpdatePosition`.
 - `rules/ruleset/config_hash.rs` — the global and per-type values enter the
   multiplayer rules digest while Phobos plays.
 
 ## Residuals
 
-- Phobos' `onParachuted` temporary flag is not modelled. VERA applies the
-  landing branch to its retained `was_dropped_as_bomb` objects only; an
-  ordinary parachute descent does not take the stock landing C4 either.
-- Phobos' surviving-landing presentation is not ported: an Infantry survivor
-  keeps its current sequence and deployment state instead of playing
-  `Swim`/`Ready`, clearing `ShouldDeploy` and scattering its landing cell; a
-  Unit survivor does not run `UpdatePosition(PCPType::During)`. The landing
-  state itself (health, water/EMP choice and `IsABomb` clearing) is
-  implemented.
 - The custom ratio is computed in binary64 and truncated toward zero with Rust's
   saturating float-to-integer conversion. Phobos uses a binary32 read and a
   native `static_cast<int>`; ordinary retail-shaped values agree, while values

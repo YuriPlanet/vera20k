@@ -2916,6 +2916,19 @@ impl GameEntity {
         self.fall.dropped_as_bomb()
     }
 
+    /// Phobos `TechnoExt::OnParachuted`. The landing hook reads and clears it.
+    pub(crate) fn on_parachuted(&self) -> bool {
+        self.fall.on_parachuted()
+    }
+
+    pub(crate) fn set_on_parachuted(&mut self) {
+        self.fall.set_on_parachuted(true);
+    }
+
+    pub(crate) fn take_on_parachuted(&mut self) -> bool {
+        self.fall.take_on_parachuted()
+    }
+
     pub(crate) fn clear_dropped_as_bomb(&mut self) {
         self.fall.clear_bomb();
     }
@@ -3026,6 +3039,12 @@ impl GameEntity {
     /// DropAsBomb5F416A/71 writes neither Location nor FallRate nor +84.
     pub fn begin_bomb_fall(&mut self) {
         self.fall.begin_bomb();
+    }
+
+    /// Phobos `FootExt::UpdateTypeData` (`Ext/Foot/Body.cpp:770`) sets
+    /// `IsFallingDown` alone for an in-air non-jumpjet type change.
+    pub(crate) fn begin_free_fall(&mut self) {
+        self.fall.begin_fall();
     }
 
     /// An `IsBomb` Foot's paradrop lands as a bomb (Ares 3.0 10047C60, hook
