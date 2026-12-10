@@ -17,6 +17,27 @@ fn turret_offset_reads_a_partial_three_axis_coordinate() {
     assert_eq!(art.get("SCALAR").unwrap().turret_offset, [40, 0, 0]);
 }
 
+/// Phobos `HideIfNoOre.Threshold=` is read in every build, but only an anim
+/// that sets it enters the runtime config hash: an absent or zero key leaves
+/// the stock `== 0` test and keeps a stock game's configuration identity.
+#[test]
+fn hide_if_no_ore_threshold_enters_the_anim_config_hash_only_when_set() {
+    use std::hash::{Hash as _, Hasher as _};
+
+    let hash = |text: &str| {
+        let art = ArtRegistry::from_ini(&IniFile::from_str(text));
+        let config = art.anim_runtime_config("ORE").unwrap();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        config.hash(&mut hasher);
+        hasher.finish()
+    };
+    let absent = hash("[ORE]\nHideIfNoOre=yes\n");
+    let zero = hash("[ORE]\nHideIfNoOre=yes\nHideIfNoOre.Threshold=0\n");
+    let set = hash("[ORE]\nHideIfNoOre=yes\nHideIfNoOre.Threshold=-60\n");
+    assert_eq!(absent, zero);
+    assert_ne!(absent, set);
+}
+
 #[test]
 fn native_discharge_art_reader_matches_original_signed_independent_keys() {
     // Original InfantryType ART reads 5246BE..52473A call ReadInt5276D0
