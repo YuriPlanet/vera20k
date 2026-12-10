@@ -931,6 +931,7 @@ impl Simulation {
                 &mut self.substrate.call_follow_ups,
                 &self.interner,
                 &mut self.houses,
+                &mut self.power_states,
                 stable_id,
                 context.rules(),
             ) {

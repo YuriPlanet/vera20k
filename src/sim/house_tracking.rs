@@ -981,6 +981,22 @@ impl HouseTracking {
         counts.get(&type_id).copied().unwrap_or(0)
     }
 
+    /// Iterate the retained on-map type counters for `category`. These are the
+    /// same counters `HouseClass::CountOwnedAndPresent` reads, including the
+    /// native DontScore exclusions applied by Add/Remove_Tracking.
+    pub(crate) fn active_type_counts(
+        &self,
+        category: EntityCategory,
+    ) -> impl Iterator<Item = (InternedId, i32)> + '_ {
+        let counts = match category {
+            EntityCategory::Unit => &self.active_unit_types,
+            EntityCategory::Infantry => &self.active_infantry_types,
+            EntityCategory::Aircraft => &self.active_aircraft_types,
+            EntityCategory::Structure => &self.active_building_types,
+        };
+        counts.iter().map(|(&type_id, &count)| (type_id, count))
+    }
+
     /// The sum of the four on-map counters' totals (`CounterClass+0x10` of
     /// `+0x5550`, `+0x5564`, `+0x5578` and `+0x558C`), as the co-op score
     /// rows add them (`0x0049B7E0`).

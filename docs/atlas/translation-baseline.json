@@ -662,6 +662,11 @@
       "sourceHash": "5c455fb4260625e45f3f3972496595cd8ea93299dc6ce0642eacccef7833affa",
       "translationHash": "c89378b4f1ef1881cc80cc9a8ef4919142c2b7c785d3eaaae17d8b5aa6a81978"
     },
+    "de/phobos-unit-power.md": {
+      "source": "en/phobos-unit-power.md",
+      "sourceHash": "7ea8ddacfeeb270f7cd3b0289d3119883cfa34ef77fc90c2b15270d280948974",
+      "translationHash": "e9aaf97161b3eb4821da4c8ec11da58c76dc34a0ac0a901ac2bfade5646cf237"
+    },
     "de/phobos.md": {
       "source": "en/phobos.md",
       "sourceHash": "c8b1247401d93269d80e78180982a015bed45d8c756eb355fd43b3faf189cac3",
@@ -1536,6 +1541,11 @@
       "source": "en/phobos-timer-blink-color.md",
       "sourceHash": "5c455fb4260625e45f3f3972496595cd8ea93299dc6ce0642eacccef7833affa",
       "translationHash": "3d14a9515f4b713eeb0be2bd2b55ee50d5f7aa848ae14a1a5d895fbc8d181ad2"
+    },
+    "zh-CN/phobos-unit-power.md": {
+      "source": "en/phobos-unit-power.md",
+      "sourceHash": "7ea8ddacfeeb270f7cd3b0289d3119883cfa34ef77fc90c2b15270d280948974",
+      "translationHash": "a2ee027e5fb6b4668cc05e1611540e6c0919645047ed81ae3884eb181881edd1"
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
