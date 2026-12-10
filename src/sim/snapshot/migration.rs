@@ -243,6 +243,12 @@ const PHOBOS_SHIELDS: u32 = 0xDCC4_2271;
 // last field of `TerrainTypeReadState`, so every earlier layout lacks it.
 const PHOBOS_ORE_SPAWNERS: u32 = 0xCD11_912E;
 const TERRAIN_READ_SPAWNER: (&str, &[&str]) = ("TerrainTypeReadState", &["spawns_tiberium_ext"]);
+// This writer stores Phobos insignia in every build, where the ore-spawner
+// writer compiled it out. `ProcessedType.phobos_insignia` is all-zero in its
+// constructor, so the historical decoder's absent-field bytes already read as
+// the value an older world needs.
+const PHOBOS_INSIGNIA: u32 = 0x9E34_19C2;
+const PROCESSED_TYPE_INSIGNIA: (&str, &[&str]) = ("ProcessedType", &["phobos_insignia"]);
 /// `PhobosSpawnsTiberium::ctor()` as the codec writes it: type 0, range 1,
 /// growth stage `{3}`, one cell per animation and no particle. An old stock
 /// save restored with the launch setting On must get these Phobos defaults,
@@ -302,7 +308,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_ORE_SPAWNERS
+        && snapshot_layout() == PHOBOS_INSIGNIA
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2300,12 +2306,12 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             PHOBOS_SHIELD_TIMER_FIELDS,
         ],
         BOT_SEATS => &[PHOBOS_SHIELD_STATE_FIELDS, PHOBOS_SHIELD_TIMER_FIELDS],
-        PHOBOS_SHIELDS => &[],
+        PHOBOS_SHIELDS | PHOBOS_ORE_SPAWNERS => &[],
         _ => return None,
     };
     Some(save_codec::PreviousLayout {
         absent_fields,
-        common_absent_fields: &[TERRAIN_READ_SPAWNER],
+        common_absent_fields: &[TERRAIN_READ_SPAWNER, PROCESSED_TYPE_INSIGNIA],
         absent_fills: &[
             ("Seldom", "auto_death_timer", UNSTARTED_TIMER),
             ("Seldom", "passenger_deletion_timer", UNSTARTED_TIMER),
@@ -2399,7 +2405,7 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_ORE_SPAWNERS {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_INSIGNIA {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2557,7 +2563,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_ORE_SPAWNERS
+            || snapshot_layout() != PHOBOS_INSIGNIA
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2662,7 +2668,7 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_ORE_SPAWNERS);
+        assert_eq!(snapshot_layout(), PHOBOS_INSIGNIA);
     }
 
     #[test]
@@ -3296,7 +3302,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_ORE_SPAWNERS);
+            assert_eq!(migrated.layout, PHOBOS_INSIGNIA);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -3388,7 +3394,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_ORE_SPAWNERS
+            || snapshot_layout() != PHOBOS_INSIGNIA
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;
