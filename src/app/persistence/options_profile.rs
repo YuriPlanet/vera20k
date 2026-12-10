@@ -3468,6 +3468,10 @@ ScoreVolume=0.3\nIsScoreShuffle=yes\nSoundLatency=4\nInGameMusic=no\n[VERA]\nZoo
         assert!(
             !reloaded.effective_six_tabs(),
             "each box keeps its own tick"
+        );
+    }
+
+    #[test]
     fn left_support_power_bar_needs_master_switch_and_round_trips_all_three_keys() {
         let startup = RetailStartupOptions::default();
         let read = |bytes: &[u8]| load_snapshot(&startup, bytes).retained_profile;
