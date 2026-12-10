@@ -582,8 +582,13 @@ impl TouchMouseMapper {
             } => {
                 let centroid = self.centroid();
                 let new_spread = self.spread();
-                // Fingers this close together give no usable ratio.
-                let minimum = MIN_PINCH_SPREAD * scale;
+                // Fingers this close together give no usable ratio. A window
+                // scale below 1 never shrinks the minimum.
+                let minimum = MIN_PINCH_SPREAD * scale.max(1.0);
+                // Fingers that landed too close measure the deadband from
+                // their first usable spread, so the gesture can still zoom
+                // once they move apart.
+                let landed = if landed < minimum { new_spread } else { landed };
                 let usable = spread >= minimum && new_spread >= minimum && landed >= minimum;
                 let zooming =
                     zooming || (usable && (new_spread / landed - 1.0).abs() > PINCH_DEADBAND);
@@ -962,6 +967,39 @@ mod tests {
         let _ = close.translate(&touch(1, TouchPhase::Started, 100.0, 100.0), now, true, 2.0);
         let _ = close.translate(&touch(2, TouchPhase::Started, 120.0, 100.0), now, true, 2.0);
         let step = close.translate(&touch(2, TouchPhase::Moved, 160.0, 100.0), now, true, 2.0);
+        assert_eq!(step.pinch.expect("pinch step").scale, 1.0);
+    }
+
+    #[test]
+    fn fingers_that_land_close_together_zoom_once_they_spread() {
+        // At scale 2 the minimum spread is 32 px; the fingers land 20 apart.
+        let mut mapper = TouchMouseMapper::new();
+        let now = Instant::now();
+        let _ = mapper.translate(&touch(1, TouchPhase::Started, 100.0, 100.0), now, true, 2.0);
+        let _ = mapper.translate(&touch(2, TouchPhase::Started, 120.0, 100.0), now, true, 2.0);
+        let mut step = |x: f64| {
+            mapper
+                .translate(&touch(2, TouchPhase::Moved, x, 100.0), now, true, 2.0)
+                .pinch
+                .expect("pinch step")
+                .scale
+        };
+        // The first usable spread (60) is where the deadband now starts.
+        assert_eq!(step(160.0), 1.0);
+        // 3% past it: still a pan.
+        assert_eq!(step(162.0), 1.0);
+        // Well past it: the step zooms by its own change.
+        assert!((step(190.0) - 90.0 / 62.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_minimum_pinch_spread_never_shrinks_below_scale_one() {
+        // At scale 0.5 a 12 px spread is still under the 16 px minimum.
+        let mut mapper = TouchMouseMapper::new();
+        let now = Instant::now();
+        let _ = mapper.translate(&touch(1, TouchPhase::Started, 100.0, 100.0), now, true, 0.5);
+        let _ = mapper.translate(&touch(2, TouchPhase::Started, 112.0, 100.0), now, true, 0.5);
+        let step = mapper.translate(&touch(2, TouchPhase::Moved, 115.0, 100.0), now, true, 0.5);
         assert_eq!(step.pinch.expect("pinch step").scale, 1.0);
     }
 

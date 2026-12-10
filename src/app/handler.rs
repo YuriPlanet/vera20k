@@ -3042,14 +3042,9 @@ impl ApplicationHandler for App {
                 if let Some(pinch) = output.pinch
                     && in_game
                 {
-                    // The map follows the fingers and, on Android, their
-                    // spread zooms it; the camera clamp keeps the view on the
-                    // playable area. Other touchscreens keep the plain pan.
-                    #[cfg(not(target_os = "android"))]
-                    let pinch = crate::app::input::touch::Pinch {
-                        scale: 1.0,
-                        ..pinch
-                    };
+                    // The map follows the fingers and, where the player
+                    // zooms on Android, their spread zooms it; the camera
+                    // clamp keeps the view on the playable area.
                     crate::app::input::camera::apply_touch_pinch(
                         &state.platform,
                         &state.renderer,
