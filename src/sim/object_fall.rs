@@ -83,6 +83,12 @@ impl ObjectFallState {
         self.dropped_as_bomb = true;
     }
 
+    /// Phobos `0x5F40B4`: a landing bomb that survives clears `IsABomb`.
+    #[inline]
+    pub fn clear_bomb(&mut self) {
+        self.dropped_as_bomb = false;
+    }
+
     /// Ares 3.0 ObjectClass_SpawnParachuted_Animation (10047C60, hook
     /// 0x5F5ADD) raises +8F alone for an `IsBomb` Foot's paradrop.
     #[inline]

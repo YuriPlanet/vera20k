@@ -2916,6 +2916,10 @@ impl GameEntity {
         self.fall.dropped_as_bomb()
     }
 
+    pub(crate) fn clear_dropped_as_bomb(&mut self) {
+        self.fall.clear_bomb();
+    }
+
     pub(crate) fn fall_rate(&self) -> i32 {
         self.fall.rate()
     }

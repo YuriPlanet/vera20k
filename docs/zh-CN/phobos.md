@@ -65,6 +65,7 @@ Phobos v0.5.0.0-alpha1. Please test the build before shipping.
 - [Digital display](phobos-digital-display.md)（健康栏附近的数字健康/弹药/货物/计时器值）
 - [Placement preview](phobos-placement-preview.md)（放置时构建艺术品和网格半透明）
 - [自定义军衔](phobos-custom-insignia.md)（`[InsigniaTypes]`、每类型形状与帧、炮塔/载员变体及绘制偏移）
+- [坠落伤害](phobos-falling-damage.md)（桥梁坠落的 `FallingDownDamage`，含陆地/水面及 EMP 变体）
 - [Sidebar positions](phobos-sidebar-gdi.md)（每侧 GDI/NOD 侧边栏坐标）
 - [Infantry auto deploy](phobos-infantry-auto-deploy.md)（`InfantryAutoDeploy` 用于类似 AI GI 的步兵）
 - [Fly wobble switch](phobos-fly-no-wobbles.md)（`FlyNoWobbles` 对于 `Locomotor=Fly`，每种类型和全局）

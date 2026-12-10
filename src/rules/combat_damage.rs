@@ -131,6 +131,18 @@ pub struct CombatDamageDefaults {
     /// constructor 1): that damage starts from the dropped Unit's current
     /// Health rather than its type's `Strength=` (`0x0074621D`).
     pub current_strength_damage: bool,
+    /// Phobos `[CombatDamage] FallingDownDamage=` (`Valueable<double>`,
+    /// default 1.0): the land ratio applied to a falling bomb's type
+    /// `Strength=`. Negative values use the current Health instead.
+    pub phobos_falling_down_damage: f64,
+    /// Phobos `[CombatDamage] FallingDownDamage.Water=`
+    /// (`Nullable<double>`): the water/beach ratio; unset falls through to
+    /// the type's land value and then this section's land value.
+    pub phobos_falling_down_damage_water: Option<f64>,
+    /// Phobos `[CombatDamage] FallingDownDamage.AllowEMP=` (`Valueable<bool>`,
+    /// default true): whether an EMP-locked bomb uses the custom ratio
+    /// instead of losing all current Health.
+    pub phobos_falling_down_allow_emp: bool,
     /// `TiberiumExplosive=` (`RulesClass+0x17E5`, ReadBool over the current
     /// value at `0x0066CE7E`; constructor false). Stock UnitClass::
     /// Death_Explosion only sums a dead local with it; Ares 1004BD90 (hook
@@ -238,6 +250,15 @@ impl CombatDamageDefaults {
             drain_animation_type: None,
             falling_damage_multiplier: section.read_float("FallingDamageMultiplier", 1.0),
             current_strength_damage: section.read_bool("CurrentStrengthDamage", true),
+            phobos_falling_down_damage: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_double("FallingDownDamage", 1.0)
+            }),
+            phobos_falling_down_damage_water: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_phobos_nullable_double("FallingDownDamage.Water", None)
+            }),
+            phobos_falling_down_allow_emp: crate::rules::phobos_switch::phobos_read(|| {
+                section.read_bool("FallingDownDamage.AllowEMP", true)
+            }),
             tiberium_explosive: crate::rules::ares_switch::ares_way()
                 && section.read_bool("TiberiumExplosive", false),
             ivan_warhead: None,
@@ -285,6 +306,9 @@ impl Default for CombatDamageDefaults {
             drain_animation_type: None,
             falling_damage_multiplier: 1.0,
             current_strength_damage: true,
+            phobos_falling_down_damage: 1.0,
+            phobos_falling_down_damage_water: None,
+            phobos_falling_down_allow_emp: true,
             tiberium_explosive: false,
             ivan_warhead: None,
             ivan_damage: 100,

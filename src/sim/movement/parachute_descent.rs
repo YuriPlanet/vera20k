@@ -22,12 +22,16 @@
 
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::map::resolved_terrain::SharedCellDummy;
+use crate::rules::terrain_rules::LandType;
 use crate::sim::anim_class::anim_owner_coords;
 use crate::sim::anim_class::set_anim_owner_object;
 use crate::sim::anim_class::spawn_anim_at_world;
 use crate::sim::bridge_state::BridgeRuntimeState;
 use crate::sim::building_upgrades::BuildingUpgradeArtNames;
+use crate::sim::cell_rect::CellPassabilityArgs;
+use crate::sim::cell_rect::CellRef;
 use crate::sim::cell_rect::PlayfieldBounds;
+use crate::sim::cell_rect::check_cell_passability;
 use crate::sim::dirty_cells::DirtyCells;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::houses::Houses;
@@ -183,7 +187,7 @@ impl crate::sim::world::Simulation {
             //5F4001..5F400E: resubmit only when the live layer changed.
             Self::submit_object_display(&mut self.substrate, id, layer);
         }
-        if let Some(health) = self
+        if let Some((health, type_ref, rx, ry, emp_remaining)) = self
             .substrate
             .entities
             .get(id)
@@ -193,26 +197,128 @@ impl crate::sim::world::Simulation {
                     && e.was_dropped_as_bomb()
                     && e.health.current() > 0
             })
-            .map(|e| e.health.current())
+            .map(|e| {
+                (
+                    e.health.current(),
+                    e.type_ref(),
+                    e.position.rx(),
+                    e.position.ry(),
+                    e.emp_remaining(),
+                )
+            })
         {
-            //5F402B copies current Health+6C into a local packet (not Strength).
-            let c4 = self.interner.intern(&rules.bridge_warheads.c4_name);
-            let hit = crate::sim::combat::EntityDamageEvent::direct_receiver(
-                id,
-                health,
-                0,
-                crate::sim::combat::RAD_NO_ATTACKER,
-                None,
-                c4,
-                crate::sim::combat::ReceiverCallFlags {
-                    ignore_defenses: true,
-                    arg6: true,
-                },
-            );
-            self.commit_direct_damage_receiver(rules, registry, hit, effects);
+            let Some(object_type) = self.interner.object_type(type_ref, rules) else {
+                return Ok((landed, changed));
+            };
+            let speed_type = object_type.speed_type;
+            let movement_zone = object_type.movement_zone;
+            let cell = self
+                .map
+                .resolved_terrain
+                .as_ref()
+                .and_then(|terrain| terrain.cell(rx, ry));
+            // Phobos 0x5F4021: `onBridge` is the landing cell's deck, not the
+            // object's retained OnBridge byte (the deck is already gone in a
+            // bridge collapse).
+            let on_bridge = cell.is_some_and(|cell| cell.has_bridge_deck);
+            let in_water = !on_bridge
+                && cell
+                    .and_then(|cell| LandType::from_index(cell.land_type))
+                    .is_some_and(|land| matches!(land, LandType::Water | LandType::Beach));
+            let blocked = cell.is_some_and(|cell| {
+                !check_cell_passability(
+                    &CellRef::Real(cell),
+                    CellPassabilityArgs {
+                        speed_type,
+                        ignore_infantry: true,
+                        ignore_vehicles: true,
+                        zone: None,
+                        movement_zone,
+                        level: None,
+                        is_bridge: on_bridge,
+                    },
+                    &crate::sim::cell_rect::cell_passability_map(
+                        &self.substrate.raw_cell_occupation,
+                        self.map.zone_grid.as_ref(),
+                        self.map.resolved_terrain.as_ref(),
+                        self.map.overlay_grid.as_ref(),
+                    ),
+                )
+                .admits()
+            });
+            let damage = if rules.phobos() {
+                if blocked {
+                    // A landing cell the unit cannot enter is a crash death.
+                    health
+                } else if !object_type
+                    .phobos_falling_down_allow_emp
+                    .unwrap_or(rules.combat_damage.phobos_falling_down_allow_emp)
+                    && emp_remaining > 0
+                {
+                    // Phobos `FallingDownDamage.AllowEMP=no`: an EMP-locked
+                    // bomb keeps the stock all-current-Health death.
+                    health
+                } else {
+                    let ratio = if in_water {
+                        object_type
+                            .phobos_falling_down_damage_water
+                            .or(rules.combat_damage.phobos_falling_down_damage_water)
+                            .or(object_type.phobos_falling_down_damage)
+                            .unwrap_or(rules.combat_damage.phobos_falling_down_damage)
+                    } else {
+                        object_type
+                            .phobos_falling_down_damage
+                            .unwrap_or(rules.combat_damage.phobos_falling_down_damage)
+                    };
+                    falling_damage_from_ratio(ratio, health, object_type.strength)
+                }
+            } else {
+                // Stock 0x5F402B copies current Health, not Strength.
+                health
+            };
+            if damage > 0 {
+                let c4 = self.interner.intern(&rules.bridge_warheads.c4_name);
+                let hit = crate::sim::combat::EntityDamageEvent::direct_receiver(
+                    id,
+                    damage,
+                    0,
+                    crate::sim::combat::RAD_NO_ATTACKER,
+                    None,
+                    c4,
+                    crate::sim::combat::ReceiverCallFlags {
+                        ignore_defenses: true,
+                        arg6: true,
+                    },
+                );
+                self.commit_direct_damage_receiver(rules, registry, hit, effects);
+            }
+            // Phobos clears `IsABomb` when the landing leaves the object alive;
+            // stock always takes its current Health, so this only shows once a
+            // custom ratio or a zero-damage landing lets it survive.
+            if let Some(entity) = self.substrate.entities.get_mut(id)
+                && entity.health.current() > 0
+            {
+                entity.clear_dropped_as_bomb();
+            }
         }
         Ok((landed, changed))
     }
+}
+
+/// Phobos 0x5F408B..0x5F40A0: a negative ratio multiplies the current
+/// Health, `0..=1` multiplies the type's `Strength=`, and a value above 1 is
+/// already an absolute damage amount. Rust's float-to-int cast truncates
+/// toward zero and saturates at the integer bounds, so custom data cannot
+/// produce an undefined native conversion.
+fn falling_damage_from_ratio(ratio: f64, health: i32, strength: i32) -> i32 {
+    let value = if ratio < 0.0 {
+        f64::from(health) * -ratio
+    } else if ratio <= 1.0 {
+        f64::from(strength) * ratio
+    } else {
+        ratio
+    };
+    value as i32
 }
 
 /// Construct the falling object's canopy.

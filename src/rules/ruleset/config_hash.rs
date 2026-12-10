@@ -330,6 +330,37 @@ impl RuleSet {
             )
             .hash(&mut hasher);
         }
+        if self.phobos {
+            // Custom falling damage changes what a bridge or paradrop landing
+            // does to a surviving/damaged unit. The ratios are binary64, so
+            // hash their bits rather than the platform-formatted float.
+            b"phobos-falling-down-damage-v1".hash(&mut hasher);
+            self.combat_damage
+                .phobos_falling_down_damage
+                .to_bits()
+                .hash(&mut hasher);
+            self.combat_damage
+                .phobos_falling_down_damage_water
+                .map(f64::to_bits)
+                .hash(&mut hasher);
+            self.combat_damage
+                .phobos_falling_down_allow_emp
+                .hash(&mut hasher);
+            self.object_list
+                .iter()
+                .map(|object| {
+                    (
+                        (object.category, object.id.to_ascii_uppercase()),
+                        (
+                            object.phobos_falling_down_damage.map(f64::to_bits),
+                            object.phobos_falling_down_damage_water.map(f64::to_bits),
+                            object.phobos_falling_down_allow_emp,
+                        ),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>()
+                .hash(&mut hasher);
+        }
         if self.ares {
             b"ares-side-defaults-v1".hash(&mut hasher);
             b"ares-super-availability-v1".hash(&mut hasher);

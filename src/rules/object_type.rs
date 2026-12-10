@@ -979,6 +979,15 @@ pub struct ObjectType {
     /// Ares `TechnoTypeExt` insignia keys (`Insignia*`, `InsigniaFrame*`,
     /// `Insignia.ShowEnemy`), accumulated like the Phobos block above.
     pub ares_insignia: crate::rules::insignia_type::AresInsignia,
+    /// Phobos `TechnoTypeExt` falling damage (`FallingDownDamage`,
+    /// `FallingDownDamage.Water`, `FallingDownDamage.AllowEMP`). `None`
+    /// inherits the matching `[CombatDamage]` global.
+    pub phobos_falling_down_damage: Option<f64>,
+    /// Phobos `FallingDownDamage.Water`; `None` inherits the global water
+    /// value, then the type's land value.
+    pub phobos_falling_down_damage_water: Option<f64>,
+    /// Phobos `FallingDownDamage.AllowEMP`; `None` inherits the global.
+    pub phobos_falling_down_allow_emp: Option<bool>,
     /// Phobos `Passengers.BySize` (`Valueable<bool>`, default yes): the
     /// passenger-count key `DrawInsignia` indexes `Insignia.PassengersN`
     /// with. Its other consumer, the NoQueueUpToEnter admission rewrite, is
