@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "unicorn_binding": "2.1.4",
+  "unicorn_core": [
+    2,
+    1,
+    33621247
+  ],
+  "scope": "Original MapClass::GetCellFloorHeight 0x00578080 at exact points on a declared 8x5 flat CellClass block. Phobos side-cell selection and Level*LevelHeight+occupy are supplied from Hooks.Jumpjet.cpp; no Phobos DLL, whole predictor or bridge object is executed.",
+  "assumptions": [
+    "Flat cells use level 0/slope 0 except the named cells; the bridge flag is CellClass+0x140 bit 0x100.",
+    "LevelHeight 104 and BridgeHeight 416 are the initialized retail scalars.",
+    "The first diagonal step from (10,10) at facing 0x6000 selects (11,10); owner speed is nonzero."
+  ],
+  "substitutions": [],
+  "entry_points": {
+    "ground": "0x00578080"
+  },
+  "replay_command": "python -m tools.spatial_oracle.jumpjet_climb",
+  "payload_sha256": "45e30452b71bd666121f6baead7bb0446d31251e0181625b1d4e0851ac0a0357"
+}

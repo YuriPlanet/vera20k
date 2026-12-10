@@ -71,8 +71,16 @@ pub struct StagedPlayerSave {
 }
 
 impl StagedPlayerSave {
-    pub fn load(bytes: &[u8]) -> Result<Self, PlayerSavePrepareError> {
+    /// Decodes a player save with the drivers of the crates above
+    /// (`vera20k_core::sim_drivers()`): the world restore needs the module
+    /// driver to re-create the save's modules, and the match needs the
+    /// commander driver to run its VERA AI commanders.
+    pub fn load(
+        bytes: &[u8],
+        drivers: crate::sim::drivers::SimDrivers,
+    ) -> Result<Self, PlayerSavePrepareError> {
         let mut snapshot = GameSnapshot::load_with_resources(bytes)?;
+        snapshot.attach_drivers(drivers);
         let saved = snapshot
             .take_scenario_resources()
             .ok_or(SnapshotError::MissingScenarioResources)?;

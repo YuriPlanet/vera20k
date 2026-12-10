@@ -31,7 +31,7 @@ use crate::sim::pathfinding::zone_build::{
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::pathfinding::zone_map::ZoneQueryCell;
 use crate::sim::pathfinding::zone_search::native_path_entry::resolve_bridge_endpoint;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::entity_object_type;
@@ -134,7 +134,7 @@ fn needs_burrowing_route(
     playfield_size_height: Option<i32>,
     entities: &EntityStore,
     interner: &StringInterner,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -423,7 +423,7 @@ pub(super) fn burrowing_setter_destination(
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&PathGrid>,
@@ -593,7 +593,7 @@ fn burrowing_plan_destination(
     voxel_anims: &VoxelAnimStore,
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid: Option<&PathGrid>,

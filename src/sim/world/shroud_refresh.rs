@@ -21,7 +21,7 @@ use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -2504,7 +2504,7 @@ impl Simulation {
     /// represented player's map, in House order. The radar refresh
     /// (`0x00657CE0`) and redraw (`vt+0x38`) are presentation. No RNG draw,
     /// timer write or detach.
-    pub(crate) fn reset_shroud_keeping_counters(&mut self, context: UninitContext<'_>) {
+    pub fn reset_shroud_keeping_counters(&mut self, context: UninitContext<'_>) {
         reset_shroud_keeping_counters(
             self.playfield_bounds(),
             self.playfield_size_height(),

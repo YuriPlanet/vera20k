@@ -220,6 +220,7 @@ import {
   resetLobbyPassword,
   resumeLobbyMatch,
   resumeOnlineMatch,
+  revealMainWindow,
   runVeraGenerateMap,
   runVeraProbe,
   saveConfig,
@@ -7458,8 +7459,7 @@ function renderTeamMenuOptionsHtml(
   seats: readonly TeamSeatView[],
   mustAlly: boolean,
   maxTeams: number,
-  includeCoreTools = true,
-  placeholder?: string
+  includeCoreTools = true
 ): string {
   const tt = tr().teamTools;
   const refusals = getTeamToolRefusals(seats, mustAlly, maxTeams);
@@ -7467,8 +7467,9 @@ function renderTeamMenuOptionsHtml(
     const ref = refusals[tool];
     return `<option value="${tool}" ${ref ? 'disabled' : ''}>${esc(formatTeamToolLabel(tool, ref))}</option>`;
   };
+  // The list shows its full name, as VERA's own Skirmish page and rooms do.
   return `
-    <option value="" selected disabled>${esc(placeholder || tt.quickTeamSetup)}</option>
+    <option value="" selected disabled>${esc(tt.quickTeamSetup)}</option>
     ${includeCoreTools ? `${opt('starts')}${opt('colors')}${opt('balance')}` : ''}
     <optgroup label="${esc(tt.quickTeamsHeading)}">
       ${TEAM_PRESET_IDS.map((p) => opt(p)).join('')}
@@ -7478,7 +7479,6 @@ function renderTeamMenuOptionsHtml(
 
 function renderSeatMenuOptionsHtml(
   counts: SeatCounts,
-  placeholder?: string,
   extraActions: readonly SeatActionItem[] = []
 ): string {
   const tt = tr().teamTools;
@@ -7488,8 +7488,9 @@ function renderSeatMenuOptionsHtml(
     if (removeIdx >= 0) items.splice(removeIdx, 0, ...extraActions);
     else items.push(...extraActions);
   }
+  // The list shows its full name, as VERA's own Skirmish page and rooms do.
   return `
-    <option value="" selected disabled>${esc(placeholder || tt.bulkSeatActions)}</option>
+    <option value="" selected disabled>${esc(tt.bulkSeatActions)}</option>
     ${items
       .map(
         (item) =>
@@ -7497,6 +7498,12 @@ function renderSeatMenuOptionsHtml(
       )
       .join('')}
   `;
+}
+
+// The team bar's lists always show their name, so each is as wide as that name rather than its
+// longest action (see .name-sized-select): the bar keeps its size as seats fill, close and open.
+function renderNameSizedSelectHtml(id: string, name: string, optionsHtml: string): string {
+  return `<span class="name-sized-select"><span class="name-sized-select-name text-xs" aria-hidden="true">${esc(name)}</span><select id="${id}" class="inline-select h-7 pl-2 text-xs text-[#9ac4ec] cursor-pointer" title="${esc(name)}">${optionsHtml}</select></span>`;
 }
 
 function nextAiNumber(existingNames: readonly string[]): number {
@@ -11802,9 +11809,9 @@ function renderRoomStudio(stage: HTMLElement): void {
 
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
       <div class="lg:col-span-7 floating-glass rounded-[5px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
-        <!-- Quiet, uncluttered single-row header bar -->
-        <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-          <div class="flex items-center gap-1 shrink-0">
+        <!-- Quiet, uncluttered header bar: it wraps onto a second row rather than hide tools in a narrow window -->
+        <div id="room-team-bar" class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <div class="flex flex-wrap items-center gap-1">
             <select id="room-teams-sel" ${roomTeamDisabled ? 'disabled' : ''} class="inline-select h-7 w-auto min-w-[5.8rem] pl-2 text-xs font-semibold text-white shrink-0 cursor-pointer ${roomTeamDisabled ? 'opacity-45' : ''}">
               ${roomTeamOptions
                 .map((n) => {
@@ -11832,19 +11839,20 @@ function renderRoomStudio(stage: HTMLElement): void {
             ${roomSharesBases ? `<span class="ml-1 text-[11px] font-mono text-[#5ef0a2] whitespace-nowrap shrink-0">${esc(t.sharedBases)}</span>` : ''}
             ${roomOverStartCap ? `<span class="ml-1 text-[11px] font-mono text-[#fbbf24] whitespace-nowrap shrink-0">${esc(t.tooManyStarts(startsNeeded, roomMapCap))}</span>` : ''}
           </div>
-          <div class="flex items-center gap-0.5 shrink-0">
+          <div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-auto">
             <button id="room-balance-btn" ${!isHost || roomMode.class === 'Cooperative' ? 'disabled' : ''} title="${esc(t.balanceOs)}" class="ghost-action h-7 px-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${!isHost || roomMode.class === 'Cooperative' ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Balance', '平衡', 'Ausgleich', 'จัดสมดุล', 'Cân bằng'))}</button>
             <button id="room-starts-btn" ${!isHost ? 'disabled' : ''} title="${esc(t.teamStarts)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${!isHost ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Starts', '点位', 'Startpos.', 'จุดเกิด', 'Vị trí'))}</button>
             <button id="room-colors-btn" ${!isHost ? 'disabled' : ''} title="${esc(t.teamColors)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${!isHost ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Colors', '配色', 'Farben', 'สีทีม', 'Màu đội'))}</button>
             ${
               isHost
-                ? `<span class="mx-1 h-3.5 w-px bg-[#52a0f2]/20 shrink-0"></span>
-                  <select id="room-team-menu" class="inline-select h-7 w-auto min-w-[5.6rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.quickTeamSetup)}">
-                    ${renderTeamMenuOptionsHtml(roomSeatViews, roomMode.must_ally, roomMode.class === 'Cooperative' ? 0 : 15, false, L('Presets', '快捷分队', 'Vorlagen', 'จัดทีมด่วน', 'Chia đội'))}
-                  </select>
-                  <select id="room-seat-menu" class="inline-select h-7 w-auto min-w-[4.8rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.bulkSeatActions)}">
-                    ${renderSeatMenuOptionsHtml(roomSeatCounts, L('Seats', '座位', 'Plätze', 'ที่นั่ง', 'Chỗ ngồi'))}
-                  </select>`
+                ? `<div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-2">
+                  ${renderNameSizedSelectHtml(
+                    'room-team-menu',
+                    tr().teamTools.quickTeamSetup,
+                    renderTeamMenuOptionsHtml(roomSeatViews, roomMode.must_ally, roomMode.class === 'Cooperative' ? 0 : 15, false)
+                  )}
+                  ${renderNameSizedSelectHtml('room-seat-menu', tr().teamTools.bulkSeatActions, renderSeatMenuOptionsHtml(roomSeatCounts))}
+                </div>`
                 : ''
             }
           </div>
@@ -16720,8 +16728,9 @@ function renderSkirmishPreview(stage: HTMLElement): void {
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 flex-1 min-h-0 lg:max-h-[860px]">
       <!-- LEFT COLUMN: CLEAN ROSTER BOARD (mirrors Active Room) -->
       <div class="lg:col-span-7 floating-glass rounded-[5px] flex flex-col min-h-[320px] lg:min-h-0 overflow-hidden">
-        <div class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-          <div class="flex items-center gap-1 shrink-0">
+        <!-- Wraps onto a second row rather than hide tools in a narrow window, as the room's bar does -->
+        <div id="sk-team-bar" class="shrink-0 px-3.5 py-2 border-b border-[#52a0f2]/20 bg-[#040b18]/50 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <div class="flex flex-wrap items-center gap-1">
             <select id="sk-teams-sel" ${isFfaMode ? 'disabled' : ''} class="inline-select h-7 w-auto min-w-[5.8rem] pl-2 text-xs font-semibold text-white shrink-0 cursor-pointer ${isFfaMode ? 'opacity-45' : ''}">
               ${teamCountOptions
                 .map((n) => {
@@ -16744,17 +16753,18 @@ function renderSkirmishPreview(stage: HTMLElement): void {
             <button id="sk-add-ai" ${sk.seats.length >= maxSeats ? 'disabled' : ''} class="ghost-action h-7 px-2 text-xs font-medium text-[#7ec6ff] whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length >= maxSeats ? 'opacity-35 cursor-not-allowed' : ''}">${esc(eu.addAiBtn)}</button>
             <span class="text-[11px] font-mono ${skExtraSpawns ? 'text-[#5ef0a2]' : 'text-[#6a90b8]'} whitespace-nowrap shrink-0 pl-1" title="${esc(skExtraSpawns ? L(`Beyond ${mapWaypoints} map waypoints — extra AIs auto-spawn across open map space`, `已超出地图 ${mapWaypoints} 个出生点，超出 AI 将由引擎自动分配空地出生`, `Über ${mapWaypoints} Karten-Startpunkte hinaus — zusätzliche KIs starten automatisch auf freiem Gelände`, `เกินจำนวนจุดเกิดของแผนที่ (${mapWaypoints} จุด) — AI ส่วนเกินจะสุ่มเกิดบนพื้นที่ว่างอัตโนมัติ`, `Vượt quá ${mapWaypoints} điểm xuất phát của bản đồ — AI dư sẽ tự xuất hiện ở vùng đất trống`) : '')}">${sk.seats.length}/${maxSeats}</span>
           </div>
-          <div class="flex items-center gap-0.5 shrink-0">
+          <div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-auto">
             <button id="sk-balance-btn" ${sk.seats.length < 2 || isFfaMode ? 'disabled' : ''} title="${esc(tr().teamTools.balanceTeams)}" class="ghost-action h-7 px-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length < 2 || isFfaMode ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Balance', '平衡', 'Ausgleich', 'จัดสมดุล', 'Cân bằng'))}</button>
             <button id="sk-starts-btn" ${sk.seats.length < 2 ? 'disabled' : ''} title="${esc(rTr.teamStarts)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${sk.seats.length < 2 ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Starts', '点位', 'Startpos.', 'จุดเกิด', 'Vị trí'))}</button>
             <button id="sk-colors-btn" ${teamsInUse(skSeatViews).length < 2 ? 'disabled' : ''} title="${esc(rTr.teamColors)}" class="ghost-action h-7 px-2 text-xs whitespace-nowrap shrink-0 cursor-pointer ${teamsInUse(skSeatViews).length < 2 ? 'opacity-40 cursor-not-allowed' : ''}">${esc(L('Colors', '配色', 'Farben', 'สีทีม', 'Màu đội'))}</button>
-            <span class="mx-1 h-3.5 w-px bg-[#52a0f2]/20 shrink-0"></span>
-            <select id="sk-team-menu" class="inline-select h-7 w-auto min-w-[5.6rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.quickTeamSetup)}">
-              ${renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true, L('Presets', '快捷分队', 'Vorlagen', 'จัดทีมด่วน', 'Chia đội'))}
-            </select>
-            <select id="sk-seat-menu" class="inline-select h-7 w-auto min-w-[4.8rem] pl-2 text-xs text-[#9ac4ec] shrink-0 cursor-pointer" title="${esc(tr().teamTools.bulkSeatActions)}">
-              ${renderSeatMenuOptionsHtml(skSeatCounts, L('Seats', '座位', 'Plätze', 'ที่นั่ง', 'Chỗ ngồi'), skExtraSeatActions)}
-            </select>
+            <div class="flex flex-wrap items-center justify-end gap-x-0.5 gap-y-1 ml-2">
+              ${renderNameSizedSelectHtml(
+                'sk-team-menu',
+                tr().teamTools.quickTeamSetup,
+                renderTeamMenuOptionsHtml(skSeatViews, false, isFfaMode ? 0 : maxTeams, true)
+              )}
+              ${renderNameSizedSelectHtml('sk-seat-menu', tr().teamTools.bulkSeatActions, renderSeatMenuOptionsHtml(skSeatCounts, skExtraSeatActions))}
+            </div>
           </div>
         </div>
 
@@ -21763,7 +21773,108 @@ function stopTelemetryPoll(): void {
   }
 }
 
+// Startup reveal. index.html starts as <html class="app-booting">, which covers the page
+// (styles.css), and the window starts hidden (tauri.conf.json). Boot shows both at once when the
+// first full frame is ready: the saved settings applied and rendered, the pictures in view decoded
+// and the globe drawn. Every wait is capped, so nothing slow holds the launcher back for long.
+const APP_REVEAL_MEDIA_WAIT_MS = 1500;
+/** Some engines decode pictures only for a page on screen; those then appear with the fade. */
+const APP_REVEAL_PICTURE_WAIT_MS = 400;
+/** A saved, valid game folder is confirmed in milliseconds; a first-run search can take long. */
+const APP_REVEAL_INSTALL_WAIT_MS = 800;
+const APP_REVEAL_WINDOW_WAIT_MS = 500;
+const APP_REVEAL_FAILSAFE_MS = 10_000;
+const APP_REVEAL_FADE_MS = 220;
+let appRevealState: 'booting' | 'revealing' | 'revealed' = 'booting';
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+/** Resolves after the page has drawn `count` frames, or after `maxMs` if it is not drawing. */
+function afterFrames(count: number, maxMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    window.setTimeout(finish, maxMs);
+    const step = (left: number) => {
+      if (left <= 0) finish();
+      else requestAnimationFrame(() => step(left - 1));
+    };
+    step(count);
+  });
+}
+
+/** Decodes the pictures in view, so they appear with the page instead of a moment after it. */
+function decodeVisibleImages(): Promise<void> {
+  const viewW = window.innerWidth;
+  const viewH = window.innerHeight;
+  const pending: Promise<void>[] = [];
+  for (const img of Array.from(document.querySelectorAll('img'))) {
+    if (!img.getAttribute('src') || typeof img.decode !== 'function') continue;
+    const r = img.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0 || r.bottom <= 0 || r.right <= 0 || r.top >= viewH || r.left >= viewW) {
+      continue;
+    }
+    pending.push(img.decode().catch(() => undefined));
+  }
+  return Promise.all(pending).then(() => undefined);
+}
+
+/** Shows the window and fades the page in. Only the first call does anything. */
+async function revealApp(): Promise<void> {
+  if (appRevealState !== 'booting') return;
+  appRevealState = 'revealing';
+  performance.mark?.('vera:reveal');
+  // The page reveal goes ahead even if the window call fails or never answers; the app then shows
+  // the window by itself.
+  await Promise.race([revealMainWindow().catch(() => undefined), waitMs(APP_REVEAL_WINDOW_WAIT_MS)]);
+  // Let the shown window draw the still covered page once, so the fade starts from a finished frame.
+  await afterFrames(2, 150);
+  const root = document.documentElement;
+  root.classList.add('app-revealing');
+  root.classList.remove('app-booting');
+  menuMusicController.setPaused('booting', false);
+  window.setTimeout(() => {
+    root.classList.remove('app-revealing');
+    appRevealState = 'revealed';
+  }, APP_REVEAL_FADE_MS + 80);
+}
+
+/** Reveals the launcher once the rendered page's pictures and globe are ready, or after a cap. */
+async function revealWhenReady(): Promise<void> {
+  if (appRevealState !== 'booting') return;
+  performance.mark?.('vera:ui-ready');
+  try {
+    const media = Promise.all([
+      document.fonts?.ready,
+      earthCtrl?.whenFirstFrame(),
+      Promise.race([decodeVisibleImages(), waitMs(APP_REVEAL_PICTURE_WAIT_MS)]),
+    ]);
+    await Promise.race([media.catch(() => undefined), waitMs(APP_REVEAL_MEDIA_WAIT_MS)]);
+  } catch {
+    // Showing the launcher matters more than waiting for its pictures.
+  }
+  await revealApp();
+}
+
+/** Boots the launcher; if boot stalls or fails before its reveal, shows what there is instead. */
+function startLauncher(): void {
+  window.setTimeout(() => void revealApp(), APP_REVEAL_FAILSAFE_MS);
+  boot().catch((err: unknown) => {
+    console.error('[boot]', err);
+    void revealApp();
+  });
+}
+
 async function boot(): Promise<void> {
+  performance.mark?.('vera:boot');
+  // The menu music starts with the page instead of under the startup cover.
+  if (appRevealState === 'booting') menuMusicController.setPaused('booting', true);
   launcherWindowFocused = readDocumentFocused();
   // Optional ?lang=de|zh-CN|en and ?view=skirmish|campaign|mods|replays|maps URL params for preview testing
   const params = new URLSearchParams(window.location.search);
@@ -21816,6 +21927,7 @@ async function boot(): Promise<void> {
     if (urlView === 'credits') {
       openCreditsRoll();
     }
+    void revealWhenReady();
     return;
   }
 
@@ -21975,7 +22087,18 @@ async function boot(): Promise<void> {
     creditsRollController.syncMusicDisplay();
   }
 
-  const det = await detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
+  const detecting = detectInstall(state.engine.veraBin, state.engine.ra2Dir).catch(() => null);
+  // Without a valid saved game folder, detection searches the disk (on macOS it may also wait for
+  // a folder-access prompt). The launcher then shows itself with the saved settings meanwhile, and
+  // fills the install in when the search ends.
+  let installKnown = false;
+  window.setTimeout(() => {
+    if (installKnown) return;
+    renderAll();
+    void revealWhenReady();
+  }, APP_REVEAL_INSTALL_WAIT_MS);
+  const det = await detecting;
+  installKnown = true;
   if (det) {
     if (!state.engine.veraBin && det.veraBin) state.engine.veraBin = det.veraBin;
     if (!state.engine.ra2Dir && det.ra2Dir) state.engine.ra2Dir = det.ra2Dir;
@@ -21986,6 +22109,8 @@ async function boot(): Promise<void> {
   }
   syncAchievementsNow({ notify: false });
   renderAll();
+  // The first render with the saved language, scale, name and install; what follows loads data.
+  void revealWhenReady();
 
   if (isLiveOnline()) {
     const existingLobbyStatus = await fetchLobbyStatus(state.online.lobbyUrl).catch(() => null);
@@ -22043,6 +22168,13 @@ async function boot(): Promise<void> {
 export const __test = {
   state,
   boot,
+  startLauncher,
+  revealApp,
+  revealWhenReady,
+  appRevealState: () => appRevealState,
+  setAppRevealState: (next: typeof appRevealState) => {
+    appRevealState = next;
+  },
   stopTelemetryPoll,
   renderAll,
   setTopSection,
@@ -22127,5 +22259,5 @@ if (
   typeof window !== 'undefined' &&
   !(window as unknown as { __VERA_DISABLE_AUTOBOOT__?: boolean }).__VERA_DISABLE_AUTOBOOT__
 ) {
-  void boot();
+  startLauncher();
 }

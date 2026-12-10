@@ -220,7 +220,7 @@ pub(crate) fn close_alliance_walks(
     fog: &mut FogState,
     alliances: &HouseAlliances,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     reveal_viewers: &RevealViewers,
     path_grid_slot: &Option<std::sync::Arc<crate::sim::pathfinding::PathGrid>>,
@@ -897,9 +897,10 @@ impl Simulation {
     }
 }
 
-/// The footprint `UpdateReveal(0, 0, 1, PlayerPtr, 0)` reveals for
-/// `current` past those gates: the source's sight as it stands. A fresh
-/// zero effective radius still writes250/254/260, then walks no cells.
+/// The footprint `UpdateReveal(0, 0, 1, PlayerPtr, radius)` reveals for
+/// `current` past those gates: the source's sight as it stands, or the radius
+/// Phobos passes (`RevealToAll.Radius=`). A fresh zero effective radius still
+/// writes250/254/260, then walks no cells.
 fn current_house_sight_footprint(
     interner: &StringInterner,
     fog: &FogState,
@@ -922,13 +923,39 @@ fn current_house_sight_footprint(
         height_grid.and_then(|heights| heights.cell_levels(terrain)),
         terrain,
         ability,
-        None,
+        reveal_to_all_radius_override(interner, entity, rules),
     )
+}
+
+/// Phobos `RevealToAll.Radius=`: `BuildingTypeExt::RevealToAll_Radius.Get(pType->Sight)`
+/// is the radius `UpdateSight` receives at `0x446816` (`BuildingClass::Place`)
+/// and `0x4ADE55` (`sub_4ADCD0`), replacing the elevation- and veteran-scaled
+/// sight. Native treats a zero radius as "compute it" (`0x0070B0A6`), so a
+/// zero answer keeps the computed sight; a negative one reveals no cells.
+/// None outside Phobos or without `RevealToAll=`.
+fn reveal_to_all_radius_override(
+    interner: &StringInterner,
+    entity: &crate::sim::game_entity::GameEntity,
+    rules: &RuleSet,
+) -> Option<i32> {
+    if !rules.phobos() {
+        return None;
+    }
+    let object = interner.object_type(entity.type_ref(), rules)?;
+    if !object.reveal_to_all {
+        return None;
+    }
+    let radius = object
+        .reveal_to_all_radius()
+        .unwrap_or_else(|| entity.sight_range());
+    (radius != 0).then_some(radius)
 }
 
 /// `TechnoClass::UpdateReveal(0, 0, 1, PlayerPtr, 0)` (`0x0070AF50`) for
 /// a source, as a computer house's
-/// `RevealToAll=` building opens (`0x00446816..0x00446829`). One logical
+/// `RevealToAll=` building opens (`0x00446816..0x00446829`). Phobos fills the
+/// radius argument from `RevealToAll.Radius=` instead of 0
+/// ([`reveal_to_all_radius_override`]). One logical
 /// client callback writes only that `PlayerPtr` map through
 /// `MapClass::RevealArea @ 0x005678E0` (`0x0070B17E..0x0070B1C2`), counted
 /// as that client's alternate source. Each call counts again;

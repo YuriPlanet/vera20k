@@ -56,6 +56,14 @@ pub enum CombatLightRequest {
         coord: ProjectileCoord,
         base_size: i32,
     },
+    /// Phobos `MapClass::FlashbangWarheadAt` from a shield `HitFlash`: the
+    /// type's fixed size or doubled absorbed damage, with its channel masks
+    /// (`NoColor` = 1, `NoRed` = 2, `NoGreen` = 4, `NoBlue` = 8).
+    ShieldHitFlash {
+        coord: ProjectileCoord,
+        base_size: i32,
+        flags: u32,
+    },
 }
 
 /// One Bullet detonation's screen-shake writes, in native X-then-Y order.

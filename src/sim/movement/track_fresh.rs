@@ -95,7 +95,7 @@ use crate::sim::overlay_grid::OverlayGrid;
 use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::terrain_speed::TerrainSpeedConfig;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -458,7 +458,7 @@ impl Simulation {
                 &self.debug_tools,
                 &self.fog,
                 &self.house_alliances,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
                 self.map.overlay_grid.as_ref(),
@@ -518,7 +518,7 @@ impl Simulation {
                 &self.debug_tools,
                 &self.fog,
                 &self.house_alliances,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.resolved_terrain.as_ref(),
                 self.map.overlay_grid.as_ref(),
@@ -788,7 +788,7 @@ impl Simulation {
                 &self.substrate.entities,
                 &self.interner,
                 &self.session,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 self.map.zone_grid.as_ref(),
                 self.map.resolved_terrain.as_ref(),
                 id,
@@ -820,7 +820,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -932,7 +932,7 @@ impl Simulation {
                         &self.substrate.entities,
                         &self.interner,
                         &self.session,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         self.map.zone_grid.as_ref(),
                         self.map.resolved_terrain.as_ref(),
                         id,
@@ -953,7 +953,7 @@ impl Simulation {
                             &self.house_alliances,
                             &mut self.lifecycle_test_events,
                             &mut self.sound_events,
-                            &self.team_script_vm,
+                            &*self.team_script_vm,
                             &self.houses,
                             self.map.zone_grid.as_ref(),
                             &self.map.path_grid,
@@ -1113,7 +1113,7 @@ impl Simulation {
                     &self.debug_tools,
                     &self.fog,
                     &self.house_alliances,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
                     self.map.overlay_grid.as_ref(),
@@ -1415,7 +1415,7 @@ pub(super) fn track_can_enter(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -1467,7 +1467,7 @@ pub(super) fn track_can_enter_with_facts(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -2009,7 +2009,7 @@ fn track_override(
 /// CoordinateAttack6EB56F use ground; Script1 at6EC9F7 selects the
 /// bridge list from Cell140 bit100, as Script59 at6ECAC7 also does.
 /// This is their shared native owner.
-pub(crate) fn find_blocking_object(
+pub fn find_blocking_object(
     occupancy: &OccupancyGrid,
     entities: &EntityStore,
     terrain_objects: &TerrainObjectStore,
@@ -2163,7 +2163,7 @@ impl crate::sim::world::ObjectSubstrate {
 }
 
 /// What `Find_Blocking_Object` returned.
-pub(crate) enum BlockingObject {
+pub enum BlockingObject {
     Entity(u64),
     Terrain(u64),
 }
@@ -2282,7 +2282,7 @@ mod tests {
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 sim.map.resolved_terrain.as_ref(),
@@ -2302,7 +2302,7 @@ mod tests {
                 &sim.substrate.entities,
                 &sim.interner,
                 &sim.terrain_objects,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.zone_grid.as_ref(),
                 sim.map.path_grid.as_deref(),
@@ -2374,7 +2374,7 @@ mod tests {
                 &sim.debug_tools,
                 &sim.fog,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 sim.map.resolved_terrain.as_ref(),
                 sim.map.overlay_grid.as_ref(),

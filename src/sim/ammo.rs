@@ -217,6 +217,40 @@ impl TechnoAmmo {
     }
 }
 
+impl crate::sim::world::Simulation {
+    /// A Wasm module's `Ammo` write and `AddAmmo` action: object `id`'s
+    /// count through its ammo owner, clamped to the type's `Ammo=`
+    /// (`TechnoAmmo::set_clamped`), then StartReloading (`0x006FB080`).
+    /// `Refused` for an object without ammo or a positive `Ammo=`.
+    pub fn set_ammo(
+        &mut self,
+        id: u64,
+        count: i64,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> vera20k_wasm_ext_abi::Status {
+        use vera20k_wasm_ext_abi::Status;
+        let Some(entity) = self.substrate.entities.get(id) else {
+            return Status::Gone;
+        };
+        let Some(object) = crate::sim::world::entity_object_type(&self.interner, entity, rules)
+        else {
+            return Status::Refused;
+        };
+        let now = self.session.binary_frame() as i32;
+        let Some(entity) = self.substrate.entities.get_mut(id) else {
+            return Status::Gone;
+        };
+        let written = entity
+            .ammo_mut()
+            .is_some_and(|ammo| ammo.set_clamped(count, object.ammo));
+        if !written {
+            return Status::Refused;
+        }
+        entity.start_reloading_ammo(object, now);
+        Status::Ok
+    }
+}
+
 #[cfg(all(test, tests_sim_a_b))]
 mod tests {
     use super::*;

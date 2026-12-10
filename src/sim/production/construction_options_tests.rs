@@ -231,7 +231,7 @@ fn house_pass_carries_stored_building_order_before_recalculation() {
         .spawn_object("BuildFactory", "H", 12, 12, 0, &rules)
         .unwrap();
     for id in [earlier, later] {
-        sim.discover_techno(id, owner, crate::sim::world::UninitContext::new(&rules));
+        sim.discover_techno_for_test(id, owner, crate::sim::world::UninitContext::new(&rules));
     }
     sim.change_owner_with_rules(earlier, other, &rules, None, &mut Default::default());
     sim.change_owner_with_rules(earlier, owner, &rules, None, &mut Default::default());

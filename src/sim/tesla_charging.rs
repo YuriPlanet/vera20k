@@ -84,6 +84,13 @@ pub(crate) struct BuildingCharge {
     overpowered: bool,
 }
 
+impl crate::sim::game_entity::GameEntity {
+    /// Whether this object is charging a coil ([`TeslaCharger::is_active`]).
+    pub fn tesla_charger_active(&self) -> bool {
+        self.seldom.tesla_charger.is_active()
+    }
+}
+
 impl BuildingCharge {
     pub(crate) fn chargers(&self) -> &[u64] {
         &self.chargers

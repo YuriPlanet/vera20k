@@ -388,7 +388,8 @@ pub struct WarheadType {
     /// `StartUncloaking(0)` (`TechnoClass::ReceiveDamage @ 0x0070281D`) only
     /// when this is true. `None` falls back to
     /// [`crate::rules::ruleset::RuleSet::decloak_damaged_targets_for`]'s
-    /// `[General] DecloakDamagedTargets` value.
+    /// `[General] DecloakDamagedTargets` value. The key is read in every build
+    /// and only applied while the Phobos switch is on.
     decloak_damaged_targets: Option<bool>,
     /// Phobos warhead shield overrides (`Shield.Penetrate`,
     /// `Shield.AffectTypes`, `Shield.Penetrate.Types`, absorb/pass and

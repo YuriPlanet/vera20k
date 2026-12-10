@@ -73,7 +73,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::radiation::RadiationState;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -551,7 +551,7 @@ pub(super) fn sleep_after_turn(
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
     object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     idle_sleep: &crate::sim::world::idle_sleep::IdleSleep,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -887,7 +887,7 @@ pub(crate) fn infantry_sleep(
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
     object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -946,7 +946,7 @@ pub(crate) fn infantry_sleep_at_slot(
     alliances: &HouseAlliances,
     active_wave_links: &ActiveWaveLinks,
     object_custom_sounds: &std::collections::BTreeMap<u64, SoundReference>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,

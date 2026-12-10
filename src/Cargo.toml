@@ -1,6 +1,6 @@
 [package]
 name = "vera20k-core"
-version = "0.4.8"
+version = "0.4.9"
 edition = "2024"
 license.workspace = true
 description = "VERA20k's GPU-free engine facade and standalone binaries, re-exporting its layered crates"
@@ -52,6 +52,8 @@ wasm = [
     "vera20k-sim-base/wasm",
     "vera20k-skirmish-launch/wasm",
     "vera20k-sim/wasm",
+    "vera20k-sim-commander/wasm",
+    "vera20k-sim-ext/wasm",
     "vera20k-net/wasm",
     "vera20k-headless/wasm",
     "vera20k-play-cli/wasm",
@@ -63,6 +65,8 @@ wasm-threads = [
     "vera20k-util/wasm-threads",
     "vera20k-sim-base/wasm-threads",
     "vera20k-sim/wasm-threads",
+    "vera20k-sim-commander/wasm-threads",
+    "vera20k-sim-ext/wasm-threads",
     "vera20k-headless/wasm-threads",
 ]
 # The client's Ctrl+Shift dev chord reaches simulation and utility hooks.
@@ -72,6 +76,8 @@ telemetry = [
     "vera20k-util/telemetry",
     "vera20k-sim-base/telemetry",
     "vera20k-sim/telemetry",
+    "vera20k-sim-commander/telemetry",
+    "vera20k-sim-ext/telemetry",
     "vera20k-headless/telemetry",
 ]
 # Per-phase splits of the AI visit, state hash and per-cell arrival, read by sim-bench.
@@ -88,6 +94,8 @@ test-support = [
     "vera20k-sim-base/test-support",
     "vera20k-skirmish-launch/test-support",
     "vera20k-sim/test-support",
+    "vera20k-sim-commander/test-support",
+    "vera20k-sim-ext/test-support",
     "vera20k-net/test-support",
     "vera20k-headless/test-support",
     "vera20k-play-cli/test-support",
@@ -101,6 +109,8 @@ vera20k-map = { path = "map" }
 vera20k-sim-base = { path = "sim/base" }
 vera20k-skirmish-launch = { path = "skirmish_launch" }
 vera20k-sim = { path = "sim" }
+vera20k-sim-commander = { path = "sim/vera_commander" }
+vera20k-sim-ext = { path = "sim/ext_modules" }
 vera20k-net = { path = "net" }
 vera20k-headless = { path = "headless_scenario" }
 vera20k-play-cli = { path = "play_cli" }
@@ -131,6 +141,8 @@ vera20k-map = { path = "map", features = ["test-support"] }
 vera20k-sim-base = { path = "sim/base", features = ["test-support"] }
 vera20k-skirmish-launch = { path = "skirmish_launch", features = ["test-support"] }
 vera20k-sim = { path = "sim", features = ["dev-overlays", "test-support"] }
+vera20k-sim-commander = { path = "sim/vera_commander", features = ["test-support"] }
+vera20k-sim-ext = { path = "sim/ext_modules", features = ["test-support"] }
 vera20k-net = { path = "net", features = ["test-support"] }
 vera20k-headless = { path = "headless_scenario", features = ["dev-overlays", "test-support"] }
 vera20k-play-cli = { path = "play_cli", features = ["test-support"] }

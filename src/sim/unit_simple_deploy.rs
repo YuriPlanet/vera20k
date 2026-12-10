@@ -41,11 +41,7 @@ use crate::sim::world::gated::LifecycleTestEvents;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::{FrameEffects, Simulation};
 
-pub(crate) fn is_simple_deployer(
-    interner: &StringInterner,
-    entity: &GameEntity,
-    rules: &RuleSet,
-) -> bool {
+pub fn is_simple_deployer(interner: &StringInterner, entity: &GameEntity, rules: &RuleSet) -> bool {
     entity.category() == EntityCategory::Unit
         && interner
             .object_type(entity.type_ref(), rules)

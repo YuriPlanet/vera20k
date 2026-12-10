@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import ExitStack, contextmanager
+import errno
 import hashlib
 import json
 import os
@@ -16,6 +17,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 
@@ -122,38 +124,50 @@ def build_lock(path: Path, timeout: float):
 RACY_NS = 2_000_000_000
 
 
-def source_identity(root: Path, hashes: dict | None = None) -> dict:
+def source_identity(root: Path, hashes: dict | None = None, seen: set | None = None) -> dict:
     """Fingerprint tracked and nonignored untracked files, including local edits.
 
-    `hashes` carries each file's digest to a later call in the same run. That call
-    reads again only files whose size, timestamps or file ID changed, or whose
-    timestamp was too close to the earlier call to prove there was no later write.
-    A same-size write that leaves all of those unchanged (a memory-mapped write on
-    Windows, a tool that restores timestamps) is therefore not seen; labelled
-    builds pass no table and compare contents.
+    `hashes` carries each file's digest to a later call, in the same run or (see
+    load_source_hashes) the checkout's next unlabelled run. That call reads again
+    only files whose size, timestamps or file ID changed, or whose timestamp was
+    too close to the earlier call to prove there was no later write. A same-size
+    write that leaves all of those unchanged (a memory-mapped write on Windows, a
+    tool that restores timestamps) is therefore not seen; labelled builds pass no
+    table and compare contents. `seen` collects the names listed.
     """
     started = time.time_ns()
     names = subprocess.check_output([
         'git', '-C', str(root), 'ls-files', '--cached', '--others', '--exclude-standard', '-z',
     ]).split(b'\0')
     digest = hashlib.sha256()
+    base = os.fspath(root)
     for raw in sorted(set(names) - {b''}):
-        path = root / os.fsdecode(raw)
+        full = os.path.join(base, os.fsdecode(raw))
         digest.update(raw + b'\0')
-        if path.is_file():
-            info = path.stat()
+        if seen is not None:
+            seen.add(raw)
+        # One stat per entry: the listing is tens of thousands of files.
+        try:
+            info = os.stat(full)
+        except OSError as error:
+            if not missing(error):
+                raise
+            info = None
+        except ValueError:
+            info = None
+        if info is not None and stat.S_ISREG(info.st_mode):
             stamp = (info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_dev, info.st_ino)
             known = hashes.get(raw) if hashes is not None else None
             if known is None or known[0] != stamp or info.st_mtime_ns > known[2] - RACY_NS:
                 # Stamp before reading: a write during the read then shows as a change.
-                known = (stamp, hashlib.sha256(path.read_bytes()).digest(), started)
+                known = (stamp, hashlib.sha256(Path(full).read_bytes()).digest(), started)
                 if hashes is not None:
                     hashes[raw] = known
             digest.update(b'file\0' + known[1])
-        elif path.is_symlink():
-            digest.update(b'link\0' + os.fsencode(os.readlink(path)))
-        elif path.exists():
-            raise ValueError(f'Unsupported source entry (submodule/directory): {path}')
+        elif os.path.islink(full):
+            digest.update(b'link\0' + os.fsencode(os.readlink(full)))
+        elif info is not None:
+            raise ValueError(f'Unsupported source entry (submodule/directory): {full}')
         else:
             digest.update(b'deleted\0')
     return {'head': git(root, 'rev-parse', 'HEAD'),
@@ -293,6 +307,94 @@ def focused_groups(root: Path, args: list[str]) -> tuple[str, list[str]] | None:
 
 def common_git_dir(root: Path) -> Path:
     return Path(git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+
+
+def checkout_git_dir(root: Path) -> Path:
+    """The checkout's own Git directory, which Git removes with a worktree."""
+    return Path(git(root, 'rev-parse', '--path-format=absolute', '--git-dir'))
+
+
+# The digest table's layout; a table of another version is not read.
+SOURCE_TABLE_VERSION = 1
+
+
+def missing(error: OSError) -> bool:
+    """Whether a stat error means the entry is not there, as `Path.is_file()` reads it."""
+    return (error.errno in {errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP}
+            or getattr(error, 'winerror', None) in {21, 123, 1921})
+
+
+def load_source_hashes(path: Path) -> dict:
+    """The digest table the checkout's last unlabelled run left (save_source_hashes).
+
+    Its digests are trusted under the same rule as within a run (source_identity):
+    a file whose size, timestamps and file ID are unchanged, written well before
+    the digest was taken, is not read again. A missing, damaged or older table
+    gives an empty one, so every file is read.
+    """
+    try:
+        saved = json.loads(path.read_text(encoding='utf-8'))
+        if saved['version'] != SOURCE_TABLE_VERSION:
+            return {}
+        table = {}
+        for name, entry in saved['files'].items():
+            numbers = [*entry[:5], entry[6]]
+            if (len(entry) != 7 or any(type(number) is not int for number in numbers)
+                    or not re.fullmatch(r'[0-9a-f]{64}', entry[5])):
+                return {}
+            table[os.fsencode(name)] = (tuple(entry[:5]), bytes.fromhex(entry[5]), entry[6])
+        return table
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
+        return {}
+
+
+def save_source_hashes(path: Path, hashes: dict, seen: set) -> None:
+    """Keep the digests of the files `seen` listed for the checkout's next run."""
+    files = {os.fsdecode(name): [*known[0], known[1].hex(), known[2]]
+             for name, known in hashes.items() if name in seen}
+    pending = path.with_name(path.name + '.pending')
+    try:
+        pending.write_text(json.dumps({'version': SOURCE_TABLE_VERSION, 'files': files}),
+                           encoding='utf-8')
+        os.replace(pending, path)
+    except OSError as error:
+        print(f'Source table not saved ({error}); the next run keeps the old one',
+              file=sys.stderr, flush=True)
+
+
+def report_stale_groups(wait) -> None:
+    """Print what the advisory group check found; a check that fails only advises too."""
+    if wait is None:
+        return
+    try:
+        stale = wait()
+    except Exception as error:
+        print(f'Test groups: not checked ({error})', file=sys.stderr, flush=True)
+        return
+    if stale:
+        print(f'Test groups: {len(stale)} out of step (python -m tools.group_tests check), first: {stale[0]}',
+              file=sys.stderr, flush=True)
+
+
+def in_background(function, *args):
+    """Start `function(*args)` on a daemon thread; the returned call waits for it."""
+    outcome = {}
+
+    def work():
+        try:
+            outcome['value'] = function(*args)
+        except BaseException as error:  # Raised again by the waiting call.
+            outcome['error'] = error
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+
+    def wait():
+        thread.join()
+        if 'error' in outcome:
+            raise outcome['error']
+        return outcome['value']
+    return wait
 
 
 def build_store(root: Path) -> tuple[Path, str]:
@@ -626,14 +728,11 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
     from tools._cargo_seed import profile_directory, seed
     policy = policy if policy is not None else CachePolicy.from_env()
     focus = None if all_tests else focused_groups(root, args)
+    stale_groups = None
     args = cargo_args(args, label, focus)
     if focus:
         print(f'Test groups: {", ".join(focus[1])} of {focus[0]}; no other tests compile '
               '(tools/README.md, "Test groups")', file=sys.stderr, flush=True)
-        from tools.group_tests import problems
-        if stale := problems(root):
-            print(f'Test groups: {len(stale)} out of step (python -m tools.group_tests check), first: {stale[0]}',
-                  file=sys.stderr, flush=True)
     if label:
         validate_label(label)
     store, namespace = build_store(root)
@@ -699,8 +798,22 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
         artifacts = set()
         configured_out = False
         try:
-            hashes = {}
-            before = source_identity(root, hashes)
+            # An unlabelled run starts from the table the checkout's last one
+            # left, so it reads only files that changed since; see source_identity.
+            # The table lives in the checkout's own Git directory, so it goes
+            # when the worktree does.
+            table = None if label else checkout_git_dir(root) / 'cargo-run-sources.json'
+            hashes = load_source_hashes(table) if table else {}
+            seen = set()
+            before = source_identity(root, hashes, seen)
+            if table:
+                save_source_hashes(table, hashes, seen)
+            if focus:
+                # The group check reads every test module (about a second) and
+                # only advises: it runs while Cargo builds, which leaves this
+                # thread waiting, and reports once the build lock is free.
+                from tools.group_tests import problems
+                stale_groups = in_background(problems, root)
             env = dict(os.environ, CARGO_TARGET_DIR=str(target))
             command = ['cargo', *args]
             print(f'Checkout: {root}\nTarget: {target}\nCommand: {command}', file=sys.stderr, flush=True)
@@ -726,6 +839,7 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                         print(line, end='', flush=True)
                 result = child.wait()
             if result:
+                report_stale_groups(stale_groups)
                 return FOCUS_OUTGROWN if focus and configured_out else result
             # A label's manifest records this identity: compare contents exactly
             # there. Elsewhere the stat table is enough; see source_identity.
@@ -775,6 +889,7 @@ def _run(root: Path, args: list[str], label: str | None, timeout: float, policy,
                 with times.timing('cache retention'):
                     automatic_locked(root, store, policy, volumes)
         shared.close()
+        report_stale_groups(stale_groups)
         if record:
             with times.timing('tests'):
                 failed = run_recorded_tests(record)

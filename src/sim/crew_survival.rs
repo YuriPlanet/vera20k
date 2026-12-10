@@ -120,7 +120,6 @@ use crate::sim::occupancy::RawCellKey;
 use crate::sim::passenger::clear_all_in_open_transport;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::team_add_member;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::WorldMap;
 use crate::sim::world::foot_can_enter;
@@ -1101,7 +1100,7 @@ impl Simulation {
                     &self.debug_tools,
                     &self.fog,
                     &self.house_alliances,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.resolved_terrain.as_ref(),
                     self.map.overlay_grid.as_ref(),
@@ -1238,11 +1237,13 @@ impl Simulation {
             if !owner_is_human(&self.session, &self.houses, passenger_owner) {
                 match self.team_script_vm.team_of(unit_id) {
                     Some(team_id) => {
-                        team_add_member(
-                            self.playfield_bounds(),
+                        let playfield_bounds = self.playfield_bounds();
+                        self.team_script_vm.team_add_member(
+                            playfield_bounds,
                             &self.substrate.occupancy,
                             &self.substrate.raw_cell_occupation,
-                            &mut self.substrate.entities, &mut self.substrate.slave_managers,
+                            &mut self.substrate.entities,
+                            &mut self.substrate.slave_managers,
                             &mut self.substrate.call_follow_ups,
                             &self.substrate.voxel_anims,
                             &self.interner,
@@ -1253,7 +1254,6 @@ impl Simulation {
                             &self.object_placement_scope,
                             &self.fog,
                             &self.house_alliances,
-                            &mut self.team_script_vm,
                             &self.houses,
                             &self.map,
                             &self.ares_firestorm,

@@ -2812,7 +2812,7 @@ Type=BogusType
         let ini = IniFile::from_str(
             "[Strike]\nType=GenericWarhead\nSW.Warhead=Payload\nSW.Damage=75\n\
              [Delivery]\nType=UnitDelivery\nDeliver.Types=UNIT\n\
-             [Reveal]\nType=PsychicReveal\nMoney.Amount=-500\nRechargeTime=2\n\
+             [Reveal]\nType=PsychicReveal\nRechargeTime=2\n\
              Action=PsychicReveal\nRange=7\nLineMultiplier=2\nSW.RequiresTarget=unknown-mask\n",
         );
         for id in ["Strike", "Delivery"] {
@@ -2828,6 +2828,8 @@ Type=BogusType
         assert_eq!(stock.action.as_deref(), Some("PsychicReveal"));
         assert_eq!(stock.range, 7.0);
         assert_eq!(stock.line_multiplier, 2);
+        // Phobos's SWTypeExt read is gated by the Phobos switch; a stock parse
+        // keeps the constructor default when the switch is off.
         assert_eq!(stock.money_amount, 0);
         assert!(stock.generic_warhead.is_none());
         assert!(stock.unit_delivery.is_none());

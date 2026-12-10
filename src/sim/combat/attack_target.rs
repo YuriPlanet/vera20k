@@ -78,7 +78,7 @@ impl TargetKind {
     /// A Cell TarCom is a pointer: later queries may have changed Dummy.coord,
     /// so reading the target must not restamp it with the command coordinate.
     /// GetFireError6FC197 and CanFireAt6F77B0 share this identity authority.
-    pub(crate) fn cell_identity(
+    pub fn cell_identity(
         self,
         terrain: &ResolvedTerrainGrid,
     ) -> Option<crate::map::cell_index::NativeCellIdentity> {
@@ -94,7 +94,7 @@ impl TargetKind {
     /// The cell a Cell TarCom's GetCoords (+0x48) centres on, read through
     /// [`Self::cell_identity`]: one off the map is wherever the shared dummy
     /// was last stamped, with no lookup to restamp it. `None` for an Object.
-    pub(crate) fn tarcom_cell(self, terrain: Option<&ResolvedTerrainGrid>) -> Option<(u16, u16)> {
+    pub fn tarcom_cell(self, terrain: Option<&ResolvedTerrainGrid>) -> Option<(u16, u16)> {
         let Self::Cell(rx, ry) = self else {
             return None;
         };

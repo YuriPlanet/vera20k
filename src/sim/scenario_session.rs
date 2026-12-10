@@ -1580,7 +1580,7 @@ impl ScenarioSession {
 
     /// TeamClass::AI Script 22 (0x006E9583) can read Map580BC0's
     /// process-local view in the supported single-player modes.
-    pub(crate) const fn local_team_scout_view(&self) -> Option<&LocalViewIdentity> {
+    pub const fn local_team_scout_view(&self) -> Option<&LocalViewIdentity> {
         match self.game_mode {
             ScenarioGameMode::Campaign | ScenarioGameMode::Skirmish => Some(&self.view),
             _ => None,

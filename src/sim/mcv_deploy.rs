@@ -112,7 +112,7 @@ const TRY_TO_DEPLOY_SITES: [(i16, i16); 36] = [
 ];
 
 /// UnitType+0x404 `DeploysInto`, the BuildingType it resolved to.
-pub(crate) fn deploys_into<'r>(
+pub fn deploys_into<'r>(
     interner: &StringInterner,
     entity: &GameEntity,
     rules: &'r RuleSet,
@@ -149,7 +149,7 @@ fn owner_builds_its_own_base(
         houses,
         ext_modules,
         entity.owner(),
-        vera20k_wasm_ext::DOMAIN_PRODUCTION,
+        vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
     )
 }
 
@@ -695,7 +695,7 @@ pub(crate) fn finish_initial_attempt(
                     houses,
                     ext_modules,
                     e.owner(),
-                    vera20k_wasm_ext::DOMAIN_PRODUCTION,
+                    vera20k_wasm_ext_abi::DOMAIN_PRODUCTION,
                 );
             queue(
                 occupancy,

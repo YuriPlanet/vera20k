@@ -37,7 +37,6 @@ use crate::sim::command::{
 };
 use crate::sim::control_authority::CommandCapability;
 use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::receive_module_message;
 use crate::sim::house_diplomacy::HouseAlliances;
 use crate::sim::house_diplomacy::make_ally;
 use crate::sim::house_diplomacy::make_enemy;
@@ -940,7 +939,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -998,7 +997,7 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &self.houses,
                         self.map.zone_grid.as_ref(),
                         &self.map.path_grid,
@@ -1664,7 +1663,7 @@ impl Simulation {
                     &self.house_alliances,
                     &mut self.lifecycle_test_events,
                     &mut self.sound_events,
-                    &self.team_script_vm,
+                    &*self.team_script_vm,
                     &self.houses,
                     self.map.zone_grid.as_ref(),
                     &self.map.path_grid,
@@ -1687,14 +1686,7 @@ impl Simulation {
                 let Some(owner) = self.interner.key_id(command_owner) else {
                     return Err(CommandRefusal::Other);
                 };
-                receive_module_message(
-                    &self.session,
-                    &self.houses,
-                    &mut self.ext_modules,
-                    owner,
-                    *source,
-                    data,
-                )
+                self.receive_ext_module_message(owner, *source, data)
             }
             Command::Destruct => {
                 let Some(owner) = self.interner.key_id(command_owner) else {
@@ -1829,7 +1821,7 @@ impl Simulation {
                         &mut self.house_alliances,
                         &mut self.sound_events,
                         &self.projectiles,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &mut self.houses,
                         &mut self.reveal_viewers,
                         &self.map.path_grid,
@@ -1857,7 +1849,7 @@ impl Simulation {
                         &mut self.house_alliances,
                         &mut self.sound_events,
                         &self.projectiles,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &mut self.houses,
                         &mut self.reveal_viewers,
                         &self.map,
@@ -2017,7 +2009,7 @@ impl Simulation {
                             &self.object_placement_scope,
                             &self.house_alliances,
                             &mut self.lifecycle_test_events,
-                            &mut self.team_script_vm,
+                            &mut *self.team_script_vm,
                             &self.houses,
                             &self.map,
                             &self.ares_tunnels,
@@ -2841,7 +2833,7 @@ impl Simulation {
             &self.object_placement_scope,
             &self.house_alliances,
             &mut self.lifecycle_test_events,
-            &mut self.team_script_vm,
+            &mut *self.team_script_vm,
             &self.houses,
             &self.map,
             &self.ares_tunnels,

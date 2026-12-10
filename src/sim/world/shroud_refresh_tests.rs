@@ -429,7 +429,7 @@ fn native_trigger_reveal_cell_put_then_discovery_matches_original_owner_historie
             (192, 64),
             EntityCategory::Infantry,
         );
-        sim.discover_techno(id, owner, UninitContext::default());
+        sim.discover_techno_for_test(id, owner, UninitContext::default());
         let compare = |sim: &Simulation, expected: &Value| {
             assert_eq!(discovery(sim, id), expected["object"], "{}", input["name"]);
             for (index, owner) in [player, other].into_iter().enumerate() {
@@ -832,7 +832,7 @@ fn native_trigger_reveal_building_owner_entry_and_virtual_override_match_origina
                     });
                     None
                 } else {
-                    Some(sim.discover_techno(id, player, context.reborrow()))
+                    Some(sim.discover_techno_for_test(id, player, context.reborrow()))
                 }
             })
         });
@@ -1162,7 +1162,7 @@ fn no_edge_make_enemy_matches_native_human_source_controls() {
                 &mut sim.house_alliances,
                 &mut sim.sound_events,
                 &sim.projectiles,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &mut sim.houses,
                 &mut sim.reveal_viewers,
                 &sim.map.path_grid,

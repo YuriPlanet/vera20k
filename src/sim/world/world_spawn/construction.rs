@@ -286,11 +286,12 @@ impl Simulation {
             && let Some(ty) = rules.shield_type(name)
             && ty.strength() > 0
         {
-            ge.seldom.shield = Some(Box::new(crate::sim::shield::ShieldState::new(
+            let state = crate::sim::shield::ShieldState::new(
                 name.to_owned(),
                 ty.initial_strength(),
                 ty.strength(),
-            )));
+            );
+            ge.seldom.shield = Some(Box::new(state));
         }
         // The class constructor's one `+0x388` rate write (`Set_ROT`): `ROT=`
         // for a unit (`0x00735579`), an aircraft (`0x00413FE7`) and a building
@@ -891,7 +892,7 @@ impl TypeFacts {
     }
 
     /// The BuildingType registry index, `-1` for any other type.
-    pub(crate) fn base_plan_type_index(&self) -> i32 {
+    pub fn base_plan_type_index(&self) -> i32 {
         self.building.base_plan_type_index
     }
 

@@ -105,7 +105,7 @@ fn cheer_matches_original_admission_and_shared_do_action_clock() {
             &sim.house_alliances,
             &mut sim.lifecycle_test_events,
             &mut sim.sound_events,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.zone_grid.as_ref(),
             &sim.map.path_grid,
@@ -725,16 +725,35 @@ fn retail_teleport_default_action_matches_the_native_sequencer() {
 /// action `doing` at stage 7 (its loop over), the prone byte and fear given,
 /// Health 100, standing at frame 100.
 fn finished_loop(doing: i32, prone: bool, fear: u16) -> Option<(Simulation, RuleSet, u64)> {
+    finished_loop_with(doing, prone, fear, true, false)
+}
+
+/// The same finished-loop fixture with the type's `Crawls=` byte and the
+/// RA2 gate chosen explicitly, so the YR-only `0x0051D77A` refusal can be
+/// compared against retail RA2's admission.
+fn finished_loop_with(
+    doing: i32,
+    prone: bool,
+    fear: u16,
+    crawls: bool,
+    ra2: bool,
+) -> Option<(Simulation, RuleSet, u64)> {
     let ini = IniFile::from_str(
-        "[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nSpeed=4\nCrawls=yes\n\
+        "[InfantryTypes]\n0=E1\n[E1]\nStrength=100\nSpeed=4\n\
          Locomotor={4A582744-9839-11D1-B709-00A024DDAFD1}\nMovementZone=Infantry\n",
     );
-    let mut text = String::from("[E1]\nSequence=SuppliedSequence\n[SuppliedSequence]\n");
+    // Crawls is an ARTMD key (InfantryType +0xEBD), so the fixed art must
+    // carry the no-Crawls byte that 0x0051D77A tests.
+    let mut text = format!(
+        "[E1]\nCrawls={}\nSequence=SuppliedSequence\n[SuppliedSequence]\n",
+        if crawls { "yes" } else { "no" }
+    );
     for name in crate::rules::infantry_sequence::NATIVE_SEQUENCE_NAMES {
         text.push_str(&format!("{name}=0,6,0\n"));
     }
     let art = IniFile::from_str(&text);
     let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+    rules.set_ra2_for_test(ra2);
     rules.replace_art_registry_for_test(crate::rules::art_data::ArtRegistry::from_ini(&art));
     let mut sim = Simulation::with_seed(0);
     sim.session.set_binary_frame_for_test(100);
@@ -809,6 +828,7 @@ fn a_default_arm_refusal_answers_as_the_sequencer_acts() {
                     sequences,
                     object.movement_zone,
                     object.crawls,
+                    rules.ra2(),
                     fear,
                     || {
                         crate::sim::movement::air_movement::is_high_flying(
@@ -878,6 +898,7 @@ fn a_forced_walk_or_crawl_refusal_answers_as_do_action_acts() {
                         sequences,
                         object.movement_zone,
                         object.crawls,
+                        rules.ra2(),
                         fear,
                         || {
                             crate::sim::movement::air_movement::is_high_flying(
@@ -917,4 +938,37 @@ fn a_forced_walk_or_crawl_refusal_answers_as_do_action_acts() {
         refused >= 4 && taken >= 40 && panicked >= 20,
         "{refused} refused, {taken} taken, {panicked} panicked"
     );
+}
+
+/// YR's `0x0051D77A` refuses Down when the type has `Crawls=no`; retail RA2
+/// has no such gate, so a dog or Flak trooper still lies down and inherits
+/// the `0x00521DBC` no-Crawls 1.5x prone speed. This is the missing link in
+/// the player report that fodder no longer makes tanks turn their turrets.
+#[test]
+fn ra2_admits_down_for_a_non_crawling_type_and_keeps_the_prone_speed_bonus() {
+    for ra2 in [false, true] {
+        let (mut sim, rules, id) =
+            finished_loop_with(DO_READY, false, 0, false, ra2).expect("a ready infantryman");
+        let before = sim.state_hash();
+        let taken = sim
+            .infantry_do_action(id, DO_DOWN, true, &rules)
+            .unwrap_or_else(|error| panic!("ra2={ra2}: {error}"));
+        assert_eq!(taken, ra2, "ra2={ra2}");
+        let now = sim.substrate.entities.get(id).unwrap();
+        assert_eq!(now.infantry.as_ref().unwrap().is_prone(), ra2, "ra2={ra2}");
+        if ra2 {
+            assert_ne!(sim.state_hash(), before, "ra2={ra2}: Down was written");
+            assert_eq!(
+                crate::sim::infantry::apply_prone_speed(
+                    crate::util::fixed_math::SimFixed::from_num(10),
+                    false,
+                    None,
+                ),
+                crate::util::fixed_math::SimFixed::from_num(15),
+                "ra2={ra2}: no-Crawls prone speed"
+            );
+        } else {
+            assert_eq!(sim.state_hash(), before, "ra2={ra2}: Down was refused");
+        }
+    }
 }

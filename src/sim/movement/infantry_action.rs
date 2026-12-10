@@ -58,7 +58,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::slave_manager::slave_is_full;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -191,7 +191,7 @@ pub(crate) fn infantry_cheer(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -267,7 +267,7 @@ pub fn foot_play_idle_animation(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -347,7 +347,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -381,7 +381,7 @@ pub fn infantry_do_action(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -444,7 +444,7 @@ pub(crate) fn infantry_do_action_random_start(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -503,7 +503,7 @@ fn infantry_do_action_from(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -590,9 +590,10 @@ fn hover_starts_past_zero(
 /// `requested` by force with no random start while the infantryman's fear
 /// is `fear`, refuses before it writes or plays anything: the request has
 /// no record or no frames (`0x0051D70F`), a falling paradropper keeps
-/// Paradrop (`0x0051D722`), Down needs `Crawls=` (`0x0051D77A`), or, after
-/// the airborne and fear remaps (`0x0051D8BF..0x0051D906`), the action
-/// asked for is the one playing (`0x0051D9C7`). `high_flying` answers the
+/// Paradrop (`0x0051D722`), Down needs `Crawls=` in YR (`0x0051D77A`,
+/// skipped in RA2), or, after the airborne and fear remaps
+/// (`0x0051D8BF..0x0051D906`), the action asked for is the one playing
+/// (`0x0051D9C7`). `high_flying` answers the
 /// airborne test (vtable `+0x54`), asked of every Ready that gets this far.
 ///
 /// `None` when the answer turns on more than the infantryman and his type:
@@ -605,6 +606,7 @@ pub(crate) fn forced_do_action_refused(
     sequences: Option<&crate::rules::animation_sequence::SequenceSet>,
     movement_zone: MovementZone,
     crawls: bool,
+    ra2: bool,
     fear: u16,
     high_flying: impl FnOnce() -> bool,
     requested: i32,
@@ -616,7 +618,9 @@ pub(crate) fn forced_do_action_refused(
         return Some(true);
     }
     let current = actor.mission_leaf.as_infantry()?.doing();
-    if (current == DO_PARADROP && actor.is_falling_down()) || (requested == DO_DOWN && !crawls) {
+    if (current == DO_PARADROP && actor.is_falling_down())
+        || (requested == DO_DOWN && !crawls && !ra2)
+    {
         return Some(true);
     }
     if (requested == DO_WALK && actor.seldom.slave.owner().is_some())
@@ -658,6 +662,7 @@ pub(crate) fn plan_pure_infantry_do_action(
     sequences: Option<&crate::rules::animation_sequence::SequenceSet>,
     movement_zone: MovementZone,
     crawls: bool,
+    ra2: bool,
     fear: u16,
     game_options: &crate::sim::game_options::GameOptions,
     high_flying: impl FnOnce() -> bool,
@@ -671,7 +676,9 @@ pub(crate) fn plan_pure_infantry_do_action(
     if !sequence_has_frames(sequences, requested) {
         return Some(None);
     }
-    if (current == DO_PARADROP && actor.is_falling_down()) || (requested == DO_DOWN && !crawls) {
+    if (current == DO_PARADROP && actor.is_falling_down())
+        || (requested == DO_DOWN && !crawls && !ra2)
+    {
         return Some(None);
     }
     if (requested == DO_WALK && actor.seldom.slave.owner().is_some())
@@ -713,7 +720,8 @@ pub(crate) fn plan_pure_infantry_do_action(
 /// - A falling paradropper keeps its Paradrop (`0x0051D722..0x0051D733`).
 /// - A full slave's Walk becomes Carry (`0x0051D739..0x0051D773`),
 ///   before water, air and fear remaps.
-/// - Down needs `Crawls=` (`0x0051D77A..0x0051D78D`).
+/// - Down needs `Crawls=` (`0x0051D77A..0x0051D78D`) in YR mode; RA2's
+///   `Do_Action` (game.exe `0x00504740`) has no such test.
 /// - Water remap: an AmphibiousDestroyer type on a Water or Beach cell off
 ///   a bridge (`0x0051D793..0x0051D8B8`) remaps the raw action. It reads
 ///   the physical cell even on a bridge, requests a transition sound
@@ -753,7 +761,7 @@ pub(super) fn apply_infantry_do_action(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -799,7 +807,11 @@ pub(super) fn apply_infantry_do_action(
     if current == DO_PARADROP && actor.is_falling_down() {
         return Ok(false);
     }
-    if requested == DO_DOWN && !facts.crawls {
+    // YR added the `Crawls=` gate at 0x0051D77A, which refuses Down for
+    // dogs and Flak Troopers. RA2's InfantryClass::Do_Action (game.exe
+    // 0x00504740) has no such gate: they still lie down and get the
+    // no-Crawls 1.5x prone speed (YR 0x00521DBC, game.exe 0x005089BC).
+    if requested == DO_DOWN && !facts.crawls && !rules.ra2() {
         return Ok(false);
     }
     // Steam gamemd51D739..51D773: SlaveOwner, nonzero Storage and
@@ -1055,7 +1067,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,
@@ -1206,7 +1218,7 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &self.houses,
                         self.map.zone_grid.as_ref(),
                         &self.map.path_grid,
@@ -1241,7 +1253,7 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &self.houses,
                         self.map.zone_grid.as_ref(),
                         &self.map.path_grid,
@@ -1305,7 +1317,7 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &self.houses,
                         self.map.zone_grid.as_ref(),
                         &self.map.path_grid,
@@ -1336,7 +1348,7 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &self.houses,
                         &self.map,
                         &self.ares_firestorm,
@@ -1414,7 +1426,7 @@ impl Simulation {
                         &self.house_alliances,
                         &mut self.lifecycle_test_events,
                         &mut self.sound_events,
-                        &self.team_script_vm,
+                        &*self.team_script_vm,
                         &self.houses,
                         self.map.zone_grid.as_ref(),
                         &self.map.path_grid,
@@ -1461,7 +1473,7 @@ impl Simulation {
                 &self.house_alliances,
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 self.map.zone_grid.as_ref(),
                 &self.map.path_grid,
@@ -1572,7 +1584,7 @@ pub(crate) fn infantry_crash_impact(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     map: &mut WorldMap,
     dirty_cells: &mut DirtyCells,
@@ -1737,7 +1749,7 @@ fn infantry_drop_unreachable_nav_com(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
@@ -1844,7 +1856,7 @@ pub(crate) fn blocked_entry_keeps_nav_com(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     resolved_terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -1973,7 +1985,7 @@ impl Simulation {
             &self.debug_tools,
             &self.fog,
             &self.house_alliances,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             self.map.resolved_terrain.as_ref(),
@@ -2045,7 +2057,7 @@ impl Simulation {
             &self.house_alliances,
             &mut self.lifecycle_test_events,
             &mut self.sound_events,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &self.houses,
             self.map.zone_grid.as_ref(),
             &self.map.path_grid,
@@ -2090,7 +2102,7 @@ pub(crate) fn infantry_target_change_action(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     map: &WorldMap,
     ares_firestorm: &FirestormHouses,
@@ -2175,7 +2187,7 @@ pub(crate) fn infantry_fire_refused_action(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,
@@ -2266,7 +2278,7 @@ fn infantry_default_action(
     alliances: &HouseAlliances,
     lifecycle_test_events: &mut LifecycleTestEvents,
     sounds: &mut FrameChannel<crate::sim::world::SimSoundEvent>,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     zone_grid: Option<&ZoneGrid>,
     path_grid_slot: &Option<std::sync::Arc<PathGrid>>,

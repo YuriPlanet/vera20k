@@ -1,6 +1,7 @@
 //! Foot4DA63B..670 admits a BalloonHover actor before Process, using the
 //! retained physical Cell. Cruise does not substitute a PerCell callback.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::map::map_file::MapFile;
 use crate::rules::ini_parser::IniFile;
@@ -137,7 +138,7 @@ fn reinforcement_scene(
     let mut sim = arena(&retail.rules);
     install_team_ai_registry(
         &mut sim.interner,
-        &mut sim.team_script_vm,
+        &mut *sim.team_script_vm,
         &mut sim.trigger_runtime,
         &registry,
         &retail.rules,
@@ -225,13 +226,13 @@ fn authored_reinforcement_crosses_then_foot_ai_admits_before_the_next_process() 
         assert_eq!(sim.entities().get(actor).unwrap().in_playfield(), balloon);
 
         for _ in 0..360 {
-            if sim.team_script_vm.team(team).is_none() {
+            if sim.team_script_vm.vm().team(team).is_none() {
                 break;
             }
             tick(&mut sim, &rules, &overlays);
         }
         assert!(
-            sim.team_script_vm.team(team).is_none(),
+            sim.team_script_vm.vm().team(team).is_none(),
             "Move/24/EOF completes"
         );
         assert!(sim.team_script_vm.team_for_member(actor).is_none());

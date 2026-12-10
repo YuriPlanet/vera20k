@@ -1327,7 +1327,7 @@ fn a_producer_without_weapons_factory_takes_the_generic_exit_arm() {
             &sim.debug_tools,
             &sim.fog,
             &sim.house_alliances,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),

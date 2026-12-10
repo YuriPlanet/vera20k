@@ -31,5 +31,5 @@ bound parser flags, inheritance, weapon admission and numeric damage results.
 Rust regressions consume those goldens and exercise production rules and
 ordinary consumers. Supplied CRT conversion and runtime services, full DLL
 startup, complete effect lifecycles and whole-mod parity remain outside that
-evidence. This feature does not implement EMP or AttachEffect. No mod rules,
+evidence. No mod rules,
 assets, resource extraction or installation adapters are included.

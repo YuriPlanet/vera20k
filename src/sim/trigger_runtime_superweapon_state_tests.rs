@@ -159,7 +159,7 @@ fn all03_authored_nuke_order_preserves_current_timer_and_recharges_at_override()
         sim.session.install_waypoints(&map.waypoints);
         install_team_ai_registry(
             &mut sim.interner,
-            &mut sim.team_script_vm,
+            &mut *sim.team_script_vm,
             &mut sim.trigger_runtime,
             &teams,
             &rules,

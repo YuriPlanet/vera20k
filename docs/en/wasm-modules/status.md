@@ -22,32 +22,32 @@ content as work lands; do not append a diary.
 | Load-time rewrite every runtime runs: basic-block metering, bulk-memory charges, weighted call depth, NaN canonicalization, float globals stored as integer bits, memory maximum capped at the limit, exported mutable globals | `crates/wasm-ext/src/instrument.rs` |
 | The `vera:sim` imports, written once over a `Guest` view and linked into both runtimes. A new import is a function here plus one line in `for_each_import!`; neither runtime file changes | `crates/wasm-ext/src/host.rs` |
 | Runtimes: Wasmtime (desktop), wasmi (standalone WASI tools), the browser's own WebAssembly engine through js-sys (browser) | `crates/wasm-ext/src/native.rs`, `crates/wasm-ext/src/browser.rs`; rewrite tests in `rewrite_tests.rs` |
-| ABI types: import table, `Status`, `SimHost` trait, `PROPERTIES`, `Query`/`Clause` parsing | `crates/wasm-ext/src/lib.rs` |
-| Action kind names and numbers (stock 0..149, atomic from 1000), `lookup`/`name_of(ActionKind)` | `crates/wasm-ext/src/action_kinds.rs` |
-| `TriggerDef`/`EventDef`/`ActionDef` parsing, `EventRecord`, event and action numbers | `crates/wasm-ext/src/triggers.rs` |
+| ABI types: import table, `Status`, `SimHost` trait, `PROPERTIES`, `Query`/`Clause` parsing | `crates/wasm-ext/abi/src/lib.rs` |
+| Action kind names and numbers (stock 0..149, atomic from 1000), `lookup`/`name_of(ActionKind)` | `crates/wasm-ext/abi/src/action_kinds.rs` |
+| `TriggerDef`/`EventDef`/`ActionDef` parsing, `EventRecord`, event and action numbers | `crates/wasm-ext/abi/src/triggers.rs` |
 | Custom sections `vera.vars`, `vera.actions`, `vera.delivery` (one reader) | `crates/wasm-ext/src/sections.rs` |
 | Sandbox tests with a fake host | `crates/wasm-ext/src/sandbox_tests.rs`, `trigger_tests.rs`, `sections_tests.rs` |
-| Simulation side: slots, module phase, host (`Host` holds `&mut Simulation`, the overlay registry and the frame effects during a call), saves, hash, checksum | `src/sim/ext_modules.rs`, tests in `ext_modules_tests.rs` and `ext_modules_trigger_tests.rs` (XMP03T4, retail) |
-| Modifier store and the per-object cache the combat and movement owners read; house modifiers (`BuildTimeMultiplier`, 0.3.0) compose into `HouseState::module_build_time_factor`, read by `object_time_to_build` | `src/sim/ext_modules/modifiers.rs` |
-| Declared variables (`vera.vars` values, IDs from 1000) | `src/sim/ext_modules/vars.rs` |
+| Simulation side: slots, module phase, host (`Host` holds `&mut Simulation`, the overlay registry and the frame effects during a call), saves, hash, checksum | `src/sim/ext_modules/mod.rs`, `src/sim/ext_state/mod.rs`, tests in `ext_modules_tests.rs` and `ext_modules_trigger_tests.rs` (XMP03T4, retail) |
+| Modifier store and the per-object cache the combat and movement owners read; house modifiers (`BuildTimeMultiplier`, 0.3.0) compose into `HouseState::module_build_time_factor`, read by `object_time_to_build` | `src/sim/ext_state/modifiers.rs` |
+| Declared variables (`vera.vars` values, IDs from 1000) | `src/sim/ext_state/vars.rs` |
 | Module triggers: raising events, clauses, firing, delivery | `src/sim/ext_modules/triggers.rs`; registry `src/sim/trigger_runtime/module_triggers.rs` |
 | Event coverage: which kinds are raised (`events::raises`), event scopes, stock-event and poll glue | `src/sim/ext_modules/events.rs`; stock predicates shared with map triggers in `src/sim/trigger_runtime/events.rs` (`house_event_holds`, `near_waypoint`), glue in `trigger_runtime/module_events.rs` |
 | Chain caps (depth 8, 256 chained firings per frame, deferred firings) | `src/sim/ext_modules/chains.rs` |
-| Decisions: `on_decide`, `DecideRecord`, decision budget and random substreams | `src/sim/ext_modules/decide.rs`; constants `crates/wasm-ext/src/decide.rs` |
-| INI-declared triggers (`Wasm.Tags`, tag and trigger sections of the mod's `rulesmd.ini`) | `src/sim/ext_modules/ini_triggers.rs`; event names `crates/wasm-ext/src/event_kinds.rs` |
+| Decisions: `on_decide`, `DecideRecord`, decision budget and random substreams | `src/sim/ext_modules/decide.rs`; constants `crates/wasm-ext/abi/src/decide.rs` |
+| INI-declared triggers (`Wasm.Tags`, tag and trigger sections of the mod's `rulesmd.ini`) | `src/sim/ext_modules/ini_triggers.rs`; event names `crates/wasm-ext/abi/src/event_kinds.rs` |
 | Property writes (`Health`, `Owner`, `Rank`, `Mission`, `Ammo`, `Online`) | `src/sim/ext_modules/writes.rs` |
 | Object, type and global property reads beyond the basics; viewpoint reads (`read_in`) | `src/sim/ext_modules/props.rs` |
-| Action state kept across frames: `AllowType` forbids, timed `Convert` reversions, the house production controls `IgnorePrerequisites` and `InstantProduction` (0.3.0) | `src/sim/ext_modules/held.rs`; read in `production::can_build` and `production::step_factories` (`FactoryEdit::complete_now`, shared with the trainer); tests `ext_modules_production_tests.rs` |
-| Live production rules (RFC 8, 0.3.0): `[General] BuildSpeed=` and `BuildTimeMultiplier=` written by `rules_set` during a match | `src/sim/production/live_rules.rs`, held in `ProductionState`, read by `time_to_build_inputs` and `type_build_time`; the write is the module host's `rules_set` in `src/sim/ext_modules.rs` |
-| INI registration (RFC 0001 section 6h): registered names, event IDs, string table | `src/sim/ext_modules/ini_names.rs`; start records `ini_start.rs`; `RaiseEvent` in `actions.rs`; `Event=Wasm:`, `Wasm:name(target,text)` in `ini_triggers.rs`; tests `ext_modules_ini_register_tests.rs`, demo smoke `ini_demo_mods_reach_their_marks` |
+| Action state kept across frames: `AllowType` forbids, timed `Convert` reversions, the house production controls `IgnorePrerequisites` and `InstantProduction` (0.3.0) | `src/sim/ext_state/held.rs`; read in `production::can_build` and `production::step_factories` (`FactoryEdit::complete_now`, shared with the trainer); tests `ext_modules_production_tests.rs` |
+| Live production rules (RFC 8, 0.3.0): `[General] BuildSpeed=` and `BuildTimeMultiplier=` written by `rules_set` during a match | `src/sim/production/live_rules.rs`, held in `ProductionState`, read by `time_to_build_inputs` and `type_build_time`; the write is the module host's `rules_set` in `src/sim/ext_modules/mod.rs` |
+| INI registration (RFC 0001 section 6h): registered names, event IDs, string table | `src/sim/ext_state/ini_names.rs`; start records `ini_start.rs`; `RaiseEvent` in `actions.rs`; `Event=Wasm:`, `Wasm:name(target,text)` in `ini_triggers.rs`; tests `ext_modules_ini_register_tests.rs`, demo smoke `ini_demo_mods_reach_their_marks` |
 | Modder guide | `docs/en/wasm-modules/guide.md` (Chinese: `docs/zh-CN/wasm-modules/guide.md`) |
 | Tutorials | `docs/en/wasm-modules/rust-tutorial.md` (Rust simulation module), `docs/en/wasm-modules/rust-ui-tutorial.md` (Rust client module); `docs/zh-CN/wasm-modules/ts-tutorial.md` (TypeScript, Chinese) |
 | Rust SDK reference | `docs/en/wasm-modules/rust-sdk.md` |
 | The `action` import and trigger actions: `run_action` (atomic actions through their owners, stock actions mapped onto the map trigger executor) | `src/sim/ext_modules/actions.rs`; a stock action's executor input without a live trigger `src/sim/trigger_runtime/untriggered.rs` |
 | House orders: `order` checks and queues per module slot; `take_due_orders` turns them into player commands | `src/sim/ext_modules/orders.rs`; executed by `Simulation::run_ext_module_orders` (`src/sim/world/command_schedule.rs`) from `run_network_command_tail` in `master_frame.rs` |
 | Cell and global properties, `find` over cells | `src/sim/ext_modules/cells.rs` |
-| House domain claims (RFC 6i): `ControlDomains`, the claim store, "mod AI" seats, `Simulation::module_claims` that the native AI asks | `src/sim/ext_modules/claims.rs` (gates listed in its module doc); seats from `SkirmishLaunchSession::mod_ai_slots` in `initialize_skirmish_launch_houses`; tests `ext_modules_claim_tests.rs` |
-| Bot seats (RFC 6j): `ModuleSource::Bot(seat)`, the bot's permissions (`Host::set`, `order`, `trigger_create`, `order_mission`), `SeatHouse`, a stopped bot keeping its claims | `src/sim/ext_modules.rs`; seats in the claim store (`HouseClaim::bot_seat`, `seat_bot_houses`) in `src/sim/ext_modules/claims.rs`, called from `initialize_skirmish_launch_houses`; files and digests `src/skirmish_launch/bot_files.rs`, read by `PreparedExtModules::add_launch_bots`; launch `SkirmishLaunchSession::bot_seats` (`src/skirmish_launch/mod.rs`); spawn.ini `[HouseBots]` in `src/app/frontend/cncnet_spawn.rs`; Skirmish `SkirmishAiRowType::Bot` and `BotChoices` (`src/ui/skirmish_shell/state`); tests `src/sim_in_headless/ext_modules/ext_modules_bot_tests.rs` |
+| House domain claims (RFC 6i): `ControlDomains`, the claim store, "mod AI" seats, `Simulation::module_claims` that the native AI asks | `src/sim/ext_state/claims.rs` (gates listed in its module doc); seats from `SkirmishLaunchSession::mod_ai_slots` in `initialize_skirmish_launch_houses`; tests `ext_modules_claim_tests.rs` |
+| Bot seats (RFC 6j): `ModuleSource::Bot(seat)`, the bot's permissions (`Host::set`, `order`, `trigger_create`, `order_mission`), `SeatHouse`, a stopped bot keeping its claims | `src/sim/ext_modules/mod.rs`; seats in the claim store (`HouseClaim::bot_seat`, `seat_bot_houses`) in `src/sim/ext_state/claims.rs`, called from `initialize_skirmish_launch_houses`; files and digests `src/skirmish_launch/bot_files.rs`, read by `PreparedExtModules::add_launch_bots`; launch `SkirmishLaunchSession::bot_seats` (`src/skirmish_launch/mod.rs`); spawn.ini `[HouseBots]` in `src/app/frontend/cncnet_spawn.rs`; Skirmish `SkirmishAiRowType::Bot` and `BotChoices` (`src/ui/skirmish_shell/state`); tests `src/headless_scenario/ext_module_tests/ext_modules_bot_tests.rs` |
 | Superweapon references, properties and `find` over superweapons | `src/sim/ext_modules/supers.rs` |
 | 6i reads: `Visible` (`Simulation::object_seen_by`, `techno_ai/common_body.rs`), `Engage` (`Simulation::engage_check`, `techno_ai/target_scan.rs`), factories (`FactoryRegistry::owner_view`, `production/factory.rs`); tests | `src/sim/ext_modules/props.rs`; `ext_modules_drive_tests.rs` |
 | Rules stage: `[VeraWasm]` policy, `VeraMinVersion`, `PreparedExtModules` (the `ExtRulesHook`), `RulesHost` for `vera_init`/`on_rules`, `rules_get`/`rules_set` | `src/sim/ext_modules/rules.rs`; hook trait `ExtRulesHook` and the extra pass in `src/rules/native_processing.rs`; entry `NativeRulesProcessOwner::load_scenario_with_ext_rules` (`process_owner.rs`) |
@@ -325,7 +325,7 @@ module (merge timers into one function).
     `AddPassenger`, timed `Convert`. Modifiers wired for ROF, weapon range
     (multiplier and extra), crit (Phobos builds), `Unkillable` (Phobos builds),
     `Cloakable`, `ForceDecloak`, `DisableWeapons`, `ImmunityFlags` (preview, see
-    `ext_modules/modifiers.rs`; the modifier `Stat::Immunity` changed the save
+    `ext_state/modifiers.rs`; the modifier `Stat::Immunity` changed the save
     layout).
   - Properties: most of 7.1 (layer, target, experience, storage, transport,
     passengers, disguise, moving, facings, armor, relation with a viewpoint), 7.6
@@ -559,7 +559,7 @@ Items 1 and 2 of the control-point plan:
   `MoveFrame` 1063, `PathFound` 1064 and `ApproachPoint` 1065, RFC
   100063..100065; no INI names yet);
   `HarvestCell` is
-  1049 (RFC 100049), asked in every ore scan. Stock events keep 0..88. One name table: `crates/wasm-ext/src/event_kinds.rs`.
+  1049 (RFC 100049), asked in every ore scan. Stock events keep 0..88. One name table: `crates/wasm-ext/abi/src/event_kinds.rs`.
 - `Passable.<SpeedType>` properties are appended to `PROPERTIES` (IDs 173..180).
 - Houses stay on the bit-47 reference: putting them on the shared creation counter
   would renumber every object in every game, modules or not (stock state hash, saves,
@@ -615,7 +615,7 @@ budget loop over no slots.
 Phase 1 is complete as far as this engine has owners for the RFC's tables; what is
 left is listed under residuals. Small follow-ups found by the playtest mods:
 
-- Read the house property `IsCivilian` (`house_property` in `ext_modules.rs`).
+- Read the house property `IsCivilian` (`house_property` in `ext_modules/mod.rs`).
 - An SDK helper that turns numbers into text without `core::fmt`.
 - Build-dependent effects: `Unkillable` and the crit modifiers exist only in Phobos
   builds; a module cannot tell up front (raised on the RFC PR).
@@ -626,13 +626,13 @@ modules, external modders, freeze), and the later items (peer calls,
 
 ## Done (control points, preview, RFC 0.0.23)
 
-- Result areas in `on_decide` (`crates/wasm-ext/src/decide.rs` `ResultArea`,
+- Result areas in `on_decide` (`crates/wasm-ext/abi/src/decide.rs` `ResultArea`,
   `ProjectileSpec`, `PathSpec`, `ProjectileStep`; SDK views `FireDecision`,
   `LaunchDecision`, `ProjectileFrameDecision`).
 - `Fire` decision form, the shot plan: `src/sim/combat/fire_plan.rs`, asked in
   `world_fire::emit_admitted_fire` before `BulletClass::Fire` (`0x006FF014`).
 - `Launch` and `ProjectileFrame`, projectile references and properties (7.4),
-  per-projectile module data and paths: `src/sim/ext_modules/projectiles.rs`;
+  per-projectile module data and paths: `src/sim/ext_state/projectiles.rs`;
   `ProjectileStore::reaches_candidate_step`, `ModuleMotion` in
   `src/sim/projectile.rs`; asked from `combat::projectile_delivery::admit_bullet`
   and `Simulation::visit_logic_bullet`. Tests `ext_modules_flight_tests.rs`.
@@ -642,7 +642,7 @@ modules, external modders, freeze), and the later items (peer calls,
   no wreck object): the death arm places the remains only from the plan
   (`Simulation::ares_leaves_tiberium_remains` is its native value); its
   round trip is tested in `death_plan.rs` (no Ares scene in the harness).
-- `IdleMission`: `src/sim/ext_modules/unit_ai.rs` (`HarvestCell` is in
+- `IdleMission`: `src/sim/ext_state/unit_ai.rs` (`HarvestCell` is in
   `control.rs`, its test with the idle one); the computer
   mission arms the 6i claims had missed are gated (`claims.rs` module doc);
   tests `ext_modules_unit_ai_tests.rs`.
@@ -651,24 +651,24 @@ modules, external modders, freeze), and the later items (peer calls,
   (target, destination, mission to queue, delay) in the result area, asked in
   `mission_handlers::dispatch_foot_mission` after the body and before
   `MissionClass::AI`'s queue and timer write (`0x005B3060`), applied in
-  `src/sim/ext_modules/unit_ai.rs` through the class setters. The body runs in
+  `src/sim/ext_state/unit_ai.rs` through the class setters. The body runs in
   full first, so its scenario draws are unchanged (list 4.4); what else it did
   (shots, deploys, a mission queued on going idle) stands. No saved state.
   SDK `MissionStepDecision`; tests `ext_modules_unit_ai_tests.rs`.
 - Movement (step 6): `MoveFrame` (result `MoveStep`), `Push` and `SetFacing`
-  (atomic 1035, 1045) in `src/sim/ext_modules/motion.rs`, raised from
+  (atomic 1035, 1045) in `src/sim/ext_state/motion.rs`, raised from
   `Simulation::process_active_locomotor` (`world/object_turn.rs`, FootClass::AI's
   Process call `0x004DA877`) for Drive/Ship/Walk/Mech/Hover movers with no step in
   flight; pushes are saved and hashed (`ExtModules::motions`, save field
   `motions`); standing infantry stay awake while module movement is active
   (`world/idle_sleep.rs`). `PathFound` (result `PathCell`s) in
-  `src/sim/ext_modules/paths.rs`, asked in `movement/foot_path.rs`
+  `src/sim/ext_state/paths.rs`, asked in `movement/foot_path.rs`
   `search_foot_path` (Find_Path `0x004D3920`, before the copy at `0x004D3E82`);
   the path batch stays on (the decision is at the adoption, in the Foot's turn).
   SDK `MoveFrameDecision`, `PathFoundDecision`, `Action::push`,
   `Action::set_facing`. Tests `ext_modules_movement_tests.rs`.
 - `ApproachPoint` (MOV-S18, preview, a cell reference): in
-  `src/sim/ext_modules/paths.rs` (`approach_point_ask`), asked in
+  `src/sim/ext_state/paths.rs` (`approach_point_ask`), asked in
   `movement/foot_approach.rs` `approach_foot_target` (FootClass::Approach_Target
   `0x004D5690`) once the ring search, a CloseRange= spot or a Jumpjet's first
   candidate chose the cell (`0x004D689A`), before the destination is set. The
@@ -676,7 +676,7 @@ modules, external modders, freeze), and the later items (peer calls,
   without a chosen cell. SDK `ApproachPointDecision`; test
   `ext_modules_movement_tests.rs`.
 - `ROTMultiplier` (MOV-S14, preview), the body facing's turn rate:
-  `src/sim/ext_modules/modifiers.rs` (`ModifierStore::apply_rot`,
+  `src/sim/ext_state/modifiers.rs` (`ModifierStore::apply_rot`,
   `Simulation::set_body_rot`). Event-driven: written to the body's
   `FacingClass` when the object's modifiers change (start, replacement,
   removal, expiry, load) and at the engine's later type-rate writes (Ares
@@ -713,7 +713,7 @@ modules, external modders, freeze), and the later items (peer calls,
 PR #5251 (merged). A mod's and a
 map's `ui.wasm` run under `vera:client@1.0` on the presentation side.
 
-- Sandbox: `crates/wasm-ext/src/client.rs` (`ClientHost`, `ClientEvent`, records, kinds),
+- Sandbox: `crates/wasm-ext/abi/src/client.rs` (`ClientHost`, `ClientEvent`, records, kinds),
   `client_module.rs` (`ClientModule`: load checks, `client_init`, `client_on_start`,
   `client_on_events` batches in the delivery area, `client_on_render(dt, alpha)`),
   `client_host.rs` (the 20 imports; the reads both worlds share go through
@@ -774,14 +774,14 @@ read; a map whose file changed since a save loses its `[VeraUI]` parts on restor
 
 ## Done (battlefield visuals, RFC 0.2.0)
 
-- `TintColor` and `TintIntensity` modifiers (preview): `ext_modules/modifiers.rs`
+- `TintColor` and `TintIntensity` modifiers (preview): `ext_state/modifiers.rs`
   (`Stat::TintColor`, `Stat::TintIntensity`, `GameEntity::module_tint`); the colour
   takes only an override of `0xRRGGBB`, the intensity only additions. The frame
   record captures the tint and `lighting::custom_tint` ORs its RGB565 word into the
   Phobos shield and AttachEffect tints and adds its intensity, the same for every
   viewer. Tests `ext_modules_control_tests.rs`
   (`tint_modifiers_compose_into_the_module_tint`) and `lighting_tint_tests.rs`.
-- `AttachAnim` with `value2` and `DetachAnim` (1046, preview): `ext_modules/held.rs`
+- `AttachAnim` with `value2` and `DetachAnim` (1046, preview): `ext_state/held.rs`
   keeps each looping animation (`hold_loops`) with its object, origin and end frame;
   the module phase keeps exactly the wanted ones alive (`maintain_ext_module_anims`):
   destroyed when the time is up or the object left the game, taken off while the
@@ -789,12 +789,12 @@ read; a map whose file changed since a save loses its `[VeraUI]` parts on restor
   destroyed it. Saved and hashed with the
   other held state. SDK `attach_anim_for`/`detach_anim`, `attachAnim(.., frames)`/
   `detachAnim`. Test `attach_anim_holds_for_its_frames_or_until_detached`.
-- `DoorOpen` write (preview): `ext_modules/held.rs` holds the drawn door
+- `DoorOpen` write (preview): `ext_state/held.rs` holds the drawn door
   (`ext_module_door`); a war factory draws its `DeployingAnim=` door open at its
   last opening frame or not at all (`instances::shp::factory_unload_art`), a gate
   its open stage (`building_art::gate_held_body_frame`). The door's own state,
   read and run, is untouched. Test `a_war_factory_reads_its_door`.
-- `ImageOverride` (230, preview): `ext_modules/held.rs` keeps the drawn type by
+- `ImageOverride` (230, preview): `ext_state/held.rs` keeps the drawn type by
   object (saved, hashed with the held state); `write_image_override` admits a
   TechnoType of the object's category that is not a building. The frame record
   carries it (`module_image`); `instances::units::drawn_model_id` and the

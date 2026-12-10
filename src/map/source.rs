@@ -619,9 +619,10 @@ fn expand_map_ini_with_options(
     assets: &AssetManager,
     strict: bool,
 ) -> Result<IniFile> {
-    if !(crate::rules::ares_switch::ares_way() || crate::rules::PHOBOS_ENABLED) {
-        return Ok(ini);
-    }
+    // A map expands the same directives every other INI does: Ares'
+    // `[#include]` in a game read the Ares way, Phobos' `[$Include]` and
+    // `$Inherits` from its own data in every build. A map with neither leaves
+    // the traversal on its first scan.
     let (expanded, _) = crate::rules::retail_sources::expand_ini_with_assets(
         assets,
         ini,
@@ -1570,6 +1571,35 @@ mod tests {
                     resolve_network_map_ini(loaded, &assets, false, "Included.map").unwrap();
                 validate_network_map_content(&loaded.ini, false).unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn a_loose_map_expands_phobos_directives_in_every_build() {
+        // A map's `[$Include]` and `$Inherits=` are data: they expand in a
+        // stock-way read and on every build, like the rules' own directives.
+        for ares_way in [false, true] {
+            let _ares = crate::rules::ares_switch::read_ares_way(ares_way);
+            let root = TestDirectory::new("map-phobos-directives");
+            let mut bytes = SOURCE_TEST_MAP.to_vec();
+            bytes.extend_from_slice(
+                b"\n[$Include]\n0=child.ini\n\
+                  [Child]\n$Inherits=Base\nOwn=map\n\
+                  [Base]\nInherited=parent\n",
+            );
+            root.write("Shared.map", &bytes);
+            root.write("child.ini", b"[Included]\nValue=child\n");
+            let assets = AssetManager::from_loose_root_for_test(root.path());
+            let ini = read_effective_loose_map_ini(&root.path().join("Shared.map"), &assets)
+                .expect("a loose map with directives");
+            let read = |section: &str, key: &str| {
+                ini.section(section)
+                    .and_then(|section| section.read_name(key, usize::MAX))
+                    .map(str::to_owned)
+            };
+            assert_eq!(read("Included", "Value").as_deref(), Some("child"));
+            assert_eq!(read("Child", "Inherited").as_deref(), Some("parent"));
+            assert_eq!(read("Child", "Own").as_deref(), Some("map"));
         }
     }
 

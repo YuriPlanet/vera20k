@@ -98,9 +98,9 @@ fn a_tank_whose_scan_cannot_be_due_is_looked_up_once() {
         .timer_mut_for_test()
         .arm(100, 30);
     batch_target_scans(&mut sim.scan_batch);
-    let before = sim.substrate.entities.lookups().0;
+    let before = sim.substrate.entities.lookups_for_test().0;
     sim.answer_batched_work(rules, None);
-    assert_eq!(sim.substrate.entities.lookups().0 - before, 0);
+    assert_eq!(sim.substrate.entities.lookups_for_test().0 - before, 0);
 }
 
 /// The module's sim-scale deviation: Foot::Mission_Hunt scans at its turn
@@ -468,7 +468,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
             &sim.fog,
             &sim.house_alliances,
             &sim.active_wave_links,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             &mut sim.scan_batch,
             sim.map.zone_grid.as_ref(),
@@ -494,7 +494,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
         &sim.fog,
         &sim.house_alliances,
         &sim.active_wave_links,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         &mut sim.scan_batch,
         sim.map.resolved_terrain.as_ref(),
@@ -532,7 +532,7 @@ fn guard_range_pick_beyond_weapon_range_reuses_batched_scan_while_unmoved() {
         &sim.fog,
         &sim.house_alliances,
         &sim.active_wave_links,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         &sim.houses,
         &mut sim.scan_batch,
         sim.map.resolved_terrain.as_ref(),

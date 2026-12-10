@@ -13,7 +13,8 @@
 //! VERA's picture of the map when one is kept,
 //! which the menus draw up to eight times the box's size
 //! (`map_picture::canvas::MAX_PICTURE`), else the map's own preview. The
-//! black the box shows while that picture is drawn does not enlarge.
+//! black the box shows while the picture of a map without its own preview
+//! is drawn does not enlarge.
 
 use vera20k_gui::{InputEvent, Key, MouseButton, NodeKind, NodeSpec, Prop, Value};
 use winit::event::KeyEvent;

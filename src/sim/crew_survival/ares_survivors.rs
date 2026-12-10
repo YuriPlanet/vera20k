@@ -518,7 +518,7 @@ impl Simulation {
                             sim.scenario_rng.next_range_u32_inclusive(1, 100) as i32 <= chance
                         } else if chance < 0 && unit_fallback {
                             cell.is_some_and(|cell| {
-                                matches!(foot_can_enter(sim.playfield_bounds(), sim.object_placement_scope_depth(), &sim.substrate.occupancy, &sim.substrate.raw_cell_occupation, &sim.substrate.entities, &sim.substrate.slave_managers, &sim.interner, &sim.terrain_objects, &sim.session, &sim.debug_tools, &sim.fog, &sim.house_alliances, &sim.team_script_vm, &sim.houses, sim.map.resolved_terrain.as_ref(), sim.map.overlay_grid.as_ref(), &sim.ares_firestorm,
+                                matches!(foot_can_enter(sim.playfield_bounds(), sim.object_placement_scope_depth(), &sim.substrate.occupancy, &sim.substrate.raw_cell_occupation, &sim.substrate.entities, &sim.substrate.slave_managers, &sim.interner, &sim.terrain_objects, &sim.session, &sim.debug_tools, &sim.fog, &sim.house_alliances, &*sim.team_script_vm, &sim.houses, sim.map.resolved_terrain.as_ref(), sim.map.overlay_grid.as_ref(), &sim.ares_firestorm,
                             id,
                             cell,
                             crate::sim::movement::infantry_entry::InfantryEntryArgs::REPAIR,

@@ -347,6 +347,38 @@ impl TargetFacts<'_> {
         }
     }
 
+    /// `TechnoClass_ReplaceArmorWithShields @ 0x6FCB64` (CanFire): the live
+    /// target's active shield supplies its own armour when the candidate
+    /// warhead does not penetrate it.
+    fn armor_for(&self, warhead: Option<&crate::rules::warhead_type::WarheadType>) -> ArmorId {
+        match self {
+            Self::Techno { obj, flight, .. } => {
+                let Some(warhead) = warhead else {
+                    return obj.armor_id();
+                };
+                match flight {
+                    TargetFlight::Live {
+                        entity,
+                        rules,
+                        interner,
+                        ..
+                    }
+                    | TargetFlight::InQuery {
+                        entity,
+                        rules,
+                        interner,
+                        ..
+                    } => crate::sim::shield::warhead_armor_for_target(
+                        interner, rules, entity, warhead,
+                    ),
+                    #[cfg(any(test, feature = "test-support"))]
+                    TargetFlight::Supplied { .. } => obj.armor_id(),
+                }
+            }
+            _ => ArmorId::NONE,
+        }
+    }
+
     fn kind(&self) -> Option<TechnoKind> {
         match self {
             TargetFacts::Techno { kind, .. } => Some(*kind),
@@ -488,7 +520,7 @@ pub(crate) fn uses_elite_weapon(obj: &ObjectType, veterancy: u16, index: usize) 
 }
 
 /// `GetWeapon(0)` weapon id at the given veterancy.
-pub(crate) fn primary_for_tier(obj: &ObjectType, veterancy: u16) -> Option<&str> {
+pub fn primary_for_tier(obj: &ObjectType, veterancy: u16) -> Option<&str> {
     weapon_for_index(obj, veterancy, 0).and_then(|record| record.weapon_id)
 }
 
@@ -1100,7 +1132,6 @@ fn techno_what_weapon_should_i_use<'r>(
     }
     // Q @ 0x006F36DB.
     let Some(TargetFacts::Techno {
-        obj: target_obj,
         flight,
         on_bridge,
         cell_land_type,
@@ -1109,12 +1140,12 @@ fn techno_what_weapon_should_i_use<'r>(
     else {
         return 0;
     };
-    let armor = target_obj.armor_id();
+    let armor = |warhead| target.armor_for(warhead);
     // R @ 0x006F36E3 / S @ 0x006F3716: the only Verses reads, both `== 0.0`.
-    if verses_is_zero(secondary_warhead, armor) {
+    if verses_is_zero(secondary_warhead, armor(secondary_warhead)) {
         return 0;
     }
-    if verses_is_zero(primary_warhead, armor) {
+    if verses_is_zero(primary_warhead, armor(primary_warhead)) {
         return 1;
     }
     // T @ 0x006F3754: a target on water (and not high-flying, not on a
@@ -1172,7 +1203,7 @@ pub(crate) fn resolve_selected_weapon<'a>(
 /// with its warhead: an occupied building's firing occupant's weapon,
 /// otherwise the object's own slot at its live rank. A delayed building
 /// shot resolves its saved index here without re-running the ladder.
-pub(crate) fn resolve_weapon_index<'a>(
+pub fn resolve_weapon_index<'a>(
     rules: &'a RuleSet,
     entity: &GameEntity,
     obj: &'a ObjectType,

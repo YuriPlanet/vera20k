@@ -53,7 +53,7 @@ use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::self_heal::{SelfHealArm, contributor_count, gain_arm};
 use crate::sim::smudge_grid::SmudgeGrid;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vehicle_theft::update_ares_driver_killed_mission;
 use crate::sim::vision::FogState;
@@ -1570,7 +1570,7 @@ pub(super) fn target_reach_step(
     let Some(target) = entity.attack_target.target() else {
         return;
     };
-    if !target_reach_asks(&sim.team_script_vm, id, entity) {
+    if !target_reach_asks(&*sim.team_script_vm, id, entity) {
         return;
     }
     // A target that no longer resolves is cleared natively (`PointerExpired`)
@@ -1599,7 +1599,7 @@ pub(super) fn target_reach_step(
         &sim.interner,
         &sim.terrain_objects,
         &sim.session,
-        &sim.team_script_vm,
+        &*sim.team_script_vm,
         sim.map.zone_grid.as_ref(),
         sim.map.resolved_terrain.as_ref(),
         id,
@@ -1665,7 +1665,7 @@ pub(super) fn target_reach_step(
 /// Whether [`target_reach_step`] asks about the target `entity` (`id`)
 /// holds: a Unit or Infantry outside a team with no NavCom.
 pub(in crate::sim::world) fn target_reach_asks(
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     id: u64,
     entity: &GameEntity,
 ) -> bool {
@@ -1687,7 +1687,7 @@ pub(in crate::sim::world) fn target_reach_acts(
     interner: &StringInterner,
     terrain_objects: &TerrainObjectStore,
     session: &ScenarioSession,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     zone_grid: Option<&crate::sim::pathfinding::zone_map::ZoneGrid>,
     terrain: Option<&ResolvedTerrainGrid>,
     id: u64,
@@ -2402,7 +2402,7 @@ fn screen_visual_character_for(
 /// covers cloaking, sensors, `Invisible=` and the tunnel ripple.
 ///
 /// [`FogState::shows_objects_to`]: crate::sim::vision::FogState::shows_objects_to
-pub(crate) fn object_seen_by(
+pub fn object_seen_by(
     interner: &StringInterner,
     session: &ScenarioSession,
     fog: &FogState,

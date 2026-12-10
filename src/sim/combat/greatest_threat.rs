@@ -132,7 +132,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::projectile::{ProjectileCoord, cell_ref_target_coord};
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -480,7 +480,12 @@ fn threat_score(
         let verses = ScoreX87::load_f64(
             selected
                 .warhead
-                .interaction(scorer_type.armor_id())
+                .interaction(crate::sim::shield::warhead_armor_for_target(
+                    interner,
+                    rules,
+                    scorer,
+                    &selected.warhead,
+                ))
                 .multiplier(),
         );
         let mut term = ScoreX87::mul(coeff_b, verses);
@@ -508,7 +513,12 @@ fn threat_score(
         let verses = ScoreX87::load_f64(
             selected
                 .warhead
-                .interaction(candidate_type.armor_id())
+                .interaction(crate::sim::shield::warhead_armor_for_target(
+                    interner,
+                    rules,
+                    candidate,
+                    &selected.warhead,
+                ))
                 .multiplier(),
         );
         score = spill_threat_double(ScoreX87::add(ScoreX87::mul(coeff_a, verses), score));
@@ -927,7 +937,7 @@ pub(crate) struct ScanWorld<'a> {
     pub(crate) rng: &'a SimRng,
     pub(crate) alliances: &'a HouseAlliances,
     pub(crate) active_wave_links: &'a ActiveWaveLinks,
-    pub(crate) teams: &'a TeamScriptVm,
+    pub(crate) teams: &'a dyn TeamRoster,
     pub(crate) houses: &'a Houses,
     pub(crate) bridge_state: Option<&'a crate::sim::bridge_state::BridgeRuntimeState>,
     pub(crate) zone_grid: Option<&'a ZoneGrid>,
@@ -2417,7 +2427,12 @@ fn phobos_greatest_threat(
                     .as_deref()
                     .and_then(|id| ctx.rules.warhead(id))
             {
-                let armor = candidate_obj.armor_id();
+                let armor = crate::sim::shield::warhead_armor_for_target(
+                    ctx.interner,
+                    ctx.rules,
+                    candidate,
+                    warhead,
+                );
                 if super::combat_weapon::verses_is_zero(Some(warhead), armor) {
                     continue;
                 }
@@ -3836,7 +3851,15 @@ fn evaluate_candidate(
     if let Some(selected) = selected
         // Ares10054270 replaces only the native numeric floor; a missing
         // selected weapon still skips this gate as in the original caller.
-        && !selected.warhead.interaction(candidate_obj.armor_id()).can_passively_acquire()
+        && !selected
+            .warhead
+            .interaction(crate::sim::shield::warhead_armor_for_target(
+                ctx.interner,
+                ctx.rules,
+                candidate,
+                &selected.warhead,
+            ))
+            .can_passively_acquire()
     {
         return None;
     }

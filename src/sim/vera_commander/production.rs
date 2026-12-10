@@ -15,65 +15,16 @@
 //! builds transports for the land army first, and warships only where water
 //! reaches the enemy.
 
-use serde::{Deserialize, Serialize};
-
 use super::model::{Force, Kind, Part, Profile, Profiles, edge};
 use super::view::{Memory, View};
 use crate::rules::object_type::{FactoryType, ObjectCategory, ObjectType};
 use crate::rules::ruleset::RuleSet;
 use crate::rules::vera_ai::BrainTuning;
 use crate::sim::ai_unit_choice::UnitChoiceKind;
-use crate::sim::entity_store::EntityStore;
-use crate::sim::ext_modules::ExtModules;
-use crate::sim::houses::Houses;
-use crate::sim::intern::{InternedId, StringInterner};
-use crate::sim::production::{ProductionState, buildable_by_player, find_factory};
-use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::trigger_runtime::TriggerRuntime;
-use crate::sim::world::gated::DebugTools;
-use crate::sim::world::{Simulation, TypeTechLevels, cost_of};
-
-/// The factories' choices, best first: type array indices of each
-/// [`UnitChoiceKind`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct Plan {
-    pub unit: Vec<i32>,
-    pub naval: Vec<i32>,
-    pub infantry: Vec<i32>,
-    pub aircraft: Vec<i32>,
-    /// Where war factory and naval yard share one choice (no NPatch): a
-    /// ship before a land unit.
-    pub naval_first: bool,
-    /// Credits the factories leave for the building the base builds next.
-    #[serde(default)]
-    pub reserve: i32,
-    /// For each kind, in [`Plan::spread`]'s order: how many choices come
-    /// first because the house needs them (a construction yard, an
-    /// engineer, transports), and how many after them are about equally
-    /// good.
-    #[serde(default)]
-    pub lead: [u8; 4],
-    #[serde(default)]
-    pub near: [u8; 4],
-}
-
-impl Plan {
-    pub(crate) fn choices(&self, kind: UnitChoiceKind) -> &[i32] {
-        match kind {
-            UnitChoiceKind::Unit => &self.unit,
-            UnitChoiceKind::NavalUnit => &self.naval,
-            UnitChoiceKind::Infantry => &self.infantry,
-            UnitChoiceKind::Aircraft => &self.aircraft,
-        }
-    }
-
-    /// How many of `kind`'s choices come first because the house needs
-    /// them, and how many after them are about equally good.
-    pub(crate) fn spread(&self, kind: UnitChoiceKind) -> (usize, usize) {
-        let slot = kind_slot(kind);
-        (usize::from(self.lead[slot]), usize::from(self.near[slot]))
-    }
-}
+use crate::sim::commander_bridge::player_can_build;
+use crate::sim::commander_state::Plan;
+use crate::sim::intern::InternedId;
+use crate::sim::world::{Simulation, cost_of};
 
 fn kind_slot(kind: UnitChoiceKind) -> usize {
     match kind {
@@ -116,7 +67,7 @@ impl Factories {
                 Some(FactoryType::AircraftType) => {
                     factories.airfields += 1;
                     let docks = sim
-                        .interner
+                        .interner()
                         .object_type(object.type_id, rules)
                         .map_or(0, |building| building.number_of_docks);
                     factories.docks += docks.max(1);
@@ -128,76 +79,6 @@ impl Factories {
     }
 }
 
-/// A player-rules commander needs an online producer and permission to start
-/// another copy. Historical commanders keep their recorded prerequisite and
-/// factory checks, including the sidebar's treatment of a type at its limit.
-pub(crate) fn player_can_build(
-    entities: &EntityStore,
-    interner: &StringInterner,
-    type_tech_levels: &TypeTechLevels,
-    production: &ProductionState,
-    session: &ScenarioSession,
-    debug_tools: &DebugTools,
-    houses: &Houses,
-    triggers: &TriggerRuntime,
-    ext_modules: &ExtModules,
-    rules: &RuleSet,
-    owner: InternedId,
-    object: &ObjectType,
-) -> bool {
-    if houses
-        .get(&owner)
-        .is_some_and(|house| house.commander_uses_player_rules(session.rule_policy()))
-    {
-        return crate::sim::production::player_factory_for_new_order(
-            entities,
-            interner,
-            type_tech_levels,
-            production,
-            session,
-            debug_tools,
-            houses,
-            triggers,
-            ext_modules,
-            rules,
-            owner,
-            object,
-        )
-        .is_some();
-    }
-    buildable_by_player(
-        entities,
-        interner,
-        type_tech_levels,
-        production,
-        session,
-        debug_tools,
-        houses,
-        triggers,
-        ext_modules,
-        rules,
-        owner,
-        object,
-    ) && find_factory(
-        entities,
-        interner,
-        type_tech_levels,
-        production,
-        session,
-        debug_tools,
-        houses,
-        triggers,
-        ext_modules,
-        rules,
-        owner,
-        object,
-        false,
-        false,
-        false,
-    )
-    .is_some()
-}
-
 /// [`player_can_build`] in `sim`.
 pub(crate) fn buildable(
     sim: &Simulation,
@@ -206,15 +87,15 @@ pub(crate) fn buildable(
     object: &ObjectType,
 ) -> bool {
     player_can_build(
-        &sim.substrate.entities,
-        &sim.interner,
-        &sim.type_tech_levels,
-        &sim.production,
-        &sim.session,
-        &sim.debug_tools,
-        &sim.houses,
-        &sim.trigger_runtime,
-        &sim.ext_modules,
+        sim.entities(),
+        sim.interner(),
+        sim.type_tech_levels(),
+        sim.production(),
+        sim.session(),
+        sim.debug_tools(),
+        sim.houses(),
+        sim.trigger_runtime(),
+        sim.ext_modules(),
         rules,
         owner,
         object,
@@ -330,7 +211,7 @@ pub(crate) fn planning_enemy(
     }
     if planned.units.value + planned.air.value < 4000 {
         for name in &tuning.prior_enemy {
-            if let Some(type_id) = sim.interner.get(name)
+            if let Some(type_id) = sim.interner().get(name)
                 && let Some(profile) = profiles.get(type_id)
             {
                 if tuning.air_front && profile.flies {
@@ -581,7 +462,7 @@ pub(crate) fn plan(
     let owner = view.owner;
     let army = own_force(view, profiles);
     let base = edges(&army, situation, profiles);
-    let money = crate::sim::credit_income::available_money(&sim.houses, owner);
+    let money = crate::sim::credit_income::available_money(sim.houses(), owner);
     let airport_bound = view
         .army()
         .filter(|object| {
@@ -623,14 +504,14 @@ pub(crate) fn plan(
             .iter()
             .filter_map(|id| {
                 let object = rules.object_in_category(ObjectCategory::Infantry, id)?;
-                let type_id = sim.interner.get(&object.id)?;
+                let type_id = sim.interner().get(&object.id)?;
                 (profiles.get(type_id)?.kind == Kind::Infantry
                     && object.build_limit > CREW_BUILD_LIMIT
                     && buildable(sim, rules, owner, object))
                 .then(|| {
                     (
                         type_id,
-                        cost_of(&sim.interner, &sim.houses, owner, object, rules),
+                        cost_of(sim.interner(), sim.houses(), owner, object, rules),
                     )
                 })
             })
@@ -656,7 +537,7 @@ pub(crate) fn plan(
     let favored: Vec<InternedId> = tuning
         .favor_units
         .iter()
-        .filter_map(|name| sim.interner.get(name))
+        .filter_map(|name| sim.interner().get(name))
         .collect();
     let mut best_vehicle: i128 = 0;
     for kind in [
@@ -706,7 +587,7 @@ pub(crate) fn plan(
             {
                 continue;
             }
-            let Some(type_id) = sim.interner.get(&object.id) else {
+            let Some(type_id) = sim.interner().get(&object.id) else {
                 continue;
             };
             let Some(profile) = profiles.get(type_id) else {
@@ -790,7 +671,7 @@ pub(crate) fn plan(
             if !buildable(sim, rules, owner, object) {
                 continue;
             }
-            let cost = cost_of(&sim.interner, &sim.houses, owner, object, rules);
+            let cost = cost_of(sim.interner(), sim.houses(), owner, object, rules);
             let mut with = army.clone();
             with.add(type_id, profile, profile.hp);
             let mut score = worth(&with, situation, base, profile.speed, cost, profiles);
@@ -938,13 +819,13 @@ pub(crate) fn plan(
                 .iter()
                 .take(3)
                 .map(|&(value, _, type_id, with, seat)| {
-                    let name = sim.interner.resolve(type_id);
+                    let name = sim.interner().resolve(type_id);
                     match (with, seat) {
                         (Some(member), false) => {
-                            format!("{}+{}({})", name, sim.interner.resolve(member), value)
+                            format!("{}+{}({})", name, sim.interner().resolve(member), value)
                         }
                         (Some(carrier), true) => {
-                            format!("{}>{}({})", name, sim.interner.resolve(carrier), value)
+                            format!("{}>{}({})", name, sim.interner().resolve(carrier), value)
                         }
                         (None, _) => format!("{}({})", name, value),
                     }
@@ -968,7 +849,7 @@ pub(crate) fn plan(
             if !(object.kind.fights() || object.kind == Kind::Transport) {
                 continue;
             }
-            let Some(ty) = sim.interner.object_type(object.type_id, rules) else {
+            let Some(ty) = sim.interner().object_type(object.type_id, rules) else {
                 continue;
             };
             if ty.category != ObjectCategory::Vehicle {

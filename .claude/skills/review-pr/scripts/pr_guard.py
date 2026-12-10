@@ -3,7 +3,8 @@
 Usage: python pr_guard.py <number> [--repo OWNER/NAME] [--maintainer LOGIN]
 
 Reads the PR through `gh` and never runs its code. It reports maintainer-only
-AGENTS.md edits (exit 2), private watch-list matches (exit 3), protected paths,
+AGENTS.md edits (exit 2; commits already on the default branch stop only the
+maintainer's runs), private watch-list matches (exit 3), protected paths,
 touched sim-scale deviations, risky added lines, dependency changes, binary
 files, hidden Unicode, and branding and identity lines. Hits are leads for
 reading in context, not verdicts; a clean report is not a malware clearance.
@@ -12,6 +13,7 @@ reading in context, not verdicts; a clean report is not a malware clearance.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 from pathlib import Path
 import re
@@ -21,24 +23,30 @@ import sys
 REPO = 'YuriPlanet/vera20k'
 MAINTAINER = 'hrusten'
 # AGENTS.md commits on the default branch by someone else that the maintainer
-# has read and kept. Only the maintainer adds entries.
+# has read and kept. Only the maintainer adds entries. The guard reads this set
+# from the default branch's copy of this file, so older checkouts see new entries.
+GUARD_PATH = '.agents/skills/review-pr/scripts/pr_guard.py'
 ACCEPTED_AGENTS_COMMITS: set[str] = {
     '072dfa410b92ef4052f01af85fe4fcfc16961d1c',  # libi: the browser switch names the wasm check
     'bf86308ded6b33a80e7dd1282477432f3036a104',  # libi: Multiplayer rules and rules parts
     '5907d599329cd99124bc464ba1b881ecfef597d7',  # libi: name digest-changing VERA.INI keys
     '758cc6ea073cf22a5d808036a14b3ce4bd08ae3c',  # 1372704087: name NPatch's NPExt bug-fix chains
     '04005fe7e105ecca2f7ef4fea3e00c4736efbc7f',  # HaoJun0823: note Rust cache disk cost
+    '50a6d0359d7d4a7a1139fcbcfc77bdb17411a23d',  # libi: Platforms and shells (engine/shell split)
 }
 
-# Steer agents (AGENTS.md/CLAUDE.md at any depth, skills, hooks, settings) or
-# run on maintainer machines (CI, Cargo config, build scripts, the build runner,
-# and the Gradle wrapper, build scripts and properties that build the APK).
+# Steer agents (AGENTS.md, CLAUDE.md and their override files at any depth,
+# skills, hooks, settings) or run on maintainer machines (CI, Cargo config,
+# build scripts, the build runner, and the Gradle wrapper, build scripts and
+# properties that build the APK). Any letter case: macOS and Windows checkouts
+# read agents.md as AGENTS.md.
 PROTECTED = re.compile(
-    r'(^|/)(AGENTS|CLAUDE)\.md$|^\.(agents|claude|codex|github|cargo|vscode)/|(^|/)build\.rs$'
-    r'|(^|/)Cargo\.(toml|lock)$|^rust-toolchain|^\.git(attributes|modules|ignore)$'
+    r'(?i)(^|/)(AGENTS(\.override)?|CLAUDE(\.local)?)\.md$|^\.(agents|claude|codex|github|cargo|vscode)/'
+    r'|(^|/)build\.rs$|(^|/)Cargo\.(toml|lock)$|^rust-toolchain|^\.git(attributes|modules|ignore)$'
     r'|^tools/(cargo_run|prepare_checkout|run_tests|skill_sync)\.py$|\.(sh|ps1|bat|cmd)$'
     r'|(^|/)gradlew$|\.gradle(\.kts)?$|(^|/)gradle(-wrapper)?\.(properties|jar)$')
-MAINTAINER_ONLY = re.compile(r'(^|/)AGENTS\.md$')
+# Codex reads AGENTS.override.md in place of AGENTS.md.
+MAINTAINER_ONLY = re.compile(r'(?i)(^|/)AGENTS(\.override)?\.md$')
 # Code marked this way differs from gamemd on purpose, for speed at 20,000 units.
 # AGENTS.md keeps it, and a PR seldom says that it undoes one.
 SIM_SCALE = 'sim-scale deviation'
@@ -85,7 +93,8 @@ IDENTITY_PATHS = re.compile(
 
 
 def parse_diff(diff: str) -> dict[str, dict]:
-    """Added and removed lines per file (new path), plus binary markers, from `gh pr diff`."""
+    """Added and removed lines per file (new path), plus binary markers and a rename's old path,
+    from `gh pr diff`."""
     files: dict[str, dict] = {}
     current = None
     for line in diff.splitlines():
@@ -94,6 +103,8 @@ def parse_diff(diff: str) -> dict[str, dict]:
             number = 0
         elif current is None:
             continue
+        elif line.startswith('rename from '):
+            current['renamed_from'] = line.removeprefix('rename from ')
         elif line.startswith('@@'):
             match = re.search(r'\+(\d+)', line)
             number = int(match.group(1)) - 1 if match else 0
@@ -189,6 +200,34 @@ def gh(*args: str) -> str:
                           encoding='utf-8').stdout
 
 
+def accepted_commits(source: str) -> set[str]:
+    """ACCEPTED_AGENTS_COMMITS as a copy of this script defines it, read without running it."""
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.AnnAssign) and getattr(node.target, 'id', None) == 'ACCEPTED_AGENTS_COMMITS':
+            return set(ast.literal_eval(node.value))
+    raise ValueError('ACCEPTED_AGENTS_COMMITS not found')
+
+
+def default_branch_copy(repo: str) -> tuple[str | None, set[str] | None]:
+    """The default branch's copy of this script and its accepted set; None for what can't be read."""
+    try:
+        source = gh('api', f'repos/{repo}/contents/{GUARD_PATH}', '-H', 'Accept: application/vnd.github.raw')
+    except subprocess.CalledProcessError:
+        return None, None
+    try:
+        return source, accepted_commits(source)
+    except (SyntaxError, TypeError, ValueError):
+        return source, None
+
+
+def gh_login() -> str:
+    """The account `gh` acts as; empty when its token has no user."""
+    try:
+        return gh('api', 'user', '--jq', '.login').strip()
+    except subprocess.CalledProcessError:
+        return ''
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('number')
@@ -200,19 +239,33 @@ def main(argv: list[str] | None = None) -> int:
                          'author,baseRefName,body,commits,files,headRefName,headRefOid,headRepositoryOwner,'
                          'maintainerCanModify,title'))
     files = parse_diff(gh('pr', 'diff', args.number, '--repo', args.repo))
-    paths = sorted({f['path'] for f in view['files']} | set(files))
+    # A rename's old path counts too: renaming AGENTS.md away edits it.
+    paths = sorted({f['path'] for f in view['files']} | set(files)
+                   | {f['renamed_from'] for f in files.values() if 'renamed_from' in f})
     author = view['author']['login']
     commit_authors = {a.get('login') or a.get('email', '?') for c in view['commits'] for a in c['authors']}
-    # Verified GitHub accounts of every AGENTS.md commit on the default branch.
+    # Verified GitHub accounts of every AGENTS.md commit on the default branch,
+    # against the default branch's accepted list: a stale or PR checkout must
+    # not decide which of them the maintainer has kept.
     history = json.loads(gh('api', f'repos/{args.repo}/commits?path=AGENTS.md&per_page=100'))
+    main_copy, accepted = default_branch_copy(args.repo)
     foreign_history = [f'{c["sha"][:9]} by {(c.get("author") or {}).get("login") or c["commit"]["author"]["email"]}'
                        for c in history if (c.get('author') or {}).get('login') != args.maintainer
-                       and c['sha'] not in ACCEPTED_AGENTS_COMMITS]
+                       and c['sha'] not in (ACCEPTED_AGENTS_COMMITS if accepted is None else accepted)]
+    # Only the maintainer can accept a commit that is already on the default
+    # branch, so such commits stop only the maintainer's runs; anyone else passes them on.
+    login = gh_login()
+    maintainer_run = login == args.maintainer
 
     print(f'PR #{args.number} by {author} from {view["headRepositoryOwner"]["login"]}, '
           f'head {view["headRefOid"]}, maintainer edits {"allowed" if view["maintainerCanModify"] else "BLOCKED"}')
     print(f'Commit authors: {", ".join(sorted(commit_authors))}')
     print(f'Added lines: {added_line_split(files)}')
+    print(f'gh account: {login or "unknown (could not read it)"}{" (the maintainer)" if maintainer_run else ""}')
+    if main_copy is not None and main_copy != Path(__file__).read_text(encoding='utf-8'):
+        print("NOTE: this copy of the guard differs from the default branch's; rerun with that one")
+    if accepted is None:
+        print("Accepted AGENTS.md commits: this checkout's list (could not read the default branch's)")
     blocks = maintainer_only_findings(paths, author, commit_authors, args.maintainer)
     text = f'{view["title"]}\n{view["body"]}'
     sources = [('PR text', text), ('branch', view['headRefName']),
@@ -226,7 +279,9 @@ def main(argv: list[str] | None = None) -> int:
     branding += [h for p, f in files.items() for h in brand_hits(p, f['added'], f['removed'])]
     sections = [
         ('STOP: maintainer-only AGENTS.md edit', blocks),
-        ('STOP: AGENTS.md commits on the default branch not by the maintainer', foreign_history),
+        ('STOP: AGENTS.md commits on the default branch not by the maintainer' if maintainer_run else
+         'AGENTS.md commits on the default branch for the maintainer to accept (tell your user; not a stop)',
+         foreign_history),
         ('STOP: private watch-list matches (show the user)', watched),
         ('Protected paths (read every changed line)', [p for p in paths if PROTECTED.search(p)]),
         ('Sim-scale deviations touched (AGENTS.md keeps them; skill step 4)',
@@ -244,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f'  {item}')
         if len(items) > 200:
             print(f'  ... {len(items) - 200} more')
-    return 2 if blocks or foreign_history else 3 if watched else 0
+    return 2 if blocks or (maintainer_run and foreign_history) else 3 if watched else 0
 
 
 if __name__ == '__main__':

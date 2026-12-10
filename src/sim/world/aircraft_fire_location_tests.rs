@@ -966,7 +966,7 @@ fn retail_hornet_launch_move_ignores_an_unmarked_sinking_aegis() {
             &sim.session,
             sim.object_placement_scope.depth(),
             &mut sim.scenario_rng,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             sim.map.zone_grid.as_ref(),
             sim.map.resolved_terrain.as_ref(),
             sim.map.overlay_grid.as_ref(),

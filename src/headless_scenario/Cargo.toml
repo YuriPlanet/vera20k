@@ -3,12 +3,14 @@ name = "vera20k-headless"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "VERA20k headless scenario loader, replay verifier, and engine-level retail/scenario integration tests"
+description = "VERA20k headless scenario loading with the simulation modules and drivers, and the tests that need them"
 publish = false
 # The manifest sits in `src/headless_scenario/` and declares `headless_scenario`
-# from `mod.rs`, plus the engine-level integration test suites (`rules_in_core`,
-# `map_in_core`, `sim_in_headless`) above `vera20k-sim` without compiling `net`
-# or `app`.
+# from `mod.rs`: `vera20k-sim`'s scenario loader with the simulation modules
+# (`vera20k-sim-ext`) and the drivers (`vera20k-sim-commander`). Its tests are
+# the ones that need them (`headless_scenario::ext_module_tests` and
+# `headless_scenario::vera_ai_tests`) and the rules' and maps' engine tests
+# (`rules_in_core`, `map_in_core`), without compiling `net` or `app`.
 build = "../test_groups_build.rs"
 autobins = false
 autotests = false
@@ -23,17 +25,15 @@ path = "lib.rs"
 [package.metadata.test-groups]
 map-in-core = ["map_in_core"]
 rules-in-core = ["rules_in_core"]
-scenario = ["headless_scenario"]
-sim-ext-modules = ["sim_in_headless::ext_modules"]
-sim-headless-movement = ["sim_in_headless::movement"]
-sim-headless-retail = ["sim_in_headless"]
-sim-headless-world = ["sim_in_headless::world"]
+sim-ext-modules = ["headless_scenario::ext_module_tests"]
+vera-ai = ["headless_scenario"]
 
 # The rules' and maps' tests that need the simulation/headless loader run
 # whenever those lower crates change.
 [package.metadata.test-groups-follow]
 map-in-core = ["vera20k-map"]
 rules-in-core = ["vera20k-rules"]
+sim-ext-modules = ["vera20k-sim-ext"]
 
 [features]
 wasm = [
@@ -44,10 +44,12 @@ wasm = [
     "vera20k-sim-base/wasm",
     "vera20k-skirmish-launch/wasm",
     "vera20k-sim/wasm",
+    "vera20k-sim-commander/wasm",
+    "vera20k-sim-ext/wasm",
 ]
-wasm-threads = ["wasm", "vera20k-sim-base/wasm-threads", "vera20k-sim/wasm-threads"]
+wasm-threads = ["wasm", "vera20k-sim-base/wasm-threads", "vera20k-sim/wasm-threads", "vera20k-sim-commander/wasm-threads", "vera20k-sim-ext/wasm-threads"]
 dev-overlays = ["vera20k-sim/dev-overlays"]
-telemetry = ["vera20k-util/telemetry", "vera20k-sim-base/telemetry", "vera20k-sim/telemetry"]
+telemetry = ["vera20k-util/telemetry", "vera20k-sim-base/telemetry", "vera20k-sim/telemetry", "vera20k-sim-commander/telemetry", "vera20k-sim-ext/telemetry"]
 unit-ai-split = ["telemetry", "vera20k-sim/unit-ai-split"]
 debug-tools = ["telemetry", "vera20k-sim/debug-tools"]
 test-support = [
@@ -58,16 +60,15 @@ test-support = [
     "vera20k-sim-base/test-support",
     "vera20k-skirmish-launch/test-support",
     "vera20k-sim/test-support",
+    "vera20k-sim-commander/test-support",
+    "vera20k-sim-ext/test-support",
 ]
 # A focused test build (tools/README.md, "Test groups").
 test-focus = []
 tests-map-in-core = []
 tests-rules-in-core = []
-tests-scenario = []
 tests-sim-ext-modules = []
-tests-sim-headless-movement = []
-tests-sim-headless-retail = []
-tests-sim-headless-world = []
+tests-vera-ai = []
 
 [dependencies]
 vera20k-util = { path = "../util" }
@@ -77,6 +78,8 @@ vera20k-map = { path = "../map" }
 vera20k-sim-base = { path = "../sim/base" }
 vera20k-skirmish-launch = { path = "../skirmish_launch" }
 vera20k-sim = { path = "../sim" }
+vera20k-sim-commander = { path = "../sim/vera_commander" }
+vera20k-sim-ext = { path = "../sim/ext_modules" }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -91,6 +94,8 @@ vera20k-map = { path = "../map", features = ["test-support"] }
 vera20k-sim-base = { path = "../sim/base", features = ["test-support"] }
 vera20k-skirmish-launch = { path = "../skirmish_launch", features = ["test-support"] }
 vera20k-sim = { path = "../sim", features = ["dev-overlays", "test-support"] }
+vera20k-sim-commander = { path = "../sim/vera_commander", features = ["test-support"] }
+vera20k-sim-ext = { path = "../sim/ext_modules", features = ["test-support"] }
 vera20k-wasm-ext = { path = "../../crates/wasm-ext" }
 fixed = { version = "1", features = ["serde"] }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

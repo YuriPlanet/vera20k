@@ -57,7 +57,7 @@ fn a_carrier_in_a_team_turns_infantry_away() {
             &sim.interner,
             &sim.session,
             &sim.house_alliances,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             &sim.ares_tunnels,
             actor,
@@ -68,14 +68,7 @@ fn a_carrier_in_a_team_turns_infantry_away() {
     };
     assert_eq!(action(&sim, gi), Some(EntryClickAction::Enter));
     assert_eq!(action(&sim, tank), Some(EntryClickAction::NoEnter));
-    crate::sim::team_script_vm::join_team_for_test(
-        &sim.substrate.entities,
-        &mut sim.interner,
-        &mut sim.team_script_vm,
-        &[ifv],
-        false,
-        false,
-    );
+    crate::sim::team_script_vm::join_team_for_test(&mut sim, &[ifv], false, false);
     assert_eq!(action(&sim, gi), Some(EntryClickAction::NoEnter));
     assert_eq!(action(&sim, tank), Some(EntryClickAction::NoEnter));
 }
@@ -116,7 +109,7 @@ fn a_moving_carrier_turns_passengers_away() {
             &sim.interner,
             &sim.session,
             &sim.house_alliances,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             &sim.ares_tunnels,
             gi,
@@ -139,7 +132,7 @@ fn a_moving_carrier_turns_passengers_away() {
             &sim.interner,
             &sim.session,
             &sim.house_alliances,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             &sim.ares_tunnels,
             gi,
@@ -178,7 +171,7 @@ fn ares_a_harrier_enters_its_listed_dock_and_keeps_select_elsewhere() {
             &sim.interner,
             &sim.session,
             &sim.house_alliances,
-            &sim.team_script_vm,
+            &*sim.team_script_vm,
             &sim.houses,
             &sim.ares_tunnels,
             jet,

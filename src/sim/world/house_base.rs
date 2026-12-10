@@ -24,7 +24,7 @@ use crate::sim::power_system::PowerStates;
 use crate::sim::production::ProductionState;
 use crate::sim::projectile::ProjectileStore;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
@@ -270,7 +270,7 @@ impl HouseBaseState {
     }
 
     /// House+68 in vector order.
-    pub(crate) fn buildings(&self) -> &[u64] {
+    pub fn buildings(&self) -> &[u64] {
         &self.buildings
     }
 
@@ -374,7 +374,7 @@ impl Simulation {
             &mut self.house_alliances,
             &mut self.sound_events,
             &self.projectiles,
-            &self.team_script_vm,
+            &*self.team_script_vm,
             &mut self.houses,
             &mut self.reveal_viewers,
             &self.map,
@@ -408,7 +408,7 @@ pub(crate) fn trigger_auto_base_building(
     alliances: &mut HouseAlliances,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     reveal_viewers: &mut RevealViewers,
     map: &WorldMap,
@@ -482,7 +482,7 @@ fn initialize_house_base_from_build_const(
     alliances: &mut HouseAlliances,
     sounds: &mut FrameChannel<SimSoundEvent>,
     projectiles: &ProjectileStore,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &mut Houses,
     reveal_viewers: &mut RevealViewers,
     map: &WorldMap,
@@ -726,7 +726,7 @@ pub(super) fn move_ground_forces_to_base(
 /// Original RA2 (`ra2`) reads its centre coordinate itself, at height 0
 /// ([`HouseState::ra2_center_coord`]; Which_Zone `0x004EAD40`,
 /// PickRandomCellInZone `0x004ECA50`).
-pub(crate) fn house_base_coordinate(
+pub fn house_base_coordinate(
     houses: &Houses,
     owner: InternedId,
     cells: Option<&crate::map::resolved_terrain::NativeCellQuery<'_>>,

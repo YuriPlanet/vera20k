@@ -75,7 +75,7 @@ fn script42_and_class_turns_match_original_controls() {
                         LocomotorKind::Ship => assert!(loco.install_ship_state_for_test(Some(
                             ShipLocomotionRuntime::default().with_destination_for_test(destination)
                         ))),
-                        LocomotorKind::Walk => loco.set_walk_destination(destination),
+                        LocomotorKind::Walk => loco.set_walk_destination_for_test(destination),
                         _ => panic!("moving fixture not mapped for {family:?}"),
                     }
                 }
@@ -85,27 +85,31 @@ fn script42_and_class_turns_match_original_controls() {
                     input["moving"].as_bool(),
                     "fixture {row}"
                 );
-                sim.substrate.entities.insert(entity);
+                sim.entities_mut_for_test().insert(entity);
                 id
             })
             .collect();
-        sim.interner = crate::sim::intern::test_interner();
-        let owner = sim.interner.intern("OWNER");
-        let script = sim.interner.intern("SCRIPT");
+        *sim.interner_mut_for_test() = crate::sim::intern::test_interner();
+        let owner = sim.interner_mut_for_test().intern("OWNER");
+        let script = sim.interner_mut_for_test().intern("SCRIPT");
         let argument = row["argument"].as_i64().unwrap() as i32;
-        sim.team_script_vm.register_script(TeamScriptDefinition {
-            id: script,
-            source: TeamAiDefinitionSource::Scenario,
-            actions: vec![TeamScriptAction {
-                action_id: 42,
-                argument,
-            }],
-        });
+        sim.team_script_vm_mut()
+            .vm_mut()
+            .register_script(TeamScriptDefinition {
+                id: script,
+                source: TeamAiDefinitionSource::Scenario,
+                actions: vec![TeamScriptAction {
+                    action_id: 42,
+                    argument,
+                }],
+            });
         let team = sim
-            .team_script_vm
+            .team_script_vm_mut()
+            .vm_mut()
             .create_team(owner, script, ids.clone(), 0);
         for (member, input) in sim
-            .team_script_vm
+            .team_script_vm_mut()
+            .vm_mut()
             .teams
             .get_mut(&team)
             .unwrap()
@@ -115,12 +119,12 @@ fn script42_and_class_turns_match_original_controls() {
         {
             member.initiated = input["initiated"].as_bool().unwrap();
         }
-        sim.session
+        sim.session_mut_for_test()
             .set_binary_frame_for_test(row["frame"].as_u64().unwrap() as u32);
         let rng = [
-            sim.scenario_rng.native_state_hex(),
-            sim.main_rng.native_state_hex(),
-            sim.mapgen_rng.native_state_hex(),
+            sim.scenario_rng().native_state_hex(),
+            sim.main_rng().native_state_hex(),
+            sim.mapgen_rng().native_state_hex(),
         ];
         sim.team_run_action(
             team,
@@ -134,20 +138,24 @@ fn script42_and_class_turns_match_original_controls() {
             &mut FrameEffects::default(),
         );
         assert_eq!(
-            sim.team_script_vm.team(team).unwrap().advance_pending(),
+            sim.team_script_vm()
+                .vm()
+                .team(team)
+                .unwrap()
+                .advance_pending(),
             row["finished"].as_bool().unwrap(),
             "{row}"
         );
         assert_eq!(
             [
-                sim.scenario_rng.native_state_hex(),
-                sim.main_rng.native_state_hex(),
-                sim.mapgen_rng.native_state_hex()
+                sim.scenario_rng().native_state_hex(),
+                sim.main_rng().native_state_hex(),
+                sim.mapgen_rng().native_state_hex()
             ],
             rng
         );
         for (id, output) in ids.iter().zip(row["output"].as_array().unwrap()) {
-            let entity = sim.substrate.entities.get(*id).unwrap();
+            let entity = sim.entities().get(*id).unwrap();
             assert_eq!(
                 serde_json::to_value(entity.body_facing).unwrap(),
                 output["body"],
@@ -162,7 +170,7 @@ fn script42_and_class_turns_match_original_controls() {
         for sample in row["samples"].as_array().unwrap() {
             let frame = sample["frame"].as_u64().unwrap() as u32;
             for (id, pair) in ids.iter().zip(sample["values"].as_array().unwrap()) {
-                let entity = sim.substrate.entities.get(*id).unwrap();
+                let entity = sim.entities().get(*id).unwrap();
                 assert_eq!(
                     u64::from(entity.body_facing_current(frame)),
                     pair[0].as_u64().unwrap(),
@@ -208,7 +216,7 @@ fn class_turn_dispatches_the_active_piggyback_instance() {
     assert!(loco.begin_piggyback(LocomotorKind::Teleport, frame));
     assert_eq!(loco.active_kind(), LocomotorKind::Teleport);
     actor.locomotor = Some(loco);
-    assert!(crate::sim::movement::locomotor_do_turn(
+    assert!(crate::sim::movement::locomotor_do_turn_for_test(
         &mut actor, desired, frame
     ));
     let sample = native["samples"]
@@ -231,34 +239,38 @@ fn class_turn_dispatches_the_active_piggyback_instance() {
 }
 
 #[test]
-fn retail_all01_facing_scripts_reach_the_shared_turn_owner() {
-    let Some((_, assets)) = crate::rules::retail_ini_fixture::retail_assets() else {
-        return;
-    };
-    let map =
-        crate::map::map_file::MapFile::from_bytes(assets.get_ref("ALL01UMD.MAP").unwrap()).unwrap();
-    let registry = crate::rules::team_ai_ini::TeamAiIniRegistry::load_retail(
-        &assets,
-        &map.ini,
+fn facing_script_decodes_from_a_scenario_and_reaches_the_shared_turn_owner() {
+    // No retail map or AIMD authors action 42; ALL01UMD.MAP contains no
+    // facing script. Exercise the authored path with a scenario script instead
+    // of asserting data the retail files do not contain.
+    let scenario =
+        IniFile::from_str("[ScriptTypes]\n0=SCENARIO_FACING\n[SCENARIO_FACING]\n0=42,3\n");
+    let registry = crate::rules::team_ai_ini::TeamAiIniRegistry::from_sources(
+        &IniFile::empty(),
+        &scenario,
         RulePolicy::stock_campaign(),
-    )
-    .unwrap();
-    let scripts: Vec<_> = registry
+    );
+    let script = registry
         .scripts
         .iter()
-        .filter(|script| script.actions.iter().any(|action| action.action_id == 42))
-        .collect();
-    assert!(!scripts.is_empty(), "ALL01 registers facing scripts");
+        .find(|script| script.id == "SCENARIO_FACING")
+        .expect("scenario script is decoded");
+    assert_eq!(script.source, TeamAiDefinitionSource::Scenario);
+    assert_eq!(script.actions.len(), 1);
+    assert_eq!(script.actions[0].action_id, 42);
+    assert_eq!(script.actions[0].argument, 3);
     for ares_way in [false, true] {
         assert!(action_is_ported(42, ares_way));
     }
-    // The actual authored octants go through the production script decoder,
-    // and the caller compares a raw direction word rather than type ROT.
-    assert!(
-        scripts
-            .iter()
-            .flat_map(|script| &script.actions)
-            .filter(|action| action.action_id == 42)
-            .all(|action| (0..=7).contains(&action.argument))
-    );
+
+    let rules = RuleSet::from_ini(&IniFile::empty()).unwrap();
+    let mut interner = crate::sim::intern::test_interner();
+    let (vm, _diagnostics) = TeamScriptVm::from_ini_registry(&registry, &mut interner, &rules);
+    let installed = vm
+        .scripts_values_for_test()
+        .find(|script| interner.resolve(script.id) == "SCENARIO_FACING")
+        .expect("scenario script reaches the VM");
+    assert_eq!(installed.actions.len(), 1);
+    assert_eq!(installed.actions[0].action_id, 42);
+    assert_eq!(installed.actions[0].argument, 3);
 }

@@ -306,6 +306,7 @@ impl PreparedLoad {
         }
         let mut sinking_waterlines = std::mem::take(&mut snapshot.sinking_waterlines);
         let mut anim_intensities = std::mem::take(&mut snapshot.anim_intensities);
+        vera20k_core::attach_snapshot_drivers(&mut snapshot);
         let (simulation, map_restore) = snapshot.restore_player_world(
             process,
             rules,

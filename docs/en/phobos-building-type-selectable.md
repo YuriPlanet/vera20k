@@ -1,9 +1,10 @@
 # Optional Phobos type select for buildings
 
-This Phobos feature is not ported yet, so no build has it. Once ported, it will
-let type select pick buildings that the retail ID match refuses, in a game read
-the Ares way ([Ares](ares.md)), as a selected mod that ships `ares.mix` makes
-it.
+This Phobos feature is in every build. With `[General] BuildingTypeSelectable=yes`,
+type select picks buildings that the retail ID match refuses, in a game where
+Phobos and Ares run ([Ares](ares.md)), as a selected mod that ships `ares.mix`
+makes it. VERA reads the key in every build but lets it act only with both
+switches on.
 
 ```ini
 [General]                       ; rulesmd.ini
@@ -30,8 +31,8 @@ Phobos's `BuildingClass_Is1x1AndUndeployable_BuildingMassSelectable` hook at
 `[General] BuildingTypeSelectable` is set, so CanBeSelectedNow admits every
 building that passes its TechnoClass checks. The hook returns at once when
 Ares is not loaded (`AresHelper::CanUseAres`), because both patch the same
-region, so VERA reads the switch only in a `phobos` build and a game read the
-Ares way, where Ares.dll would be loaded.
+region, so VERA gates the switch on Ares and Phobos at run time; the key is a
+Phobos key in every build.
 
 The working method in vanilla - hold the second T press and click the building -
 never runs the ID match, which is why it already reached buildings; the tap and
@@ -40,9 +41,11 @@ patches.
 
 ## Where VERA20K owns it
 
-- `rules/ruleset.rs` - `GeneralRules::building_type_selectable` and
-  `RuleSet::structure_type_selectable`, the admission predicate: the retail
-  `UndeploysInto=` test, or every building with the switch on.
+- `rules/ruleset/general.rs` - `GeneralRules::building_type_selectable`, the
+  Phobos key and its default.
+- `rules/ruleset/country_side.rs` - `RuleSet::structure_type_selectable`, the
+  admission predicate: the retail `UndeploysInto=` test, or every building with
+  the switch, Ares and Phobos on.
 - `app/input/entity_pick.rs` - `type_select_candidates` asks the predicate for
   a structure instead of the hardcoded `UndeploysInto` test. Both callers of
   the tap (the T key and the sidebar's TypeSelect button) and the map-wide

@@ -261,6 +261,40 @@ pub(crate) fn compute_retail_multiplayer_checksum(
     })
 }
 
+impl crate::sim::world::Simulation {
+    /// [`compute_multiplayer_frame_checksum`] of this world at its frame.
+    pub(crate) fn multiplayer_frame_checksum(
+        &mut self,
+    ) -> Result<MultiplayerChecksumFrame, MultiplayerChecksumError> {
+        compute_multiplayer_frame_checksum(
+            &self.substrate.logic,
+            &self.substrate.display,
+            &self.substrate.entities,
+            &self.substrate.anims,
+            &self.substrate.voxel_anims,
+            &self.substrate.spotlights,
+            &self.substrate.particle_systems,
+            &self.terrain_objects,
+            &mut self.scenario_rng,
+            &self.projectiles,
+            &self.waves,
+            &self.houses,
+            self.map.smudge_grid.as_ref(),
+            &self.trigger_runtime,
+            &self.ext_modules,
+            self.session.binary_frame(),
+        )
+    }
+
+    /// [`Self::multiplayer_frame_checksum`], for tests that compare worlds.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn multiplayer_frame_checksum_for_test(
+        &mut self,
+    ) -> Result<MultiplayerChecksumFrame, MultiplayerChecksumError> {
+        self.multiplayer_frame_checksum()
+    }
+}
+
 /// The checksum a multiplayer frame stores and its FRAMEINFO carries:
 /// the retail fold ([`Self::compute_retail_multiplayer_checksum`]) and
 /// its two Scenario samples, then VERA's own coverage terms, folded

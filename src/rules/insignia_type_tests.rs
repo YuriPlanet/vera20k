@@ -1,5 +1,7 @@
-use super::{InsigniaTypeCatalog, PhobosInsignia};
+use super::{InsigniaTypeCatalog, PhobosDrawGlobals, PhobosInsignia};
+use crate::rules::building_select_bracket::BuildingSelectBracketPosition;
 use crate::rules::ini_parser::{IniFile, IniSection};
+use crate::rules::phobos_shields::AffectedHouse;
 
 fn catalog(text: &str) -> InsigniaTypeCatalog {
     let mut catalog = InsigniaTypeCatalog::default();
@@ -71,9 +73,9 @@ fn insignia_type_resolves_per_pass_and_falls_back_to_direct_keys() {
         "an unknown InsigniaType.Weapon1 falls back to the direct keys"
     );
 
-    // The next layer has no InsigniaType, so it reads the direct keys again on
-    // the retained Promotable: the type's names stay as fallbacks and the
-    // type's frame survives without an InsigniaFrame key.
+    // Phobos keeps the `InsigniaTypeClass*` pointer across passes: a later
+    // layer without the key reads the direct keys into their own slots, but
+    // the retained type still wins until a blank `InsigniaType=` clears it.
     apply(
         &mut insignia,
         &section("[TEST]\nInsignia=later\n"),
@@ -81,10 +83,15 @@ fn insignia_type_resolves_per_pass_and_falls_back_to_direct_keys() {
         1,
         true,
     );
-    assert_eq!(insignia.base.images[0], ["typed.shp", "later.shp"]);
+    assert_eq!(insignia.base.images[0], ["typed.shp"]);
     assert_eq!(insignia.base.frames, [6, 6, 6]);
+    assert_eq!(
+        insignia.base.direct_images[0],
+        ["direct.shp", "later.shp"],
+        "direct keys keep accumulating behind the active type"
+    );
 
-    // An unknown type name is not a resolution: the direct keys read normally.
+    // An unknown type name is not a resolution: the retained pointer stays.
     apply(
         &mut insignia,
         &section("[TEST]\nInsigniaType=UNKNOWN\nInsignia=direct2\nInsigniaFrame=9\n"),
@@ -92,11 +99,69 @@ fn insignia_type_resolves_per_pass_and_falls_back_to_direct_keys() {
         1,
         true,
     );
+    assert_eq!(insignia.base.images[0], ["typed.shp"]);
+    assert_eq!(insignia.base.frames, [6, 6, 6]);
+    assert_eq!(
+        insignia.base.direct_images[0],
+        ["direct.shp", "later.shp", "direct2.shp"]
+    );
+}
+
+#[test]
+fn a_blank_insignia_type_clears_the_pointer_and_restores_direct_keys() {
+    let catalog = catalog("[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\nInsigniaFrame=6\n");
+    let mut insignia = PhobosInsignia::default();
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsigniaType=TYPE\nInsignia=direct\nInsigniaFrames=1,2,3\n"),
+        Some(&catalog),
+        1,
+        true,
+    );
+    assert_eq!(insignia.base.images[0], ["typed.shp"]);
+    assert_eq!(insignia.base.frames, [6, 6, 6]);
+
+    let mut blank = IniSection::new("TEST".to_string());
+    blank.set("InsigniaType", "");
+    blank.set("Insignia", "later");
+    blank.set("InsigniaFrame", "9");
+    apply(&mut insignia, &blank, Some(&catalog), 1, true);
     assert_eq!(
         insignia.base.images[0],
-        ["typed.shp", "later.shp", "direct2.shp"]
+        ["direct.shp", "later.shp"],
+        "the direct keys read while the type was active are retained"
     );
     assert_eq!(insignia.base.frames, [9, 9, 9]);
+    assert_eq!(insignia.base.active_type, None);
+}
+
+#[test]
+fn a_retained_type_reads_catalog_updates_without_the_type_key() {
+    let mut catalog = catalog("[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=loaded\n");
+    let mut insignia = PhobosInsignia::default();
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsigniaType=TYPE\n"),
+        Some(&catalog),
+        0,
+        false,
+    );
+    assert_eq!(insignia.base.images[0], ["loaded.shp"]);
+
+    catalog.apply_pass(&IniFile::from_str("[TYPE]\nInsignia=later\n"));
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia=direct\n"),
+        Some(&catalog),
+        0,
+        false,
+    );
+    assert_eq!(
+        insignia.base.images[0],
+        ["loaded.shp", "later.shp"],
+        "the retained type pointer sees the catalog's updated entry"
+    );
+    assert_eq!(insignia.base.direct_images[0], ["direct.shp"]);
 }
 
 #[test]
@@ -146,6 +211,169 @@ fn a_resolved_type_copies_the_entrys_load_history() {
 }
 
 #[test]
+fn a_missing_none_token_clears_an_active_type_and_restores_direct_keys() {
+    let catalog = catalog("[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\nInsigniaFrame=6\n");
+    for reset in ["none", "<none>"] {
+        let mut insignia = PhobosInsignia::default();
+        apply(
+            &mut insignia,
+            &section("[TEST]\nInsigniaType=TYPE\nInsignia=direct\nInsigniaFrame=3\n"),
+            Some(&catalog),
+            0,
+            false,
+        );
+        assert_eq!(insignia.base.images[0], ["typed.shp"]);
+        assert_eq!(insignia.base.frames, [6, 6, 6]);
+
+        let later = format!("[TEST]\nInsigniaType={reset}\nInsignia=later\nInsigniaFrame=9\n");
+        apply(&mut insignia, &section(&later), Some(&catalog), 0, false);
+        assert_eq!(
+            insignia.base.images[0],
+            ["direct.shp", "later.shp"],
+            "a missing `{reset}` entry clears the pointer and restores direct keys"
+        );
+        assert_eq!(insignia.base.frames, [9, 9, 9]);
+        assert_eq!(insignia.base.active_type, None);
+    }
+}
+
+#[test]
+fn phobos_show_enemy_clears_on_the_nullable_none_tokens() {
+    let mut insignia = PhobosInsignia::default();
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia.ShowEnemy=yes\n"),
+        None,
+        0,
+        false,
+    );
+    assert_eq!(insignia.show_enemy, Some(true));
+    apply(
+        &mut insignia,
+        &section("[TEST]\nUnrelated=1\n"),
+        None,
+        0,
+        false,
+    );
+    assert_eq!(
+        insignia.show_enemy,
+        Some(true),
+        "an absent key keeps the nullable value"
+    );
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia.ShowEnemy=none\n"),
+        None,
+        0,
+        false,
+    );
+    assert_eq!(insignia.show_enemy, None);
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia.ShowEnemy=no\n"),
+        None,
+        0,
+        false,
+    );
+    assert_eq!(insignia.show_enemy, Some(false));
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia.ShowEnemy=<none>\n"),
+        None,
+        0,
+        false,
+    );
+    assert_eq!(insignia.show_enemy, None);
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia.ShowEnemy=yes\n"),
+        None,
+        0,
+        false,
+    );
+    apply(
+        &mut insignia,
+        &section("[TEST]\nInsignia.ShowEnemy=<default>\n"),
+        None,
+        0,
+        false,
+    );
+    assert_eq!(insignia.show_enemy, None);
+}
+
+#[test]
+fn passenger_type_keys_start_at_zero() {
+    let catalog = catalog("[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\n");
+    let mut insignia = PhobosInsignia::default();
+    apply(
+        &mut insignia,
+        &section(
+            "[TEST]\nPassengers=1\nInsigniaType.Passengers0=TYPE\n\
+             Insignia.Passengers0=direct\n",
+        ),
+        Some(&catalog),
+        0,
+        false,
+    );
+    assert_eq!(insignia.passengers[0].images[0], ["typed.shp"]);
+    assert_eq!(
+        insignia.passengers[0].active_type.as_deref(),
+        Some("TYPE"),
+        "PassengersN uses the zero-based carried count"
+    );
+}
+
+#[test]
+fn country_disguise_visibility_reads_house_type_override() {
+    use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
+    use crate::rules::ruleset::RuleSet;
+
+    fn processed(text: &str) -> RuleSet {
+        RuleSet::from_processed_rules(
+            &RulesLayerStack::new(IniFile::from_str(text))
+                .process()
+                .unwrap(),
+        )
+        .unwrap()
+    }
+
+    let rules = processed(
+        "[Countries]\n0=Americans\n[Americans]\n\
+         DisguiseBlinkingVisibility=neutral\n",
+    );
+    assert_eq!(
+        rules.country_disguise_blinking_visibility("Americans"),
+        Some(AffectedHouse::NEUTRAL)
+    );
+    assert_eq!(
+        rules.country_disguise_blinking_visibility("Russians"),
+        None,
+        "an unregistered country has no override"
+    );
+
+    let explicit_none =
+        processed("[Countries]\n0=Americans\n[Americans]\nDisguiseBlinkingVisibility=none\n");
+    assert_eq!(
+        explicit_none.country_disguise_blinking_visibility("Americans"),
+        Some(AffectedHouse::NONE)
+    );
+
+    let mut stack = RulesLayerStack::new(IniFile::from_str(
+        "[Countries]\n0=Americans\n[Americans]\nDisguiseBlinkingVisibility=neutral\n",
+    ));
+    stack.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[Americans]\nDisguiseBlinkingVisibility=<default>\n"),
+    );
+    let cleared = RuleSet::from_processed_rules(&stack.process().unwrap()).unwrap();
+    assert_eq!(
+        cleared.country_disguise_blinking_visibility("Americans"),
+        None,
+        "HouseType's `<default>` clears the override"
+    );
+}
+
+#[test]
 fn weapon_variants_exist_only_for_gunner_types() {
     let mut insignia = PhobosInsignia::default();
     apply(
@@ -165,6 +393,28 @@ fn weapon_variants_exist_only_for_gunner_types() {
     );
     assert_eq!(insignia.weapons.len(), 2);
     assert_eq!(insignia.weapons[0].images[0], ["gun.shp"]);
+}
+
+#[test]
+fn weapon_type_keys_match_phobos_one_based_direct_keys() {
+    let catalog = catalog("[InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\n");
+    let mut insignia = PhobosInsignia::default();
+    apply(
+        &mut insignia,
+        &section(
+            "[TEST]\nWeaponCount=2\nInsigniaType.Weapon1=TYPE\n\
+             Insignia.Weapon1=direct\nInsignia.Weapon2=second\n",
+        ),
+        Some(&catalog),
+        2,
+        true,
+    );
+    assert_eq!(insignia.weapons[0].images[0], ["typed.shp"]);
+    assert_eq!(
+        insignia.weapons[1].images[0],
+        ["second.shp"],
+        "the second direct slot keeps the 1-based weapon number"
+    );
 }
 
 #[test]
@@ -250,7 +500,7 @@ fn frame_precedence_matches_draw_insignia() {
 /// insignia keys on every reached TechnoType pass, so `RuleSet` carries the
 /// accumulated slots.
 mod layered_rules {
-    use crate::rules::ini_parser::IniFile;
+    use crate::rules::ini_parser::{IniFile, IniSection};
     use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
     use crate::rules::ruleset::RuleSet;
 
@@ -289,7 +539,7 @@ mod layered_rules {
     }
 
     #[test]
-    fn a_later_layer_without_the_type_reads_direct_keys_on_the_retained_slots() {
+    fn a_later_layer_without_the_type_keeps_the_type_and_ignores_direct_keys() {
         let rules = layered(
             "[InfantryTypes]\n0=GUY\n[GUY]\nStrength=100\nInsigniaType=TYPE\n\
              [InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\nInsigniaFrame=6\n",
@@ -298,11 +548,62 @@ mod layered_rules {
         let insignia = &rules.object("GUY").unwrap().phobos_insignia;
         assert_eq!(
             insignia.base.images[0],
-            ["typed.shp", "later.shp"],
-            "the type's names stay as fallbacks under the later direct read"
+            ["typed.shp"],
+            "Phobos' retained type pointer keeps winning over later direct keys"
         );
         assert_eq!(insignia.base.frames, [6, 6, 6]);
+        assert_eq!(insignia.base.direct_images[0], ["later.shp"]);
     }
+
+    #[test]
+    fn a_blank_type_in_a_later_layer_restores_the_direct_keys() {
+        let mut stack = RulesLayerStack::new(IniFile::from_str(
+            "[InfantryTypes]\n0=GUY\n[GUY]\nStrength=100\nInsigniaType=TYPE\nInsignia=one\n\
+             [InsigniaTypes]\n0=TYPE\n[TYPE]\nInsignia=typed\n",
+        ));
+        // The fresh parser drops an empty value, so a blank key that reaches a
+        // reader is an in-memory/synthetic entry; exercise the pointer reset.
+        let mut blank = IniSection::new("GUY".to_string());
+        blank.set("InsigniaType", "");
+        blank.set("Insignia", "two");
+        stack.push(RulesLayerKind::Scenario, IniFile::from_sections([blank]));
+        let rules = RuleSet::from_processed_rules(&stack.process().unwrap()).unwrap();
+        let insignia = &rules.object("GUY").unwrap().phobos_insignia;
+        assert_eq!(insignia.base.images[0], ["one.shp", "two.shp"]);
+        assert_eq!(insignia.base.active_type, None);
+    }
+}
+
+#[test]
+fn draw_globals_start_at_the_phobos_defaults_and_read_their_adjustments() {
+    let defaults = PhobosDrawGlobals::default();
+    assert!(defaults.enemy_insignia);
+    assert!(!defaults.only_on_selected);
+    assert!(!defaults.use_pixel_selection_bracket_delta);
+    assert_eq!(defaults.adjust_infantry, [5, 2]);
+    assert_eq!(defaults.adjust_units, [10, 6]);
+    assert_eq!(defaults.adjust_buildings, [10, 6]);
+    assert_eq!(defaults.buildings_anchor, None);
+
+    let globals = PhobosDrawGlobals::from_ini(&IniFile::from_str(
+        "[General]\nEnemyInsignia=no\n\
+         [AudioVisual]\nDrawInsignia.OnlyOnSelected=yes\n\
+         DrawInsignia.UsePixelSelectionBracketDelta=yes\n\
+         DrawInsignia.AdjustPos.Infantry=1,2\n\
+         DrawInsignia.AdjustPos.Units=3,4\n\
+         DrawInsignia.AdjustPos.Buildings=5,6\n\
+         DrawInsignia.AdjustPos.BuildingsAnchor=leftbottom\n",
+    ));
+    assert!(!globals.enemy_insignia);
+    assert!(globals.only_on_selected);
+    assert!(globals.use_pixel_selection_bracket_delta);
+    assert_eq!(globals.adjust_infantry, [1, 2]);
+    assert_eq!(globals.adjust_units, [3, 4]);
+    assert_eq!(globals.adjust_buildings, [5, 6]);
+    assert_eq!(
+        globals.buildings_anchor,
+        Some(BuildingSelectBracketPosition::LeftBottom)
+    );
 }
 
 #[test]

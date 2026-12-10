@@ -76,6 +76,7 @@ pub fn serialize<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
     let mut serializer = Serializer {
         output: Vec::new(),
         absent_fields: &[],
+        common_absent_fields: &[],
         structs: Vec::new(),
     };
     value.serialize(&mut serializer)?;
@@ -94,6 +95,7 @@ pub fn serialize_previous<T: Serialize + ?Sized>(
     let mut serializer = Serializer {
         output: Vec::new(),
         absent_fields: layout.absent_fields,
+        common_absent_fields: layout.common_absent_fields,
         structs: Vec::new(),
     };
     value.serialize(&mut serializer)?;
@@ -130,6 +132,10 @@ pub fn deserialize_with_remainder<'de, T: serde::Deserialize<'de>>(
 #[derive(Clone, Copy)]
 pub struct PreviousLayout {
     pub absent_fields: &'static [(&'static str, &'static [&'static str])],
+    /// Fields absent from every layout this build converts, whatever writer
+    /// produced the save. Kept apart from each writer's own list so a field
+    /// added to the current writer need not be repeated in every matchup arm.
+    pub common_absent_fields: &'static [(&'static str, &'static [&'static str])],
     /// Absent fields whose zero bytes would not read as the value an older
     /// world needs, each with the bytes it reads as instead: struct, field,
     /// encoding. An entry for a field the source stored has no effect.
@@ -233,6 +239,8 @@ struct Serializer {
     output: Vec<u8>,
     /// Fields [`serialize_previous`] leaves out; empty for every save.
     absent_fields: &'static [(&'static str, &'static [&'static str])],
+    /// Fields absent from every converted layout, on top of `absent_fields`.
+    common_absent_fields: &'static [(&'static str, &'static [&'static str])],
     /// The structs being written, innermost last, kept only while
     /// `absent_fields` names any.
     structs: Vec<&'static str>,
@@ -250,7 +258,7 @@ impl Serializer {
     }
 
     fn enter_struct(&mut self, name: &'static str) {
-        if !self.absent_fields.is_empty() {
+        if !self.absent_fields.is_empty() || !self.common_absent_fields.is_empty() {
             self.structs.push(name);
         }
     }
@@ -261,9 +269,9 @@ impl Serializer {
 
     /// Whether the innermost struct's `field` is one the old writer lacked.
     fn absent(&self, field: &'static str) -> bool {
-        self.structs
-            .last()
-            .is_some_and(|name| lacks(self.absent_fields, name, field))
+        self.structs.last().is_some_and(|name| {
+            lacks(self.absent_fields, name, field) || lacks(self.common_absent_fields, name, field)
+        })
     }
 }
 
@@ -283,6 +291,7 @@ impl SortedMap<'_> {
         let mut serializer = Serializer {
             output: Vec::new(),
             absent_fields: self.serializer.absent_fields,
+            common_absent_fields: self.serializer.common_absent_fields,
             structs: Vec::new(),
         };
         value.serialize(&mut serializer)?;
@@ -747,9 +756,19 @@ impl<'de> de::Deserializer<'de> for &mut Deserializer<'de, '_> {
     ) -> Result<V::Value, Error> {
         if let Some(previous) = &self.previous
             && (previous.layout.absent_fields.iter().any(|p| p.0 == name)
+                || previous
+                    .layout
+                    .common_absent_fields
+                    .iter()
+                    .any(|p| p.0 == name)
                 || previous.layout.removed_fields.iter().any(|p| p.0 == name))
         {
-            let mut missing = previous.layout.absent_fields.iter().filter(|p| p.0 == name);
+            let mut missing = previous
+                .layout
+                .absent_fields
+                .iter()
+                .chain(previous.layout.common_absent_fields)
+                .filter(|p| p.0 == name);
             if let Some(field) =
                 missing.find_map(|p| p.1.iter().find(|field| !fields.contains(field)))
             {
@@ -834,7 +853,8 @@ impl<'de> de::SeqAccess<'de> for HistoricalFields<'_, 'de, '_> {
             return Ok(Some(value));
         }
         if let Some(previous) = &mut self.de.previous
-            && lacks(previous.layout.absent_fields, self.name, field)
+            && (lacks(previous.layout.absent_fields, self.name, field)
+                || lacks(previous.layout.common_absent_fields, self.name, field))
         {
             // The widest absent field is the Wasm modules' saved state
             // (`SavedExtModules`, 162 bytes of empty lengths, a None tag and a false).

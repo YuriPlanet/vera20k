@@ -1,6 +1,7 @@
 //! Original executable values, replayed through the shared production owners.
 //! Scope/provenance: tools/spatial_oracle/base_defense_response.md.
 
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use super::*;
 use crate::rules::ini_parser::IniFile;
 use crate::rules::native_processing::{RulesLayerKind, RulesLayerStack};
@@ -23,12 +24,15 @@ fn install_supplied_base_defense_team(sim: &mut Simulation, member: u64) {
         id: entity.type_ref(),
     };
     let name = sim.interner.intern(&format!("CORPUS_TEAM_{member}"));
-    sim.team_script_vm.register_script(TeamScriptDefinition {
-        id: name,
-        source: TeamAiDefinitionSource::FixedAimd,
-        actions: Vec::new(),
-    });
     sim.team_script_vm
+        .vm_mut()
+        .register_script(TeamScriptDefinition {
+            id: name,
+            source: TeamAiDefinitionSource::FixedAimd,
+            actions: Vec::new(),
+        });
+    sim.team_script_vm
+        .vm_mut()
         .register_task_force(TeamTaskForceDefinition {
             id: name,
             source: TeamAiDefinitionSource::FixedAimd,
@@ -38,19 +42,21 @@ fn install_supplied_base_defense_team(sim: &mut Simulation, member: u64) {
                 count: 1,
             }],
         });
-    sim.team_script_vm.register_team_type(TeamTypeDefinition {
-        id: name,
-        script_id: name,
-        task_force_id: name,
-        priority: 0,
-        is_base_defense: true,
-        suicide: false,
-        aggressive: false,
-        combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
-        base_zone_relation_enforced: false,
-        transport_crossing_required: false,
-    });
-    sim.team_script_vm.create_team_from_type(
+    sim.team_script_vm
+        .vm_mut()
+        .register_team_type(TeamTypeDefinition {
+            id: name,
+            script_id: name,
+            task_force_id: name,
+            priority: 0,
+            is_base_defense: true,
+            suicide: false,
+            aggressive: false,
+            combined_movement_zone: crate::rules::locomotor_type::MovementZone::Normal,
+            base_zone_relation_enforced: false,
+            transport_crossing_required: false,
+        });
+    sim.team_script_vm.vm_mut().create_team_from_type(
         owner,
         name,
         &[TeamScriptMember {
@@ -177,7 +183,7 @@ fn native_base_response_dispatch_matches_14_represented_original_tails() {
                 &sim.session,
                 &mut sim.scenario_rng,
                 &sim.house_alliances,
-                &sim.team_script_vm,
+                &*sim.team_script_vm,
                 &sim.houses,
                 &sim.map,
                 &rules,

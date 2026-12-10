@@ -5,14 +5,14 @@
 //! A message is a player command (`Command::ModuleMessage`, carried as
 //! `ModuleMessageRecord`), so it travels, replays and saves like every
 //! other; its sender is the command's house, which the engine fills. The
-//! receiver ([`Simulation::receive_module_message`]) runs in the command
+//! receiver ([`receive_module_message`]) runs in the command
 //! step and drops, the same way on every machine:
 //! - a message from an observer's house (RFC 10: observers' messages are
 //!   refused);
 //! - one longer than [`MAX_MESSAGE_BYTES`], or for a source without a
 //!   running module exporting `on_message`, or after the game ended;
-//! - one past the rate: [`MESSAGES_PER_FRAME`] per player per source per
-//!   frame and [`MESSAGES_PER_WINDOW`] in any [`MESSAGE_WINDOW`] frames;
+//! - one past the rate: `MESSAGES_PER_FRAME` per player per source per
+//!   frame and `MESSAGES_PER_WINDOW` in any `MESSAGE_WINDOW` frames;
 //! - one past [`MAX_PENDING`] waiting for that source.
 //!
 //! Accepted messages wait in arrival order for the next module phase: the
@@ -25,117 +25,24 @@
 //! the next frame, first. The waiting messages and the rate counts are
 //! saved, hashed and in the checksum while any exist.
 
-use std::collections::BTreeMap;
+pub use crate::sim::ext_state::messages::{ClientMessages, MAX_PENDING, PendingMessage};
 
-use vera20k_wasm_ext::{
-    Export, Fault, MAX_MESSAGE_BYTES, MESSAGE_WINDOW, MESSAGES_PER_FRAME, MESSAGES_PER_WINDOW,
-    SimModule,
-};
+use vera20k_wasm_ext::{Export, Fault, MAX_MESSAGE_BYTES, SimModule};
 
-use super::{ModuleSource, house_ref};
+use super::{ModuleSource, SimExtRuntime, ext_runtime, ext_slots, ext_slots_mut, house_ref};
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::CommandRefusal;
-use crate::sim::ext_modules::ExtModules;
+use crate::sim::ext_state::ExtModules;
 use crate::sim::houses::Houses;
 use crate::sim::intern::InternedId;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::{FrameEffects, Simulation};
 
-/// Messages that may wait for one source; a message past it is dropped.
-pub(super) const MAX_PENDING: usize = 1024;
-
-/// One accepted message.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(super) struct PendingMessage {
-    pub(super) source: ModuleSource,
-    /// The sending player's house reference.
-    pub(super) sender: i64,
-    pub(super) data: Vec<u8>,
-}
-
-/// The waiting messages and the rate counts.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct ClientMessages {
-    /// In arrival order (per source; sources interleave freely).
-    pending: Vec<PendingMessage>,
-    /// Per (house index, source): the frames of the messages accepted in
-    /// the last [`MESSAGE_WINDOW`] frames, ascending.
-    recent: BTreeMap<(u32, ModuleSource), Vec<u32>>,
-}
-
-impl ClientMessages {
-    pub fn is_empty(&self) -> bool {
-        self.pending.is_empty() && self.recent.is_empty()
-    }
-
-    /// Counts a message from `house` to `source` on `frame` if the rate
-    /// allows it; false (nothing counted) if it does not.
-    pub fn admit(&mut self, house: u32, source: ModuleSource, frame: u32) -> bool {
-        let frames = self.recent.entry((house, source)).or_default();
-        frames.retain(|&at| at <= frame && frame - at < MESSAGE_WINDOW);
-        let this_frame = frames.iter().filter(|&&at| at == frame).count();
-        if this_frame >= MESSAGES_PER_FRAME || frames.len() >= MESSAGES_PER_WINDOW {
-            if frames.is_empty() {
-                self.recent.remove(&(house, source));
-            }
-            return false;
-        }
-        frames.push(frame);
-        true
-    }
-
-    /// Forgets counts older than the window, so an idle match keeps none.
-    pub fn prune(&mut self, frame: u32) {
-        self.recent.retain(|_, frames| {
-            frames.retain(|&at| at <= frame && frame - at < MESSAGE_WINDOW);
-            !frames.is_empty()
-        });
-    }
-
-    fn waiting(&self, source: ModuleSource) -> usize {
-        self.pending.iter().filter(|m| m.source == source).count()
-    }
-
-    /// Takes `source`'s waiting messages, in order.
-    fn take(&mut self, source: ModuleSource) -> Vec<PendingMessage> {
-        let (taken, kept) = std::mem::take(&mut self.pending)
-            .into_iter()
-            .partition(|m| m.source == source);
-        self.pending = kept;
-        taken
-    }
-
-    /// Drops `source`'s waiting messages (its module stopped).
-    pub(super) fn clear(&mut self, source: ModuleSource) {
-        self.pending.retain(|m| m.source != source);
-    }
-
-    /// The checksum's bytes: each waiting message, then each rate count.
-    pub(super) fn state_bytes(&self) -> impl Iterator<Item = u8> + '_ {
-        let pending = self.pending.iter().flat_map(|m| {
-            [m.source.tag() as u8]
-                .into_iter()
-                .chain(m.sender.to_le_bytes())
-                .chain((m.data.len() as u32).to_le_bytes())
-                .chain(m.data.iter().copied())
-        });
-        let recent = self.recent.iter().flat_map(|((house, source), frames)| {
-            house
-                .to_le_bytes()
-                .into_iter()
-                .chain([source.tag() as u8])
-                .chain((frames.len() as u32).to_le_bytes())
-                .chain(frames.iter().flat_map(|f| f.to_le_bytes()))
-        });
-        pending.chain([0xFF]).chain(recent)
-    }
-}
-
 /// The receiver of `Command::ModuleMessage` from `owner`'s player (see
 /// the module documentation). A dropped message is a refused command;
 /// it raises no module event (a message has no order number).
-pub(crate) fn receive_module_message(
+pub fn receive_module_message(
     session: &ScenarioSession,
     houses: &Houses,
     ext_modules: &mut ExtModules,
@@ -160,17 +67,21 @@ pub(crate) fn receive_module_message(
     else {
         return Err(CommandRefusal::Other);
     };
-    let listens = ext_modules.slots.iter().any(|slot| {
-        slot.source == source && slot.disabled.is_none() && slot.module.has_export(Export::Message)
+    let listens = ext_runtime(ext_modules).is_some_and(|rt| {
+        rt.slots.iter().any(|slot| {
+            slot.source == source
+                && slot.disabled.is_none()
+                && slot.module.has_export(Export::Message)
+        })
     });
-    let messages = &mut ext_modules.messages;
+    let messages = ext_modules.messages_mut();
     if !listens || messages.waiting(source) >= MAX_PENDING {
         return Err(CommandRefusal::Other);
     }
     if !messages.admit(house, source, session.binary_frame()) {
         return Err(CommandRefusal::Other);
     }
-    messages.pending.push(PendingMessage {
+    messages.queue(PendingMessage {
         source,
         sender: house_ref(house as usize),
         data: data.to_vec(),
@@ -178,36 +89,52 @@ pub(crate) fn receive_module_message(
     Ok(())
 }
 
-impl Simulation {
+/// The module phase's `on_message` calls for module `index`, one per
+/// waiting message of its source, in arrival order. The first always
+/// starts; another while the frame's use is below the budget. The rest
+/// wait, first, for the next frame. Returns whether a call was made,
+/// for the `on_events` batches that follow. Once the game ended the
+/// messages are dropped.
+pub(crate) trait SimExtMessages {
+    fn deliver_ext_module_messages(
+        &mut self,
+        rules: &RuleSet,
+        overlay_registry: Option<&OverlayTypeRegistry>,
+        frame_effects: &mut FrameEffects<'_>,
+        index: usize,
+    ) -> Result<bool, Fault>;
+}
+
+impl SimExtMessages for Simulation {
     /// The module phase's `on_message` calls for module `index`, one per
     /// waiting message of its source, in arrival order. The first always
     /// starts; another while the frame's use is below the budget. The rest
     /// wait, first, for the next frame. Returns whether a call was made,
     /// for the `on_events` batches that follow. Once the game ended the
     /// messages are dropped.
-    pub(super) fn deliver_ext_module_messages(
+    fn deliver_ext_module_messages(
         &mut self,
         rules: &RuleSet,
         overlay_registry: Option<&OverlayTypeRegistry>,
         frame_effects: &mut FrameEffects<'_>,
         index: usize,
     ) -> Result<bool, Fault> {
-        let Some(slot) = self.ext_modules.slots.get(index) else {
+        let Some(slot) = ext_slots(self.ext_modules()).get(index) else {
             return Ok(false);
         };
         let (source, listens) = (slot.source, slot.module.has_export(Export::Message));
-        if self.ext_modules.messages.waiting(source) == 0 {
+        if self.ext_modules().messages().waiting(source) == 0 {
             return Ok(false);
         }
-        let mut queue = self.ext_modules.messages.take(source);
-        if !listens || self.session.outcome_request().is_some() {
+        let mut queue = self.ext_modules_mut().messages_mut().take(source);
+        if !listens || self.session().outcome_request().is_some() {
             return Ok(false);
         }
-        let frame = self.session.binary_frame();
+        let frame = self.session().binary_frame();
         let mut delivered = 0;
         let mut result = Ok(());
         for message in &queue {
-            let slot = &mut self.ext_modules.slots[index];
+            let slot = &mut ext_slots_mut(self.ext_modules_mut())[index];
             if delivered > 0 && !slot.may_start_call(frame) {
                 break;
             }
@@ -223,7 +150,9 @@ impl Simulation {
                 },
             );
             match used {
-                Ok(used) => self.ext_modules.slots[index].charge_frame_ops(frame, used),
+                Ok(used) => {
+                    ext_slots_mut(self.ext_modules_mut())[index].charge_frame_ops(frame, used)
+                }
                 Err(fault) => {
                     result = Err(fault);
                     break;
@@ -232,7 +161,7 @@ impl Simulation {
         }
         // What waits goes back ahead of anything that arrives later.
         queue.drain(..delivered);
-        self.ext_modules.messages.pending.extend(queue);
+        self.ext_modules_mut().messages_mut().requeue(queue);
         result.map(|()| delivered > 0)
     }
 }

@@ -37,12 +37,13 @@
 //!   Infantry, Vehicle, Naval or Aircraft (kinds 2..5 of `FACTORY_KINDS`).
 //!
 //! Results (RFC 6i "Order results"), for player commands and module orders
-//! alike, raised after the receiver ran ([`Simulation::raise_module_command_outcome`]):
+//! alike, raised after the receiver ran (vera20k-sim's
+//! `raise_module_command_outcome`):
 //! - `Commanded` on each actor of an applied command: `value` the command's
 //!   appendix 8.3 number, `other` and `cell` its target, `value2` a serial
 //!   the commands of one module order share, and the consecutive commands
 //!   of one house with the same number and target (a player's click) share
-//!   ([`CommandSerial`]);
+//!   (vera20k-sim's `CommandSerial`);
 //! - `OrderRefused` (global) for a refused command: once per actor, or
 //!   once with subject 0 and `id` the type (TechnoType, or superweapon
 //!   index) for a house-wide one; `house` the issuing house, `value` the
@@ -71,14 +72,14 @@
 //! - The orders and unit entries per module per frame are provisional
 //!   (open question 7).
 
-use serde::{Deserialize, Serialize};
+use super::client_outbox::SimExtClientOutbox;
+use super::ext_slots_mut;
+use super::triggers::SimExtTriggers;
 use vera20k_wasm_ext::triggers::{EVENT_COMMANDED, EVENT_ORDER_REFUSED};
 use vera20k_wasm_ext::{Invalid, NAME_SUPER_WEAPON, NAME_TECHNO_TYPE, Order, Status};
 
 use super::{Host, ModuleEvent, ModuleSource, Reader, Ref, decode_ref};
-use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::command::{Command, CommandEnvelope, CommandRefusal};
 use crate::sim::entity_store::EntityStore;
@@ -90,63 +91,9 @@ use crate::sim::mission::MissionType;
 use crate::sim::production::{ProductionCategory, category_for_object};
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::world::entity_object_type;
-use crate::sim::world::house_record_command;
 use crate::sim::world::{FrameEffects, Simulation};
 
-/// Orders one module may issue per frame (RFC 15.4).
-pub const MAX_ORDERS_PER_FRAME: usize = 256;
-/// Unit entries one module's orders may carry per frame.
-pub const MAX_UNITS_PER_FRAME: usize = 4096;
-
-/// An order waiting for the command step (RFC 6g "Timing").
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct PendingOrder {
-    /// The house array index.
-    house: usize,
-    /// The frame it was issued in; it executes in the next command step.
-    frame: u32,
-    command: OrderCommand,
-    units: Vec<u64>,
-}
-
-/// An order's command with its checked target and value. New variants are
-/// appended: the queue travels in saves.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-enum OrderCommand {
-    Move(u16, u16),
-    MoveToObject(u64),
-    Stop,
-    Attack(u64),
-    AttackMove(u16, u16),
-    Guard(Option<u64>),
-    DeployMcv,
-    UndeployBuilding,
-    SetRally(u16, u16),
-    /// A TechnoType, by registry ID.
-    QueueProduction(u32),
-    CancelProductionByType(u32),
-    PlaceReadyBuilding(u32, u16, u16),
-    SellBuilding,
-    ToggleRepair,
-    UnloadPassengers,
-    CaptureBuilding(u64),
-    PlantC4(u64),
-    /// A superweapon type, by `[SuperWeaponTypes]` index.
-    LaunchSuperWeapon(u32, u16, u16),
-    ToggleInfantryDeploy,
-    ForceAttackCell(u16, u16),
-    SellWallAtCell(u16, u16),
-    Scatter,
-    TogglePrimaryFactory,
-    /// `Guard` with a cell: guard that area.
-    GuardArea(u16, u16),
-    /// A TechnoType, by registry ID.
-    SuspendProduction(u32),
-    Enter(u64),
-    Harvest(u16, u16),
-    /// A factory kind, an index of `FACTORY_KINDS` (2..5).
-    TakeProduct(u32),
-}
+pub use crate::sim::ext_state::order_types::*;
 
 /// What a command takes in `target` (appendix 8.3 command table).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -203,7 +150,7 @@ impl Host<'_, '_> {
         let Some(owner) = self.reader().house(house)? else {
             return Err(Invalid(format!("{house:#x} names no house")));
         };
-        let Some(state) = self.sim.houses.get(&owner) else {
+        let Some(state) = self.sim.houses().get(&owner) else {
             return Err(Invalid(format!("{house:#x} names no house")));
         };
         // RFC 6g "Houses": only a computer house that is not defeated.
@@ -214,10 +161,10 @@ impl Host<'_, '_> {
         }
         // RFC 0001 6j: a bot orders its own house only, and no other
         // module orders a bot's house.
-        let target = self.sim.houses.index_of(owner);
+        let target = self.sim.houses().index_of(owner);
         let allowed = match self.source {
             ModuleSource::Bot(_) => target.is_some() && target == self.seat_house(),
-            _ => !target.is_some_and(|index| self.sim.ext_modules.claims.is_bot_house(index)),
+            _ => !target.is_some_and(|index| self.sim.ext_modules().claims().is_bot_house(index)),
         };
         if !allowed {
             return Ok(Status::Refused);
@@ -230,11 +177,11 @@ impl Host<'_, '_> {
         if count >= MAX_ORDERS_PER_FRAME || units + order.units.len() > MAX_UNITS_PER_FRAME {
             return Ok(Status::Refused);
         }
-        let checked = match check_order(&self.sim.session, self.rules, order)? {
+        let checked = match check_order(self.sim.session(), self.rules, order)? {
             Ok(checked) => checked,
             Err(status) => return Ok(status),
         };
-        let Some(index) = self.sim.houses.index_of(owner) else {
+        let Some(index) = self.sim.houses().index_of(owner) else {
             return Ok(Status::Gone);
         };
         self.orders.push(PendingOrder {
@@ -247,7 +194,7 @@ impl Host<'_, '_> {
     }
 
     fn frame_now(&self) -> u32 {
-        self.sim.session.binary_frame()
+        self.sim.session().binary_frame()
     }
 }
 
@@ -293,8 +240,8 @@ impl CheckedOrder {
     /// would send them; `None` where a type the order names is gone.
     pub fn commands(&self, sim: &Simulation, rules: &RuleSet) -> Option<Vec<Command>> {
         order_commands(
-            &sim.substrate.entities,
-            &sim.interner,
+            sim.entities(),
+            sim.interner(),
             rules,
             &self.command,
             &self.units,
@@ -481,25 +428,24 @@ fn order_command(kind: i32, target: Target, value: Option<u32>) -> Option<OrderC
 /// its house's player would send. Units that are gone or no longer belong
 /// to the house drop out (RFC 6g "Validation"); a defeated house's orders
 /// are dropped.
-pub(crate) fn take_due_orders(
+pub fn take_due_orders(
     entities: &EntityStore,
     interner: &StringInterner,
     houses: &mut Houses,
     ext_modules: &mut ExtModules,
     binary_frame: u32,
-    u64: u64,
+    tick: u64,
     rules: &RuleSet,
 ) -> Vec<Vec<CommandEnvelope>> {
     let now = binary_frame;
     let mut due = Vec::new();
-    for slot in &mut ext_modules.slots {
+    for slot in ext_slots_mut(ext_modules) {
         let (ready, waiting) = std::mem::take(&mut slot.orders)
             .into_iter()
             .partition(|order| order.frame != now);
         slot.orders = waiting;
         due.extend(ready);
     }
-    let tick = u64;
     due.into_iter()
         .filter_map(|order| {
             let owner = *houses.order().get(order.house)?;
@@ -644,239 +590,21 @@ fn order_commands(
     })
 }
 
-/// One command as module events describe it (appendix 4.3 `Commanded` and
-/// `OrderRefused`, 4.5 `CommandAllowed`): its appendix 8.3 number, its
-/// actors (none for a house-wide command), the target object and cell,
-/// and for a house-wide command the type it names (−1 for none).
-pub(super) struct CommandRequest {
-    pub(super) number: i32,
-    pub(super) actors: Vec<u64>,
-    pub(super) other: u64,
-    pub(super) cell: Option<(u16, u16)>,
-    pub(super) id: i32,
+pub(crate) trait SimExtOrders {
+    fn raise_module_command_outcome_impl(
+        &mut self,
+        rules: &RuleSet,
+        frame_effects: &mut FrameEffects<'_>,
+        command: &CommandEnvelope,
+        outcome: Result<(), CommandRefusal>,
+    );
 }
 
-/// The request of a command the receiver executes; `None` for one without
-/// an 8.3 number. A player's production, placement and superweapon records
-/// read as the semantic commands they stand for
-/// (`Simulation::house_record_command`).
-pub(super) fn command_request(
-    playfield_bounds: Option<PlayfieldBounds>,
-    playfield_size_height: Option<i32>,
-    interner: &StringInterner,
-    session: &ScenarioSession,
-    houses: &Houses,
-    terrain: Option<&ResolvedTerrainGrid>,
-    rules: &RuleSet,
-    command: &Command,
-) -> Option<CommandRequest> {
-    let request = |number, actor, other, cell| {
-        Some(CommandRequest {
-            number,
-            actors: vec![actor],
-            other,
-            cell,
-            id: -1,
-        })
-    };
-    let house = |number, cell, id| {
-        Some(CommandRequest {
-            number,
-            actors: Vec::new(),
-            other: 0,
-            cell,
-            id,
-        })
-    };
-    // A MegaMission token: an object goes to `other`, a cell to `cell`.
-    let token = |kind: &Option<TargetKind>| match *kind {
-        Some(TargetKind::Entity(id)) => (id, None),
-        Some(TargetKind::Cell(x, y)) => (0, Some((x, y))),
-        None => (0, None),
-    };
-    let techno = |type_id: InternedId| {
-        rules
-            .type_handle(interner.resolve(type_id))
-            .and_then(|handle| i32::try_from(handle.0).ok())
-            .unwrap_or(-1)
-    };
-    match *command {
-        Command::Move {
-            entity_id,
-            target_rx,
-            target_ry,
-        } => request(0, entity_id, 0, Some((target_rx, target_ry))),
-        Command::MoveToObject {
-            entity_id,
-            target_id,
-        } => request(1, entity_id, target_id, None),
-        Command::Stop { entity_id } => request(2, entity_id, 0, None),
-        Command::Attack {
-            attacker_id,
-            target_id,
-        } => request(3, attacker_id, target_id, None),
-        Command::AttackMove {
-            entity_id,
-            ref target,
-            ref destination,
-        } => {
-            // The object attacked, else the destination's object; the
-            // destination's cell, else the attacked cell.
-            let (target_object, target_cell) = token(target);
-            let (destination_object, destination_cell) = token(destination);
-            let other = if target_object != 0 {
-                target_object
-            } else {
-                destination_object
-            };
-            request(4, entity_id, other, destination_cell.or(target_cell))
-        }
-        Command::Guard {
-            entity_id,
-            ref target,
-        } => {
-            let (other, cell) = token(target);
-            request(5, entity_id, other, cell)
-        }
-        Command::DeployMcv { entity_id } => request(6, entity_id, 0, None),
-        Command::UndeployBuilding { entity_id } => request(7, entity_id, 0, None),
-        Command::SetRally {
-            rx,
-            ry,
-            ref producer_ids,
-        } => Some(CommandRequest {
-            number: 8,
-            actors: producer_ids.clone(),
-            other: 0,
-            cell: Some((rx, ry)),
-            id: -1,
-        }),
-        Command::QueueProduction { type_id } => house(9, None, techno(type_id)),
-        Command::SuspendProduction { .. } => house(10, None, -1),
-        Command::CancelProductionByType { type_id, .. } => house(11, None, techno(type_id)),
-        Command::PlaceReadyBuilding { type_id, rx, ry } => {
-            house(12, Some((rx, ry)), techno(type_id))
-        }
-        Command::SellBuilding { entity_id } => request(13, entity_id, 0, None),
-        Command::ToggleRepair { entity_id } => request(14, entity_id, 0, None),
-        Command::EjectBunker { bunker_id } => request(15, bunker_id, 0, None),
-        Command::UnloadPassengers { transport_id } => request(16, transport_id, 0, None),
-        Command::CaptureBuilding {
-            engineer_id,
-            target_building_id,
-        } => request(17, engineer_id, target_building_id, None),
-        Command::PlantC4 {
-            attacker_id,
-            target_building_id,
-        } => request(18, attacker_id, target_building_id, None),
-        Command::LaunchSuperWeapon {
-            sw_type_id,
-            target_rx,
-            target_ry,
-        } => {
-            let id = rules
-                .super_weapon_index(interner.resolve(sw_type_id))
-                .and_then(|index| i32::try_from(index).ok())
-                .unwrap_or(-1);
-            house(19, Some((target_rx, target_ry)), id)
-        }
-        Command::ToggleInfantryDeploy { entity_id } => request(20, entity_id, 0, None),
-        Command::ForceAttackCell {
-            attacker_id,
-            target_rx,
-            target_ry,
-        } => request(21, attacker_id, 0, Some((target_rx, target_ry))),
-        Command::SellWallAtCell { x, y } => {
-            let cell = u16::try_from(x).ok().zip(u16::try_from(y).ok());
-            house(22, cell, -1)
-        }
-        Command::Scatter { entity_id } => request(23, entity_id, 0, None),
-        Command::TogglePrimaryFactory { entity_id } => request(24, entity_id, 0, None),
-        // The Enter click (`Command::clicked_mission`): a transport, bunker,
-        // depot, refinery or Grinder as the destination.
-        Command::MegaMission {
-            entity_id,
-            mission: MissionType::Enter | MissionType::Eaten,
-            ref destination,
-            ..
-        } => {
-            let (other, cell) = token(destination);
-            request(25, entity_id, other, cell)
-        }
-        // The harvest click: the cell as the destination.
-        Command::MegaMission {
-            entity_id,
-            mission: MissionType::Harvest,
-            ref destination,
-            ..
-        } => {
-            let (other, cell) = token(destination);
-            request(26, entity_id, other, cell)
-        }
-        Command::PlaceProducedMobile { .. } => house(27, None, -1),
-        Command::SynchronizedRecord { ref record } => {
-            let command = house_record_command(
-                playfield_bounds,
-                playfield_size_height,
-                interner,
-                session,
-                houses,
-                terrain,
-                record,
-                rules,
-            )?;
-            command_request(
-                playfield_bounds,
-                playfield_size_height,
-                interner,
-                session,
-                houses,
-                terrain,
-                rules,
-                &command,
-            )
-        }
-        _ => None,
-    }
-}
-
-/// The `Commanded` serials of one frame (appendix 4.3 `value2`): the frame
-/// in the high bits, then a count of command groups. A group is one module
-/// order ([`ExtModules::begin_command_group`](super::ExtModules::begin_command_group)),
-/// or the consecutive commands of one house with the same number and target,
-/// as a player's click sends them. Not saved: it starts again each frame.
-#[derive(Default)]
-pub(super) struct CommandSerial {
-    frame: u32,
-    groups: u32,
-    last: Option<(InternedId, i32, u64, Option<(u16, u16)>)>,
-}
-
-impl CommandSerial {
-    pub(super) fn begin_group(&mut self) {
-        self.last = None;
-    }
-
-    fn serial(&mut self, frame: u32, key: (InternedId, i32, u64, Option<(u16, u16)>)) -> i64 {
-        if self.frame != frame {
-            *self = Self {
-                frame,
-                ..Self::default()
-            };
-        }
-        if self.last != Some(key) {
-            self.groups = self.groups.wrapping_add(1);
-            self.last = Some(key);
-        }
-        (i64::from(frame) << 24) | i64::from(self.groups & 0x00FF_FFFF)
-    }
-}
-
-impl Simulation {
+impl SimExtOrders for Simulation {
     /// `Commanded` and `OrderRefused` (RFC 0001 6i, module docs) for one
     /// command the receiver ran, applied or refused with `outcome`. Nothing
     /// is read unless a module trigger listens.
-    pub(crate) fn raise_module_command_outcome(
+    fn raise_module_command_outcome_impl(
         &mut self,
         rules: &RuleSet,
         frame_effects: &mut FrameEffects<'_>,
@@ -887,16 +615,16 @@ impl Simulation {
             Ok(()) => EVENT_COMMANDED,
             Err(_) => EVENT_ORDER_REFUSED,
         };
-        if !self.trigger_runtime.module_listens(kind) {
+        if !self.trigger_runtime().module_listens(kind) {
             return;
         }
         let Some(request) = command_request(
             self.playfield_bounds(),
             self.playfield_size_height(),
-            &self.interner,
-            &self.session,
-            &self.houses,
-            self.map.resolved_terrain.as_ref(),
+            self.interner(),
+            self.session(),
+            self.houses(),
+            self.resolved_terrain(),
             rules,
             &command.payload,
         ) else {
@@ -904,8 +632,8 @@ impl Simulation {
         };
         let Err(refusal) = outcome else {
             let key = (command.owner, request.number, request.other, request.cell);
-            let frame = self.session.binary_frame();
-            let serial = self.ext_modules.command_serial.serial(frame, key);
+            let frame = self.session().binary_frame();
+            let serial = self.ext_modules_mut().command_serial(frame, key);
             for &actor in &request.actors {
                 let event = ModuleEvent {
                     other: request.other,
@@ -914,13 +642,13 @@ impl Simulation {
                     value2: serial,
                     ..ModuleEvent::new(EVENT_COMMANDED, actor)
                 };
-                self.raise_module_event(rules, frame_effects, event);
+                self.raise_module_event_impl(rules, frame_effects, event);
             }
             return;
         };
         // The house that issued the order.
         let house = self
-            .houses
+            .houses()
             .index_of(command.owner)
             .and_then(|index| u32::try_from(index).ok());
         let subjects = if request.actors.is_empty() {
@@ -952,7 +680,7 @@ impl Simulation {
             // Client modules' `SimEvent` ([`super::client_outbox`]).
             self.forward_client_event(rules, &event);
             for handle in self
-                .trigger_runtime
+                .trigger_runtime()
                 .module_triggers()
                 .global(EVENT_ORDER_REFUSED)
             {

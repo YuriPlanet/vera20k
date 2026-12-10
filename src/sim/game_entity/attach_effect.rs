@@ -850,7 +850,9 @@ mod receiver {
     impl Simulation {
         /// Bullet46920B ->100536E0 calls AE10052700 after EMP. Source is the
         /// House captured from the live firer before either effect, not a Techno.
-        #[cfg(test)]
+        /// Area damage calls it too (`world_receiver::apply_area_damage`): Ares
+        /// `WarheadTypeExt::Detonate` applies the warhead's `AttachEffect` at
+        /// the detonation point whatever delivered it.
         pub(crate) fn apply_ares_attach_effect_detonation(
             &mut self,
             impact: crate::sim::projectile::ProjectileCoord,

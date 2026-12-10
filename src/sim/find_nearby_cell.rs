@@ -40,7 +40,7 @@ use crate::sim::pathfinding::PathGrid;
 use crate::sim::pathfinding::zone_map::ZoneGrid;
 use crate::sim::rng::SimRng;
 use crate::sim::scenario_session::ScenarioSession;
-use crate::sim::team_script_vm::TeamScriptVm;
+use crate::sim::teams::TeamRoster;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
@@ -797,7 +797,7 @@ fn cell_to_u16(cell: (i32, i32)) -> Option<(u16, u16)> {
 
 /// What a caller of `MapClass::Find_Nearby_Passable_Cell @ 0x0056DC20`
 /// pushes besides the seed. Every static caller loads `g_Map` as ECX, so
-/// [`Simulation::nearby_passable_cell`] supplies the map itself.
+/// `Simulation::nearby_passable_cell` supplies the map itself.
 #[derive(Debug, Clone, Copy)]
 pub struct NearbyArgs {
     pub passability: PassabilityArgs,
@@ -814,7 +814,7 @@ impl NearbyArgs {
     /// The shape most callers push: bridge cells allowed; no overlay,
     /// height, obstacle or occupancy test; no target cell, so the pick is
     /// the frame-counter modulo and draws no RNG; no quadrant skip.
-    pub(crate) const fn plain(passability: PassabilityArgs, footprint: NearbyFootprint) -> Self {
+    pub const fn plain(passability: PassabilityArgs, footprint: NearbyFootprint) -> Self {
         Self {
             passability,
             footprint,
@@ -921,7 +921,7 @@ pub(crate) fn foot_nearby_location(
     debug_tools: &DebugTools,
     fog: &FogState,
     alliances: &HouseAlliances,
-    teams: &TeamScriptVm,
+    teams: &dyn TeamRoster,
     houses: &Houses,
     terrain: Option<&ResolvedTerrainGrid>,
     overlays: Option<&OverlayGrid>,
@@ -973,7 +973,7 @@ pub(crate) fn foot_nearby_location(
 /// zone grids, the playfield, the radius cap from the map's Size
 /// ([`map_owned_radius_cap`]) and the current frame for the no-target
 /// pick. `None` when nothing passes or the map size is unknown.
-pub(crate) fn nearby_passable_cell(
+pub fn nearby_passable_cell(
     playfield_bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
     playfield_size_height: Option<i32>,
     occupancy: &OccupancyGrid,

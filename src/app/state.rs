@@ -309,11 +309,24 @@ pub(crate) fn sidebar_frame(
     screen: &crate::ui::game_screen::GameScreen,
     spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
 ) -> crate::ui::sidebar::SidebarFrame {
+    sidebar_frame_in(platform, settings, renderer, screen, spec, renderer.render_size(screen))
+}
+
+/// [`sidebar_frame`] laid out in `size` pixels instead of the screen's: the
+/// in-game shell paints at window chrome pixels, which a whole-map spectator
+/// frame is larger than (`RendererState::window_chrome_size`).
+pub(crate) fn sidebar_frame_in(
+    platform: &PlatformState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    (width, height): (u32, u32),
+) -> crate::ui::sidebar::SidebarFrame {
     let zoom = renderer
         .match_zoom_pass(screen)
         .map_or(100, |pass| pass.geometry().percent);
     let capture = platform.capture.choices();
-    let (width, height) = renderer.render_size(screen);
     // Touch HUD computes `sidebar_percent` continuously from screen geometry
     // (often 150% or another non-100-multiple). Drawing at a whole scale
     // prevents 1 px minimap borders from rasterizing at alternating 1/2 px
