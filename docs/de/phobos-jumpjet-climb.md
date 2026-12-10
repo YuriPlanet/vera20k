@@ -65,7 +65,10 @@ plus der Belegungshöhe der Zelle: `Dimension2.Z` eines Gebäudes, sonst 85
 Leptons für einen Techno plus `CellClass::BridgeHeight`, wenn die Zelle eine
 Brücke trägt. Bei einem diagonalen Schritt misst ein kleiner erster Schritt
 auch die Nachbarzelle, mit Phobos' `getSideHeight` (Zellenebene plus
-derselben Belegungshöhe, Brücke eingeschlossen).
+derselben Belegungshöhe, Brücke eingeschlossen). `getSideHeight` liest nur das
+`ignoreOccupy`-Flag aus Typ/[General] und nicht den `LocomotorSource`-Reset in
+`GetFloorZ`; ein angehobener Jumpjet ignoriert die Belegung der Seitenzelle
+daher weiterhin, während seine Vorwärtsproben sie nicht mehr ignorieren.
 
 Die Vorausschau setzt ein `Skip`-Byte, wenn die aktuelle Höhe bereits
 `JumpjetHeight=` über diesem Maximum liegt. `Skip` überspringt in diesem Frame

@@ -27,6 +27,7 @@ use crate::sim::limpet::limpet_fire_at;
 use crate::sim::movement::foot_stop_driver;
 use crate::sim::movement::infantry_action::infantry_do_action;
 use crate::sim::movement::infantry_action::infantry_fire_refused_action;
+use crate::sim::movement::jumpjet_movement::jumpjet_flight::{STATE_GROUND, STATE_TRANSLATE};
 use crate::sim::movement::scatter_target_cell_from;
 use crate::sim::native_identity::NativeUniqueIdCursor;
 use crate::sim::native_identity::next_native_runtime_id;
@@ -681,27 +682,49 @@ fn admit_attacker_fire<'r>(
             // and copies the hull's destination into the turret slot
             // (`0x0073701C`). A pending order is neither.
             fire_error::FireError::Facing => {
-                if let Some(barrel) = world
-                    .substrate
-                    .entities
-                    .get_mut(snap.stable_id)
-                    .and_then(|firer| firer.barrel_facing.as_mut())
-                {
-                    // Set_Desired(+3A0)736FAC retains ROT and +6AF. Apply it
-                    // now so the later Facing_Update samples this new arc.
-                    barrel.set(direction(), binary_frame);
-                } else if snap.barrel_facing.is_none()
-                    && world
-                        .substrate
-                        .entities
-                        .get(snap.stable_id)
-                        .is_some_and(|firer| {
-                            firer.navigation.nav_com().is_none()
-                                && crate::sim::movement::motion_query::is_moving(firer)
-                                    != Some(true)
-                        })
-                {
-                    reach.hull_destination = Some(direction());
+                let dir = direction();
+                if let Some(firer) = world.substrate.entities.get_mut(snap.stable_id) {
+                    // `Turret && !HasTurret` is every `Turret=yes` unit:
+                    // ReadINI sets `HasTurret = !Turret` at 0x00747759.
+                    if obj.has_turret {
+                        // Set_Desired(+3A0)736FAC retains ROT and +6AF. Apply
+                        // it now so Facing_Update samples this new arc.
+                        if let Some(barrel) = firer.barrel_facing.as_mut() {
+                            barrel.set(dir, binary_frame);
+                        }
+                    } else {
+                        let jumpjet_phase = firer
+                            .locomotor
+                            .as_ref()
+                            .and_then(|locomotor| locomotor.jumpjet_runtime())
+                            .map(|runtime| runtime.phase());
+                        if let Some(phase) = jumpjet_phase {
+                            // Native B36's Jumpjet arm writes LocomotionFacing
+                            // off Cruising, SecondaryFacing always, and
+                            // PrimaryFacing when Grounded.
+                            if phase != STATE_TRANSLATE {
+                                if let Some(locomotor) = firer.locomotor.as_mut() {
+                                    locomotor.aim_jumpjet_facing(dir, binary_frame);
+                                }
+                                if phase == STATE_GROUND {
+                                    reach.hull_destination = Some(dir);
+                                }
+                                if let Some(barrel) = firer.barrel_facing.as_mut() {
+                                    barrel.set(dir, binary_frame);
+                                }
+                            }
+                        } else if firer.navigation.nav_com().is_none()
+                            && crate::sim::movement::motion_query::is_moving(firer) != Some(true)
+                        {
+                            // The ordinary turretless arm writes body and
+                            // secondary only while stationary with no
+                            // destination (`0x0073701C`).
+                            reach.hull_destination = Some(dir);
+                            if let Some(barrel) = firer.barrel_facing.as_mut() {
+                                barrel.set(dir, binary_frame);
+                            }
+                        }
+                    }
                 }
             }
             // Case 5 (`0x00736E7E`).

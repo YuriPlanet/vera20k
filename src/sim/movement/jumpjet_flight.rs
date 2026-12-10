@@ -799,6 +799,13 @@ fn climb_ignore_building(params: &JumpjetFlightParams, host: &impl JumpjetFlight
     params.climb_ignore_building() && host.phobos() && !host.locomotor_source()
 }
 
+/// Phobos predictor's `ignoreOccupy`: the type/Global key alone.
+/// `getSideHeight` reads this flag and never calls `GetFloorHeight`, so the
+/// `LocomotorSource` reset at `0x0054D820` does not reach a side sample.
+fn climb_ignore_occupancy(params: &JumpjetFlightParams, host: &impl JumpjetFlightHost) -> bool {
+    params.climb_ignore_building() && host.phobos()
+}
+
 /// Phobos `JumpjetLocomotionClass_54D820_PredictHeight`: the maximum height
 /// over up to five cells of the current heading. Returns the height and the
 /// `Skip` byte that suppresses the too-low horizontal-speed cutout.
@@ -806,11 +813,12 @@ fn predicted_reference_height(
     params: &JumpjetFlightParams,
     flight: &JumpjetFlight,
     destination: [i32; 3],
+    destination_present: bool,
     host: &impl JumpjetFlightHost,
     location: [i32; 3],
 ) -> (i32, bool) {
     let frame = host.binary_frame();
-    let check_length = if flight.facing.is_rotating(frame) || destination == [0, 0, 0] {
+    let check_length = if flight.facing.is_rotating(frame) || !destination_present {
         256
     } else {
         crate::sim::cell_kernel::native_xy_distance(
@@ -842,6 +850,7 @@ fn predicted_reference_height(
     let step_y = check_y / check_steps;
 
     let ignore = climb_ignore_building(params, host);
+    let ignore_occupy = climb_ignore_occupancy(params, host);
     let mut coord = [location[0], location[1]];
     let mut cell = host.cell_of(coord);
     let mut max_height = phobos_cell_height(host, coord, ignore);
@@ -856,7 +865,15 @@ fn predicted_reference_height(
         }
         let mut height = phobos_cell_height(host, *coord, ignore);
         if let Some(side) = predictor_side_height(
-            host, *coord, from, next, step_x, step_y, check_x, check_y, ignore,
+            host,
+            *coord,
+            from,
+            next,
+            step_x,
+            step_y,
+            check_x,
+            check_y,
+            ignore_occupy,
         ) {
             height = height.max(side);
         }
@@ -931,10 +948,13 @@ fn predictor_side_height(
     Some(host.cell_side_height(xy, ignore_building))
 }
 
-/// `Update_Coordinates_And_Altitude @ 0x0054D0F0`.
+/// `Update_Coordinates_And_Altitude @ 0x0054D0F0`. `destination_present` is
+/// native `pFoot->Destination != null`; it is not inferred from the zero
+/// coordinate, so a real move to cell `(0,0)` still uses its distance.
 pub(crate) fn update_coordinates_and_altitude(
     phase: i32,
     destination: [i32; 3],
+    destination_present: bool,
     params: &JumpjetFlightParams,
     flight: &mut JumpjetFlight,
     host: &mut impl JumpjetFlightHost,
@@ -1020,7 +1040,14 @@ pub(crate) fn update_coordinates_and_altitude(
         } else if host.climb_predict_height()
             && ordering(double(flight.current_speed_bits), zero()) == X87Ordering::Greater
         {
-            predicted_reference_height(params, flight, destination, host, location)
+            predicted_reference_height(
+                params,
+                flight,
+                destination,
+                destination_present,
+                host,
+                location,
+            )
         } else {
             (
                 reference_height_with_ignore(
@@ -1308,7 +1335,15 @@ pub(crate) fn process(runtime: &mut JumpjetRuntime, host: &mut impl JumpjetFligh
         runtime.destination.z,
     ];
     let params = runtime.params.with_speed_factor(host.speed_factor());
-    update_coordinates_and_altitude(state, destination, &params, &mut runtime.flight, host);
+    let destination_present = runtime.moving || runtime.destination != JumpjetRuntime::NULL;
+    update_coordinates_and_altitude(
+        state,
+        destination,
+        destination_present,
+        &params,
+        &mut runtime.flight,
+        host,
+    );
     if !host.has_installed_jumpjet() || !host.is_object_alive() {
         return runtime.phase;
     }
@@ -2378,6 +2413,7 @@ mod tests {
                 update_coordinates_and_altitude(
                     phase,
                     destination,
+                    true,
                     &params,
                     &mut flight,
                     &mut host,
@@ -3323,13 +3359,14 @@ mod tests {
         flight.target_speed_bits = 4.0_f64.to_bits();
         let destination = [896 + 1280, 896, 0];
         let predicted =
-            predicted_reference_height(&params, &flight, destination, &host, host.location);
+            predicted_reference_height(&params, &flight, destination, true, &host, host.location);
         assert_eq!(predicted.0, 832);
         assert!(host.climb_predict_height());
         for _ in 0..100 {
             update_coordinates_and_altitude(
                 STATE_TRANSLATE,
                 destination,
+                true,
                 &params,
                 &mut flight,
                 &mut host,
@@ -3362,6 +3399,7 @@ mod tests {
         update_coordinates_and_altitude(
             STATE_TRANSLATE,
             [896 + 1280, 896, 0],
+            true,
             &params,
             &mut flight,
             &mut host,
@@ -3386,6 +3424,7 @@ mod tests {
         update_coordinates_and_altitude(
             STATE_TRANSLATE,
             [896 + 1280, 896, 0],
+            true,
             &params,
             &mut flight,
             &mut host,
@@ -3409,6 +3448,7 @@ mod tests {
         update_coordinates_and_altitude(
             STATE_TRANSLATE,
             [896 + 1280, 896, 0],
+            true,
             &params,
             &mut flight,
             &mut host,
@@ -3427,6 +3467,7 @@ mod tests {
         update_coordinates_and_altitude(
             STATE_TRANSLATE,
             [896 + 1280, 896, 0],
+            true,
             &params,
             &mut cut_flight,
             &mut cut_host,
@@ -3497,7 +3538,7 @@ mod tests {
         flight.target_speed_bits = 4.0_f64.to_bits();
         let destination = [896 + 1280, 896, 0];
         let predicted =
-            predicted_reference_height(&params, &flight, destination, &host, host.location);
+            predicted_reference_height(&params, &flight, destination, true, &host, host.location);
         assert_eq!(predicted.0, BRIDGE_DECK_HEIGHT_LEPTONS);
     }
 
@@ -3541,8 +3582,14 @@ mod tests {
             params.climb_ignore_building = input["ignore_building"].as_bool().expect("ignore");
             let mut flight = eastbound_flight(input["speed"].as_f64().expect("speed"));
             flight.facing.snap(int(&input["facing"]) as u16, host.frame);
-            let predicted =
-                predicted_reference_height(&params, &flight, [0, 0, 0], &host, host.location);
+            let predicted = predicted_reference_height(
+                &params,
+                &flight,
+                [0, 0, 0],
+                false,
+                &host,
+                host.location,
+            );
             assert_eq!(
                 predicted.0,
                 int(&row["native"]["expected_max"]) as i32,
@@ -3632,6 +3679,67 @@ mod tests {
         );
     }
 
+    /// Native `Destination` is a pointer; a move whose target is cell `(0,0)`
+    /// is not the null sentinel. Passing the flag explicitly keeps the 1267
+    /// lepton distance and reaches the building, while the old coordinate
+    /// comparison stops at 256 and misses it.
+    #[test]
+    fn zero_cell_destination_uses_the_full_distance() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(trig, vec![((1, 1), 700)], Vec::new());
+        host.phobos = true;
+        let mut params = JumpjetFlightParams::default();
+        params.climb_ignore_building = false;
+        let mut flight = eastbound_flight(4.0);
+        flight.facing.snap(
+            crate::util::direction_tables::facing16_between(
+                [host.location[0], host.location[1]],
+                [0, 0],
+            ),
+            host.frame,
+        );
+        let near =
+            predicted_reference_height(&params, &flight, [0, 0, 0], false, &host, host.location);
+        assert_eq!(near.0, 0);
+        let far =
+            predicted_reference_height(&params, &flight, [0, 0, 0], true, &host, host.location);
+        assert_eq!(far.0, 700);
+    }
+
+    /// The held jumpjet through the production predictor: the side samples
+    /// sit on building tops, but `ignoreOccupy` keeps them at zero while the
+    /// forward samples remain unignored by `GetFloorZ`'s reset.
+    #[test]
+    fn lifting_keeps_the_production_predictors_side_samples_empty() {
+        let trig = TrigTable::embedded();
+        let mut host = edge_host(
+            trig,
+            vec![
+                ((32, 17), 700),
+                ((33, 16), 700),
+                ((34, 18), 700),
+                ((35, 17), 700),
+            ],
+            Vec::new(),
+        );
+        host.location = [8064, 4224, 0];
+        host.phobos = true;
+        host.locomotor_source = true;
+        let mut params = JumpjetFlightParams::default();
+        params.climb_ignore_building = true;
+        let mut flight = eastbound_flight(4.0);
+        flight.facing.snap(0x5000, host.frame);
+        let predicted = predicted_reference_height(
+            &params,
+            &flight,
+            [8064 + 946, 4224 + 392, 0],
+            true,
+            &host,
+            host.location,
+        );
+        assert_eq!(predicted.0, 0);
+    }
+
     /// `0x0054D820`: a held jumpjet has a `LocomotorSource`, so even with
     /// `JumpjetClimbIgnoreBuilding=yes` both the predictor and the stock
     /// reference path must use the building top, not the bare floor.
@@ -3649,6 +3757,7 @@ mod tests {
             &params,
             &eastbound_flight(4.0),
             [0, 0, 0],
+            false,
             &host,
             host.location,
         );

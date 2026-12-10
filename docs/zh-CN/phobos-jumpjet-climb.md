@@ -58,7 +58,9 @@ OmniFire.TurnToTarget=             ; 布尔值，默认继承 [General]
 `GetFloorHeight` 加上所在格的占用高度：建筑取 `Dimension2.Z`，否则任意
 techno 加 85 leptons，若该格含桥再相加 `CellClass::BridgeHeight`。对于
 对角线步进，较小的首步还会测量旁边的格子，使用 Phobos 的
-`getSideHeight`（格层高加上同一占用高度，含桥面）。
+`getSideHeight`（格层高加上同一占用高度，含桥面）。`getSideHeight` 只读
+类型/[General] 的 `ignoreOccupy`，不经过 `GetFloorZ` 内的 `LocomotorSource` 重置；
+因此被顶起的 Jumpjet 侧格仍忽略占用高度，而前向采样不再忽略。
 
 当当前高度已经比该最大高度高出 `JumpjetHeight=` 时，预判会设置 `Skip`
 字节。`Skip` 在该帧跳过原版 `0x0054D4FD..D52D` 的水平速度清零。若前方仍

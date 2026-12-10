@@ -60,6 +60,9 @@ occupy height: a building's `Dimension2.Z`, otherwise 85 leptons for any
 techno plus `CellClass::BridgeHeight` when the cell carries a bridge. A small
 first step also measures the cell beside a diagonal step, using Phobos's
 `getSideHeight` (cell level plus the same occupy height, bridge included).
+`getSideHeight` reads only the type/[General] `ignoreOccupy` flag and not the
+`LocomotorSource` reset inside `GetFloorZ`, so a held jumpjet keeps ignoring
+side occupancy while its forward samples stop ignoring it.
 
 The predictor sets a `Skip` byte when the current height is already
 `JumpjetHeight=` above that maximum. `Skip` suppresses the stock
