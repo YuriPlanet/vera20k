@@ -67,7 +67,9 @@
 //! and `[AudioVisual] ShowPowerPlantEnhancerRange`), and custom pip sizes and
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,
 //! `Pips.Tiberiums.*`, and a TechnoType's `AmmoPip*`, `SpawnsPip*` and
-//! `ShowSpawnsPips`).
+//! `ShowSpawnsPips`), and crate improvements (`[CrateRules]` `CrateOnlyOnLand`,
+//! `UnitCrateVehicleCap`, `FreeMCV.CreditsThreshold`, and a VehicleType's
+//! `CrateGoodie.RerollChance`).
 //! `AllowParallelAIQueues`, which Ares reads too, turns neither switch on.
 //! A semantic `Locomotor=` alias is a Phobos input value rather than an INI
 //! key: the shared locomotor resolver notes `[Locomotor] Alias` when it selects

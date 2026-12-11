@@ -1202,7 +1202,9 @@ pub(super) enum UnitCrateOutcome {
 /// `HarvesterUnit=`. `[CrateRules] UnitCrateType=` overrides both.
 /// With no type yet, draw `RandomRanged(0, UnitTypes.Count - 1)` until a
 /// `CrateGoodie=` type passes: with Bases on, a `BaseUnit=` type is accepted
-/// for a human house or a pre-empted pickup; with Bases off, never.
+/// for a human house or a pre-empted pickup; with Bases off, never. Phobos'
+/// `CrateGoodie.RerollChance` rejects a drawn goodie with that probability
+/// (`0x4821BD`), before the base-unit gate.
 ///
 /// gamemd's retry at `0x00482166..0x004821E9` never terminates when no type
 /// passes all of those gates. This returns `None` without a draw instead
@@ -1285,7 +1287,14 @@ pub(super) fn choose_unit_crate_type<'r>(
         return None;
     }
     let count = i32::try_from(ids.len()).unwrap_or(i32::MAX);
-    loop {
+    // Phobos' `CellClass_GoodieCheck_CrateGoodie @ 0x4821BD` retries for as
+    // long as a candidate is rejected; with every goodie at a reroll chance of
+    // 1.0 gamemd never returns. Stop after this many draws (a rules-data-only
+    // divergence) so a pickup cannot hang the tick. The bound is high enough
+    // that a valid chance just below 1.0 (0.9999 needs about 10,000 draws on
+    // average) fails only in a vanishing tail, not in normal play.
+    const MAX_DRAWS: u32 = 100_000;
+    for _ in 0..MAX_DRAWS {
         let index = scenario_rng.next_range_i32_inclusive(0, count.wrapping_sub(1));
         let Some(candidate) = usize::try_from(index)
             .ok()
@@ -1294,10 +1303,20 @@ pub(super) fn choose_unit_crate_type<'r>(
         else {
             continue;
         };
+        // The Phobos reroll runs on every drawn `CrateGoodie=` type before the
+        // base-unit gate: `chance >= RandomDouble()` rejects the type and the
+        // caller draws again.
+        if rules.phobos() && candidate.crate_goodie {
+            let chance = f64::from_bits(candidate.crate_goodie_reroll_chance.bits());
+            if chance > 0.0 && chance >= scenario_rng.random_double() {
+                continue;
+            }
+        }
         if eligible(candidate) {
             return Some(candidate);
         }
     }
+    None
 }
 
 /// The Unit arm's construction and placement `0x004821FA..0x00482461`:

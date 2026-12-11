@@ -1824,7 +1824,7 @@ impl RuleSet {
             ),
         )
             .hash(&mut hasher);
-        self.crate_rules.hash(&mut hasher);
+        self.crate_rules.hash_stock(&mut hasher);
         self.missile_spawn.hash(&mut hasher);
         let damage = &self.combat_damage;
         (
@@ -1968,6 +1968,23 @@ impl RuleSet {
             if self.general.allow_damage_on_self {
                 b"phobos-allow-damage-on-self-global-v1".hash(&mut hasher);
                 true.hash(&mut hasher);
+            }
+            b"phobos-crate-rules-v1".hash(&mut hasher);
+            (
+                !self.crate_rules.free_mcv_present || self.crate_rules.free_mcv,
+                self.crate_rules.crate_only_on_land,
+                self.crate_rules.unit_crate_vehicle_cap,
+                self.crate_rules.free_mcv_credits_threshold,
+            )
+                .hash(&mut hasher);
+            let crate_goodie_rerolls =
+                Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                    let bits = object.crate_goodie_reroll_chance.bits();
+                    (f64::from_bits(bits) > 0.0).then_some((&object.id, bits))
+                }));
+            if !crate_goodie_rerolls.is_empty() {
+                b"phobos-crate-goodie-reroll-v1".hash(&mut hasher);
+                crate_goodie_rerolls.hash(&mut hasher);
             }
         }
         self.combat_damage.splash_list.hash(&mut hasher);

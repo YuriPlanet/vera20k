@@ -807,6 +807,19 @@ impl ObjectType {
             to_protect: section.read_bool("ToProtect", false),
             harvester: section.read_bool("Harvester", false),
             crate_goodie: section.read_bool("CrateGoodie", false),
+            crate_goodie_reroll_chance: if category == ObjectCategory::Vehicle {
+                // Phobos `UnitTypeExt::LoadFromINIFile` reads this key; a
+                // BuildingType's section has no such field.
+                crate::rules::phobos_switch::phobos_read(|| {
+                    NativeF64Bits::from_bits(
+                        section
+                            .read_phobos_double("CrateGoodie.RerollChance", 0.0)
+                            .to_bits(),
+                    )
+                })
+            } else {
+                NativeF64Bits::from_bits(0.0_f64.to_bits())
+            },
             carries_crate: category == ObjectCategory::Vehicle
                 && section.read_bool("CarriesCrate", false),
             spawned: section.read_bool("Spawned", false),
