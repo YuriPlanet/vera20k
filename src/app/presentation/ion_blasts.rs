@@ -86,14 +86,15 @@ pub(super) fn draws(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let origin = crate::app::input::camera::tactical_origin_world(
         platform,
         renderer,
         screen,
-        match_state,
+        &match_state.input,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     ion_blast_draws(

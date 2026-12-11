@@ -1183,7 +1183,7 @@ pub(crate) fn build_control_group_status_instances(
             platform,
             renderer,
             &frontend.screen,
-            &match_state.match_presentation,
+            &match_state.match_presentation.sidebar_layout_spec,
             settings,
         );
     let zoom = match_state.input.zoom_level;
@@ -1574,7 +1574,7 @@ pub(crate) fn build_building_status_instances(
         platform,
         renderer,
         &frontend.screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let zoom = match_state.input.zoom_level;

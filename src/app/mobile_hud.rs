@@ -952,7 +952,7 @@ fn keep_modes(state: &mut AppState) {
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &state.match_state.match_presentation,
+            &state.match_state.match_presentation.sidebar_layout_spec,
             &state.settings,
         );
         let input = &mut state.match_state.input;
@@ -1053,16 +1053,18 @@ pub(crate) fn aim_touch(
                         &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
-                        &state.match_state.match_presentation,
+                        &state.match_state.match_presentation.sidebar_layout_spec,
                         &state.settings,
                     );
                     state.match_state.input.cursor_x = vx as f32 + vw as f32 / 2.0;
                     state.match_state.input.cursor_y = vy as f32 + vh as f32 / 2.0;
+                    let (input, world) = state.match_state.camera_mut();
                     crate::app::input::camera::update_building_placement_preview(
                         &state.platform,
                         &state.renderer,
-                        &state.frontend,
-                        &mut state.match_state,
+                        &state.frontend.screen,
+                        input,
+                        world,
                         rules_source,
                         &state.shell_rules,
                         &state.settings,
@@ -1151,16 +1153,18 @@ pub(crate) fn aim_touch(
                     &state.platform,
                     &state.renderer,
                     &state.frontend.screen,
-                    &state.match_state.match_presentation,
+                    &state.match_state.match_presentation.sidebar_layout_spec,
                     &state.settings,
                 );
                 state.match_state.input.cursor_x = vx as f32 + vw as f32 / 2.0;
                 state.match_state.input.cursor_y = vy as f32 + vh as f32 / 2.0;
+                let (input, world) = state.match_state.camera_mut();
                 crate::app::input::camera::update_building_placement_preview(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &mut state.match_state,
+                    &state.frontend.screen,
+                    input,
+                    world,
                     rules_source,
                     &state.shell_rules,
                     &state.settings,
@@ -1520,7 +1524,7 @@ fn aim_at(
         platform,
         renderer,
         screen,
-        presentation,
+        &presentation.sidebar_layout_spec,
         settings,
     );
     let fraction = |value: f32, total: u32| value / total as f32;

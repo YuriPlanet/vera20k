@@ -552,7 +552,14 @@ fn battlefield_cell(state: &AppState, x: f32, y: f32) -> Option<(u16, u16)> {
         && y >= top as f32
         && x < (left + width) as f32
         && y < (top + height) as f32;
-    inside.then(|| crate::app::input::camera::screen_point_to_world_cell(&state.match_state, x, y))
+    inside.then(|| {
+        crate::app::input::camera::screen_point_to_world_cell(
+            &state.match_state.input,
+            &state.match_state.sim_runtime,
+            x,
+            y,
+        )
+    })
 }
 
 /// The battlefield's frame-pixel rect.
@@ -561,7 +568,7 @@ fn viewport(state: &AppState) -> (u32, u32, u32, u32) {
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &state.match_state.match_presentation,
+        &state.match_state.match_presentation.sidebar_layout_spec,
         &state.settings,
     )
 }

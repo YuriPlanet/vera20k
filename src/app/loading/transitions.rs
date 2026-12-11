@@ -888,14 +888,14 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &state.match_state.match_presentation,
+            &state.match_state.match_presentation.sidebar_layout_spec,
             &state.settings,
         );
     let (centring_width, centring_height) = crate::app::input::camera::tactical_centring_size(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &state.match_state.match_presentation,
+        &state.match_state.match_presentation.sidebar_layout_spec,
         &state.settings,
     );
     let (camera_x, camera_y) = crate::app::input::camera::tactical_camera_top_left(
@@ -915,11 +915,13 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     );
     // gamemd's scenario reader fills all four camera bookmarks with the opening
     // view cell, so F1 before any Ctrl+F1 is a valid "go home".
+    let (input, world) = state.match_state.camera_mut();
     crate::app::input::camera::seed_view_bookmarks_from_opening_view(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &mut state.match_state,
+        input,
+        world,
         &state.settings,
         result.scenario.opening_view_cell,
     );

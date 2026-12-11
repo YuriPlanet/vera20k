@@ -238,7 +238,8 @@ fn find_cursor_feedback_kind(
             platform,
             renderer,
             &frontend.screen,
-            match_state,
+            &match_state.input,
+            match_state.camera_world(),
             settings,
         ),
         match_state.input.captured_cursor(),
@@ -246,7 +247,8 @@ fn find_cursor_feedback_kind(
             platform,
             renderer,
             &frontend.screen,
-            match_state,
+            &match_state.input,
+            match_state.camera_world(),
             settings,
         ),
     ) {
@@ -302,8 +304,10 @@ fn find_cursor_feedback_kind(
             platform,
             renderer,
             &frontend.screen,
-            match_state,
+            &match_state.input,
+            &match_state.match_presentation.sidebar_layout_spec,
             settings,
+            match_state.pointer_over_chrome(),
         )
         .is_some()
     {
@@ -341,7 +345,8 @@ fn find_cursor_feedback_kind(
             && let Some(sw_type) = runtime.simulation.interner().get(section)
         {
             let cell = crate::app::input::camera::screen_point_to_world_cell(
-                match_state,
+                &match_state.input,
+                &match_state.sim_runtime,
                 match_state.input.cursor_x,
                 match_state.input.cursor_y,
             );
@@ -523,7 +528,8 @@ fn find_cursor_feedback_kind(
             return Some(CursorFeedbackKind::PlaceBeacon);
         }
         let cell = crate::app::input::camera::screen_point_to_world_cell(
-            match_state,
+            &match_state.input,
+            &match_state.sim_runtime,
             match_state.input.cursor_x,
             match_state.input.cursor_y,
         );
@@ -532,7 +538,8 @@ fn find_cursor_feedback_kind(
         }
     }
     let cell = crate::app::input::camera::screen_point_to_world_cell(
-        match_state,
+        &match_state.input,
+        &match_state.sim_runtime,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );

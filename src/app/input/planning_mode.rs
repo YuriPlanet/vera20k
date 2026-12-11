@@ -897,7 +897,8 @@ pub(crate) fn hover_native_screen(
         platform,
         renderer,
         screen,
-        match_state,
+        &match_state.input,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     ) {
         return None;

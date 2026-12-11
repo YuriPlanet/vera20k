@@ -1281,7 +1281,7 @@ pub(crate) fn minimap_camera_target(
         platform,
         renderer,
         &frontend.screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     native_facts.and_then(|(terrain, map_size)| {
@@ -1380,11 +1380,13 @@ pub(crate) fn update_camera_from_minimap_cursor(
         // together from the complete CellClass center XYZ. The camera owner
         // discards any pending scroll request when setting the absolute view.
         let (x, y, z) = target.world_leptons;
+        let (input, world) = match_state.camera_mut();
         crate::app::input::camera::center_camera_on_lepton_point(
             platform,
             renderer,
             &frontend.screen,
-            match_state,
+            input,
+            world,
             settings,
             x,
             y,
@@ -1419,7 +1421,7 @@ pub(crate) fn update_camera_from_minimap_cursor(
         platform,
         renderer,
         &frontend.screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let z = match_state.input.zoom_level;
@@ -1433,11 +1435,13 @@ pub(crate) fn update_camera_from_minimap_cursor(
         rect.w,
         rect.h,
     );
-    crate::app::input::camera::set_camera_position(&mut match_state.input, (cx, cy));
+    let (input, world) = match_state.camera_mut();
+    crate::app::input::camera::set_camera_position(input, (cx, cy));
     crate::app::input::camera::clamp_camera_to_playable_area(
         platform,
         renderer,
-        match_state,
+        input,
+        world,
         settings,
         sw,
         sh,

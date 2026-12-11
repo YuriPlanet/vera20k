@@ -206,7 +206,7 @@ fn raster(
             platform,
             renderer,
             screen,
-            match_presentation,
+            &match_presentation.sidebar_layout_spec,
             settings,
         );
         pass.set_scissor_rect(x, y, w, h);

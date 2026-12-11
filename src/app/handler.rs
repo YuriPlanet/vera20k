@@ -2315,7 +2315,8 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
-                        &state.match_state,
+                        &state.match_state.input,
+                        &state.match_state.match_presentation.sidebar_layout_spec,
                         &state.settings,
                     )
                 {
@@ -3026,12 +3027,18 @@ impl ApplicationHandler for App {
                     // The map follows the fingers and, where the player
                     // zooms on Android, their spread zooms it; the camera
                     // clamp keeps the view on the playable area.
+                    let blocked = state.match_state.paused()
+                        || state.match_state.is_input_locked()
+                        || state.match_state.match_presentation.in_game_menu.is_open();
+                    let (input, world) = state.match_state.camera_mut();
                     crate::app::input::camera::apply_touch_pinch(
                         &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
-                        &mut state.match_state,
+                        input,
+                        world,
                         &state.settings,
+                        blocked,
                         pinch,
                     );
                 }

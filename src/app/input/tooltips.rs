@@ -652,7 +652,7 @@ fn tactical_tip_rect(
         platform,
         renderer,
         screen,
-        presentation,
+        &presentation.sidebar_layout_spec,
         settings,
     );
     TipRect::new(x as i32, y as i32, width as i32, height as i32)

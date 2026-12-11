@@ -536,7 +536,7 @@ fn places(
         platform,
         renderer,
         &frontend.screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     // Minimap region rect = the radar's map gadget (`0x00B04A10`), online or
@@ -1350,7 +1350,8 @@ pub(crate) fn scroll_sidebar(
                     platform,
                     renderer,
                     &frontend.screen,
-                    match_state,
+                    &match_state.input,
+                    &match_state.match_presentation.sidebar_layout_spec,
                     settings,
                 )
             {

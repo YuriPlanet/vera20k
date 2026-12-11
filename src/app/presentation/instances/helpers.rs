@@ -344,7 +344,7 @@ fn tactical_bounded_entity_encounter_order(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let left = match_state.input.camera_x + left_px as f32 / zoom;
@@ -712,7 +712,7 @@ impl TacticalAdmission {
             platform,
             renderer,
             screen,
-            &match_state.match_presentation,
+            &match_state.match_presentation.sidebar_layout_spec,
             settings,
         );
         Self::of(
@@ -812,7 +812,7 @@ impl PassByWindow {
             platform,
             renderer,
             screen,
-            &match_state.match_presentation,
+            &match_state.match_presentation.sidebar_layout_spec,
             settings,
         );
         let from_camera = |width: u32, height: u32| {

@@ -182,10 +182,12 @@ impl MapPictureSession {
             (camera.0 as f32, camera.1 as f32),
         );
         // Only the zoom: a map picture's camera stays where it is put.
+        let (input, world) = match_state.camera_mut();
         crate::app::input::camera::clamp_camera_to_playable_area(
             platform,
             renderer,
-            match_state,
+            input,
+            world,
             settings,
             width,
             height,
@@ -228,7 +230,7 @@ impl MapPictureSession {
             platform,
             renderer,
             screen,
-            &match_state.match_presentation,
+            &match_state.match_presentation.sidebar_layout_spec,
             settings,
         );
         let tiles = tiles(area, battlefield);

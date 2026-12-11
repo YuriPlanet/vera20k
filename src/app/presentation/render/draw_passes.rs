@@ -469,7 +469,7 @@ pub(super) fn dispatch_draw_passes(
             platform,
             renderer,
             &frontend.screen,
-            &match_state.match_presentation,
+            &match_state.match_presentation.sidebar_layout_spec,
             settings,
         ),
     );

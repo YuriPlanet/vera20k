@@ -299,7 +299,8 @@ fn prepare_save<'a>(
         platform,
         renderer,
         screen,
-        match_state,
+        &match_state.input,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let rules_owner = rules_owner.ok_or(SaveCommandError::MissingResources("process rules"))?;

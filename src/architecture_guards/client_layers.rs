@@ -513,8 +513,6 @@ const LAYER_PINS: &[(&str, Layer, usize)] = &[
     ("app/input/beacon.rs", Layer::Presentation, 1),
     ("app/input/briefing_diplomacy.rs", Layer::Entry, 4),
     ("app/input/build_repeat.rs", Layer::Entry, 2),
-    ("app/input/camera.rs", Layer::Entry, 2),
-    ("app/input/camera.rs", Layer::Presentation, 2),
     ("app/input/chrome_input.rs", Layer::Entry, 3),
     ("app/input/command_bar_input.rs", Layer::Entry, 2),
     ("app/input/commands.rs", Layer::Entry, 2),

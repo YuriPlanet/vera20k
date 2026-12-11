@@ -211,7 +211,7 @@ pub(crate) fn draw_battlefield(
                 platform,
                 renderer,
                 screen,
-                &match_state.match_presentation,
+                &match_state.match_presentation.sidebar_layout_spec,
                 settings,
             ),
         );

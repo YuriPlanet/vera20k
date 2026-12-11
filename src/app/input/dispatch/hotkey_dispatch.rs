@@ -593,11 +593,13 @@ pub(super) fn centre_placement_on_factory(
     }) else {
         return;
     };
+    let (input, world) = match_state.camera_mut();
     update_building_placement_preview(
         platform,
         renderer,
-        frontend,
-        match_state,
+        &frontend.screen,
+        input,
+        world,
         rules_source,
         shell_rules,
         settings,
@@ -870,11 +872,13 @@ fn dispatch_retail_hotkey(
                 .as_mut()
                 .and_then(|minimap| minimap.cycle_radar_event(crate::util::time::Instant::now()));
             if let Some((rx, ry)) = event {
+                let (input, world) = match_state.camera_mut();
                 crate::app::input::camera::center_camera_on_cell(
                     platform,
                     renderer,
                     &frontend.screen,
-                    match_state,
+                    input,
+                    world,
                     settings,
                     rx,
                     ry,
@@ -884,8 +888,9 @@ fn dispatch_retail_hotkey(
                 crate::app::input::camera::update_building_placement_preview(
                     platform,
                     renderer,
-                    frontend,
-                    match_state,
+                    &frontend.screen,
+                    input,
+                    world,
                     rules_source,
                     shell_rules,
                     settings,
@@ -897,24 +902,32 @@ fn dispatch_retail_hotkey(
             match_state.input.retail_screenshot_requested = true;
             platform.window.request_redraw();
         }
-        HotkeyCommand::View(slot) => crate::app::input::camera::recall_view_bookmark(
-            platform,
-            renderer,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            settings,
-            slot,
-        ),
-        HotkeyCommand::SetView(slot) => crate::app::input::camera::set_view_bookmark(
-            platform,
-            renderer,
-            &frontend.screen,
-            match_state,
-            settings,
-            slot,
-        ),
+        HotkeyCommand::View(slot) => {
+            let (input, world) = match_state.camera_mut();
+            crate::app::input::camera::recall_view_bookmark(
+                platform,
+                renderer,
+                &frontend.screen,
+                input,
+                world,
+                rules_source,
+                shell_rules,
+                settings,
+                slot,
+            );
+        }
+        HotkeyCommand::SetView(slot) => {
+            let (input, world) = match_state.camera_mut();
+            crate::app::input::camera::set_view_bookmark(
+                platform,
+                renderer,
+                &frontend.screen,
+                input,
+                world,
+                settings,
+                slot,
+            );
+        }
         HotkeyCommand::TeamSelect(slot) => handle_control_group_command(
             platform,
             renderer,
@@ -1027,18 +1040,25 @@ fn dispatch_retail_hotkey(
             persistence,
             settings,
         ),
-        HotkeyCommand::CenterView => crate::app::input::camera::center_view_on_selection(
-            platform,
-            renderer,
-            frontend,
-            match_state,
+        HotkeyCommand::CenterView => {
+            let (input, world) = match_state.camera_mut();
+            crate::app::input::camera::center_view_on_selection(
+                platform,
+                renderer,
+                &frontend.screen,
+                input,
+                world,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+        }
+        HotkeyCommand::Follow => crate::app::input::camera::toggle_follow_target(
+            &mut match_state.input,
+            &match_state.sim_runtime,
             rules_source,
             shell_rules,
-            settings,
         ),
-        HotkeyCommand::Follow => {
-            crate::app::input::camera::toggle_follow_target(match_state, rules_source, shell_rules)
-        }
         HotkeyCommand::PlanningMode => crate::app::input::planning_mode::toggle(
             platform,
             renderer,
@@ -2132,11 +2152,13 @@ fn jump_camera_to_base(
                     .home_camera_coordinate(rules, cells.as_ref())
             })
     });
+    let (input, world) = match_state.camera_mut();
     crate::app::input::camera::apply_home_camera(
         platform,
         renderer,
-        frontend,
-        match_state,
+        &frontend.screen,
+        input,
+        world,
         rules_source,
         shell_rules,
         settings,

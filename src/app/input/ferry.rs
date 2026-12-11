@@ -975,7 +975,7 @@ pub(crate) fn drop_click(input: &mut MatchInputState, sim_runtime: &SimHost) -> 
     // With the Planning Mode key held, the click is a waypoint and the drop
     // click stays armed.
     if input.ferry.waypoint_click() {
-        let clicked = crate::app::input::camera::screen_point_to_world_cell_in_sim(
+        let clicked = crate::app::input::camera::screen_point_to_world_cell(
             input,
             sim_runtime,
             input.cursor_x,
@@ -997,7 +997,7 @@ pub(crate) fn drop_click(input: &mut MatchInputState, sim_runtime: &SimHost) -> 
     if transports.is_empty() {
         return false;
     }
-    let clicked = crate::app::input::camera::screen_point_to_world_cell_in_sim(
+    let clicked = crate::app::input::camera::screen_point_to_world_cell(
         input,
         sim_runtime,
         input.cursor_x,
@@ -1112,7 +1112,7 @@ fn find_armed_preview(
     let owner = sim_runtime
         .local_player_owner()
         .and_then(|name| sim.interner().get(name))?;
-    let clicked = crate::app::input::camera::screen_point_to_world_cell_in_sim(
+    let clicked = crate::app::input::camera::screen_point_to_world_cell(
         input,
         sim_runtime,
         input.cursor_x,

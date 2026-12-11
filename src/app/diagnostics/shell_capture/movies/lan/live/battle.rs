@@ -3586,15 +3586,19 @@ pub(super) fn prepare_latency_view(state: &mut AppState) -> Result<(u64, (u16, u
     let id = entity.stable_id();
     let from = (entity.position.rx(), entity.position.ry());
     select_entity(state, id)?;
-    crate::app::input::camera::center_camera_on_cell(
-        &state.platform,
-        &state.renderer,
-        &state.frontend.screen,
-        &mut state.match_state,
-        &state.settings,
-        from.0,
-        from.1,
-    );
+    {
+        let (input, world) = state.match_state.camera_mut();
+        crate::app::input::camera::center_camera_on_cell(
+            &state.platform,
+            &state.renderer,
+            &state.frontend.screen,
+            input,
+            world,
+            &state.settings,
+            from.0,
+            from.1,
+        );
+    }
     let world = ground_world_point(&state.match_state, from)?;
     point_at_world(state, world);
     Ok((id, from))
@@ -3634,7 +3638,7 @@ pub(super) fn latency_move_with_mouse(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &state.match_state.match_presentation,
+        &state.match_state.match_presentation.sidebar_layout_spec,
         &state.settings,
     );
     let offsets = [(6, 0), (-6, 0), (0, 6), (0, -6)];
@@ -3693,7 +3697,7 @@ pub(super) fn latency_move_with_mouse(
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &state.match_state.match_presentation,
+            &state.match_state.match_presentation.sidebar_layout_spec,
             &state.settings,
         ),
     )?;
@@ -4173,15 +4177,19 @@ fn planning_rally_with_mouse(state: &mut AppState, id: u64, cell: (u16, u16)) ->
 
 fn point_at_ground(state: &mut AppState, cell: (u16, u16)) -> Result<()> {
     let world = ground_world_point(&state.match_state, cell)?;
-    crate::app::input::camera::center_camera_on_cell(
-        &state.platform,
-        &state.renderer,
-        &state.frontend.screen,
-        &mut state.match_state,
-        &state.settings,
-        cell.0,
-        cell.1,
-    );
+    {
+        let (input, world) = state.match_state.camera_mut();
+        crate::app::input::camera::center_camera_on_cell(
+            &state.platform,
+            &state.renderer,
+            &state.frontend.screen,
+            input,
+            world,
+            &state.settings,
+            cell.0,
+            cell.1,
+        );
+    }
     point_at_world(state, world);
     Ok(())
 }
@@ -4472,15 +4480,19 @@ fn point_at_entity(state: &mut AppState, id: u64) -> Result<Option<u64>> {
             simulation(&state.match_state.sim_runtime)?,
         )
         .screen_position(entity);
-    crate::app::input::camera::center_camera_on_cell(
-        &state.platform,
-        &state.renderer,
-        &state.frontend.screen,
-        &mut state.match_state,
-        &state.settings,
-        cell.0,
-        cell.1,
-    );
+    {
+        let (input, world) = state.match_state.camera_mut();
+        crate::app::input::camera::center_camera_on_cell(
+            &state.platform,
+            &state.renderer,
+            &state.frontend.screen,
+            input,
+            world,
+            &state.settings,
+            cell.0,
+            cell.1,
+        );
+    }
     point_at_world(state, world);
     let sim = simulation(&state.match_state.sim_runtime)?;
     let rules = crate::app::shell_rules::active_rules(

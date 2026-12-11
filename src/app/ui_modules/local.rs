@@ -963,11 +963,13 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
             }
             LocalEffect::Camera { cell, velocity } => {
                 if let Some(coord) = cell_coord(state, cell.0, cell.1) {
+                    let (input, world) = state.match_state.camera_mut();
                     crate::app::input::camera::apply_trigger_camera(
                         &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
-                        &mut state.match_state,
+                        input,
+                        world,
                         &state.settings,
                         coord,
                         velocity,

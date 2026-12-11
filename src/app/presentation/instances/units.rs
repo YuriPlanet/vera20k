@@ -3377,7 +3377,8 @@ fn composite_draw_state(
         platform,
         renderer,
         screen,
-        match_state,
+        &match_state.input,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     draw_state

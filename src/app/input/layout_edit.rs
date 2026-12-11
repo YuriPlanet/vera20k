@@ -626,7 +626,7 @@ fn buttons(
         platform,
         renderer,
         screen,
-        presentation,
+        &presentation.sidebar_layout_spec,
         settings,
     );
     let [x, y, w, h] = [x, y, w, h].map(|v| v as i32);

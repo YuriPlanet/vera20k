@@ -129,7 +129,7 @@ pub(crate) fn instances(
         platform,
         renderer,
         &frontend.screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let bounds = [left as i32, top as i32, width as i32, height as i32];

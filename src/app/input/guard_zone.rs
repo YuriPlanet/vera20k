@@ -1443,7 +1443,7 @@ pub(crate) fn zone_click(
     if candidates.is_empty() {
         return false;
     }
-    let clicked = crate::app::input::camera::screen_point_to_world_cell_in_sim(
+    let clicked = crate::app::input::camera::screen_point_to_world_cell(
         input,
         sim_runtime,
         input.cursor_x,
@@ -1713,7 +1713,7 @@ fn find_armed_preview(
     }
     let runtime = sim_runtime.runtime()?;
     let sim = &runtime.simulation;
-    let clicked = crate::app::input::camera::screen_point_to_world_cell_in_sim(
+    let clicked = crate::app::input::camera::screen_point_to_world_cell(
         input,
         sim_runtime,
         input.cursor_x,

@@ -301,7 +301,7 @@ pub(crate) fn placed(
         platform,
         renderer,
         &frontend.screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let field = [x as i32, y as i32, width as i32, height as i32];

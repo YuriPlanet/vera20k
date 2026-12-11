@@ -520,7 +520,7 @@ pub(super) fn build_world_instances(
                 platform,
                 renderer,
                 &frontend.screen,
-                &match_state.match_presentation,
+                &match_state.match_presentation.sidebar_layout_spec,
                 settings,
             );
             let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state)
@@ -952,7 +952,8 @@ pub(super) fn build_world_instances(
         platform,
         renderer,
         &frontend.screen,
-        match_state,
+        &match_state.input,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     for instance in object_layers
@@ -1614,7 +1615,7 @@ pub(crate) fn tactical_world_view(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     // The world camera carries the wheel zoom (`docs/en/zoom-one-pass.md`), so
@@ -1711,7 +1712,8 @@ fn build_placement_preview(
         platform,
         renderer,
         &frontend.screen,
-        match_state,
+        &match_state.input,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let draws = crate::render::selection_overlay::placement_cell_draws(
@@ -1925,14 +1927,15 @@ pub(super) fn build_sidebar_instances(
         platform,
         renderer,
         &frontend.screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let tactical_center_cell = crate::app::input::camera::tactical_centre_cell(
         platform,
         renderer,
         &frontend.screen,
-        match_state,
+        &match_state.input,
+        match_state.camera_world(),
         settings,
     );
     // The side text colour the layout gives (`[Money] Color=`).

@@ -181,11 +181,13 @@ impl ReplayVideoSession {
         self.capture_due = false;
         if self.request.full_map && !self.full_map_framed {
             // The playfield authority exists only once the map is installed.
+            let (input, world) = state.match_state.camera_mut();
             crate::app::input::camera::frame_whole_tactical_view(
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &mut state.match_state,
+                input,
+                world,
                 &state.settings,
             )
             .context("frame the whole map for the replay video")?;

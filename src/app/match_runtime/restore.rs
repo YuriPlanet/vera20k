@@ -235,7 +235,7 @@ pub(crate) fn commit_prepared_load(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &state.match_state.match_presentation,
+        &state.match_state.match_presentation.sidebar_layout_spec,
         &state.settings,
     )
     .0 as i32;
@@ -386,11 +386,13 @@ pub(crate) fn commit_prepared_load(
         &mut state.match_state.input,
         &mut state.match_state.match_presentation.sidebar_gadget_state,
     );
+    let (input, world) = state.match_state.camera_mut();
     crate::app::input::camera::restore_tactical_view(
         &state.platform,
         &mut state.renderer,
         &state.frontend.screen,
-        &mut state.match_state,
+        input,
+        world,
         &state.settings,
         committed.details.tactical_view,
     );

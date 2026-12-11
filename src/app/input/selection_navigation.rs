@@ -149,11 +149,13 @@ pub(super) fn execute_object_navigation(
         },
         super::SelectionVoicePolicy::EveryAdded,
     );
+    let (input, world) = match_state.camera_mut();
     crate::app::input::camera::center_view_on_selection(
         platform,
         renderer,
-        frontend,
-        match_state,
+        &frontend.screen,
+        input,
+        world,
         rules_source,
         shell_rules,
         settings,

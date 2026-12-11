@@ -2718,7 +2718,7 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
-                        &state.match_state.match_presentation,
+                        &state.match_state.match_presentation.sidebar_layout_spec,
                         &state.settings,
                     ),
                 );
@@ -3634,7 +3634,7 @@ fn performance_match_panel(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let (scale, origin) = renderer

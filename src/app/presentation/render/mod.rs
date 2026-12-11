@@ -254,10 +254,12 @@ pub(crate) fn render_game(
         poses: zooms_in,
     };
     state.renderer.unit_frame.set_hd_switches(hd);
+    let (input, world) = state.match_state.camera_mut();
     crate::app::input::camera::clamp_camera_to_playable_area(
         &state.platform,
         &state.renderer,
-        &mut state.match_state,
+        input,
+        world,
         &state.settings,
         sw,
         sh,
@@ -719,7 +721,8 @@ pub(crate) fn render_game(
         .map(str::to_owned);
     let cursor_cell = (armed_super_weapon.is_some() || armed_building.is_some()).then(|| {
         crate::app::input::camera::screen_point_to_world_cell(
-            &state.match_state,
+            &state.match_state.input,
+            &state.match_state.sim_runtime,
             state.match_state.input.cursor_x,
             state.match_state.input.cursor_y,
         )
@@ -1102,7 +1105,7 @@ fn update_native_z_origin(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let zoom = match_state.input.zoom_level;
@@ -1151,7 +1154,7 @@ pub(crate) fn tactical_surface_line_viewport(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let clip = [x, y, w, h].map(|v| (v as f32 / z) as i32);
@@ -1557,7 +1560,7 @@ fn upload_to_gpu(
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &state.match_state.match_presentation,
+                &state.match_state.match_presentation.sidebar_layout_spec,
                 &state.settings,
             );
             presentation.flying_credits.borrow().build_instances(

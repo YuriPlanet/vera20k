@@ -608,8 +608,9 @@ fn begin_pan(
             platform,
             renderer,
             &frontend.screen,
-            match_state,
-            settings
+            &match_state.input,
+            &match_state.match_presentation.sidebar_layout_spec,
+            settings,
         ),
         "the resting pointer is off the battlefield"
     );

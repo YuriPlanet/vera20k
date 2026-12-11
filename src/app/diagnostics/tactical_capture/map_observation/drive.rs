@@ -319,11 +319,13 @@ impl TacticalCaptureSession {
                 presentation.apply_wheel_zoom(state)?;
             }
             if let Some([rx, ry]) = camera_cell {
+                let (input, world) = state.match_state.camera_mut();
                 crate::app::input::camera::center_camera_on_cell(
                     &state.platform,
                     &state.renderer,
                     &state.frontend.screen,
-                    &mut state.match_state,
+                    input,
+                    world,
                     &state.settings,
                     rx,
                     ry,

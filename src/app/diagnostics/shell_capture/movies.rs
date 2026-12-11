@@ -3262,7 +3262,7 @@ fn installed_campaign_runtime_receipt(
         "rng": {"main": rng_receipt(&rng.main), "scenario": rng_receipt(&rng.scenario), "mapgen": rng_receipt(&rng.mapgen)},
         "camera": {"world_pixel_origin": [match_state.input.camera_x, match_state.input.camera_y],
             "zoom": match_state.input.zoom_level,
-            "tactical_centre_cell": crate::app::input::camera::tactical_centre_cell(platform, renderer, screen, match_state, settings),
+            "tactical_centre_cell": crate::app::input::camera::tactical_centre_cell(platform, renderer, screen, &match_state.input, match_state.camera_world(), settings),
             "view_bookmarks": (0..crate::app::input::camera::VIEW_BOOKMARK_SLOTS)
                 .map(|slot| match_state.input.view_bookmarks.get(slot)).collect::<Vec<_>>()},
     }))

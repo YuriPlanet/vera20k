@@ -302,7 +302,12 @@ fn queue_context_order(
     }
     let (target_rx, target_ry) = match target {
         ContextOrderTarget::ScreenPoint(x, y) => {
-            crate::app::input::camera::screen_point_to_world_cell(match_state, x, y)
+            crate::app::input::camera::screen_point_to_world_cell(
+                &match_state.input,
+                &match_state.sim_runtime,
+                x,
+                y,
+            )
         }
         ContextOrderTarget::Radar(target) => target.cell,
     };

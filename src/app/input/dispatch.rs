@@ -288,11 +288,13 @@ pub(crate) fn per_factory_bar_action(
     );
     // A double click: the CenterView move onto the one factory now selected.
     if jump {
+        let (input, world) = match_state.camera_mut();
         crate::app::input::camera::center_view_on_selection(
             platform,
             renderer,
-            frontend,
-            match_state,
+            &frontend.screen,
+            input,
+            world,
             rules_source,
             shell_rules,
             settings,
@@ -786,7 +788,8 @@ fn left_up_branches(
     if let Some(type_id) = match_state.input.armed_building_type().map(str::to_owned) {
         let cell = match click {
             LeftUp::Tactical => crate::app::input::camera::screen_point_to_world_cell(
-                match_state,
+                &match_state.input,
+                &match_state.sim_runtime,
                 match_state.input.cursor_x,
                 match_state.input.cursor_y,
             ),
@@ -1013,7 +1016,8 @@ fn tactical_left_up(
     // the beacon (0x004AC033).
     if selection_empty && crate::app::input::beacon::mode_active(&match_state.match_presentation) {
         let cell = crate::app::input::camera::screen_point_to_world_cell(
-            match_state,
+            &match_state.input,
+            &match_state.sim_runtime,
             match_state.input.cursor_x,
             match_state.input.cursor_y,
         );
@@ -1043,7 +1047,7 @@ fn tactical_left_up(
                 platform,
                 renderer,
                 &frontend.screen,
-                &match_state.match_presentation,
+                &match_state.match_presentation.sidebar_layout_spec,
                 settings,
             ),
         )
@@ -1118,8 +1122,12 @@ fn tactical_left_up(
     if let SelectAction::Click(sx, sy) = action
         && selection_empty
     {
-        let cell =
-            crate::app::input::camera::screen_point_to_world_cell(match_state, sx, sy);
+        let cell = crate::app::input::camera::screen_point_to_world_cell(
+            &match_state.input,
+            &match_state.sim_runtime,
+            sx,
+            sy,
+        );
         if crate::app::input::beacon::beacon_at_cell(match_state, cell) {
             crate::app::input::beacon::select_at_cell(
                 platform,
@@ -2131,7 +2139,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &state.match_state.match_presentation,
+            &state.match_state.match_presentation.sidebar_layout_spec,
             &state.settings,
         ),
     );

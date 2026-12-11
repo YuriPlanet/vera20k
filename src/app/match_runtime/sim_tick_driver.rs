@@ -1228,17 +1228,21 @@ fn advance_in_game_runtime_mode(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    let mouse_scroll = crate::app::input::camera::sample_mouse_scroll(
-        &state.platform,
-        &state.renderer,
-        &state.frontend,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.settings,
-        decision.scroll_input,
-        scroll_steps,
-    );
+    let mouse_scroll = {
+        let (input, world) = state.match_state.camera_mut();
+        crate::app::input::camera::sample_mouse_scroll(
+            &state.platform,
+            &state.renderer,
+            &state.frontend.screen,
+            input,
+            world,
+            rules_source,
+            &state.shell_rules,
+            &state.settings,
+            decision.scroll_input,
+            scroll_steps,
+        )
+    };
     if decision.run_sim {
         let tick_lane = decision.tick_lane;
         let resume = if resume_wait {
@@ -1398,11 +1402,13 @@ fn advance_in_game_runtime_mode(
             );
         }
     } else if let Some(request) = mouse_scroll {
+        let (input, world) = state.match_state.camera_mut();
         crate::app::input::camera::commit_camera_scroll(
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &mut state.match_state,
+            input,
+            world,
             &state.settings,
             request,
         );
@@ -1631,22 +1637,29 @@ pub(crate) fn service_beside_tick<R>(
         decision.frames_running,
         false,
     );
-    if let Some(request) = crate::app::input::camera::sample_mouse_scroll(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        settings,
-        decision.scroll_input,
-        scroll_steps,
-    ) {
+    let sampled = {
+        let (input, world) = match_state.camera_mut();
+        crate::app::input::camera::sample_mouse_scroll(
+            platform,
+            renderer,
+            &frontend.screen,
+            input,
+            world,
+            rules_source,
+            shell_rules,
+            settings,
+            decision.scroll_input,
+            scroll_steps,
+        )
+    };
+    if let Some(request) = sampled {
+        let (input, world) = match_state.camera_mut();
         crate::app::input::camera::commit_camera_scroll(
             platform,
             renderer,
             &frontend.screen,
-            match_state,
+            input,
+            world,
             settings,
             request,
         );
@@ -1849,22 +1862,35 @@ fn after_simulation_pass<R>(
             tick_start_ms,
         );
     }
-    crate::app::input::camera::queue_keyboard_scroll(match_state, scroll_steps);
+    let messages_editing = match_state.messages.editing();
+    {
+        let (input, world) = match_state.camera_mut();
+        crate::app::input::camera::queue_keyboard_scroll(
+            input,
+            world,
+            messages_editing,
+            scroll_steps,
+        );
+    }
     if decision.tactical_mutation || replaying {
+        let (input, world) = match_state.camera_mut();
         crate::app::input::camera::animate_zoom(
             platform,
             renderer,
             &frontend.screen,
-            match_state,
+            input,
+            world,
             settings,
         );
     }
     if decision.tactical_mutation {
+        let (input, world) = match_state.camera_mut();
         update_building_placement_preview(
             platform,
             renderer,
-            frontend,
-            match_state,
+            &frontend.screen,
+            input,
+            world,
             rules_source,
             shell_rules,
             settings,
@@ -2185,11 +2211,13 @@ fn advance_one_simulation_frame(
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let (input, world) = state.match_state.camera_mut();
         update_building_placement_preview(
             &state.platform,
             &state.renderer,
-            &state.frontend,
-            &mut state.match_state,
+            &state.frontend.screen,
+            input,
+            world,
             rules_source,
             &state.shell_rules,
             &state.settings,
@@ -2231,11 +2259,13 @@ fn advance_one_simulation_frame(
             .sim_runtime
             .lend_prepared(Box::new(job), prep);
         if let Some(request) = mouse_scroll {
+            let (input, world) = state.match_state.camera_mut();
             crate::app::input::camera::commit_camera_scroll(
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &mut state.match_state,
+                input,
+                world,
                 &state.settings,
                 request,
             );
@@ -2962,21 +2992,28 @@ fn finish_simulation_frame(
         // follow's SetView (0x55B6F3) overwrites both requested/current view.
         // Applying here also uses any LocalSize changes from this frame.
         if let Some(frame) = camera_logic_frame {
+            let briefing_open = state.match_state.match_presentation.in_game_menu
+                == crate::ui::pause_menu::InGameMenuState::MissionBriefing;
+            let (input, world) = state.match_state.camera_mut();
             crate::app::input::camera::advance_camera_ai(
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &mut state.match_state,
+                input,
+                world,
                 &state.settings,
+                briefing_open,
                 mouse_scroll.unwrap_or((0.0, 0.0)),
                 frame,
             );
         } else if let Some(request) = mouse_scroll {
+            let (input, world) = state.match_state.camera_mut();
             crate::app::input::camera::commit_camera_scroll(
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &mut state.match_state,
+                input,
+                world,
                 &state.settings,
                 request,
             );
@@ -2984,14 +3021,18 @@ fn finish_simulation_frame(
         // Native drives the follow camera from the tail of
         // LogicClass__PerTickUpdate 0x0055B6B8, after every object has updated,
         // so the view lands on this tick's position rather than the last one's.
-        crate::app::input::camera::update_follow_camera(
-            &state.platform,
-            &state.renderer,
-            &state.frontend.screen,
-            &mut state.match_state,
-            &state.settings,
-            &drained_lifecycle_outputs,
-        );
+        {
+            let (input, world) = state.match_state.camera_mut();
+            crate::app::input::camera::update_follow_camera(
+                &state.platform,
+                &state.renderer,
+                &state.frontend.screen,
+                input,
+                world,
+                &state.settings,
+                &drained_lifecycle_outputs,
+            );
+        }
         // Rendering is rebuilt from lifecycle facts every frame. Replay the
         // app-owned transactions in native emission order for state that has a
         // direct attachment or retained audio handle.
@@ -3045,11 +3086,13 @@ fn finish_simulation_frame(
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
+                let (input, world) = state.match_state.camera_mut();
                 update_building_placement_preview(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &mut state.match_state,
+                    &state.frontend.screen,
+                    input,
+                    world,
                     rules_source,
                     &state.shell_rules,
                     &state.settings,
@@ -3594,11 +3637,13 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
+                let (input, world) = state.match_state.camera_mut();
                 crate::app::input::camera::apply_home_camera(
                     &state.platform,
                     &mut state.renderer,
-                    &state.frontend,
-                    &mut state.match_state,
+                    &state.frontend.screen,
+                    input,
+                    world,
                     rules_source,
                     &state.shell_rules,
                     &state.settings,
@@ -3606,11 +3651,13 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                 );
             }
             TriggerEffect::CameraAtCoord { coord, velocity } => {
+                let (input, world) = state.match_state.camera_mut();
                 crate::app::input::camera::apply_trigger_camera(
                     &state.platform,
                     &state.renderer,
                     &state.frontend.screen,
-                    &mut state.match_state,
+                    input,
+                    world,
                     &state.settings,
                     *coord,
                     *velocity,

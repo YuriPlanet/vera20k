@@ -631,8 +631,10 @@ fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &state.match_state,
+                &state.match_state.input,
+                &state.match_state.match_presentation.sidebar_layout_spec,
                 &state.settings,
+                state.match_state.pointer_over_chrome(),
             )
             .is_some()
             {
@@ -717,8 +719,10 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &state.match_state,
+        &state.match_state.input,
+        &state.match_state.match_presentation.sidebar_layout_spec,
         &state.settings,
+        state.match_state.pointer_over_chrome(),
     )
     .ok_or("VERA:CheatPointAtMap")?;
     ready_skirmish_cheats(state)?;
@@ -1284,7 +1288,8 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &mut state.match_state,
+                &mut state.match_state.input,
+                &state.match_state.match_presentation.sidebar_layout_spec,
                 &state.settings,
             );
         }
@@ -1629,7 +1634,8 @@ pub(crate) fn watching_mouse(
             platform,
             renderer,
             &frontend.screen,
-            match_state,
+            &match_state.input,
+            &match_state.match_presentation.sidebar_layout_spec,
             settings,
         );
     match crate::app::match_runtime::watching::mouse_parts(
@@ -1656,7 +1662,8 @@ pub(crate) fn watching_mouse(
                 platform,
                 renderer,
                 &frontend.screen,
-                match_state,
+                &mut match_state.input,
+                &match_state.match_presentation.sidebar_layout_spec,
                 settings,
             );
         }

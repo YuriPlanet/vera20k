@@ -490,7 +490,8 @@ pub(crate) fn sell_wall_under_cursor_is_eligible(
         return false;
     }
     let (rx, ry) = crate::app::input::camera::screen_point_to_world_cell(
-        match_state,
+        &match_state.input,
+        &match_state.sim_runtime,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );
@@ -665,7 +666,8 @@ pub(crate) fn try_repair_sell_mode_click(
         );
     } else if sell && object_under_cursor.is_none() {
         let (rx, ry) = crate::app::input::camera::screen_point_to_world_cell(
-            match_state,
+            &match_state.input,
+            &match_state.sim_runtime,
             match_state.input.cursor_x,
             match_state.input.cursor_y,
         );
@@ -917,7 +919,8 @@ pub(crate) fn launch_super_weapon_at_cursor(
     }
 
     let cell = crate::app::input::camera::screen_point_to_world_cell(
-        match_state,
+        &match_state.input,
+        &match_state.sim_runtime,
         match_state.input.cursor_x,
         match_state.input.cursor_y,
     );

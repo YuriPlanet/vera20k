@@ -498,7 +498,7 @@ pub(crate) fn build_bridge_shadow_instances(
         platform,
         renderer,
         &frontend.screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let zoom = match_state.input.zoom_level.max(f32::EPSILON);

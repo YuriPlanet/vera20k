@@ -233,7 +233,14 @@ impl OpeningCapture {
             return Ok(trace_outcome(match_state).is_some() || sim.session().tick() == tick);
         }
         let locked = sim.session().input_locked();
-        let view = camera::saved_tactical_view(platform, renderer, screen, match_state, settings);
+        let view = camera::saved_tactical_view(
+            platform,
+            renderer,
+            screen,
+            &match_state.input,
+            &match_state.match_presentation.sidebar_layout_spec,
+            settings,
+        );
         Ok(self.saw_lock
             && match self.target {
                 OpeningTarget::Locked => locked,
@@ -448,7 +455,8 @@ impl OpeningCapture {
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &state.match_state,
+                &state.match_state.input,
+                &state.match_state.match_presentation.sidebar_layout_spec,
                 &state.settings,
             ))
         {
@@ -460,7 +468,8 @@ impl OpeningCapture {
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &state.match_state,
+                &state.match_state.input,
+                &state.match_state.match_presentation.sidebar_layout_spec,
                 &state.settings,
             );
             let depth = state.match_state.input.cursor_visibility.level();
@@ -492,7 +501,8 @@ impl OpeningCapture {
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &state.match_state,
+                &state.match_state.input,
+                &state.match_state.match_presentation.sidebar_layout_spec,
                 &state.settings,
             );
             ensure!(
@@ -1175,11 +1185,13 @@ impl OpeningCapture {
         self.group_orders = Some(json!({"tick": tick, "owner": owner, "ids": ids,
             "requested_native_group": group, "attack_move_cell": target}));
         if group.is_some() {
+            let (input, world) = match_state.camera_mut();
             camera::center_camera_on_cell(
                 platform,
                 renderer,
                 &frontend.screen,
-                match_state,
+                input,
+                world,
                 settings,
                 target.0,
                 target.1,
@@ -1447,7 +1459,14 @@ fn opening_observation(
         "scenario_timer": sim.session().scenario_timer_view().map(|(remaining, caption)|
             json!({"remaining": remaining, "caption": caption})),
         "cursor_depth": match_state.input.cursor_visibility.level(),
-        "camera": camera::saved_tactical_view(platform, renderer, &frontend.screen, match_state, settings),
+        "camera": camera::saved_tactical_view(
+            platform,
+            renderer,
+            &frontend.screen,
+            &match_state.input,
+            &match_state.match_presentation.sidebar_layout_spec,
+            settings,
+        ),
         "camera_origin": [match_state.input.camera_x, match_state.input.camera_y],
         "fog_viewer": viewer.map(|viewer| sim.interner().resolve(viewer)),
         "active_types": active_types, "flashing": flashing, "no_effects_anims": markers,
@@ -1570,15 +1589,19 @@ fn probe_right_drag_pans(state: &mut AppState) -> bool {
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    let pan = camera::poll_mouse_scroll(
-        &state.platform,
-        &state.renderer,
-        &state.frontend,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.settings,
-    );
+    let pan = {
+        let (input, world) = state.match_state.camera_mut();
+        camera::poll_mouse_scroll(
+            &state.platform,
+            &state.renderer,
+            &state.frontend.screen,
+            input,
+            world,
+            rules_source,
+            &state.shell_rules,
+            &state.settings,
+        )
+    };
     handle_mouse_input(state, MouseButton::Right, ElementState::Released);
     (
         state.match_state.input.cursor_x,
@@ -1609,16 +1632,21 @@ fn probe_unlocked_mouse_edges(state: &mut AppState) -> Result<Value> {
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    ensure!(
+    let pan_while_left = {
+        let (input, world) = state.match_state.camera_mut();
         camera::poll_mouse_scroll(
             &state.platform,
             &state.renderer,
-            &state.frontend,
-            &mut state.match_state,
+            &state.frontend.screen,
+            input,
+            world,
             rules_source,
             &state.shell_rules,
             &state.settings,
-        ) == (0.0, 0.0),
+        )
+    };
+    ensure!(
+        pan_while_left == (0.0, 0.0),
         "right drag panned despite the left button held across unlock"
     );
     handle_mouse_input(state, MouseButton::Right, ElementState::Released);
@@ -1630,15 +1658,19 @@ fn probe_unlocked_mouse_edges(state: &mut AppState) -> Result<Value> {
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    let pan = camera::poll_mouse_scroll(
-        &state.platform,
-        &state.renderer,
-        &state.frontend,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.settings,
-    );
+    let pan = {
+        let (input, world) = state.match_state.camera_mut();
+        camera::poll_mouse_scroll(
+            &state.platform,
+            &state.renderer,
+            &state.frontend.screen,
+            input,
+            world,
+            rules_source,
+            &state.shell_rules,
+            &state.settings,
+        )
+    };
     ensure!(
         pan.0 != 0.0 || pan.1 != 0.0,
         "ordinary right drag remained blocked after physical releases"

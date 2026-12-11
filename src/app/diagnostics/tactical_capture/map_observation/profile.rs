@@ -96,7 +96,8 @@ impl MapPresentationProfile {
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &mut state.match_state,
+            &mut state.match_state.input,
+            &state.match_state.match_presentation.sidebar_layout_spec,
             &state.settings,
             target,
         );
@@ -104,11 +105,13 @@ impl MapPresentationProfile {
             if camera::zoom_settled(&state.match_state.input) {
                 break;
             }
+            let (input, world) = state.match_state.camera_mut();
             camera::animate_zoom(
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &mut state.match_state,
+                input,
+                world,
                 &state.settings,
             );
         }

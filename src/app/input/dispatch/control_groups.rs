@@ -380,11 +380,13 @@ pub(super) fn handle_control_group_command(
                     selection,
                 );
             }
+            let (input, world) = match_state.camera_mut();
             crate::app::input::camera::center_view_on_selection(
                 platform,
                 renderer,
-                frontend,
-                match_state,
+                &frontend.screen,
+                input,
+                world,
                 rules_source,
                 shell_rules,
                 settings,

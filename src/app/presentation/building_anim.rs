@@ -29,7 +29,7 @@ pub(crate) fn sound_listener(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     // The listener sits at the battlefield's corner, which a layout may set
@@ -38,7 +38,8 @@ pub(crate) fn sound_listener(
         platform,
         renderer,
         screen,
-        match_state,
+        &match_state.input,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     crate::audio::sfx::SpatialListener {

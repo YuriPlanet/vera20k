@@ -252,6 +252,49 @@ impl MatchState {
         )
     }
 
+    /// Read-only view for camera queries, scrolling, and clamping (`Layer::Input`).
+    pub(crate) fn camera_world(&self) -> crate::app::input::camera::CameraWorld<'_> {
+        crate::app::input::camera::CameraWorld {
+            sim_runtime: &self.sim_runtime,
+            sidebar_layout_spec: &self.match_presentation.sidebar_layout_spec,
+            terrain_rect: self
+                .match_presentation
+                .terrain_grid
+                .as_ref()
+                .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height)),
+            scroll_rate: self.match_presentation.in_game_options.scroll_rate,
+            is_replay: self.match_diagnostics.is_replay_playback(),
+        }
+    }
+
+    /// Split-borrow `&mut MatchInputState` alongside [`CameraWorld`] for camera
+    /// mutations (`Layer::Input`).
+    pub(crate) fn camera_mut(
+        &mut self,
+    ) -> (
+        &mut crate::app::input::state::MatchInputState,
+        crate::app::input::camera::CameraWorld<'_>,
+    ) {
+        let world = crate::app::input::camera::CameraWorld {
+            sim_runtime: &self.sim_runtime,
+            sidebar_layout_spec: &self.match_presentation.sidebar_layout_spec,
+            terrain_rect: self
+                .match_presentation
+                .terrain_grid
+                .as_ref()
+                .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height)),
+            scroll_rate: self.match_presentation.in_game_options.scroll_rate,
+            is_replay: self.match_diagnostics.is_replay_playback(),
+        };
+        (&mut self.input, world)
+    }
+
+    /// Whether any live HUD chrome control sits at the current cursor pixel.
+    pub(crate) fn pointer_over_chrome(&self) -> bool {
+        let (px, py) = self.input.cursor_px();
+        crate::app::input::chrome_input::control_at(&self.match_presentation, px, py)
+    }
+
     /// Ordered effect emitted after the authoritative Scenario lock mutation
     /// (`Layer::Entry` coordinator over `chrome_input`, `campaign_input`, and
     /// `sidebar_render`).
