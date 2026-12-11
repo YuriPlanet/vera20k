@@ -2485,6 +2485,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     // chrome hover so dragging over the sidebar never flickers sidebar buttons
     // and requests an immediate redraw for silky-smooth motion.
     if !state.match_state.paused()
+        && !crate::app::input::campaign_input::is_locked(&state.match_state)
         && !crate::app::input::layout_edit::active(&state.match_state.match_presentation)
     {
         let menu_open = state.match_state.match_presentation.in_game_menu.is_open();

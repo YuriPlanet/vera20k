@@ -335,17 +335,10 @@ impl Simulation {
         Ok(self.houses[&owner].economy().credits())
     }
 
-    /// Spawn units for the living local house (or another non-observer house
-    /// when `target_house` is given) in an admitted offline session (both
-    /// offline Skirmish and Campaign), reusing the skirmish spawn placer.
-    pub fn trainer_spawn_units(
-        &mut self,
-        type_id: &str,
-        count: u16,
-        at: Option<(u16, u16)>,
+    fn resolve_trainer_spawn_houses(
+        &self,
         target_house: Option<&str>,
-        rules: &crate::rules::ruleset::RuleSet,
-    ) -> Result<crate::sim::skirmish_cheats::CheatEffect, &'static str> {
+    ) -> Result<(InternedId, InternedId), &'static str> {
         let local_owner = trainer_write_owner(&self.session, &self.debug_tools, &self.houses)
             .map_err(|_| "VERA:CheatUnavailable")?;
         let recipient = match target_house.map(str::trim).filter(|name| !name.is_empty()) {
@@ -362,6 +355,38 @@ impl Simulation {
             }
             None => local_owner,
         };
+        Ok((local_owner, recipient))
+    }
+
+    /// Read-only pre-check for [`Self::trainer_spawn_units`], so callers can
+    /// reject invalid types, bounds, or missing base anchors before closing
+    /// replay recording or taking a mutable simulation handle.
+    pub fn can_trainer_spawn_units(
+        &self,
+        type_id: &str,
+        count: u16,
+        at: Option<(u16, u16)>,
+        target_house: Option<&str>,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<(), &'static str> {
+        let (_local_owner, recipient) = self.resolve_trainer_spawn_houses(target_house)?;
+        self.validate_skirmish_spawn_plan(recipient, type_id, count, at, rules)?;
+        Ok(())
+    }
+
+    /// Spawn units for the living local house (or another non-observer house
+    /// when `target_house` is given) in an admitted offline session (both
+    /// offline Skirmish and Campaign), reusing the skirmish spawn placer.
+    pub fn trainer_spawn_units(
+        &mut self,
+        type_id: &str,
+        count: u16,
+        at: Option<(u16, u16)>,
+        target_house: Option<&str>,
+        rules: &crate::rules::ruleset::RuleSet,
+    ) -> Result<crate::sim::skirmish_cheats::CheatEffect, &'static str> {
+        let (local_owner, recipient) = self.resolve_trainer_spawn_houses(target_house)?;
+        self.validate_skirmish_spawn_plan(recipient, type_id, count, at, rules)?;
         self.debug_tools.owner = Some(local_owner);
         self.debug_tools.modified = true;
         self.spawn_skirmish_units(recipient, type_id, count, at, rules)
@@ -1039,7 +1064,10 @@ mod tests {
     fn trainer_spawn_units_validates_target_house_and_accepts_up_to_2000() {
         let rules = crate::rules::ruleset::RuleSet::from_ini(
             &crate::rules::ini_parser::IniFile::from_str(
-                "[VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\n",
+                "[VehicleTypes]\n0=MTNK\n\
+                 [MTNK]\nStrength=300\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\n\
+                 Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+                 [Clear]\nTrack=100%\n",
             ),
         )
         .unwrap();
@@ -1061,7 +1089,12 @@ mod tests {
             vec![obs],
         );
 
-        // Unknown, observer, and defeated target houses are rejected.
+        // Unknown, observer, and defeated target houses are rejected without
+        // marking the simulation trainer-modified.
+        assert_eq!(
+            sim.can_trainer_spawn_units("MTNK", 10, None, Some("DoesNotExist"), &rules),
+            Err("VERA:CheatUnavailable")
+        );
         assert_eq!(
             sim.trainer_spawn_units("MTNK", 10, None, Some("DoesNotExist"), &rules),
             Err("VERA:CheatUnavailable")
@@ -1070,16 +1103,75 @@ mod tests {
             sim.trainer_spawn_units("MTNK", 10, None, Some("Observer"), &rules),
             Err("VERA:CheatUnavailable")
         );
-        // Valid living enemy house passes recipient validation (only fails on empty map bounds).
+        // Valid living enemy house passes recipient validation (only fails on empty map bounds)
+        // and STILL leaves `trainer_modified()` false because nothing executed.
+        assert_eq!(
+            sim.can_trainer_spawn_units("MTNK", 2_000, None, Some("Soviet"), &rules),
+            Err("VERA:CheatNoBase")
+        );
         assert_eq!(
             sim.trainer_spawn_units("MTNK", 2_000, None, Some("Soviet"), &rules),
             Err("VERA:CheatNoBase")
+        );
+        assert_eq!(
+            sim.trainer_spawn_units("MTNK", 10, Some((5, 5)), Some("Soviet"), &rules),
+            Err("VERA:CheatPointAtMap")
         );
         sim.houses.get_mut(&enemy).unwrap().mark_defeated();
         assert_eq!(
             sim.trainer_spawn_units("MTNK", 10, None, Some("Soviet"), &rules),
             Err("VERA:CheatUnavailable")
         );
+        assert!(!sim.trainer_modified());
+        assert_eq!(sim.debug_tools.owner, None);
+        let _ = owner;
+    }
+
+    #[test]
+    fn trainer_spawn_units_assigns_non_local_house_and_places_over_1000_units() {
+        let rules = crate::rules::ruleset::RuleSet::from_ini(
+            &crate::rules::ini_parser::IniFile::from_str(
+                "[VehicleTypes]\n0=MTNK\n\
+                 [MTNK]\nStrength=300\nSpeed=5\nSpeedType=Track\nMovementZone=Normal\n\
+                 Locomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\n\
+                 [Clear]\nTrack=100%\n",
+            ),
+        )
+        .unwrap();
+        let (mut sim, owner) = offline();
+        let enemy = sim.interner.intern("Soviet");
+        sim.houses
+            .register(HouseState::new(enemy, 1, None, false, 500, 10));
+        let terrain = crate::map::resolved_terrain::test_retail_clear_grid(128, 128);
+        sim.install_resolved_terrain_for_new_map(terrain);
+        sim.set_playfield_bounds_for_test(Some(
+            crate::map::playfield::PlayfieldBounds::from_normalized_local_size(64, 2, 2, 60, 60),
+        ));
+
+        let effect = sim
+            .trainer_spawn_units("MTNK", 1_100, Some((64, 64)), Some("Soviet"), &rules)
+            .expect("should spawn 1,100 vehicles for target house");
+        assert_eq!(
+            effect,
+            crate::sim::skirmish_cheats::CheatEffect::Spawned {
+                placed: 1_100,
+                requested: 1_100,
+                type_id: "MTNK".to_owned(),
+            }
+        );
+        assert!(sim.trainer_modified());
         assert_eq!(sim.debug_tools.owner, Some(owner));
+        let enemy_units = sim
+            .entities()
+            .values()
+            .filter(|e| e.owner() == enemy && e.is_live_on_map())
+            .count();
+        let local_units = sim
+            .entities()
+            .values()
+            .filter(|e| e.owner() == owner && e.is_live_on_map())
+            .count();
+        assert_eq!(enemy_units, 1_100);
+        assert_eq!(local_units, 0);
     }
 }

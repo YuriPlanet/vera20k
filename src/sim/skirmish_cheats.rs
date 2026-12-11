@@ -122,14 +122,14 @@ impl Simulation {
         }
     }
 
-    pub(crate) fn spawn_skirmish_units(
-        &mut self,
+    pub(crate) fn validate_skirmish_spawn_plan<'a>(
+        &self,
         owner: InternedId,
         type_id: &str,
         count: u16,
         at: Option<(u16, u16)>,
-        rules: &RuleSet,
-    ) -> Result<CheatEffect, &'static str> {
+        rules: &'a RuleSet,
+    ) -> Result<(&'a crate::rules::object_type::ObjectType, (u16, u16)), &'static str> {
         let object = skirmish_spawn_type(rules, type_id, count)?;
         let bounds = self.playfield_bounds().ok_or(if at.is_some() {
             "VERA:CheatPointAtMap"
@@ -144,7 +144,7 @@ impl Simulation {
                 cell.slope_type,
             )
         };
-        let (cx, cy) = match at {
+        let anchor = match at {
             Some((x, y)) => {
                 if !self
                     .resolved_terrain()
@@ -166,6 +166,32 @@ impl Simulation {
                         .map(|e| (e.position.rx(), e.position.ry()))
                 })
                 .ok_or("VERA:CheatNoBase")?,
+        };
+        Ok((object, anchor))
+    }
+
+    pub(crate) fn spawn_skirmish_units(
+        &mut self,
+        owner: InternedId,
+        type_id: &str,
+        count: u16,
+        at: Option<(u16, u16)>,
+        rules: &RuleSet,
+    ) -> Result<CheatEffect, &'static str> {
+        let (object, (cx, cy)) =
+            self.validate_skirmish_spawn_plan(owner, type_id, count, at, rules)?;
+        let bounds = self.playfield_bounds().ok_or(if at.is_some() {
+            "VERA:CheatPointAtMap"
+        } else {
+            "VERA:CheatNoBase"
+        })?;
+        let in_playfield = |cell: &crate::map::resolved_terrain::ResolvedTerrainCell| {
+            bounds.contains_height_aware_packed(
+                i32::from(cell.rx),
+                i32::from(cell.ry),
+                cell.level as i8,
+                cell.slope_type,
+            )
         };
         let center = (i32::from(cx), i32::from(cy));
         let passability = CellPassabilityArgs {

@@ -544,7 +544,7 @@ fn build_view(
 
     // Command Header (title bar + grip dots + CRT credits counter + close button).
     let title_active =
-        state.hovered == Some(HitTarget::TitleBar) || state.is_dragging();
+        state.hovered == Some(HitTarget::TitleBar) || state.dragging.is_some();
     view.bevel_plate(
         layout.title_bar,
         pal.header_bg,

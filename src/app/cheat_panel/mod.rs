@@ -416,7 +416,7 @@ pub(super) struct CheatPanelData {
     pub(super) tab: CheatTab,
     pos_override: Option<[f32; 2]>,
     chip_pos_override: Option<[f32; 2]>,
-    dragging: Option<[f32; 2]>,
+    pub(super) dragging: Option<([f32; 2], [f32; 2])>,
     chip_drag_pending: Option<([f32; 2], [f32; 2])>,
     chip_dragging: Option<[f32; 2]>,
     dragging_scrollbar: bool,
@@ -535,6 +535,28 @@ impl CheatPanelState {
 
     pub(crate) fn sync_snapshot(&mut self, snapshot: CheatPanelSnapshot) {
         self.data.sync_snapshot(snapshot);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sync_collapsed_snapshot(
+        &mut self,
+        theme: CheatPanelTheme,
+        flags: CheatFlags,
+        active_spawn_prompt: Option<String>,
+        viewport: PanelRect,
+        frame_bounds: PanelRect,
+        window_size: [f32; 2],
+        scale: f32,
+    ) {
+        self.data.sync_collapsed_snapshot(
+            theme,
+            flags,
+            active_spawn_prompt,
+            viewport,
+            frame_bounds,
+            window_size,
+            scale,
+        );
     }
 
     pub(crate) fn needs_catalog(&self, rules_hash: u64) -> bool {
@@ -685,6 +707,7 @@ impl CheatPanelData {
             | (self.consumed_buttons != 0)
             | self.blur_focused_field();
         self.consumed_buttons = 0;
+        self.last_title_click = None;
         if changed {
             self.touch();
         }
@@ -795,6 +818,40 @@ impl CheatPanelData {
                     .any(|h| h.house_key.eq_ignore_ascii_case(selected))
             {
                 self.selected_spawn_owner = None;
+            }
+            self.touch();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sync_collapsed_snapshot(
+        &mut self,
+        theme: CheatPanelTheme,
+        flags: CheatFlags,
+        active_spawn_prompt: Option<String>,
+        viewport: PanelRect,
+        frame_bounds: PanelRect,
+        window_size: [f32; 2],
+        scale: f32,
+    ) {
+        let damage_changed = self.snapshot.flags.damage_scale != flags.damage_scale;
+        let changed = self.snapshot.theme != theme
+            || self.snapshot.flags != flags
+            || self.snapshot.active_spawn_prompt != active_spawn_prompt
+            || self.snapshot.viewport != viewport
+            || self.snapshot.frame_bounds != frame_bounds
+            || self.snapshot.window_size != window_size
+            || self.snapshot.scale != scale;
+        if changed {
+            self.snapshot.theme = theme;
+            self.snapshot.flags = flags;
+            self.snapshot.active_spawn_prompt = active_spawn_prompt;
+            self.snapshot.viewport = viewport;
+            self.snapshot.frame_bounds = frame_bounds;
+            self.snapshot.window_size = window_size;
+            self.snapshot.scale = scale;
+            if damage_changed && self.focused_field != Some(TextFieldId::DamageScale) {
+                self.damage_input = self.snapshot.flags.damage_scale.max(1).to_string();
             }
             self.touch();
         }
@@ -922,15 +979,6 @@ impl CheatPanelData {
     }
 
     pub(super) fn resolved_spawn_id(&self) -> Option<&str> {
-        let typed = self.spawn_search.trim();
-        if !typed.is_empty()
-            && let Some(exact) = self
-                .catalog
-                .iter()
-                .find(|entry| entry.id.eq_ignore_ascii_case(typed))
-        {
-            return Some(exact.id.as_str());
-        }
         if let Some(selected) = self.selected_spawn_id.as_deref()
             && self
                 .filtered_indices
@@ -942,7 +990,18 @@ impl CheatPanelData {
         if let Some(&first) = self.filtered_indices.first() {
             return Some(self.catalog[first].id.as_str());
         }
-        (!typed.is_empty()).then_some(typed)
+        let typed = self.spawn_search.trim();
+        if !typed.is_empty() {
+            if let Some(exact) = self
+                .catalog
+                .iter()
+                .find(|entry| entry.id.eq_ignore_ascii_case(typed))
+            {
+                return Some(exact.id.as_str());
+            }
+            return Some(typed);
+        }
+        None
     }
 
     fn rebuild_filtered_spawn(&mut self) {
@@ -963,7 +1022,17 @@ impl CheatPanelData {
             .len()
             .saturating_sub(SPAWN_VISIBLE_ROWS);
         self.spawn_scroll = self.spawn_scroll.min(max_scroll);
-        if self.selected_spawn_id.as_deref().is_none_or(|sel| {
+        let exact_filtered = (!query.is_empty())
+            .then(|| {
+                self.filtered_indices
+                    .iter()
+                    .copied()
+                    .find(|&i| self.catalog[i].id.eq_ignore_ascii_case(&query))
+            })
+            .flatten();
+        if let Some(exact_idx) = exact_filtered {
+            self.selected_spawn_id = Some(self.catalog[exact_idx].id.clone());
+        } else if self.selected_spawn_id.as_deref().is_none_or(|sel| {
             !self
                 .filtered_indices
                 .iter()
@@ -997,7 +1066,7 @@ impl CheatPanelData {
         }
     }
 
-    pub(super) fn layout(&self) -> PanelLayout {
+    fn layout_metrics(&self) -> (PanelRect, f32, f32) {
         let vp = self.snapshot.viewport;
         let win_w = self.snapshot.window_size[0].max(vp.right()).max(320.0);
         let win_h = self.snapshot.window_size[1].max(vp.bottom()).max(240.0);
@@ -1018,33 +1087,63 @@ impl CheatPanelData {
         let requested_s = self.snapshot.scale.clamp(0.75, 2.25);
         let max_fit_s = (avail_w / PANEL_LOGICAL_W).min(avail_h / logical_h);
         let s = requested_s.min(max_fit_s).max(0.5);
+        (bounds, s, logical_h)
+    }
 
+    fn clamp_chip_pos(&self, raw: [f32; 2]) -> [f32; 2] {
+        let (bounds, s, _) = self.layout_metrics();
         let chip_w = CHIP_LOGICAL_W * s;
         let chip_h = CHIP_LOGICAL_H * s;
         let chip_min_x = bounds.x + 4.0;
         let chip_max_x = (bounds.right() - chip_w - 4.0).max(chip_min_x);
         let chip_min_y = bounds.y + 4.0;
         let chip_max_y = (bounds.bottom() - chip_h - 4.0).max(chip_min_y);
-        let default_chip_x = (vp.right() - chip_w - 8.0 * s).clamp(chip_min_x, chip_max_x);
-        let default_chip_y = (vp.y + 8.0 * s).clamp(chip_min_y, chip_max_y);
-        let [raw_chip_x, raw_chip_y] = self
-            .chip_pos_override
-            .unwrap_or([default_chip_x, default_chip_y]);
-        let chip_x = raw_chip_x.clamp(chip_min_x, chip_max_x);
-        let chip_y = raw_chip_y.clamp(chip_min_y, chip_max_y);
+        [
+            raw[0].clamp(chip_min_x, chip_max_x),
+            raw[1].clamp(chip_min_y, chip_max_y),
+        ]
+    }
+
+    fn clamp_panel_pos(&self, raw: [f32; 2]) -> [f32; 2] {
+        let (bounds, s, logical_h) = self.layout_metrics();
+        let panel_w = PANEL_LOGICAL_W * s;
+        let panel_h = logical_h * s;
+        // Free movement across the entire battle frame (including over
+        // the sidebar and partially tucked past left/right/bottom edges)
+        // while always keeping a grabbable portion of the title bar on screen.
+        let keep_x = (110.0 * s).min(panel_w);
+        let keep_y = (36.0 * s).min(panel_h);
+        let free_min_x = bounds.x + keep_x - panel_w;
+        let free_max_x = bounds.right() - keep_x;
+        let free_min_y = bounds.y;
+        let free_max_y = (bounds.bottom() - keep_y).max(free_min_y);
+        [
+            raw[0].clamp(free_min_x, free_max_x),
+            raw[1].clamp(free_min_y, free_max_y),
+        ]
+    }
+
+    pub(super) fn layout(&self) -> PanelLayout {
+        let vp = self.snapshot.viewport;
+        let (bounds, s, logical_h) = self.layout_metrics();
+
+        let chip_w = CHIP_LOGICAL_W * s;
+        let chip_h = CHIP_LOGICAL_H * s;
+        let default_chip = self.clamp_chip_pos([vp.right() - chip_w - 8.0 * s, vp.y + 8.0 * s]);
+        let [chip_x, chip_y] = self.clamp_chip_pos(self.chip_pos_override.unwrap_or(default_chip));
         let collapsed_chip = PanelRect::new(chip_x, chip_y, chip_w, chip_h);
         let banner_h = 24.0 * s;
-        let banner_right = (chip_x + chip_w).min(bounds.right() - 4.0);
-        let banner_left = (chip_x - 280.0 * s).max(bounds.x + 4.0);
-        let collapsed_banner = PanelRect::new(
-            banner_left,
-            (chip_y + chip_h + 4.0 * s)
-                .min((bounds.bottom() - banner_h - 4.0).max(bounds.y + 4.0)),
-            (banner_right - banner_left)
-                .max(140.0 * s)
-                .min((bounds.w - 8.0).max(40.0)),
-            banner_h,
-        );
+        let banner_w = (360.0 * s).min((bounds.w - 8.0).max(40.0));
+        let banner_min_x = bounds.x + 4.0;
+        let banner_max_x = (bounds.right() - banner_w - 4.0).max(banner_min_x);
+        let banner_x = (chip_x + chip_w - banner_w).clamp(banner_min_x, banner_max_x);
+        let below_y = chip_y + chip_h + 4.0 * s;
+        let banner_y = if below_y + banner_h <= bounds.bottom() - 4.0 {
+            below_y
+        } else {
+            (chip_y - banner_h - 4.0 * s).max(bounds.y + 4.0)
+        };
+        let collapsed_banner = PanelRect::new(banner_x, banner_y, banner_w, banner_h);
 
         let panel_w = PANEL_LOGICAL_W * s;
         let panel_h = logical_h * s;
@@ -1054,23 +1153,9 @@ impl CheatPanelData {
         let fit_max_y = (bounds.bottom() - panel_h - 4.0).max(fit_min_y);
         let default_x = (vp.right() - panel_w - 10.0 * s).clamp(fit_min_x, fit_max_x);
         let default_y = (vp.y + 10.0 * s).clamp(fit_min_y, fit_max_y);
-        let (panel_x, panel_y) = match self.pos_override {
-            None => (default_x, default_y),
-            Some([raw_x, raw_y]) => {
-                // Free movement across the entire battle frame (including over
-                // the sidebar and partially tucked past left/right/bottom edges)
-                // while always keeping a grabbable portion of the title bar on screen.
-                let keep_x = (110.0 * s).min(panel_w);
-                let keep_y = (36.0 * s).min(panel_h);
-                let free_min_x = bounds.x + keep_x - panel_w;
-                let free_max_x = bounds.right() - keep_x;
-                let free_min_y = bounds.y;
-                let free_max_y = (bounds.bottom() - keep_y).max(free_min_y);
-                (
-                    raw_x.clamp(free_min_x, free_max_x),
-                    raw_y.clamp(free_min_y, free_max_y),
-                )
-            }
+        let [panel_x, panel_y] = match self.pos_override {
+            None => [default_x, default_y],
+            Some(raw) => self.clamp_panel_pos(raw),
         };
         let panel = PanelRect::new(panel_x, panel_y, panel_w, panel_h);
 
@@ -1588,8 +1673,12 @@ impl CheatPanelData {
         if !self.admitted {
             return false;
         }
-        if let Some([dx, dy]) = self.dragging {
-            let next = [px - dx, py - dy];
+        if let Some(([dx, dy], [start_x, start_y])) = self.dragging {
+            let threshold = 4.0 * self.layout_metrics().1;
+            if (px - start_x).abs() > threshold || (py - start_y).abs() > threshold {
+                self.last_title_click = None;
+            }
+            let next = self.clamp_panel_pos([px - dx, py - dy]);
             if self.pos_override != Some(next) {
                 self.pos_override = Some(next);
                 self.touch();
@@ -1597,7 +1686,7 @@ impl CheatPanelData {
             return true;
         }
         if let Some([dx, dy]) = self.chip_dragging {
-            let next = [px - dx, py - dy];
+            let next = self.clamp_chip_pos([px - dx, py - dy]);
             if self.chip_pos_override != Some(next) {
                 self.chip_pos_override = Some(next);
                 self.touch();
@@ -1605,13 +1694,13 @@ impl CheatPanelData {
             return true;
         }
         if let Some(([start_x, start_y], [origin_x, origin_y])) = self.chip_drag_pending {
-            let threshold = 4.0 * self.layout().scale;
+            let threshold = 4.0 * self.layout_metrics().1;
             if (px - start_x).abs() > threshold || (py - start_y).abs() > threshold {
                 self.chip_drag_pending = None;
                 self.pressed = None;
                 let offset = [start_x - origin_x, start_y - origin_y];
                 self.chip_dragging = Some(offset);
-                self.chip_pos_override = Some([px - offset[0], py - offset[1]]);
+                self.chip_pos_override = Some(self.clamp_chip_pos([px - offset[0], py - offset[1]]));
                 self.touch();
                 return true;
             }
@@ -1642,9 +1731,14 @@ impl CheatPanelData {
         }
         let bit = button_bit(button);
         if pressed {
+            if self.is_dragging() && button != MouseButton::Left {
+                self.consumed_buttons |= bit;
+                return (true, None);
+            }
             let inside = self.contains_point(px, py);
             if !inside {
                 self.consumed_buttons &= !bit;
+                self.last_title_click = None;
                 if self.blur_focused_field() {
                     self.touch();
                 }
@@ -1656,6 +1750,7 @@ impl CheatPanelData {
             }
             self.consumed_buttons |= bit;
             if button != MouseButton::Left {
+                self.last_title_click = None;
                 if self.blur_focused_field() {
                     self.touch();
                 }
@@ -1664,6 +1759,9 @@ impl CheatPanelData {
             let hit = self.hit_test(px, py);
             self.hovered = hit;
             self.pressed = hit;
+            if hit != Some(HitTarget::TitleBar) {
+                self.last_title_click = None;
+            }
             match hit {
                 Some(HitTarget::CollapsedChip) => {
                     let chip = self.layout().collapsed_chip;
@@ -1682,7 +1780,7 @@ impl CheatPanelData {
                     } else {
                         self.last_title_click = Some(now);
                         let panel = self.layout().panel;
-                        self.dragging = Some([px - panel.x, py - panel.y]);
+                        self.dragging = Some(([px - panel.x, py - panel.y], [px, py]));
                         self.blur_focused_field();
                     }
                 }
@@ -1690,7 +1788,7 @@ impl CheatPanelData {
                     // Dragging any non-interactive panel surface (borders, group
                     // headers, empty background, footer) moves the console freely.
                     let panel = self.layout().panel;
-                    self.dragging = Some([px - panel.x, py - panel.y]);
+                    self.dragging = Some(([px - panel.x, py - panel.y], [px, py]));
                     self.blur_focused_field();
                 }
                 Some(HitTarget::Button(PanelButton::SpawnScrollTrack)) => {
@@ -2750,5 +2848,186 @@ Strength=150
         state.insert_text("MTNK");
         assert_eq!(state.focused_field_rect(), Some(sf));
         assert_eq!(state.focused_field_ime_state(), Some(("MTNK", 4, false)));
+    }
+
+    #[test]
+    fn spawn_search_exact_id_yields_to_explicit_row_click_and_filter() {
+        let mut state = open_state();
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(
+            "[InfantryTypes]\n0=ADOG\n1=DOG\n[VehicleTypes]\n0=MTNK\n\
+             [ADOG]\nName=Attack Dog\nStrength=100\n\
+             [DOG]\nName=Attack Dog\nStrength=100\n\
+             [MTNK]\nName=Grizzly Tank\nStrength=300\n",
+        ))
+        .unwrap();
+        state.ensure_catalog(&rules, None);
+
+        // Open Spawn tab, search "dog" -> both ADOG and DOG match, exact ID "DOG" is initial default.
+        let spawn_tab = state.layout().tabs[2].1;
+        state.pointer_button(spawn_tab.x + 4.0, spawn_tab.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(spawn_tab.x + 4.0, spawn_tab.y + 4.0, MouseButton::Left, false);
+        let sf = state.layout().spawn_search_field;
+        state.pointer_button(sf.x + 4.0, sf.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(sf.x + 4.0, sf.y + 4.0, MouseButton::Left, false);
+        state.insert_text("dog");
+        assert_eq!(state.data.filtered_indices.len(), 2);
+        assert_eq!(state.data.resolved_spawn_id(), Some("DOG"));
+
+        // Clicking row 0 ("ADOG") MUST override the search text's exact match on "DOG".
+        let row0 = state.layout().spawn_rows[0];
+        assert_eq!(
+            state.data.catalog[state.data.filtered_indices[0]].id,
+            "ADOG"
+        );
+        state.pointer_button(row0.x + 6.0, row0.y + 6.0, MouseButton::Left, true);
+        state.pointer_button(row0.x + 6.0, row0.y + 6.0, MouseButton::Left, false);
+        assert_eq!(state.data.resolved_spawn_id(), Some("ADOG"));
+
+        let spawn_btn = state.layout().spawn_click_map_btn;
+        state.pointer_button(spawn_btn.x + 6.0, spawn_btn.y + 6.0, MouseButton::Left, true);
+        let (_, action) =
+            state.pointer_button(spawn_btn.x + 6.0, spawn_btn.y + 6.0, MouseButton::Left, false);
+        assert_eq!(
+            action,
+            Some(CheatPanelAction::ArmMapSpawn {
+                type_id: "ADOG".to_owned(),
+                count: 10,
+                target_house: None,
+                target_label: None,
+            })
+        );
+
+        // Switching filter to Vehicles with "dog" still typed yields zero vehicle matches
+        // rather than silently hijacking via an unrelated row.
+        let veh_btn = state
+            .layout()
+            .spawn_filters
+            .iter()
+            .find(|(f, _)| *f == SpawnFilter::Vehicle)
+            .unwrap()
+            .1;
+        state.pointer_button(veh_btn.x + 4.0, veh_btn.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(veh_btn.x + 4.0, veh_btn.y + 4.0, MouseButton::Left, false);
+        assert!(state.data.filtered_indices.is_empty());
+    }
+
+    #[test]
+    fn title_bar_double_click_resets_but_quick_drag_regrab_does_not() {
+        let mut state = open_state();
+        let default_panel = state.layout().panel;
+        let tb = state.layout().title_bar;
+
+        // Drag the title bar significantly, release, then immediately re-grab within 420ms.
+        state.pointer_button(tb.x + 20.0, tb.y + 10.0, MouseButton::Left, true);
+        assert!(state.pointer_moved(tb.x - 100.0, tb.y + 60.0));
+        let dragged_panel = state.layout().panel;
+        assert!((dragged_panel.x - (default_panel.x - 120.0)).abs() < 1.0);
+        state.pointer_button(tb.x - 100.0, tb.y + 60.0, MouseButton::Left, false);
+
+        // Immediate re-grab on the moved title bar must NOT falsely reset to default.
+        let tb2 = state.layout().title_bar;
+        state.pointer_button(tb2.x + 20.0, tb2.y + 10.0, MouseButton::Left, true);
+        assert!(state.data.pos_override.is_some());
+        assert!(state.data.dragging.is_some());
+        state.pointer_button(tb2.x + 20.0, tb2.y + 10.0, MouseButton::Left, false);
+
+        // A true stationary double-click on the title bar resets back to default position.
+        state.pointer_button(tb2.x + 20.0, tb2.y + 10.0, MouseButton::Left, true);
+        state.pointer_button(tb2.x + 20.0, tb2.y + 10.0, MouseButton::Left, false);
+        assert!(state.data.pos_override.is_none());
+        assert!((state.layout().panel.x - default_panel.x).abs() < 0.5);
+    }
+
+    #[test]
+    fn clamped_drag_non_left_capture_banner_flip_and_collapsed_snapshot_stability() {
+        let mut state = open_state();
+        let tb = state.layout().title_bar;
+
+        // Dragging way past the right/bottom edge stores a clamped override and stops
+        // bumping revision on further overshoot moves.
+        state.pointer_button(tb.x + 20.0, tb.y + 10.0, MouseButton::Left, true);
+        assert!(state.pointer_moved(4000.0, 4000.0));
+        let clamped_panel = state.layout().panel;
+        assert_eq!(
+            state.data.pos_override,
+            Some([clamped_panel.x, clamped_panel.y])
+        );
+        let rev_at_edge = state.revision();
+        assert!(state.pointer_moved(4500.0, 4500.0));
+        assert_eq!(state.revision(), rev_at_edge);
+
+        // Non-left button presses outside the panel while dragging are consumed (no camera pan).
+        assert_eq!(
+            state.pointer_button(5.0, 5.0, MouseButton::Right, true),
+            (true, None)
+        );
+        assert_eq!(
+            state.pointer_button(5.0, 5.0, MouseButton::Right, false),
+            (true, None)
+        );
+        state.pointer_button(4500.0, 4500.0, MouseButton::Left, false);
+
+        // Dragging the Spawn scrollbar track scrolls the list without activating title drag.
+        let mut ini = String::from("[InfantryTypes]\n");
+        for i in 0..20 {
+            ini.push_str(&format!("{i}=U{i:02}\n"));
+        }
+        for i in 0..20 {
+            ini.push_str(&format!("[U{i:02}]\nName=Unit {i:02}\nStrength=100\n"));
+        }
+        let rules = RuleSet::from_ini(&crate::rules::ini_parser::IniFile::from_str(&ini)).unwrap();
+        state.ensure_catalog(&rules, None);
+        state.data.pos_override = None;
+        let spawn_tab = state.layout().tabs[2].1;
+        state.pointer_button(spawn_tab.x + 4.0, spawn_tab.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(spawn_tab.x + 4.0, spawn_tab.y + 4.0, MouseButton::Left, false);
+        let track = state.layout().spawn_scroll_track;
+        state.pointer_button(
+            track.x + track.w * 0.5,
+            track.y + track.h * 0.9,
+            MouseButton::Left,
+            true,
+        );
+        assert!(state.is_dragging());
+        assert!(state.data.dragging.is_none());
+        assert!(state.data.spawn_scroll > 0);
+        state.pointer_button(
+            track.x + track.w * 0.5,
+            track.y + track.h * 0.9,
+            MouseButton::Left,
+            false,
+        );
+
+        // Collapsed chip dragged to bottom edge flips the armed spawn banner above the chip.
+        state.set_open(false);
+        let mut snap = state.snapshot().clone();
+        snap.active_spawn_prompt = Some("CLICK MAP: 10x MTNK".to_owned());
+        state.sync_snapshot(snap);
+        let chip = state.layout().collapsed_chip;
+        state.pointer_button(chip.x + 8.0, chip.y + 8.0, MouseButton::Left, true);
+        assert!(state.pointer_moved(20.0, 2000.0));
+        state.pointer_button(20.0, 2000.0, MouseButton::Left, false);
+        let l = state.layout();
+        assert!(
+            l.collapsed_banner.bottom() <= l.collapsed_chip.y + 0.5,
+            "banner {:?} should flip above chip {:?} near bottom edge",
+            l.collapsed_banner,
+            l.collapsed_chip
+        );
+        assert!(l.collapsed_banner.x >= 4.0 && l.collapsed_banner.w >= 300.0);
+
+        // Repeated sync_collapsed_snapshot with unchanged chip fields keeps revision steady.
+        let s = state.snapshot().clone();
+        let rev_before = state.revision();
+        state.sync_collapsed_snapshot(
+            s.theme,
+            s.flags,
+            s.active_spawn_prompt.clone(),
+            s.viewport,
+            s.frame_bounds,
+            s.window_size,
+            s.scale,
+        );
+        assert_eq!(state.revision(), rev_before);
     }
 }

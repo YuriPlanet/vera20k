@@ -60,6 +60,7 @@ pub(crate) fn apply_lock_effect(
 ) {
     if locked {
         crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
+        match_state.cheat_panel_mut().cancel_gesture();
         match_state.input.reset_cursor_shape();
     }
     lock_input(&mut match_state.input, locked, was_locked);

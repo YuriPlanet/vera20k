@@ -213,7 +213,7 @@ pub(crate) fn key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
                 &state.frontend.screen,
             );
             if edge.logical == &Key::Named(NamedKey::Escape)
-                && skirmish_input_available(&state.match_state)
+                && spawn_cancel_input_available(&state.match_state)
                 && cancel_skirmish_spawn(
                     &state.platform,
                     &state.renderer,
@@ -910,6 +910,35 @@ fn skirmish_input_available(match_state: &MatchState) -> bool {
         && !crate::app::App::house_outcome_wait_pending(&match_state.sim_runtime)
 }
 
+fn spawn_cancel_allowed(
+    mode: SessionMode,
+    replay_playback: bool,
+    frame_stopped: bool,
+    paused: bool,
+    campaign_locked: bool,
+    outcome_wait_pending: bool,
+) -> bool {
+    matches!(mode, SessionMode::Skirmish | SessionMode::Campaign)
+        && !replay_playback
+        && !frame_stopped
+        && !paused
+        && !campaign_locked
+        && !outcome_wait_pending
+}
+
+/// Armed map-spawn cancellation via `Escape` applies in both offline Skirmish
+/// and offline Campaign (where the Cheat Panel can arm map spawns).
+fn spawn_cancel_input_available(match_state: &MatchState) -> bool {
+    spawn_cancel_allowed(
+        match_state.session_mode(),
+        match_state.match_diagnostics.is_replay_playback(),
+        match_state.frame_stopped,
+        match_state.paused(),
+        crate::app::input::campaign_input::is_locked(match_state),
+        crate::app::App::house_outcome_wait_pending(&match_state.sim_runtime),
+    )
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct SpawnOrder {
     type_id: String,
@@ -1069,6 +1098,8 @@ fn cancel_skirmish_spawn(
         return false;
     }
     match_state.input.tactical_mouse.release();
+    let cancelled = crate::i18n::tr("VERA:CheatSpawnCancelled");
+    match_state.cheat_panel_mut().set_status(cancelled.clone());
     super::messages::post_selection_navigation_text(
         platform,
         renderer,
@@ -1078,7 +1109,7 @@ fn cancel_skirmish_spawn(
         rules_source,
         shell_rules,
         settings,
-        &crate::i18n::tr("VERA:CheatSpawnCancelled"),
+        &cancelled,
     );
     true
 }
@@ -1248,12 +1279,19 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
         let count = order.count;
         let target_house = order.target_house.clone();
         let target_label = order.target_label.clone();
-        if state
-            .match_state
-            .sim_runtime
-            .home_runtime()
-            .is_some_and(|rt| !rt.simulation.trainer_modified())
-        {
+        // Pre-validate read-only so rejected placements (e.g. map border,
+        // defeated recipient) never terminate replay recording or take a write lock.
+        let Some(home) = state.match_state.sim_runtime.home_runtime() else {
+            return Err("VERA:CheatUnavailable");
+        };
+        home.simulation.can_trainer_spawn_units(
+            &type_id,
+            count,
+            Some(cell),
+            target_house.as_deref(),
+            &home.resources.rules,
+        )?;
+        if !home.simulation.trainer_modified() {
             sim_tick::close_home_replay_segment_for_new_timeline(
                 &state.match_state.sim_runtime,
                 &mut state.match_state.match_diagnostics,
@@ -1847,5 +1885,65 @@ mod tests {
         assert!(chat.listens(31), "VERA includes every House registry index");
         chat.local_player_defeated();
         assert!(chat.listens(2));
+    }
+
+    #[test]
+    fn escape_spawn_cancel_is_admitted_in_offline_campaign_and_skirmish_only() {
+        assert!(spawn_cancel_allowed(
+            SessionMode::Skirmish,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(spawn_cancel_allowed(
+            SessionMode::Campaign,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!spawn_cancel_allowed(
+            SessionMode::Lan,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!spawn_cancel_allowed(
+            SessionMode::Wol,
+            false,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!spawn_cancel_allowed(
+            SessionMode::Campaign,
+            true,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(!spawn_cancel_allowed(
+            SessionMode::Campaign,
+            false,
+            false,
+            true,
+            false,
+            false
+        ));
+        assert!(!spawn_cancel_allowed(
+            SessionMode::Campaign,
+            false,
+            false,
+            false,
+            true,
+            false
+        ));
     }
 }

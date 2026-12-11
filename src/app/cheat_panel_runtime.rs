@@ -156,6 +156,9 @@ fn sync_sim_and_drain(
         .is_some_and(|rt| rt.simulation.trainer_available());
     let show_panel = panel_admitted && trainer_ready;
     panel.set_admitted(show_panel);
+    if !show_panel && input.skirmish_spawn.take().is_some() {
+        input.tactical_mouse.release();
+    }
 
     if show_panel && panel.has_pending_actions() {
         let queued = panel.take_pending_actions();
@@ -276,8 +279,21 @@ pub(crate) fn service(
         }
     });
 
-    let current_owner = rt.simulation.session().current_house();
     let flags = rt.simulation.cheat_flags();
+    if !panel.is_open() {
+        panel.sync_collapsed_snapshot(
+            theme,
+            flags,
+            active_spawn_prompt,
+            viewport,
+            frame_bounds,
+            window_size,
+            scale,
+        );
+        return;
+    }
+
+    let current_owner = rt.simulation.session().current_house();
     let credits = current_owner
         .and_then(|owner| rt.simulation.houses().get(&owner))
         .map_or(0, |house| house.economy().credits());
@@ -743,6 +759,20 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
             target_house,
             target_label,
         } => {
+            // Pre-validate read-only so rejected spawns (e.g. Neutral with no
+            // base) do not terminate replay recording or take a write lock.
+            if let Some(rt) = ctx.sim_runtime.runtime()
+                && let Err(err) = rt.simulation.can_trainer_spawn_units(
+                    &type_id,
+                    count,
+                    None,
+                    target_house.as_deref(),
+                    &rt.resources.rules,
+                )
+            {
+                ctx.panel.set_status(format_spawn_result(Err(err)));
+                return;
+            }
             close_unmodified_recording(ctx);
             let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
                 return;
@@ -1198,5 +1228,87 @@ mod tests {
         assert!(list[0].is_local);
         assert!(!list[1].is_local);
         assert!(!list[2].is_local);
+    }
+
+    #[test]
+    fn admission_loss_clears_armed_spawn_and_rejected_base_spawn_stays_unmodified() {
+        let (mut host, _owner) = test_host_with_human_house();
+        let mut diag = MatchDiagnosticsState::default();
+        let mut input = MatchInputState::new(Default::default());
+        let mut vis = false;
+        let mut panel = CheatPanelState::new();
+        let mut profile = RetailOptionsProfile::default();
+        profile.tick_box(
+            crate::ui::main_menu_dialogs::options::LauncherCheckboxId::AllowCheats,
+            true,
+        );
+        let base = base_facts();
+
+        // Admit panel once, then queue a SpawnAtBase that fails pre-validation (no base).
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut vis,
+            false,
+            &mut panel,
+            &profile,
+            false,
+            false,
+        ));
+        let gen_before = host.world_generation();
+        handle_input_action(
+            &host,
+            &mut input,
+            &mut panel,
+            CheatPanelAction::SpawnAtBase {
+                type_id: "MTNK".to_owned(),
+                count: 5,
+                target_house: None,
+                target_label: None,
+            },
+        );
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut vis,
+            false,
+            &mut panel,
+            &profile,
+            false,
+            false,
+        ));
+        assert_eq!(
+            host.world_generation(),
+            gen_before,
+            "rejected SpawnAtBase must not take SimWrite::Debug or bump world_generation"
+        );
+        assert!(!host.runtime().unwrap().simulation.trainer_modified());
+
+        // Arm a map spawn, then revoke AllowCheats mid-match -> armed spawn clears immediately.
+        input.skirmish_spawn = Some(SpawnOrder::new("MTNK".to_owned(), 10));
+        profile.tick_box(
+            crate::ui::main_menu_dialogs::options::LauncherCheckboxId::AllowCheats,
+            false,
+        );
+        assert!(!sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut vis,
+            false,
+            &mut panel,
+            &profile,
+            false,
+            false,
+        ));
+        assert!(input.skirmish_spawn.is_none());
     }
 }
