@@ -2430,7 +2430,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_HEAL_BASE_NO_SCATTER
         | PHOBOS_ALTERNATE_FLH_PORTS
         | PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE
-        | PROJECTILE_PHOBOS_FIELDS => &[],
+        | PROJECTILE_PHOBOS_FIELDS
+        | PHOBOS_MISSING_CAMEO => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2439,7 +2440,14 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
     // stores `OnParachuted`, none before the harvester-gathering writer
     // stores the `OreGathering.*` lists, and none before the alternate FLH
     // ports writer stores Phobos' own `AlternateFLHs`.
-    let common_absent_fields: &[(&str, &[&str])] = if source == PROJECTILE_PHOBOS_FIELDS {
+    let common_absent_fields: &[(&str, &[&str])] = if source == PHOBOS_MISSING_CAMEO {
+        &[
+            TERRAIN_VEINHOLE,
+            TERRAIN_VEINHOLE_STORE,
+            ANIM_IS_VEINS,
+            TERRAIN_VEIN_ATTACHED,
+        ]
+    } else if source == PROJECTILE_PHOBOS_FIELDS {
         &[
             MISSING_CAMEO_FIELD,
             TERRAIN_VEINHOLE,
@@ -2587,7 +2595,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_CRATE_IMPROVEMENTS
             | PHOBOS_HEAL_BASE_NO_SCATTER
             | PHOBOS_ALTERNATE_FLH_PORTS
-            | PROJECTILE_PHOBOS_FIELDS => &[],
+            | PROJECTILE_PHOBOS_FIELDS
+            | PHOBOS_MISSING_CAMEO => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2635,7 +2644,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_CRATE_IMPROVEMENTS
             | PHOBOS_HEAL_BASE_NO_SCATTER
             | PHOBOS_ALTERNATE_FLH_PORTS
-            | PROJECTILE_PHOBOS_FIELDS => &[],
+            | PROJECTILE_PHOBOS_FIELDS
+            | PHOBOS_MISSING_CAMEO => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
