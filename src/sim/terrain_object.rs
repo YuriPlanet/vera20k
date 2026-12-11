@@ -1041,6 +1041,14 @@ impl TerrainObjectStore {
         self.refresh_spawning_cell(cell);
     }
 
+    /// Remove one Cell-head membership without retiring the object. A
+    /// pre-veinhole save may hold the old `VEINTREE` Terrain in the Cell list;
+    /// the TS veinhole monster is an `ObjectClass`, not a Terrain footprint,
+    /// so attaching the runtime must take it out of that list.
+    pub(crate) fn detach_from_cell(&mut self, stable_id: u64, cell: (u16, u16)) {
+        self.unlink(stable_id, cell);
+    }
+
     /// Storage disposal cannot erase the successor's animation or membership.
     pub(crate) fn remove(&mut self, stable_id: u64) -> Option<TerrainObjectState> {
         // TerrainDtor71B7B0 delegates active Limbo before ObjectDtor5F3B80;

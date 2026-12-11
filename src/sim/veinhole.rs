@@ -127,6 +127,13 @@ impl VeinholeRuntime {
         self.growth_queue.insert((score, sequence, cell.0, cell.1));
     }
 
+    /// `GlobalGrowthState` guard. Native tests the bit before drawing the
+    /// score, so a cell another pass already queued consumes no random number.
+    #[inline]
+    fn has_seen(&self, cell: (u16, u16)) -> bool {
+        self.seen_cells.contains(&cell)
+    }
+
     fn queue(&mut self, cell: (u16, u16), score: u32) {
         if !self.seen_cells.insert(cell) {
             return;
@@ -582,6 +589,11 @@ pub(crate) fn construct_monsters(
                         .eq_ignore_ascii_case(&veinhole_type.name)
             })
         {
+            // The old `VEINTREE` was an ordinary Terrain in the Cell list; a
+            // TS veinhole monster is not a Cell occupier. Detach it before the
+            // runtime takes ownership, or the same object would be hit both as
+            // Terrain and through the veinhole damage hook.
+            sim.terrain_objects.detach_from_cell(existing, center);
             sim.terrain_objects
                 .put_veinhole_runtime(existing, runtime.clone());
             sim.terrain_objects.register_veinhole(existing, &runtime);
@@ -684,7 +696,9 @@ fn grow(
         .iter()
         .filter(|&&cell| is_mature_vein(grid, cell))
         .count();
-    if max_growth == 0
+    // Native's two subtractions happen in signed arithmetic: a limit below
+    // 100 makes `VeinCount <= Max - 100` false even with no mature cells.
+    if max_growth < 100
         || runtime.growth_count() > max_growth.saturating_sub(40)
         || mature > max_growth.saturating_sub(100)
     {
@@ -759,6 +773,9 @@ fn grow(
                 continue;
             }
             if !can_place_veins(grid, registry, terrain_ref, next) {
+                continue;
+            }
+            if runtime.has_seen(next) {
                 continue;
             }
             let score = frame / 50 + rng.next_raw_abs_modulo(50) + 1;
@@ -900,8 +917,16 @@ fn shrink(
         let local = redraw_veins(grid, terrain, registry, rng, cell);
         for changed in &local {
             if grid.cell(changed.0, changed.1).overlay_id != Some(VEINS_OVERLAY_ID) {
-                runtime.owned.remove(changed);
-                store.release_veinhole_cell(*changed, stable_id);
+                if runtime.owned.remove(changed) {
+                    store.release_veinhole_cell(*changed, stable_id);
+                }
+                // Native `Reduce_Veins_At` clears `GlobalGrowthState` for
+                // every cardinal neighbour that became empty, including a
+                // young cell grown by another hole. Release that claim too;
+                // otherwise the other hole can never grow through the gap.
+                if let Some(owner) = store.veinhole_at(*changed) {
+                    store.release_veinhole_cell(*changed, owner);
+                }
             }
         }
         changed_cells.extend(local);
@@ -1026,6 +1051,13 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
                         {
                             clear_overlay(grid, &mut sim.map.resolved_terrain, registry, cell);
                             changed_cells.push(cell);
+                        }
+                        // The native destructor clears `GrowthState` and
+                        // `GlobalGrowthState` for the whole 5x5 box, even a
+                        // cell another hole had claimed, so release its index
+                        // entry as well.
+                        if let Some(owner) = sim.terrain_objects.veinhole_at(cell) {
+                            sim.terrain_objects.release_veinhole_cell(cell, owner);
                         }
                     }
                 }
@@ -1589,6 +1621,120 @@ mod tests {
     }
 
     #[test]
+    fn growth_checks_seen_cells_and_the_native_limits_before_its_rolls() {
+        let (mut sim, _rules, registry) = world();
+        let stable_id = sim.substrate.allocate_stable_id();
+        let mut terrain = sim.map.resolved_terrain.take();
+        {
+            let terrain = terrain.as_mut().unwrap();
+            for cell in [(4, 5), (6, 5), (5, 6)] {
+                terrain.cell_mut_for_test(cell.0, cell.1).unwrap().land_type = LandType::Rock as u8;
+            }
+        }
+        sim.map.overlay_grid.as_mut().unwrap().place_overlay(
+            5,
+            5,
+            VEINS_OVERLAY_ID,
+            FIRST_SOLID_VEIN,
+        );
+
+        let mut runtime = VeinholeRuntime::new((5, 5), 300);
+        runtime.owned.insert((5, 5));
+        runtime.queue((5, 5), 0);
+        // This neighbour is already in `GlobalGrowthState`; native skips it
+        // before `RandomNumber`, so it must not consume a score roll.
+        runtime.seen_cells.insert((5, 4));
+
+        let mut expected = sim.scenario_rng.clone();
+        expected.next_raw_abs_modulo(5); // Grow's `count` roll
+        let expected_next = expected.next_raw_abs_modulo(50);
+        let mut changed = Vec::new();
+        let mut triggers = Vec::new();
+        grow(
+            &mut runtime,
+            sim.map.overlay_grid.as_mut().unwrap(),
+            &mut terrain,
+            &registry,
+            &mut sim.terrain_objects,
+            stable_id,
+            &mut sim.scenario_rng,
+            2000,
+            0,
+            &mut changed,
+            &mut triggers,
+        );
+        assert_eq!(
+            sim.scenario_rng.next_raw_abs_modulo(50),
+            expected_next,
+            "a seen neighbour must not draw a growth score"
+        );
+
+        // Native returns before its `count` roll when MaxVeinholeGrowth is
+        // too small for the signed `Max - 40` / `Max - 100` gates.
+        let mut tiny = VeinholeRuntime::new((5, 5), 300);
+        tiny.owned.insert((5, 5));
+        tiny.queue((5, 5), 0);
+        let mut untouched = sim.scenario_rng.clone();
+        let untouched_next = untouched.next_raw_abs_modulo(50);
+        grow(
+            &mut tiny,
+            sim.map.overlay_grid.as_mut().unwrap(),
+            &mut terrain,
+            &registry,
+            &mut sim.terrain_objects,
+            stable_id,
+            &mut sim.scenario_rng,
+            50,
+            0,
+            &mut changed,
+            &mut triggers,
+        );
+        assert_eq!(
+            sim.scenario_rng.next_raw_abs_modulo(50),
+            untouched_next,
+            "a sub-100 growth limit must not roll at all"
+        );
+    }
+
+    #[test]
+    fn shrinking_releases_a_neighbour_cleared_from_another_holes_claim() {
+        let registry = test_registry();
+        let mut grid = OverlayGrid::new(WIDTH, HEIGHT);
+        let mut terrain = Some(flat_terrain());
+        grid.place_overlay(4, 4, VEINS_OVERLAY_ID, FIRST_SOLID_VEIN);
+        grid.place_overlay(5, 4, VEINS_OVERLAY_ID, 0x20);
+
+        let mut runtime = VeinholeRuntime::new((4, 4), 100);
+        runtime.owned.insert((4, 4));
+        runtime.push_node((4, 4), 0);
+        runtime.dead = true;
+        let mut store = crate::sim::terrain_object::TerrainObjectStore::default();
+        assert!(store.claim_veinhole_cell((4, 4), 11));
+        assert!(store.claim_veinhole_cell((5, 4), 12));
+
+        let mut rng = crate::sim::rng::SimRng::new(0);
+        let mut changed = Vec::new();
+        shrink(
+            &mut runtime,
+            &mut grid,
+            &mut terrain,
+            &registry,
+            &mut store,
+            11,
+            &mut rng,
+            &mut changed,
+        );
+        assert_eq!(grid.cell(4, 4).overlay_id, None);
+        assert_eq!(grid.cell(5, 4).overlay_id, None);
+        assert_eq!(store.veinhole_at((4, 4)), None);
+        assert_eq!(
+            store.veinhole_at((5, 4)),
+            None,
+            "the other hole's now-empty young cell must lose its stale claim"
+        );
+    }
+
+    #[test]
     fn growth_places_mature_veins_and_shrink_clears_them() {
         let (mut sim, rules, registry) = world();
         let id = place_growing_monster(&mut sim, &rules, &registry);
@@ -1848,6 +1994,11 @@ mod tests {
             sim.terrain_objects.veinhole_ids(),
             vec![77],
             "the pre-veinhole Terrain object receives the runtime"
+        );
+        assert_eq!(
+            sim.terrain_objects.id_at(VEINHOLE),
+            None,
+            "the monster must leave the Cell occupier list, as the TS object is not Terrain"
         );
         assert_eq!(
             sim.terrain_objects
