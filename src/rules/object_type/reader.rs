@@ -953,6 +953,23 @@ impl ObjectType {
             // ReadINI site @ 0x00714FE9 then applies an explicit key override.
             considered_aircraft: section
                 .read_bool("ConsideredAircraft", category == ObjectCategory::Aircraft),
+            // Phobos `TechnoTypeExt::TeamMember_ConsideredAs`, read in
+            // `TechnoTypeExt::LoadFromINIFile` (`src/Ext/TechnoType/Body.cpp`).
+            // The string list is kept even while Phobos is off; the team
+            // definitions install the recruit map only when `RuleSet::phobos()`
+            // says Phobos plays.
+            team_member_considered_as: crate::rules::phobos_switch::phobos_read(|| {
+                section
+                    .read_list("TeamMember.ConsideredAs", 0x800)
+                    .map(|tokens| {
+                        tokens
+                            .into_iter()
+                            .map(|token| token.trim().to_owned())
+                            .filter(|token| !token.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }),
             zfudge_cliff: section.read_int("ZFudgeCliff", 10),
             zfudge_column: section.read_int("ZFudgeColumn", 5),
             zfudge_tunnel: section.read_int("ZFudgeTunnel", 10),

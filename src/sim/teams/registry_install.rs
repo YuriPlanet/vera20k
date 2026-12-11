@@ -2,6 +2,7 @@
 
 use crate::map::waypoints::decode_waypoint_token;
 use crate::rules::locomotor_type::MovementZone;
+use crate::rules::object_type::ObjectCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::rules::team_ai_ini::{AiTriggerOwnerIni, TeamAiDefinitionSource, TeamAiIniRegistry};
 use crate::sim::intern::{InternedId, StringInterner};
@@ -258,7 +259,52 @@ impl TeamDefinitions {
             });
         }
 
+        resolved.build_member_considered_as(interner, rules);
         (resolved, diagnostics)
+    }
+
+    /// Resolves Phobos `TeamMember.ConsideredAs=` into identities once, so
+    /// the team paths do not repeat a rules lookup per candidate. Only the
+    /// three Foot families can be recruited; a listed type of another family
+    /// cannot be reached through the class array native recruitment walks.
+    fn build_member_considered_as(&mut self, interner: &mut StringInterner, rules: &RuleSet) {
+        if !rules.phobos() {
+            return;
+        }
+        for category in [
+            ObjectCategory::Infantry,
+            ObjectCategory::Vehicle,
+            ObjectCategory::Aircraft,
+        ] {
+            for id in rules.type_array_ids(category) {
+                let Some(object) = rules.object_in_category(category, id) else {
+                    continue;
+                };
+                if object.team_member_considered_as.is_empty() {
+                    continue;
+                }
+                let actual = TeamMemberTypeIdentity {
+                    category,
+                    id: interner.intern(id),
+                };
+                let mut targets = Vec::new();
+                for target in &object.team_member_considered_as {
+                    let Some(target_object) = rules.object_in_category(category, target) else {
+                        continue;
+                    };
+                    let target = TeamMemberTypeIdentity {
+                        category,
+                        id: interner.intern(target_object.id.as_str()),
+                    };
+                    if target != actual && !targets.contains(&target) {
+                        targets.push(target);
+                    }
+                }
+                if !targets.is_empty() {
+                    self.member_considered_as.insert(actual, targets);
+                }
+            }
+        }
     }
 
     fn resolve_ai_trigger(

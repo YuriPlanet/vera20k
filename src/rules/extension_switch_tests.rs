@@ -86,6 +86,21 @@ fn missing_cameo_is_a_phobos_key_with_the_stock_default() {
     assert_eq!(empty.missing_cameo(), "XXICON.SHP");
 }
 
+/// A TechnoType's `TeamMember.ConsideredAs=` is Phobos' own key: it selects
+/// the extension by itself and keeps the list in the processed rules.
+#[test]
+fn team_member_considered_as_is_a_phobos_key() {
+    let ini = "[InfantryTypes]\n0=E1\n1=E3\n\
+               [E1]\nStrength=100\n\
+               [E3]\nStrength=100\nTeamMember.ConsideredAs=E1\n";
+    let rules = rules_with(ini);
+    assert!(rules.phobos(), "TeamMember.ConsideredAs turns Phobos on");
+    assert_eq!(
+        rules.object("E3").unwrap().team_member_considered_as,
+        ["E1"]
+    );
+}
+
 /// The launch setting is the outer answer: an Off setting keeps Phobos off
 /// even when the mod sets `MissingCameo`, so the renderer draws the stock
 /// placeholder rather than the configured file.

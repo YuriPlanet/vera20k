@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;
 use crate::rules::overlay_types::OverlayTypeRegistry;
 use crate::rules::ruleset::RuleSet;
-use crate::sim::world::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::combat::TargetKind;
 use crate::sim::entity_store::EntityStore;
@@ -38,10 +37,11 @@ use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
+use crate::sim::world::DebugTools;
+use crate::sim::world::FirestormHouses;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
-use crate::sim::world::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 
 impl TeamView for TeamScriptState {
@@ -327,10 +327,10 @@ impl TeamRoster for TeamScriptVm {
         let Some(team) = self.teams.get(&team_id) else {
             return false;
         };
-        let slot = self
-            .task_force_entries(team)
-            .iter()
-            .position(|entry| Some(entry.member_type) == member_type);
+        let slot = member_type.and_then(|member_type| {
+            self.definitions
+                .entry_slot(self.task_force_entries(team), member_type)
+        });
         let other_initiated = team
             .members
             .iter()

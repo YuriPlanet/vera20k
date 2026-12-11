@@ -64,11 +64,12 @@ use crate::sim::team_script_vm::TeamScriptVm;
 use crate::sim::team_script_vm::team_type_can_recruit;
 use crate::sim::team_script_vm::{
     TeamAiTriggerDefinition, TeamAiTriggerOwner, TeamMemberTypeIdentity, TeamTypeDefinition,
+    member_type_identity,
 };
 use crate::sim::trigger_runtime::TriggerRuntime;
+use crate::sim::world::DebugTools;
 use crate::sim::world::Simulation;
 use crate::sim::world::TypeTechLevels;
-use crate::sim::world::DebugTools;
 use crate::sim::world::{civilian_side_house, last_civilian_side_house};
 use crate::util::native_x87::MaskedX87Chop53;
 
@@ -857,7 +858,9 @@ fn factories_admit(
             .filter_map(|id| entities.get(id))
             .any(|foot| {
                 foot.owner() == owner
-                    && crate::sim::team_script_vm::member_type_identity(foot) == entry.member_type
+                    && teams
+                        .definitions()
+                        .accepts(member_type_identity(foot), entry.member_type)
                     && team_type_can_recruit(
                         entities,
                         interner,

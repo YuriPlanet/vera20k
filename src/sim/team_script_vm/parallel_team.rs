@@ -35,7 +35,6 @@
 use crate::map::entities::EntityCategory;
 use crate::map::resolved_terrain::{ResolvedTerrainGrid, SharedCellDummy};
 use crate::rules::ruleset::RuleSet;
-use crate::sim::world::FirestormHouses;
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::ext_modules::{ExtModules, module_claims};
@@ -58,6 +57,7 @@ use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::DebugTools;
+use crate::sim::world::FirestormHouses;
 use crate::sim::world::TypeTechLevels;
 use crate::util::lookup_hash::LookupMap;
 
@@ -223,6 +223,9 @@ impl TeamPassPrep {
                     }
                 }
                 merged.sort_unstable_by_key(|candidate| candidate.id);
+                // A candidate considered as two of the TaskForce's types is
+                // indexed under both; the live walk yields it once.
+                merged.dedup_by_key(|candidate| candidate.id);
                 merged
             }
         };
@@ -305,7 +308,8 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
                     view.object_placement_scope_depth,
                     view.occupancy,
                     view.raw_occupation,
-                    view.entities, view.slave_managers,
+                    view.entities,
+                    view.slave_managers,
                     view.voxel_anims,
                     view.interner,
                     view.type_tech_levels,
@@ -339,12 +343,20 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
                     continue;
                 };
                 let key = member_type_identity(entity);
-                by_type.entry(key).or_default().push(RecruitCandidate {
+                let candidate = RecruitCandidate {
                     id,
                     xy: position_world_xy(&entity.position),
                     group: entity.object_group(),
                     matches: true,
-                });
+                };
+                by_type.entry(key).or_default().push(candidate);
+                // Phobos `TeamMember.ConsideredAs=`: the same object is
+                // indexed under every TaskForce type it may satisfy. Its own
+                // type stays first, so a lookup by the exact type still finds
+                // it once.
+                for considered in view.teams.definitions().considered_as(key) {
+                    by_type.entry(*considered).or_default().push(candidate);
+                }
             }
             Some(((owner, class), by_type))
         })
@@ -382,12 +394,12 @@ pub(super) fn prepare_team_pass(view: &TeamPrepView<'_>, team_ids: &[u64]) -> Te
 
 #[cfg(all(test, tests_sim_teams))]
 mod tests {
-    use crate::sim::team_script_vm::passes::SimTeamActions;
-    use crate::sim::team_script_vm::passes::SimTeamAi;
-    use crate::sim::team_script_vm::passes::TeamRosterVm;
     use super::*;
     use crate::rules::object_type::ObjectCategory;
     use crate::sim::arena_fixture::{clear_ground_ini, rival_arena};
+    use crate::sim::team_script_vm::passes::SimTeamActions;
+    use crate::sim::team_script_vm::passes::SimTeamAi;
+    use crate::sim::team_script_vm::passes::TeamRosterVm;
     use crate::sim::world::Simulation;
 
     fn team_rules() -> RuleSet {

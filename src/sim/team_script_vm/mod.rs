@@ -71,8 +71,8 @@ pub(crate) mod passes {
     pub(crate) use super::follow_friendlies::SimTeamFollowFriendlies;
     pub(crate) use super::membership::SimTeamMembership;
     pub(crate) use super::reinforcements::SimTeamReinforcements;
-    pub(crate) use super::super_actions::SimTeamSuperActions;
     pub(crate) use super::roster::TeamRosterVm;
+    pub(crate) use super::super_actions::SimTeamSuperActions;
     pub(crate) use super::team_ai::SimTeamAi;
 }
 
@@ -848,6 +848,11 @@ impl TeamScriptVm {
         &self.definitions
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn definitions_mut_for_test(&mut self) -> &mut TeamDefinitions {
+        &mut self.definitions
+    }
+
     /// The live teams as a save holds them.
     pub(crate) fn saved(&self) -> Result<SavedTeams, crate::util::save_codec::Error> {
         SavedTeams::record(&LiveTeamsRef {
@@ -1065,7 +1070,8 @@ impl TeamScriptVm {
     /// `TeamClass::Get_Needed_Types @ 0x006EF4D0`: the team's TaskForce
     /// entries in order, each type `count` times, less the first remaining
     /// one of each member's type (`vt+0x84`, read live by `member_type`), in
-    /// member-list order.
+    /// member-list order. Phobos `TeamMember.ConsideredAs=` extends each
+    /// removal: the exact type wins, then the listed types in INI order.
     pub(crate) fn needed_types(
         &self,
         team: &TeamScriptState,
@@ -1088,9 +1094,7 @@ impl TeamScriptVm {
             let Some(member_type) = member_type(member.id) else {
                 continue;
             };
-            if let Some(position) = needed.iter().position(|&needed| needed == member_type) {
-                needed.remove(position);
-            }
+            self.definitions.remove_needed(&mut needed, member_type);
         }
         needed
     }
@@ -1914,9 +1918,9 @@ pub(crate) fn join_team_for_test(
 #[cfg(all(test, tests_sim_teams))]
 mod dormant_tests;
 #[cfg(all(test, tests_sim_teams))]
-mod interplay_tests;
-#[cfg(all(test, tests_sim_teams))]
 mod group_recruitment_tests;
+#[cfg(all(test, tests_sim_teams))]
+mod interplay_tests;
 #[cfg(all(test, tests_sim_teams))]
 mod oracle_tests;
 #[cfg(all(test, tests_sim_teams))]
