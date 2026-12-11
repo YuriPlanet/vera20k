@@ -764,10 +764,13 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
             tiberium_spread_radius,
             tiberium_spawn_type,
             make_infantry,
-            phobos_make_infantry_owner,
+            // Hashed in `RuleSet::hash_building_slot_config` only when
+            // `rules.phobos()` is on, so stock and Ares-only games stay
+            // unaffected by `MakeInfantryOwner=` / `CreateUnit=`.
+            phobos_make_infantry_owner: _,
             ares_make_infantry_owner,
             ares_custom_palette,
-            phobos_create_unit,
+            phobos_create_unit: _,
             bouncer,
             spawns,
             spawn_count,
@@ -851,18 +854,6 @@ impl std::hash::Hash for AnimTypeRuntimeConfig {
         tiberium_spread_radius.hash(state);
         tiberium_spawn_type.hash(state);
         make_infantry.hash(state);
-        // Phobos `MakeInfantryOwner` (default `Victim`) and `CreateUnit`
-        // (default absent): hash only when non-default so stock games keep
-        // their configuration identity while both default and `phobos` builds
-        // agree.
-        if *phobos_make_infantry_owner != crate::rules::ares_warhead::HouseSelector::Victim {
-            b"phobos-make-infantry-owner-v1".hash(state);
-            phobos_make_infantry_owner.hash(state);
-        }
-        if phobos_create_unit.is_some() {
-            b"phobos-create-unit-v1".hash(state);
-            phobos_create_unit.hash(state);
-        }
         bouncer.hash(state);
         spawns.hash(state);
         spawn_count.hash(state);
@@ -1616,10 +1607,7 @@ impl AnimTypeRuntimeConfig {
     /// its chain.
     fn affects_play(&self) -> bool {
         let damage = self.damage.bits() & !(1 << 63) != 0;
-        #[cfg(feature = "phobos")]
         let creates_unit = self.phobos_create_unit.is_some();
-        #[cfg(not(feature = "phobos"))]
-        let creates_unit = false;
         !self.art_body_read
             || damage
             || self.ares_damage_delay != 0

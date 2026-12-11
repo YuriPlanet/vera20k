@@ -21,6 +21,9 @@ support:
 CreateAnimsOnZeroDamage=false      ; 布尔值，WarheadType 未设置时的默认值
 Conventional.IgnoreUnits=false     ; 布尔值，WarheadType 未设置时的默认值
 
+[AudioVisual]
+WarheadAnimZAdjust=-15             ; 整数，WarheadType AnimZAdjust 的默认值
+
 [Warhead]                          ; WarheadType
 AnimList.PickRandom=false          ; 布尔值
 AnimList.CreateAll=false           ; 布尔值
@@ -31,10 +34,13 @@ SplashList=                        ; 动画列表；缺省时继承 [CombatDamag
 SplashList.PickRandom=false        ; 布尔值
 SplashList.CreateAll=false         ; 布尔值
 SplashList.CreationInterval=0      ; 整数，大于 0 才启用计数门
-SplashList.ScatterMin=0.0          ; 浮点值，单位 cell
-SplashList.ScatterMax=0.0          ; 浮点值，单位 cell
+SplashList.ScatterMin=             ; 浮点值，单位 cell；Inviso 抛射体默认 0.125，其他默认 0
+SplashList.ScatterMax=             ; 浮点值，单位 cell；默认值同上
 CreateAnimsOnZeroDamage=           ; 布尔值；缺省时回退到 [General]
 Conventional.IgnoreUnits=          ; 布尔值；缺省时回退到 [General]
+PlayAnimAboveSurface=false         ; 布尔值
+PlayAnimUnderground=true           ; 布尔值
+AnimZAdjust=                       ; 整数；缺省时回退到 [AudioVisual] WarheadAnimZAdjust
 ```
 
 这些键在 WarheadType 主体末尾读取。`SplashList=` 遵循 Phobos 的可空向量语义：
@@ -71,6 +77,8 @@ Conventional.IgnoreUnits=          ; 布尔值；缺省时回退到 [General]
 
 开关只覆盖上述键；关闭时保留原版选择、原版全局 `[CombatDamage] SplashList`
 和原版 `Inviso` 散点。`SplashList` 为空且 `SplashList.PickRandom=yes` 时仍会
-消耗一次原生 `RandomRanged(0, -1)` 抽取，与 Phobos 一致。`CreationInterval`
+消耗一次原生 `RandomRanged(0, -1)` 抽取，与 Phobos 一致。只设置 `ScatterMin`
+或 `ScatterMax` 其中之一时，VERA 将缺失的一侧钳制到 `0`，而不是把 Phobos 的
+`-1` 哨兵值传入 `RandomRanged`。`CreationInterval`
 计数器不进入存档，和按弹头类型共享的运行时计数器一样，读档后门控重新开始。
 本功能不加载 Phobos DLL，也不代表完整的 mod 兼容性。

@@ -577,8 +577,6 @@ pub(crate) fn spawn_combat_explosion_anim_with_z_adjust(
     owner_house: Option<InternedId>,
     keeps: bool,
 ) -> Option<AnimId> {
-    #[cfg(not(feature = "phobos"))]
-    let _ = houses;
     let descriptor = AnimClassSpawnDescriptor {
         delay: 0,
         loop_count: 1,

@@ -24,6 +24,9 @@ In `rulesmd.ini`:
 CreateAnimsOnZeroDamage=false      ; boolean, Fallback je WarheadType
 Conventional.IgnoreUnits=false     ; boolean, Fallback je WarheadType
 
+[AudioVisual]
+WarheadAnimZAdjust=-15             ; integer, Fallback für AnimZAdjust
+
 [Warhead]                          ; WarheadType
 AnimList.PickRandom=false          ; boolean
 AnimList.CreateAll=false           ; boolean
@@ -34,10 +37,13 @@ SplashList=                        ; Animationsliste; fehlt sie, gilt [CombatDam
 SplashList.PickRandom=false        ; boolean
 SplashList.CreateAll=false         ; boolean
 SplashList.CreationInterval=0      ; integer, >0 aktiviert das Gate
-SplashList.ScatterMin=0.0          ; float, Zellen
-SplashList.ScatterMax=0.0          ; float, Zellen
+SplashList.ScatterMin=             ; float, Zellen; Standard 0.125 für ein Inviso-Geschoss, sonst 0
+SplashList.ScatterMax=             ; float, Zellen; gleicher Standard
 CreateAnimsOnZeroDamage=           ; boolean; fehlt der Wert, gilt [General]
 Conventional.IgnoreUnits=          ; boolean; fehlt der Wert, gilt [General]
+PlayAnimAboveSurface=false         ; boolean
+PlayAnimUnderground=true           ; boolean
+AnimZAdjust=                       ; integer; fehlt der Wert, gilt [AudioVisual] WarheadAnimZAdjust
 ```
 
 Die Schlüssel werden am Ende des WarheadType-Rumpfs gelesen. `SplashList=`
@@ -86,7 +92,9 @@ Der Schalter deckt nur diese Schlüssel ab; ausgeschaltet bleiben die
 Original-Auswahl, die globale `[CombatDamage] SplashList` und die
 Original-`Inviso`-Streuung erhalten. Eine leere `SplashList` mit
 `SplashList.PickRandom=yes` verbraucht weiterhin den nativen Zug
-`RandomRanged(0, -1)`, wie Phobos. Die `CreationInterval`-Zähler überleben
+`RandomRanged(0, -1)`, wie Phobos. Ist nur eine der Grenzen `ScatterMin` oder
+`ScatterMax` gesetzt, begrenzt VERA die fehlende Grenze auf `0` statt Phobos'
+Sentinel `-1` an `RandomRanged` zu übergeben. Die `CreationInterval`-Zähler überleben
 Speichern und Laden nicht, wie die Laufzeitzähler je WarheadType: Nach dem
 Laden beginnt das Gate von vorn. Diese Funktion lädt keine Phobos-DLLs und
 begründet keine vollständige Mod-Kompatibilität.

@@ -22,6 +22,9 @@ In `rulesmd.ini`:
 CreateAnimsOnZeroDamage=false      ; boolean, per-warhead fallback
 Conventional.IgnoreUnits=false     ; boolean, per-warhead fallback
 
+[AudioVisual]
+WarheadAnimZAdjust=-15             ; integer, per-warhead AnimZAdjust fallback
+
 [Warhead]                          ; WarheadType
 AnimList.PickRandom=false          ; boolean
 AnimList.CreateAll=false           ; boolean
@@ -32,10 +35,13 @@ SplashList=                        ; Animation list; absent inherits [CombatDama
 SplashList.PickRandom=false        ; boolean
 SplashList.CreateAll=false         ; boolean
 SplashList.CreationInterval=0      ; integer, >0 enables the gate
-SplashList.ScatterMin=0.0          ; float, cells
-SplashList.ScatterMax=0.0          ; float, cells
+SplashList.ScatterMin=             ; float, cells; default 0.125 for an Inviso bullet, 0 otherwise
+SplashList.ScatterMax=             ; float, cells; same default
 CreateAnimsOnZeroDamage=           ; boolean; absent falls back to [General]
 Conventional.IgnoreUnits=          ; boolean; absent falls back to [General]
+PlayAnimAboveSurface=false         ; boolean
+PlayAnimUnderground=true           ; boolean
+AnimZAdjust=                       ; integer; absent falls back to [AudioVisual] WarheadAnimZAdjust
 ```
 
 The keys are read at the end of the WarheadType body. `SplashList=` follows
@@ -81,7 +87,9 @@ explosions) still create their single animation.
 The switch covers these keys only; with it off the stock selection, the stock
 global `[CombatDamage] SplashList` and the stock `Inviso` scatter remain. An
 empty `SplashList` with `SplashList.PickRandom=yes` still consumes the native
-`RandomRanged(0, -1)` draw, matching Phobos. The `CreationInterval` counters are
+`RandomRanged(0, -1)` draw, matching Phobos. When only one `ScatterMin` or
+`ScatterMax` bound is set, VERA clamps the absent bound to `0` instead of
+passing Phobos' `-1` sentinel into `RandomRanged`. The `CreationInterval` counters are
 transient across a save and load, like the per-warhead runtime counters: a load
 restarts the gate. This feature does not load Phobos DLLs or establish complete
 mod compatibility.

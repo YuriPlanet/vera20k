@@ -516,7 +516,7 @@ pub(crate) fn bullet_effects(
             warhead.phobos_anim.anim_list_scatter_max,
         )
     };
-    let allow_scatter = scatter_max >= 0 || scatter_min >= 0 || (inviso && !selection.splashed);
+    let allow_scatter = scatter_max >= 0 || scatter_min >= 0 || inviso;
     let mut effects = Vec::with_capacity(types.len());
     for type_id in types {
         let coordinate = if allow_scatter {
@@ -1306,6 +1306,56 @@ mod phobos_enhancement_tests {
             world.scenario_rng.native_state_hex(),
             before,
             "each constructed animation consumes its own scatter draw"
+        );
+    }
+
+    #[test]
+    fn inviso_water_splash_keeps_32_lepton_scatter_when_bounds_unset() {
+        let rules = animation_rules("SplashList=C,D\n", "G1,G2", "");
+        let mut world = Simulation::with_seed(7);
+        let selected = select_with_context(
+            &mut world.interner,
+            &mut world.scenario_rng,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &world.lightning_storm,
+            &rules,
+            rules.warhead("WH").unwrap(),
+            50,
+            2,
+            ProjectileCoord::new(0, 0, 0),
+            false,
+        )
+        .expect("water hit selects SplashList");
+        assert!(selected.splashed);
+        let placement = ProjectileCoord::new(2_560, 5_120, 0);
+        let before = world.scenario_rng.native_state_hex();
+        let warhead_ref = world.interner.intern("WH");
+        let effects = bullet_effects(
+            world.playfield_bounds(),
+            world.playfield_size_height(),
+            &mut world.substrate.entities,
+            &mut world.interner,
+            &mut world.scenario_rng,
+            &mut world.warhead_anim_runtime,
+            &mut world.houses,
+            world.map.resolved_terrain.as_ref(),
+            &world.map.shared_cell_dummy,
+            &rules,
+            rules.warhead("WH").unwrap(),
+            warhead_ref,
+            selected,
+            true,
+            placement,
+            0,
+            false,
+            None,
+        );
+        assert_eq!(effects.len(), 1);
+        assert_ne!(
+            world.scenario_rng.native_state_hex(),
+            before,
+            "an Inviso water splash with unset SplashList.Scatter* still scatters"
         );
     }
 }
