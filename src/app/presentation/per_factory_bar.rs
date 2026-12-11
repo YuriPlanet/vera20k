@@ -42,7 +42,7 @@ const DOUBLE_CLICK_MS: u64 = 400;
 
 /// Retained client state, geometry and drawing lanes of the bottom bar.
 #[derive(Default)]
-pub(crate) struct PerFactoryBarState {
+pub struct PerFactoryBarState {
     layout: BarLayout,
     huds: BarHuds,
     /// Last non-lent factory snapshot, kept for frames whose cache is empty
@@ -75,7 +75,7 @@ impl PerFactoryBarState {
     /// button's release wherever it lands; a release whose press began
     /// elsewhere goes on to its owner. `tab` is the sidebar's, `now` the wall
     /// clock in ms for double clicks.
-    pub(crate) fn press(
+    pub fn press(
         &mut self,
         (x, y): (f32, f32),
         left: bool,

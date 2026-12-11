@@ -46,6 +46,7 @@ members = [
     "src/app/match_layer",
     "src/app/services_layer",
     "src/app/input_layer",
+    "src/app/presentation_layer",
     "src/asset_tools",
     "crates/gui",
     "crates/wasm-ext/abi",
@@ -86,6 +87,7 @@ default-members = [
     "src/app/match_layer",
     "src/app/services_layer",
     "src/app/input_layer",
+    "src/app/presentation_layer",
     "src/asset_tools",
 ]
 
@@ -127,9 +129,6 @@ app-input-a-c = ["app::input::a", "app::input::b", "app::input::c"]
 app-input-d-z = ["app::input"]
 app-leaf-host = ["app::process_assets_session_tests"]
 app-match-host = ["app::match_runtime"]
-app-presentation = ["app::presentation"]
-app-presentation-instances = ["app::presentation::instances"]
-app-presentation-render = ["app::presentation::render"]
 root = ["web", "entry"]
 
 [package.metadata.test-groups-follow]
@@ -141,14 +140,14 @@ app-match-host = ["vera20k-app-match"]
 
 [features]
 # Browser host support; target selection still controls every platform implementation.
-wasm = ["vera20k-core/wasm", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:console_log", "dep:console_error_panic_hook", "getrandom/wasm_js", "vera20k-i18n/wasm", "vera20k-ui/wasm", "vera20k-audio/wasm", "vera20k-render/wasm", "vera20k-app-leaf/wasm", "vera20k-app-match/wasm", "vera20k-app-services/wasm", "vera20k-app-input/wasm", "vera20k-asset-tools/wasm"]
+wasm = ["vera20k-core/wasm", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:console_log", "dep:console_error_panic_hook", "getrandom/wasm_js", "vera20k-i18n/wasm", "vera20k-ui/wasm", "vera20k-audio/wasm", "vera20k-render/wasm", "vera20k-app-leaf/wasm", "vera20k-app-match/wasm", "vera20k-app-services/wasm", "vera20k-app-input/wasm", "vera20k-app-presentation/wasm", "vera20k-asset-tools/wasm"]
 # Optional browser networking; desktop targets keep their native transport.
 wasm-net = ["wasm", "vera20k-core/wasm-net", "vera20k-app-services/wasm-net"]
 # Browser LAN play over WebRTC; the gateway only coordinates the handshake.
 wasm-lan = ["wasm-net", "vera20k-core/wasm-lan", "vera20k-app-services/wasm-lan"]
 # Browser simulation work on a Web Worker pool. It needs shared Wasm memory, so
 # tools/wasm/build.py --threads builds it with a pinned nightly and its own std.
-wasm-threads = ["wasm", "vera20k-core/wasm-threads", "vera20k-render/wasm-threads", "vera20k-app-leaf/wasm-threads", "vera20k-app-match/wasm-threads", "vera20k-app-services/wasm-threads", "vera20k-app-input/wasm-threads", "dep:wasm-bindgen-rayon", "dep:rayon"]
+wasm-threads = ["wasm", "vera20k-core/wasm-threads", "vera20k-render/wasm-threads", "vera20k-app-leaf/wasm-threads", "vera20k-app-match/wasm-threads", "vera20k-app-services/wasm-threads", "vera20k-app-input/wasm-threads", "vera20k-app-presentation/wasm-threads", "dep:wasm-bindgen-rayon", "dep:rayon"]
 # Development builds carry the Ctrl+Shift dev chord. The release workflow builds
 # with `--no-default-features`, so shipped binaries do not.
 default = ["dev-overlays"]
@@ -166,21 +165,21 @@ ui-fonts = ["vera20k-render/ui-fonts", "vera20k-app-leaf/ui-fonts"]
 # The Ctrl+Shift dev chord: renderer-native diagnostic overlays (grid, heightmap,
 # pathgrid, foot path, fog), the debug pause and quicksave/quickload. Captures
 # rely on it (literal Ctrl+Shift+M/N quicksave/quickload).
-dev-overlays = ["vera20k-core/dev-overlays", "vera20k-app-leaf/dev-overlays", "vera20k-app-match/dev-overlays", "vera20k-app-services/dev-overlays", "vera20k-app-input/dev-overlays"]
+dev-overlays = ["vera20k-core/dev-overlays", "vera20k-app-leaf/dev-overlays", "vera20k-app-match/dev-overlays", "vera20k-app-services/dev-overlays", "vera20k-app-input/dev-overlays", "vera20k-app-presentation/dev-overlays"]
 # Hidden replay-to-video renderer and its CLI. A tool, not a game switch: the
 # default and shipping builds carry none of the encoder, ffmpeg or watermark
 # code. Build it with `cargo build --features video`.
-video = ["vera20k-audio/video", "vera20k-app-leaf/video", "vera20k-app-input/video"]
+video = ["vera20k-audio/video", "vera20k-app-leaf/video", "vera20k-app-input/video", "vera20k-app-presentation/video"]
 # Optional read-only local browser dashboard, absent from default/shipping builds.
-telemetry-dashboard = ["vera20k-core/telemetry", "vera20k-app-leaf/telemetry-dashboard", "vera20k-app-match/telemetry-dashboard", "vera20k-app-services/telemetry-dashboard", "vera20k-app-input/telemetry-dashboard", "dep:sha1"]
+telemetry-dashboard = ["vera20k-core/telemetry", "vera20k-app-leaf/telemetry-dashboard", "vera20k-app-match/telemetry-dashboard", "vera20k-app-services/telemetry-dashboard", "vera20k-app-input/telemetry-dashboard", "vera20k-app-presentation/telemetry-dashboard", "dep:sha1"]
 # Explicit offline trainer and per-unit event hooks. Never enabled by the
 # dashboard alone or the default/shipping feature set.
-debug-tools = ["telemetry-dashboard", "dev-overlays", "vera20k-core/debug-tools", "vera20k-app-leaf/debug-tools", "vera20k-app-match/debug-tools", "vera20k-app-services/debug-tools", "vera20k-app-input/debug-tools"]
+debug-tools = ["telemetry-dashboard", "dev-overlays", "vera20k-core/debug-tools", "vera20k-app-leaf/debug-tools", "vera20k-app-match/debug-tools", "vera20k-app-services/debug-tools", "vera20k-app-input/debug-tools", "vera20k-app-presentation/debug-tools"]
 # Offline performance-recording build: writes a per-frame CSV of every SIM and
 # render phase plus path/process/GPU counters to ./perf/. A tool feature (never
 # shipped, PC-only): the recorder is on for the whole run, with no runtime
 # toggle. Enables the derived timing ledgers it reads.
-perf = ["vera20k-core/telemetry", "vera20k-render/perf", "vera20k-app-leaf/perf", "vera20k-app-match/perf", "vera20k-app-services/perf", "vera20k-app-input/perf"]
+perf = ["vera20k-core/telemetry", "vera20k-render/perf", "vera20k-app-leaf/perf", "vera20k-app-match/perf", "vera20k-app-services/perf", "vera20k-app-input/perf", "vera20k-app-presentation/perf"]
 # Offline nanosecond splits of the AI visit, the state hash and per-cell
 # arrival in `sim-bench --frame-profile` (core's `unit-ai-split`, which adds
 # its telemetry). A tool feature like `perf`: no build ships it.
@@ -196,9 +195,6 @@ tests-app-input-a-c = []
 tests-app-input-d-z = []
 tests-app-leaf-host = []
 tests-app-match-host = []
-tests-app-presentation = []
-tests-app-presentation-instances = []
-tests-app-presentation-render = []
 tests-root = []
 
 [dependencies]
@@ -222,6 +218,8 @@ vera20k-app-match = { path = "src/app/match_layer" }
 vera20k-app-services = { path = "src/app/services_layer" }
 # The client's messages and input layers, split from this crate; re-exported under `app`.
 vera20k-app-input = { path = "src/app/input_layer" }
+# The client's presentation layer, split from this crate; re-exported under `app`.
+vera20k-app-presentation = { path = "src/app/presentation_layer" }
 # The `asset` program's inspection, split from this crate; re-exported as
 # `asset_tools`.
 vera20k-asset-tools = { path = "src/asset_tools" }
@@ -408,6 +406,7 @@ vera20k-app-leaf = { path = "src/app/leaf", features = ["test-support"] }
 vera20k-app-match = { path = "src/app/match_layer", features = ["test-support"] }
 vera20k-app-services = { path = "src/app/services_layer", features = ["test-support"] }
 vera20k-app-input = { path = "src/app/input_layer", features = ["test-support"] }
+vera20k-app-presentation = { path = "src/app/presentation_layer", features = ["test-support"] }
 # wgpu's own naga, with the GLSL ES writer its WebGL2 backend uses, so the
 # browser fallback's shaders are translated in ordinary test runs.
 naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out"] }
@@ -528,6 +527,9 @@ debug = false
 debug = false
 
 [profile.test.package.vera20k-app-input]
+debug = false
+
+[profile.test.package.vera20k-app-presentation]
 debug = false
 
 [profile.test.package.vera20k-asset-tools]

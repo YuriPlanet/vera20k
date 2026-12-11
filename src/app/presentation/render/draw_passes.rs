@@ -1794,7 +1794,7 @@ pub(super) fn dispatch_draw_passes<S>(
 }
 
 /// An unzoomed match's software cursor, over the window's copy of the frame.
-pub(crate) fn draw_software_cursor(
+pub fn draw_software_cursor(
     renderer: &RendererState,
     screen: &GameScreen,
     presentation: &MatchPresentationState,

@@ -34,34 +34,6 @@ fn frame_for(
     crate::app::presentation::frame::PresentationFrame::of_test(&sim, rules)
 }
 
-impl SidebarModel {
-    /// Strip/projection fixtures below supply their admitted identities;
-    /// real Building admission is exercised separately through production.
-    pub(super) fn reconcile_fixture(
-        &mut self,
-        owner: InternedId,
-        candidates: &[Cameo],
-        rows: usize,
-        ares: bool,
-    ) -> CameoReconcile {
-        let additions: Vec<_> = candidates
-            .iter()
-            .filter_map(|item| match item.id {
-                CameoId::Object(id) if item.available => Some(id),
-                _ => None,
-            })
-            .collect();
-        for &type_id in &additions {
-            self.apply_lifecycle_output(
-                &LifecycleOutput::SidebarConstructionOption { owner, type_id },
-                Some(owner),
-                ares,
-            );
-        }
-        self.reconcile_cameos(owner, candidates, rows, &additions, ares)
-    }
-}
-
 fn world(rules: &RuleSet, factories: &[&str]) -> (Simulation, InternedId) {
     let mut sim = Simulation::with_seed(0x6A84_2000);
     sim.intern_rule_type_ids(rules);

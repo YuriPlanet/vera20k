@@ -11,7 +11,7 @@ use crate::sim::superweapon::chrono_screen::ChronoScreenCommand;
 const HANDLE: HandleOwner = HandleOwner::Global(0x00A9F9B8);
 
 #[derive(Default)]
-pub(crate) struct ChronoScreenPresentation {
+pub struct ChronoScreenPresentation {
     renderer: Option<ChronoScreenRenderer>,
     /// Pending native surface copies are consumed by the existing GPU frame.
     capture_prior: bool,
@@ -28,11 +28,11 @@ impl ChronoScreenPresentation {
 
     /// Whether a draw command or surface capture is pending: the next draws
     /// consume them.
-    pub(crate) fn active(&self) -> bool {
+    pub fn active(&self) -> bool {
         self.draw.is_some() || self.capture_prior || self.capture_destination
     }
 
-    pub(crate) fn before_frame(
+    pub fn before_frame(
         &mut self,
         gpu: &crate::render::gpu::GpuContext,
         encoder: &mut wgpu::CommandEncoder,
@@ -158,7 +158,7 @@ fn finish_audio(sfx: &mut SfxPlayer) {
     sfx.set_chrono_screen_active(false);
 }
 
-pub(crate) fn apply(
+pub fn apply(
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &mut crate::app::presentation::world::PresentationMatchMut<'_>,
     process_assets: &crate::app::process_assets::ProcessAssets,
@@ -213,7 +213,7 @@ pub(crate) fn apply(
 /// App teardown has no native saved GPU pointer: discard both snapshots. An
 /// EVA suspend left by Start lifts at RadarClass::AI's next resume
 /// (`0x006539B7`) once the phase reads zero, or at the world's ResetAll.
-pub(crate) fn retire(
+pub fn retire(
     screen: &crate::ui::game_screen::GameScreen,
     match_state: &mut crate::app::presentation::world::PresentationMatchMut<'_>,
     audio: &mut crate::app::audio_runtime::AppAudioRuntime,
@@ -230,7 +230,7 @@ pub(crate) fn retire(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
     use crate::app::audio_runtime::AppAudioRuntime;

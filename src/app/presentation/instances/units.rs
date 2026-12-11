@@ -683,7 +683,7 @@ pub(super) fn body_sort_depth(
 ///
 /// All pieces retain the body's Display parent, including Air and Top objects.
 /// Atlas pages select textures only; they never replace native member order.
-pub(crate) fn build_unit_instances(
+pub fn build_unit_instances(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -1878,7 +1878,7 @@ fn drawn_base_object<'r>(
 /// Otherwise disguise precedes `NoSpawnAlt`, selected from the current
 /// docked slot count at draw time. The serialized override remains solely
 /// the miner dock sub-FSM's UnloadingClass (HORV/CMON) hint.
-pub(crate) fn drawn_model_id<'a>(
+pub fn drawn_model_id<'a>(
     entity: &'a crate::app::presentation::frame::ObjectRecord,
     interner: &'a crate::sim::intern::StringInterner,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,

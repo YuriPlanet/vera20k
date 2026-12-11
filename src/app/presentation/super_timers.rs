@@ -474,7 +474,7 @@ pub(crate) fn cursor_in_view(
 
 /// Consume wheel messages only over the expanded timer ink, before world zoom
 /// or sidebar scrolling. Empty space around the rows stays interactive terrain.
-pub(crate) fn wheel(
+pub fn wheel(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -941,7 +941,7 @@ fn draw_timer_frame(
 
 /// Whether a 0 s Super line's blink flips on the next timer draw
 /// (`0x006D4C75..0x006D4CDF`): its deadline has passed on the same clock.
-pub(crate) fn blink_due(diag: &DiagnosticsState, match_state: PresentationMatch<'_>) -> bool {
+pub fn blink_due(diag: &DiagnosticsState, match_state: PresentationMatch<'_>) -> bool {
     match_state
         .match_presentation
         .super_timers()

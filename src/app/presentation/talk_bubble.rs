@@ -5,14 +5,14 @@
 use crate::sim::timer::CdTimer;
 
 #[derive(Debug, Default)]
-pub(crate) struct TalkBubble {
+pub struct TalkBubble {
     actor: Option<u64>,
     value: i32,
     timer: CdTimer,
 }
 
 impl TalkBubble {
-    pub(crate) fn set(&mut self, actor: Option<u64>, value: i32, duration: i32, wall_ms: u64) {
+    pub fn set(&mut self, actor: Option<u64>, value: i32, duration: i32, wall_ms: u64) {
         //70F126/12A tests nonzero, not positivity. A negative value still
         //replaces the old bubble and reveals; only DrawExtras rejects it.
         self.actor = actor.filter(|_| value != 0);
@@ -29,7 +29,7 @@ impl TalkBubble {
 
     /// Whether DrawExtras (6F5E8D) draws the bubble over its actor at
     /// `wall_ms`: a positive value whose wall-clock timer still runs.
-    pub(crate) fn shown(&self, wall_ms: u64) -> bool {
+    pub fn shown(&self, wall_ms: u64) -> bool {
         self.actor.is_some()
             && self.value > 0
             && self.timer.remaining(((wall_ms as u32) >> 4) as i32) > 0

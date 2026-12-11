@@ -21,11 +21,10 @@ pub(crate) use vera20k_app_input::app::input::{
 };
 pub(crate) use vera20k_app_leaf::app::input::{hotkeys, sidebar_eva};
 
-// Presentation-layer input modules
-pub(crate) mod chrome_input;
-pub(crate) mod layout_edit;
-pub(crate) mod superweapon_cameo;
-pub(crate) mod tooltips;
+// Presentation-layer input modules (re-exported from `vera20k-app-presentation`)
+pub(crate) use vera20k_app_presentation::app::input::{
+    chrome_input, layout_edit, superweapon_cameo, tooltips,
+};
 
 // Menus-layer input modules
 pub(crate) mod abort;

@@ -123,13 +123,13 @@ pub(crate) struct Target {
     per_pixel: [f32; 2],
 }
 
-pub(crate) fn active(presentation: &MatchPresentationState) -> bool {
+pub fn active(presentation: &MatchPresentationState) -> bool {
     presentation.sidebar().layout_edit().is_some()
 }
 
 /// The Edit Layout key: turn the mode on, or leave it without saving. It
 /// exists in a match only.
-pub(crate) fn toggle(
+pub fn toggle(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -188,7 +188,7 @@ pub(crate) fn toggle(
 
 /// Turn the mode on, for the key or Options' Edit Layout button. A match only,
 /// and a mode already on stays as it is.
-pub(crate) fn start(
+pub fn start(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -235,7 +235,7 @@ pub(crate) fn start(
 }
 
 /// Esc while the mode is on: leave it without saving.
-pub(crate) fn cancel(
+pub fn cancel(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -724,7 +724,7 @@ fn pressed_button(presentation: &MatchPresentationState) -> Option<EditButton> {
 
 /// A left press on a button holds it; one elsewhere grabs the topmost part
 /// under the cursor. Letting go over the held button runs it.
-pub(crate) fn mouse(
+pub fn mouse(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -823,7 +823,7 @@ pub(crate) fn mouse(
 }
 
 /// A grabbed part follows the cursor.
-pub(crate) fn cursor_moved(
+pub fn cursor_moved(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -1115,7 +1115,7 @@ fn draw_pieces(
     (boxes, sides, hud.glyphs().copied().collect())
 }
 
-#[cfg(all(test, tests_app_input_d_z))]
+#[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
     use crate::rules::ini_parser::IniFile;

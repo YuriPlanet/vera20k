@@ -32,56 +32,56 @@ use crate::ui::game_screen::GameScreen;
 
 /// Narrow read-only shell/frontend facts consumed by `Layer::Presentation`.
 #[derive(Clone, Copy)]
-pub(crate) struct PresentationFrontend<'a> {
-    pub(crate) screen: &'a GameScreen,
-    pub(crate) rules_source: RulesSource,
-    pub(crate) scroll_text: bool,
-    pub(crate) replays_playing: bool,
-    pub(crate) keyboard_dialog_open: bool,
+pub struct PresentationFrontend<'a> {
+    pub screen: &'a GameScreen,
+    pub rules_source: RulesSource,
+    pub scroll_text: bool,
+    pub replays_playing: bool,
+    pub keyboard_dialog_open: bool,
 }
 
 /// Plain scalar match flags projected from `Layer::Entry` (`MatchState` + `MatchMenusState`)
 /// for `Layer::Presentation` without naming `MatchState` or `Layer::Menus`.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PresentationMatchFlags {
-    pub(crate) sandbox_full_visibility: bool,
-    pub(crate) debug_pause: bool,
-    pub(crate) spectate_hold: bool,
-    pub(crate) spectate_pause: bool,
-    pub(crate) menu_open: bool,
-    pub(crate) surrender_menu_open: bool,
-    pub(crate) has_scenario_exit: bool,
-    pub(crate) scenario_exit_verdict: Option<crate::sim::house_state::HouseOutcomeKind>,
+pub struct PresentationMatchFlags {
+    pub sandbox_full_visibility: bool,
+    pub debug_pause: bool,
+    pub spectate_hold: bool,
+    pub spectate_pause: bool,
+    pub menu_open: bool,
+    pub surrender_menu_open: bool,
+    pub has_scenario_exit: bool,
+    pub scenario_exit_verdict: Option<crate::sim::house_state::HouseOutcomeKind>,
 }
 
 /// Shared read-only view of disjoint lower-layer match owners for `Layer::Presentation`.
 #[derive(Clone, Copy)]
-pub(crate) struct PresentationMatch<'a> {
-    pub(crate) session: &'a MatchSession,
-    pub(crate) sim_runtime: &'a SimHost,
-    pub(crate) input: &'a MatchInputState,
-    pub(crate) messages: &'a MatchMessagesState,
-    pub(crate) match_presentation: &'a MatchPresentationState,
-    pub(crate) match_diagnostics: &'a MatchDiagnosticsState,
-    pub(crate) live_network: Option<&'a LiveCommandSession>,
-    pub(crate) ui_modules: Option<&'a UiModules>,
-    pub(crate) flags: PresentationMatchFlags,
+pub struct PresentationMatch<'a> {
+    pub session: &'a MatchSession,
+    pub sim_runtime: &'a SimHost,
+    pub input: &'a MatchInputState,
+    pub messages: &'a MatchMessagesState,
+    pub match_presentation: &'a MatchPresentationState,
+    pub match_diagnostics: &'a MatchDiagnosticsState,
+    pub live_network: Option<&'a LiveCommandSession>,
+    pub ui_modules: Option<&'a UiModules>,
+    pub flags: PresentationMatchFlags,
 }
 
 /// Disjoint mutable borrow bundle of lower-layer match owners for `Layer::Presentation`.
-pub(crate) struct PresentationMatchMut<'a> {
-    pub(crate) startup: &'a MatchStartup,
-    pub(crate) session: &'a MatchSession,
-    pub(crate) sim_runtime: &'a mut SimHost,
-    pub(crate) input: &'a mut MatchInputState,
-    pub(crate) messages: &'a mut MatchMessagesState,
-    pub(crate) match_presentation: &'a mut MatchPresentationState,
-    pub(crate) match_audio: &'a mut MatchAudioState,
-    pub(crate) match_diagnostics: &'a mut MatchDiagnosticsState,
-    pub(crate) live_network: Option<&'a LiveCommandSession>,
-    pub(crate) ui_modules: &'a mut Option<UiModules>,
-    pub(crate) scenario_elapsed_clock: &'a mut ScenarioElapsedClock,
-    pub(crate) flags: PresentationMatchFlags,
+pub struct PresentationMatchMut<'a> {
+    pub startup: &'a MatchStartup,
+    pub session: &'a MatchSession,
+    pub sim_runtime: &'a mut SimHost,
+    pub input: &'a mut MatchInputState,
+    pub messages: &'a mut MatchMessagesState,
+    pub match_presentation: &'a mut MatchPresentationState,
+    pub match_audio: &'a mut MatchAudioState,
+    pub match_diagnostics: &'a mut MatchDiagnosticsState,
+    pub live_network: Option<&'a LiveCommandSession>,
+    pub ui_modules: &'a mut Option<UiModules>,
+    pub scenario_elapsed_clock: &'a mut ScenarioElapsedClock,
+    pub flags: PresentationMatchFlags,
 }
 
 impl<'a> PresentationMatch<'a> {
@@ -93,7 +93,7 @@ impl<'a> PresentationMatch<'a> {
         self.flags.menu_open
     }
 
-    pub(crate) fn surrender_menu_open(&self) -> bool {
+    pub fn surrender_menu_open(&self) -> bool {
         self.flags.surrender_menu_open
     }
 
@@ -300,7 +300,7 @@ impl<'a> PresentationMatch<'a> {
         )
     }
 
-    pub(crate) fn radar_cursor_snapshot(
+    pub fn radar_cursor_snapshot(
         &self,
         platform: &PlatformState,
         renderer: &RendererState,
@@ -352,7 +352,7 @@ impl<'a> PresentationMatch<'a> {
         }
     }
 
-    pub(crate) fn cursor_presentation_facts(
+    pub fn cursor_presentation_facts(
         self,
         platform: &PlatformState,
         renderer: &RendererState,
@@ -426,7 +426,7 @@ impl<'a> PresentationMatch<'a> {
     }
 
     #[allow(clippy::too_many_arguments, reason = "presentation helper forwards caller arguments")]
-    pub(crate) fn current_cursor_feedback_kind(
+    pub fn current_cursor_feedback_kind(
         &self,
         platform: &PlatformState,
         config: &crate::app::config::Config,
@@ -453,7 +453,7 @@ impl<'a> PresentationMatch<'a> {
         )
     }
 
-    pub(crate) fn cursor_targets(
+    pub fn cursor_targets(
         &self,
         config: &crate::app::config::Config,
         rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -740,7 +740,7 @@ impl<'a> PresentationMatchMut<'a> {
     }
 
     #[allow(clippy::too_many_arguments, reason = "presentation coordinator forwards caller arguments")]
-    pub(crate) fn apply_lock_effect(
+    pub fn apply_lock_effect(
         &mut self,
         platform: &PlatformState,
         renderer: &RendererState,
@@ -777,7 +777,7 @@ impl<'a> PresentationMatchMut<'a> {
     }
 
     #[allow(clippy::too_many_arguments, reason = "presentation coordinator forwards caller arguments")]
-    pub(crate) fn apply_pause_service(
+    pub fn apply_pause_service(
         &mut self,
         platform: &PlatformState,
         renderer: &RendererState,
@@ -847,7 +847,7 @@ impl<'a> PresentationMatchMut<'a> {
     }
 
     #[allow(clippy::too_many_arguments, reason = "presentation helper forwards caller arguments")]
-    pub(crate) fn centre_view_from_minimap_cursor(
+    pub fn centre_view_from_minimap_cursor(
         &mut self,
         platform: &PlatformState,
         renderer: &mut RendererState,

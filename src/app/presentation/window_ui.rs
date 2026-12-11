@@ -90,7 +90,7 @@ pub(crate) fn battlefield_raster(
 /// The raster for a dialog drawn over the battlefield at frame pixels with
 /// its camera at the origin: the Surrender box and the
 /// software cursor over an active-game menu.
-pub(crate) fn dialog_raster(
+pub fn dialog_raster(
     renderer: &RendererState,
     screen: &GameScreen,
     input: &MatchInputState,
@@ -105,7 +105,7 @@ pub(crate) fn dialog_raster(
 /// (`sidebar`, copied into the frame at that size) or the frame's: a menu
 /// pixel at the window pixel it shows on. `None` outside a match, where
 /// menus paint at the window's size, or where that is the pixel itself.
-pub(crate) fn shell_raster(
+pub fn shell_raster(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -153,7 +153,7 @@ fn window_rect(raster: TextRaster, (x, y, width, height): (u32, u32, u32, u32)) 
 }
 
 /// Draw the battlefield UI, surrender text and software cursor over the composed frame.
-pub(crate) fn draw_battlefield(
+pub fn draw_battlefield(
     platform: &PlatformState,
     renderer: &mut RendererState,
     screen: &GameScreen,
@@ -250,7 +250,7 @@ pub(crate) fn draw_battlefield(
 
 /// The frame's rect in the window, where a zoomed match shows it; the
 /// window itself without a zoom.
-pub(crate) fn frame_rect(
+pub fn frame_rect(
     renderer: &RendererState,
     screen: &GameScreen,
     input: &MatchInputState,

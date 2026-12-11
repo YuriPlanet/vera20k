@@ -76,7 +76,7 @@ pub(crate) fn write(
 
 /// A new match's layouts: the mod's file as the loader parsed it, and the
 /// player's own from the VERA20k folder.
-pub(crate) fn install(
+pub fn install(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     match_state: &mut PresentationMatchMut<'_>,

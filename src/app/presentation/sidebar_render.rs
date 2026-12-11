@@ -40,7 +40,7 @@ use crate::ui::game_screen::GameScreen;
 
 /// Return the one retained sidebar projection. Reading it never advances
 /// credits, clears targeting, or clamps scroll state.
-pub(crate) fn current_sidebar_view(presentation: &MatchPresentationState) -> Option<&SidebarView> {
+pub fn current_sidebar_view(presentation: &MatchPresentationState) -> Option<&SidebarView> {
     presentation.sidebar().projection().view()
 }
 
@@ -72,7 +72,7 @@ pub(crate) fn current_sidebar_layout(
 /// The money the credits counter counts toward: `CreditsClass::AI @
 /// 0x004A2600` reads the player's Available_Money and shows a balance at or
 /// below zero as 0 (`0x004A2687..0x004A2698`).
-pub(crate) fn counter_credits(sim: &crate::sim::world::Simulation, owner: &str) -> i32 {
+pub fn counter_credits(sim: &crate::sim::world::Simulation, owner: &str) -> i32 {
     production::credits_for_owner(sim, owner).max(0)
 }
 
@@ -85,7 +85,7 @@ pub(crate) fn counter_credits(sim: &crate::sim::world::Simulation, owner: &str) 
 /// ends with. Residual: Input runs before Logic (Main_Tick 0x0055D8AB), so
 /// gamemd counts toward the balance one frame older; the counter starts
 /// moving one frame later there, which a player cannot see.
-pub(crate) fn advance_sidebar_credits(
+pub fn advance_sidebar_credits(
     match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
@@ -182,7 +182,7 @@ fn apply_cameo_transitions(
 /// transitions, never from a view consumer. It derives the simulation's
 /// inputs afresh, so a transition that wrote the world outside a frame needs
 /// no revision of its own.
-pub(crate) fn refresh_sidebar_projection(
+pub fn refresh_sidebar_projection(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -214,7 +214,7 @@ pub(crate) fn refresh_sidebar_projection(
 /// The frame pass's republish on every unlocked presentation pass: the same
 /// refresh, reusing the simulation inputs kept for the world's revision
 /// ([`crate::app::sidebar_projection::SidebarSimInputs`]).
-pub(crate) fn republish_sidebar_projection(
+pub fn republish_sidebar_projection(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -1107,7 +1107,7 @@ fn build_view(
 /// RepaintForRemovedObject 6A5F20, RepaintSidebar 6A60A0 and
 /// RepaintSidebarFor2Frames 6A60E0 only set redraw flags and RedrawUntilFrame;
 /// VERA draws the sidebar every frame, so they have no port.
-pub(crate) fn refresh_sidebar_cameo_draw_state(match_state: &mut PresentationMatchMut<'_>) {
+pub fn refresh_sidebar_cameo_draw_state(match_state: &mut PresentationMatchMut<'_>) {
     let Some(owner_name) = preferred_local_owner_name(&match_state.sim_runtime) else {
         return;
     };
@@ -1261,7 +1261,7 @@ pub(crate) fn is_cursor_over_radar_gadget(
         .contains(x, y)
 }
 
-pub(crate) fn is_cursor_over_minimap(
+pub fn is_cursor_over_minimap(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -1291,7 +1291,7 @@ pub(crate) fn is_cursor_over_minimap(
     minimap.contains_screen_point_in_rect(x, y, rect.x, rect.y, rect.w, rect.h)
 }
 
-pub(crate) fn minimap_camera_target(
+pub fn minimap_camera_target(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -1381,7 +1381,7 @@ pub(crate) fn minimap_input_target(
         )
 }
 
-pub(crate) fn minimap_object_click_position(
+pub fn minimap_object_click_position(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -1568,7 +1568,7 @@ fn sidebar_cursor_centre(
 
 /// The radar aperture in the sidebar's layout space. Input regions take it in
 /// frame pixels through [`crate::ui::sidebar::SidebarFrame::rect_to_frame`].
-pub(crate) fn active_minimap_screen_rect(
+pub fn active_minimap_screen_rect(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -1667,7 +1667,7 @@ pub(crate) fn prepare_smooth_sidebar(
 /// the sidebar draws: a side without a retained Side sidebar configuration
 /// draws the stock sidebar. Before a set exists, the game's Ares switch
 /// (`RuleSet::ares`) decides.
-pub(crate) fn current_sidebar_theme(
+pub fn current_sidebar_theme(
     match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> crate::render::sidebar_chrome::SidebarTheme {
@@ -1684,7 +1684,7 @@ pub(crate) fn current_sidebar_theme(
 /// When Ares plays in the game (`RuleSet::ares`), the active native
 /// Scenario.Side owns Ares MIX selection. Otherwise the retail sandbox retains
 /// its development owner switch. Neither path rewrites House identity.
-pub(crate) fn current_sidebar_side(
+pub fn current_sidebar_side(
     sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> i32 {
@@ -1702,7 +1702,7 @@ pub(crate) fn current_sidebar_side(
 /// Original68781F/534FA0 and Ares1002FA00 consume the installed Scenario.Side
 /// when Ares plays in the game (`ares`, `RuleSet::ares`); the ordinary sandbox
 /// retains its existing live-owner development switch.
-pub(crate) fn project_sidebar_side(
+pub fn project_sidebar_side(
     simulation: Option<&crate::sim::world::Simulation>,
     owner: Option<&str>,
     ares: bool,
@@ -1735,7 +1735,7 @@ fn current_sidebar_resolution<'a>(
     current_sidebar_resolution_parts(&match_state.sim_runtime, &match_state.match_presentation, rules)
 }
 
-pub(crate) fn current_sidebar_chrome<'a>(
+pub fn current_sidebar_chrome<'a>(
     match_state: PresentationMatch<'a>,
     rules: Option<&'a crate::rules::ruleset::RuleSet>,
 ) -> Option<&'a crate::render::sidebar_chrome::SidebarChromeAtlas> {

@@ -51,7 +51,7 @@ fn cost_to_tint(cost: u8) -> [f32; 3] {
 /// Resolve which SpeedType the terrain cost overlay should display.
 ///
 /// Priority: manual override → first selected entity's locomotor → Track default.
-pub(crate) fn resolve_debug_speed_type(
+pub fn resolve_debug_speed_type(
     overlays: &DebugOverlays,
     sim_runtime: &SimHost,
 ) -> SpeedType {
@@ -67,7 +67,7 @@ pub(crate) fn selected_speed_type(sim_runtime: &SimHost) -> SpeedType {
 /// One cell's land row for `speed_type`, the whole-percent speed
 /// `Can_Enter_Cell` reads. A missing row shows as 0: gamemd's table for an
 /// unauthored land type is zero-filled.
-pub(crate) fn land_row(cell: &ResolvedTerrainCell, speed_type: SpeedType) -> u8 {
+pub fn land_row(cell: &ResolvedTerrainCell, speed_type: SpeedType) -> u8 {
     cell.speed_costs
         .cost_for_speed_type(speed_type)
         // Debug palette alone quantizes its label; gameplay keeps the bits.
@@ -760,7 +760,7 @@ pub(crate) fn build_foot_path_overlay_instances(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
 

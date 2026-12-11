@@ -26,16 +26,16 @@ use crate::ui::game_screen::GameScreen;
 
 /// The verdict in the last battlefield picture handed off for presentation.
 #[derive(Default)]
-pub(crate) struct OutcomeBannerPresentation {
+pub struct OutcomeBannerPresentation {
     last_presented: Option<HouseOutcomeKind>,
 }
 
 impl OutcomeBannerPresentation {
-    pub(crate) fn record_presented(&mut self, verdict: Option<HouseOutcomeKind>) {
+    pub fn record_presented(&mut self, verdict: Option<HouseOutcomeKind>) {
         self.last_presented = verdict;
     }
 
-    pub(crate) fn hold_on_exit(
+    pub fn hold_on_exit(
         &self,
         verdict: HouseOutcomeKind,
         custom_banner: bool,
@@ -54,13 +54,13 @@ impl OutcomeBannerPresentation {
 /// viewport instead of being cropped by it. One picture per outcome, built
 /// once per match; a country that names neither half answers `None` and the
 /// retail banner stays.
-pub(crate) struct EndGameBanner {
+pub struct EndGameBanner {
     victory: Option<OutcomeBannerArt>,
     defeat: Option<OutcomeBannerArt>,
 }
 
 impl EndGameBanner {
-    pub(crate) fn build(
+    pub fn build(
         gpu: &GpuContext,
         batch: &BatchRenderer,
         assets: &AssetManager,
@@ -186,7 +186,7 @@ fn result_view(kind: HouseOutcomeKind, campaign: bool) -> (usize, &'static str) 
     }
 }
 
-pub(crate) fn visible_verdict(match_state: PresentationMatch<'_>) -> Option<HouseOutcomeKind> {
+pub fn visible_verdict(match_state: PresentationMatch<'_>) -> Option<HouseOutcomeKind> {
     if match_state
         .sim_runtime
         .presentation()

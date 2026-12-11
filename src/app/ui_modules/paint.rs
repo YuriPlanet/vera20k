@@ -448,7 +448,7 @@ fn node_part(
 /// frames the shown animations show on the interface's clock as the pass
 /// set it (`UiModules::art_phase`), so a picture that stands still draws
 /// again when one of them steps.
-pub(crate) fn layers_key(gui: &Gui, ui: &UiModules) -> ((usize, u64), u64, u64, u64) {
+pub fn layers_key(gui: &Gui, ui: &UiModules) -> ((usize, u64), u64, u64, u64) {
     let phase = ui.art_phase(gui);
     (layers_revision(gui), ui.tree.looks(), ui.status.revision(), phase)
 }
@@ -564,7 +564,7 @@ pub(crate) fn draw<'a>(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
     use crate::app::ui_modules::Source;

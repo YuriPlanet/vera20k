@@ -13,7 +13,7 @@ use crate::app::renderer_state::RendererState;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::command_bar::{CommandBarLayout, spacer_pieces};
 
-pub(crate) fn layout_and_slots(
+pub fn layout_and_slots(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,

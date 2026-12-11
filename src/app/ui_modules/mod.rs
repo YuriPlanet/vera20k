@@ -69,7 +69,7 @@
 pub(crate) mod field;
 pub(crate) mod host;
 pub(crate) mod local;
-pub(crate) mod paint;
+pub mod paint;
 pub(crate) mod reads;
 pub(crate) mod status;
 pub(crate) mod storage;
@@ -112,18 +112,18 @@ use crate::app::ui_sound::{UiSounds, play_ui_sounds};
 pub(crate) use crate::sim::ext_modules::client_reads::Viewer;
 
 /// Narrow disjoint context for running client extension modules (`ui.wasm`).
-pub(crate) struct UiModuleCtx<'a> {
-    pub(crate) platform: &'a PlatformState,
-    pub(crate) config: &'a Config,
-    pub(crate) renderer: &'a RendererState,
-    pub(crate) diag: &'a DiagnosticsState,
-    pub(crate) frontend: PresentationFrontend<'a>,
-    pub(crate) match_state: PresentationMatchMut<'a>,
-    pub(crate) shell_rules: &'a ShellRules,
-    pub(crate) process_assets: &'a ProcessAssets,
-    pub(crate) strings: &'a Strings,
-    pub(crate) sfx_player: &'a mut Option<SfxPlayer>,
-    pub(crate) settings: &'a RetailOptionsProfile,
+pub struct UiModuleCtx<'a> {
+    pub platform: &'a PlatformState,
+    pub config: &'a Config,
+    pub renderer: &'a RendererState,
+    pub diag: &'a DiagnosticsState,
+    pub frontend: PresentationFrontend<'a>,
+    pub match_state: PresentationMatchMut<'a>,
+    pub shell_rules: &'a ShellRules,
+    pub process_assets: &'a ProcessAssets,
+    pub strings: &'a Strings,
+    pub sfx_player: &'a mut Option<SfxPlayer>,
+    pub settings: &'a RetailOptionsProfile,
 }
 
 /// Module log lines shown in the console per module and render frame; the
@@ -136,7 +136,7 @@ const MAP_LAYOUT_PREFIX: &str = "VeraUI";
 /// What the loader read for the match's client modules, before the world is
 /// installed: the bytes, the map's `[VeraUI]` sections and its storage key.
 #[derive(Default)]
-pub(crate) struct UiModuleSources {
+pub struct UiModuleSources {
     pub mod_module: Option<Arc<[u8]>>,
     pub map_module: Option<Vec<u8>>,
     /// The map's `[VeraUI]` and `[VeraUI.<part>]` sections, if any.
@@ -158,7 +158,7 @@ impl UiModuleSources {
     /// (`[VeraWasmUIPack]`). A client module is presentation only, so one
     /// that cannot be read is left out with a notice instead of stopping
     /// the match.
-    pub(crate) fn read(
+    pub fn read(
         assets: &crate::assets::asset_manager::AssetManager,
         map: &IniFile,
         map_source: &crate::map::source::LoadedMapSource,
@@ -205,7 +205,7 @@ impl UiModuleSources {
     /// ([`crate::map::source::reread_saved_map_ini`]; a save does not carry
     /// the map's INI). A map file that is gone or changed leaves the map's
     /// parts out, logged; the mod's module still loads.
-    pub(crate) fn read_restored(
+    pub fn read_restored(
         assets: &crate::assets::asset_manager::AssetManager,
         map_source: &crate::map::source::LoadedMapSource,
         ra2_dir: Option<&std::path::Path>,
@@ -279,7 +279,7 @@ struct Slot {
 }
 
 /// The match's loaded client modules and their per-match state.
-pub(crate) struct UiModules {
+pub struct UiModules {
     /// Mod first, then map (RFC section 5's source order).
     slots: Vec<Slot>,
     /// The mod's `[VeraWasm] MapUI=`.
@@ -331,7 +331,7 @@ impl UiModules {
     /// Forget the pictures, drawn on a device that is gone: the nodes name
     /// them again on the next paint (`App::recover_graphics`).
     #[cfg(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"))]
-    pub(crate) fn forget_art(&mut self) {
+    pub fn forget_art(&mut self) {
         self.art = Default::default();
         self.pictures.forget();
     }
@@ -657,7 +657,7 @@ fn local_inputs(ctx: &UiModuleCtx<'_>) -> LocalInputs {
 /// match, `match_runtime::restore::commit_prepared_load` for a restored
 /// save): the mod's `ui.wasm`, then the map's under `[VeraWasm] MapUI=`, the
 /// map's `[VeraUI]` parts, then `client_init` for each module.
-pub(crate) fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSources) {
+pub fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModuleSources) {
     drop_modules(
         ctx.match_state.ui_modules,
         ctx.match_state.sim_runtime,
@@ -811,7 +811,7 @@ pub(crate) fn install(ctx: &mut UiModuleCtx<'_>, mod_key: &str, sources: UiModul
 /// `[VeraUI]` parts off the match's `Gui`: a new scenario or a restored save
 /// (`reset_scenario_exit_runtime`) and [`install`]. A load in the middle of
 /// a match keeps that `Gui`, so the nodes would outlive their modules.
-pub(crate) fn drop_modules(
+pub fn drop_modules(
     ui_modules: &mut Option<UiModules>,
     sim_runtime: &SimHost,
     match_presentation: &mut MatchPresentationState,
@@ -842,7 +842,7 @@ fn storage_root(config: &Config) -> PathBuf {
 /// Takes the simulation's client outbox at a frame's tail and keeps it for
 /// the next render frame; during catch-up, or without client modules, it is
 /// dropped (RFC 11: notifications are suspended while catching up).
-pub(crate) fn collect_sim_outbox(match_state: &mut PresentationMatchMut<'_>) {
+pub fn collect_sim_outbox(match_state: &mut PresentationMatchMut<'_>) {
     if match_state
         .ui_modules
         .as_ref()
@@ -868,7 +868,7 @@ pub(crate) fn collect_sim_outbox(match_state: &mut PresentationMatchMut<'_>) {
 /// "Frame order"). Nothing without modules or outside the battlefield.
 /// Returns any `[VeraUI]` map button commands clicked this frame for the
 /// `Layer::Entry` frame loop to run.
-pub(crate) fn render_frame(
+pub fn render_frame(
     ctx: &mut UiModuleCtx<'_>,
 ) -> Vec<crate::app::presentation::layout_parts::ButtonCommand> {
     if ctx.match_state.ui_modules.is_none() || *ctx.frontend.screen != GameScreen::InGame {
@@ -1065,7 +1065,7 @@ fn apply_effects(ctx: &mut UiModuleCtx<'_>, effects: LocalEffects) {
 }
 
 /// Pointer motion over the match, before the game sees it.
-pub(crate) fn pointer_moved(
+pub fn pointer_moved(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -1098,7 +1098,7 @@ pub(crate) fn pointer_moved(
 /// True: the tree took it (a clickable node, a `Dismiss`, a captured map
 /// click), and the game must not see it; a consumed press's release is
 /// taken too.
-pub(crate) fn pointer_button(
+pub fn pointer_button(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -1153,7 +1153,7 @@ pub(crate) fn pointer_button(
 
 /// Esc in the match, before the game's own: true when it dismissed a
 /// module's node (`Dismiss`).
-pub(crate) fn key_escape(
+pub fn key_escape(
     ui_modules: &mut Option<UiModules>,
     match_presentation: &MatchPresentationState,
 ) -> bool {
@@ -1168,7 +1168,7 @@ pub(crate) fn key_escape(
 /// binding_logical_key`) and `modifiers` theirs, so a module hotkey reads the
 /// key word a game binding would (`virtual key | Shift 0x100 | Ctrl 0x200 |
 /// Alt 0x400`). True when a module hotkey fired.
-pub(crate) fn key_unused(
+pub fn key_unused(
     ui_modules: &mut Option<UiModules>,
     key: &winit::keyboard::Key,
     location: winit::keyboard::KeyLocation,
@@ -1186,13 +1186,13 @@ pub(crate) fn key_unused(
 
 /// Tells the modules' hotkeys which keys the game's bindings hold: at the
 /// match's start and whenever the player rebinds (game hotkeys win, RFC 10).
-pub(crate) fn rebind_game_keys(ui_modules: &mut Option<UiModules>, input: &MatchInputState) {
+pub fn rebind_game_keys(ui_modules: &mut Option<UiModules>, input: &MatchInputState) {
     if let Some(ui) = ui_modules.as_mut() {
         ui.local.set_game_keys(input.hotkey_bindings.bound_keys());
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
     #[test]

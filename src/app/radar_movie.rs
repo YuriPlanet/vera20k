@@ -99,7 +99,7 @@ fn activity(platform: &PlatformState, session: SessionMode, menu_open: bool) -> 
     }
 }
 
-pub(crate) fn sync_activity(
+pub fn sync_activity(
     platform: &PlatformState,
     session: SessionMode,
     menu_open: bool,
@@ -120,14 +120,14 @@ struct QueuedMovie {
 /// Match-scoped media resources. VecDeque preserves the native FIFO without
 /// the old vector's capacity limit/growth policy affecting admission.
 #[derive(Default)]
-pub(crate) struct RadarMovies {
+pub struct RadarMovies {
     queue: VecDeque<QueuedMovie>,
     playing: Option<MoviePlayback>,
     /// This FIFO's actual684060 credit, independent of other pause callers.
     scenario_hold: bool,
 }
 impl RadarMovies {
-    pub(crate) const fn scenario_hold(&self) -> bool {
+    pub const fn scenario_hold(&self) -> bool {
         self.scenario_hold
     }
 
@@ -161,7 +161,7 @@ impl RadarMovies {
 
 /// Request5BF390: campaign world, fixed catalogue ordinal, unlock progress
 /// before the asset check, source-preserving YR media resolution, then append.
-pub(crate) fn enqueue(
+pub fn enqueue(
     match_state: &mut PresentationMatchMut<'_>,
     settings: &mut crate::app::persistence::options_profile::RetailOptionsProfile,
     process_assets: &ProcessAssets,
@@ -256,7 +256,7 @@ pub(crate) fn enqueue_file(
 /// Whether the retail aperture still owes the player a clip: one is queued or
 /// running. A caller that adds its own clips waits for this to clear so it
 /// never stacks behind a transmission.
-pub(crate) fn has_pending(presentation: &MatchPresentationState) -> bool {
+pub fn has_pending(presentation: &MatchPresentationState) -> bool {
     !presentation.radar().radar_movies().queue.is_empty()
 }
 
@@ -276,7 +276,7 @@ fn reconcile_pause_clock(
 
 /// Service outside the simulation gate. Only actual sidebar draws advance the
 /// housing timer; media and its pause must remain live when117 stops simulation.
-pub(crate) fn service(
+pub fn service(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -574,7 +574,7 @@ pub(super) fn apply_prelude_audio(
 }
 
 /// `RadarClass::AI`'s pass outside mode 4.
-pub(crate) fn resume_eva_outside_prelude(audio: &mut AppAudioRuntime) {
+pub fn resume_eva_outside_prelude(audio: &mut AppAudioRuntime) {
     if let Some(sfx) = audio.sfx_player.as_mut() {
         sfx.resume_eva_unless_chrono_screen();
     }
@@ -828,7 +828,7 @@ fn apply_detail_floor(
 /// and leaves the radar's Mode, MovieStage, EVA suspend and movie pause. A
 /// load that fails keeps the match, and the radar winds down on its own
 /// passes (`wind_down_retired`); one that succeeds retires the rest.
-pub(crate) fn retire_for_load(
+pub fn retire_for_load(
     presentation: &mut MatchPresentationState,
     audio: &mut AppAudioRuntime,
     wall_ms: u64,
@@ -842,7 +842,7 @@ pub(crate) fn retire_for_load(
 ///5BF450 runs before abort/victory/defeat fades, scene replacement and a
 ///load's world replacement; no radar pass follows it there, so the radar's
 ///own wind-down runs here too. Repeated callers must be harmless.
-pub(crate) fn retire(
+pub fn retire(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -894,7 +894,7 @@ pub(crate) fn retire(
 /// a pausing clip (action 117) loads paused and nothing in the match lifts
 /// it. A stage still waiting for its clip ends through that arm a few passes
 /// after the load, which lifts it in native too; VERA lifts it at the load.
-pub(crate) fn release_saved_scenario_hold(
+pub fn release_saved_scenario_hold(
     sim: &mut crate::sim::world::Simulation,
     held: bool,
 ) -> Vec<crate::sim::trigger_runtime::TriggerEffect> {
@@ -905,7 +905,7 @@ pub(crate) fn release_saved_scenario_hold(
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
     use crate::sim::replay::{ReplayHeader, ReplayLog};

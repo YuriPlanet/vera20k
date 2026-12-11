@@ -99,14 +99,14 @@ const TIP_DRAW_PAD: [f32; 2] = [8.0, 4.0];
 /// `0x00479024..0x00479029`: text starts at x+4/y+2, not x+2/y+4.
 pub(crate) const TIP_TEXT_INSET: [f32; 2] = [4.0, 2.0];
 
-pub(crate) fn now_ms(diag: &DiagnosticsState, match_state: PresentationMatch<'_>) -> u64 {
+pub fn now_ms(diag: &DiagnosticsState, match_state: PresentationMatch<'_>) -> u64 {
     match_state
         .match_diagnostics
         .presentation_now_ms(diag, match_state.sim_runtime)
 }
 
 /// CursorMoved feed (all screens).
-pub(crate) fn on_mouse_move(
+pub fn on_mouse_move(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -189,14 +189,14 @@ impl TextDemand {
 }
 
 /// MouseInput feed — ANY button, press or release, kills tip + timer.
-pub(crate) fn on_button_event(diag: &DiagnosticsState, match_state: &mut PresentationMatchMut<'_>) {
+pub fn on_button_event(diag: &DiagnosticsState, match_state: &mut PresentationMatchMut<'_>) {
     let now = now_ms(diag, match_state.as_view());
     match_state.match_presentation.tooltips_mut().on_button(now);
 }
 
 /// Per-frame update: refresh regions for the live in-game surface, then pump
 /// the delayed-tooltip timer.
-pub(crate) fn update(
+pub fn update(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -602,7 +602,7 @@ fn tactical_tip_at_cursor(
     )
 }
 
-pub(crate) fn answer_kept_tactical_tip(
+pub fn answer_kept_tactical_tip(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -1310,7 +1310,7 @@ pub(crate) fn size_tip_box(
     (layout, [box_w, box_h])
 }
 
-#[cfg(all(test, tests_app_input_d_z))]
+#[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
 
@@ -1568,7 +1568,13 @@ mod tests {
             None => crate::rules::retail_ini_fixture::retail_battle_rules_for_map("XMP03T4.MAP"),
         }?;
         let (_, assets) = crate::rules::retail_ini_fixture::retail_assets()?;
-        let csf = crate::app::loading::init::load_csf(&assets).expect("physical retail CSF");
+        let (mut csf, _) = crate::assets::csf_file::CsfFile::load_active(
+            assets.ships_ares(),
+            |name| assets.get_ref(name),
+        )
+        .expect("physical retail CSF");
+        crate::i18n::load_mod_strings(|name| assets.get(name));
+        crate::i18n::apply(&mut csf);
         Some(mapped_tip_fixture_with_rules(
             type_id,
             owner_name,

@@ -39,7 +39,7 @@ use crate::ui::sidebar::{SidebarPart, SidebarTheme};
 
 /// What a layout button's `Command=` names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ButtonCommand {
+pub enum ButtonCommand {
     /// A command-bar button, by its place in `COMMAND_NAMES`.
     Bar(usize),
     Hotkey(HotkeyCommand),

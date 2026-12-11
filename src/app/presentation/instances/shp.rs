@@ -3070,7 +3070,7 @@ fn emit_unit_terrain_body(
     output.object(parent, pieces.into_iter().flatten());
 }
 
-pub(crate) fn resolve_object_shp_frame(
+pub fn resolve_object_shp_frame(
     match_state: PresentationMatch<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     type_id: &str,

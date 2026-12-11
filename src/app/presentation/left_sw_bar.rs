@@ -60,7 +60,7 @@ pub(crate) struct LeftSwRuntimeEntry {
 ///
 /// Owned by `MatchPresentationState`; all fields are private so consumers
 /// interact through explicit transitions and queries.
-pub(crate) struct LeftSwBarState {
+pub struct LeftSwBarState {
     expanded: bool,
     show_silo_numbers: bool,
     layout: LeftSwBarLayout,
@@ -139,7 +139,7 @@ impl LeftSwBarState {
         self.expanded = !self.expanded;
     }
 
-    pub(crate) fn contains_point(&self, x: f32, y: f32) -> bool {
+    pub fn contains_point(&self, x: f32, y: f32) -> bool {
         self.layout.contains_point(x, y)
     }
 

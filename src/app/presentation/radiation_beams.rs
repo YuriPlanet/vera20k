@@ -24,7 +24,7 @@ struct Beam {
 mod tests;
 
 #[derive(Debug, serde::Serialize)]
-pub(crate) struct BeamObservation {
+pub struct BeamObservation {
     birth_frame: i32,
     from: [i32; 3],
     to: [i32; 3],
@@ -38,7 +38,7 @@ pub(crate) struct BeamObservation {
 }
 
 #[derive(Debug, serde::Serialize)]
-pub(crate) struct BeamCompositeObservation {
+pub struct BeamCompositeObservation {
     birth_frame: i32,
     progress_before: i32,
     progress_after: i32,
@@ -47,7 +47,7 @@ pub(crate) struct BeamCompositeObservation {
 }
 
 #[derive(Default)]
-pub(crate) struct RadiationBeams {
+pub struct RadiationBeams {
     live: Vec<Beam>,
     /// Derived last-composite work, rebuilt exactly once per composite.
     draws: Vec<SurfaceDraw>,
@@ -59,7 +59,7 @@ pub(crate) struct RadiationBeams {
 impl RadiationBeams {
     /// `house_rgb` resolves Phobos and Ares `Beam.IsHouseColor` to the firing
     /// House's laser or House colour before the copied birth is stored.
-    pub(crate) fn create(
+    pub fn create(
         &mut self,
         mut birth: RadiationBeamBirth,
         house_rgb: impl FnOnce(crate::sim::intern::InternedId, BeamHouseColor) -> [u8; 3],
@@ -80,7 +80,7 @@ impl RadiationBeams {
     }
 
     /// `main` is process Main886B88: the kind2 cull draws from it.
-    pub(crate) fn composite(
+    pub fn composite(
         &mut self,
         frame_rate: u32,
         viewport: SurfaceLineViewport,
@@ -142,7 +142,7 @@ impl RadiationBeams {
         self.live.retain(|beam| beam.progress < beam.birth.duration);
     }
 
-    pub(crate) fn draws(&self) -> &[SurfaceDraw] {
+    pub fn draws(&self) -> &[SurfaceDraw] {
         &self.draws
     }
     pub(crate) fn is_empty(&self) -> bool {
@@ -160,10 +160,10 @@ impl RadiationBeams {
         }
         &self.draws
     }
-    pub(crate) fn composites(&self) -> &[BeamCompositeObservation] {
+    pub fn composites(&self) -> &[BeamCompositeObservation] {
         &self.composites
     }
-    pub(crate) fn observation(&self) -> Vec<BeamObservation> {
+    pub fn observation(&self) -> Vec<BeamObservation> {
         self.live
             .iter()
             .map(|beam| BeamObservation {

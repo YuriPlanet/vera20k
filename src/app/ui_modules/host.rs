@@ -300,7 +300,7 @@ impl ClientHost for FrameHost<'_, '_> {
     }
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
 

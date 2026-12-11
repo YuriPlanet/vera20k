@@ -20,15 +20,15 @@ use crate::ui::sidebar::Rect;
 use crate::ui::sw_sidebar::{SwSidebarLayout, compute_layout};
 
 #[derive(Debug, Clone)]
-pub(crate) struct SwSidebarRuntimeEntry {
-    pub(crate) type_id: String,
-    pub(crate) rect: Rect,
-    pub(crate) column: usize,
-    pub(crate) column_button: usize,
-    pub(crate) view: SuperWeaponView,
+pub struct SwSidebarRuntimeEntry {
+    pub type_id: String,
+    pub rect: Rect,
+    pub column: usize,
+    pub column_button: usize,
+    pub view: SuperWeaponView,
 }
 
-pub(crate) struct SwSidebarState {
+pub struct SwSidebarState {
     pub(crate) ui: SuperWeaponSidebarUi,
     pub(crate) required_significance: i32,
     /// `ToggleSWButtonClass::Action` switches on release, after a left press
@@ -249,7 +249,7 @@ pub(crate) fn plan(
 
 /// Per-frame `can_fire`/progress/readiness refresh, matching `SWButtonClass::Draw`
 /// reading the live `SuperClass`.
-pub(crate) fn refresh_draw_state(match_state: &mut PresentationMatchMut<'_>) {
+pub fn refresh_draw_state(match_state: &mut PresentationMatchMut<'_>) {
     let Some(runtime) = match_state.sim_runtime.presentation() else {
         return;
     };
@@ -284,7 +284,7 @@ pub(crate) fn expanded(presentation: &MatchPresentationState) -> bool {
 
 /// `ToggleSWButtonClass::SwitchSidebar`: flips the expanded state when the
 /// sidebar is configured. Returns whether anything changed.
-pub(crate) fn toggle(presentation: &mut MatchPresentationState) -> bool {
+pub fn toggle(presentation: &mut MatchPresentationState) -> bool {
     if !presentation.sidebar().sw_sidebar().ui.enabled {
         return false;
     }
@@ -317,7 +317,7 @@ pub(crate) fn toggle_art(
 
 /// Entry used by a positional hotkey (`FireTacticalSW1..10`): only the first
 /// column, positions 0..9.
-pub(crate) fn positional_entry(
+pub fn positional_entry(
     presentation: &MatchPresentationState,
     index: usize,
 ) -> Option<&SwSidebarRuntimeEntry> {

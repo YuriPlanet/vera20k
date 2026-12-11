@@ -55,7 +55,7 @@ impl CachedSlot {
 }
 
 /// Presentation-layer cache of [`PresentationFrame`] snapshots for [`SimHost`].
-pub(crate) struct PresentationFrameCache {
+pub struct PresentationFrameCache {
     slot: std::cell::RefCell<CachedSlot>,
     /// Whether frames capture VERA's Convenience Help status rows
     /// (`show_status_rows`); off, the capture skips them.
@@ -91,7 +91,7 @@ impl PresentationFrameCache {
     /// What drawing reads of the objects: the frame the lent tick started
     /// from, else the home world's, captured on its first read since the
     /// last write.
-    pub(crate) fn frame(&self, host: &SimHost) -> Option<Arc<PresentationFrame>> {
+    pub fn frame(&self, host: &SimHost) -> Option<Arc<PresentationFrame>> {
         let mut slot = self.slot.borrow_mut();
         if host.is_lent() {
             return slot.frame.as_ref().map(|captured| Arc::clone(&captured.frame));
@@ -159,7 +159,7 @@ impl PresentationFrameCache {
     /// lending a tick to the simulation thread. Returns the measured
     /// main-thread preparation cost, accumulated frame-capture counters, and
     /// already-derived per-factory slots for [`SimHost::lend_prepared`].
-    pub(crate) fn prepare_lend(&mut self, host: &mut SimHost) -> LendPreparation {
+    pub fn prepare_lend(&mut self, host: &mut SimHost) -> LendPreparation {
         host.reclaim_for_lend();
         let started = Instant::now();
         let Some(frame) = self.frame(host) else {
@@ -205,7 +205,7 @@ impl PresentationFrameCache {
     /// too (`SidebarModel::asked_types`). A home frame captured without one of
     /// them is dropped, so the next read captures it; a lent tick's frame
     /// stands, as the sidebar adds types only from a tick that has come back.
-    pub(crate) fn ask_sidebar_types(&mut self, host: &SimHost, types: &SidebarTypes) {
+    pub fn ask_sidebar_types(&mut self, host: &SimHost, types: &SidebarTypes) {
         let slot = self.slot.get_mut();
         slot.sync_scenario(host.scenario_generation());
         if slot.sidebar_types.covers(types) {

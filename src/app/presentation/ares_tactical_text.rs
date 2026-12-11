@@ -47,7 +47,7 @@ pub(crate) struct PlacedLine {
 
 /// `FPSCounterCommandClass::Execute` (Ares.dll `100022F0`) flips the
 /// counter. The command exists only in a game Ares plays.
-pub(crate) fn execute_fps_counter(
+pub fn execute_fps_counter(
     match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,

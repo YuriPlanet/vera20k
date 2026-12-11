@@ -35,7 +35,7 @@ use crate::ui::sidebar::SidebarTab;
 
 /// The sidebar command one wheel notch resolves to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WheelAction {
+pub enum WheelAction {
     /// Scroll the active build strip up one row.
     SidebarUp,
     /// Scroll the active build strip down one row.
@@ -63,7 +63,7 @@ pub(crate) fn wheel_action(delta_lines: f32) -> WheelAction {
 /// native sign mapping (which would interpret zero as SidebarUp).
 /// winit 0.30.13, macOS View::scroll_wheel:
 /// https://github.com/rust-windowing/winit/blob/v0.30.13/src/platform_impl/macos/view.rs#L663-L701
-pub(crate) fn wheel_notch(delta_lines: f32) -> Option<WheelAction> {
+pub fn wheel_notch(delta_lines: f32) -> Option<WheelAction> {
     (delta_lines != 0.0).then(|| wheel_action(delta_lines))
 }
 
@@ -76,7 +76,7 @@ pub(crate) fn wheel_notch(delta_lines: f32) -> Option<WheelAction> {
 /// retail binding is a window message routed straight to a command, not a
 /// hit-tested gadget, so the wheel scrolls the sidebar from anywhere on the
 /// screen — and there is no world zoom in gamemd for the wheel to reach instead.
-pub(crate) fn sidebar_scroll_command(
+pub fn sidebar_scroll_command(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -175,7 +175,7 @@ fn hovered_unit_cameo(
 /// under the pointer). Returns `false` when the option is disabled, or for
 /// structures, superweapons, observer view, or anywhere outside a unit cameo so
 /// the caller falls through to [`sidebar_scroll_command`].
-pub(crate) fn sidebar_cameo_wheel(
+pub fn sidebar_cameo_wheel(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -385,7 +385,7 @@ pub(crate) fn push_local_eva(match_audio: &mut MatchAudioState, event: &str) {
 /// tabs it cycles: the next enabled one of Vehicles (3), Aircraft (4) and
 /// Naval (5) after the current one, `back` (Shift) going the other way, or
 /// the first enabled one from any other tab. Otherwise the unit tab, 3.
-pub(crate) fn unit_tab_cycle_index(
+pub fn unit_tab_cycle_index(
     match_state: PresentationMatch<'_>,
     settings: &RetailOptionsProfile,
     back: bool,
@@ -429,7 +429,7 @@ pub(crate) fn unit_tab_cycle_index(
 /// `SidebarModel::selectable_tab`. Structures and Defense then run
 /// their completed-building tail; a tab that is already active still runs it,
 /// because native only skips the switch, not the tail.
-pub(crate) fn select_sidebar_tab_command(
+pub fn select_sidebar_tab_command(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -721,7 +721,7 @@ fn place_ready_at_factory(
 /// VERA `PerFactoryQueues=yes`: a click on the bottom production bar changes
 /// the map selection, the only owner of what the bar shows, centres the
 /// camera on a factory, or places a ready structure from its yard.
-pub(crate) fn per_factory_bar_action(
+pub fn per_factory_bar_action(
     platform: &PlatformState,
     renderer: &mut RendererState,
     diag: &DiagnosticsState,
@@ -805,7 +805,7 @@ pub(crate) fn per_factory_bar_action(
 /// sound and the EVA line are spoken once per click regardless of the repeat.
 /// When Ares plays in the game (`RuleSet::ares`) Shift repeats without the
 /// option, five copies ([`sidebar_eva::produce_copies`]).
-pub(crate) fn sidebar_cameo_press(
+pub fn sidebar_cameo_press(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -1266,7 +1266,7 @@ pub(crate) fn sidebar_cameo_press(
 /// A superweapon cameo press. Phobos's `FireTacticalSW` keys call
 /// `LaunchSuper` without the `GUIBuildSound` its button's `Action` plays, so
 /// they pass `gui_sound: false`.
-pub(crate) fn press_super_weapon(
+pub fn press_super_weapon(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -1462,7 +1462,7 @@ pub(crate) fn press_super_weapon_slot(
 /// Handle pointer button press/release over the experimental Left Support
 /// Powers & Superweapons sidebar. Returns `true` when the event was consumed
 /// so it never falls through to the battlefield.
-pub(crate) fn handle_left_sw_bar_pointer(
+pub fn handle_left_sw_bar_pointer(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,

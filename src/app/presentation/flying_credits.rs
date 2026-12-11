@@ -23,14 +23,14 @@ struct CreditText {
 }
 
 #[derive(Default)]
-pub(crate) struct FlyingCredits {
+pub struct FlyingCredits {
     live: Vec<CreditText>,
 }
 
 impl FlyingCredits {
     ///10044497..1004459D has already consumed the pending sum/deadline.
     /// Test visibility at GetCoords BEFORE adding the text's height lift.
-    pub(crate) fn admit(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, event: BountyText) {
+    pub fn admit(&mut self, sim: ClientWorld<'_>, rules: &RuleSet, event: BountyText) {
         let Some(viewer) = sim.session().current_house() else {
             return;
         };

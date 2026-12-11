@@ -31,18 +31,18 @@ use crate::ui::game_screen::GameScreen;
 use crate::ui::sidebar::{SidebarAction, SidebarTab};
 
 /// Disjoint presentation context for driving the touch HUD overlay.
-pub(crate) struct MobileHudCtx<'a> {
-    pub(crate) platform: &'a PlatformState,
-    pub(crate) config: &'a Config,
-    pub(crate) renderer: &'a mut RendererState,
-    pub(crate) diag: &'a DiagnosticsState,
-    pub(crate) frontend: PresentationFrontend<'a>,
-    pub(crate) match_state: PresentationMatchMut<'a>,
-    pub(crate) shell_rules: &'a ShellRules,
-    pub(crate) process_assets: &'a ProcessAssets,
-    pub(crate) strings: &'a Strings,
-    pub(crate) sfx_player: &'a mut Option<SfxPlayer>,
-    pub(crate) settings: &'a RetailOptionsProfile,
+pub struct MobileHudCtx<'a> {
+    pub platform: &'a PlatformState,
+    pub config: &'a Config,
+    pub renderer: &'a mut RendererState,
+    pub diag: &'a DiagnosticsState,
+    pub frontend: PresentationFrontend<'a>,
+    pub match_state: PresentationMatchMut<'a>,
+    pub shell_rules: &'a ShellRules,
+    pub process_assets: &'a ProcessAssets,
+    pub strings: &'a Strings,
+    pub sfx_player: &'a mut Option<SfxPlayer>,
+    pub settings: &'a RetailOptionsProfile,
 }
 
 /// How often the overlay's state is published.
@@ -122,7 +122,7 @@ pub(crate) fn active() -> bool {
 /// Whether a touch plays by the overlay's gestures: in a match, with the
 /// in-game menu closed (the overlay steps aside for it, and its buttons take
 /// plain taps).
-pub(crate) fn gestures(screen: &GameScreen, menu_open: bool) -> bool {
+pub fn gestures(screen: &GameScreen, menu_open: bool) -> bool {
     active() && *screen == GameScreen::InGame && !menu_open
 }
 
@@ -277,7 +277,7 @@ struct AimRadarTouch {
 
 /// A leave request the HUD raises; the frame loop owns what it means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LeaveRequest {
+pub enum LeaveRequest {
     Replay,
     Watching,
 }
@@ -316,7 +316,7 @@ fn request_leave(request: LeaveRequest) {
 }
 
 /// Take the HUD's pending replay/watching exit request, if any.
-pub(crate) fn take_leave_request() -> Option<LeaveRequest> {
+pub fn take_leave_request() -> Option<LeaveRequest> {
     hud(|hud| hud.leave.take())
 }
 
@@ -325,13 +325,13 @@ fn hud<T>(f: impl FnOnce(&mut Hud) -> T) -> T {
 }
 
 /// Drop any captured aimed-radar contact when in-game pointer state resets.
-pub(crate) fn cancel_aim_radar_touch() {
+pub fn cancel_aim_radar_touch() {
     hud(|hud| hud.aim_radar_touch = None);
 }
 
 /// Higher-layer dispatch emitted by a touch HUD button press for the
 /// `Layer::Entry` frame loop to apply via `in_game_dispatch`.
-pub(crate) enum HudDispatch {
+pub enum HudDispatch {
     Sidebar(SidebarAction),
     CommandBar(usize),
     Hotkey(HotkeyCommand),
@@ -339,7 +339,7 @@ pub(crate) enum HudDispatch {
 }
 
 /// One deferred touch HUD step returned in queue order by [`step_next_command`].
-pub(crate) enum HudStep {
+pub enum HudStep {
     Action(HudDispatch),
     Chat(String),
     /// Synthesize a press and release of `button` at the current cursor via `input_driver`.
@@ -350,7 +350,7 @@ pub(crate) enum HudStep {
 /// `Layer::Entry` dispatch (sidebar/command-bar/hotkey/chat/click). Returns
 /// `Some` for each deferred step so the caller applies it in command order
 /// before calling again, then finishes the tick with [`finish_tick`].
-pub(crate) fn step_next_command(ctx: &mut MobileHudCtx<'_>) -> Option<HudStep> {
+pub fn step_next_command(ctx: &mut MobileHudCtx<'_>) -> Option<HudStep> {
     if !active() {
         return None;
     }
@@ -402,7 +402,7 @@ pub(crate) fn step_next_command(ctx: &mut MobileHudCtx<'_>) -> Option<HudStep> {
 /// drained and applied via [`step_next_command`]. Returns `true` when a held
 /// long press started a selection box and the caller should dispatch a left
 /// mouse press at the current cursor via `input_driver`.
-pub(crate) fn finish_tick(ctx: &mut MobileHudCtx<'_>) -> bool {
+pub fn finish_tick(ctx: &mut MobileHudCtx<'_>) -> bool {
     if !active() {
         ctx.match_state
             .match_presentation
@@ -772,7 +772,7 @@ fn select(ctx: &mut MobileHudCtx<'_>, ids: Vec<u64>) {
 
 /// Keep only the selected objects of one kind: `infantry`, `vehicle` or
 /// `aircraft`.
-pub(crate) fn keep_category(ctx: &mut MobileHudCtx<'_>, kind: &str) {
+pub fn keep_category(ctx: &mut MobileHudCtx<'_>, kind: &str) {
     use crate::map::entities::EntityCategory;
     let category = match kind {
         "infantry" => EntityCategory::Infantry,
@@ -948,7 +948,7 @@ fn keep_modes(ctx: &mut MobileHudCtx<'_>) {
 /// While a building or a superweapon is aimed, a finger moves the aim on the
 /// battlefield; a minimap tap centres the camera and puts the pending target
 /// at the battlefield's centre for the overlay's Confirm button.
-pub(crate) fn aim_touch(
+pub fn aim_touch(
     ctx: &mut MobileHudCtx<'_>,
     touch: &winit::event::Touch,
     mut output: crate::app::input::touch::TouchOutput,
@@ -1270,7 +1270,7 @@ fn poll_long_press(ctx: &mut MobileHudCtx<'_>) -> bool {
 
 /// A long press: the object under it gets an info card (true); on empty
 /// ground the caller draws the select box (false). Aiming, it does nothing.
-pub(crate) fn long_press(ctx: &MobileHudCtx<'_>) -> bool {
+pub fn long_press(ctx: &MobileHudCtx<'_>) -> bool {
     if crate::app::presentation::sidebar_render::is_cursor_over_radar_gadget(
         ctx.platform,
         ctx.renderer,
@@ -1308,7 +1308,7 @@ pub(crate) fn long_press(ctx: &MobileHudCtx<'_>) -> bool {
 /// selects every one of them on the screen.
 /// Returns `true` when the tap completed a double tap on a friendly unit and
 /// the caller should run TypeSelect.
-pub(crate) fn tapped(ctx: &MobileHudCtx<'_>) -> bool {
+pub fn tapped(ctx: &MobileHudCtx<'_>) -> bool {
     if crate::app::presentation::sidebar_render::is_cursor_over_radar_gadget(
         ctx.platform,
         ctx.renderer,

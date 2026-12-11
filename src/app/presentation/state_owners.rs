@@ -44,25 +44,25 @@ use crate::ui::sidebar::{PowerBarAnimState, SidebarChromeLayoutSpec, SidebarTab}
 
 /// Plain-data bundle of GPU/art atlases installed atomically on world load or
 /// graphics device recovery.
-pub(crate) struct WorldAtlasInstall {
-    pub(crate) tile_atlas: Option<TileAtlas>,
-    pub(crate) building_zshape: Option<BuildingZShape>,
-    pub(crate) unit_atlas: Option<UnitAtlas>,
-    pub(crate) palette_set: Option<PaletteSet>,
-    pub(crate) sprite_atlas: Option<SpriteAtlas>,
-    pub(crate) overlay_atlas: Option<OverlayAtlas>,
-    pub(crate) bridge_atlas: Option<BridgeAtlas>,
-    pub(crate) sidebar_cameo_atlas: Option<SidebarCameoAtlas>,
-    pub(crate) sidebar_chrome: Option<SidebarChromeSet>,
-    pub(crate) outcome_banner_side_art: Option<crate::app::outcome_banner_art::OutcomeBannerArt>,
-    pub(crate) end_game_banner: Option<EndGameBanner>,
-    pub(crate) sw_sidebar_art: Option<SwSidebarArt>,
-    pub(crate) software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+pub struct WorldAtlasInstall {
+    pub tile_atlas: Option<TileAtlas>,
+    pub building_zshape: Option<BuildingZShape>,
+    pub unit_atlas: Option<UnitAtlas>,
+    pub palette_set: Option<PaletteSet>,
+    pub sprite_atlas: Option<SpriteAtlas>,
+    pub overlay_atlas: Option<OverlayAtlas>,
+    pub bridge_atlas: Option<BridgeAtlas>,
+    pub sidebar_cameo_atlas: Option<SidebarCameoAtlas>,
+    pub sidebar_chrome: Option<SidebarChromeSet>,
+    pub outcome_banner_side_art: Option<crate::app::outcome_banner_art::OutcomeBannerArt>,
+    pub end_game_banner: Option<EndGameBanner>,
+    pub sw_sidebar_art: Option<SwSidebarArt>,
+    pub software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
 }
 
 /// Closed owner for per-match GPU atlases, cursors, shroud buffer, and worker
 /// atlas growth state.
-pub(crate) struct MatchAtlases {
+pub struct MatchAtlases {
     tile_atlas: Option<TileAtlas>,
     building_zshape: Option<BuildingZShape>,
     unit_atlas: Option<UnitAtlas>,
@@ -133,7 +133,7 @@ impl MatchAtlases {
         self.software_cursor = install.software_cursor;
     }
 
-    pub(crate) fn install_post_map_gpu(
+    pub fn install_post_map_gpu(
         &mut self,
         selection_overlay: Option<SelectionOverlay>,
         beacon_art: Option<BeaconArt>,
@@ -153,11 +153,11 @@ impl MatchAtlases {
         self.bridge_atlas = None;
     }
 
-    pub(crate) fn atlas_growth_published(&self) -> u64 {
+    pub fn atlas_growth_published(&self) -> u64 {
         self.atlas_growth.published()
     }
 
-    pub(crate) fn drop_device_art(&mut self) {
+    pub fn drop_device_art(&mut self) {
         self.atlas_growth.cancel();
         self.atlas_check = Default::default();
         self.tile_atlas = None;
@@ -264,11 +264,11 @@ impl MatchAtlases {
             .publish(device, queue, batch, &mut self.sprite_atlas, wait)
     }
 
-    pub(crate) fn atlas_check_mut(&mut self) -> &mut EntityAtlasCheck {
+    pub fn atlas_check_mut(&mut self) -> &mut EntityAtlasCheck {
         &mut self.atlas_check
     }
 
-    pub(crate) fn atlas_refresh_owed(&self) -> bool {
+    pub fn atlas_refresh_owed(&self) -> bool {
         self.atlas_refresh_owed
     }
 
@@ -282,18 +282,18 @@ impl MatchAtlases {
             .or(self.software_cursor.as_ref())
     }
 
-    pub(crate) fn set_ra2_shell_cursor(
+    pub fn set_ra2_shell_cursor(
         &mut self,
         cursor: Option<crate::app::presentation::render::SoftwareCursor>,
     ) {
         self.ra2_shell_cursor = cursor;
     }
 
-    pub(crate) fn has_ra2_shell_cursor(&self) -> bool {
+    pub fn has_ra2_shell_cursor(&self) -> bool {
         self.ra2_shell_cursor.is_some()
     }
 
-    pub(crate) fn tile_atlas(&self) -> Option<&TileAtlas> {
+    pub fn tile_atlas(&self) -> Option<&TileAtlas> {
         self.tile_atlas.as_ref()
     }
 
@@ -301,7 +301,7 @@ impl MatchAtlases {
         self.building_zshape.as_ref()
     }
 
-    pub(crate) fn unit_atlas(&self) -> Option<&UnitAtlas> {
+    pub fn unit_atlas(&self) -> Option<&UnitAtlas> {
         self.unit_atlas.as_ref()
     }
 
@@ -309,11 +309,11 @@ impl MatchAtlases {
         self.unit_atlas.as_mut()
     }
 
-    pub(crate) fn palette_set(&self) -> Option<&PaletteSet> {
+    pub fn palette_set(&self) -> Option<&PaletteSet> {
         self.palette_set.as_ref()
     }
 
-    pub(crate) fn sprite_atlas(&self) -> Option<&SpriteAtlas> {
+    pub fn sprite_atlas(&self) -> Option<&SpriteAtlas> {
         self.sprite_atlas.as_ref()
     }
 
@@ -321,7 +321,7 @@ impl MatchAtlases {
         &mut self.sprite_atlas
     }
 
-    pub(crate) fn overlay_atlas(&self) -> Option<&OverlayAtlas> {
+    pub fn overlay_atlas(&self) -> Option<&OverlayAtlas> {
         self.overlay_atlas.as_ref()
     }
 
@@ -337,7 +337,7 @@ impl MatchAtlases {
         self.sidebar_cameo_atlas.as_mut()
     }
 
-    pub(crate) fn sidebar_chrome(&self) -> Option<&SidebarChromeSet> {
+    pub fn sidebar_chrome(&self) -> Option<&SidebarChromeSet> {
         self.sidebar_chrome.as_ref()
     }
 
@@ -367,15 +367,15 @@ impl MatchAtlases {
         self.selection_overlay.as_ref()
     }
 
-    pub(crate) fn shroud_buffer(&self) -> Option<&ShroudBuffer> {
+    pub fn shroud_buffer(&self) -> Option<&ShroudBuffer> {
         self.shroud_buffer.as_ref()
     }
 
-    pub(crate) fn shroud_buffer_mut(&mut self) -> Option<&mut ShroudBuffer> {
+    pub fn shroud_buffer_mut(&mut self) -> Option<&mut ShroudBuffer> {
         self.shroud_buffer.as_mut()
     }
 
-    pub(crate) fn software_cursor(
+    pub fn software_cursor(
         &self,
     ) -> Option<&crate::app::presentation::render::SoftwareCursor> {
         self.software_cursor.as_ref()
@@ -384,7 +384,7 @@ impl MatchAtlases {
 
 /// Closed owner for loaded map geometry, overlay indices, radar colors, and
 /// theater identity.
-pub(crate) struct MapTerrainPresentation {
+pub struct MapTerrainPresentation {
     terrain_grid: Option<TerrainGrid>,
     overlays: crate::app::presentation::overlay_index::OverlayRenderIndex,
     terrain_objects: Vec<TerrainObject>,
@@ -410,7 +410,7 @@ impl Default for MapTerrainPresentation {
 
 impl MapTerrainPresentation {
     #[allow(clippy::too_many_arguments, reason = "atomic map presentation handoff")]
-    pub(crate) fn install_map(
+    pub fn install_map(
         &mut self,
         terrain_grid: Option<TerrainGrid>,
         overlays: Vec<OverlayEntry>,
@@ -429,27 +429,27 @@ impl MapTerrainPresentation {
         self.theater_ext = theater_ext;
     }
 
-    pub(crate) fn terrain_grid(&self) -> Option<&TerrainGrid> {
+    pub fn terrain_grid(&self) -> Option<&TerrainGrid> {
         self.terrain_grid.as_ref()
     }
 
-    pub(crate) fn terrain_rect(&self) -> Option<(f32, f32, f32, f32)> {
+    pub fn terrain_rect(&self) -> Option<(f32, f32, f32, f32)> {
         self.terrain_grid
             .as_ref()
             .map(|grid| (grid.origin_x, grid.origin_y, grid.world_width, grid.world_height))
     }
 
-    pub(crate) fn overlays(&self) -> &crate::app::presentation::overlay_index::OverlayRenderIndex {
+    pub fn overlays(&self) -> &crate::app::presentation::overlay_index::OverlayRenderIndex {
         &self.overlays
     }
 
-    pub(crate) fn overlays_mut(
+    pub fn overlays_mut(
         &mut self,
     ) -> &mut crate::app::presentation::overlay_index::OverlayRenderIndex {
         &mut self.overlays
     }
 
-    pub(crate) fn terrain_objects(&self) -> &[TerrainObject] {
+    pub fn terrain_objects(&self) -> &[TerrainObject] {
         &self.terrain_objects
     }
 
@@ -457,11 +457,11 @@ impl MapTerrainPresentation {
         &self.overlay_names
     }
 
-    pub(crate) fn overlay_radar_colors(&self) -> &HashMap<(u8, u8), [u8; 3]> {
+    pub fn overlay_radar_colors(&self) -> &HashMap<(u8, u8), [u8; 3]> {
         &self.overlay_radar_colors
     }
 
-    pub(crate) fn theater_name(&self) -> &str {
+    pub fn theater_name(&self) -> &str {
         &self.theater_name
     }
 
@@ -473,7 +473,7 @@ impl MapTerrainPresentation {
 /// Closed owner for house color maps, roster, and presentation-only relation
 /// and team recolor toggles.
 #[derive(Default)]
-pub(crate) struct HouseColorPresentation {
+pub struct HouseColorPresentation {
     house_color_map: HouseColorMap,
     house_roster: HouseRoster,
     relation_colors: bool,
@@ -484,7 +484,7 @@ pub(crate) struct HouseColorPresentation {
 }
 
 impl HouseColorPresentation {
-    pub(crate) fn install_world(&mut self, color_map: HouseColorMap, roster: HouseRoster) {
+    pub fn install_world(&mut self, color_map: HouseColorMap, roster: HouseRoster) {
         self.house_color_map = color_map;
         self.house_roster = roster;
         self.relation_colors = false;
@@ -493,11 +493,11 @@ impl HouseColorPresentation {
         self.relation_color_map = None;
     }
 
-    pub(crate) fn house_color_map(&self) -> &HouseColorMap {
+    pub fn house_color_map(&self) -> &HouseColorMap {
         &self.house_color_map
     }
 
-    pub(crate) fn house_roster(&self) -> &HouseRoster {
+    pub fn house_roster(&self) -> &HouseRoster {
         &self.house_roster
     }
 
@@ -511,15 +511,15 @@ impl HouseColorPresentation {
         self.relation_color_generation
     }
 
-    pub(crate) fn recolor_active(&self) -> bool {
+    pub fn recolor_active(&self) -> bool {
         self.relation_colors || self.team_colors
     }
 
-    pub(crate) fn team_colors_enabled(&self) -> bool {
+    pub fn team_colors_enabled(&self) -> bool {
         self.team_colors
     }
 
-    pub(crate) fn toggle_relation_colors(&mut self) -> bool {
+    pub fn toggle_relation_colors(&mut self) -> bool {
         self.relation_colors = !self.relation_colors;
         if self.relation_colors {
             self.team_colors = false;
@@ -527,7 +527,7 @@ impl HouseColorPresentation {
         self.relation_colors
     }
 
-    pub(crate) fn toggle_team_colors(&mut self) -> bool {
+    pub fn toggle_team_colors(&mut self) -> bool {
         self.team_colors = !self.team_colors;
         if self.team_colors {
             self.relation_colors = false;
@@ -535,11 +535,11 @@ impl HouseColorPresentation {
         self.team_colors
     }
 
-    pub(crate) fn has_team_by_owner(&self) -> bool {
+    pub fn has_team_by_owner(&self) -> bool {
         self.team_by_owner.is_some()
     }
 
-    pub(crate) fn ensure_team_by_owner(
+    pub fn ensure_team_by_owner(
         &mut self,
         build: impl FnOnce() -> HashMap<String, Option<u8>>,
     ) {
@@ -576,7 +576,7 @@ impl HouseColorPresentation {
         }
     }
 
-    pub(crate) fn recoloured_house_count(&self) -> usize {
+    pub fn recoloured_house_count(&self) -> usize {
         self.relation_color_map.as_ref().map_or(0, |map| {
             map.iter()
                 .filter(|(owner, color)| self.house_color_map.get(*owner) != Some(*color))
@@ -588,7 +588,7 @@ impl HouseColorPresentation {
 /// Closed owner for radar minimap, housing animation, radar movies, insets,
 /// provenance, and operational state.
 #[derive(Default)]
-pub(crate) struct RadarPresentation {
+pub struct RadarPresentation {
     minimap: Option<MinimapRenderer>,
     radar_anim: Option<RadarAnimState>,
     radar_movies: crate::app::radar_movie::RadarMovies,
@@ -599,7 +599,7 @@ pub(crate) struct RadarPresentation {
 }
 
 impl RadarPresentation {
-    pub(crate) fn reset_for_load(&mut self) {
+    pub fn reset_for_load(&mut self) {
         self.radar_anim = None;
         self.radar_animation_source = None;
         self.radar_content_insets = None;
@@ -607,7 +607,7 @@ impl RadarPresentation {
         self.loaded_radar_housing = None;
     }
 
-    pub(crate) fn drop_device_art(&mut self) {
+    pub fn drop_device_art(&mut self) {
         self.minimap = None;
         self.radar_anim = None;
         self.radar_animation_source = None;
@@ -692,23 +692,23 @@ impl RadarPresentation {
         (&mut self.minimap, &mut self.has_radar, &mut self.radar_anim)
     }
 
-    pub(crate) fn minimap(&self) -> Option<&MinimapRenderer> {
+    pub fn minimap(&self) -> Option<&MinimapRenderer> {
         self.minimap.as_ref()
     }
 
-    pub(crate) fn minimap_mut(&mut self) -> Option<&mut MinimapRenderer> {
+    pub fn minimap_mut(&mut self) -> Option<&mut MinimapRenderer> {
         self.minimap.as_mut()
     }
 
-    pub(crate) fn minimap_slot_mut(&mut self) -> &mut Option<MinimapRenderer> {
+    pub fn minimap_slot_mut(&mut self) -> &mut Option<MinimapRenderer> {
         &mut self.minimap
     }
 
-    pub(crate) fn set_minimap(&mut self, minimap: Option<MinimapRenderer>) {
+    pub fn set_minimap(&mut self, minimap: Option<MinimapRenderer>) {
         self.minimap = minimap;
     }
 
-    pub(crate) fn radar_anim(&self) -> Option<&RadarAnimState> {
+    pub fn radar_anim(&self) -> Option<&RadarAnimState> {
         self.radar_anim.as_ref()
     }
 
@@ -716,7 +716,7 @@ impl RadarPresentation {
         self.radar_anim.as_mut()
     }
 
-    pub(crate) fn radar_movies(&self) -> &crate::app::radar_movie::RadarMovies {
+    pub fn radar_movies(&self) -> &crate::app::radar_movie::RadarMovies {
         &self.radar_movies
     }
 
@@ -728,30 +728,30 @@ impl RadarPresentation {
         self.radar_movies = Default::default();
     }
 
-    pub(crate) fn radar_animation_source(&self) -> Option<&ResolvedSidebarChromeIdentity> {
+    pub fn radar_animation_source(&self) -> Option<&ResolvedSidebarChromeIdentity> {
         self.radar_animation_source.as_ref()
     }
 
-    pub(crate) fn radar_content_insets(&self) -> Option<[u32; 4]> {
+    pub fn radar_content_insets(&self) -> Option<[u32; 4]> {
         self.radar_content_insets
     }
 
-    pub(crate) fn has_radar(&self) -> bool {
+    pub fn has_radar(&self) -> bool {
         self.has_radar
     }
 
-    pub(crate) fn set_has_radar(&mut self, has_radar: bool) {
+    pub fn set_has_radar(&mut self, has_radar: bool) {
         self.has_radar = has_radar;
     }
 
-    pub(crate) fn set_loaded_radar_housing(&mut self, housing: Option<SavedRadarHousing>) {
+    pub fn set_loaded_radar_housing(&mut self, housing: Option<SavedRadarHousing>) {
         self.loaded_radar_housing = housing;
     }
 }
 
 /// Closed owner for sidebar projection, gadgets, power bar, layouts, custom
 /// added parts, superweapon bars, and cameo status labels.
-pub(crate) struct SidebarPresentation {
+pub struct SidebarPresentation {
     power_bar_anim: PowerBarAnimState,
     sidebar_gadget_state: SidebarGadgetState,
     in_game_chrome: crate::app::input::chrome_input::InGameChrome,
@@ -830,7 +830,7 @@ impl SidebarPresentation {
         }
     }
 
-    pub(crate) fn set_status_texts(
+    pub fn set_status_texts(
         &mut self,
         status_texts: StatusTexts,
         ares_status_texts: Option<AresStatusTexts>,
@@ -839,7 +839,7 @@ impl SidebarPresentation {
         self.ares_status_texts = ares_status_texts;
     }
 
-    pub(crate) fn configure_sw_sidebar_for_load(
+    pub fn configure_sw_sidebar_for_load(
         &mut self,
         sw_sidebar_ui: crate::rules::phobos_sw_sidebar::SuperWeaponSidebarUi,
     ) {
@@ -849,7 +849,7 @@ impl SidebarPresentation {
         self.left_sw_bar.reset();
     }
 
-    pub(crate) fn reset_tab_and_bars(&mut self) {
+    pub fn reset_tab_and_bars(&mut self) {
         self.active_sidebar_tab = SidebarTab::default_active_tab();
         self.per_factory_bar.reset();
     }
@@ -880,27 +880,27 @@ impl SidebarPresentation {
         self.match_layouts = layouts;
     }
 
-    pub(crate) fn power_bar_anim(&self) -> &PowerBarAnimState {
+    pub fn power_bar_anim(&self) -> &PowerBarAnimState {
         &self.power_bar_anim
     }
 
-    pub(crate) fn power_bar_anim_mut(&mut self) -> &mut PowerBarAnimState {
+    pub fn power_bar_anim_mut(&mut self) -> &mut PowerBarAnimState {
         &mut self.power_bar_anim
     }
 
-    pub(crate) fn set_power_bar_anim(&mut self, power: PowerBarAnimState) {
+    pub fn set_power_bar_anim(&mut self, power: PowerBarAnimState) {
         self.power_bar_anim = power;
     }
 
-    pub(crate) fn gadgets(&self) -> &SidebarGadgetState {
+    pub fn gadgets(&self) -> &SidebarGadgetState {
         &self.sidebar_gadget_state
     }
 
-    pub(crate) fn gadgets_mut(&mut self) -> &mut SidebarGadgetState {
+    pub fn gadgets_mut(&mut self) -> &mut SidebarGadgetState {
         &mut self.sidebar_gadget_state
     }
 
-    pub(crate) fn in_game_chrome(&self) -> &crate::app::input::chrome_input::InGameChrome {
+    pub fn in_game_chrome(&self) -> &crate::app::input::chrome_input::InGameChrome {
         &self.in_game_chrome
     }
 
@@ -910,25 +910,25 @@ impl SidebarPresentation {
         &mut self.in_game_chrome
     }
 
-    pub(crate) fn projection(&self) -> &crate::app::sidebar_projection::SidebarProjectionState {
+    pub fn projection(&self) -> &crate::app::sidebar_projection::SidebarProjectionState {
         &self.sidebar_projection
     }
 
-    pub(crate) fn projection_mut(
+    pub fn projection_mut(
         &mut self,
     ) -> &mut crate::app::sidebar_projection::SidebarProjectionState {
         &mut self.sidebar_projection
     }
 
-    pub(crate) fn reset_projection(&mut self) {
+    pub fn reset_projection(&mut self) {
         self.sidebar_projection = Default::default();
     }
 
-    pub(crate) fn active_tab(&self) -> SidebarTab {
+    pub fn active_tab(&self) -> SidebarTab {
         self.active_sidebar_tab
     }
 
-    pub(crate) fn set_active_tab(&mut self, tab: SidebarTab) {
+    pub fn set_active_tab(&mut self, tab: SidebarTab) {
         self.active_sidebar_tab = tab;
     }
 
@@ -940,7 +940,7 @@ impl SidebarPresentation {
         self.sidebar_layout_spec = spec;
     }
 
-    pub(crate) fn match_layouts(&self) -> &MatchLayoutFile {
+    pub fn match_layouts(&self) -> &MatchLayoutFile {
         &self.match_layouts
     }
 
@@ -998,7 +998,7 @@ impl SidebarPresentation {
         &self.per_factory_bar
     }
 
-    pub(crate) fn per_factory_bar_mut(
+    pub fn per_factory_bar_mut(
         &mut self,
     ) -> &mut crate::app::presentation::per_factory_bar::PerFactoryBarState {
         &mut self.per_factory_bar
@@ -1008,7 +1008,7 @@ impl SidebarPresentation {
         &self.left_sw_bar
     }
 
-    pub(crate) fn left_sw_bar_mut(
+    pub fn left_sw_bar_mut(
         &mut self,
     ) -> &mut crate::app::presentation::left_sw_bar::LeftSwBarState {
         &mut self.left_sw_bar
@@ -1063,7 +1063,7 @@ impl SidebarPresentation {
 /// Closed owner for superweapon timers, blinks, dock fold/scroll, and hidden
 /// ChronoPlacement anim IDs.
 #[derive(Default)]
-pub(crate) struct SuperTimersPresentation {
+pub struct SuperTimersPresentation {
     hidden_super_anims: BTreeSet<AnimId>,
     super_timer_blinks: crate::app::presentation::super_timers::TimerBlinks,
     super_timer_next_flip_ms: Option<u64>,
@@ -1090,7 +1090,7 @@ impl SuperTimersPresentation {
         &self.hidden_super_anims
     }
 
-    pub(crate) fn hidden_super_anims_mut(&mut self) -> &mut BTreeSet<AnimId> {
+    pub fn hidden_super_anims_mut(&mut self) -> &mut BTreeSet<AnimId> {
         &mut self.hidden_super_anims
     }
 
@@ -1129,7 +1129,7 @@ impl SuperTimersPresentation {
 
 /// Closed owner for transient visual effects, frame cache, unit motion,
 /// lighting, tactical composite, narrative/pause/chrono/commander runtimes.
-pub(crate) struct MatchEffectsPresentation {
+pub struct MatchEffectsPresentation {
     frame_cache: crate::app::presentation::frame_cache::PresentationFrameCache,
     unit_motion: crate::app::presentation::unit_motion::UnitMotion,
     lighting: crate::app::presentation::lighting::MatchLighting,
@@ -1196,96 +1196,96 @@ impl MatchEffectsPresentation {
         self.line_trails.clear_on_load();
     }
 
-    pub(crate) fn reset_pause_and_narrative(&mut self) {
+    pub fn reset_pause_and_narrative(&mut self) {
         self.scenario_pause = Default::default();
         self.narrative_sync = Default::default();
     }
 
-    pub(crate) fn frame_cache(
+    pub fn frame_cache(
         &self,
     ) -> &crate::app::presentation::frame_cache::PresentationFrameCache {
         &self.frame_cache
     }
 
-    pub(crate) fn frame_cache_mut(
+    pub fn frame_cache_mut(
         &mut self,
     ) -> &mut crate::app::presentation::frame_cache::PresentationFrameCache {
         &mut self.frame_cache
     }
 
-    pub(crate) fn unit_motion(&self) -> &crate::app::presentation::unit_motion::UnitMotion {
+    pub fn unit_motion(&self) -> &crate::app::presentation::unit_motion::UnitMotion {
         &self.unit_motion
     }
 
-    pub(crate) fn unit_motion_mut(
+    pub fn unit_motion_mut(
         &mut self,
     ) -> &mut crate::app::presentation::unit_motion::UnitMotion {
         &mut self.unit_motion
     }
 
-    pub(crate) fn lighting(&self) -> &crate::app::presentation::lighting::MatchLighting {
+    pub fn lighting(&self) -> &crate::app::presentation::lighting::MatchLighting {
         &self.lighting
     }
 
-    pub(crate) fn lighting_mut(&mut self) -> &mut crate::app::presentation::lighting::MatchLighting {
+    pub fn lighting_mut(&mut self) -> &mut crate::app::presentation::lighting::MatchLighting {
         &mut self.lighting
     }
 
-    pub(crate) fn line_trails_mut(
+    pub fn line_trails_mut(
         &mut self,
     ) -> &mut crate::app::presentation::line_trails::LineTrails {
         &mut self.line_trails
     }
 
-    pub(crate) fn lasers(&self) -> &crate::app::presentation::lasers::Lasers {
+    pub fn lasers(&self) -> &crate::app::presentation::lasers::Lasers {
         &self.lasers
     }
 
-    pub(crate) fn lasers_mut(&mut self) -> &mut crate::app::presentation::lasers::Lasers {
+    pub fn lasers_mut(&mut self) -> &mut crate::app::presentation::lasers::Lasers {
         &mut self.lasers
     }
 
-    pub(crate) fn talk_bubble(&self) -> &crate::app::presentation::talk_bubble::TalkBubble {
+    pub fn talk_bubble(&self) -> &crate::app::presentation::talk_bubble::TalkBubble {
         &self.talk_bubble
     }
 
-    pub(crate) fn talk_bubble_mut(
+    pub fn talk_bubble_mut(
         &mut self,
     ) -> &mut crate::app::presentation::talk_bubble::TalkBubble {
         &mut self.talk_bubble
     }
 
-    pub(crate) fn electric_bolts(
+    pub fn electric_bolts(
         &self,
     ) -> &crate::app::presentation::electric_bolts::ElectricBolts {
         &self.electric_bolts
     }
 
-    pub(crate) fn electric_bolts_mut(
+    pub fn electric_bolts_mut(
         &mut self,
     ) -> &mut crate::app::presentation::electric_bolts::ElectricBolts {
         &mut self.electric_bolts
     }
 
-    pub(crate) fn radiation_beams(
+    pub fn radiation_beams(
         &self,
     ) -> &crate::app::presentation::radiation_beams::RadiationBeams {
         &self.radiation_beams
     }
 
-    pub(crate) fn radiation_beams_mut(
+    pub fn radiation_beams_mut(
         &mut self,
     ) -> &mut crate::app::presentation::radiation_beams::RadiationBeams {
         &mut self.radiation_beams
     }
 
-    pub(crate) fn tactical_composite(
+    pub fn tactical_composite(
         &self,
     ) -> &crate::app::presentation::tactical_composite::TacticalComposite {
         &self.tactical_composite
     }
 
-    pub(crate) fn tactical_composite_mut(
+    pub fn tactical_composite_mut(
         &mut self,
     ) -> &mut crate::app::presentation::tactical_composite::TacticalComposite {
         &mut self.tactical_composite
@@ -1339,37 +1339,37 @@ impl MatchEffectsPresentation {
         self.pixel_fx = pixel_fx;
     }
 
-    pub(crate) fn combat_lights(
+    pub fn combat_lights(
         &self,
     ) -> &crate::app::presentation::combat_lights::CombatLightRuntime {
         &self.combat_lights
     }
 
-    pub(crate) fn combat_lights_mut(
+    pub fn combat_lights_mut(
         &mut self,
     ) -> &mut crate::app::presentation::combat_lights::CombatLightRuntime {
         &mut self.combat_lights
     }
 
-    pub(crate) fn screen_shake(
+    pub fn screen_shake(
         &self,
     ) -> &crate::app::presentation::screen_shake::ScreenShakeState {
         &self.screen_shake
     }
 
-    pub(crate) fn screen_shake_mut(
+    pub fn screen_shake_mut(
         &mut self,
     ) -> &mut crate::app::presentation::screen_shake::ScreenShakeState {
         &mut self.screen_shake
     }
 
-    pub(crate) fn target_lines(
+    pub fn target_lines(
         &self,
     ) -> &crate::app::presentation::target_lines::TargetLineState {
         &self.target_lines
     }
 
-    pub(crate) fn target_lines_mut(
+    pub fn target_lines_mut(
         &mut self,
     ) -> &mut crate::app::presentation::target_lines::TargetLineState {
         &mut self.target_lines
@@ -1384,7 +1384,7 @@ impl MatchEffectsPresentation {
         (self.unit_motion.painted_anchors(), &mut self.target_lines)
     }
 
-    pub(crate) fn commander_feedback(&self) -> &crate::app::commander_feedback::CommanderFeedback {
+    pub fn commander_feedback(&self) -> &crate::app::commander_feedback::CommanderFeedback {
         &self.commander_feedback
     }
 
@@ -1401,11 +1401,11 @@ impl MatchEffectsPresentation {
         self.commander_feedback = feedback;
     }
 
-    pub(crate) fn chrono_screen(&self) -> &crate::app::chrono_screen::ChronoScreenPresentation {
+    pub fn chrono_screen(&self) -> &crate::app::chrono_screen::ChronoScreenPresentation {
         &self.chrono_screen
     }
 
-    pub(crate) fn chrono_screen_mut(
+    pub fn chrono_screen_mut(
         &mut self,
     ) -> &mut crate::app::chrono_screen::ChronoScreenPresentation {
         &mut self.chrono_screen
@@ -1415,38 +1415,38 @@ impl MatchEffectsPresentation {
         self.chrono_screen = Default::default();
     }
 
-    pub(crate) fn scenario_pause(
+    pub fn scenario_pause(
         &self,
     ) -> &crate::app::match_runtime::scenario_pause::ScenarioPauseClock {
         &self.scenario_pause
     }
 
-    pub(crate) fn scenario_pause_mut(
+    pub fn scenario_pause_mut(
         &mut self,
     ) -> &mut crate::app::match_runtime::scenario_pause::ScenarioPauseClock {
         &mut self.scenario_pause
     }
 
-    pub(crate) fn set_scenario_pause(
+    pub fn set_scenario_pause(
         &mut self,
         pause: crate::app::match_runtime::scenario_pause::ScenarioPauseClock,
     ) {
         self.scenario_pause = pause;
     }
 
-    pub(crate) fn narrative_sync(
+    pub fn narrative_sync(
         &self,
     ) -> &crate::app::match_runtime::narrative_sync::NarrativeSync {
         &self.narrative_sync
     }
 
-    pub(crate) fn narrative_sync_mut(
+    pub fn narrative_sync_mut(
         &mut self,
     ) -> &mut crate::app::match_runtime::narrative_sync::NarrativeSync {
         &mut self.narrative_sync
     }
 
-    pub(crate) fn narrative_and_pause_mut(
+    pub fn narrative_and_pause_mut(
         &mut self,
     ) -> (
         &mut crate::app::match_runtime::narrative_sync::NarrativeSync,
@@ -1455,18 +1455,18 @@ impl MatchEffectsPresentation {
         (&mut self.narrative_sync, &mut self.scenario_pause)
     }
 
-    pub(crate) fn outcome_banner_presentation_mut(&mut self) -> &mut OutcomeBannerPresentation {
+    pub fn outcome_banner_presentation_mut(&mut self) -> &mut OutcomeBannerPresentation {
         &mut self.outcome_banner_presentation
     }
 
-    pub(crate) fn reset_outcome_banner_presentation(&mut self) {
+    pub fn reset_outcome_banner_presentation(&mut self) {
         self.outcome_banner_presentation = Default::default();
     }
 }
 
 /// Closed owner for presentation-only display toggles, Phobos/Ares display
 /// switches, and in-game options projection.
-pub(crate) struct MatchDisplayToggles {
+pub struct MatchDisplayToggles {
     superweapon_building_timers: bool,
     convenience_help: bool,
     ares_fps_counter: bool,
@@ -1512,7 +1512,7 @@ impl MatchDisplayToggles {
         self.superweapon_building_timers
     }
 
-    pub(crate) fn toggle_superweapon_building_timers(&mut self) -> bool {
+    pub fn toggle_superweapon_building_timers(&mut self) -> bool {
         self.superweapon_building_timers = !self.superweapon_building_timers;
         self.superweapon_building_timers
     }
@@ -1526,7 +1526,7 @@ impl MatchDisplayToggles {
         self.convenience_help
     }
 
-    pub(crate) fn ares_fps_counter(&self) -> bool {
+    pub fn ares_fps_counter(&self) -> bool {
         self.ares_fps_counter
     }
 
@@ -1569,7 +1569,7 @@ impl MatchDisplayToggles {
 
 /// Closed owner for retained HUD drawing trees and per-frame reusable scratch
 /// instance buffers.
-pub(crate) struct MatchHudTrees {
+pub struct MatchHudTrees {
     outcome_banner_huds: BannerHuds,
     layout_edit_hud: TextHud,
     tooltip_hud: TextHud,

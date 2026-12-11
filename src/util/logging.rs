@@ -260,6 +260,7 @@ const SPLIT_CRATES: &[(&str, &str)] = &[
     ("vera20k_app_match::", "vera20k::"),
     ("vera20k_app_services::", "vera20k::"),
     ("vera20k_app_input::", "vera20k::"),
+    ("vera20k_app_presentation::", "vera20k::"),
     ("vera20k_asset_tools::", "vera20k::"),
     (
         "vera20k::app::in_game_dispatch::",
@@ -654,6 +655,10 @@ mod tests {
         assert_eq!(
             canonical_target("vera20k_app_input::app::input::camera"),
             "vera20k::app::input::camera"
+        );
+        assert_eq!(
+            canonical_target("vera20k_app_presentation::app::presentation::render"),
+            "vera20k::app::presentation::render"
         );
         assert_eq!(
             canonical_target("vera20k::app::in_game_dispatch"),

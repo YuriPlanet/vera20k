@@ -7,8 +7,8 @@
 //! - Part of the app layer — may depend on everything.
 
 use crate::app::PlatformState;
-#[cfg(test)]
-pub(crate) use crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::app::match_runtime::tactical_queries::tactical_entity_encounter_order;
 pub(crate) use crate::app::match_runtime::tactical_queries::{
     CellVisibilityState, cell_revealed, cell_visibility_for_local_owner,
     object_shown_to_local_owner, translucent_fog_conceals, translucent_fog_conceals_cell,
@@ -189,7 +189,7 @@ pub(super) fn unit_draw_type_ref(
 
 /// Unit73D2CA..73D38F dispatches on the selected type's Voxel field. The
 /// original identity remains authoritative for animation, pose and lifecycle.
-pub(crate) fn drawn_type_uses_voxel(
+pub fn drawn_type_uses_voxel(
     entity: &ObjectRecord,
     type_id: &str,
     interner: &crate::sim::intern::StringInterner,
@@ -279,7 +279,7 @@ pub(crate) fn tactical_entity_admission(
 /// Retail registration rejects anchors more than 32 screen pixels outside the
 /// tactical viewport. Keep that bound here so TypeSelect's screen stage and
 /// held exact-type scope cannot pull objects from elsewhere on the map.
-pub(crate) fn tactical_screen_entity_encounter_order(
+pub fn tactical_screen_entity_encounter_order(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -298,7 +298,7 @@ pub(crate) fn tactical_screen_entity_encounter_order(
 
 /// Native band-box caught-anything source: render-tracked mobiles plus the
 /// live building array registered in bulk without a shroud test.
-pub(crate) fn tactical_band_preflight_entity_encounter_order(
+pub fn tactical_band_preflight_entity_encounter_order(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,

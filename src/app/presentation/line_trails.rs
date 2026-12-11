@@ -37,7 +37,7 @@ struct Trail {
 /// Presentation owns the allocation order and all history. Stable runtime
 /// handles identify attached projectiles; native signed Abstract IDs do not.
 #[derive(Default)]
-pub(crate) struct LineTrails {
+pub struct LineTrails {
     trails: Vec<Trail>,
     attached: HashMap<u64, usize>,
     segments: Vec<LineTrailSegment>,
@@ -46,7 +46,7 @@ pub(crate) struct LineTrails {
 impl LineTrails {
     /// Called at admitted launch, not first visibility. RGB and decrement are
     /// copied once (5F5190..5207); later type/options changes do not rewrite them.
-    pub(crate) fn attach(&mut self, owner: u64, color: [u8; 3], decrement: i32, detail: i32) {
+    pub fn attach(&mut self, owner: u64, color: [u8; 3], decrement: i32, detail: i32) {
         assert!(
             !self.attached.contains_key(&owner),
             "one trail per admitted lifetime"
@@ -67,7 +67,7 @@ impl LineTrails {
     }
 
     /// Original556B30 keeps the ring alive until a later composite drains it.
-    pub(crate) fn detach(&mut self, owner: u64) {
+    pub fn detach(&mut self, owner: u64) {
         if let Some(index) = self.attached.remove(&owner) {
             self.trails[index].owner = None;
         }

@@ -201,7 +201,7 @@ struct Scan {
 /// Match-scoped owner of the commander clips. `Default` is "nothing playing and
 /// nothing remembered", which is also what a retired scenario returns to.
 #[derive(Default)]
-pub(crate) struct CommanderFeedback {
+pub struct CommanderFeedback {
     /// Houses whose `StartGame` has been spent.
     greeted: BTreeSet<InternedId>,
     /// Houses the local player has met in the field (`FirstSeen`).
@@ -277,7 +277,7 @@ impl CommanderFeedback {
     /// Whether the exit router is leaving a published result alone for a
     /// clip. The world stopped on the result's frame, so the score page's
     /// clock stays stopped too (`MatchState::elapsed_clock_paused`).
-    pub(crate) fn result_waits(&self) -> bool {
+    pub fn result_waits(&self) -> bool {
         self.verdict_wait.is_some()
     }
 
@@ -321,7 +321,7 @@ impl CommanderFeedback {
 /// the outcome gates throw away leaves the movie on its first frame until the
 /// wait gives up. It is also the reason the verdict banner draws nothing yet —
 /// the card belongs to the beat after the clip, not to the movie.
-pub(crate) fn verdict_is_waiting_for_clip(presentation: &MatchPresentationState) -> bool {
+pub fn verdict_is_waiting_for_clip(presentation: &MatchPresentationState) -> bool {
     presentation.effects().commander_feedback().result_waits()
 }
 
@@ -330,7 +330,7 @@ pub(crate) fn verdict_is_waiting_for_clip(presentation: &MatchPresentationState)
 /// The card goes up on the frame the simulation publishes, which is the frame
 /// the clip wait opens. The verdict's beat is measured from here, so a clip
 /// that played under the card has already spent it.
-pub(crate) fn verdict_card_shown_at_ms(presentation: &MatchPresentationState) -> Option<u64> {
+pub fn verdict_card_shown_at_ms(presentation: &MatchPresentationState) -> Option<u64> {
     presentation.effects().commander_feedback().verdict_card_at_ms
 }
 
@@ -343,7 +343,7 @@ pub(crate) fn verdict_card_shown_at_ms(presentation: &MatchPresentationState) ->
 /// clip changes nothing about the numbers. It retires the clip's FIFO and ends
 /// the wait, and the exit router takes the verdict on its next pass — the same
 /// card, the same theme and the same score page the clip would have led to.
-pub(crate) fn skip_verdict_clip(
+pub fn skip_verdict_clip(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -412,7 +412,7 @@ fn applies(
 /// Scenario teardown. Drops this layer's own queue; the clip it may already
 /// have handed to the radar FIFO is cleared by
 /// [`crate::app::radar_movie::retire`], which every teardown path calls first.
-pub(crate) fn retire(presentation: &mut MatchPresentationState) {
+pub fn retire(presentation: &mut MatchPresentationState) {
     presentation.effects_mut().commander_feedback_mut().retire();
 }
 
@@ -464,7 +464,7 @@ pub(crate) fn holds_terminal_outcome(
 /// delivery holds it back until [`service`] sees no clip in the way, or the
 /// exit router says it after the clip it waited for. Both switches stay open
 /// in a match, so the frame that flags the House settles which it is.
-pub(crate) fn withholds_verdict_line(
+pub fn withholds_verdict_line(
     screen: &GameScreen,
     match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
@@ -491,7 +491,7 @@ pub(crate) fn withholds_verdict_line(
 
 /// Take the withheld line for the exit router to say after the clip. `false`
 /// when nothing was withheld or [`service`] has already said it.
-pub(crate) fn take_withheld_verdict_line(presentation: &mut MatchPresentationState) -> bool {
+pub fn take_withheld_verdict_line(presentation: &mut MatchPresentationState) -> bool {
     presentation.effects_mut().commander_feedback_mut().take_verdict_line()
 }
 
@@ -513,7 +513,7 @@ fn local_outcome(sim_runtime: &SimHost) -> Option<crate::sim::house_state::House
 /// ends once this layer has looked at the world again and neither its own
 /// queue nor the radar FIFO holds a clip, or after [`MAX_HELD_RESULT_MS`]; it
 /// never re-opens.
-pub(crate) fn owe_the_verdict_a_clip(
+pub fn owe_the_verdict_a_clip(
     screen: &GameScreen,
     match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
@@ -595,7 +595,7 @@ fn house_name(sim_runtime: &SimHost, house: InternedId) -> String {
 
 /// Drive the clip queue. Called once per frame outside the simulation gate, so
 /// a paused game finishes the sentence it started.
-pub(crate) fn service(
+pub fn service(
     renderer: &RendererState,
     screen: &GameScreen,
     match_state: &mut PresentationMatchMut<'_>,
@@ -1276,7 +1276,7 @@ fn feedback_seed(house_index: usize, kind: u64, tick: u64) -> u64 {
         .wrapping_add(kind.wrapping_mul(0x0100_0000_01b3))
 }
 
-#[cfg(all(test, tests_app))]
+#[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
 

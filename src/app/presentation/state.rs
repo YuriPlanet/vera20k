@@ -20,43 +20,43 @@ use crate::rules::house_colors::{HouseColorIndex, RELATION_ALLY, RELATION_ENEMY,
 use crate::ui::sidebar::SidebarChromeLayoutSpec;
 
 /// Plain-data startup inputs for constructing [`MatchPresentationState`].
-pub(crate) struct MatchPresentationInit {
-    pub(crate) high_terrain_lift: crate::render::locomotor_visual::HighTerrainLift,
-    pub(crate) sidebar_layout_spec: SidebarChromeLayoutSpec,
-    pub(crate) tooltips: crate::ui::tooltips::TooltipService,
-    pub(crate) in_game_options: crate::ui::shell::in_game_options_state::InGameOptionsState,
-    pub(crate) target_lines: crate::app::presentation::target_lines::TargetLineState,
-    pub(crate) digital_display_enabled: bool,
-    pub(crate) show_placement_preview: bool,
+pub struct MatchPresentationInit {
+    pub high_terrain_lift: crate::render::locomotor_visual::HighTerrainLift,
+    pub sidebar_layout_spec: SidebarChromeLayoutSpec,
+    pub tooltips: crate::ui::tooltips::TooltipService,
+    pub in_game_options: crate::ui::shell::in_game_options_state::InGameOptionsState,
+    pub target_lines: crate::app::presentation::target_lines::TargetLineState,
+    pub digital_display_enabled: bool,
+    pub show_placement_preview: bool,
     #[cfg(feature = "phobos")]
-    pub(crate) show_flash_on_selecting: bool,
-    pub(crate) show_power_plant_enhancer_range: bool,
-    pub(crate) superweapon_sidebar_required_significance: i32,
-    pub(crate) software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
-    pub(crate) ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+    pub show_flash_on_selecting: bool,
+    pub show_power_plant_enhancer_range: bool,
+    pub superweapon_sidebar_required_significance: i32,
+    pub software_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
+    pub ra2_shell_cursor: Option<crate::app::presentation::render::SoftwareCursor>,
 }
 
 /// Disjoint presentation borrows for `SelectionCtx` / `CommandBus` construction.
-pub(crate) struct SelectionPresentationMut<'a> {
-    pub(crate) sidebar_layout_spec: &'a SidebarChromeLayoutSpec,
-    pub(crate) house_color_map: &'a HouseColorMap,
-    pub(crate) show_flash_on_selecting: bool,
-    pub(crate) beacons: &'a mut crate::app::match_runtime::beacons::BeaconManager,
-    pub(crate) gadgets: &'a mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
-    pub(crate) target_lines: &'a mut crate::app::presentation::target_lines::TargetLineState,
+pub struct SelectionPresentationMut<'a> {
+    pub sidebar_layout_spec: &'a SidebarChromeLayoutSpec,
+    pub house_color_map: &'a HouseColorMap,
+    pub show_flash_on_selecting: bool,
+    pub beacons: &'a mut crate::app::match_runtime::beacons::BeaconManager,
+    pub gadgets: &'a mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
+    pub target_lines: &'a mut crate::app::presentation::target_lines::TargetLineState,
 }
 
 /// Disjoint presentation borrows for the per-tick simulation frame boundary.
-pub(crate) struct TickBoundaryPresentationMut<'a> {
-    pub(crate) minimap: &'a mut Option<crate::render::radar::minimap::MinimapRenderer>,
-    pub(crate) has_radar: &'a mut bool,
-    pub(crate) radar_anim: &'a mut Option<crate::render::radar::anim::RadarAnimState>,
-    pub(crate) flying_credits: &'a mut super::flying_credits::FlyingCredits,
-    pub(crate) scenario_pause: &'a mut crate::app::match_runtime::scenario_pause::ScenarioPauseClock,
-    pub(crate) sidebar_projection: &'a mut crate::app::sidebar_projection::SidebarProjectionState,
+pub struct TickBoundaryPresentationMut<'a> {
+    pub minimap: &'a mut Option<crate::render::radar::minimap::MinimapRenderer>,
+    pub has_radar: &'a mut bool,
+    pub radar_anim: &'a mut Option<crate::render::radar::anim::RadarAnimState>,
+    pub flying_credits: &'a mut super::flying_credits::FlyingCredits,
+    pub scenario_pause: &'a mut crate::app::match_runtime::scenario_pause::ScenarioPauseClock,
+    pub sidebar_projection: &'a mut crate::app::sidebar_projection::SidebarProjectionState,
 }
 
-pub(crate) struct MatchPresentationState {
+pub struct MatchPresentationState {
     atlases: MatchAtlases,
     map_view: MapTerrainPresentation,
     colors: HouseColorPresentation,
@@ -104,7 +104,7 @@ pub(crate) struct MatchPresentationState {
 }
 
 impl MatchPresentationState {
-    pub(crate) fn new(init: MatchPresentationInit) -> Self {
+    pub fn new(init: MatchPresentationInit) -> Self {
         Self {
             atlases: MatchAtlases::new(init.software_cursor, init.ra2_shell_cursor),
             map_view: MapTerrainPresentation::default(),
@@ -139,43 +139,43 @@ impl MatchPresentationState {
         }
     }
 
-    pub(crate) fn atlases(&self) -> &MatchAtlases {
+    pub fn atlases(&self) -> &MatchAtlases {
         &self.atlases
     }
 
-    pub(crate) fn atlases_mut(&mut self) -> &mut MatchAtlases {
+    pub fn atlases_mut(&mut self) -> &mut MatchAtlases {
         &mut self.atlases
     }
 
-    pub(crate) fn map_view(&self) -> &MapTerrainPresentation {
+    pub fn map_view(&self) -> &MapTerrainPresentation {
         &self.map_view
     }
 
-    pub(crate) fn map_view_mut(&mut self) -> &mut MapTerrainPresentation {
+    pub fn map_view_mut(&mut self) -> &mut MapTerrainPresentation {
         &mut self.map_view
     }
 
-    pub(crate) fn colors(&self) -> &HouseColorPresentation {
+    pub fn colors(&self) -> &HouseColorPresentation {
         &self.colors
     }
 
-    pub(crate) fn colors_mut(&mut self) -> &mut HouseColorPresentation {
+    pub fn colors_mut(&mut self) -> &mut HouseColorPresentation {
         &mut self.colors
     }
 
-    pub(crate) fn radar(&self) -> &RadarPresentation {
+    pub fn radar(&self) -> &RadarPresentation {
         &self.radar
     }
 
-    pub(crate) fn radar_mut(&mut self) -> &mut RadarPresentation {
+    pub fn radar_mut(&mut self) -> &mut RadarPresentation {
         &mut self.radar
     }
 
-    pub(crate) fn sidebar(&self) -> &SidebarPresentation {
+    pub fn sidebar(&self) -> &SidebarPresentation {
         &self.sidebar
     }
 
-    pub(crate) fn sidebar_mut(&mut self) -> &mut SidebarPresentation {
+    pub fn sidebar_mut(&mut self) -> &mut SidebarPresentation {
         &mut self.sidebar
     }
 
@@ -183,23 +183,23 @@ impl MatchPresentationState {
         &self.super_timers
     }
 
-    pub(crate) fn super_timers_mut(&mut self) -> &mut SuperTimersPresentation {
+    pub fn super_timers_mut(&mut self) -> &mut SuperTimersPresentation {
         &mut self.super_timers
     }
 
-    pub(crate) fn effects(&self) -> &MatchEffectsPresentation {
+    pub fn effects(&self) -> &MatchEffectsPresentation {
         &self.effects
     }
 
-    pub(crate) fn effects_mut(&mut self) -> &mut MatchEffectsPresentation {
+    pub fn effects_mut(&mut self) -> &mut MatchEffectsPresentation {
         &mut self.effects
     }
 
-    pub(crate) fn toggles(&self) -> &MatchDisplayToggles {
+    pub fn toggles(&self) -> &MatchDisplayToggles {
         &self.toggles
     }
 
-    pub(crate) fn toggles_mut(&mut self) -> &mut MatchDisplayToggles {
+    pub fn toggles_mut(&mut self) -> &mut MatchDisplayToggles {
         &mut self.toggles
     }
 
@@ -211,11 +211,11 @@ impl MatchPresentationState {
         &mut self.huds
     }
 
-    pub(crate) fn tooltips(&self) -> &crate::ui::tooltips::TooltipService {
+    pub fn tooltips(&self) -> &crate::ui::tooltips::TooltipService {
         &self.tooltips
     }
 
-    pub(crate) fn tooltips_mut(&mut self) -> &mut crate::ui::tooltips::TooltipService {
+    pub fn tooltips_mut(&mut self) -> &mut crate::ui::tooltips::TooltipService {
         &mut self.tooltips
     }
 
@@ -223,37 +223,37 @@ impl MatchPresentationState {
         &self.tactical_tip_cache
     }
 
-    pub(crate) fn beacons(&self) -> &crate::app::match_runtime::beacons::BeaconManager {
+    pub fn beacons(&self) -> &crate::app::match_runtime::beacons::BeaconManager {
         &self.beacons
     }
 
-    pub(crate) fn beacons_mut(&mut self) -> &mut crate::app::match_runtime::beacons::BeaconManager {
+    pub fn beacons_mut(&mut self) -> &mut crate::app::match_runtime::beacons::BeaconManager {
         &mut self.beacons
     }
 
-    pub(crate) fn reset_beacons(&mut self) {
+    pub fn reset_beacons(&mut self) {
         self.beacons = Default::default();
     }
 
-    pub(crate) fn dialog_ui(&self) -> &crate::ui::shell::controller::DialogController {
+    pub fn dialog_ui(&self) -> &crate::ui::shell::controller::DialogController {
         &self.dialog_ui
     }
 
-    pub(crate) fn dialog_ui_mut(&mut self) -> &mut crate::ui::shell::controller::DialogController {
+    pub fn dialog_ui_mut(&mut self) -> &mut crate::ui::shell::controller::DialogController {
         &mut self.dialog_ui
     }
 
-    pub(crate) fn reset_dialog_ui(&mut self) {
+    pub fn reset_dialog_ui(&mut self) {
         self.dialog_ui = Default::default();
     }
 
-    pub(crate) fn sinking_waterlines(
+    pub fn sinking_waterlines(
         &self,
     ) -> std::cell::Ref<'_, crate::render::sinking::SinkingWaterlines> {
         self.sinking_waterlines.borrow()
     }
 
-    pub(crate) fn sinking_waterlines_mut(
+    pub fn sinking_waterlines_mut(
         &self,
     ) -> std::cell::RefMut<'_, crate::render::sinking::SinkingWaterlines> {
         self.sinking_waterlines.borrow_mut()
@@ -265,7 +265,7 @@ impl MatchPresentationState {
         self.voxel_images.borrow()
     }
 
-    pub(crate) fn voxel_images_mut(
+    pub fn voxel_images_mut(
         &self,
     ) -> std::cell::RefMut<'_, crate::render::voxel_image_cache::VoxelImageCache> {
         self.voxel_images.borrow_mut()
@@ -293,15 +293,15 @@ impl MatchPresentationState {
         &self.flying_credits
     }
 
-    pub(crate) fn flying_credits_mut(&mut self) -> &mut super::flying_credits::FlyingCredits {
+    pub fn flying_credits_mut(&mut self) -> &mut super::flying_credits::FlyingCredits {
         &mut self.flying_credits
     }
 
-    pub(crate) fn detail(&self) -> std::cell::Ref<'_, super::detail::DetailState> {
+    pub fn detail(&self) -> std::cell::Ref<'_, super::detail::DetailState> {
         self.detail.borrow()
     }
 
-    pub(crate) fn detail_mut(&self) -> std::cell::RefMut<'_, super::detail::DetailState> {
+    pub fn detail_mut(&self) -> std::cell::RefMut<'_, super::detail::DetailState> {
         self.detail.borrow_mut()
     }
 
@@ -324,21 +324,21 @@ impl MatchPresentationState {
 
     // -- Frequently-used narrow shortcuts and multi-sub-owner domain operations --
 
-    pub(crate) fn sidebar_layout_spec(&self) -> &SidebarChromeLayoutSpec {
+    pub fn sidebar_layout_spec(&self) -> &SidebarChromeLayoutSpec {
         self.sidebar.layout_spec()
     }
 
-    pub(crate) fn house_color_map(&self) -> &HouseColorMap {
+    pub fn house_color_map(&self) -> &HouseColorMap {
         self.colors.house_color_map()
     }
 
-    pub(crate) fn in_game_options(
+    pub fn in_game_options(
         &self,
     ) -> &crate::ui::shell::in_game_options_state::InGameOptionsState {
         self.toggles.in_game_options()
     }
 
-    pub(crate) fn in_game_options_mut(
+    pub fn in_game_options_mut(
         &mut self,
     ) -> &mut crate::ui::shell::in_game_options_state::InGameOptionsState {
         self.toggles.in_game_options_mut()
@@ -346,7 +346,7 @@ impl MatchPresentationState {
 
     /// Cached [`PresentationFrame`] for `host` (frozen while lent, lazily
     /// captured when home and never stale across writes).
-    pub(crate) fn frame(
+    pub fn frame(
         &self,
         host: &crate::app::match_runtime::sim_host::SimHost,
     ) -> Option<std::sync::Arc<super::frame::PresentationFrame>> {
@@ -362,12 +362,12 @@ impl MatchPresentationState {
     }
 
     /// Explicitly retire any cached presentation frame when a world is removed.
-    pub(crate) fn retire_frame(&mut self) {
+    pub fn retire_frame(&mut self) {
         self.effects.frame_cache_mut().retire_frame();
     }
 
     /// Prepare the presentation frame and world copy before lending a tick.
-    pub(crate) fn prepare_lend(
+    pub fn prepare_lend(
         &mut self,
         host: &mut crate::app::match_runtime::sim_host::SimHost,
     ) -> crate::app::match_runtime::sim_host::LendPreparation {
@@ -376,7 +376,7 @@ impl MatchPresentationState {
 
     /// Reset transient effects, caches, super timers, and detail hysteresis for
     /// an incoming scenario load.
-    pub(crate) fn reset_for_world_load(
+    pub fn reset_for_world_load(
         &mut self,
         detail_rules: Option<&crate::rules::ruleset::sections::DetailRules>,
     ) {
@@ -393,20 +393,20 @@ impl MatchPresentationState {
 
     /// Install incoming world GPU atlases atomically, resetting growth/check
     /// and cached surface palette/z-shape skips.
-    pub(crate) fn install_world_atlases(&mut self, install: WorldAtlasInstall) {
+    pub fn install_world_atlases(&mut self, install: WorldAtlasInstall) {
         self.atlases.install_world_atlases(install);
         self.surface_palette = None;
         self.zshape_skips.get_mut().forget_frames();
     }
 
     /// Free outgoing map/entity GPU atlases before loading a new match.
-    pub(crate) fn drop_outgoing_map_atlases(&mut self) {
+    pub fn drop_outgoing_map_atlases(&mut self) {
         self.atlases.drop_world_map_atlases();
         self.zshape_skips.get_mut().forget_frames();
     }
 
     /// Drop every GPU resource held outside `RendererState` on device loss.
-    pub(crate) fn drop_device_art(&mut self) {
+    pub fn drop_device_art(&mut self) {
         self.atlases.drop_device_art();
         self.radar.drop_device_art();
         self.zshape_skips.get_mut().forget_frames();
@@ -414,7 +414,7 @@ impl MatchPresentationState {
     }
 
     /// Apply scenario-start presentation toggles and sync frame-cache status rows.
-    pub(crate) fn apply_scenario_start_toggles(
+    pub fn apply_scenario_start_toggles(
         &mut self,
         host: &crate::app::match_runtime::sim_host::SimHost,
         superweapon_building_timers: bool,
@@ -428,7 +428,7 @@ impl MatchPresentationState {
     }
 
     /// Flip convenience help and update the frame cache's status-row projection.
-    pub(crate) fn toggle_convenience_help(
+    pub fn toggle_convenience_help(
         &mut self,
         host: &crate::app::match_runtime::sim_host::SimHost,
     ) -> bool {
@@ -438,7 +438,7 @@ impl MatchPresentationState {
     }
 
     /// Disjoint mutable borrows for `SelectionCtx` / `CommandBus` construction.
-    pub(crate) fn selection_parts_mut(&mut self) -> SelectionPresentationMut<'_> {
+    pub fn selection_parts_mut(&mut self) -> SelectionPresentationMut<'_> {
         let (sidebar_layout_spec, gadgets) = self.sidebar.layout_spec_and_gadgets_mut();
         SelectionPresentationMut {
             sidebar_layout_spec,
@@ -451,7 +451,7 @@ impl MatchPresentationState {
     }
 
     /// Disjoint borrows for `MatchState::context_order_ctx`.
-    pub(crate) fn context_order_parts_mut(
+    pub fn context_order_parts_mut(
         &mut self,
     ) -> (
         &SidebarChromeLayoutSpec,
@@ -469,14 +469,14 @@ impl MatchPresentationState {
     }
 
     /// Disjoint mutable effects alongside immutable house colors.
-    pub(crate) fn effects_and_colors_mut(
+    pub fn effects_and_colors_mut(
         &mut self,
     ) -> (&mut MatchEffectsPresentation, &HouseColorPresentation) {
         (&mut self.effects, &self.colors)
     }
 
     /// Disjoint mutable borrows for `sim_tick_driver`'s frame client boundary.
-    pub(crate) fn tick_boundary_parts_mut(&mut self) -> TickBoundaryPresentationMut<'_> {
+    pub fn tick_boundary_parts_mut(&mut self) -> TickBoundaryPresentationMut<'_> {
         let (minimap, has_radar, radar_anim) = self.radar.tick_radar_parts_mut();
         TickBoundaryPresentationMut {
             minimap,
@@ -489,7 +489,7 @@ impl MatchPresentationState {
     }
 
     /// Disjoint mutable borrows for beacon ping delivery.
-    pub(crate) fn beacon_ping_parts_mut(
+    pub fn beacon_ping_parts_mut(
         &mut self,
     ) -> (
         &mut crate::app::match_runtime::beacons::BeaconManager,
@@ -624,7 +624,7 @@ impl MatchPresentationState {
         target_os = "android",
         all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
     ))]
-    pub(crate) fn radar_aperture(
+    pub fn radar_aperture(
         &self,
         frame: crate::ui::sidebar::SidebarFrame,
     ) -> Option<crate::ui::sidebar::Rect> {
@@ -632,13 +632,13 @@ impl MatchPresentationState {
         Some(frame.rect_to_frame(view.layout.minimap_rect(self.sidebar.layout_spec())))
     }
 
-    pub(crate) fn shell_cursor(&self) -> Option<&crate::app::presentation::render::SoftwareCursor> {
+    pub fn shell_cursor(&self) -> Option<&crate::app::presentation::render::SoftwareCursor> {
         self.atlases.shell_cursor()
     }
 
     /// Load PALETTE.PAL in gamemd's converted form once per world when assets are
     /// ready. A missing archive is not remembered, so a later draw can retry.
-    pub(crate) fn ensure_surface_palette(
+    pub fn ensure_surface_palette(
         &mut self,
         assets: Option<&crate::assets::asset_manager::AssetManager>,
     ) -> Option<&crate::assets::pal_file::Palette> {
@@ -665,7 +665,7 @@ impl MatchPresentationState {
 
     /// The colour override the current toggle asks for, as `local_owner`
     /// sees it.
-    pub(crate) fn colour_override(
+    pub fn colour_override(
         &self,
         sim: &crate::sim::world::Simulation,
         local_owner: Option<&str>,
@@ -677,13 +677,13 @@ impl MatchPresentationState {
     /// Publish `map` as the override drawing reads. The generation moves only
     /// when a colour changes, so a paused frame still repaints when the
     /// toggle flips.
-    pub(crate) fn set_colour_override(&mut self, map: Option<HouseColorMap>) {
+    pub fn set_colour_override(&mut self, map: Option<HouseColorMap>) {
         self.colors.set_colour_override(map);
     }
 
     /// Whether Phobos `[Phobos] ShowFlashOnSelecting` is active (always `false`
     /// without the `phobos` feature).
-    pub(crate) fn show_flash_on_selecting(&self) -> bool {
+    pub fn show_flash_on_selecting(&self) -> bool {
         self.toggles.show_flash_on_selecting()
     }
 }
@@ -958,18 +958,18 @@ mod relation_colour_tests {
 /// `TXT_HOLD` ("On Hold") for suspended production, and
 /// `SuperClass::NameReadiness6CC2B0`'s drain labels `TXT_CHARGING` and
 /// `TXT_FIRESTORM_ON`. Resolved with the incoming world and after the string
-/// table's labels change ([`crate::app::loading::transitions::resolve_status_texts`]),
+/// table's labels change (`loading::transitions::resolve_status_texts`),
 /// not with every sidebar draw.
 #[derive(Debug, Clone)]
-pub(crate) struct StatusTexts {
-    pub(crate) ready: String,
-    pub(crate) hold: String,
-    pub(crate) charging: String,
-    pub(crate) active: String,
+pub struct StatusTexts {
+    pub ready: String,
+    pub hold: String,
+    pub charging: String,
+    pub active: String,
 }
 
 impl StatusTexts {
-    pub(crate) fn resolve(strings: &Strings) -> Self {
+    pub fn resolve(strings: &Strings) -> Self {
         Self {
             ready: strings.label("TXT_READY", "Ready"),
             hold: strings.label("TXT_HOLD", "On Hold"),
@@ -994,7 +994,7 @@ impl Default for StatusTexts {
 /// Normalized `[x, y, w, h]` window-fraction rects reported by a touch HUD
 /// overlay so `super_timers` can stay clear of its drawer, dock, and safe area.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct TouchHudRects {
+pub struct TouchHudRects {
     drawer: Option<[f32; 4]>,
     dock: Option<[f32; 4]>,
     safe: Option<[f32; 4]>,

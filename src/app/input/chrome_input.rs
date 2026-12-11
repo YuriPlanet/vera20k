@@ -104,7 +104,7 @@ const BOTH: i32 = 3;
 /// What the chrome did with a mouse edge. The caller
 /// (`in_game_dispatch::chrome_mouse_button`) dispatches on this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ChromeRoute {
+pub enum ChromeRoute {
     /// Nothing in the chrome took it.
     NotConsumed,
     /// A chrome button or cameo handled it — the caller returns.
@@ -119,7 +119,7 @@ pub(crate) enum ChromeRoute {
 /// by `crate::app::in_game_dispatch::chrome_mouse_button` before
 /// [`finish_mouse_button`].
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ChromeEffect {
+pub enum ChromeEffect {
     None,
     SidebarAction {
         action: SidebarAction,
@@ -143,16 +143,16 @@ pub(crate) enum ChromeEffect {
 /// `Layer::Entry` effect, and the hover snapshot to pass to
 /// [`finish_mouse_button`] (or `None` when routing exited early).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ChromeMouseStep {
-    pub(crate) route: ChromeRoute,
-    pub(crate) effect: ChromeEffect,
-    pub(crate) hovered_before: Option<Option<NodeId>>,
+pub struct ChromeMouseStep {
+    pub route: ChromeRoute,
+    pub effect: ChromeEffect,
+    pub hovered_before: Option<Option<NodeId>>,
 }
 
 /// The chrome's nodes, in tree order.
 #[derive(Debug)]
-pub(crate) struct ChromeNodes {
-    pub(crate) layer: DialogId,
+pub struct ChromeNodes {
+    pub layer: DialogId,
     /// Which build of the chrome it is ([`ChromePaintNodes::tree`]).
     serial: u64,
     /// Phobos `ToggleSWButtonClass`: it listens to left press/release only
@@ -174,11 +174,11 @@ pub(crate) struct ChromeNodes {
     /// button or tab part is its button below, any other a panel its
     /// pictures go in.
     sidebar_parts: [NodeId; 19],
-    pub(crate) tabs: [NodeId; 6],
-    pub(crate) repair: NodeId,
-    pub(crate) sell: NodeId,
-    pub(crate) scroll_down: NodeId,
-    pub(crate) scroll_up: NodeId,
+    pub tabs: [NodeId; 6],
+    pub repair: NodeId,
+    pub sell: NodeId,
+    pub scroll_down: NodeId,
+    pub scroll_up: NodeId,
     pub(crate) top: [NodeId; 2],
     /// Full-tactical catcher (A3): the play area left of the sidebar panel.
     pub(crate) tactical: NodeId,
@@ -191,12 +191,12 @@ pub(crate) struct ChromeNodes {
     /// button for every visible slot and Deactivate 6A83E0 / RemoveButtons
     /// 6A94B0 remove all 60; on an empty slot SelectClass::Action only sets
     /// the normal cursor (6AAD61) and passes flags 0 on (6AAD79 -> 6AB94F).
-    pub(crate) cameos: Vec<NodeId>,
+    pub cameos: Vec<NodeId>,
     /// The command bar's rail, caps and tiles, in a group of the layer
     /// before its buttons.
     bar_base: NodeId,
     /// Command `i`'s button, the thumb last.
-    pub(crate) command_bar: [NodeId; 12],
+    pub command_bar: [NodeId; 12],
 }
 
 /// What the sidebar's and the command bar's drawing reads of the chrome:
@@ -247,17 +247,17 @@ struct SyncKey {
 
 /// The chrome's state on the match presentation.
 #[derive(Debug, Default)]
-pub(crate) struct InGameChrome {
+pub struct InGameChrome {
     nodes: Option<ChromeNodes>,
     key: Option<SyncKey>,
     /// Last point routed to the chrome, cleared when it loses the pointer.
     hover_point: Option<(i32, i32)>,
     /// The node the last pointer button message reached: the one it fired,
     /// pressed or passed to the host, else the holder.
-    pub(crate) last_route: Option<NodeId>,
+    pub last_route: Option<NodeId>,
     /// The node the last pointer button message fired, and whether by the
     /// right button.
-    pub(crate) last_fired: Option<(NodeId, bool)>,
+    pub last_fired: Option<(NodeId, bool)>,
 }
 
 impl InGameChrome {
@@ -270,7 +270,7 @@ impl InGameChrome {
 }
 
 /// The match's chrome nodes and the GUI they live in.
-pub(crate) fn chrome(presentation: &MatchPresentationState) -> Option<(&Gui, &ChromeNodes)> {
+pub fn chrome(presentation: &MatchPresentationState) -> Option<(&Gui, &ChromeNodes)> {
     let gui = presentation.dialog_ui().gui();
     Some((gui, presentation.sidebar().in_game_chrome().nodes(gui)?))
 }
@@ -434,7 +434,7 @@ fn ensure<'a>(chrome: &'a mut InGameChrome, gui: &mut Gui) -> Option<&'a mut Chr
 
 /// Builds the match's chrome as the match starts; it then stays until the
 /// match ends.
-pub(crate) fn build_for_match(presentation: &mut MatchPresentationState) {
+pub fn build_for_match(presentation: &mut MatchPresentationState) {
     let (dialog_ui, sidebar) = presentation.chrome_and_dialog_ui_mut();
     ensure(sidebar.in_game_chrome_mut(), dialog_ui.gui_mut());
 }
@@ -1067,7 +1067,7 @@ fn route(
 /// A release completing a captured gesture always goes to its holder (in gamemd
 /// the sticky tier is exclusive: no other gadget — including the tactical
 /// catcher — sees it).
-pub(crate) fn route_mouse_button(
+pub fn route_mouse_button(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: PresentationFrontend<'_>,
@@ -1227,7 +1227,7 @@ pub(crate) fn route_mouse_button(
 /// Complete a routed chrome mouse edge after the caller applies any
 /// [`ChromeEffect`]: publish pushed visuals and update cameo hover tooltip
 /// delay.
-pub(crate) fn finish_mouse_button(
+pub fn finish_mouse_button(
     presentation: &mut MatchPresentationState,
     hovered_before: Option<NodeId>,
 ) {
@@ -1237,7 +1237,7 @@ pub(crate) fn finish_mouse_button(
 
 /// Builds the chrome if needed and puts its nodes where the match draws them
 /// now, for a reader outside the pointer path (a diagnostic receipt).
-pub(crate) fn refresh(
+pub fn refresh(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: PresentationFrontend<'_>,
@@ -1261,7 +1261,7 @@ pub(crate) fn refresh(
 }
 
 /// Reconcile the hit regions and pointer when either may have changed.
-pub(crate) fn refresh_pointer(
+pub fn refresh_pointer(
     platform: &PlatformState,
     renderer: &RendererState,
     frontend: PresentationFrontend<'_>,
@@ -1289,7 +1289,7 @@ pub(crate) fn refresh_pointer(
 /// Cancel the chrome's pointer gesture after the display loses capture or a
 /// modal takes the pointer. No delayed release may fire the pre-lock button;
 /// toggle/mode state stays with its sidebar owner.
-pub(crate) fn cancel(presentation: &mut MatchPresentationState) {
+pub fn cancel(presentation: &mut MatchPresentationState) {
     let (dialog_ui, sidebar) = presentation.chrome_and_dialog_ui_mut();
     sidebar.in_game_chrome_mut().hover_point = None;
     if let Some(layer) = sidebar
@@ -1321,7 +1321,7 @@ fn classify(presentation: &MatchPresentationState, result: InputResult) -> Chrom
 /// Whether a live control, including a layout button over the battlefield,
 /// owns this frame pixel: what the chrome hovers there (G14). The full-map
 /// tactical catcher is terrain.
-pub(crate) fn control_at(presentation: &MatchPresentationState, x: i32, y: i32) -> bool {
+pub fn control_at(presentation: &MatchPresentationState, x: i32, y: i32) -> bool {
     chrome(presentation).is_some_and(|(gui, nodes)| {
         gui.chrome_hit(x, y)
             .is_some_and(|node| node != nodes.tactical)
@@ -1354,7 +1354,7 @@ pub(crate) fn layout_button_pressed(presentation: &MatchPresentationState, index
 }
 
 /// Whether `node` is a button the side's layout added.
-pub(crate) fn is_layout_button(presentation: &MatchPresentationState, node: NodeId) -> bool {
+pub fn is_layout_button(presentation: &MatchPresentationState, node: NodeId) -> bool {
     chrome(presentation).is_some_and(|(_, nodes)| nodes.layout_buttons.contains(&node))
 }
 
@@ -1380,14 +1380,14 @@ fn apply_cameo_hover_tooltip(presentation: &mut MatchPresentationState, before: 
     }
 }
 
-pub(crate) enum SidebarScroll {
+pub enum SidebarScroll {
     Arrow(bool),
     ObserverWheel(f32),
 }
 
 /// The arrows scroll one page and play a button sound. In shell replays the
 /// wheel scrolls one player or zooms over the battlefield.
-pub(crate) fn scroll_sidebar(
+pub fn scroll_sidebar(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
     diag: &crate::app::diagnostics::state::DiagnosticsState,
@@ -1663,8 +1663,8 @@ fn publish_pressed_visuals(presentation: &mut MatchPresentationState) {
 }
 
 /// A GUI with the match's chrome built and no rects yet.
-#[cfg(test)]
-pub(crate) fn test_layer() -> (Gui, ChromeNodes) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_layer() -> (Gui, ChromeNodes) {
     let mut gui = Gui::new(1024);
     let nodes = build(&mut gui).expect("the chrome fits the budget");
     (gui, nodes)
@@ -1692,8 +1692,8 @@ pub(crate) fn enabled(gui: &Gui, node: NodeId) -> bool {
 
 /// A move to `x`, `y` and a `button` edge there on `gui`'s chrome: the
 /// result and the `(id, right)` of what fired.
-#[cfg(test)]
-pub(crate) fn edge(
+#[cfg(any(test, feature = "test-support"))]
+pub fn edge(
     gui: &mut Gui,
     x: i32,
     y: i32,
@@ -1722,8 +1722,8 @@ pub(crate) fn edge(
 /// The cameo pool on `rects` and a press at `x`, `y`: the slot it fired and
 /// whether by the right button (the cameo id's `1000 + slot`). The release
 /// that follows fires nothing and passes on.
-#[cfg(test)]
-pub(crate) fn press_cameo(rects: &[Rect], x: i32, y: i32, right: bool) -> Option<(usize, bool)> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn press_cameo(rects: &[Rect], x: i32, y: i32, right: bool) -> Option<(usize, bool)> {
     let (mut gui, mut nodes) = test_layer();
     write_cameos(&mut gui, &mut nodes, rects);
     let button = if right {
@@ -1749,7 +1749,7 @@ pub(crate) fn press_cameo(rects: &[Rect], x: i32, y: i32, right: bool) -> Option
     Some((usize::from(id.checked_sub(ID_CAMEO_BASE)?), right))
 }
 
-#[cfg(all(test, tests_app_input_a_c))]
+#[cfg(all(test, tests_app_presentation))]
 mod tests {
     use super::*;
 

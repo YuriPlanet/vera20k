@@ -31,7 +31,7 @@ use crate::ui::sidebar::{
 };
 
 #[path = "sidebar_command_bar.rs"]
-pub(crate) mod command_bar;
+pub mod command_bar;
 
 // ---------------------------------------------------------------------------
 // Chrome art instances
@@ -539,7 +539,7 @@ pub(crate) type AresStatusTexts = std::collections::HashMap<String, [String; 5]>
 
 /// Resolve every type's Ares `Text.*` labels through the shared CSF owner,
 /// once per match (`install_world_presentation`).
-pub(crate) fn ares_status_texts(
+pub fn ares_status_texts(
     rules: &crate::rules::ruleset::RuleSet,
     text: impl Fn(&str) -> String,
 ) -> AresStatusTexts {

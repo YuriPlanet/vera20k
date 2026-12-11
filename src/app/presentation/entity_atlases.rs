@@ -11,7 +11,7 @@ use crate::app::renderer_state::RendererState;
 /// A world away on the simulation thread is checked once it is back.
 ///
 /// [`EntityAtlasCheck`]: crate::render::entity_atlas_growth::EntityAtlasCheck
-pub(crate) fn atlas_check_finds_miss(
+pub fn atlas_check_finds_miss(
     sim_runtime: &SimHost,
     presentation: &mut MatchPresentationState,
 ) -> bool {
@@ -31,7 +31,7 @@ pub(crate) fn atlas_check_finds_miss(
 
 /// The presentation-owned light transaction's pass work
 /// ([`MatchLighting::after_pass`](crate::app::presentation::lighting::MatchLighting::after_pass)).
-pub(crate) fn refresh_cell_lighting(
+pub fn refresh_cell_lighting(
     sim_runtime: &SimHost,
     presentation: &mut MatchPresentationState,
 ) {
@@ -57,7 +57,7 @@ pub(crate) fn refresh_cell_lighting(
 /// one (avoids re-opening all MIX archives from disk).
 ///
 /// [`EntityAtlasGrowth::start`]: crate::render::entity_atlas_growth::EntityAtlasGrowth::start
-pub(crate) fn refresh_entity_atlases(
+pub fn refresh_entity_atlases(
     renderer: &RendererState,
     sim_runtime: &SimHost,
     presentation: &mut MatchPresentationState,
@@ -93,7 +93,7 @@ pub(crate) fn refresh_entity_atlases(
 /// Publish the finished atlas growths before a picture is judged, then start
 /// the growths the world still needs. `wait` blocks until none runs, so
 /// captures draw complete atlases and never depend on worker timing.
-pub(crate) fn publish_entity_atlas_growth(
+pub fn publish_entity_atlas_growth(
     renderer: &RendererState,
     sim_runtime: &SimHost,
     presentation: &mut MatchPresentationState,
@@ -134,7 +134,7 @@ pub(crate) fn publish_entity_atlas_growth(
 /// `OverlayGrid` state as authoritative; a later occupied update or post-load
 /// snapshot replaces their stale identity. Unrelated entries retain their order
 /// and fields.
-pub(crate) fn upsert_occupied_overlay_render_entries(
+pub fn upsert_occupied_overlay_render_entries(
     presentation: &mut MatchPresentationState,
     candidates: Vec<crate::map::overlay::OverlayEntry>,
 ) {

@@ -58,10 +58,10 @@ mod placement_gpu_tests;
 mod status_gpu_tests;
 #[cfg(all(test, tests_app_presentation_render))]
 mod target_laser_gpu_tests;
-pub(crate) use draw_passes::draw_software_cursor;
+pub use draw_passes::draw_software_cursor;
 #[cfg(test)]
 pub(crate) use draw_passes::{draw_bridge_shadows, draw_pooled_cell_bodies};
-pub(crate) mod draw_plan_lowering;
+pub mod draw_plan_lowering;
 mod merge_passes;
 pub(crate) mod minimap_transaction;
 mod object_stages;
@@ -75,27 +75,27 @@ use anyhow::Result;
 
 // Re-export shared types so any remaining `use crate::app::presentation::render::Foo` imports still compile.
 // New code should import from `crate::app::types` directly.
-pub(crate) use crate::app::types::*;
+pub use crate::app::types::*;
 
 use crate::app::input::commands::preferred_local_owner_name;
 use crate::ui::sidebar::SidebarView;
 
 /// Disjoint owner borrows for one battlefield render pass (`render_game`).
-pub(crate) struct GameRenderCtx<'a> {
-    pub(crate) platform: &'a PlatformState,
-    pub(crate) config: &'a crate::app::config::Config,
-    pub(crate) renderer: &'a mut RendererState,
-    pub(crate) diag: &'a crate::app::diagnostics::state::DiagnosticsState,
-    pub(crate) shell_art: &'a crate::app::frontend::shell_art::ShellArt,
-    pub(crate) frontend: PresentationFrontend<'a>,
-    pub(crate) match_state: PresentationMatchMut<'a>,
-    pub(crate) software_cursor_active: bool,
-    pub(crate) shell_rules: &'a crate::app::shell_rules::ShellRules,
-    pub(crate) process_assets: &'a crate::app::process_assets::ProcessAssets,
-    pub(crate) strings: &'a crate::app::strings::Strings,
-    pub(crate) audio: &'a mut crate::app::audio_runtime::AppAudioRuntime,
-    pub(crate) settings: &'a crate::app::persistence::options_profile::RetailOptionsProfile,
-    pub(crate) random: &'a crate::app::process_random::ProcessRandom,
+pub struct GameRenderCtx<'a> {
+    pub platform: &'a PlatformState,
+    pub config: &'a crate::app::config::Config,
+    pub renderer: &'a mut RendererState,
+    pub diag: &'a crate::app::diagnostics::state::DiagnosticsState,
+    pub shell_art: &'a crate::app::frontend::shell_art::ShellArt,
+    pub frontend: PresentationFrontend<'a>,
+    pub match_state: PresentationMatchMut<'a>,
+    pub software_cursor_active: bool,
+    pub shell_rules: &'a crate::app::shell_rules::ShellRules,
+    pub process_assets: &'a crate::app::process_assets::ProcessAssets,
+    pub strings: &'a crate::app::strings::Strings,
+    pub audio: &'a mut crate::app::audio_runtime::AppAudioRuntime,
+    pub settings: &'a crate::app::persistence::options_profile::RetailOptionsProfile,
+    pub random: &'a crate::app::process_random::ProcessRandom,
 }
 
 pub(crate) use build_instances::tactical_world_view;
@@ -105,7 +105,7 @@ use build_instances::{DebugInstances, SidebarInstances, UiInstances, WorldInstan
 
 /// Exact sidebar-related instance counts emitted by the production render path.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct GameRenderInstanceCounts {
+pub struct GameRenderInstanceCounts {
     pub minimap: usize,
     pub viewport_rect: usize,
     pub radar_animation: usize,
@@ -137,7 +137,7 @@ use crate::app::diagnostics::perf_recorder::RenderPerfStats;
 ///
 /// The counts are observation-only evidence derived from the same vectors
 /// uploaded and dispatched this frame.
-pub(crate) struct GameRenderOutput {
+pub struct GameRenderOutput {
     /// The revision of the sidebar view this render drew, `None` when it drew
     /// none. The view stays with its owner ([`Self::drawn_sidebar_view`]).
     sidebar_view_revision: Option<u64>,
@@ -159,7 +159,7 @@ impl GameRenderOutput {
     /// The sidebar view this render drew, read from the retained projection:
     /// `None` when the render drew no sidebar, or when the projection's view
     /// has changed since and the drawn one is gone.
-    pub(crate) fn drawn_sidebar_view<'s>(
+    pub fn drawn_sidebar_view<'s>(
         &self,
         presentation: &'s MatchPresentationState,
     ) -> Option<&'s SidebarView> {
@@ -171,7 +171,7 @@ impl GameRenderOutput {
 /// Actual HUD update inputs observed by the frame owner, and the radar draw
 /// input consumed here. The distinct ordinary clock epochs remain unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct GameRenderTimes {
+pub struct GameRenderTimes {
     pub radar_ms: u64,
     pub tooltip_ms: u64,
     pub message_ms: Option<u64>,
@@ -196,7 +196,7 @@ fn render_phases_wanted(performance_overlay: &PerformanceOverlay, diag: &Diagnos
 ///
 /// Orchestrates the 7-phase pipeline described in the module doc.
 /// Each phase is a named function call — see `build_instances` for details.
-pub(crate) fn render_game<S>(
+pub fn render_game<S>(
     state: &mut GameRenderCtx<'_>,
     encoder: &mut wgpu::CommandEncoder,
     times: GameRenderTimes,

@@ -411,9 +411,12 @@ class TestPrFastPlan(unittest.TestCase):
         )
         self.assertEqual(
             {run.package: run.groups for run in plan.crate_runs},
-            {'vera20k-app-input': ('app-input-a-c',)},
+            {
+                'vera20k-app-input': ('app-input-a-c',),
+                'vera20k-app-presentation': ('app-presentation',),
+            },
         )
-        self.assertEqual(plan.client_groups, ('app-input-a-c', 'app-presentation'))
+        self.assertEqual(plan.client_groups, ('app-input-a-c',))
 
     def test_real_repo_rules_change_also_runs_the_rules_tests_that_need_the_engine(self):
         plan = pr_fast_plan.plan_for_files(REPO_ROOT, ['src/rules/process_owner.rs'])

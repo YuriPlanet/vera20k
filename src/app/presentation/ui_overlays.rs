@@ -436,7 +436,7 @@ use crate::app::presentation::health_templates::{self, HealthBand, HealthClass, 
 /// RESIDUAL: the hover byte (Techno+0x431) is saved with the object, so after
 /// a load native shows the bar of the object hovered at save time until the
 /// next hover update; VERA keeps hover out of the save and starts with none.
-pub(crate) fn health_hover_target(hover: Option<HoverObject>) -> Option<u64> {
+pub fn health_hover_target(hover: Option<HoverObject>) -> Option<u64> {
     let hover = hover?.techno()?;
     match hover.kind {
         HoverTargetKind::FriendlyStructure
@@ -524,8 +524,8 @@ fn health_strip_widened(
 /// Reuse the body admission owner for lifecycle/cloak instead of adding another
 /// fog interpretation here. Native dispatch controls: health_hover.json.
 /// `ares` is the game's `RuleSet::ares` ([`health_strip_visibility`]).
-#[cfg(test)]
-pub(crate) fn health_bar_drawable(
+#[cfg(any(test, feature = "test-support"))]
+pub fn health_bar_drawable(
     sim: &crate::sim::world::Simulation,
     entity: &ObjectRecord,
     hovered_id: Option<u64>,
@@ -845,7 +845,7 @@ fn entity_status_pips_drawable(
 /// The relationship gate is pip-only; mobile labels reuse retained body
 /// admission. Building labels retain their separate existing plain visibility
 /// policy. Stale stable IDs and concealed bodies naturally produce no label.
-pub(crate) fn control_group_status_labels(
+pub fn control_group_status_labels(
     sim: &crate::sim::world::Simulation,
     frame: &PresentationFrame,
     control_groups: &[Vec<u64>],
@@ -907,7 +907,7 @@ pub(crate) fn control_group_status_labels(
 /// One parent's fill/outline followed by its GAME.FNT glyphs. Both materials
 /// bypass A/Z; each native caller retains its own phase and parent order.
 #[derive(Debug, Default)]
-pub(crate) struct StatusTextOverlayInstances {
+pub struct StatusTextOverlayInstances {
     pub rectangles: Vec<SpriteInstance>,
     pub text: Vec<SpriteInstance>,
 }
@@ -1033,7 +1033,7 @@ pub(crate) fn status_text_instances(
 /// the plain screen point plus the projected half-foundation offset from
 /// `Dimension2`; the non-Infantry tail then applies `(-4,-0x24)`. The
 /// selection-bracket delta is not part of the native group-number tail.
-pub(crate) fn build_control_group_status_render_instances(
+pub fn build_control_group_status_render_instances(
     sim: &crate::sim::world::Simulation,
     frame: &PresentationFrame,
     control_groups: &[Vec<u64>],
@@ -3774,7 +3774,7 @@ fn loaded_cursor_sequence(
 
 /// The cursor id the production draw shows now. Like a draw, it notes the
 /// shown cursor, so a held button over the sidebar keeps it.
-pub(crate) fn shown_cursor_id(
+pub fn shown_cursor_id(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -3807,7 +3807,7 @@ pub(crate) fn shown_cursor_id(
 
 /// Observation of the same cursor selection used by the production draw.
 /// Map captures admit only a static arrow, so cursor wall time cannot alter it.
-pub(crate) fn static_default_cursor(
+pub fn static_default_cursor(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,
@@ -3850,13 +3850,13 @@ pub(crate) fn static_default_cursor(
 /// The software cursor frame a draw shows. Its sprite and its texture come
 /// from this one choice, made once per draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SoftwareCursorDraw {
+pub struct SoftwareCursorDraw {
     id: CursorId,
     frame: usize,
 }
 
 /// The draw's cursor sprite, for its cursor `targets`.
-pub(crate) fn build_software_cursor_instances(
+pub fn build_software_cursor_instances(
     platform: &PlatformState,
     config: &crate::app::config::Config,
     renderer: &RendererState,

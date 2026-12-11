@@ -2,7 +2,7 @@
 //! shell/tactical capture harnesses. Match-lifetime diagnostic replay lives
 //! in `app::match_diagnostics`.
 
-pub(crate) mod debug_overlays;
+pub(crate) use vera20k_app_presentation::app::diagnostics::debug_overlays;
 #[cfg(feature = "video")]
 pub(crate) mod replay_video;
 pub(crate) mod shell_capture;

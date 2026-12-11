@@ -31,7 +31,7 @@ use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 /// drops sell mode a frame early (invisible); gaining one after that turn, in
 /// the frame the last one went, keeps it on. Both need the count to change
 /// after the House rung; the second needs a loss and a gain in one frame.
-pub(crate) fn exit_sell_mode_without_buildings(
+pub fn exit_sell_mode_without_buildings(
     gadgets: &mut SidebarGadgetState,
     sim: &Simulation,
     local_house: Option<InternedId>,
@@ -79,7 +79,7 @@ pub(crate) fn sidebar_action_visits(
 }
 
 /// [`sidebar_action_visits`] for the running match's current pass.
-pub(crate) fn current_sidebar_action_visits(
+pub fn current_sidebar_action_visits(
     match_state: PresentationMatch<'_>,
     sidebar_action: bool,
 ) -> u64 {
@@ -106,7 +106,7 @@ pub(crate) fn current_sidebar_action_visits(
 /// The scroll roll moves one row per Sidebar Action visit
 /// ([`sidebar_action_visits`]); the view is rebuilt from the moved row by the
 /// pass's republish that follows.
-pub(crate) fn update_sidebar_gadget_state(
+pub fn update_sidebar_gadget_state(
     match_state: &mut PresentationMatchMut<'_>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
