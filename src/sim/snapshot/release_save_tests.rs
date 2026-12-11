@@ -99,6 +99,7 @@ released_saves! {
     phobos_falling_damage_868d0ea91: "phobos-falling-damage-868d0ea91", 0xF101_8E42, Skirmish;
     phobos_ore_gathering_b60ed8ef4: "phobos-ore-gathering-b60ed8ef4", 0x9991_E97E, Skirmish;
     phobos_veinhole_b1302f710a: "phobos-veinhole-b1302f710a", 0x82D3_AE14, Skirmish;
+    phobos_veinhole_mouth_260fecf3c: "phobos-veinhole-mouth-260fecf3c", 0xEAE4_C3A4, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";

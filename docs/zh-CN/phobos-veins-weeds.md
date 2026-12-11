@@ -44,6 +44,6 @@ Phobos 把《尤里的复仇》里休眠的《泰伯利亚之日》藤蔓代码�
 
 嘴部按 native `Control.Graphic_Logic` 的 stage 时钟推进，速率 4：`IDLE` 按帧表呼吸，每轮循环有 0.4% 概率张嘴再合上。native 5×5 `Is_Something_Nearby` 范围内出现地面占用者时进入 `ALERT`，范围清空后回到 `IDLE`。非致命受伤设置 `ATTACKING` 并启动 8 秒 `LogicTimer`（`8 * TICKS_PER_SECOND`）。`ATTACKING` 期间，张开的第 11 帧每次保持只喷出一个 `GasCloudM1` 粒子，位置为格心高度 `+400`，水平漂移为长度 8 的随机方向，`GasDrift.Z = 12`；计时结束且最后一次喷气结束后回到 `IDLE`。致命伤只请求 `DYING` 姿态，待该姿态走到最后一阶才置 `IsDead` 并执行 `Destroy_Monster`。
 
-`IsAnimAttached` 按 native `CellClass` 的单字节标志实现为每格一个持久化 bit：`Trigger_Veins` 生成完该格的藤蔓攻击后置位，置位期间不再生成；只有 `IsVeins` 动画 `Limbo` 时才清除该格 bit，其他动画离开不影响。与 native 一致，第一个离开的 `IsVeins` 动画就会清除 bit，即使还有另一个仍附着。
+`IsAnimAttached` 按 native `CellClass` 的单 bit 标志实现为每格一个持久化 bit：`Trigger_Veins` 生成完该格的藤蔓攻击后置位，置位期间不再生成；只有 `IsVeins` 动画 `Limbo` 时才清除该格 bit，其他动画离开不影响。与 native 一致，第一个离开的 `IsVeins` 动画就会清除 bit，即使还有另一个仍附着。
 
 残留：收缩队列用平方距离排序，在地图尺寸内与 native 浮点距离保持同样的“最远优先”顺序；图集缺少的嘴部帧回落到第 0 帧。

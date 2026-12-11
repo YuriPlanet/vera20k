@@ -73,6 +73,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-falling-damage-868d0ea91.sav` | `868d0ea91` (Phobos custom falling damage, PR #6031) | `skirmish` |
 | `phobos-ore-gathering-b60ed8ef4.sav` | `b60ed8ef4` (Phobos custom harvester gather animations, PR #6054) | `skirmish` |
 | `phobos-veinhole-b1302f710a.sav` | `b1302f710a` (Phobos veinhole monsters and vein attacks) | `skirmish` |
+| `phobos-veinhole-mouth-260fecf3c.sav` | `260fecf3ce` (Phobos veinhole mouth states and the exact vein-animation bit) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -195,6 +196,12 @@ The Phobos veinhole writer `b1302f710a` stores each Terrain monster's growth
 and shrink state (`TerrainObjectState::veinhole`) and the cell and centre
 indexes on the Terrain store, layout `0x82D3AE14`. Older worlds hold no
 veinhole monster: the field converts to `None` and both indexes to empty maps.
+The mouth-state writer `260fecf3ce` adds each monster's `CurrentState`,
+`DesiredState`, `StageClass` clock, `LogicTimer`, `ShapeFrame` and gas latch,
+the persisted `IsAnimAttached` bits on the Terrain store and `AnimRuntime`'s
+`is_veins` flag, layout `0xEAE4C3A4`. The older veinhole world converts a
+monster to `IDLE` with its constructor clock (`stage -1`, timer and rate 4),
+no gas latch, an empty animation-bit set and non-vein animations.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.
