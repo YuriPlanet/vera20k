@@ -289,6 +289,9 @@ impl Way {
 /// The ground a unit of `reach` stands on (`None`: a flier, anywhere on the
 /// playable map).
 struct Ground<'a> {
+    occupancy: &'a crate::sim::occupancy::OccupancyGrid,
+    entities: &'a crate::sim::entity_store::EntityStore,
+    houses: &'a crate::sim::houses::Houses,
     reach: Option<Reach>,
     map: Option<&'a ZoneMap>,
     bounds: Option<crate::sim::cell_rect::PlayfieldBounds>,
@@ -301,8 +304,21 @@ impl Ground<'_> {
             return false;
         }
         match (self.reach, self.map) {
-            (Some(reach), Some(map)) => reach.stands(map, x as u16, y as u16),
-            (Some(_), None) => true,
+            (Some(reach), Some(map)) => reach.stands(
+                self.occupancy,
+                self.entities,
+                self.houses,
+                map,
+                x as u16,
+                y as u16,
+            ),
+            (Some(_), None) => !super::army::cell_has_passive_structure(
+                self.occupancy,
+                self.entities,
+                self.houses,
+                x as u16,
+                y as u16,
+            ),
             (None, _) => self
                 .bounds
                 .is_none_or(|bounds| bounds.contains_geometry_packed(x, y)),
@@ -435,6 +451,9 @@ pub(crate) fn find(
     shun: &[((u16, u16), i32)],
 ) -> Option<Way> {
     let ground = Ground {
+        occupancy: sim.occupancy(),
+        entities: sim.entities(),
+        houses: sim.houses(),
         reach,
         map: reach.and_then(|reach| sim.zone_grid()?.map_for(reach.zone())),
         bounds: sim.playfield_bounds(),

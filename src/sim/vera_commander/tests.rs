@@ -4367,3 +4367,207 @@ fn view_sets_deploy_transitioning_for_deploying_and_undeploying_infantry() {
         );
     }
 }
+
+#[test]
+fn reach_cell_route_and_move_snap_avoid_neutral_buildings_and_bunkers() {
+    use crate::rules::locomotor_type::MovementZone;
+    use crate::sim::arena_fixture::{clear_ground_ini, rival_arena_with_size};
+    use crate::sim::combat::TargetKind;
+    use crate::sim::command::{Command, CommandEnvelope};
+    use crate::sim::house_state::HouseState;
+    use crate::sim::scenario_session::ScenarioGameMode;
+    use crate::sim::world::{FrameEffects, TickLane};
+
+    let rules = RuleSet::from_ini(&clear_ground_ini(
+        "[Countries]\n0=Americans\n1=Russians\n2=Neutral\n\
+         [Sides]\nAllied=Americans\nSoviet=Russians\nCivilian=Neutral\n\
+         [Americans]\nSide=Allied\n[Russians]\nSide=Soviet\n\
+         [Neutral]\nSide=Civilian\nMultiplayPassive=yes\n\
+         [Warheads]\n0=AP\n[AP]\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+         [Cannon]\nAG=yes\n\
+         [TankGun]\nDamage=50\nROF=20\nRange=5\nWarhead=AP\nProjectile=Cannon\nSpeed=100\n\
+         [BuildingTypes]\n0=NABNKR\n1=NAPOWR\n\
+         [NABNKR]\nStrength=600\nCost=500\nOwner=Neutral,Russians\nArmor=steel\nSight=4\n\
+         [NAPOWR]\nStrength=750\nCost=800\nOwner=Russians\nArmor=wood\nSight=4\n\
+         [VehicleTypes]\n0=MTNK\n\
+         [MTNK]\nStrength=300\nCost=700\nSpeed=6\nOwner=Russians\nPrimary=TankGun\nSight=6\nLocomotor={4A582741-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Normal\n\
+         [AircraftTypes]\n0=ORCA\n\
+         [ORCA]\nStrength=150\nCost=1200\nSpeed=12\nOwner=Russians\nSight=6\nLocomotor={4A582746-9839-11d1-B709-00A024DDAFD1}\nMovementZone=Fly\n",
+    ))
+    .unwrap();
+
+    let mut sim = rival_arena_with_size(&rules, 515, 32);
+    let ai = sim.intern("Russians");
+    let neutral = sim.intern("Neutral");
+    let mut civ = HouseState::new(neutral, 2, Some(neutral), false, 0, 10);
+    crate::sim::commander_bridge::fixtures::resolve_multiplay_passive(
+        &mut civ,
+        &rules,
+        Some("Neutral"),
+    );
+    sim.register_house(civ);
+    sim.session_mut_for_test()
+        .set_game_mode(ScenarioGameMode::Skirmish);
+    sim.intern_rule_type_ids(&rules);
+    sim.resolve_type_handles(&rules);
+
+    let bunker = sim
+        .spawn_object("NABNKR", "Neutral", 18, 18, 0, &rules)
+        .expect("neutral bunker");
+    let own_power = sim
+        .spawn_object("NAPOWR", "Russians", 10, 12, 0, &rules)
+        .expect("own power plant");
+    let tank = sim
+        .spawn_object("MTNK", "Russians", 12, 18, 0, &rules)
+        .expect("ai tank");
+    let orca = sim
+        .spawn_object("ORCA", "Russians", 12, 14, 0, &rules)
+        .expect("ai aircraft");
+
+    let profiles = model::Profiles::new(sim.interner(), &rules);
+    let reach = army::reach_at(&sim, MovementZone::Normal, (12, 18)).expect("ground reach");
+
+    // Terrain reachability still recognizes the bunker's cell, while `reach_cell`
+    // avoids picking the passive structure's footprint as a standing cell.
+    assert!(army::reaches(&sim, reach, (18, 18), 0));
+    let picked = army::reach_cell(&sim, reach, (18, 18), 4).expect("nearby clear cell");
+    assert_ne!(picked, (18, 18));
+    assert!(!army::cell_has_passive_structure(
+        sim.occupancy(),
+        sim.entities(),
+        sim.houses(),
+        picked.0,
+        picked.1,
+    ));
+
+    // Route waypoints also skip the passive bunker cell at tile (4, 4)'s center
+    // (18, 18), even when a turn falls inside tile (4, 4).
+    let mut view =
+        view::View::read_with_memory(&sim, &rules, &profiles, ai, false, true, None).unwrap();
+    view.map_size = (32, 32);
+    let dangers = route::Dangers::new(&view, &view::Memory::default(), &profiles, &[]);
+    let way = route::find(
+        &sim,
+        &dangers,
+        &[],
+        300,
+        Some(reach),
+        (10, 26),
+        (26, 26),
+        &[((18, 26), 5)],
+    )
+    .expect("route around shunned zone via tile (4, 4)");
+    assert!(
+        way.turns.len() >= 2,
+        "route should include an intermediate waypoint: {:?}",
+        way.turns
+    );
+    assert!(
+        way.turns.iter().all(|&(x, y)| {
+            !army::cell_has_passive_structure(sim.occupancy(), sim.entities(), sim.houses(), x, y)
+        }),
+        "route turns must not land on a neutral bunker: {:?}",
+        way.turns
+    );
+
+    // Command snapping moves ground Move / AttackMove / SetRally off passive and
+    // own structures while leaving flying units untouched.
+    let mut groups = vec![vec![
+        CommandEnvelope::new(
+            ai,
+            1,
+            Command::AttackMove {
+                entity_id: tank,
+                target: None,
+                destination: Some(TargetKind::Cell(18, 18)),
+            },
+        ),
+        CommandEnvelope::new(
+            ai,
+            1,
+            Command::Move {
+                entity_id: tank,
+                target_rx: 10,
+                target_ry: 12,
+            },
+        ),
+        CommandEnvelope::new(
+            ai,
+            1,
+            Command::SetRally {
+                rx: 18,
+                ry: 18,
+                producer_ids: vec![own_power],
+            },
+        ),
+        CommandEnvelope::new(
+            ai,
+            1,
+            Command::Move {
+                entity_id: orca,
+                target_rx: 18,
+                target_ry: 18,
+            },
+        ),
+    ]];
+    army::snap_ground_move_destinations(&sim, &rules, ai, &profiles, Some(reach), &mut groups);
+
+    let snapped_attack_move = match &groups[0][0].payload {
+        Command::AttackMove {
+            destination: Some(TargetKind::Cell(rx, ry)),
+            ..
+        } => (*rx, *ry),
+        other => panic!("expected snapped AttackMove, got {other:?}"),
+    };
+    assert_ne!(snapped_attack_move, (18, 18));
+    assert!(!army::cell_has_passive_structure(
+        sim.occupancy(),
+        sim.entities(),
+        sim.houses(),
+        snapped_attack_move.0,
+        snapped_attack_move.1,
+    ));
+
+    let snapped_own_move = match &groups[0][1].payload {
+        Command::Move {
+            target_rx,
+            target_ry,
+            ..
+        } => (*target_rx, *target_ry),
+        other => panic!("expected snapped Move, got {other:?}"),
+    };
+    assert_ne!(snapped_own_move, (10, 12));
+
+    let snapped_rally = match &groups[0][2].payload {
+        Command::SetRally { rx, ry, .. } => (*rx, *ry),
+        other => panic!("expected snapped SetRally, got {other:?}"),
+    };
+    assert_ne!(snapped_rally, (18, 18));
+
+    assert!(matches!(
+        groups[0][3].payload,
+        Command::Move {
+            entity_id,
+            target_rx: 18,
+            target_ry: 18,
+        } if entity_id == orca
+    ));
+
+    // Driving the snapped AttackMove in the live simulation never fires on or
+    // damages the neutral bunker.
+    assert!(sim.apply_command("Russians", &groups[0][0].payload, Some(&rules)));
+    let initial_hp = sim.entities().get(bunker).unwrap().health.current();
+    for _ in 0..180 {
+        let frame = sim
+            .advance_app_frame(&[], &rules, 33, TickLane::Ordinary, &mut FrameEffects::default())
+            .unwrap();
+        assert!(
+            !frame
+                .fire_events
+                .iter()
+                .any(|shot| shot.target == TargetKind::Entity(bunker)),
+            "tank must not fire on the neutral bunker after snapping its destination"
+        );
+    }
+    assert_eq!(sim.entities().get(bunker).unwrap().health.current(), initial_hp);
+}

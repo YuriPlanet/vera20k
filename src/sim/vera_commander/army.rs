@@ -619,10 +619,20 @@ impl Reach {
     }
 
     /// Whether a unit of this reach stands on `cell` of `map` (its zone's),
-    /// on the ground or on a bridge's deck.
-    pub(crate) fn stands(self, map: &ZoneMap, x: u16, y: u16) -> bool {
-        map.zone_at(x, y, MovementLayer::Ground) == self.component
-            || map.zone_at(x, y, MovementLayer::Bridge) == self.component
+    /// on a bridge's deck or on ground unobstructed by a `MultiplayPassive`
+    /// structure.
+    pub(crate) fn stands(
+        self,
+        occupancy: &crate::sim::occupancy::OccupancyGrid,
+        entities: &crate::sim::entity_store::EntityStore,
+        houses: &crate::sim::houses::Houses,
+        map: &ZoneMap,
+        x: u16,
+        y: u16,
+    ) -> bool {
+        map.zone_at(x, y, MovementLayer::Bridge) == self.component
+            || (map.zone_at(x, y, MovementLayer::Ground) == self.component
+                && !cell_has_passive_structure(occupancy, entities, houses, x, y))
     }
 }
 
@@ -655,8 +665,76 @@ pub(crate) fn reach_of(sim: &Simulation, profiles: &Profiles, unit: &Own) -> Opt
     })
 }
 
+/// Whether a live `MultiplayPassive` structure stands on `(x, y)` on the
+/// ground layer. Moving a ground unit onto a non-allied structure hits
+/// `Can_Enter_Cell == 5` (`MOVE_DESTROYABLE`) and triggers `Override(Attack)`
+/// until the building or bunker is destroyed.
+pub(crate) fn cell_has_passive_structure(
+    occupancy: &crate::sim::occupancy::OccupancyGrid,
+    entities: &crate::sim::entity_store::EntityStore,
+    houses: &crate::sim::houses::Houses,
+    x: u16,
+    y: u16,
+) -> bool {
+    let Some(id) = occupancy.first_building_on_layer(x, y, MovementLayer::Ground) else {
+        return false;
+    };
+    let Some(building) = entities.get(id) else {
+        return false;
+    };
+    building.is_alive()
+        && !building.death.is_dying()
+        && houses
+            .get(&building.owner())
+            .is_some_and(|house| house.multiplay_passive())
+}
+
+/// Whether a live ground building at `(x, y)` should be avoided as a ground
+/// move, attack-move, or rally destination for `owner`:
+/// - `MultiplayPassive` structures (neutral civilian buildings, neutral
+///   bunkers, tech buildings, bridge huts), which otherwise trigger
+///   `Override(Attack)` until destroyed;
+/// - own or allied non-gate structures, which are impassable (`Can_Enter_Cell == 7`).
+/// Enemy-owned buildings are intentionally not probed here so fog of war is preserved.
+fn cell_blocks_ground_destination(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    x: u16,
+    y: u16,
+) -> bool {
+    let Some(id) = sim
+        .occupancy()
+        .first_building_on_layer(x, y, MovementLayer::Ground)
+    else {
+        return false;
+    };
+    let Some(building) = sim.entities().get(id) else {
+        return false;
+    };
+    if !building.is_alive() || building.death.is_dying() {
+        return false;
+    }
+    let obj = sim.interner().object_type(building.type_ref(), rules);
+    if obj.is_some_and(|obj| obj.invisible_in_game) {
+        return false;
+    }
+    let passive = sim
+        .houses()
+        .get(&building.owner())
+        .is_some_and(|house| house.multiplay_passive());
+    if passive {
+        return true;
+    }
+    let allied = building.owner() == owner
+        || sim
+            .house_alliances()
+            .is_allied(sim.interner(), owner, building.owner());
+    allied && !obj.is_some_and(|obj| obj.gate)
+}
+
 /// A cell within `radius` cells of `around` that `reach` gets to, nearest
-/// first.
+/// first, preferring cells without a `MultiplayPassive` ground structure.
 pub(crate) fn reach_cell(
     sim: &Simulation,
     reach: Reach,
@@ -666,6 +744,7 @@ pub(crate) fn reach_cell(
     let Some(map) = sim.zone_grid().and_then(|grid| grid.map_for(reach.zone)) else {
         return Some(around);
     };
+    let mut fallback = None;
     for r in 0..=radius {
         for dy in -r..=r {
             for dx in -r..=r {
@@ -677,8 +756,93 @@ pub(crate) fn reach_cell(
                 if x < 0 || y < 0 || x > i32::from(u16::MAX) || y > i32::from(u16::MAX) {
                     continue;
                 }
+                let cell = (x as u16, y as u16);
+                if map.zone_at(cell.0, cell.1, MovementLayer::Ground) == reach.component {
+                    if !cell_has_passive_structure(
+                        sim.occupancy(),
+                        sim.entities(),
+                        sim.houses(),
+                        cell.0,
+                        cell.1,
+                    ) {
+                        return Some(cell);
+                    }
+                    fallback.get_or_insert(cell);
+                }
+            }
+        }
+    }
+    fallback
+}
+
+/// Whether `reach` gets within `radius` cells of `cell`.
+pub(crate) fn reaches(sim: &Simulation, reach: Reach, cell: (u16, u16), radius: i32) -> bool {
+    let Some(map) = sim.zone_grid().and_then(|grid| grid.map_for(reach.zone)) else {
+        return true;
+    };
+    for r in 0..=radius {
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if dx.abs() != r && dy.abs() != r {
+                    continue;
+                }
+                let x = i32::from(cell.0) + dx;
+                let y = i32::from(cell.1) + dy;
+                if x < 0 || y < 0 || x > i32::from(u16::MAX) || y > i32::from(u16::MAX) {
+                    continue;
+                }
                 if map.zone_at(x as u16, y as u16, MovementLayer::Ground) == reach.component {
-                    return Some((x as u16, y as u16));
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Snap a ground move/attack-move/rally cell off a blocking passive or allied
+/// building footprint onto the nearest clear reachable cell within `radius`.
+fn clear_ground_destination(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    reach: Option<Reach>,
+    around: (u16, u16),
+    radius: i32,
+) -> Option<(u16, u16)> {
+    let zone_map = reach.and_then(|reach| {
+        sim.zone_grid()
+            .and_then(|grid| grid.map_for(reach.zone))
+            .map(|map| (map, reach.component))
+    });
+    let width = i32::from(sim.session().map_width());
+    let height = i32::from(sim.session().map_height());
+    let bounds = sim.playfield_bounds();
+    for r in 1..=radius {
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if dx.abs() != r && dy.abs() != r {
+                    continue;
+                }
+                let x = i32::from(around.0) + dx;
+                let y = i32::from(around.1) + dy;
+                if x < 0 || y < 0 || x > i32::from(u16::MAX) || y > i32::from(u16::MAX) {
+                    continue;
+                }
+                if width > 0 && height > 0 && (x >= width || y >= height) {
+                    continue;
+                }
+                if bounds.is_some_and(|b| !b.contains_geometry_packed(x, y)) {
+                    continue;
+                }
+                let cell = (x as u16, y as u16);
+                if let Some((map, component)) = zone_map
+                    && map.zone_at(cell.0, cell.1, MovementLayer::Ground) != component
+                {
+                    continue;
+                }
+                if !cell_blocks_ground_destination(sim, rules, owner, cell.0, cell.1) {
+                    return Some(cell);
                 }
             }
         }
@@ -686,9 +850,110 @@ pub(crate) fn reach_cell(
     None
 }
 
-/// Whether `reach` gets within `radius` cells of `cell`.
-pub(crate) fn reaches(sim: &Simulation, reach: Reach, cell: (u16, u16), radius: i32) -> bool {
-    reach_cell(sim, reach, cell, radius).is_some()
+/// Snap every ground `Move`, cell `AttackMove`, and factory `SetRally` command
+/// off `MultiplayPassive` or own/allied building cells so land units never
+/// walk into neutral buildings or bunkers and `Override(Attack)` them.
+pub(crate) fn snap_ground_move_destinations(
+    sim: &Simulation,
+    rules: &RuleSet,
+    owner: InternedId,
+    profiles: &Profiles,
+    home_reach: Option<Reach>,
+    groups: &mut [Vec<CommandEnvelope>],
+) {
+    const SNAP_RADIUS: i32 = 6;
+    let entity_ground_reach = |entity_id: u64| -> Option<Option<Reach>> {
+        let entity = sim.entities().get(entity_id)?;
+        if entity.category() == crate::map::entities::EntityCategory::Aircraft {
+            return None;
+        }
+        let zone = profiles
+            .get(entity.type_ref())
+            .map_or(MovementZone::Normal, |profile| profile.zone);
+        if zone == MovementZone::Fly {
+            return None;
+        }
+        let cell = (entity.position.rx(), entity.position.ry());
+        let layers = if entity.on_bridge() {
+            [MovementLayer::Bridge, MovementLayer::Ground]
+        } else {
+            [MovementLayer::Ground, MovementLayer::Ground]
+        };
+        let reach = sim
+            .zone_grid()
+            .and_then(|grid| grid.map_for(zone))
+            .and_then(|map| {
+                layers.into_iter().find_map(|layer| {
+                    let component = map.zone_at(cell.0, cell.1, layer);
+                    (component != ZONE_INVALID).then_some(Reach { zone, component })
+                })
+            });
+        Some(reach)
+    };
+    for group in groups {
+        for envelope in group {
+            match &mut envelope.payload {
+                Command::Move {
+                    entity_id,
+                    target_rx,
+                    target_ry,
+                } => {
+                    if !cell_blocks_ground_destination(sim, rules, owner, *target_rx, *target_ry) {
+                        continue;
+                    }
+                    let Some(reach) = entity_ground_reach(*entity_id) else {
+                        continue;
+                    };
+                    if let Some((nx, ny)) = clear_ground_destination(
+                        sim,
+                        rules,
+                        owner,
+                        reach,
+                        (*target_rx, *target_ry),
+                        SNAP_RADIUS,
+                    ) {
+                        *target_rx = nx;
+                        *target_ry = ny;
+                    }
+                }
+                Command::AttackMove {
+                    entity_id,
+                    target: None,
+                    destination: Some(TargetKind::Cell(rx, ry)),
+                } => {
+                    if !cell_blocks_ground_destination(sim, rules, owner, *rx, *ry) {
+                        continue;
+                    }
+                    let Some(reach) = entity_ground_reach(*entity_id) else {
+                        continue;
+                    };
+                    if let Some((nx, ny)) =
+                        clear_ground_destination(sim, rules, owner, reach, (*rx, *ry), SNAP_RADIUS)
+                    {
+                        *rx = nx;
+                        *ry = ny;
+                    }
+                }
+                Command::SetRally { rx, ry, .. } => {
+                    if !cell_blocks_ground_destination(sim, rules, owner, *rx, *ry) {
+                        continue;
+                    }
+                    if let Some((nx, ny)) = clear_ground_destination(
+                        sim,
+                        rules,
+                        owner,
+                        home_reach,
+                        (*rx, *ry),
+                        SNAP_RADIUS,
+                    ) {
+                        *rx = nx;
+                        *ry = ny;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// A cell near `around`, within `radius`, that `zone` reaches from `from`.
@@ -2515,6 +2780,14 @@ pub(crate) fn think(
     }
     engineers(
         sim, rules, profiles, view, tuning, state, orders, dangers, home_reach, log,
+    );
+    snap_ground_move_destinations(
+        sim,
+        rules,
+        view.owner,
+        profiles,
+        home_reach,
+        &mut orders.groups,
     );
 }
 
