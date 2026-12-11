@@ -658,6 +658,30 @@
       "updated": "2026-12-11T06:20:15Z",
       "ai": true,
       "human": false
+    },
+    "en/phobos-paradrop-missions.md": {
+      "status": "ok",
+      "note": "AI review after Phobos custom paradrop mission implementation and tests",
+      "hash": "6313510e8a8d21da0576c1b227e134b14262d7805fd1be9c43dd025b87373036",
+      "updated": "2026-12-11T12:40:00Z",
+      "ai": true,
+      "human": false
+    },
+    "zh-CN/phobos-paradrop-missions.md": {
+      "status": "ok",
+      "note": "AI translation review after Phobos custom paradrop mission implementation",
+      "hash": "df4291d0bba04d438f7cff312ccca956d3ae8fee78f02267a91d1186baad8838",
+      "updated": "2026-12-11T12:40:00Z",
+      "ai": true,
+      "human": false
+    },
+    "de/phobos-paradrop-missions.md": {
+      "status": "ok",
+      "note": "AI translation review after Phobos custom paradrop mission implementation",
+      "hash": "470c7fa948f01352bc3c1cedffb0116a45f464d7f2c77f0314945ceafada5359",
+      "updated": "2026-12-11T12:40:00Z",
+      "ai": true,
+      "human": false
     }
   }
 }

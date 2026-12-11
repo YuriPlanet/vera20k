@@ -5,6 +5,7 @@
 use crate::rules::ares_switch::{self, AresInputs};
 use crate::rules::ini_parser::IniFile;
 use crate::rules::kratos_switch::KratosInputs;
+use crate::rules::mission_data::MissionType;
 use crate::rules::native_processing::RulesLayerStack;
 use crate::rules::phobos_switch::{self, PhobosInputs};
 use crate::rules::ruleset::RuleSet;
@@ -144,6 +145,73 @@ fn ore_gathering_keys_are_a_runtime_phobos_feature() {
         off.harvest_overlay_anim_types().is_empty(),
         "the custom gather overlay is not preloaded when Phobos is off"
     );
+}
+
+/// `[General] ParadropMission`/`AIParadropMission` and their TechnoType
+/// nullable overrides belong to the runtime paradrop-mission feature: either
+/// global key alone selects Phobos, an unset type key inherits the global,
+/// and `none` clears it again.
+#[test]
+fn paradrop_mission_keys_are_a_runtime_phobos_feature() {
+    let defaults = rules_with("[General]\nPhobos=yes\n");
+    assert!(defaults.phobos());
+    assert_eq!(defaults.general.paradrop_mission, MissionType::Guard);
+    assert_eq!(defaults.general.ai_paradrop_mission, MissionType::Hunt);
+
+    let ini = "[VehicleTypes]\n0=MTNK\n\
+               [MTNK]\nStrength=300\n\
+               ParadropMission=Sleep\n\
+               AIParadropMission=Move\n";
+    let rules = rules_with(&format!(
+        "[General]\nParadropMission=Area Guard\nAIParadropMission=Hunt\n{ini}"
+    ));
+    assert!(
+        rules.phobos(),
+        "the global or type paradrop mission keys turn Phobos on"
+    );
+    assert_eq!(rules.general.paradrop_mission, MissionType::AreaGuard);
+    assert_eq!(rules.general.ai_paradrop_mission, MissionType::Hunt);
+    let tank = rules.object("MTNK").expect("MTNK is a VehicleType");
+    assert_eq!(tank.paradrop_mission(), Some(MissionType::Sleep));
+    assert_eq!(tank.ai_paradrop_mission(), Some(MissionType::Move));
+
+    let cleared = rules_with(
+        "[General]\nParadropMission=Area Guard\nAIParadropMission=Hunt\n\
+         [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\n\
+         ParadropMission=<default>\nAIParadropMission=none\n",
+    );
+    let tank = cleared.object("MTNK").expect("MTNK is a VehicleType");
+    assert_eq!(tank.paradrop_mission(), None);
+    assert_eq!(tank.ai_paradrop_mission(), None);
+
+    let unknown = rules_with(
+        "[General]\nParadropMission=NotAMission\nAIParadropMission=NotAMission\n\
+         [VehicleTypes]\n0=MTNK\n[MTNK]\nStrength=300\nAIParadropMission=NotAMission\n",
+    );
+    assert_eq!(unknown.general.paradrop_mission, MissionType::Guard);
+    assert_eq!(unknown.general.ai_paradrop_mission, MissionType::Hunt);
+    assert_eq!(
+        unknown
+            .object("MTNK")
+            .expect("MTNK is a VehicleType")
+            .ai_paradrop_mission(),
+        None
+    );
+}
+
+/// The launch setting is the outer answer for the paradrop mission too: an
+/// Off setting keeps the stock Infantry/Unit branches even when the mod sets
+/// both global keys.
+#[test]
+fn the_phobos_setting_keeps_paradrop_missions_from_playing_when_off() {
+    let rules = rules_with_phobos(
+        "[General]\nParadropMission=Sleep\nAIParadropMission=Move\n\
+         [InfantryTypes]\n0=E1\n[E1]\nStrength=100\n",
+        PhobosSetting::Off,
+    );
+    assert!(!rules.phobos());
+    assert_eq!(rules.general.paradrop_mission, MissionType::Sleep);
+    assert_eq!(rules.general.ai_paradrop_mission, MissionType::Move);
 }
 
 /// `[General] Ares=`, `Kratos=` and `Phobos=` play their extension with its

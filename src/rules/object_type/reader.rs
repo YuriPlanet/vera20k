@@ -806,6 +806,12 @@ impl ObjectType {
             super_weapon_per_building: section.read_bool("SuperWeaponPerBuilding", false),
             additional_super_weapons: Vec::new(),
             ore_gathering: PhobosOreGathering::default(),
+            paradrop_mission: phobos_read(|| {
+                section.read_phobos_nullable_mission("ParadropMission", None)
+            }),
+            ai_paradrop_mission: phobos_read(|| {
+                section.read_phobos_nullable_mission("AIParadropMission", None)
+            }),
             nuke_silo: section.read_bool("NukeSilo", false),
             charged_anim_time: section.read_float("ChargedAnimTime", 999.0),
             spy_sat: section.read_bool("SpySat", false),

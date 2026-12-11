@@ -65,7 +65,9 @@
 //! `Insignia.ShowEnemy` turn neither switch on), the custom ore spawners (a
 //! TerrainType's `SpawnsTiberium.*` keys), the custom harvester gather
 //! animations (a VehicleType's `OreGathering.Anims`, `OreGathering.Tiberiums`
-//! and `OreGathering.FramesPerDir`), the per-projectile gravity (a
+//! and `OreGathering.FramesPerDir`), the custom paradrop missions (`[General]`
+//! `ParadropMission`/`AIParadropMission` and a TechnoType's nullable
+//! overrides), the per-projectile gravity (a
 //! `[Projectiles]` entry's `Gravity=`), custom explosion behaviour (`[General]
 //! Explodes.KillPassengers`/`Explodes.DuringBuildup` and a TechnoType's
 //! `Explodes.KillPassengers` or BuildingType's `Explodes.DuringBuildup`), and

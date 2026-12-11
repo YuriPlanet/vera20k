@@ -2068,6 +2068,25 @@ impl RuleSet {
             self.general.ai_all_to_hunt.hash(&mut hasher);
             self.general.gather_when_mcv_deploy.hash(&mut hasher);
             self.general.unit_power_drain.hash(&mut hasher);
+            // Paradropped Infantry and Units take a mission after landing. The
+            // globals and only the types that author an override decide it;
+            // default values add no tag, so a game with none keeps its
+            // identity. With Phobos off the feature's readers and this block
+            // are inert.
+            let paradrop_missions =
+                Self::by_upper_id(self.object_list.iter().filter_map(|object| {
+                    let value = (object.paradrop_mission(), object.ai_paradrop_mission());
+                    (value.0.is_some() || value.1.is_some()).then_some((&object.id, value))
+                }));
+            if self.general.paradrop_mission != crate::rules::mission_data::MissionType::Guard
+                || self.general.ai_paradrop_mission != crate::rules::mission_data::MissionType::Hunt
+                || !paradrop_missions.is_empty()
+            {
+                b"phobos-paradrop-mission-v1".hash(&mut hasher);
+                self.general.paradrop_mission.hash(&mut hasher);
+                self.general.ai_paradrop_mission.hash(&mut hasher);
+                paradrop_missions.hash(&mut hasher);
+            }
             let guard_ranges = Self::by_upper_id(self.object_list.iter().filter_map(|object| {
                 let value = (object.area_guard_range, object.max_guard_range);
                 (value

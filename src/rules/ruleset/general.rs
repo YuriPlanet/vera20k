@@ -599,6 +599,14 @@ pub struct GeneralRules {
     /// string capacity; an empty read retains the previous pointer, while
     /// `none` clears it through AnimTypeClass::FindOrAllocate @ 0x428B80.
     pub vehicle_parachute: Option<String>,
+    /// Phobos `[General] ParadropMission=`, the mission a human house's
+    /// paradropped Infantry or Unit takes after `SpawnParachuted`: Guard by
+    /// default.
+    pub paradrop_mission: crate::rules::mission_data::MissionType,
+    /// Phobos `[General] AIParadropMission=`, the mission an AI house's
+    /// paradropped Infantry or Unit takes: Hunt by default. A TechnoType's own
+    /// `AIParadropMission=` overrides it until cleared.
+    pub ai_paradrop_mission: crate::rules::mission_data::MissionType,
     /// `[General] AmerParaDropInf=`/`AmerParaDropNum=` (`+0xC04`/`+0xC20`):
     /// the American Paradrop's planes.
     pub amer_paradrop: ParadropList,
@@ -2335,6 +2343,8 @@ impl Default for GeneralRules {
             paradrop_radius: 1024,
             parachute_shp: None,
             vehicle_parachute: None,
+            paradrop_mission: crate::rules::mission_data::MissionType::Guard,
+            ai_paradrop_mission: crate::rules::mission_data::MissionType::Hunt,
             amer_paradrop: ParadropList::default(),
             ally_paradrop: ParadropList::default(),
             sov_paradrop: ParadropList::default(),
@@ -3599,6 +3609,12 @@ impl GeneralRules {
             hover_brake: general.read_double_bits("HoverBrake", defaults.hover_brake),
             hover_dampen: general.read_double_bits("HoverDampen", defaults.hover_dampen),
             paradrop_radius: general.read_int("ParadropRadius", 1024),
+            paradrop_mission: phobos_read(|| {
+                general.read_phobos_mission("ParadropMission", defaults.paradrop_mission)
+            }),
+            ai_paradrop_mission: phobos_read(|| {
+                general.read_phobos_mission("AIParadropMission", defaults.ai_paradrop_mission)
+            }),
             parachute_shp: defaults.parachute_shp.clone(),
             // The ordered RulesTypeReferences owner publishes the retained
             // NPSE ReadGeneral pointer (C31005..C31017), like Parachute.
