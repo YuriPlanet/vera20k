@@ -112,7 +112,10 @@ fn terrain_use_weapon_targeting_checks_legal_target_and_verses() {
         );
         sim.terrain_objects.add_to_cell(900, (5, 5));
         crate::sim::combat::phobos_airburst::terrain_picking_allows(
-            &sim,
+            &sim.substrate.occupancy,
+            &sim.interner,
+            &sim.terrain_objects,
+            sim.map.resolved_terrain.as_ref(),
             &rules,
             rules.weapon("Gun").unwrap(),
             rules.warhead("WH").unwrap(),

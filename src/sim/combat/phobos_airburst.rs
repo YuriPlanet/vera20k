@@ -1070,7 +1070,13 @@ fn splits_projectile_check(
 /// `IsAllowedSplitsTarget`'s weapon-targeting gates, exposed to shrapnel's
 /// `Shrapnel.UseWeaponTargeting` arm.
 pub(super) fn weapon_picking_allows(
-    world: &Simulation,
+    occupancy: &OccupancyGrid,
+    entities: &EntityStore,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    alliances: &HouseAlliances,
+    houses: &Houses,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &RuleSet,
     source_id: u64,
     owner_house: InternedId,
@@ -1079,13 +1085,13 @@ pub(super) fn weapon_picking_allows(
     target: u64,
 ) -> bool {
     allowed_splits_target(
-        &world.substrate.occupancy,
-        &world.substrate.entities,
-        &world.interner,
-        &world.terrain_objects,
-        &world.house_alliances,
-        &world.houses,
-        world.map.resolved_terrain.as_ref(),
+        occupancy,
+        entities,
+        interner,
+        terrain_objects,
+        alliances,
+        houses,
+        resolved_terrain,
         rules,
         source_id,
         owner_house,
@@ -1102,18 +1108,21 @@ pub(super) fn weapon_picking_allows(
 /// Techno, so the house, Techno category, health, veterancy and AttachEffect
 /// gates are not reached.
 pub(super) fn terrain_picking_allows(
-    world: &Simulation,
+    occupancy: &OccupancyGrid,
+    interner: &StringInterner,
+    terrain_objects: &TerrainObjectStore,
+    resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     rules: &RuleSet,
     weapon: &WeaponType,
     warhead: &crate::rules::warhead_type::WarheadType,
     target: u64,
     use_weapon_targeting: bool,
 ) -> bool {
-    let Some(terrain) = world.terrain_objects.get(target) else {
+    let Some(terrain) = terrain_objects.get(target) else {
         return false;
     };
     let Some(terrain_type) =
-        rules.terrain_object_type_case_insensitive(world.interner.resolve(terrain.type_ref()))
+        rules.terrain_object_type_case_insensitive(interner.resolve(terrain.type_ref()))
     else {
         return false;
     };
@@ -1133,26 +1142,20 @@ pub(super) fn terrain_picking_allows(
         return true;
     }
     let cell = terrain.cell();
-    let land = world.map.resolved_terrain.as_ref().and_then(|terrain| {
+    let land = resolved_terrain.and_then(|terrain| {
         terrain
             .cell(cell.0, cell.1)
             .and_then(|cell| crate::rules::terrain_rules::LandType::from_index(cell.land_type))
     });
     let techno_content = matches!(
-        native_cell_content(
-            &world.substrate.occupancy,
-            &world.terrain_objects,
-            world.map.resolved_terrain.as_ref(),
-            cell,
-        )
-        .next(),
+        native_cell_content(occupancy, terrain_objects, resolved_terrain, cell).next(),
         Some(crate::sim::occupancy::CellObjectMember::Entity(_))
     );
     super::crit::cell_eligible(
         land,
         weapon.weapon_targeting().can_target,
         Some(techno_content),
-        cell_has_bridge_head(world.map.resolved_terrain.as_ref(), cell),
+        cell_has_bridge_head(resolved_terrain, cell),
     )
 }
 

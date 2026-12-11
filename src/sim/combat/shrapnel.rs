@@ -387,7 +387,13 @@ pub(super) fn emit_projectile_shrapnel(
                     source_owner.is_some_and(|owner| {
                         child_warhead.is_some_and(|warhead| {
                             super::phobos_airburst::weapon_picking_allows(
-                                world,
+                                &world.substrate.occupancy,
+                                &world.substrate.entities,
+                                &world.interner,
+                                &world.terrain_objects,
+                                &world.house_alliances,
+                                &world.houses,
+                                world.map.resolved_terrain.as_ref(),
                                 rules,
                                 detonation.source_id,
                                 owner,
@@ -422,7 +428,10 @@ pub(super) fn emit_projectile_shrapnel(
                 if use_weapon_targeting
                     && !child_warhead.is_some_and(|warhead| {
                         super::phobos_airburst::terrain_picking_allows(
-                            world,
+                            &world.substrate.occupancy,
+                            &world.interner,
+                            &world.terrain_objects,
+                            world.map.resolved_terrain.as_ref(),
                             rules,
                             child_weapon,
                             warhead,

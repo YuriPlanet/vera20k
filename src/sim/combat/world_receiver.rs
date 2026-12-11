@@ -3704,13 +3704,14 @@ fn ares_damage_occupants(
 /// The warhead trigger refusal shared by the bullet `0x4690D4` gate: health
 /// and veterancy thresholds, the neutral filter and `IsInvokerAllowed`.
 fn warhead_trigger_refuses(
-    world: &Simulation,
+    interner: &crate::sim::intern::StringInterner,
+    houses: &Houses,
     rules: &RuleSet,
     warhead: &WarheadType,
     target: &crate::sim::game_entity::GameEntity,
     invoker: Option<u64>,
 ) -> bool {
-    let object = world.interner.object_type(target.type_ref(), rules);
+    let object = interner.object_type(target.type_ref(), rules);
     if !super::warhead_triggers_allow(
         warhead,
         target,
@@ -3721,8 +3722,7 @@ fn warhead_trigger_refuses(
         return true;
     }
     !warhead.affects_neutral
-        && world
-            .houses
+        && houses
             .get(&target.owner())
             .is_some_and(|house| house.multiplay_passive())
 }
@@ -3734,7 +3734,9 @@ fn warhead_trigger_refuses(
 /// target; failing any sends the detonation to the impact extras
 /// (`GoToExtras 0x469AA4`) without the shake draws or the warhead body.
 fn warhead_trigger_skips(
-    world: &Simulation,
+    interner: &crate::sim::intern::StringInterner,
+    entities: &EntityStore,
+    houses: &Houses,
     rules: &RuleSet,
     detonation: &ProjectileDetonation,
     warhead: &WarheadType,
@@ -3742,7 +3744,7 @@ fn warhead_trigger_skips(
     let obey = detonation
         .payload
         .projectile_type()
-        .and_then(|projectile| rules.projectile(world.interner.resolve(projectile)))
+        .and_then(|projectile| rules.projectile(interner.resolve(projectile)))
         .and_then(|kind| kind.shrapnel_obey_warhead_trigger_conditions)
         .unwrap_or(
             rules
@@ -3755,11 +3757,12 @@ fn warhead_trigger_skips(
     let ProjectileTarget::Entity(target_id) = detonation.target else {
         return false;
     };
-    let Some(target) = world.substrate.entities.get(target_id) else {
+    let Some(target) = entities.get(target_id) else {
         return false;
     };
     warhead_trigger_refuses(
-        world,
+        interner,
+        houses,
         rules,
         warhead,
         target,
@@ -4628,8 +4631,15 @@ pub(crate) fn commit_projectile_detonations_inline(
             // Phobos `BulletClass_Logics_NewChecks` (`0x4690D4`): a target
             // failing the warhead's trigger conditions lands at the extras
             // (`0x469AA4`) without the shake draws or the whole body.
-            let trigger_skip =
-                rules.phobos() && warhead_trigger_skips(world, rules, &clustered, warhead);
+            let trigger_skip = rules.phobos()
+                && warhead_trigger_skips(
+                    &world.interner,
+                    &world.substrate.entities,
+                    &world.houses,
+                    rules,
+                    &clustered,
+                    warhead,
+                );
             // BulletClass::DetonateAtCoord prologue @0x004690B0 reads each
             // axis pair before its special/damage chain (0x004690CE..0x0046912B).
             // The native tests either bound for nonzero, then calls the shared

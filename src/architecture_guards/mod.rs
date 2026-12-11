@@ -3422,6 +3422,7 @@ fn mutable_handouts_and_setters_are_owner_operations() {
         ("sim/cell_map.rs", "get_or_insert_with", CELL_MAP),
         ("sim/cell_map.rs", "values_mut", CELL_MAP),
         ("sim/combat/laser.rs", "create", LASER),
+        ("sim/combat/laser.rs", "create_with_options", LASER),
         ("sim/combat/laser.rs", "construct", LASER),
         (
             "sim/pathfinding/zone_hierarchy.rs",
