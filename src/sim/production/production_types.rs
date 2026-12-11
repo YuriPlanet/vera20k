@@ -388,3 +388,187 @@ pub struct PlayerFactorySlotView {
     /// rate. None when idle, held or finished.
     pub eta_frames: Option<u32>,
 }
+
+#[cfg(all(test, tests_sim_base))]
+mod tests {
+    use super::*;
+    use crate::rules::ini_parser::IniFile;
+    use crate::sim::intern::StringInterner;
+
+    #[test]
+    fn queue_item_source_shown_in_matches_empty_and_sorted_scopes() {
+        assert!(QueueItemSource::House.shown_in(&[]));
+        assert!(QueueItemSource::House.shown_in(&[10, 20]));
+
+        assert!(QueueItemSource::Factory(10).shown_in(&[]));
+        assert!(QueueItemSource::Factory(10).shown_in(&[5, 10, 20]));
+        assert!(!QueueItemSource::Factory(15).shown_in(&[5, 10, 20]));
+
+        let bound = QueueItemSource::Demand(vec![7, 20]);
+        assert!(bound.shown_in(&[]));
+        assert!(bound.shown_in(&[1, 7, 9]));
+        assert!(bound.shown_in(&[20, 30]));
+        assert!(!bound.shown_in(&[1, 8, 19]));
+        assert!(QueueItemSource::Demand(Vec::new()).shown_in(&[]));
+        assert!(!QueueItemSource::Demand(Vec::new()).shown_in(&[7]));
+    }
+
+    #[test]
+    fn queue_item_view_new_preserves_fields_and_test_progress() {
+        let mut interner = StringInterner::new();
+        let type_id = interner.intern("MTNK");
+        let view = QueueItemView::new(
+            type_id,
+            "Grizzly Tank".to_string(),
+            ProductionCategory::Vehicle,
+            BuildQueueState::Building,
+            QueueItemSource::Factory(42),
+            27,
+        );
+        assert_eq!(view.type_id, type_id);
+        assert_eq!(view.display_name, "Grizzly Tank");
+        assert_eq!(view.queue_category, ProductionCategory::Vehicle);
+        assert_eq!(view.state, BuildQueueState::Building);
+        assert_eq!(view.source, QueueItemSource::Factory(42));
+        assert_eq!(view.progress, 27);
+    }
+
+    #[test]
+    fn build_option_visible_in_sidebar_hides_only_no_factory_and_cannot_build() {
+        let mut interner = StringInterner::new();
+        let type_id = interner.intern("E1");
+        let make = |reason: Option<BuildDisabledReason>| BuildOption {
+            type_id,
+            cost: 200,
+            object_category: ObjectCategory::Infantry,
+            queue_category: ProductionCategory::Infantry,
+            enabled: reason.is_none(),
+            at_build_limit: matches!(reason, Some(BuildDisabledReason::AtBuildLimit)),
+            reason,
+        };
+        assert!(make(None).visible_in_sidebar());
+        assert!(make(Some(BuildDisabledReason::NoReadyFactory)).visible_in_sidebar());
+        assert!(make(Some(BuildDisabledReason::AtBuildLimit)).visible_in_sidebar());
+        assert!(!make(Some(BuildDisabledReason::NoFactory)).visible_in_sidebar());
+        assert!(!make(Some(BuildDisabledReason::CannotBuild)).visible_in_sidebar());
+    }
+
+    #[test]
+    fn production_selection_maps_rtti_category_and_object_type() {
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            r#"
+[BuildingTypes]
+0=GAPOWR
+1=GAPILL
+
+[InfantryTypes]
+0=E1
+
+[VehicleTypes]
+0=MTNK
+1=DEST
+
+[AircraftTypes]
+0=ORCA
+
+[GAPOWR]
+Name=Power Plant
+BuildCat=Power
+
+[GAPILL]
+Name=Pillbox
+BuildCat=Combat
+
+[E1]
+Name=GI
+
+[MTNK]
+Name=Grizzly
+
+[DEST]
+Name=Destroyer
+Naval=yes
+
+[ORCA]
+Name=Harrier
+"#,
+        ))
+        .expect("parse rules");
+
+        let cases = [
+            (
+                "GAPOWR",
+                7,
+                6,
+                ProductionCategory::Building,
+                ObjectCategory::Building,
+            ),
+            (
+                "GAPILL",
+                7,
+                6,
+                ProductionCategory::Defense,
+                ObjectCategory::Building,
+            ),
+            (
+                "E1",
+                16,
+                15,
+                ProductionCategory::Infantry,
+                ObjectCategory::Infantry,
+            ),
+            (
+                "MTNK",
+                40,
+                1,
+                ProductionCategory::Vehicle,
+                ObjectCategory::Vehicle,
+            ),
+            (
+                "DEST",
+                40,
+                1,
+                ProductionCategory::Ship,
+                ObjectCategory::Vehicle,
+            ),
+            (
+                "ORCA",
+                3,
+                2,
+                ProductionCategory::Aircraft,
+                ObjectCategory::Aircraft,
+            ),
+        ];
+
+        for (id, expected_rtti, expected_obj_rtti, expected_cat, expected_obj_cat) in cases {
+            let obj = rules.object(id).expect("registered object");
+            let sel = ProductionSelection::for_type(&rules, obj).expect("selection");
+            assert_eq!(sel.rtti, expected_rtti);
+            assert_eq!(sel.object_rtti(), expected_obj_rtti);
+            assert_eq!(sel.object_type(&rules).map(|o| o.id.as_str()), Some(id));
+            assert_eq!(sel.category(&rules), Some(expected_cat));
+            assert_eq!(expected_cat.object_category(), expected_obj_cat);
+        }
+
+        // Negative building index skips the BuildCat read and stays in Building.
+        let neg_building = ProductionSelection {
+            rtti: 7,
+            type_index: -1,
+            naval: false,
+        };
+        assert!(neg_building.object_type(&rules).is_none());
+        assert_eq!(
+            neg_building.category(&rules),
+            Some(ProductionCategory::Building)
+        );
+
+        let unknown = ProductionSelection {
+            rtti: 99,
+            type_index: 0,
+            naval: false,
+        };
+        assert_eq!(unknown.object_rtti(), 99);
+        assert!(unknown.object_type(&rules).is_none());
+        assert_eq!(unknown.category(&rules), None);
+    }
+}

@@ -168,8 +168,9 @@ wgpu = { workspace = true, features = ["webgl"] }
 winit = { workspace = true, features = ["android-game-activity"] }
 
 [dev-dependencies]
-vera20k-core = { path = "../..", features = ["dev-overlays", "test-support"] }
-vera20k-headless = { path = "../../headless_scenario", features = ["test-support"] }
+vera20k-sim = { path = "../../sim", features = ["dev-overlays", "test-support"] }
+vera20k-net = { path = "../../net", features = ["test-support"] }
+vera20k-headless = { path = "../../headless_scenario", features = ["dev-overlays", "test-support"] }
 vera20k-i18n = { path = "../../i18n", features = ["test-support"] }
 vera20k-ui = { path = "../../ui", features = ["test-support"] }
 vera20k-audio = { path = "../../audio", features = ["test-support"] }

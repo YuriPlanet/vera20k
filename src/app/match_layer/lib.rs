@@ -8,10 +8,10 @@
 //! match audio, diagnostics, bootstrap, rules agreement, and network-setup
 //! protocol vocabulary).
 //!
-//! Sits strictly above `vera20k-app-leaf` (and `render`/`ui`/`audio`/`i18n`/
-//! `core`), and strictly below every higher client layer (`Services`,
-//! `Messages`, `Input`, `Presentation`, `Menus`, `Pages`, `Navigation`,
-//! `Entry`).
+//! Sits strictly above `vera20k-app-leaf` (`render`/`ui`/`audio`/`i18n` and
+//! the engine crates up to `vera20k-sim` and `vera20k-net`), and strictly below
+//! every higher client layer (`Services`, `Messages`, `Input`, `Presentation`,
+//! `Menus`, `Pages`, `Navigation`, `Entry`).
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),

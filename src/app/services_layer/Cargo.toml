@@ -129,8 +129,9 @@ wasm-bindgen-futures = { version = "0.4", optional = true }
 js-sys = { version = "0.3", optional = true }
 
 [dev-dependencies]
-vera20k-core = { path = "../..", features = ["dev-overlays", "test-support"] }
-vera20k-headless = { path = "../../headless_scenario", features = ["test-support"] }
+vera20k-sim = { path = "../../sim", features = ["dev-overlays", "test-support"] }
+vera20k-net = { path = "../../net", features = ["test-support"] }
+vera20k-headless = { path = "../../headless_scenario", features = ["dev-overlays", "test-support"] }
 vera20k-i18n = { path = "../../i18n", features = ["test-support"] }
 vera20k-ui = { path = "../../ui", features = ["test-support"] }
 vera20k-app-leaf = { path = "../leaf", features = ["test-support"] }

@@ -9,8 +9,9 @@
 //! layout/superweapon input, debug overlays, and `MatchPresentationState`.
 //!
 //! Sits strictly above `vera20k-app-input`, `vera20k-app-match`, and
-//! `vera20k-app-leaf` (and `render`/`ui`/`audio`/`i18n`/`core`), and strictly
-//! below every higher client layer (`Menus`, `Pages`, `Navigation`, `Entry`).
+//! `vera20k-app-leaf` (`render`/`ui`/`audio`/`i18n` and the engine crates up to
+//! `vera20k-sim`, `vera20k-sim-ext`, and `vera20k-net`), and strictly below
+//! every higher client layer (`Menus`, `Pages`, `Navigation`, `Entry`).
 
 #![cfg_attr(
     all(feature = "test-support", not(test)),

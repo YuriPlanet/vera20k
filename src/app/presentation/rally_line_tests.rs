@@ -444,7 +444,7 @@ fn a_selected_offscreen_factory_draws_its_line_at_the_rally_point_on_a_lent_fram
     let mut row = rally_native()["producer_cases"][0].clone();
     row["input"]["target_cell"] = serde_json::json!([100, 20]);
     let (sim, rules) = simulation_fixture(&row);
-    let mut host = SimHost::new(vera20k_core::sim_drivers());
+    let mut host = SimHost::new(vera20k_headless::headless_scenario::sim_drivers());
     let mut cache = crate::app::presentation::frame_cache::PresentationFrameCache::default();
     host.install(Some(SimRuntime {
         simulation: sim,

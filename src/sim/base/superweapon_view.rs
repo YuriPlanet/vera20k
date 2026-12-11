@@ -110,3 +110,47 @@ impl SuperWeaponView {
         !(self.can_fire && (!self.can_afford || self.constraints_blocked))
     }
 }
+
+#[cfg(all(test, tests_sim_base))]
+mod tests {
+    use super::*;
+    use crate::sim::intern::StringInterner;
+
+    fn sample_view(can_fire: bool, can_afford: bool, constraints_blocked: bool) -> SuperWeaponView {
+        let mut interner = StringInterner::new();
+        SuperWeaponView {
+            type_id: interner.intern("NukeSpecial"),
+            use_ai_targeting: false,
+            display_name: "Nuclear Missile".to_string(),
+            progress: 1.0,
+            display: SuperWeaponDisplay::default(),
+            is_ready: can_fire,
+            is_online: true,
+            should_flash_tab: false,
+            can_fire,
+            can_afford,
+            constraints_blocked,
+            ares_refusal: None,
+            ready_shots: usize::from(can_fire),
+            building_shots: Vec::new(),
+            ares_show_cameo: true,
+        }
+    }
+
+    #[test]
+    fn sidebar_enabled_darkens_only_when_can_fire_and_unaffordable_or_blocked() {
+        for can_fire in [false, true] {
+            for can_afford in [false, true] {
+                for constraints_blocked in [false, true] {
+                    let view = sample_view(can_fire, can_afford, constraints_blocked);
+                    let expected = !(can_fire && (!can_afford || constraints_blocked));
+                    assert_eq!(
+                        view.sidebar_enabled(),
+                        expected,
+                        "can_fire={can_fire} can_afford={can_afford} constraints_blocked={constraints_blocked}"
+                    );
+                }
+            }
+        }
+    }
+}

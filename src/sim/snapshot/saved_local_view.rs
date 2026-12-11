@@ -299,3 +299,59 @@ impl SavedLocalView {
         )
     }
 }
+
+#[cfg(all(test, tests_sim_base))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_and_validate_structure_reject_duplicate_selection_ids() {
+        let err = SavedLocalView::new(
+            [[0, 0]; 4],
+            vec![11, 22, 11],
+            false,
+            None,
+            SavedCursorModes::default(),
+        )
+        .expect_err("duplicate selection id must be rejected");
+        assert_eq!(
+            err,
+            SavedLocalViewError::DuplicateSelectionReference { object_id: 11 }
+        );
+    }
+
+    #[test]
+    fn new_preserves_accessors_and_optional_payload_round_trips() {
+        let bookmarks = [[1, 2], [3, 4], [5, 6], [7, 8]];
+        let modes = SavedCursorModes {
+            repair: true,
+            command_bar_closed: true,
+            ..SavedCursorModes::default()
+        };
+        let mut view = SavedLocalView::new(bookmarks, vec![4, 9], true, Some(9), modes.clone())
+            .expect("unique selection ids");
+        assert_eq!(view.view_bookmarks(), bookmarks);
+        assert_eq!(view.selection_order(), &[4, 9]);
+        assert!(view.selection_order_pending());
+        assert_eq!(view.follow_target(), Some(9));
+        assert_eq!(view.modes(), &modes);
+
+        let power = SavedPowerBar {
+            counts_surplus_output_drain: [1, 2, 3],
+            cached_output: 200,
+            cached_drain: 100,
+            flashes_remaining: 0,
+            flash_timer: [0, 0],
+            animating: false,
+        };
+        view.set_power_bar(power.clone());
+        assert_eq!(view.take_power_bar(), Some(power));
+        assert_eq!(view.take_power_bar(), None);
+
+        view.set_credits_counter(Some(1250));
+        assert_eq!(view.take_credits_counter(), Some(1250));
+        assert_eq!(view.take_credits_counter(), None);
+
+        assert_eq!(view.into_local_input(), (vec![4, 9], true, Some(9)));
+    }
+}
