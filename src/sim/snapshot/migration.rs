@@ -333,6 +333,11 @@ const MISSING_CAMEO_FIELD: (&str, &[&str]) = ("NativeRulesRegistryState", &["rul
 /// so those fields convert absent: `None`, empty maps/sets and a clear
 /// `IsVeins` bit. The current value is filled from the writer after the merge.
 const PHOBOS_VEINHOLE_WEEDS: u32 = 0xEF6A_D7E4;
+/// The considered-as writer adds the team definitions' recruit map. Every
+/// earlier world has no map, so it converts with no considered types, exactly
+/// as those matches recruited.
+const PHOBOS_TEAM_CONSIDERED_AS: u32 = 0xE803_4946;
+const TEAM_CONSIDERED_AS: (&str, &[&str]) = ("TeamScriptVm", &["member_considered_as"]);
 const TERRAIN_VEINHOLE: (&str, &[&str]) = ("TerrainObjectState", &["veinhole"]);
 const TERRAIN_VEINHOLE_STORE: (&str, &[&str]) = (
     "TerrainObjectStore",
@@ -352,7 +357,8 @@ const MISSING_CAMEO_DEFAULT: &[u8] = b"\x0a\x00\x00\x00\x00\x00\x00\x00XXICON.SH
 macro_rules! with_projectile_and_missing_cameo {
     ($($field:expr),* $(,)?) => {
         &[$($field,)* PROJECTILE_GRAVITY, PROJECTILE_FIREPOWER_MULTIPLIER, MISSING_CAMEO_FIELD,
-          TERRAIN_VEINHOLE, TERRAIN_VEINHOLE_STORE, ANIM_IS_VEINS, TERRAIN_VEIN_ATTACHED]
+          TERRAIN_VEINHOLE, TERRAIN_VEINHOLE_STORE, ANIM_IS_VEINS, TERRAIN_VEIN_ATTACHED,
+          TEAM_CONSIDERED_AS]
     };
 }
 const CRATE_RULES_FIELDS: (&str, &[&str]) = (
@@ -420,7 +426,7 @@ pub fn supports(header: &GameSnapshotHeader) -> bool {
         && previous_layout(header.layout).is_some()
         && header.compatibility().matches_build()
         && SNAPSHOT_ENVELOPE_VERSION == MIGRATION_ENVELOPE_VERSION
-        && snapshot_layout() == PHOBOS_VEINHOLE_WEEDS
+        && snapshot_layout() == PHOBOS_TEAM_CONSIDERED_AS
 }
 
 pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout> {
@@ -2431,7 +2437,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
         | PHOBOS_ALTERNATE_FLH_PORTS
         | PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE
         | PROJECTILE_PHOBOS_FIELDS
-        | PHOBOS_MISSING_CAMEO => &[],
+        | PHOBOS_MISSING_CAMEO
+        | PHOBOS_VEINHOLE_WEEDS => &[],
         _ => return None,
     };
     // The PipScale writer already has the spawner and weed-storage fields;
@@ -2446,6 +2453,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             TERRAIN_VEINHOLE_STORE,
             ANIM_IS_VEINS,
             TERRAIN_VEIN_ATTACHED,
+            TEAM_CONSIDERED_AS,
         ]
     } else if source == PROJECTILE_PHOBOS_FIELDS {
         &[
@@ -2454,6 +2462,7 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             TERRAIN_VEINHOLE_STORE,
             ANIM_IS_VEINS,
             TERRAIN_VEIN_ATTACHED,
+            TEAM_CONSIDERED_AS,
         ]
     } else if source == PHOBOS_ALTERNATE_FLH_AND_HEAL_BASE {
         with_projectile_and_missing_cameo![]
@@ -2519,6 +2528,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             WEAPON_OFFSETS_PHOBOS_ALTERNATE_FLHS,
             CRATE_RULES_FIELDS
         ]
+    } else if source == PHOBOS_VEINHOLE_WEEDS {
+        &[TEAM_CONSIDERED_AS]
     } else {
         with_projectile_and_missing_cameo![
             TERRAIN_READ_SPAWNER,
@@ -2596,7 +2607,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_HEAL_BASE_NO_SCATTER
             | PHOBOS_ALTERNATE_FLH_PORTS
             | PROJECTILE_PHOBOS_FIELDS
-            | PHOBOS_MISSING_CAMEO => &[],
+            | PHOBOS_MISSING_CAMEO
+            | PHOBOS_VEINHOLE_WEEDS => &[],
             _ => &[(
                 "GameEntity",
                 &[
@@ -2645,7 +2657,8 @@ pub(crate) fn previous_layout(source: u32) -> Option<save_codec::PreviousLayout>
             | PHOBOS_HEAL_BASE_NO_SCATTER
             | PHOBOS_ALTERNATE_FLH_PORTS
             | PROJECTILE_PHOBOS_FIELDS
-            | PHOBOS_MISSING_CAMEO => &[],
+            | PHOBOS_MISSING_CAMEO
+            | PHOBOS_VEINHOLE_WEEDS => &[],
             _ => &[("WeaponSlot", "BunkerAir")],
         },
     })
@@ -2676,7 +2689,9 @@ pub fn migrate(bytes: &mut Vec<u8>) -> Result<(), MigrationError> {
     crate::sim::game_entity::clear_legacy_miner_decode();
     crate::sim::game_entity::clear_legacy_slave_manager_decode();
     let target = snapshot_layout();
-    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION || target != PHOBOS_VEINHOLE_WEEDS {
+    if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
+        || target != PHOBOS_TEAM_CONSIDERED_AS
+    {
         return Err(MigrationError::UnsupportedTarget(target));
     }
 
@@ -2834,7 +2849,7 @@ pub fn migrate_named(mut bytes: Vec<u8>, description: &str) -> Result<Vec<u8>, M
         let preamble = GameSnapshot::read_preamble(&bytes)?;
         GameSnapshot::validate_version(preamble.envelope_version)?;
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_VEINHOLE_WEEDS
+            || snapshot_layout() != PHOBOS_TEAM_CONSIDERED_AS
         {
             return Err(MigrationError::UnsupportedTarget(snapshot_layout()));
         }
@@ -2939,7 +2954,29 @@ mod tests {
 
     #[test]
     fn the_current_writer_layout_is_the_audited_migration_target() {
-        assert_eq!(snapshot_layout(), PHOBOS_VEINHOLE_WEEDS);
+        assert_eq!(snapshot_layout(), PHOBOS_TEAM_CONSIDERED_AS);
+    }
+
+    #[test]
+    fn the_considered_as_writer_converts_the_previous_layout() {
+        let previous = previous_layout(PHOBOS_VEINHOLE_WEEDS).expect("the veinhole writer");
+        assert!(previous.absent_fields.is_empty());
+        assert_eq!(previous.common_absent_fields, &[TEAM_CONSIDERED_AS]);
+        assert!(previous.removed_fields.is_empty());
+        assert!(previous.absent_variants.is_empty());
+        crate::test_fixture::on_game_stack(|| {
+            let mut current = super::super::storage::decode(crate::test_fixture::bytes(
+                "tools/save_compatibility/fixtures/brutal-queues-a4464d4c8.sav",
+            ))
+            .unwrap();
+            migrate(&mut current).unwrap();
+            assert_eq!(
+                GameSnapshot::read_preamble(&current).unwrap().layout,
+                PHOBOS_TEAM_CONSIDERED_AS
+            );
+            let _: GameSnapshot = save_codec::deserialize(&current).unwrap();
+            GameSnapshot::load_with_resources(&current).unwrap();
+        });
     }
 
     #[test]
@@ -4056,7 +4093,7 @@ mod tests {
             let mut updated = original.to_vec();
             migrate(&mut updated).unwrap();
             let migrated = GameSnapshot::read_preamble(&updated).unwrap();
-            assert_eq!(migrated.layout, PHOBOS_VEINHOLE_WEEDS);
+            assert_eq!(migrated.layout, PHOBOS_TEAM_CONSIDERED_AS);
             GameSnapshot::load_with_resources(&updated).unwrap();
         });
     }
@@ -4148,7 +4185,7 @@ mod tests {
         let error = migrate(&mut bytes).unwrap_err();
         assert_eq!(bytes, original);
         if SNAPSHOT_ENVELOPE_VERSION != MIGRATION_ENVELOPE_VERSION
-            || snapshot_layout() != PHOBOS_VEINHOLE_WEEDS
+            || snapshot_layout() != PHOBOS_TEAM_CONSIDERED_AS
         {
             assert!(matches!(error, MigrationError::UnsupportedTarget(_)));
             return;

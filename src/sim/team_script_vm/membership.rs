@@ -37,18 +37,14 @@
 //!   ported: none of these functions has a call or a pointer anywhere in the
 //!   executable (`tools.native_inspect calls` and `find-bytes`).
 
-use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::map::entities::EntityCategory;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::game_entity::GameEntity;
 use crate::sim::movement::ground_pose::position_world_xy;
+use crate::sim::team_script_vm::passes::TeamRosterVm;
 use crate::sim::world::Simulation;
 
-use super::{
-    AiTriggerFeedbackRules, TeamMember, TeamMemberTypeIdentity, member_type_identity,
-    script_action_at,
-};
-use crate::sim::world::FirestormHouses;
+use super::{AiTriggerFeedbackRules, TeamMember, member_type_identity, script_action_at};
 use crate::sim::cell_rect::PlayfieldBounds;
 use crate::sim::entity_store::EntityStore;
 use crate::sim::house_diplomacy::HouseAlliances;
@@ -58,18 +54,19 @@ use crate::sim::occupancy::OccupancyGrid;
 use crate::sim::occupancy::RawCellOccupationGrid;
 use crate::sim::scenario_session::ScenarioSession;
 use crate::sim::team_script_vm::TeamScriptVm;
-use crate::sim::teams::team_remove_member;
 use crate::sim::team_script_vm::team_ai::team_calc_center;
 use crate::sim::team_script_vm::team_ai::team_target_xy;
+use crate::sim::teams::team_remove_member;
 use crate::sim::terrain_object::TerrainObjectStore;
 use crate::sim::trigger_runtime::TriggerRuntime;
 use crate::sim::vision::FogState;
 use crate::sim::voxel_anim::VoxelAnimStore;
 use crate::sim::world::CallFollowUps;
+use crate::sim::world::DebugTools;
+use crate::sim::world::FirestormHouses;
 use crate::sim::world::ObjectSubstrate;
 use crate::sim::world::TypeTechLevels;
 use crate::sim::world::WorldMap;
-use crate::sim::world::DebugTools;
 use crate::sim::world::lifecycle::ObjectPlacementScope;
 use crate::sim::world::lifecycle::object_placement_scope_active;
 
@@ -93,7 +90,7 @@ pub(super) struct RecruitCandidate {
     /// Its team group (`+0x214`).
     pub(super) group: i32,
     /// It passes the search's own tests: for a unit, the team's house's and
-    /// of the entry's type.
+    /// of the entry's type (or a listed type through Phobos).
     pub(super) matches: bool,
 }
 
@@ -252,16 +249,17 @@ pub(crate) fn team_type_can_recruit(
 }
 
 /// `TeamClass::Can_Add @ 0x006EA610`: whether `entity_id` may join team
-/// `team_id`, and the TaskForce entry it counts against, the first of
-/// its type. A `constrained` add (mind control's `0x006EA4F0`) skips the
-/// type and count tests; with no entry of its type the answer is the
-/// entry count.
+/// `team_id`, and the TaskForce entry it counts against, the first whose
+/// type is its own or one it is considered as through Phobos. A `constrained`
+/// add (mind control's `0x006EA4F0`) skips the type and count tests; with no
+/// entry of either kind the answer is the entry count.
 ///
 /// In order, it refuses: a member of this team; an object not active
 /// (`+0x90`), at zero Health or in limbo (`+0x81`; `ScenarioInit` is 0
 /// in play); another house's; one in radio contact, unless an
-/// `AirportBound=` aircraft (`0x0065AE30`); one of no entry's type; one
-/// on a mission MissionControl does not let recruit (`0x005B36E0`); one
+/// `AirportBound=` aircraft (`0x0065AE30`); one of no entry's type and not
+/// considered as one; one on a mission MissionControl does not let recruit
+/// (`0x005B36E0`); one
 /// whose map recruit byte (`+0x421`) is clear, for a TeamType that is
 /// not `Autocreate=`; one whose team recruit byte (`+0x422`) is clear,
 /// for an `Autocreate=` TeamType, unless an aircraft or the team's
@@ -272,7 +270,9 @@ pub(crate) fn team_type_can_recruit(
 /// of ammo (`+0x2FC`); one whose entry is full (signed); and one a
 /// Magnetron holds (`+0x2B0`, `0x006EA841`). Original RA2's (game.exe
 /// `0x006B8DC0`) refuses neither a seeker of a building's entry, nor one
-/// draining, in a tank bunker or held by a Magnetron.
+/// draining, in a tank bunker or held by a Magnetron. Phobos
+/// `TeamMember.ConsideredAs=` makes the entry search accept the first
+/// listed type too (`0x006EA6BE`).
 pub(crate) fn team_can_add(
     object_placement_scope_depth: u32,
     entities: &EntityStore,
@@ -305,9 +305,9 @@ pub(crate) fn team_can_add(
     }
     let entries = vm.task_force_entries(team);
     let member_type = member_type_identity(entity);
-    let slot = entries
-        .iter()
-        .position(|entry| entry.member_type == member_type)
+    let slot = vm
+        .definitions()
+        .entry_slot(entries, member_type)
         .unwrap_or(entries.len());
     if slot == entries.len() && !constrained {
         return None;
@@ -432,7 +432,8 @@ pub(crate) fn team_add_member(
         playfield_bounds,
         occupancy,
         raw_occupation,
-        entities, slave_managers,
+        entities,
+        slave_managers,
         voxel_anims,
         interner,
         type_tech_levels,
@@ -610,8 +611,9 @@ impl SimTeamMembership for Simulation {
     /// by the wrapping i32 squared XY distance (`0x005F6560`), plus
     /// `0x3200` outside the team's group; a candidate replaces the best only
     /// when strictly nearer, or the best is still -1. A unit must also be
-    /// the team's house's and of the entry's own type; an infantryman or an
-    /// aircraft may be of any entry's type. The winner loses its target
+    /// the team's house's and of the entry's own type, or a type it is
+    /// considered as through Phobos; an infantryman or an aircraft may be of
+    /// any entry's type, or considered as one. The winner loses its target
     /// (`vt+0x3C8`) and joins ([`team_add_member`]). `walks` carries
     /// the walk of the house's objects to the team's later short entries in
     /// the same update.
@@ -674,8 +676,9 @@ impl SimTeamMembership for Simulation {
         // Nor can an object of a type the search cannot take: a unit not of
         // the entry's type fails the search's own type test, and `Can_Add`
         // (`0x006EA610`) refuses an infantryman or aircraft of no entry's
-        // type, also before any write. VERA reads such an object's type and
-        // nothing more.
+        // type, also before any write. Phobos `TeamMember.ConsideredAs=`
+        // widens both tests to the object's listed types, at the entry search
+        // and at `Can_Add`; VERA reads such an object's type and nothing more.
         //
         // A later short entry of the class in the same update weighs only
         // the objects of a TaskForce type this walk found (`walks`), each
@@ -686,15 +689,18 @@ impl SimTeamMembership for Simulation {
         // can have become one of a TaskForce type in between.
         let entities = self.entities();
         let owned = entities.owned_ids(team.owner, class);
-        let of_task_force_type = |member_type: TeamMemberTypeIdentity| {
-            entries.iter().any(|entry| entry.member_type == member_type)
+        let definitions = self.team_script_vm().vm().definitions();
+        let of_task_force_type = |entity: &GameEntity| {
+            definitions
+                .entry_slot(entries, member_type_identity(entity))
+                .is_some()
         };
         let weigh = |id: u64, entity: &GameEntity| {
             let member_type = member_type_identity(entity);
             let weighed = if class == EntityCategory::Unit {
-                member_type == entry.member_type
+                definitions.accepts(member_type, entry.member_type)
             } else {
-                of_task_force_type(member_type)
+                of_task_force_type(entity)
             };
             weighed.then(|| RecruitCandidate {
                 id,
@@ -704,7 +710,7 @@ impl SimTeamMembership for Simulation {
                 group: entity.object_group(),
                 // The unit search's own house and type test: every object
                 // weighed is the team's house's, and a unit of the entry's
-                // type.
+                // type or one the entry's type accepts through Phobos.
                 matches: true,
             })
         };
@@ -757,7 +763,7 @@ impl SimTeamMembership for Simulation {
                         .filter(|entity| {
                             entity.owner() == team.owner
                                 && entity.category() == class
-                                && of_task_force_type(member_type_identity(entity))
+                                && of_task_force_type(entity)
                         })
                         .map(GameEntity::stable_id)),
                 "a recruit walk outlived a change of its objects' types"
@@ -780,7 +786,7 @@ impl SimTeamMembership for Simulation {
             let winner = recruit_pick(
                 owned.iter().filter_map(|&id| {
                     let entity = entities.get(id)?;
-                    if later && of_task_force_type(member_type_identity(entity)) {
+                    if later && of_task_force_type(entity) {
                         typed.push(id);
                     }
                     weigh(id, entity)

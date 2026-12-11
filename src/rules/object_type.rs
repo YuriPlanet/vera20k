@@ -1769,6 +1769,12 @@ pub struct ObjectType {
     /// Native `AircraftTypeClass` construction defaults this true; other
     /// categories inherit the false `TechnoTypeClass` default.
     pub considered_aircraft: bool,
+    /// Phobos `TeamMember.ConsideredAs=`: the TechnoTypes this type may be
+    /// counted as while recruiting or when a team asks for its missing
+    /// members. The list is kept in INI order; a candidate still has to be of
+    /// the searched class, because native recruitment walks only the class
+    /// array of the TaskForce entry's type.
+    pub team_member_considered_as: Vec<String>,
     /// Foot draw coefficients: TechnoType constructor 0x710AF0 (+0xDC0..0xDCC)
     /// and ReadINI 0x71541C onward. Absent keys retain 10/5/10/0; these are
     /// combined by signed maximum, not added (Foot 0x4DAFF0).

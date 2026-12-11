@@ -20,7 +20,9 @@
 //! with the native TechnoType `Power` values), the AI's spare power (`[AI]
 //! EnablePowerSurplus`, `PowerSurplus.ScaleToDrainAmount`), the target zone
 //! scan (a TechnoType's `TargetZoneScanType`), the target scan/guard range (a
-//! TechnoType's `AreaGuardRange` and `MaxGuardRange`), the fly wobble switch
+//! TechnoType's `AreaGuardRange` and `MaxGuardRange`), the team-member
+//! considered-as list (a TechnoType's `TeamMember.ConsideredAs`), the fly
+//! wobble switch
 //! (`[AudioVisual] FlyNoWobbles` and an AircraftType's `FlyNoWobbles`), the
 //! image swap (`[General] ArtImageSwap`), the airstrike flare colours
 //! (`[AudioVisual] AirstrikeLineColor`, `AirstrikeLineZAdjust`, and a
