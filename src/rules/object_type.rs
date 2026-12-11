@@ -693,6 +693,18 @@ pub struct ObjectType {
     /// authored `[DigitalDisplayTypes]` names in list order. Empty means the
     /// techno uses its category's `[AudioVisual]` default list.
     digital_display_types: Vec<String>,
+    /// Phobos `TechnoTypeExt::MakesWake` (`MakesWake=`): `None` follows the
+    /// `[AudioVisual]` switch for the active locomotor.
+    makes_wake: Option<bool>,
+    /// Phobos `TechnoTypeExt::Wake` (`Wake=`): `None` follows
+    /// `[General] Wake`.
+    wake: Option<String>,
+    /// Phobos `TechnoTypeExt::Wake_Grapple` (`Wake.Grapple=`): `None`
+    /// follows `[General] Wake.Grapple`, then this type's `Wake`.
+    wake_grapple: Option<String>,
+    /// Phobos `TechnoTypeExt::Wake_Sinking` (`Wake.Sinking=`): `None`
+    /// follows `[General] Wake.Sinking`, then this type's `Wake`.
+    wake_sinking: Option<String>,
     /// Phobos `PassengerDeletion.*` (`Ext/TechnoType/Body.cpp:1389-1399`);
     /// `None` when the merged section configures no positive rate.
     phobos_passenger_deletion:

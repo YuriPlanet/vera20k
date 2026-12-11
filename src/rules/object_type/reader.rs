@@ -239,6 +239,16 @@ impl ObjectType {
                     })
                     .unwrap_or_default()
             }),
+            makes_wake: phobos_read(|| section.read_phobos_nullable_bool("MakesWake", None)),
+            wake: phobos_read(|| {
+                section.read_phobos_nullable_with("Wake", None, |raw| Some(raw.to_owned()))
+            }),
+            wake_grapple: phobos_read(|| {
+                section.read_phobos_nullable_with("Wake.Grapple", None, |raw| Some(raw.to_owned()))
+            }),
+            wake_sinking: phobos_read(|| {
+                section.read_phobos_nullable_with("Wake.Sinking", None, |raw| Some(raw.to_owned()))
+            }),
             health_bar_permanent: crate::rules::phobos_switch::phobos_read(|| {
                 section.read_bool("HealthBar.Permanent", false)
             }),

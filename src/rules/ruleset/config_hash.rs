@@ -1836,6 +1836,30 @@ impl RuleSet {
             }
         }
         let general = &self.general;
+        if self.phobos {
+            let wake_globals = (
+                general.walk_locomotor_makes_wake,
+                general.hover_locomotor_makes_wake,
+                general.drive_locomotor_makes_wake,
+                general.ship_locomotor_makes_wake,
+                general.wake_grapple.as_deref(),
+                general.wake_sinking.as_deref(),
+            );
+            let type_wakes = self
+                .object_list
+                .iter()
+                .filter_map(|object| {
+                    let config = object.phobos_wake_config();
+                    (config != (None, None, None, None))
+                        .then_some(((object.category, object.id.to_ascii_uppercase()), config))
+                })
+                .collect::<BTreeMap<_, _>>();
+            if wake_globals != (false, true, true, true, None, None) || !type_wakes.is_empty() {
+                b"phobos-custom-wake-v1".hash(&mut hasher);
+                wake_globals.hash(&mut hasher);
+                type_wakes.hash(&mut hasher);
+            }
+        }
         if self.npatch() {
             b"npatch-features-v1".hash(&mut hasher);
         }

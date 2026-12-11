@@ -1906,6 +1906,16 @@
       "source": "en/phobos-crate-improvements.md",
       "sourceHash": "d03d4fe4c9d8cb0a6e3adf72a402fcfda9abd80d9ae88b8be04993e067c664e8",
       "translationHash": "5c611ac4f50e551a19839631fe06d3e9d37a2edb780b947efc70d2da103ad381"
+    },
+    "de/phobos-custom-wake.md": {
+      "source": "en/phobos-custom-wake.md",
+      "sourceHash": "3b3739925e5805714d1960f5a32801ebb9e186d5df53132a17b551714e565324",
+      "translationHash": "5ff528ca3b2b20578fad9a53e1998becef5b9b34ccd91cf119fd78acb2569a76"
+    },
+    "zh-CN/phobos-custom-wake.md": {
+      "source": "en/phobos-custom-wake.md",
+      "sourceHash": "3b3739925e5805714d1960f5a32801ebb9e186d5df53132a17b551714e565324",
+      "translationHash": "9fa1347ad3cdbb6a6e63c09d97f0b0d6c8348ca65dd11fb454397e2dc7d3498a"
     }
   }
 }
