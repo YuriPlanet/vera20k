@@ -553,6 +553,15 @@ pub(super) fn apply_veteran_crate(
     }
 }
 
+/// `0x00482C61..0x00482C67`: Phobos replaces the stock `Health - Strength`
+/// packet with `Strength` when below Strength, else `Health + 1`, which the
+/// native receiver turns into the same signed difference. The port keeps the
+/// difference and floors it at −1 when no-scatter is on.
+fn heal_base_amount(current: i32, strength: i32, no_scatter: bool) -> i32 {
+    let amount = current.wrapping_sub(strength);
+    if no_scatter { amount.min(-1) } else { amount }
+}
+
 /// The HealBase arm's live Logic loop `0x00482C18..0x00482C9C`: each
 /// same-house Techno receives `Health - Type.Strength` through
 /// `ReceiveDamage(&amount, 0, C4Warhead=, NULL, 1, 1, NULL)`. Each receiver
@@ -567,6 +576,9 @@ pub(super) struct HealBaseWalk {
     index: usize,
     /// `[CombatDamage] C4Warhead=`.
     warhead: InternedId,
+    /// Phobos `[CrateRules] HealBaseNoScatter=` (default true): a receiver
+    /// at or above Strength takes −1 rather than 0.
+    no_scatter: bool,
 }
 
 impl HealBaseWalk {
@@ -576,7 +588,14 @@ impl HealBaseWalk {
         Self {
             index: 0,
             warhead: interner.intern(&rules.bridge_warheads.c4_name),
+            no_scatter: rules.phobos() && rules.crate_rules.heal_base_no_scatter.unwrap_or(true),
         }
+    }
+
+    /// Whether a receiver at or above Strength takes the stock 0-damage
+    /// packet, whose `ReceiveDamage` SCATTER tail runs.
+    pub(super) fn scatters_at_zero(&self) -> bool {
+        !self.no_scatter
     }
 
     /// The next same-house Techno's healing receiver, read from the live
@@ -605,7 +624,11 @@ impl HealBaseWalk {
             let Some(object_type) = interner.object_type(entity.type_ref(), rules) else {
                 continue;
             };
-            let amount = entity.health.current().wrapping_sub(object_type.strength);
+            let amount = heal_base_amount(
+                entity.health.current(),
+                object_type.strength,
+                self.no_scatter,
+            );
             return Some(crate::sim::combat::EntityDamageEvent::direct_receiver(
                 id,
                 amount,
@@ -1425,6 +1448,19 @@ pub(super) fn place_unit_crate(
 #[cfg(all(test, tests_sim_c_g))]
 mod extra_upgrade_tests {
     use super::*;
+
+    /// Phobos `HealBaseNoScatter` at `0x00482C61`: a receiver at or above
+    /// Strength takes −1, so the signed heal packet cannot be 0 and the
+    /// stock 0-damage SCATTER tail does not run; `false` keeps the stock 0.
+    #[test]
+    fn heal_base_no_scatter_floors_a_full_receiver_at_minus_one() {
+        assert_eq!(heal_base_amount(100, 100, true), -1);
+        assert_eq!(heal_base_amount(100, 100, false), 0);
+        assert_eq!(heal_base_amount(80, 100, true), -20);
+        assert_eq!(heal_base_amount(80, 100, false), -20);
+        assert_eq!(heal_base_amount(120, 100, true), -1);
+        assert_eq!(heal_base_amount(120, 100, false), 20);
+    }
 
     /// Range and rate-of-fire crates scale from identity; Healing heals 2%
     /// of Strength a crate, at least 1.

@@ -68,8 +68,8 @@
 //! frames (`[AudioVisual]` `Pips.Generic.*Size`, `Pips.Ammo.*Size`,
 //! `Pips.Tiberiums.*`, and a TechnoType's `AmmoPip*`, `SpawnsPip*` and
 //! `ShowSpawnsPips`), crate improvements (`[CrateRules]` `CrateOnlyOnLand`,
-//! `UnitCrateVehicleCap`, `FreeMCV.CreditsThreshold`, and a VehicleType's
-//! `CrateGoodie.RerollChance`), and the warhead animation enhancements (a
+//! `UnitCrateVehicleCap`, `HealBaseNoScatter`, `FreeMCV.CreditsThreshold`, and
+//! a VehicleType's `CrateGoodie.RerollChance`), and the warhead animation enhancements (a
 //! WarheadType's `AnimList.PickRandom`/`CreateAll`/`CreationInterval`/
 //! `ScatterMin`/`ScatterMax`, `SplashList` and its `PickRandom`/`CreateAll`/
 //! `CreationInterval`/`ScatterMin`/`ScatterMax`, `CreateAnimsOnZeroDamage`,
