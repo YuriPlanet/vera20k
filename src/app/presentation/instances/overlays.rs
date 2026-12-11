@@ -623,8 +623,10 @@ pub(crate) fn build_display_effect_instances_with_stats(
             continue;
         }
         // AnimDrawIt423014..423026 applies the fog byte after its detail
-        // queries, and only when AnimType.ShouldFogRemove is set.
+        // queries, and only when AnimType.ShouldFogRemove is set. Defeated
+        // viewers and seated observers drop FogOfWar and draw live building anims.
         if config.is_none_or(|config| config.should_fog_remove)
+            && !sim.viewer_is_defeated(local_owner)
             && local_owner.is_some_and(|viewer| sim.fog().is_object_fogged(viewer, stable_id))
         {
             continue;
@@ -1387,7 +1389,7 @@ pub(crate) fn build_overlay_instances(
                         config.translucent_fog_enabled() && !match_state.sandbox_full_visibility
                     }),
                     Some(sim.fog()),
-                    sim.session().game_options().fog_of_war,
+                    super::helpers::effective_fog_of_war(sim, viewer),
                 )
             });
     let terrain = match_state

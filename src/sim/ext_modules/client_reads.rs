@@ -290,7 +290,7 @@ impl ClientView<'_> {
                 viewer,
                 x,
                 y,
-                sim.session().game_options().fog_of_war,
+                sim.effective_fog_of_war(Some(viewer)),
                 sim.resolved_terrain(),
             ),
             None => self.viewer.spectator && self.viewer.sees_whole_map,

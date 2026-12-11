@@ -836,11 +836,7 @@ pub(super) fn build_world_instances(
         let sim = &rt.simulation;
         if let Some(viewer) = instances::translucent_fog_viewer(config, match_state, sim) {
             let rules = &rt.resources.rules;
-            let fog_of_war = sim.session().game_options().fog_of_war
-                && !sim
-                    .houses()
-                    .get(&viewer)
-                    .is_some_and(|house| house.is_defeated());
+            let fog_of_war = sim.effective_fog_of_war(Some(viewer));
             let concealed = |entity: &crate::app::presentation::frame::ObjectRecord| {
                 instances::translucent_fog_conceals(
                     sim,
@@ -1370,10 +1366,8 @@ pub(super) fn update_minimap(
             // only then the acknowledgement of the minimap's own backlog.
             let view = runtime.view();
             let viewer = local_owner.and_then(|owner| view.interner().get(owner));
-            let viewer_defeated = viewer
-                .or_else(|| view.session().current_house())
-                .and_then(|house| view.houses().get(&house))
-                .is_some_and(|house| house.is_defeated());
+            let effective_fog_of_war =
+                view.effective_fog_of_war(viewer.or_else(|| view.session().current_house()));
             Ok::<_, std::convert::Infallible>(
                 minimap.update_unit_dots(
                     renderer.gpu.device(),
@@ -1402,7 +1396,7 @@ pub(super) fn update_minimap(
                         .as_ref()
                         .map(|art| (art, beacon_draws.as_slice())),
                     presentation.relation_color_generation,
-                    translucent_fog && view.session().game_options().fog_of_war && !viewer_defeated,
+                    translucent_fog && effective_fog_of_war,
                 ),
             )
         });

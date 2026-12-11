@@ -149,11 +149,7 @@ pub fn translucent_fog_conceals(
     }
     // `gamemd 0x00480249..0x00480290`: a defeated local house (or seated
     // lobby observer) drops FogOfWar blending and keeps only ground shroud.
-    let fog_of_war = sim.session().game_options().fog_of_war
-        && !sim
-            .houses()
-            .get(&viewer)
-            .is_some_and(|house| house.is_defeated());
+    let fog_of_war = sim.effective_fog_of_war(Some(viewer));
     let building = fog_of_war
         .then(|| sim.entities().get(id))
         .flatten()
