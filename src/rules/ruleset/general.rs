@@ -1848,8 +1848,9 @@ pub struct GeneralRules {
     /// whose `Strength` is not a multiple of `RepairStep` pays for whole
     /// steps it does not repair. Phobos's `0x007120DD` hook divides in
     /// floating point (`max(Strength / (double)RepairStep, 1.0)`) instead.
-    /// Read in every build and only applied while the Phobos switch is on
-    /// (`sim::production::repair_step_cost`).
+    /// Read in every build; with Phobos on but this false,
+    /// `sim::production::repair_step_cost` still takes the hook's integer
+    /// fallback, whose `RepairPercent=` multiply is binary64.
     pub fix_repair_step_cost: bool,
     /// Phobos `[General] ReadyToNextMission.MovingCheck` (`RulesExt`,
     /// default false): gamemd's `UnitClass::Is_Ready_To_Commence @

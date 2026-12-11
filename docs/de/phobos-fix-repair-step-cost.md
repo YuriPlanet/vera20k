@@ -10,14 +10,14 @@ support:
 
 # Optionale Phobos-Reparaturschrittkosten
 
-Diese Portierung teilt die Kosten eines Reparaturschritts auf die
-gebrochene `Strength / RepairStep`-Schrittzahl statt auf die abgeschnittene
-ganzzahlige Zahl des Originals, sodass die Gebühr der tatsächlich reparierten
-Gesundheit folgt.
+Diese Portierung teilt bei eingeschaltetem Schlüssel die Kosten eines
+Reparaturschritts auf die gebrochene `Strength / RepairStep`-Schrittzahl statt
+auf die abgeschnittene ganzzahlige Zahl des Originals, sodass die Gebühr der
+tatsächlich reparierten Gesundheit folgt.
 
 ```ini
 [General]
-FixRepairStepCost=          ; boolean, Standard false behält die Originaldivision
+FixRepairStepCost=          ; boolean, Standard false (der ganzzahlige Anteil des Hooks)
 ```
 
 Das Original `TechnoTypeClass::GetRepairStepCost @ 0x007120D0` teilt
@@ -31,6 +31,12 @@ ist, zahlt daher für ganze Schritte, die er nie repariert: 29 Gesundheit bei
 Prozentsatz und schneidet wie zuvor ab. `RepairStep=0` und eine Strength
 unter RepairStep behalten den Ein-Schritt-Mindestpreis.
 
+Der Hook übernimmt den Rumpf auch bei ausgeschaltetem Schlüssel: Sein
+ganzzahliger Zweig behält die Schrittzahl des Originals, multipliziert
+`RepairPercent=` aber im binary64-Build von Phobos, sodass ein Anteil an einer
+Rundungsgrenze vom x87-Wort des Originals abweichen kann. Bei
+`[General] Phobos=no` gilt der Originalcode.
+
 Quelle: `TechnoTypeClass_GetRepairStepCost` bei `0x007120DD`
 (`src/Misc/Hooks.BugFixes.cpp`, Hakenlänge 6, Sprung nach `0x71210C`) und die
 `RulesExt`-Lesung `[General] FixRepairStepCost` in
@@ -43,16 +49,17 @@ ein; `[General] Phobos=no` behält die Original-Lesung.
 - `rules/ruleset/country_side.rs` — `fix_repair_step_cost`, bleibt aus, bis
   `[General] Phobos=` (oder der Schlüssel selbst) Phobos einschaltet.
 - `sim/production/production_repair.rs` — `repair_step_cost` mit dem
-  x87-Anteil des Originals und dem korrigierten binary64-Anteil.
+  x87-Anteil des Originals, dem binary64-Rückfall des Hooks und dem korrigierten
+  binary64-Anteil.
 
 ## Restpunkte
 
 - Nur die Kosten sind konfigurierbar. Die Gesundheit, die ein Reparaturschritt
   hinzufügt, kommt weiterhin aus `RepairStep` (vt+0xB4, `0x00712120`).
-- Der korrigierte Anteil wird in binary64 gerechnet, wie im SSE2-Build von
-  Phobos. Der Originalzweig und ein Phobos-Build ohne SSE2 halten das Produkt
-  in einem x87-Wort, sodass ein Anteil an einer Rundungsgrenze um einen Credit
-  abweichen kann (100 x 15% ist hier 15 und im Originalzweig bei einer Strength
-  unter RepairStep 14). Solange Phobos spielt, geht die eingeschaltete
-  Korrektur in den Konfigurationsdigest ein, sodass ein Peer mit anderem
-  Schalterwert abgelehnt wird.
+- Der Originalcode und ein Phobos-Build ohne SSE2 halten das Produkt in einem
+  x87-Wort; der SSE2-Build von Phobos (und diese Portierung) rechnet in
+  binary64. Ein Anteil an einer Rundungsgrenze kann daher um einen Credit
+  abweichen: 20 x 15% ist hier 3 und im Originalwort 2, 100 x 15% ist hier 15
+  und im Originalzweig bei einer Strength unter RepairStep 14. Solange Phobos
+  spielt, geht die eingeschaltete Korrektur in den Konfigurationsdigest ein,
+  sodass ein Peer mit anderem Schalterwert abgelehnt wird.

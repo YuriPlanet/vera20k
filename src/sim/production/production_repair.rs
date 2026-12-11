@@ -506,7 +506,10 @@ pub fn buildings_wanting_repair(
 /// floating-point one its `0x007120DD` hook writes: the cost is shared over
 /// `max(Strength / (double)RepairStep, 1.0)` steps, so a type whose Strength
 /// is not a multiple of RepairStep stops paying for whole steps it never
-/// repairs. That half is binary64 (the same answer on every platform).
+/// repairs. The hook takes the body over even with the key off, and its
+/// integer branch still multiplies `RepairPercent=` in Phobos's binary64
+/// build, so a Phobos game without the key can differ from retail's x87 word
+/// by one credit on a share that lands on a rounding boundary.
 pub fn repair_step_cost(rules: &RuleSet, object: &ObjectType) -> i32 {
     let step = rules.general.repair_step;
     // gamemd traps at 0x007120EC on `RepairStep=0`; VERA carries on with the
@@ -519,6 +522,13 @@ pub fn repair_step_cost(rules: &RuleSet, object: &ObjectType) -> i32 {
         let steps = (f64::from(object.strength) / f64::from(step)).max(1.0);
         let share = f64::from(cost) / steps;
         return ((share * rules.general.repair_percent) as i32).max(1);
+    }
+    if rules.phobos() {
+        // The hook's off branch: the integer share, then the binary64 build's
+        // `RepairPercent=` multiply, not retail's x87 word.
+        let steps = object.strength.checked_div(step).unwrap_or(0).max(1);
+        let share = cost.checked_div(steps).unwrap_or(cost);
+        return ((f64::from(share) * rules.general.repair_percent) as i32).max(1);
     }
     let Some(steps) = object.strength.checked_div(step) else {
         return 1;
@@ -1047,6 +1057,21 @@ mod invalid_rule_tests {
         assert_eq!(
             cost_for("Phobos=yes\nFixRepairStepCost=yes\nRepairStep=0\n", 5, 100),
             1
+        );
+    }
+
+    /// The hook replaces the body even with the key off, and its SSE2 build
+    /// multiplies `RepairPercent=` in binary64: 20 x 15% is 3 there but 2 in
+    /// retail's x87 word. `Phobos=no` keeps retail.
+    #[test]
+    fn phobos_without_the_fix_uses_the_hooks_integer_share() {
+        let base = "RepairStep=8\n";
+        assert_eq!(cost_for(base, 40, 100), 2);
+        assert_eq!(cost_for(&format!("Phobos=yes\n{base}"), 40, 100), 3);
+        assert_eq!(
+            cost_for(&format!("Phobos=no\n{base}"), 40, 100),
+            2,
+            "Phobos=no keeps retail"
         );
     }
 

@@ -648,9 +648,9 @@ impl RuleSet {
             b"phobos-disable-overoptimization-in-targeting-v1".hash(&mut hasher);
             true.hash(&mut hasher);
         }
-        // Repair step cost changes what every repair tick charges, so a game
-        // that switches the precision on is a different match; the retail
-        // default hashes nothing.
+        // The fixed precision changes what every repair tick charges, so a game
+        // that switches it on is a different match. With the key off the hook's
+        // own integer fallback plays, which the Phobos part already covers.
         if self.phobos && self.general.fix_repair_step_cost {
             b"phobos-fix-repair-step-cost-v1".hash(&mut hasher);
             true.hash(&mut hasher);
