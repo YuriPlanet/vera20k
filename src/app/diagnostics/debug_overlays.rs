@@ -61,17 +61,7 @@ pub(crate) fn resolve_debug_speed_type(
 /// The first selected entity's locomotor SpeedType, or Track: what the terrain
 /// cost overlay shows until a SpeedType is cycled to.
 pub(crate) fn selected_speed_type(sim_runtime: &SimHost) -> SpeedType {
-    sim_runtime
-        .home_runtime()
-        .map(|rt| &rt.simulation)
-        .and_then(|sim| {
-            sim.entities()
-                .values()
-                .find(|e| e.seldom.selection.is_selected())
-                .and_then(|e| e.locomotor.as_ref())
-                .map(|l| l.speed_type())
-        })
-        .unwrap_or(SpeedType::Track)
+    crate::app::match_runtime::tactical_queries::selected_speed_type(sim_runtime)
 }
 
 /// One cell's land row for `speed_type`, the whole-percent speed

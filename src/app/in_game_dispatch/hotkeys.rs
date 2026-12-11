@@ -1,41 +1,45 @@
-//! Keyboard command dispatch: TypeSelect key edges, one-shot hotkey presses,
-//! sidebar tab and ready-building commands, window commands, super weapon and
-//! command-bar buttons, the pause and options menus, and the home-camera jump.
+//! Keyboard command dispatch (`Layer::Entry`): TypeSelect key edges, one-shot
+//! hotkey presses, window commands, command-bar slots, the home-camera jump,
+//! and the Ctrl+Shift developer hotkey chord.
 
+use winit::event::ElementState;
 #[cfg(feature = "dev-overlays")]
-use super::KeyModifiers;
-#[cfg(feature = "dev-overlays")]
-use super::handle_dev_hotkey_pressed;
-use super::selection_navigation;
-use super::{
-    GroupPress, GroupPressAction, TYPE_SELECT_TAP_ACTION_LINE_POLICY, TYPE_SELECT_TAP_VOICE_POLICY,
-    WheelAction, apply_selection_action_line_policy, apply_selection_mutation,
-    apply_sidebar_action, handle_control_group_command, push_local_eva,
-    queue_control_group_assignment, queue_deploy_undeploy_for_selected, queue_guard_for_selected,
-    queue_scatter_for_selected, queue_selection_snapshot_command, queue_stop_for_selected,
-    selected_stable_ids_in_order, sidebar_scroll_command,
-};
-use crate::app::AppState;
+use winit::keyboard::KeyCode;
+
+use super::{apply_sidebar_action, handle_options_hotkey};
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::performance_overlay::PerformanceOverlay;
 use crate::app::diagnostics::state::DiagnosticsState;
+#[cfg(feature = "dev-overlays")]
+use crate::app::diagnostics::state::{DebugFrameStep, DebugOverlay};
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::commands::{
-    preferred_command_owner, preferred_local_owner_name, queue_house_cheer,
+use crate::app::input::commands::{preferred_local_owner_name, queue_house_cheer};
+#[cfg(feature = "dev-overlays")]
+use crate::app::input::dispatch::KeyModifiers;
+use crate::app::input::dispatch::{
+    GroupPress, GroupPressAction, TYPE_SELECT_TAP_ACTION_LINE_POLICY, TYPE_SELECT_TAP_VOICE_POLICY,
+    apply_selection_action_line_policy, apply_selection_mutation, handle_control_group_command,
+    queue_control_group_assignment, queue_deploy_undeploy_for_selected, queue_guard_for_selected,
+    queue_scatter_for_selected, queue_stop_for_selected, selected_stable_ids_in_order,
+    selection_navigation,
 };
 use crate::app::input::entity_pick::{
     compute_type_select_tap_with_playfield, map_entity_creation_order,
 };
 use crate::app::input::hotkeys::{HotkeyCommand, HotkeyFallback, HotkeyResolution};
-use crate::app::input::sidebar_eva;
 use crate::app::maps::Maps;
-use crate::app::match_runtime::sim_host::SimWrite;
+#[cfg(feature = "dev-overlays")]
+use crate::app::match_runtime::frame_pacer::LocalFramePacer;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::sidebar_actions::{
+    WheelAction, press_super_weapon, select_sidebar_tab_command, sidebar_scroll_command,
+    unit_tab_cycle_index,
+};
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;
@@ -43,21 +47,9 @@ use crate::app::strings::Strings;
 use crate::app::types::OrderMode;
 use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::ui::shell::controller::DialogController;
-use crate::ui::sidebar::{SidebarAction, SidebarTab};
-use winit::event::ElementState;
+use crate::ui::sidebar::SidebarAction;
 
-/// Handle one-shot gameplay hotkeys (called on key press, not held).
-///
-/// **Modifier matching is exact for all but five commands.** Every stock binding
-/// names a precise modifier set, and a bare-key command is normally rejected
-/// while Shift, Ctrl or Alt is held — so holding Ctrl to force-fire or Alt to
-/// force-move and tapping a letter does nothing instead of firing Stop or
-/// Deploy. The exceptions are the five classes that override
-/// `CommandClass::AcceptsModifiers`; see `hotkeys::HotkeyCommand`. TypeSelect is
-/// one of them, so Shift+T still reaches this tap/hold machinery.
-///
-/// Dev/debug functions live behind the Ctrl+Shift chord, which stock binds
-/// nothing to, so bare keys stay free for stock game hotkeys.
+/// Handle TypeSelect key press/release edges.
 pub(crate) fn handle_type_select_key_edge(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -113,7 +105,7 @@ pub(crate) fn handle_type_select_key_edge(
     true
 }
 
-fn execute_type_select_tap(
+pub(crate) fn execute_type_select_tap(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -219,116 +211,161 @@ fn execute_type_select_tap(
 }
 
 pub(crate) fn handle_hotkey_pressed(
-    state: &mut AppState,
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &mut RendererState,
+    diag: &mut DiagnosticsState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &mut Maps,
+    match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &mut Strings,
+    audio: &mut AppAudioRuntime,
+    persistence: &mut PersistenceState,
+    settings: &mut RetailOptionsProfile,
     resolution: HotkeyResolution,
     physical_code: winit::keyboard::KeyCode,
 ) {
     if crate::app::match_runtime::sim_tick::network_failure_pending(
-        &state.frontend.screen,
-        state.match_state.frame_stopped,
-        &state.match_state.sim_runtime,
+        &frontend.screen,
+        match_state.frame_stopped,
+        &match_state.sim_runtime,
     ) {
         return;
     }
-    handle_hotkey_pressed_inner(state, resolution, physical_code);
-    super::commands::reconcile_paid_super_weapon_cursor(
-        &state.match_state.input,
-        &mut state.match_state.sim_runtime,
-        &state.match_state.match_diagnostics,
-        state.match_state.live_network.as_ref(),
+    handle_hotkey_pressed_inner(
+        platform,
+        config,
+        renderer,
+        diag,
+        shell_art,
+        frontend,
+        dialogs,
+        shell_layout,
+        maps,
+        match_state,
+        shell_rules,
+        process_assets,
+        strings,
+        audio,
+        persistence,
+        settings,
+        resolution,
+        physical_code,
+    );
+    crate::app::input::commands::reconcile_paid_super_weapon_cursor(
+        &match_state.input,
+        &mut match_state.sim_runtime,
+        &match_state.match_diagnostics,
+        match_state.live_network.as_ref(),
     );
 }
 
 fn handle_hotkey_pressed_inner(
-    state: &mut AppState,
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &mut RendererState,
+    diag: &mut DiagnosticsState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    maps: &mut Maps,
+    match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &mut Strings,
+    audio: &mut AppAudioRuntime,
+    persistence: &mut PersistenceState,
+    settings: &mut RetailOptionsProfile,
     resolution: HotkeyResolution,
     physical_code: winit::keyboard::KeyCode,
 ) {
-    if state.match_state.is_input_locked()
+    if match_state.is_input_locked()
         && resolution != HotkeyResolution::Command(HotkeyCommand::Options)
     {
         return;
     }
     match resolution {
         HotkeyResolution::Command(command) => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
+            let rules_source =
+                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
             dispatch_retail_hotkey(
-                &mut state.platform,
-                &state.config,
-                &mut state.renderer,
-                &state.diag,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.maps,
-                &mut state.match_state,
+                platform,
+                config,
+                renderer,
+                diag,
+                shell_art,
+                frontend,
+                dialogs,
+                shell_layout,
+                maps,
+                match_state,
                 rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &mut state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                persistence,
+                settings,
                 command,
             )
         }
         HotkeyResolution::Fallback(HotkeyFallback::DiplomacyDialog) => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
+            let rules_source =
+                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
             crate::app::input::diplomacy::open(
-                &mut state.platform,
-                &state.config,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.match_state,
+                platform,
+                config,
+                renderer,
+                shell_art,
+                frontend,
+                dialogs,
+                shell_layout,
+                match_state,
                 rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                persistence,
+                settings,
                 crate::app::input::diplomacy::DiplomacyRequest::Hotkey,
             );
         }
         HotkeyResolution::Fallback(HotkeyFallback::UnitTabBackward) => {
-            if state.settings.effective_six_tabs() {
+            if settings.effective_six_tabs() {
                 let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
+                    frontend.shell_route,
+                    &frontend.screen,
                 );
                 let mut sounds = UiSounds::default();
-                let index = unit_tab_cycle_index(&state.match_state, &state.settings, true);
+                let index = unit_tab_cycle_index(match_state, settings, true);
                 select_sidebar_tab_command(
-                    &state.platform,
-                    &state.renderer,
-                    &state.diag,
-                    &state.frontend,
-                    &mut state.match_state,
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    match_state,
                     rules_source,
-                    &state.shell_rules,
-                    &state.strings,
+                    shell_rules,
+                    strings,
                     &mut sounds,
-                    &state.settings,
+                    settings,
                     index,
                 );
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         rules_source,
-                        &state.shell_rules,
-                        state.match_state.sim_runtime.rules(),
+                        shell_rules,
+                        match_state.sim_runtime.rules(),
                     ),
-                    state.process_assets.audio_catalog(),
-                    &mut state.audio.sfx_player,
+                    process_assets.audio_catalog(),
+                    &mut audio.sfx_player,
                     sounds,
                 );
             }
@@ -341,279 +378,49 @@ fn handle_hotkey_pressed_inner(
         ) => {}
         HotkeyResolution::Unhandled => {
             #[cfg(feature = "dev-overlays")]
-            if KeyModifiers::from_modifiers_state(state.match_state.input.hotkey_modifiers)
-                .dev_chord()
-            {
-                handle_dev_hotkey_pressed(state, physical_code);
+            if KeyModifiers::from_modifiers_state(match_state.input.hotkey_modifiers).dev_chord() {
+                handle_dev_hotkey_pressed(
+                    platform,
+                    config,
+                    renderer,
+                    diag,
+                    shell_art,
+                    frontend,
+                    dialogs,
+                    shell_layout,
+                    match_state,
+                    shell_rules,
+                    process_assets,
+                    strings,
+                    audio,
+                    persistence,
+                    settings,
+                    physical_code,
+                );
             }
             // Builds without `dev-overlays` (release) carry no dev chord.
             #[cfg(not(feature = "dev-overlays"))]
             let _ = physical_code;
         }
     }
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
+    let rules_source =
+        crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
     crate::app::presentation::sidebar_render::refresh_sidebar_projection(
-        &state.platform,
-        &state.renderer,
-        &state.diag,
-        &state.frontend,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.process_assets,
-        &state.strings,
-        &mut state.audio,
-        &state.settings,
-    );
-}
-
-/// The tab index the unit-tab key (R) selects. With the experimental six
-/// tabs it cycles: the next enabled one of Vehicles (3), Aircraft (4) and
-/// Naval (5) after the current one, `back` (Shift) going the other way, or
-/// the first enabled one from any other tab. Otherwise the unit tab, 3.
-fn unit_tab_cycle_index(
-    match_state: &MatchState,
-    settings: &RetailOptionsProfile,
-    back: bool,
-) -> i32 {
-    const CYCLE: [(SidebarTab, i32); 3] = [
-        (SidebarTab::Vehicle, 3),
-        (SidebarTab::Aircraft, 4),
-        (SidebarTab::Naval, 5),
-    ];
-    if !settings.effective_six_tabs() {
-        return 3;
-    }
-    let projection = &match_state.match_presentation.sidebar_projection.model;
-    let enabled = |tab: SidebarTab| projection.six_tab_has_entries(tab);
-    let current = match_state.match_presentation.active_sidebar_tab;
-    let Some(at) = CYCLE.iter().position(|&(tab, _)| tab == current) else {
-        return CYCLE
-            .iter()
-            .find(|&&(tab, _)| enabled(tab))
-            .map_or(3, |&(_, index)| index);
-    };
-    (1..CYCLE.len())
-        .map(|step| {
-            let i = if back {
-                (at + CYCLE.len() - step) % CYCLE.len()
-            } else {
-                (at + step) % CYCLE.len()
-            };
-            CYCLE[i]
-        })
-        .find(|&(tab, _)| enabled(tab))
-        .map_or(CYCLE[at].1, |(_, index)| index)
-}
-
-/// One `Set{Structure,Defense,Infantry,Unit}TabCommandClass::Execute`
-/// (535D90/535E50/535F10/535FA0).
-///
-/// `StripClass::HasEntries` 6ABAC0 gates the switch: a strip with no retained
-/// entry refuses the command outright, so the active tab does not move — VERA
-/// reaches the same gate through the retained strip that also drives
-/// `SidebarModel::selectable_tab`. Structures and Defense then run
-/// their completed-building tail; a tab that is already active still runs it,
-/// because native only skips the switch, not the tail.
-fn select_sidebar_tab_command(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    index: i32,
-) {
-    if match_state.is_input_locked() {
-        return;
-    }
-    // The experimental six tabs: 3, 4 and 5 are Vehicles, Aircraft and Naval.
-    let tab = if settings.effective_six_tabs() && matches!(index, 3..=5) {
-        let target = match index {
-            3 => SidebarTab::Vehicle,
-            4 => SidebarTab::Aircraft,
-            5 => SidebarTab::Naval,
-            _ => return,
-        };
-        let projection = &match_state.match_presentation.sidebar_projection.model;
-        if !projection.six_tab_has_entries(target) {
-            return;
-        }
-        target
-    } else {
-        let Some(tab) = match_state
-            .match_presentation
-            .sidebar_projection
-            .model
-            .selectable_tab(index)
-        else {
-            return;
-        };
-        tab
-    };
-    match_state.match_presentation.active_sidebar_tab = tab;
-    if matches!(tab, SidebarTab::Building | SidebarTab::Defense) {
-        place_ready_building_for_tab(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            tab,
-        );
-    }
-}
-
-/// The tail of the Structures and Defense tab commands: Building7342A0 and
-/// Building7342B0 hand the tab's completed building to
-/// `ObjectClass::FindFactory` 5F5C20 (0,0), with Ares (0,1)
-/// ([`ready_tab_factory`]), and `HouseClass::Begin_Building_Placement`
-/// 4FB840. Native registers exactly one such building per structure tab
-/// (`BuildingClass::SetSidebarTabObject` 734250 by the type's BuildCat),
-/// which is this owner's ready building for that tab. A client module's
-/// `BeginPlacement` (RFC 0001 0.3.0) arms it the same way.
-pub(crate) fn place_ready_building_for_tab(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    _strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    tab: SidebarTab,
-) {
-    let Some(owner_name) = preferred_command_owner(&match_state.sim_runtime) else {
-        return;
-    };
-    let ready_target = {
-        let Some(runtime) = match_state.sim_runtime.runtime() else {
-            return;
-        };
-        let sim = &runtime.simulation;
-        let rules = &runtime.resources.rules;
-        let Some(owner_id) = sim.interner().get(&owner_name) else {
-            return;
-        };
-        match_state
-            .match_presentation
-            .sidebar_projection
-            .model
-            .ready_building_for_tab(sim, owner_id, tab)
-            .and_then(|(type_id, held)| {
-                // Manual_Place4FB840 refuses a null factory; placement start
-                // centres the foundation on it.
-                let builder = ready_tab_factory(sim, rules, held)?;
-                Some((
-                    owner_id,
-                    held,
-                    builder,
-                    sim.interner().resolve(type_id).to_string(),
-                ))
-            })
-    };
-    let Some((owner_id, held, builder, held_type)) = ready_target else {
-        return;
-    };
-    if match_state
-        .input
-        .begin_building_placement(&held_type, held, owner_id)
-    {
-        centre_placement_on_factory(
-            platform,
-            renderer,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            settings,
-            builder,
-        );
-        // ManualPlace4FB881 calls UnselectAll48DC90 only on entry.
-        let mut ctx = match_state.selection_ctx(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            rules_source,
-            shell_rules,
-            settings,
-        );
-        queue_selection_snapshot_command(&mut ctx, sounds, Vec::new(), false);
-        let gadgets = &mut match_state.match_presentation.sidebar_gadget_state;
-        gadgets.disable_cursor_modes();
-    }
-}
-
-/// The factory a structure tab hotkey hands Manual_Place4FB840 with the
-/// tab's ready building `held`: its `ObjectClass::FindFactory(0, 0)`
-/// (`0x005F5C20`), or with Ares (0, 1), a powered one
-/// (Set{Structure,Defense}TabCommandClass_Execute_Power, Ares.dll
-/// `10025150`/`10025130`, hooks `0x00535DB6`/`0x00535E76`).
-pub(in crate::app::input) fn ready_tab_factory(
-    sim: &crate::sim::world::Simulation,
-    rules: &crate::rules::ruleset::RuleSet,
-    held: u64,
-) -> Option<u64> {
-    sim.object_find_factory(rules, held, false, rules.ares_form())
-}
-
-/// Placement start centres the foundation on the Cell of `factory`, the
-/// product's `ObjectClass::FindFactory` (0, 0) (`0x005F5C20`) that
-/// `HouseClass::Begin_Building_Placement @ 0x004FB840` was handed, at its
-/// Location (`ObjectClass::Get_Cell_Packed @ 0x0041BEA0`, at `0x004FB8FE`).
-pub(super) fn centre_placement_on_factory(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    settings: &RetailOptionsProfile,
-    factory: u64,
-) {
-    use crate::app::input::camera::update_building_placement_preview;
-    use crate::app::match_runtime::sim_tick::FoundationCentre;
-    let Some(cell) = match_state.sim_runtime.runtime().and_then(|runtime| {
-        let sim = &runtime.simulation;
-        let location =
-            crate::sim::movement::ground_pose::object_location(sim.entities().get(factory)?, None);
-        Some((
-            crate::util::lepton::lepton_to_cell_packed(location.x) as u16,
-            crate::util::lepton::lepton_to_cell_packed(location.y) as u16,
-        ))
-    }) else {
-        return;
-    };
-    let (input, world) = match_state.camera_mut();
-    update_building_placement_preview(
         platform,
         renderer,
-        &frontend.screen,
-        input,
-        world,
+        diag,
+        frontend,
+        match_state,
         rules_source,
         shell_rules,
+        process_assets,
+        strings,
+        audio,
         settings,
-        FoundationCentre::Cell(cell),
     );
 }
 
-fn dispatch_retail_hotkey(
+pub(crate) fn dispatch_retail_hotkey(
     platform: &mut PlatformState,
     config: &crate::app::config::Config,
     renderer: &mut RendererState,
@@ -999,7 +806,9 @@ fn dispatch_retail_hotkey(
         | HotkeyCommand::TeamCenter(slot) => {
             let press = match command {
                 HotkeyCommand::TeamSelect(_) => GroupPress::Key,
-                HotkeyCommand::TeamAddSelect(_) => GroupPress::Fixed(GroupPressAction::AddToSelection),
+                HotkeyCommand::TeamAddSelect(_) => {
+                    GroupPress::Fixed(GroupPressAction::AddToSelection)
+                }
                 HotkeyCommand::TeamCreate(_) => GroupPress::Fixed(GroupPressAction::Assign),
                 HotkeyCommand::TeamCenter(_) => GroupPress::Fixed(GroupPressAction::Center),
                 _ => unreachable!(),
@@ -1372,8 +1181,6 @@ fn dispatch_retail_hotkey(
             settings,
         ),
         // VERA: show or hide the countdown above every provider building.
-        // Presentation only, and saved under the same `[VERA]` key the old
-        // Options box wrote, so a match's choice seeds the next scenario.
         HotkeyCommand::SuperweaponTimers => {
             let timers = &mut match_state.match_presentation.superweapon_building_timers;
             *timers = !*timers;
@@ -1385,10 +1192,7 @@ fn dispatch_retail_hotkey(
                 if on { "shown" } else { "hidden" }
             );
         }
-        // VERA: show or hide the convenience help rows (repair/reload and
-        // future lines) above friendly buildings and units. Presentation only,
-        // and saved under the same `[VERA]` key the Options box writes, so a
-        // match's choice seeds the next scenario.
+        // VERA: show or hide the convenience help rows above friendly buildings and units.
         HotkeyCommand::ConvenienceHelp => {
             let help = &mut match_state.match_presentation.convenience_help;
             *help = !*help;
@@ -1401,7 +1205,7 @@ fn dispatch_retail_hotkey(
             crate::app::persistence::options::persist_options_profile(config, settings);
             log::info!("Convenience help: {}", if on { "shown" } else { "hidden" });
         }
-        // A held key: `input::keyboard::in_game_key_edge` tracks it.
+        // A held key: `input_driver::in_game_key_edge` tracks it.
         HotkeyCommand::FormationLine => {}
         HotkeyCommand::FormationLock => {
             let mut sounds = UiSounds::default();
@@ -1468,30 +1272,15 @@ fn dispatch_retail_hotkey(
                 sounds,
             );
         }
-        // VERA: toggle relation colours — recolour the world's units and
-        // buildings, the minimap dots and the super-weapon timers by each
-        // house's relation to the local observer (self = blue, ally = green,
-        // enemy = red, neutral unchanged), so a player in a large melee can tell
-        // who is who. Pure presentation: it never touches the simulation, so it
-        // cannot affect determinism, networking, or replays.
         HotkeyCommand::RelationColors => {
             let presentation = &mut match_state.match_presentation;
             presentation.relation_colors = !presentation.relation_colors;
-            // Both toggles write the same override map, so turning one on
-            // turns the other off rather than leaving the last word to the
-            // rebuild order.
             if presentation.relation_colors {
                 presentation.team_colors = false;
             }
             match_state.refresh_relation_colors();
         }
-        // VERA: turn HD art on or off at once (the HD art over the world and
-        // the HD sidebar). The same setting as the Options list, saved like
-        // Convenience Help's key, so the next match keeps it. The zoom stays
-        // as it is either way, for comparing. Pure presentation.
         HotkeyCommand::ToggleHdArt => {
-            // Without an HD art pack there is nothing to show: say what it
-            // needs and change nothing.
             if !crate::render::hd_art::pack_available() {
                 let mut sounds = UiSounds::default();
                 let mut ctx = match_state.message_ctx(
@@ -1542,11 +1331,6 @@ fn dispatch_retail_hotkey(
             );
             log::info!("HD art: {}", if on { "on" } else { "off" });
         }
-        // VERA: toggle team colours — draw every house by its launch team, so
-        // one team shares one colour on the map and the radar. Unlike the
-        // relation toggle this groups by the match's real teams, which never
-        // change, and not by the alliance graph, which does. Pure
-        // presentation, like the relation toggle.
         HotkeyCommand::TeamColours => {
             let presentation = &mut match_state.match_presentation;
             presentation.team_colors = !presentation.team_colors;
@@ -1554,9 +1338,6 @@ fn dispatch_retail_hotkey(
                 presentation.relation_colors = false;
             }
             match_state.refresh_relation_colors();
-            // The toggle is silent when no house carries a team, which is
-            // what a player who never picked teams sees; name it in the log
-            // rather than leaving "the key did nothing".
             let recoloured = match_state
                 .match_presentation
                 .relation_color_map
@@ -1578,7 +1359,11 @@ fn dispatch_retail_hotkey(
         }
     }
     play_ui_sounds(
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
         process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,
@@ -1604,11 +1389,9 @@ fn follow_performance_stats(
     );
 }
 
-/// VERA's every-screen commands ([`HotkeyBindings::window_command`]): from the
+/// VERA's every-screen commands (`HotkeyBindings::window_command`): from the
 /// window owner's key handling on every screen, or from a battle's hotkey
 /// dispatch for a binding on a typing key.
-///
-/// [`HotkeyBindings::window_command`]: crate::app::input::hotkeys::HotkeyBindings::window_command
 pub(crate) fn run_window_command(
     platform: &mut PlatformState,
     performance_overlay: &mut PerformanceOverlay,
@@ -1654,229 +1437,6 @@ pub(crate) fn run_window_command(
         _ => return,
     }
     platform.window.request_redraw();
-}
-
-/// Restrict a multi-silo superweapon view to the readiness of the clicked silo
-/// (`building_id`) so clicking a still-charging silo `#2` refuses cleanly via
-/// the native/Ares refusal path instead of firing ready silo `#1`.
-pub(crate) fn mask_view_for_silo(
-    view: &mut crate::sim::superweapon::SuperWeaponView,
-    building_id: Option<u64>,
-    ares: bool,
-) {
-    let Some(bid) = building_id else {
-        return;
-    };
-    if view.building_shots.len() < 2 {
-        return;
-    }
-    let shot_ready = view
-        .building_shots
-        .iter()
-        .find(|shot| shot.building_id == bid)
-        .is_some_and(|shot| shot.is_ready);
-    if !shot_ready {
-        view.is_ready = false;
-        view.can_fire = false;
-        if ares && view.ares_refusal.is_none() {
-            view.ares_refusal = Some(crate::sim::superweapon::AresCameoRefusal::NotReady);
-        }
-    }
-}
-
-/// A superweapon cameo press. Phobos's `FireTacticalSW` keys call
-/// `LaunchSuper` without the `GUIBuildSound` its button's `Action` plays, so
-/// they pass `gui_sound: false`.
-pub(super) fn press_super_weapon(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    section: &str,
-    right: bool,
-    gui_sound: bool,
-) {
-    press_super_weapon_slot(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        section,
-        None,
-        right,
-        gui_sound,
-    );
-}
-
-/// A superweapon cameo press optionally scoped to a specific silo building id
-/// (used by the experimental Left Support Powers bar's 1-building-1-slot grid).
-pub(super) fn press_super_weapon_slot(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    section: &str,
-    building_id: Option<u64>,
-    right: bool,
-    gui_sound: bool,
-) {
-    let ares =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-            .is_some_and(crate::rules::ruleset::RuleSet::ares_form);
-    let selection = (|| {
-        let runtime = match_state.sim_runtime.runtime()?;
-        let sim = &runtime.simulation;
-        let rules = &runtime.resources.rules;
-        let owner = sim.control_projection().local_command_house()?;
-        let type_id = sim.interner().get(section)?;
-        let mut view = crate::sim::superweapon::superweapon_views_for_owner(sim, rules, &owner)
-            .into_iter()
-            .find(|view| view.type_id == type_id)?;
-        if !right {
-            mask_view_for_silo(&mut view, building_id, ares);
-        }
-        Some((view, rules.super_weapon(section)?.action.clone()))
-    })();
-    let click = super::superweapon_cameo::press(
-        &mut match_state.input,
-        &mut match_state.match_presentation.sidebar_gadget_state,
-        selection.as_ref().map(|(view, _)| view),
-        selection.as_ref().and_then(|(_, action)| action.as_deref()),
-        right,
-    );
-    if gui_sound && click.gui_sound() {
-        sounds.push(UiSound::GuiBuild);
-    }
-    match click {
-        super::superweapon_cameo::SuperWeaponClick::Refused
-            if selection.as_ref().is_some_and(|(view, _)| {
-                if ares {
-                    view.ares_refusal
-                        == Some(crate::sim::superweapon::AresCameoRefusal::InsufficientFunds)
-                } else {
-                    view.can_fire && !view.can_afford
-                }
-            }) =>
-        {
-            let cue = crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            )
-            .and_then(|rules| {
-                rules
-                    .super_weapon(section)
-                    .map(|sw| crate::sim::superweapon::financial_type(rules, sw))
-            })
-            .and_then(|sw| sw.insufficient_funds_eva.clone());
-            if let Some(cue) = cue {
-                push_local_eva(&mut match_state.match_audio, &cue);
-            }
-        }
-        super::superweapon_cameo::SuperWeaponClick::Target => {
-            match_state
-                .input
-                .armed_super_weapon_building
-                .arm(section, building_id);
-            let mut ctx = match_state.selection_ctx(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                rules_source,
-                shell_rules,
-                settings,
-            );
-            queue_selection_snapshot_command(&mut ctx, sounds, Vec::new(), false);
-            // When the Rules were read the Ares way (`RuleSet::ares_form`),
-            // Ares 10034D60 (hook 6AAF9D) plays the type's EVA.SelectTarget,
-            // whose constructor default is the stock literal.
-            let cue = if ares {
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                )
-                .and_then(|rules| rules.super_weapon(section))
-                .and_then(|sw| sw.select_target_eva.clone())
-            } else {
-                Some(sidebar_eva::EVA_SELECT_TARGET.to_owned())
-            };
-            if let Some(cue) = cue {
-                push_local_eva(&mut match_state.match_audio, &cue);
-            }
-        }
-        super::superweapon_cameo::SuperWeaponClick::Launch(sw_type_id) => {
-            match_state.input.armed_super_weapon_building.clear();
-            if let Some(owner) = preferred_command_owner(&match_state.sim_runtime) {
-                crate::app::input::commands::queue_super_weapon_click_from_building(
-                    &mut match_state.sim_runtime,
-                    &match_state.match_diagnostics,
-                    match_state.live_network.as_ref(),
-                    &owner,
-                    sw_type_id,
-                    building_id,
-                    (0, 0),
-                );
-            }
-        }
-        _ => {
-            if right {
-                match_state.input.armed_super_weapon_building.clear();
-            }
-        }
-    }
-    if ares
-        && click == super::superweapon_cameo::SuperWeaponClick::Refused
-        && let Some(refusal) = selection.as_ref().and_then(|(view, _)| view.ares_refusal)
-    {
-        // 10034DA0: CanFire's refusal plays EVA.Impatient (default -1).
-        if refusal == crate::sim::superweapon::AresCameoRefusal::NotReady
-            && let Some(cue) = crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            )
-            .and_then(|rules| rules.super_weapon(section))
-            .and_then(|sw| sw.impatient_eva.clone())
-        {
-            push_local_eva(&mut match_state.match_audio, &cue);
-        }
-        let mut ctx = match_state.message_ctx(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            rules_source,
-            shell_rules,
-            settings,
-        );
-        crate::app::input::messages::post_ares_superweapon_refusal(
-            &mut ctx,
-            strings,
-            sounds,
-            section,
-            refusal,
-        );
-    }
 }
 
 /// Native command-bar IDs use the same command endpoints as keyboard input.
@@ -2055,188 +1615,6 @@ pub(crate) fn dispatch_command_bar(
     );
 }
 
-/// The browser touch HUD's buttons (`app::mobile_hud`) take the keys' own
-/// endpoints, so a button does exactly what its key does.
-#[cfg(any(
-    target_os = "android",
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
-pub(crate) fn dispatch_hud_hotkey(state: &mut AppState, command: HotkeyCommand) {
-    if state.match_state.is_input_locked() {
-        return;
-    }
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
-    dispatch_retail_hotkey(
-        &mut state.platform,
-        &state.config,
-        &mut state.renderer,
-        &state.diag,
-        &mut state.shell_art,
-        &mut state.frontend,
-        &mut state.dialogs,
-        &state.shell_layout,
-        &mut state.maps,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.process_assets,
-        &mut state.strings,
-        &mut state.audio,
-        &state.persistence,
-        &mut state.settings,
-        command,
-    );
-}
-
-/// The browser touch HUD's double tap on a unit: the TypeSelect key's tap,
-/// every object of the selected types on the screen.
-#[cfg(any(
-    target_os = "android",
-    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
-))]
-pub(crate) fn dispatch_hud_type_select(state: &mut AppState) {
-    let mut sounds = UiSounds::default();
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
-    execute_type_select_tap(
-        &state.platform,
-        &state.renderer,
-        &state.diag,
-        &state.frontend,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.strings,
-        &mut sounds,
-        &state.settings,
-    );
-    play_ui_sounds(
-        crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        ),
-        state.process_assets.audio_catalog(),
-        &mut state.audio.sfx_player,
-        sounds,
-    );
-}
-
-// Native 653952 -> GameState1 -> 48C9BA/4F10E0 opens the pause menu.
-// The button and ordinary Options hotkey share this modal entry.
-pub(super) fn open_pause_menu(
-    platform: &mut PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &RendererState,
-    shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
-    settings: &mut RetailOptionsProfile,
-) {
-    // Two states have no tick left to consume the event below: a network
-    // match that is waiting for the relay to resume, and a result that is
-    // already published and waiting for the losing commander's clip (no frame
-    // follows a published result). Both open the same dialog directly, so the
-    // button and the Options hotkey keep working there.
-    if match_state.multiplayer_paused()
-        || crate::app::commander_feedback::verdict_is_waiting_for_clip(
-            &match_state.match_presentation,
-        )
-    {
-        // No future EventClass tail exists until the relay resumes. Open the
-        // same local dialog directly so its shared Resume remains reachable.
-        crate::app::App::enter_in_game_menu_state(
-            platform,
-            config,
-            renderer,
-            shell_art,
-            frontend,
-            dialogs,
-            shell_layout,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
-            strings,
-            audio,
-            persistence,
-            settings,
-            crate::ui::pause_menu::InGameMenuState::Menu,
-        );
-        return;
-    }
-    if let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Command) {
-        // Queue_Options647040 does not open the dialog. Its accepted local
-        // OPTIONS event requests GameState1 at the due EventClass tail.
-        let _ = runtime.simulation.queue_options_request();
-    }
-}
-
-fn handle_options_hotkey(
-    platform: &mut PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &RendererState,
-    shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
-    strings: &Strings,
-    audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
-    settings: &mut RetailOptionsProfile,
-) {
-    // Only Escape reaches a hotkey while paused, and the in-game menu takes
-    // Escape whenever it is open, so the only pause seen here is the debug one.
-    debug_assert!(!match_state.match_presentation.in_game_menu.is_open());
-    if match_state.debug_pause {
-        match_state.debug_pause = false;
-        platform.frame_pacer.reset_for_immediate_frame();
-        log::info!("Game resumed");
-    } else {
-        // Options535BE0/5372D0 and unconsumed Escape55E079 both request
-        // GameState1. Deactivate683EB0/4AEAD0 tears down drag/capture without
-        // dropping current building placement or repair/sell. Source:
-        // tools/sidebar_oracle/cameo_order.md, ready-building histories.
-        open_pause_menu(
-            platform,
-            config,
-            renderer,
-            shell_art,
-            frontend,
-            dialogs,
-            shell_layout,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
-            strings,
-            audio,
-            persistence,
-            settings,
-        );
-    }
-}
-
 /// Home7315A0 is shared with TAction145. The client's map query forks
 /// Dummy writes so a local H press cannot change authoritative simulation.
 fn jump_camera_to_base(
@@ -2253,12 +1631,16 @@ fn jump_camera_to_base(
             .simulation
             .resolved_terrain()
             .map(crate::map::resolved_terrain::NativeCellQuery::isolated);
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-            .and_then(|rules| {
-                runtime
-                    .simulation
-                    .home_camera_coordinate(rules, cells.as_ref())
-            })
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        )
+        .and_then(|rules| {
+            runtime
+                .simulation
+                .home_camera_coordinate(rules, cells.as_ref())
+        })
     });
     let (input, world) = match_state.camera_mut();
     crate::app::input::camera::apply_home_camera(
@@ -2272,4 +1654,205 @@ fn jump_camera_to_base(
         settings,
         coord,
     );
+}
+
+#[cfg(feature = "dev-overlays")]
+fn request_debug_frame_step(frame_step: &mut DebugFrameStep, match_state: &MatchState) {
+    crate::app::input::dispatch::request_debug_frame_step_if_paused(
+        frame_step,
+        match_state.paused(),
+    );
+}
+
+#[cfg(feature = "dev-overlays")]
+fn toggle_debug_pause(frame_pacer: &mut LocalFramePacer, match_state: &mut MatchState) {
+    let other_paused = match_state.paused() && !match_state.debug_pause;
+    crate::app::input::dispatch::toggle_debug_pause_flags(
+        frame_pacer,
+        &mut match_state.debug_pause,
+        other_paused,
+    );
+}
+
+/// Dev/debug hotkeys require Ctrl+Shift, a chord stock binds to no command.
+///
+/// Gated on `dev-overlays`: every arm here is a diagnostic, a sandbox cheat or
+/// a developer shortcut, and none of them is reachable from the retail UI path.
+#[cfg(feature = "dev-overlays")]
+fn handle_dev_hotkey_pressed(
+    platform: &mut PlatformState,
+    config: &crate::app::config::Config,
+    renderer: &RendererState,
+    diag: &mut DiagnosticsState,
+    shell_art: &mut ShellArt,
+    frontend: &mut FrontendState,
+    dialogs: &mut DialogController,
+    shell_layout: &ShellLayout,
+    match_state: &mut MatchState,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    audio: &mut AppAudioRuntime,
+    persistence: &mut PersistenceState,
+    settings: &mut RetailOptionsProfile,
+    code: winit::keyboard::KeyCode,
+) {
+    match code {
+        KeyCode::KeyM => {
+            crate::app::persistence::commands::quicksave(
+                platform,
+                renderer,
+                &frontend.screen,
+                match_state,
+                persistence,
+                settings,
+                audio,
+                diag,
+                process_assets,
+            );
+        }
+        KeyCode::KeyN => {
+            crate::app::persistence::commands::quickload(platform, persistence);
+        }
+        KeyCode::F5 => {
+            // Diagnostic shortcut shares the retail browser and modal owner.
+            let rules_source =
+                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+            crate::app::App::open_saved_game_browser(
+                platform,
+                config,
+                renderer,
+                shell_art,
+                frontend,
+                dialogs,
+                shell_layout,
+                match_state,
+                rules_source,
+                shell_rules,
+                process_assets,
+                strings,
+                audio,
+                persistence,
+                settings,
+                crate::ui::skirmish_shell::SavedSeedMode::Load,
+            );
+        }
+        // Interim order-mode arms until the stock click modifiers
+        // (Ctrl+Shift+click attack move, beacon key) are implemented.
+        KeyCode::KeyA => {
+            match_state.input.queued_order_mode = OrderMode::AttackMove;
+            log::info!("Order mode armed: AttackMove");
+        }
+        KeyCode::KeyB => {
+            match_state.input.queued_order_mode = OrderMode::Move;
+        }
+        KeyCode::KeyL => {
+            crate::app::input::dispatch::toggle_debug_overlay(
+                &mut diag.overlays,
+                DebugOverlay::CellGrid,
+            );
+        }
+        KeyCode::KeyK => {
+            crate::app::input::dispatch::toggle_debug_overlay(
+                &mut diag.overlays,
+                DebugOverlay::Heightmap,
+            );
+        }
+        KeyCode::F9 | KeyCode::KeyP => {
+            crate::app::input::dispatch::toggle_debug_overlay(
+                &mut diag.overlays,
+                DebugOverlay::TerrainCosts,
+            );
+        }
+        KeyCode::KeyO => {
+            crate::app::input::dispatch::toggle_debug_overlay(
+                &mut diag.overlays,
+                DebugOverlay::FootPath,
+            );
+        }
+        KeyCode::BracketRight => {
+            crate::app::input::dispatch::cycle_terrain_cost_speed_type(
+                &mut diag.overlays,
+                &match_state.sim_runtime,
+                true,
+            );
+        }
+        KeyCode::BracketLeft => {
+            crate::app::input::dispatch::cycle_terrain_cost_speed_type(
+                &mut diag.overlays,
+                &match_state.sim_runtime,
+                false,
+            );
+        }
+        KeyCode::F10 | KeyCode::KeyV => {
+            #[cfg(feature = "debug-tools")]
+            {
+                let live_network_present = match_state.live_network.is_some();
+                let frame_stopped = match_state.frame_stopped;
+                crate::app::debug_tools::toggle_reveal(
+                    &match_state.session,
+                    live_network_present,
+                    &mut match_state.sim_runtime,
+                    &mut match_state.match_diagnostics,
+                    frame_stopped,
+                    &mut match_state.sandbox_full_visibility,
+                );
+            }
+            #[cfg(not(feature = "debug-tools"))]
+            {
+                match_state.sandbox_full_visibility = !match_state.sandbox_full_visibility;
+                log::info!(
+                    "Fog of war: {}",
+                    if match_state.sandbox_full_visibility {
+                        "OFF (full visibility)"
+                    } else {
+                        "ON"
+                    }
+                );
+            }
+        }
+        #[cfg(feature = "debug-tools")]
+        KeyCode::KeyX => {
+            crate::app::debug_tools::toggle_inspector(&mut match_state.sim_runtime)
+        }
+        KeyCode::F8 => {
+            crate::app::input::dispatch::report_black_cell_causes(
+                match_state.match_presentation.terrain_grid.as_ref(),
+                match_state.match_presentation.tile_atlas.as_ref(),
+                &match_state.sim_runtime,
+                match_state.sandbox_full_visibility,
+            );
+        }
+        KeyCode::KeyJ => {
+            toggle_debug_pause(&mut platform.frame_pacer, match_state);
+        }
+        KeyCode::Period if match_state.paused() => {
+            request_debug_frame_step(&mut diag.frame_step, match_state);
+        }
+        KeyCode::Equal | KeyCode::NumpadAdd | KeyCode::Minus | KeyCode::NumpadSubtract
+            if crate::app::match_runtime::sim_tick::debug_speed_allowed(
+                match_state.session_mode(),
+                match_state.live_network.is_some(),
+            ) =>
+        {
+            let faster = matches!(code, KeyCode::Equal | KeyCode::NumpadAdd);
+            let speed = platform.frame_pacer.change_debug_speed(faster);
+            let rules_source =
+                crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen);
+            let mut ctx = match_state.message_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::messages::post_selection_navigation_text(
+                &mut ctx,
+                &format!("Debug speed {speed}x"),
+            );
+        }
+        _ => {}
+    }
 }

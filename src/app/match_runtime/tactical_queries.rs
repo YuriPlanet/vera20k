@@ -427,3 +427,19 @@ pub fn local_has_radar_for(sim_runtime: &SimHost, rules: Option<&RuleSet>) -> bo
         _ => false,
     }
 }
+
+/// The first selected entity's locomotor `SpeedType`, or `Track`: what the
+/// terrain cost overlay shows until a `SpeedType` is cycled to.
+pub fn selected_speed_type(sim_runtime: &SimHost) -> crate::rules::locomotor_type::SpeedType {
+    sim_runtime
+        .home_runtime()
+        .map(|rt| &rt.simulation)
+        .and_then(|sim| {
+            sim.entities()
+                .values()
+                .find(|e| e.seldom.selection.is_selected())
+                .and_then(|e| e.locomotor.as_ref())
+                .map(|l| l.speed_type())
+        })
+        .unwrap_or(crate::rules::locomotor_type::SpeedType::Track)
+}

@@ -4259,7 +4259,7 @@ fn point_at_cursor(state: &mut AppState, cursor: (f32, f32)) {
     let input = &mut state.match_state.input;
     input.cursor_x = cursor.0;
     input.cursor_y = cursor.1;
-    dispatch::handle_cursor_moved_in_game(state);
+    crate::app::input_driver::handle_cursor_moved_in_game(state);
 }
 
 fn select_entity(state: &mut AppState, id: u64) -> Result<()> {
@@ -4427,7 +4427,7 @@ fn cameo(
                 .any(|cameo| cameo.id == CameoId::Object(id))),
         "{type_id} is absent from the actual retained local sidebar"
     );
-    dispatch::apply_sidebar_action(
+    crate::app::in_game_dispatch::apply_sidebar_action(
         platform,
         config,
         renderer,

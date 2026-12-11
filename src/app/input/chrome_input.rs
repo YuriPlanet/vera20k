@@ -42,7 +42,6 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::frontend::shell_art::ShellArt;
 use crate::app::ui_sound::{UiSound, play_ui_sounds};
 use vera20k_gui::{
     DialogId, Gui, InputEvent, InputResult, MouseButton as GuiButton, NodeId, NodeKind, Prop, Rect,
@@ -54,13 +53,13 @@ use winit::event::MouseButton;
 mod command_bar;
 pub(crate) use command_bar::{places as command_bar_places, tooltips as command_bar_tooltips};
 
-use crate::app::AppState;
 use crate::app::PlatformState;
+use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::dispatch::{WheelAction, wheel_notch};
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::presentation::layout_parts::ButtonCommand;
+use crate::app::presentation::sidebar_actions::{WheelAction, wheel_notch};
 use crate::app::presentation::sidebar_render::current_sidebar_view;
 use crate::app::presentation::state::MatchPresentationState;
 use crate::app::process_assets::ProcessAssets;
@@ -102,7 +101,7 @@ const LEFT: i32 = 1;
 const BOTH: i32 = 3;
 
 /// What the chrome did with a mouse edge. The caller
-/// (`input::dispatch::handle_mouse_input`) dispatches on this.
+/// (`in_game_dispatch::chrome_mouse_button`) dispatches on this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChromeRoute {
     /// Nothing in the chrome took it.
@@ -113,6 +112,40 @@ pub(crate) enum ChromeRoute {
     Tactical,
     /// The radar's catcher took it — run the minimap body.
     Minimap,
+}
+
+/// Higher-layer side effect produced by routing a chrome mouse edge, applied
+/// by `crate::app::in_game_dispatch::chrome_mouse_button` before
+/// [`finish_mouse_button`].
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ChromeEffect {
+    None,
+    SidebarAction {
+        action: SidebarAction,
+        post_sound: Option<UiSound>,
+    },
+    CommandBar {
+        command: usize,
+        right: bool,
+    },
+    ButtonCommand {
+        command: ButtonCommand,
+        right: bool,
+    },
+    ScrollArrow {
+        down: bool,
+        request_redraw: bool,
+    },
+}
+
+/// Result of [`route_mouse_button`]: the chrome route, any deferred
+/// `Layer::Entry` effect, and the hover snapshot to pass to
+/// [`finish_mouse_button`] (or `None` when routing exited early).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ChromeMouseStep {
+    pub(crate) route: ChromeRoute,
+    pub(crate) effect: ChromeEffect,
+    pub(crate) hovered_before: Option<Option<NodeId>>,
 }
 
 /// The chrome's nodes, in tree order.
@@ -1021,58 +1054,69 @@ fn route(
     Some((result, events, hovered, held))
 }
 
-/// Route a mouse press/release edge to the chrome. A release completing a
-/// captured gesture always goes to its holder (in gamemd the sticky tier is
-/// exclusive: no other gadget — including the tactical catcher — sees it).
-pub(crate) fn mouse_button(
-    state: &mut AppState,
+/// Route a mouse press/release edge to the chrome and return any deferred
+/// `Layer::Entry` effect for `in_game_dispatch::chrome_mouse_button` to apply.
+/// A release completing a captured gesture always goes to its holder (in gamemd
+/// the sticky tier is exclusive: no other gadget — including the tactical
+/// catcher — sees it).
+pub(crate) fn route_mouse_button(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    audio: &mut AppAudioRuntime,
+    settings: &RetailOptionsProfile,
     button: MouseButton,
     pressed: bool,
-) -> ChromeRoute {
-    let replay = state.frontend.replays.playing();
-    if !replay && state.match_state.is_input_locked() {
-        return ChromeRoute::Consumed;
+) -> ChromeMouseStep {
+    let early = |route| ChromeMouseStep {
+        route,
+        effect: ChromeEffect::None,
+        hovered_before: None,
+    };
+    let replay = frontend.replays.playing();
+    if !replay && match_state.is_input_locked() {
+        return early(ChromeRoute::Consumed);
     }
     // VERA's radar order owns one button. The retail gadget's sticky byte
     // releases on either button, so keep unrelated edges out of the chrome
     // until the owning release; otherwise capture can escape to the map.
-    if state.settings.right_click_orders()
-        && state
-            .match_state
+    if settings.right_click_orders()
+        && match_state
             .input
             .minimap_press_button()
             .is_some_and(|owner| owner != button)
     {
-        return ChromeRoute::Consumed;
+        return early(ChromeRoute::Consumed);
     }
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
     if !sync(
-        &state.platform,
-        &state.renderer,
-        &state.frontend,
-        &mut state.match_state,
+        platform,
+        renderer,
+        frontend,
+        match_state,
         rules_source,
-        &state.shell_rules,
-        &state.strings,
-        &state.settings,
+        shell_rules,
+        strings,
+        settings,
         true,
     ) {
-        return ChromeRoute::NotConsumed;
+        return early(ChromeRoute::NotConsumed);
     }
     let gui_button = match button {
         MouseButton::Left => GuiButton::Left,
         MouseButton::Right => GuiButton::Right,
-        _ => return ChromeRoute::NotConsumed,
+        _ => return early(ChromeRoute::NotConsumed),
     };
     // The edge is routed as it comes, so the event's point is the live
     // cursor (G6).
-    let (x, y) = state.match_state.input.cursor_px();
+    let (x, y) = match_state.input.cursor_px();
     let replay_arrow = if replay {
-        let Some((gui, nodes)) = chrome(&state.match_state.match_presentation) else {
-            return ChromeRoute::NotConsumed;
+        let Some((gui, nodes)) = chrome(&match_state.match_presentation) else {
+            return early(ChromeRoute::NotConsumed);
         };
         let node = if pressed {
             gui.chrome_hit(x, y)
@@ -1082,7 +1126,7 @@ pub(crate) fn mouse_button(
         match node {
             Some(node) if node == nodes.scroll_down => Some((node, true)),
             Some(node) if node == nodes.scroll_up => Some((node, false)),
-            _ => return ChromeRoute::NotConsumed,
+            _ => return early(ChromeRoute::NotConsumed),
         }
     } else {
         None
@@ -1099,10 +1143,9 @@ pub(crate) fn mouse_button(
             button: gui_button,
         },
     };
-    let Some((result, events, hovered, held)) =
-        route(&mut state.match_state.match_presentation, event)
+    let Some((result, events, hovered, held)) = route(&mut match_state.match_presentation, event)
     else {
-        return ChromeRoute::NotConsumed;
+        return early(ChromeRoute::NotConsumed);
     };
     let fired = events.iter().find_map(|event| match *event {
         UiEvent::Activated { node } => Some((node, false)),
@@ -1113,67 +1156,75 @@ pub(crate) fn mouse_button(
         UiEvent::Pressed { node } => Some(node),
         _ => None,
     });
-    let kept = &mut state.match_state.match_presentation.in_game_chrome;
+    let kept = &mut match_state.match_presentation.in_game_chrome;
     kept.last_route = result
         .passthrough
         .or(fired.map(|(node, _)| node))
         .or(pressed_node)
         .or(held);
     kept.last_fired = fired;
-    let routed = classify(&state.match_state.match_presentation, result);
-    if let Some((arrow, down)) = replay_arrow {
+    let routed = classify(&match_state.match_presentation, result);
+    let effect = if let Some((arrow, down)) = replay_arrow {
         if routed == ChromeRoute::Consumed {
-            state
-                .match_state
+            match_state
                 .input
                 .tactical_mouse
                 .record_viewer_button(button, pressed);
         }
         if fired.is_some_and(|(node, _)| node == arrow) {
-            scroll_sidebar(
-                &state.platform,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                &mut state.match_state,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.settings,
-                SidebarScroll::Arrow(down),
-            );
+            ChromeEffect::ScrollArrow {
+                down,
+                request_redraw: true,
+            }
+        } else {
+            platform.window.request_redraw();
+            ChromeEffect::None
         }
-        state.platform.window.request_redraw();
-    } else if let Some((node, right)) = fired
-        && !apply_sw(
-            &mut state.platform,
-            &state.config,
-            &state.renderer,
-            &state.diag,
-            &mut state.shell_art,
-            &mut state.frontend,
-            &mut state.dialogs,
-            &state.shell_layout,
-            &mut state.match_state,
+    } else if let Some((node, right)) = fired {
+        if let Some(effect) = resolve_sw(
+            match_state,
             rules_source,
-            &state.shell_rules,
-            &state.process_assets,
-            &state.strings,
-            &mut state.audio,
-            &state.persistence,
-            &mut state.settings,
+            shell_rules,
+            process_assets,
+            audio,
             node,
             right,
-        )
-        && let Some(id) =
-            chrome(&state.match_state.match_presentation).and_then(|(gui, _)| gui.id_of(node))
-    {
-        apply_result(state, id as u16, right);
+        ) {
+            effect
+        } else if let Some(id) =
+            chrome(&match_state.match_presentation).and_then(|(gui, _)| gui.id_of(node))
+        {
+            resolve_result(
+                match_state,
+                rules_source,
+                shell_rules,
+                process_assets,
+                audio,
+                id as u16,
+                right,
+            )
+        } else {
+            ChromeEffect::None
+        }
+    } else {
+        ChromeEffect::None
+    };
+    ChromeMouseStep {
+        route: routed,
+        effect,
+        hovered_before: Some(hovered),
     }
-    publish_pressed_visuals(&mut state.match_state.match_presentation);
-    apply_cameo_hover_tooltip(&mut state.match_state.match_presentation, hovered);
-    routed
+}
+
+/// Complete a routed chrome mouse edge after the caller applies any
+/// [`ChromeEffect`]: publish pushed visuals and update cameo hover tooltip
+/// delay.
+pub(crate) fn finish_mouse_button(
+    presentation: &mut MatchPresentationState,
+    hovered_before: Option<NodeId>,
+) {
+    publish_pressed_visuals(presentation);
+    apply_cameo_hover_tooltip(presentation, hovered_before);
 }
 
 /// Builds the chrome if needed and puts its nodes where the match draws them
@@ -1406,39 +1457,36 @@ pub(crate) fn scroll_sidebar(
     }
 }
 
-/// Map a fired control id onto the existing app actions; `right` is the
-/// right-release (or right-press) marker, which a right-click scrolls with
-/// identically (study §2.2: `key & ~0x4000`). The retained sidebar view the
-/// press ran on is read before the action that may change it.
-fn apply_result(state: &mut AppState, id: u16, right: bool) {
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
-    if command_bar::apply(
-        &mut state.platform,
-        &state.config,
-        &mut state.renderer,
-        &state.diag,
-        &mut state.shell_art,
-        &mut state.frontend,
-        &mut state.dialogs,
-        &state.shell_layout,
-        &mut state.maps,
-        &mut state.match_state,
+/// Map a fired control id onto a local presentation change or a deferred
+/// [`ChromeEffect`]; `right` is the right-release (or right-press) marker,
+/// which a right-click scrolls with identically (study §2.2: `key & ~0x4000`).
+/// The retained sidebar view the press ran on is read before the action that
+/// may change it.
+fn resolve_result(
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    audio: &mut AppAudioRuntime,
+    id: u16,
+    right: bool,
+) -> ChromeEffect {
+    match command_bar::apply(
+        match_state,
         rules_source,
-        &state.shell_rules,
-        &state.process_assets,
-        &mut state.strings,
-        &mut state.audio,
-        &state.persistence,
-        &mut state.settings,
+        shell_rules,
+        process_assets,
+        audio,
         id,
         right,
     ) {
-        return;
+        command_bar::CommandBarClick::Consumed => return ChromeEffect::None,
+        command_bar::CommandBarClick::Dispatch { command, right } => {
+            return ChromeEffect::CommandBar { command, right };
+        }
+        command_bar::CommandBarClick::Ignored => {}
     }
-    let cameos = current_sidebar_view(&state.match_state.match_presentation)
+    let cameos = current_sidebar_view(&match_state.match_presentation)
         .map_or(0, |view| view.items.len());
     // A built-in button the side's layout gives another `Command=` gives
     // that command, as a button the layout adds would; its look stays.
@@ -1451,279 +1499,99 @@ fn apply_result(state: &mut AppState, id: u16, right: bool) {
         ID_SCROLL_UP => Some(sidebar::SidebarPart::ScrollUp),
         _ => None,
     };
-    if let Some(command) = stock
-        .and_then(|part| state.match_state.match_presentation.stock_parts.commands[part as usize])
+    if let Some(command) =
+        stock.and_then(|part| match_state.match_presentation.stock_parts.commands[part as usize])
     {
-        crate::app::presentation::layout_parts::run(state, command, right);
-        return;
+        return ChromeEffect::ButtonCommand { command, right };
     }
     match id {
-        ID_TIMER_DOCK => state
-            .match_state
-            .match_presentation
-            .super_timer_dock
-            .toggle(),
+        ID_TIMER_DOCK => {
+            match_state.match_presentation.super_timer_dock.toggle();
+            ChromeEffect::None
+        }
         _ if (ID_LAYOUT_BASE..ID_LAYOUT_BASE + LAYOUT_BUTTONS_MAX as u16).contains(&id) => {
-            crate::app::presentation::layout_parts::clicked(
-                state,
+            match crate::app::presentation::layout_parts::button_command(
+                &match_state.match_presentation,
                 usize::from(id - ID_LAYOUT_BASE),
-                right,
-            );
+            ) {
+                Some(command) => ChromeEffect::ButtonCommand { command, right },
+                None => ChromeEffect::None,
+            }
         }
         _ if (ID_TAB_BASE..ID_TAB_BASE + 6).contains(&id) => {
             let tab = SidebarTab::all_six()[(id - ID_TAB_BASE) as usize];
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            crate::app::input::dispatch::apply_sidebar_action(
-                &mut state.platform,
-                &state.config,
-                &state.renderer,
-                &state.diag,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                SidebarAction::SelectTab(tab),
-            );
             // [AudioVisual] GUITabSound, on every consumed tab click, the
             // active tab's included (Sidebar Action `0x006A7A66`).
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                UiSound::GuiTab.into(),
-            );
+            ChromeEffect::SidebarAction {
+                action: SidebarAction::SelectTab(tab),
+                post_sound: Some(UiSound::GuiTab),
+            }
         }
-        ID_DIPLOMACY => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            crate::app::input::dispatch::apply_sidebar_action(
-                &mut state.platform,
-                &state.config,
-                &state.renderer,
-                &state.diag,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                SidebarAction::OpenDiplomacy,
-            );
-        }
-        ID_OPTIONS => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            crate::app::input::dispatch::apply_sidebar_action(
-                &mut state.platform,
-                &state.config,
-                &state.renderer,
-                &state.diag,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                SidebarAction::OpenPauseMenu,
-            );
-        }
+        ID_DIPLOMACY => ChromeEffect::SidebarAction {
+            action: SidebarAction::OpenDiplomacy,
+            post_sound: None,
+        },
+        ID_OPTIONS => ChromeEffect::SidebarAction {
+            action: SidebarAction::OpenPauseMenu,
+            post_sound: None,
+        },
         ID_REPAIR => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            crate::app::input::dispatch::apply_sidebar_action(
-                &mut state.platform,
-                &state.config,
-                &state.renderer,
-                &state.diag,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                SidebarAction::ToggleRepairMode,
-            );
             // [AudioVisual] GUIMainButtonSound: the Repair/Sell toggle clicks
             // as the main-menu shell buttons do.
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                UiSound::GuiMainButton.into(),
-            );
+            ChromeEffect::SidebarAction {
+                action: SidebarAction::ToggleRepairMode,
+                post_sound: Some(UiSound::GuiMainButton),
+            }
         }
-        ID_SELL => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            crate::app::input::dispatch::apply_sidebar_action(
-                &mut state.platform,
-                &state.config,
-                &state.renderer,
-                &state.diag,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                SidebarAction::ToggleSellMode,
-            );
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.shell_route,
-                        &state.frontend.screen,
-                    ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                ),
-                state.process_assets.audio_catalog(),
-                &mut state.audio.sfx_player,
-                UiSound::GuiMainButton.into(),
-            );
-        }
+        ID_SELL => ChromeEffect::SidebarAction {
+            action: SidebarAction::ToggleSellMode,
+            post_sound: Some(UiSound::GuiMainButton),
+        },
         // One page per click (mask 0x55 has no held bits ⇒ no repeat).
         // Sidebar Action 0x006A7780 queues the page on the active strip while
         // that direction has rows left and plays GUITabSound; at an end it
         // plays ScoldSound and queues nothing. StripClass::AI rolls the queue.
-        ID_SCROLL_DOWN | ID_SCROLL_UP => scroll_sidebar(
-            &state.platform,
-            &state.renderer,
-            &state.diag,
-            &state.frontend,
-            &mut state.match_state,
-            &state.shell_rules,
-            &state.process_assets,
-            &state.strings,
-            &mut state.audio,
-            &state.settings,
-            SidebarScroll::Arrow(id == ID_SCROLL_DOWN),
-        ),
+        ID_SCROLL_DOWN | ID_SCROLL_UP => ChromeEffect::ScrollArrow {
+            down: id == ID_SCROLL_DOWN,
+            request_redraw: false,
+        },
         // Cameo press (A2): map the fired id back to its SidebarItem and run the
         // cameo action. The right marker selects the right button and Shift
         // the ABANDON_ALL variant (`SelectClass::Action` reads modifier bit 0
         // at `0x006AAD66`, the modifier word the press carries); the click
-        // decision plays `GUIBuildSound` itself (`dispatch::sidebar_cameo_press`).
+        // decision plays `GUIBuildSound` itself (`sidebar_actions::sidebar_cameo_press`).
         _ if (ID_CAMEO_BASE..ID_CAMEO_BASE.saturating_add(cameos as u16)).contains(&id) => {
             let slot = (id - ID_CAMEO_BASE) as usize;
-            let shift = crate::app::input::dispatch::is_shift_held(&state.match_state.input);
-            let action = current_sidebar_view(&state.match_state.match_presentation)
+            let shift = crate::app::input::dispatch::is_shift_held(&match_state.input);
+            let action = current_sidebar_view(&match_state.match_presentation)
                 .and_then(|view| view.items.get(slot))
                 .map(|item| crate::ui::sidebar::hit_test_item(item, right, shift));
-            if let Some(action) = action {
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
-                );
-                crate::app::input::dispatch::apply_sidebar_action(
-                    &mut state.platform,
-                    &state.config,
-                    &state.renderer,
-                    &state.diag,
-                    &mut state.shell_art,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &state.strings,
-                    &mut state.audio,
-                    &state.persistence,
-                    &mut state.settings,
+            match action {
+                Some(action) => ChromeEffect::SidebarAction {
                     action,
-                );
+                    post_sound: None,
+                },
+                None => ChromeEffect::None,
             }
         }
-        _ => {}
+        _ => ChromeEffect::None,
     }
 }
 
 /// Phobos' column fired `node`: the toggle switches the column on its left
 /// release, a button launches or selects its superweapon by the same
-/// `apply_sidebar_action` path as the vanilla cameo. False when `node` is none
-/// of the column's.
-fn apply_sw(
-    platform: &mut PlatformState,
-    config: &crate::app::config::Config,
-    renderer: &RendererState,
-    diag: &crate::app::diagnostics::state::DiagnosticsState,
-    shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    dialogs: &mut crate::ui::shell::controller::DialogController,
-    shell_layout: &crate::app::frontend::shell_layout::ShellLayout,
+/// `apply_sidebar_action` path as the vanilla cameo. Returns `None` when `node`
+/// is none of the column's.
+fn resolve_sw(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     process_assets: &ProcessAssets,
-    strings: &Strings,
-    audio: &mut crate::app::audio_runtime::AppAudioRuntime,
-    persistence: &PersistenceState,
-    settings: &mut RetailOptionsProfile,
+    audio: &mut AppAudioRuntime,
     node: NodeId,
     right: bool,
-) -> bool {
-    let Some((_, nodes)) = chrome(&match_state.match_presentation) else {
-        return false;
-    };
+) -> Option<ChromeEffect> {
+    let (_, nodes) = chrome(&match_state.match_presentation)?;
     if node == nodes.sw_toggle {
         if !right {
             crate::app::presentation::sw_sidebar::toggle(&mut match_state.match_presentation);
@@ -1738,39 +1606,22 @@ fn apply_sw(
                 UiSound::GuiMainButton.into(),
             );
         }
-        return true;
+        return Some(ChromeEffect::None);
     }
-    let Some(index) = nodes.sw_index(node) else {
-        return false;
-    };
+    let index = nodes.sw_index(node)?;
     let section = match_state
         .match_presentation
         .sw_sidebar
         .entries
         .get(index)
         .map(|entry| entry.type_id.clone());
-    if let Some(section) = section {
-        crate::app::input::dispatch::apply_sidebar_action(
-            platform,
-            config,
-            renderer,
-            diag,
-            shell_art,
-            frontend,
-            dialogs,
-            shell_layout,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
-            strings,
-            audio,
-            persistence,
-            settings,
-            SidebarAction::SuperWeaponPress { section, right },
-        );
-    }
-    true
+    Some(match section {
+        Some(section) => ChromeEffect::SidebarAction {
+            action: SidebarAction::SuperWeaponPress { section, right },
+            post_sound: None,
+        },
+        None => ChromeEffect::None,
+    })
 }
 
 /// Publish the transient pushed looks of the buttons whose frame shows them

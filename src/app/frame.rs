@@ -561,8 +561,37 @@ impl App {
             // Playback never services lobby/relay or routes recorded EXIT and
             // outcomes into live teardown. Keep the final battlefield visible.
             #[cfg(target_os = "android")]
-            for line in crate::app::mobile_hud::tick(state) {
-                crate::app::input_driver::chat_send_line(state, &line);
+            {
+                let mut chat_lines = Vec::new();
+                while let Some(dispatch) =
+                    crate::app::mobile_hud::step_next_command(state, &mut chat_lines)
+                {
+                    if let Some(kind) = crate::app::in_game_dispatch::apply_mobile_hud_dispatch(
+                        &mut state.platform,
+                        &state.config,
+                        &mut state.renderer,
+                        &state.diag,
+                        &mut state.shell_art,
+                        &mut state.frontend,
+                        &mut state.dialogs,
+                        &state.shell_layout,
+                        &mut state.maps,
+                        &mut state.match_state,
+                        &state.shell_rules,
+                        &state.process_assets,
+                        &mut state.strings,
+                        &mut state.audio,
+                        &state.persistence,
+                        &mut state.settings,
+                        dispatch,
+                    ) {
+                        crate::app::mobile_hud::keep_category(state, &kind);
+                    }
+                }
+                crate::app::mobile_hud::finish_tick(state);
+                for line in chat_lines {
+                    crate::app::input_driver::chat_send_line(state, &line);
+                }
             }
             #[cfg(target_os = "android")]
             if let Some(request) = crate::app::mobile_hud::take_leave_request() {
@@ -628,8 +657,37 @@ impl App {
             target_os = "android",
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
-        for line in crate::app::mobile_hud::tick(state) {
-            crate::app::input_driver::chat_send_line(state, &line);
+        {
+            let mut chat_lines = Vec::new();
+            while let Some(dispatch) =
+                crate::app::mobile_hud::step_next_command(state, &mut chat_lines)
+            {
+                if let Some(kind) = crate::app::in_game_dispatch::apply_mobile_hud_dispatch(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &state.diag,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.maps,
+                    &mut state.match_state,
+                    &state.shell_rules,
+                    &state.process_assets,
+                    &mut state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    dispatch,
+                ) {
+                    crate::app::mobile_hud::keep_category(state, &kind);
+                }
+            }
+            crate::app::mobile_hud::finish_tick(state);
+            for line in chat_lines {
+                crate::app::input_driver::chat_send_line(state, &line);
+            }
         }
         #[cfg(any(
             target_os = "android",
@@ -1676,7 +1734,28 @@ impl App {
         // Client extension modules (`ui.wasm`): their events and render call
         // follow the frame's service, so the picture judged below shows what
         // they changed and their console lines join this frame's messages.
-        crate::app::ui_modules::render_frame(state);
+        for command in crate::app::ui_modules::render_frame(state) {
+            crate::app::in_game_dispatch::run_button_command(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &mut state.diag,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.maps,
+                &mut state.match_state,
+                &state.shell_rules,
+                &state.process_assets,
+                &mut state.strings,
+                &mut state.audio,
+                &mut state.persistence,
+                &mut state.settings,
+                command,
+                false,
+            );
+        }
         // Native polls timed pause before Logic, then Manage55DDA5 afterwards.
         // Retain that admission: Action110 can enter a new hold during Logic.
         // Exact-step diagnostics already advanced their admitted frame above.

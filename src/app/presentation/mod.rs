@@ -48,6 +48,7 @@ pub(crate) mod render;
 pub(crate) mod render_pose;
 pub(crate) mod screen_shake;
 pub(crate) mod selection_brackets;
+pub(crate) mod sidebar_actions;
 pub(crate) mod sidebar_build;
 pub(crate) mod sidebar_gadgets;
 pub(crate) mod sidebar_render;

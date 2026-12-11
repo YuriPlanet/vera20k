@@ -1569,7 +1569,7 @@ fn probe_locked_mouse_edges(state: &mut AppState) -> Result<Value> {
 /// Whether an ordinary right drag over the battlefield requests a pan, that
 /// is, whether the mouse reaches the tactical view.
 fn probe_right_drag_pans(state: &mut AppState) -> bool {
-    use crate::app::input::dispatch::handle_cursor_moved_in_game;
+    use crate::app::input_driver::handle_cursor_moved_in_game;
     use crate::app::input_driver::handle_mouse_input;
     let cursor = (
         state.match_state.input.cursor_x,
@@ -1608,7 +1608,7 @@ fn probe_right_drag_pans(state: &mut AppState) -> bool {
 }
 
 fn probe_unlocked_mouse_edges(state: &mut AppState) -> Result<Value> {
-    use crate::app::input::dispatch::handle_cursor_moved_in_game;
+    use crate::app::input_driver::handle_cursor_moved_in_game;
     use crate::app::input_driver::handle_mouse_input;
     ensure!(
         state.match_state.input.tactical_mouse.left_held(),

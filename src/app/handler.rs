@@ -8,7 +8,6 @@ use super::diagnostics::state::DiagnosticsState;
 use super::frame::{FramePass, FrameRenderOutcome};
 use super::frontend::menu_page_render::FamilyPage;
 use super::frontend::state::FrontendState;
-use super::input::dispatch;
 use super::input::hotkeys::HotkeyCommand;
 use super::input::precedence::{InputLayer, ModalPage, ScreenPage};
 use super::input::state::MatchInputState;
@@ -662,7 +661,7 @@ impl App {
             }
             ScreenPage::MainMenu if left => Self::handle_main_menu_shell_mouse(state, down),
             ScreenPage::InGameShell(_) | ScreenPage::Battlefield => match edge {
-                None => dispatch::handle_cursor_moved_in_game(state),
+                None => crate::app::input_driver::handle_cursor_moved_in_game(state),
                 Some((button, edge)) => {
                     crate::app::input_driver::handle_mouse_input(state, button, edge)
                 }
@@ -1095,7 +1094,7 @@ impl App {
             return false;
         };
         if event.state.is_pressed() && !event.repeat {
-            dispatch::run_window_command(
+            crate::app::in_game_dispatch::hotkeys::run_window_command(
                 platform,
                 &mut renderer.performance_overlay,
                 frontend,
@@ -2325,8 +2324,10 @@ impl App {
                     )
                 {
                     crate::app::input::camera::wheel_zoom(&mut state.match_state.input, lines);
-                } else if let Some(action) = dispatch::wheel_notch(lines) {
-                    if !dispatch::sidebar::sidebar_cameo_wheel(
+                } else if let Some(action) =
+                    crate::app::presentation::sidebar_actions::wheel_notch(lines)
+                {
+                    if !crate::app::presentation::sidebar_actions::sidebar_cameo_wheel(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
@@ -2347,7 +2348,7 @@ impl App {
                         // one row. gamemd routes the wheel message straight to
                         // the SidebarUp / SidebarDown commands and has no world
                         // zoom.
-                        dispatch::sidebar_scroll_command(
+                        crate::app::presentation::sidebar_actions::sidebar_scroll_command(
                             &state.platform,
                             &state.renderer,
                             &state.frontend.screen,
@@ -3077,8 +3078,34 @@ impl ApplicationHandler for App {
                                 self.window_event(event_loop, _id, event);
                             }
                         }
-                    } else {
-                        crate::app::mobile_hud::tapped(state);
+                    } else if crate::app::mobile_hud::tapped(state) {
+                        let mut sounds = crate::app::ui_sound::UiSounds::default();
+                        let rules_source = crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        );
+                        crate::app::in_game_dispatch::hotkeys::execute_type_select_tap(
+                            &state.platform,
+                            &state.renderer,
+                            &state.diag,
+                            &state.frontend,
+                            &mut state.match_state,
+                            rules_source,
+                            &state.shell_rules,
+                            &state.strings,
+                            &mut sounds,
+                            &state.settings,
+                        );
+                        crate::app::ui_sound::play_ui_sounds(
+                            crate::app::shell_rules::active_rules(
+                                rules_source,
+                                &state.shell_rules,
+                                state.match_state.sim_runtime.rules(),
+                            ),
+                            state.process_assets.audio_catalog(),
+                            &mut state.audio.sfx_player,
+                            sounds,
+                        );
                     }
                 }
                 self.dispatching_touch = false;
@@ -3221,8 +3248,23 @@ impl ApplicationHandler for App {
                     ) && observer_mouse
                     {
                         if state.frontend.replays.playing()
-                            && crate::app::input::chrome_input::mouse_button(
-                                state,
+                            && crate::app::in_game_dispatch::chrome_mouse_button(
+                                &mut state.platform,
+                                &state.config,
+                                &mut state.renderer,
+                                &mut state.diag,
+                                &mut state.shell_art,
+                                &mut state.frontend,
+                                &mut state.dialogs,
+                                &state.shell_layout,
+                                &mut state.maps,
+                                &mut state.match_state,
+                                &state.shell_rules,
+                                &state.process_assets,
+                                &mut state.strings,
+                                &mut state.audio,
+                                &mut state.persistence,
+                                &mut state.settings,
                                 *button,
                                 button_state.is_pressed(),
                             ) == crate::app::input::chrome_input::ChromeRoute::Consumed

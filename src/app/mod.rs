@@ -83,6 +83,7 @@ pub use headless::run_map_picture_helper;
 mod hidden_run;
 mod in_game;
 mod initialize;
+pub(crate) mod in_game_dispatch;
 pub(crate) mod input;
 pub(crate) mod input_driver;
 

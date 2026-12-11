@@ -492,7 +492,6 @@ impl RestartCapture {
     /// A physical left press and release on the sidebar's 0xF2 tab, through
     /// the match's chrome.
     fn click_briefing_tab(state: &mut AppState, route: &mut Vec<Value>, frame: u32) -> Result<()> {
-        use crate::app::input::chrome_input;
         let view = crate::app::presentation::sidebar_render::current_sidebar_view(
             &state.match_state.match_presentation,
         )
@@ -509,7 +508,26 @@ impl RestartCapture {
         state.match_state.input.cursor_x = point[0];
         state.match_state.input.cursor_y = point[1];
         for pressed in [true, false] {
-            chrome_input::mouse_button(state, winit::event::MouseButton::Left, pressed);
+            crate::app::in_game_dispatch::chrome_mouse_button(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &mut state.diag,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.maps,
+                &mut state.match_state,
+                &state.shell_rules,
+                &state.process_assets,
+                &mut state.strings,
+                &mut state.audio,
+                &mut state.persistence,
+                &mut state.settings,
+                winit::event::MouseButton::Left,
+                pressed,
+            );
         }
         let presentation = &state.match_state.match_presentation;
         ensure!(

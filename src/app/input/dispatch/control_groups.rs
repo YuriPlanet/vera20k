@@ -96,7 +96,7 @@ pub(super) fn command_bar_team_press_action(group: &[u64], selected: &[u64]) -> 
 /// Who pressed a control group: a key binding, a command-bar Team button,
 /// or a binding with one fixed action.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum GroupPress {
+pub(crate) enum GroupPress {
     Key,
     CommandBar,
     Fixed(GroupPressAction),
@@ -145,7 +145,7 @@ pub(super) fn schedule_control_group_assignment(
     )
 }
 
-pub(super) fn queue_control_group_assignment(
+pub(crate) fn queue_control_group_assignment(
     sim_runtime: &mut SimHost,
     slot: usize,
     entity_ids: Vec<u64>,
@@ -258,7 +258,7 @@ pub(super) fn live_group_members(
 
 /// Returns `true` when the press resolved to [`GroupPressAction::Center`] so
 /// the caller centres the camera on the resulting selection.
-pub(super) fn handle_control_group_command(
+pub(crate) fn handle_control_group_command(
     ctx: &mut SelectionCtx<'_>,
     gadgets: &mut SidebarGadgetState,
     target_lines: &mut TargetLineState,

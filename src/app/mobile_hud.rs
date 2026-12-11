@@ -307,10 +307,25 @@ pub(crate) fn cancel_aim_radar_touch() {
 /// Apply the overlay's queued buttons and publish what it shows. Runs once
 /// per pass of the app's frame service. Returns any chat lines queued by the
 /// touch HUD for the frame driver to send.
-pub(crate) fn tick(state: &mut AppState) -> Vec<String> {
+/// Higher-layer dispatch emitted by a touch HUD button press for the
+/// `Layer::Entry` frame loop to apply via `in_game_dispatch`.
+pub(crate) enum HudDispatch {
+    Sidebar(SidebarAction),
+    CommandBar(usize),
+    Hotkey(HotkeyCommand),
+    CombatSelect { kind: Option<String> },
+}
+
+/// Drain touch HUD commands until either the queue empties or a command needs
+/// `Layer::Entry` dispatch (sidebar/command-bar/hotkey). Returns `Some` for
+/// each deferred dispatch so the caller applies it in command order before
+/// calling again, then finishes the tick with [`finish_tick`].
+pub(crate) fn step_next_command(
+    state: &mut AppState,
+    chat_lines: &mut Vec<String>,
+) -> Option<HudDispatch> {
     if !active() {
-        state.match_state.match_presentation.touch_hud_rects.clear();
-        return Vec::new();
+        return None;
     }
     let in_game = state.frontend.screen == GameScreen::InGame
         && state.match_state.sim_runtime.runtime().is_some();
@@ -318,7 +333,6 @@ pub(crate) fn tick(state: &mut AppState) -> Vec<String> {
     let replay = state.match_state.match_diagnostics.is_replay_playback();
     #[cfg(target_os = "android")]
     let watching = !replay && state.match_state.is_watching();
-    let mut chat_lines = Vec::new();
     while let Some(line) = crate::touch_hud::take_command() {
         if !in_game {
             continue;
@@ -329,7 +343,9 @@ pub(crate) fn tick(state: &mut AppState) -> Vec<String> {
             Ok(
                 command @ (Command::Dock { .. } | Command::Drawer { .. } | Command::Safe { .. }),
             ) => {
-                apply(state, command, &mut chat_lines);
+                if let Some(dispatch) = apply(state, command, chat_lines) {
+                    return Some(dispatch);
+                }
             }
             #[cfg(target_os = "android")]
             Ok(_) if !gestures(state) => {}
@@ -344,10 +360,26 @@ pub(crate) fn tick(state: &mut AppState) -> Vec<String> {
                             | Command::Base
                             | Command::Event
                     ) => {}
-            Ok(command) => apply(state, command, &mut chat_lines),
+            Ok(command) => {
+                if let Some(dispatch) = apply(state, command, chat_lines) {
+                    return Some(dispatch);
+                }
+            }
             Err(error) => log::warn!("Touch HUD: bad command {line}: {error}"),
         }
     }
+    None
+}
+
+/// Complete the touch HUD frame update after all queued commands have been
+/// drained and applied via [`step_next_command`].
+pub(crate) fn finish_tick(state: &mut AppState) {
+    if !active() {
+        state.match_state.match_presentation.touch_hud_rects.clear();
+        return;
+    }
+    let in_game = state.frontend.screen == GameScreen::InGame
+        && state.match_state.sim_runtime.runtime().is_some();
     if in_game {
         draw_pictures(state);
         if !cfg!(target_os = "android") || gestures(state) {
@@ -383,7 +415,7 @@ pub(crate) fn tick(state: &mut AppState) -> Vec<String> {
         due
     });
     if !due {
-        return chat_lines;
+        return;
     }
     let snapshot = if in_game {
         snapshot(state)
@@ -391,11 +423,13 @@ pub(crate) fn tick(state: &mut AppState) -> Vec<String> {
         json!({ "v": crate::touch_hud::PROTOCOL, "inGame": false })
     };
     crate::touch_hud::publish(snapshot.to_string());
-    chat_lines
 }
 
-fn apply(state: &mut AppState, command: Command, chat_lines: &mut Vec<String>) {
-    use crate::app::input::dispatch::{dispatch_command_bar, dispatch_hud_hotkey};
+fn apply(
+    state: &mut AppState,
+    command: Command,
+    chat_lines: &mut Vec<String>,
+) -> Option<HudDispatch> {
     match command {
         Command::Tab { tab } => {
             let selected = if state.settings.effective_six_tabs() {
@@ -403,9 +437,7 @@ fn apply(state: &mut AppState, command: Command, chat_lines: &mut Vec<String>) {
             } else {
                 SidebarTab::all().get(tab).copied()
             };
-            if let Some(tab) = selected {
-                sidebar(state, SidebarAction::SelectTab(tab));
-            }
+            return selected.map(|tab| HudDispatch::Sidebar(SidebarAction::SelectTab(tab)));
         }
         Command::Cameo { id, right } => {
             let at_build_limit = state
@@ -416,26 +448,24 @@ fn apply(state: &mut AppState, command: Command, chat_lines: &mut Vec<String>) {
                 .and_then(|view| view.items.iter().find(|item| item.type_id == id))
                 .is_some_and(|item| item.at_build_limit);
             // The cameo's strip must be the one shown: the press reads it.
-            if let Some(tab) = cameo_tab(state, &id) {
-                sidebar(state, SidebarAction::SelectTab(tab));
+            if !state.match_state.is_input_locked()
+                && let Some(tab) = cameo_tab(state, &id)
+            {
+                state.match_state.match_presentation.active_sidebar_tab = tab;
             }
-            sidebar(
-                state,
-                SidebarAction::CameoPress {
-                    type_id: id,
-                    right,
-                    shift: false,
-                    at_build_limit,
-                },
-            );
+            return Some(HudDispatch::Sidebar(SidebarAction::CameoPress {
+                type_id: id,
+                right,
+                shift: false,
+                at_build_limit,
+            }));
         }
-        Command::Super { section } => sidebar(
-            state,
-            SidebarAction::SuperWeaponPress {
+        Command::Super { section } => {
+            return Some(HudDispatch::Sidebar(SidebarAction::SuperWeaponPress {
                 section,
                 right: false,
-            },
-        ),
+            }));
+        }
         Command::Order { order, lock } => {
             let wanted = match order.as_str() {
                 "attackMove" => Some(OrderLock::AttackMove),
@@ -463,7 +493,7 @@ fn apply(state: &mut AppState, command: Command, chat_lines: &mut Vec<String>) {
                         OrderLock::ForceFire => input.touch_force_fire = true,
                     }
                 }
-                return;
+                return None;
             }
             let bar = match order.as_str() {
                 "attackMove" => Some(5),
@@ -474,53 +504,25 @@ fn apply(state: &mut AppState, command: Command, chat_lines: &mut Vec<String>) {
             };
             if let Some(bar) = bar {
                 state.match_state.input.touch_force_fire = false;
-                let rules_source = crate::app::shell_rules::RulesSource::of(
-                    state.frontend.shell_route,
-                    &state.frontend.screen,
-                );
-                dispatch_command_bar(
-                    &mut state.platform,
-                    &state.config,
-                    &mut state.renderer,
-                    &state.diag,
-                    &mut state.shell_art,
-                    &mut state.frontend,
-                    &mut state.dialogs,
-                    &state.shell_layout,
-                    &mut state.maps,
-                    &mut state.match_state,
-                    rules_source,
-                    &state.shell_rules,
-                    &state.process_assets,
-                    &mut state.strings,
-                    &mut state.audio,
-                    &state.persistence,
-                    &mut state.settings,
-                    bar,
-                    false,
-                );
+                return Some(HudDispatch::CommandBar(bar));
             } else if order == "scatter" {
-                dispatch_hud_hotkey(state, HotkeyCommand::ScatterObject);
+                return Some(HudDispatch::Hotkey(HotkeyCommand::ScatterObject));
             } else if order == "follow" {
-                dispatch_hud_hotkey(state, HotkeyCommand::Follow);
+                return Some(HudDispatch::Hotkey(HotkeyCommand::Follow));
             } else if order == "formation" {
-                dispatch_hud_hotkey(state, HotkeyCommand::FormationLine);
+                return Some(HudDispatch::Hotkey(HotkeyCommand::FormationLine));
             }
         }
         Command::Combat { kind } => {
-            dispatch_hud_hotkey(state, HotkeyCommand::CombatantSelect);
-            if let Some(kind) = kind {
-                keep_category(state, &kind);
-            }
+            return Some(HudDispatch::CombatSelect { kind });
         }
-        Command::Group { n, assign } if n < 10 => dispatch_hud_hotkey(
-            state,
-            if assign {
+        Command::Group { n, assign } if n < 10 => {
+            return Some(HudDispatch::Hotkey(if assign {
                 HotkeyCommand::TeamCreate(n)
             } else {
                 HotkeyCommand::TeamSelect(n)
-            },
-        ),
+            }));
+        }
         Command::Group { .. } => {}
         Command::SelectType { id } => select_type(state, &id),
         Command::Deselect => {
@@ -557,20 +559,24 @@ fn apply(state: &mut AppState, command: Command, chat_lines: &mut Vec<String>) {
                 sounds,
             );
         }
-        Command::Base => dispatch_hud_hotkey(state, HotkeyCommand::CenterBase),
-        Command::Event => dispatch_hud_hotkey(state, HotkeyCommand::CenterOnRadarEvent),
+        Command::Base => return Some(HudDispatch::Hotkey(HotkeyCommand::CenterBase)),
+        Command::Event => return Some(HudDispatch::Hotkey(HotkeyCommand::CenterOnRadarEvent)),
         Command::Menu => {
             if state.match_state.match_diagnostics.is_replay_playback() {
                 request_leave(LeaveRequest::Replay);
             } else if state.match_state.is_watching() {
                 request_leave(LeaveRequest::Watching);
             } else {
-                dispatch_hud_hotkey(state, HotkeyCommand::Options);
+                return Some(HudDispatch::Hotkey(HotkeyCommand::Options));
             }
         }
         Command::Chat { text } => chat_lines.push(text),
-        Command::Repair => sidebar(state, SidebarAction::ToggleRepairMode),
-        Command::Sell => sidebar(state, SidebarAction::ToggleSellMode),
+        Command::Repair => {
+            return Some(HudDispatch::Sidebar(SidebarAction::ToggleRepairMode));
+        }
+        Command::Sell => {
+            return Some(HudDispatch::Sidebar(SidebarAction::ToggleSellMode));
+        }
         Command::Confirm => {
             if state.match_state.input.targeting_mode.is_some() {
                 click(state, winit::event::MouseButton::Left);
@@ -624,32 +630,7 @@ fn apply(state: &mut AppState, command: Command, chat_lines: &mut Vec<String>) {
         }
         Command::Pan { .. } => {}
     }
-}
-
-fn sidebar(state: &mut AppState, action: SidebarAction) {
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
-    crate::app::input::dispatch::apply_sidebar_action(
-        &mut state.platform,
-        &state.config,
-        &state.renderer,
-        &state.diag,
-        &mut state.shell_art,
-        &mut state.frontend,
-        &mut state.dialogs,
-        &state.shell_layout,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.process_assets,
-        &state.strings,
-        &mut state.audio,
-        &state.persistence,
-        &mut state.settings,
-        action,
-    );
+    None
 }
 
 /// The strip a buildable type's cameo sits on.
@@ -778,7 +759,7 @@ fn select(state: &mut AppState, ids: Vec<u64>) {
 
 /// Keep only the selected objects of one kind: `infantry`, `vehicle` or
 /// `aircraft`.
-fn keep_category(state: &mut AppState, kind: &str) {
+pub(crate) fn keep_category(state: &mut AppState, kind: &str) {
     use crate::map::entities::EntityCategory;
     let category = match kind {
         "infantry" => EntityCategory::Infantry,
@@ -1327,7 +1308,9 @@ pub(crate) fn long_press(state: &mut AppState) -> bool {
 
 /// A tap that clicked: a second one on the same own unit type soon after
 /// selects every one of them on the screen.
-pub(crate) fn tapped(state: &mut AppState) {
+/// Returns `true` when the tap completed a double tap on a friendly unit and
+/// the caller should run TypeSelect.
+pub(crate) fn tapped(state: &mut AppState) -> bool {
     if crate::app::presentation::sidebar_render::is_cursor_over_radar_gadget(
         &state.platform,
         &state.renderer,
@@ -1343,7 +1326,7 @@ pub(crate) fn tapped(state: &mut AppState) {
         ),
         &state.settings,
     ) {
-        return;
+        return false;
     }
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as f64;
     let own_type = object_under_cursor(state).and_then(|id| {
@@ -1355,7 +1338,7 @@ pub(crate) fn tapped(state: &mut AppState) {
             && sim.interner().get(&owner) == Some(entity.owner()))
         .then(|| sim.interner().resolve(entity.type_ref()).to_owned())
     });
-    let double = hud(|hud| {
+    hud(|hud| {
         let double = own_type.as_ref().is_some_and(|kind| {
             hud.last_tap
                 .as_ref()
@@ -1367,10 +1350,7 @@ pub(crate) fn tapped(state: &mut AppState) {
             own_type.map(|kind| (now, kind))
         };
         double
-    });
-    if double {
-        crate::app::input::dispatch::dispatch_hud_type_select(state);
-    }
+    })
 }
 
 /// Where the newest attack on the player's base or harvesters is, as

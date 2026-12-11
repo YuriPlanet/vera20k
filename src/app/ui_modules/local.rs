@@ -956,7 +956,7 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                 );
             }
             LocalEffect::Speech { event } => {
-                crate::app::input::dispatch::push_local_eva(
+                crate::app::presentation::sidebar_actions::push_local_eva(
                     &mut state.match_state.match_audio,
                     &event,
                 );
@@ -1055,7 +1055,7 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::input::dispatch::place_ready_building_for_tab(
+                crate::app::presentation::sidebar_actions::place_ready_building_for_tab(
                     &state.platform,
                     &state.renderer,
                     &state.diag,

@@ -731,7 +731,7 @@ fn refresh_projection(
         }
     }
     if reconciled.build_inserted() {
-        crate::app::input::dispatch::push_local_eva(
+        crate::app::presentation::sidebar_actions::push_local_eva(
             &mut match_state.match_audio,
             crate::app::input::sidebar_eva::EVA_NEW_CONSTRUCTION_OPTIONS,
         );

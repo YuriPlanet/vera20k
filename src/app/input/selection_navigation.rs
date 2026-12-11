@@ -2,7 +2,8 @@
 //! Original body/caller/data and executed controls:
 //! tools/input_oracle/selection_navigation.{py,json,meta.json,md}.
 
-use super::{SelectionCtx, SelectionMutation};
+use super::SelectionCtx;
+use crate::app::input::entity_pick::{SelectionMutation, map_entity_creation_order};
 use crate::app::input::state::MatchInputState;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::tactical_queries::TargetLineState;
@@ -19,7 +20,7 @@ use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 mod object_tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ObjectDirection {
+pub(crate) enum ObjectDirection {
     Next,
     Previous,
 }
@@ -90,7 +91,7 @@ fn after_anchor(
 
 /// Returns `true` when an object was selected so the caller centres the
 /// camera on the selection and requests a redraw.
-pub(super) fn execute_object_navigation(
+pub(crate) fn execute_object_navigation(
     ctx: &mut SelectionCtx<'_>,
     gadgets: &mut SidebarGadgetState,
     sounds: &mut UiSounds,
@@ -143,7 +144,7 @@ struct CombatantSelection {
 /// House4FC1B0..4FC205 sets it only for PlayerPtr; session52DA94 and
 /// cooperative setup5C38A8..5C3ABE clear it. The House defeat owner supplies
 /// this state; input keeps no competing defeat flag.
-pub(super) fn selection_navigation_allowed(sim: &crate::sim::world::Simulation) -> bool {
+pub(crate) fn selection_navigation_allowed(sim: &crate::sim::world::Simulation) -> bool {
     !sim.local_player_defeated()
 }
 
@@ -225,7 +226,7 @@ fn combatant_selection(
     }
 }
 
-pub(super) fn execute_combatant_selection(
+pub(crate) fn execute_combatant_selection(
     ctx: &mut SelectionCtx<'_>,
     target_lines: &mut TargetLineState,
     screen_order: &[u64],
@@ -258,7 +259,7 @@ pub(super) fn execute_combatant_selection(
             sim,
             rules,
             screen_order,
-            &super::map_entity_creation_order(sim.entities()),
+            &map_entity_creation_order(sim.entities()),
             &selected,
             !ctx.input.hotkey_modifiers.shift_key(),
             ctx.input.type_select.across_map,
@@ -478,7 +479,7 @@ fn category_selection(
 
 /// Whether [`execute_category_navigation`] needs the on-screen tactical
 /// encounter order before entering (fresh press with an empty selection).
-pub(super) fn needs_screen_order_for_category(
+pub(crate) fn needs_screen_order_for_category(
     input: &MatchInputState,
     sim_runtime: &SimHost,
     rules: Option<&crate::rules::ruleset::RuleSet>,
@@ -499,7 +500,7 @@ pub(super) fn needs_screen_order_for_category(
     .is_empty()
 }
 
-pub(super) fn execute_category_navigation(
+pub(crate) fn execute_category_navigation(
     ctx: &mut SelectionCtx<'_>,
     target_lines: &mut TargetLineState,
     screen_order: &[u64],

@@ -814,11 +814,15 @@ pub(crate) fn collect_sim_outbox(match_state: &mut MatchState) {
 
 /// One render frame of the match's client modules (see the module docs,
 /// "Frame order"). Nothing without modules or outside the battlefield.
-pub(crate) fn render_frame(state: &mut AppState) {
+/// Returns any `[VeraUI]` map button commands clicked this frame for the
+/// `Layer::Entry` frame loop to run.
+pub(crate) fn render_frame(
+    state: &mut AppState,
+) -> Vec<crate::app::presentation::layout_parts::ButtonCommand> {
     if state.match_state.ui_modules.is_none()
         || state.frontend.screen != crate::ui::game_screen::GameScreen::InGame
     {
-        return;
+        return Vec::new();
     }
     // The animations step on the interface's clock, set on every pass so a
     // probe judges the picture by the frames due now (`paint::layers_key`).
@@ -839,7 +843,7 @@ pub(crate) fn render_frame(state: &mut AppState) {
             ui.outbox = ClientOutbox::default();
             ui.last_render = None;
         }
-        return;
+        return Vec::new();
     }
     let viewer = viewer(state);
     let inputs = local_inputs(state);
@@ -868,7 +872,7 @@ pub(crate) fn render_frame(state: &mut AppState) {
             match_state.ui_modules.as_mut(),
             match_state.sim_runtime.home_runtime(),
         ) else {
-            return;
+            return Vec::new();
         };
         let gui = match_state.match_presentation.dialog_ui.gui_mut();
         // The animations played once to their end say so before the modules
@@ -878,8 +882,7 @@ pub(crate) fn render_frame(state: &mut AppState) {
             // Static map parts only: the tree's events have no reader, but
             // their buttons' commands run.
             ui.tree.take_events(&mut Vec::new());
-            run_map_part_commands(state);
-            return;
+            return take_map_part_commands(&mut state.match_state);
         }
         let dt = ui
             .last_render
@@ -899,8 +902,9 @@ pub(crate) fn render_frame(state: &mut AppState) {
     }
     post_lines(state, out.lines);
     apply_effects(state, out.effects);
-    run_map_part_commands(state);
+    let commands = take_map_part_commands(&mut state.match_state);
     publish_local_looks(&mut state.match_state);
+    commands
 }
 
 /// The decorations' `Tint`, `TintIntensity` and `HideAnchor` on their
@@ -947,20 +951,20 @@ fn publish_local_looks(match_state: &mut MatchState) {
         .set_local_looks(&match_state.sim_runtime, looks);
 }
 
-/// The map's `[VeraUI]` buttons clicked this frame run their `Command=` as
-/// the `veraui.ini` buttons do (`presentation::layout_parts::run`).
-fn run_map_part_commands(state: &mut AppState) {
-    let commands = state
-        .match_state
+/// Collect the map's `[VeraUI]` buttons clicked this frame so the
+/// `Layer::Entry` frame loop runs them as `veraui.ini` buttons do.
+fn take_map_part_commands(
+    match_state: &mut MatchState,
+) -> Vec<crate::app::presentation::layout_parts::ButtonCommand> {
+    let commands = match_state
         .ui_modules
         .as_mut()
         .map(|ui| ui.tree.take_commands())
         .unwrap_or_default();
-    for name in commands {
-        if let Some(command) = crate::app::presentation::layout_parts::command_named(&name) {
-            crate::app::presentation::layout_parts::run(state, command, false);
-        }
-    }
+    commands
+        .into_iter()
+        .filter_map(|name| crate::app::presentation::layout_parts::command_named(&name))
+        .collect()
 }
 
 /// The modules' log lines and faults in the in-game console, as the

@@ -792,7 +792,26 @@ impl SkirmishCapture {
                 let release = if down && step == 1 { MouseButton::Right } else { MouseButton::Left };
                 for (button, pressed) in [(MouseButton::Left, true), (release, false)] {
                     ensure!(
-                        chrome_input::mouse_button(state, button, pressed) == ChromeRoute::Consumed,
+                        crate::app::in_game_dispatch::chrome_mouse_button(
+                            &mut state.platform,
+                            &state.config,
+                            &mut state.renderer,
+                            &mut state.diag,
+                            &mut state.shell_art,
+                            &mut state.frontend,
+                            &mut state.dialogs,
+                            &state.shell_layout,
+                            &mut state.maps,
+                            &mut state.match_state,
+                            &state.shell_rules,
+                            &state.process_assets,
+                            &mut state.strings,
+                            &mut state.audio,
+                            &mut state.persistence,
+                            &mut state.settings,
+                            button,
+                            pressed,
+                        ) == ChromeRoute::Consumed,
                         "replay sidebar did not handle the scroll arrow"
                     );
                 }
@@ -2205,7 +2224,7 @@ impl SkirmishCapture {
                     .names[1];
                     let point = (name.x + name.w - 8, name.y + name.h / 2);
                     Self::set_pointer(&mut state.match_state.input, point);
-                    crate::app::input::dispatch::handle_cursor_moved_in_game(state);
+                    crate::app::input_driver::handle_cursor_moved_in_game(state);
                     ensure!(
                         crate::app::input::dialog_page::hovered(
                             &state.match_state.match_presentation.dialog_ui
@@ -2664,7 +2683,7 @@ impl SkirmishCapture {
             &state.renderer.gpu,
             &mut state.match_state.input,
         );
-        crate::app::input::dispatch::handle_cursor_moved_in_game(state);
+        crate::app::input_driver::handle_cursor_moved_in_game(state);
         self.route
             .push(json!({"frame": frame, "action": "pointer rests",
             "point": [state.match_state.input.cursor_x, state.match_state.input.cursor_y]}));

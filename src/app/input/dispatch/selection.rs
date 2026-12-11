@@ -41,7 +41,7 @@ pub(crate) struct KeyModifiers {
 
 impl KeyModifiers {
     #[cfg(feature = "dev-overlays")]
-    pub(super) fn from_modifiers_state(modifiers: winit::keyboard::ModifiersState) -> Self {
+    pub(crate) fn from_modifiers_state(modifiers: winit::keyboard::ModifiersState) -> Self {
         Self {
             shift: modifiers.shift_key(),
             ctrl: modifiers.control_key(),
@@ -405,7 +405,7 @@ pub(crate) fn selection_order_for_world(
     (reconciled, false)
 }
 
-pub(super) fn apply_selection_mutation(
+pub(crate) fn apply_selection_mutation(
     ctx: &mut SelectionCtx<'_>,
     sounds: &mut UiSounds,
     mutation: SelectionMutation,
@@ -723,7 +723,7 @@ pub(crate) fn unselect_all(ctx: &mut SelectionCtx<'_>, sounds: &mut UiSounds) {
 /// engine's start-timer helper unconditionally, so the freshly selected units
 /// flash their current orders for the 25-frame window. TypeSelect tap preserves
 /// the prior timer instead.
-pub(super) fn apply_selection_action_line_policy(
+pub(crate) fn apply_selection_action_line_policy(
     sim_runtime: &SimHost,
     target_lines: &mut crate::app::match_runtime::tactical_queries::TargetLineState,
     policy: SelectionActionLinePolicy,

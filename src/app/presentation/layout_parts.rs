@@ -20,7 +20,6 @@
 
 use vera20k_gui::{Gui, Layer, NodeId, Origin, Prop, Rect, Rgba, Value};
 
-use crate::app::AppState;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::hotkeys::HotkeyCommand;
 use crate::app::match_runtime::state::MatchState;
@@ -500,12 +499,12 @@ pub(crate) fn click_rect(
     }
 }
 
-/// Give the command of the layout's button `index`, as its key or its
-/// command-bar button would.
-pub(crate) fn clicked(state: &mut AppState, index: usize, right: bool) {
-    let command = state
-        .match_state
-        .match_presentation
+/// The command of the layout's added button `index`, if any.
+pub(crate) fn button_command(
+    presentation: &MatchPresentationState,
+    index: usize,
+) -> Option<ButtonCommand> {
+    presentation
         .added_parts
         .get(index)
         .and_then(|part| match &part.kind {
@@ -516,50 +515,7 @@ pub(crate) fn clicked(state: &mut AppState, index: usize, right: bool) {
             | AddedKind::List
             | AddedKind::Group { .. }
             | AddedKind::CameoGrid { .. } => None,
-        });
-    if let Some(command) = command {
-        run(state, command, right);
-    }
-}
-
-/// Give `command` as its key or its command-bar button would: an added
-/// button's, or a built-in button's the layout gives another command.
-pub(crate) fn run(state: &mut AppState, command: ButtonCommand, right: bool) {
-    match command {
-        ButtonCommand::Bar(id) => {
-            let rules_source = crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            );
-            crate::app::input::dispatch::dispatch_command_bar(
-                &mut state.platform,
-                &state.config,
-                &mut state.renderer,
-                &state.diag,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.maps,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
-                &state.process_assets,
-                &mut state.strings,
-                &mut state.audio,
-                &state.persistence,
-                &mut state.settings,
-                id,
-                right,
-            )
-        }
-        ButtonCommand::Hotkey(command) => crate::app::input::dispatch::handle_hotkey_pressed(
-            state,
-            crate::app::input::hotkeys::HotkeyResolution::Command(command),
-            // The key matters only to the developer chords of an unbound key.
-            winit::keyboard::KeyCode::F24,
-        ),
-    }
+        })
 }
 
 /// The added parts as HUDs: the sidebar's and the battlefield's, which

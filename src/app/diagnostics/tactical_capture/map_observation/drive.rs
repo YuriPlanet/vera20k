@@ -713,7 +713,7 @@ impl TacticalCaptureSession {
                         &state.strings,
                         &state.settings,
                     );
-                    crate::app::input::dispatch::handle_cursor_moved_in_game(state);
+                    crate::app::input_driver::handle_cursor_moved_in_game(state);
                 };
                 let mouse_button = if right {
                     MouseButton::Right

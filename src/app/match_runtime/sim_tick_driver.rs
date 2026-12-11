@@ -3444,7 +3444,12 @@ fn finish_simulation_frame(
         // early ticks missed the symptom entirely: the interesting state is a mostly-explored
         // map with holes left in it, which only appears well into a session.
         if census_tick.is_some_and(|tick| tick == 150 || (tick > 150 && tick % 900 == 0)) {
-            crate::app::input::dispatch::report_black_cell_causes(&state.match_state);
+            crate::app::input::dispatch::report_black_cell_causes(
+                state.match_state.match_presentation.terrain_grid.as_ref(),
+                state.match_state.match_presentation.tile_atlas.as_ref(),
+                &state.match_state.sim_runtime,
+                state.match_state.sandbox_full_visibility,
+            );
         }
 
         for message in hud_messages {

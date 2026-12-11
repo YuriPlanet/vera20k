@@ -2926,7 +2926,7 @@ pub(super) fn press_in_game(
         &mut state.match_state.input,
         rect,
     );
-    crate::app::input::dispatch::handle_cursor_moved_in_game(state);
+    crate::app::input_driver::handle_cursor_moved_in_game(state);
     crate::app::input_driver::handle_mouse_input(
         state,
         winit::event::MouseButton::Left,

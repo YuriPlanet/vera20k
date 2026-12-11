@@ -1,24 +1,26 @@
-//! Sidebar input: wheel notches, build-strip scrolling, cameo presses and
-//! sidebar actions, plus the local production-queue and EVA helpers they use.
+//! Sidebar and production-bar presentation actions (`Layer::Presentation`):
+//! wheel notches, build-strip scrolling, cameo presses, tab switches, ready
+//! building placement, superweapon cameo presses, per-factory bar actions,
+//! and the experimental left superweapon bar.
 
-use super::{
-    is_alt_held, is_ctrl_held, is_shift_held, open_pause_menu, press_super_weapon,
-    queue_deploy_undeploy_for_selected, queue_selection_snapshot_command,
-};
+use winit::event::MouseButton;
+
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::shell_art::ShellArt;
-use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{
     cancel_build_by_type, preferred_command_owner, queue_build_by_type, suspend_build,
 };
+use crate::app::input::dispatch::{
+    ORDINARY_SELECTION_VOICE_POLICY, apply_selection_mutation, is_alt_held, is_ctrl_held,
+    is_shift_held, mask_view_for_silo, queue_selection_snapshot_command, ready_tab_factory,
+};
+use crate::app::input::entity_pick::SelectionMutation;
 use crate::app::input::sidebar_eva;
 use crate::app::match_audio::MatchAudioState;
 use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::PersistenceState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
 use crate::app::presentation::sidebar_render::current_sidebar_view;
 use crate::app::process_assets::ProcessAssets;
@@ -28,8 +30,7 @@ use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
 use crate::map::entities::EntityCategory;
 use crate::sim::command::Command;
 use crate::ui::game_screen::GameScreen;
-use crate::ui::shell::controller::DialogController;
-use crate::ui::sidebar::SidebarAction;
+use crate::ui::sidebar::SidebarTab;
 
 /// The sidebar command one wheel notch resolves to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,7 +142,7 @@ pub(crate) fn sidebar_scroll_command(
 ///
 /// Observer strips, superweapons, and structure/defense cameos return `None`
 /// so wheel notches over them keep scrolling the build strip.
-pub(super) fn hovered_unit_cameo(
+fn hovered_unit_cameo(
     view: &crate::ui::sidebar::SidebarView,
     rules: &crate::rules::ruleset::RuleSet,
     x: f32,
@@ -219,7 +220,11 @@ pub(crate) fn sidebar_cameo_wheel(
     };
     let queue = local_queue_view(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     );
     let type_iid = local_interned(&match_state.sim_runtime, &type_id);
     let own = preferred_command_owner(&match_state.sim_runtime).and_then(|owner| {
@@ -341,7 +346,11 @@ pub(crate) fn sidebar_cameo_wheel(
         _ => {}
     }
     play_ui_sounds(
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
         process_assets.audio_catalog(),
         &mut audio.sfx_player,
         sounds,
@@ -373,6 +382,424 @@ pub(crate) fn push_local_eva(match_audio: &mut MatchAudioState, event: &str) {
     match_audio.push_local_eva(event);
 }
 
+/// The tab index the unit-tab key (R) selects. With the experimental six
+/// tabs it cycles: the next enabled one of Vehicles (3), Aircraft (4) and
+/// Naval (5) after the current one, `back` (Shift) going the other way, or
+/// the first enabled one from any other tab. Otherwise the unit tab, 3.
+pub(crate) fn unit_tab_cycle_index(
+    match_state: &MatchState,
+    settings: &RetailOptionsProfile,
+    back: bool,
+) -> i32 {
+    const CYCLE: [(SidebarTab, i32); 3] = [
+        (SidebarTab::Vehicle, 3),
+        (SidebarTab::Aircraft, 4),
+        (SidebarTab::Naval, 5),
+    ];
+    if !settings.effective_six_tabs() {
+        return 3;
+    }
+    let projection = &match_state.match_presentation.sidebar_projection.model;
+    let enabled = |tab: SidebarTab| projection.six_tab_has_entries(tab);
+    let current = match_state.match_presentation.active_sidebar_tab;
+    let Some(at) = CYCLE.iter().position(|&(tab, _)| tab == current) else {
+        return CYCLE
+            .iter()
+            .find(|&&(tab, _)| enabled(tab))
+            .map_or(3, |&(_, index)| index);
+    };
+    (1..CYCLE.len())
+        .map(|step| {
+            let i = if back {
+                (at + CYCLE.len() - step) % CYCLE.len()
+            } else {
+                (at + step) % CYCLE.len()
+            };
+            CYCLE[i]
+        })
+        .find(|&(tab, _)| enabled(tab))
+        .map_or(CYCLE[at].1, |(_, index)| index)
+}
+
+/// One `Set{Structure,Defense,Infantry,Unit}TabCommandClass::Execute`
+/// (535D90/535E50/535F10/535FA0).
+///
+/// `StripClass::HasEntries` 6ABAC0 gates the switch: a strip with no retained
+/// entry refuses the command outright, so the active tab does not move — VERA
+/// reaches the same gate through the retained strip that also drives
+/// `SidebarModel::selectable_tab`. Structures and Defense then run
+/// their completed-building tail; a tab that is already active still runs it,
+/// because native only skips the switch, not the tail.
+pub(crate) fn select_sidebar_tab_command(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    index: i32,
+) {
+    if match_state.is_input_locked() {
+        return;
+    }
+    // The experimental six tabs: 3, 4 and 5 are Vehicles, Aircraft and Naval.
+    let tab = if settings.effective_six_tabs() && matches!(index, 3..=5) {
+        let target = match index {
+            3 => SidebarTab::Vehicle,
+            4 => SidebarTab::Aircraft,
+            5 => SidebarTab::Naval,
+            _ => return,
+        };
+        let projection = &match_state.match_presentation.sidebar_projection.model;
+        if !projection.six_tab_has_entries(target) {
+            return;
+        }
+        target
+    } else {
+        let Some(tab) = match_state
+            .match_presentation
+            .sidebar_projection
+            .model
+            .selectable_tab(index)
+        else {
+            return;
+        };
+        tab
+    };
+    match_state.match_presentation.active_sidebar_tab = tab;
+    if matches!(tab, SidebarTab::Building | SidebarTab::Defense) {
+        place_ready_building_for_tab(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
+            tab,
+        );
+    }
+}
+
+/// The tail of the Structures and Defense tab commands: Building7342A0 and
+/// Building7342B0 hand the tab's completed building to
+/// `ObjectClass::FindFactory` 5F5C20 (0,0), with Ares (0,1)
+/// ([`ready_tab_factory`]), and `HouseClass::Begin_Building_Placement`
+/// 4FB840. Native registers exactly one such building per structure tab
+/// (`BuildingClass::SetSidebarTabObject` 734250 by the type's BuildCat),
+/// which is this owner's ready building for that tab. A client module's
+/// `BeginPlacement` (RFC 0001 0.3.0) arms it the same way.
+pub(crate) fn place_ready_building_for_tab(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    _strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    tab: SidebarTab,
+) {
+    let Some(owner_name) = preferred_command_owner(&match_state.sim_runtime) else {
+        return;
+    };
+    let ready_target = {
+        let Some(runtime) = match_state.sim_runtime.runtime() else {
+            return;
+        };
+        let sim = &runtime.simulation;
+        let rules = &runtime.resources.rules;
+        let Some(owner_id) = sim.interner().get(&owner_name) else {
+            return;
+        };
+        match_state
+            .match_presentation
+            .sidebar_projection
+            .model
+            .ready_building_for_tab(sim, owner_id, tab)
+            .and_then(|(type_id, held)| {
+                // Manual_Place4FB840 refuses a null factory; placement start
+                // centres the foundation on it.
+                let builder = ready_tab_factory(sim, rules, held)?;
+                Some((
+                    owner_id,
+                    held,
+                    builder,
+                    sim.interner().resolve(type_id).to_string(),
+                ))
+            })
+    };
+    let Some((owner_id, held, builder, held_type)) = ready_target else {
+        return;
+    };
+    if match_state
+        .input
+        .begin_building_placement(&held_type, held, owner_id)
+    {
+        centre_placement_on_factory(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            settings,
+            builder,
+        );
+        // ManualPlace4FB881 calls UnselectAll48DC90 only on entry.
+        let mut ctx = match_state.selection_ctx(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        queue_selection_snapshot_command(&mut ctx, sounds, Vec::new(), false);
+        let gadgets = &mut match_state.match_presentation.sidebar_gadget_state;
+        gadgets.disable_cursor_modes();
+    }
+}
+
+/// Placement start centres the foundation on the Cell of `factory`, the
+/// product's `ObjectClass::FindFactory` (0, 0) (`0x005F5C20`) that
+/// `HouseClass::Begin_Building_Placement @ 0x004FB840` was handed, at its
+/// Location (`ObjectClass::Get_Cell_Packed @ 0x0041BEA0`, at `0x004FB8FE`).
+fn centre_placement_on_factory(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
+    factory: u64,
+) {
+    use crate::app::input::camera::update_building_placement_preview;
+    use crate::app::match_runtime::sim_tick::FoundationCentre;
+    let Some(cell) = match_state.sim_runtime.runtime().and_then(|runtime| {
+        let sim = &runtime.simulation;
+        let location =
+            crate::sim::movement::ground_pose::object_location(sim.entities().get(factory)?, None);
+        Some((
+            crate::util::lepton::lepton_to_cell_packed(location.x) as u16,
+            crate::util::lepton::lepton_to_cell_packed(location.y) as u16,
+        ))
+    }) else {
+        return;
+    };
+    let (input, world) = match_state.camera_mut();
+    update_building_placement_preview(
+        platform,
+        renderer,
+        &frontend.screen,
+        input,
+        world,
+        rules_source,
+        shell_rules,
+        settings,
+        FoundationCentre::Cell(cell),
+    );
+}
+
+/// Enter placement of `held`, a finished `held_type` building `owner_id`
+/// holds, from `builder`: the ready cameo's arm after its builder search
+/// ([`sidebar_cameo_press`]), which the per-factory bar's ready tile takes
+/// too ([`place_ready_at_factory`]).
+fn begin_ready_placement(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    _strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    held_type: &str,
+    held: u64,
+    owner_id: crate::sim::intern::InternedId,
+    builder: u64,
+) {
+    // ManualPlace4FB852 refuses while any building placement is pending.
+    if match_state
+        .input
+        .begin_building_placement(held_type, held, owner_id)
+    {
+        centre_placement_on_factory(
+            platform,
+            renderer,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            settings,
+            builder,
+        );
+        // ManualPlace4FB881 calls UnselectAll48DC90 only on entry.
+        // This existing owner clears immediate selection/follow and
+        // schedules the authoritative membership commit. A clear has
+        // no additions, so its effects do not depend on cursor mode.
+        let mut ctx = match_state.selection_ctx(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        queue_selection_snapshot_command(&mut ctx, sounds, Vec::new(), false);
+        let gadgets = &mut match_state.match_presentation.sidebar_gadget_state;
+        gadgets.disable_cursor_modes();
+    }
+}
+
+/// VERA `PerFactoryQueues=yes`: a click on the bottom bar's ready tile places
+/// the building `yard` holds in its `category` slot, as a click on its ready
+/// cameo does. Nothing happens where that cameo's builder search finds no
+/// builder.
+fn place_ready_at_factory(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    yard: u64,
+    category: crate::sim::production::ProductionCategory,
+) {
+    let target = preferred_command_owner(&match_state.sim_runtime).and_then(|owner| {
+        let runtime = match_state.sim_runtime.runtime()?;
+        let sim = &runtime.simulation;
+        let rules = &runtime.resources.rules;
+        let owner_id = sim.interner().get(&owner)?;
+        let view = sim
+            .production()
+            .factories()
+            .player_building_view(yard, category)?;
+        let object = view.complete_object()?;
+        let held = object.entity_id?;
+        let builder = crate::sim::production::ready_cameo_factory(sim, rules, held).flatten()?;
+        Some((
+            owner_id,
+            held,
+            sim.interner().resolve(object.type_id).to_string(),
+            builder,
+        ))
+    });
+    if let Some((owner_id, held, held_type, builder)) = target {
+        begin_ready_placement(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            match_state,
+            rules_source,
+            shell_rules,
+            strings,
+            sounds,
+            settings,
+            &held_type,
+            held,
+            owner_id,
+            builder,
+        );
+    }
+}
+
+/// VERA `PerFactoryQueues=yes`: a click on the bottom production bar changes
+/// the map selection, the only owner of what the bar shows, centres the
+/// camera on a factory, or places a ready structure from its yard.
+pub(crate) fn per_factory_bar_action(
+    platform: &PlatformState,
+    renderer: &mut RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    action: crate::ui::per_factory::BarAction,
+) {
+    use crate::ui::per_factory::BarAction;
+    let select = |clear: bool, deselect: Vec<u64>, select: Vec<u64>| SelectionMutation {
+        clear,
+        deselect,
+        select,
+    };
+    let (mutation, jump) = match action {
+        BarAction::BackToAll(factories) => (select(false, factories, Vec::new()), false),
+        BarAction::SelectOnly(building) => (select(true, Vec::new(), vec![building]), false),
+        BarAction::Add(building) => (select(false, Vec::new(), vec![building]), false),
+        BarAction::Deselect(building) => (select(false, vec![building], Vec::new()), false),
+        BarAction::Jump(building) => (select(true, Vec::new(), vec![building]), true),
+        BarAction::Place(yard, category) => {
+            place_ready_at_factory(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                match_state,
+                rules_source,
+                shell_rules,
+                strings,
+                sounds,
+                settings,
+                yard,
+                category,
+            );
+            return;
+        }
+    };
+    let mut ctx = match_state.selection_ctx(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        rules_source,
+        shell_rules,
+        settings,
+    );
+    apply_selection_mutation(
+        &mut ctx,
+        sounds,
+        mutation,
+        ORDINARY_SELECTION_VOICE_POLICY,
+    );
+    // A double click: the CenterView move onto the one factory now selected.
+    if jump {
+        let (input, world) = match_state.camera_mut();
+        crate::app::input::camera::center_view_on_selection(
+            platform,
+            renderer,
+            &frontend.screen,
+            input,
+            world,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+    }
+}
+
 /// A press on a build cameo: `SelectClass::Action @ 0x006AAD00`'s decision
 /// (`sidebar_eva::cameo_click`) against the local player's queue, then its
 /// `GUIBuildSound`, EVA line and event.
@@ -384,7 +811,7 @@ pub(crate) fn push_local_eva(match_audio: &mut MatchAudioState, event: &str) {
 /// sound and the EVA line are spoken once per click regardless of the repeat.
 /// When Ares plays in the game (`RuleSet::ares`) Shift repeats without the
 /// option, five copies ([`sidebar_eva::produce_copies`]).
-fn sidebar_cameo_press(
+pub(crate) fn sidebar_cameo_press(
     platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
@@ -400,16 +827,22 @@ fn sidebar_cameo_press(
     at_build_limit: bool,
     shift: bool,
 ) {
-    let Some(category) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-            .and_then(|rules| rules.object(type_id))
-            .map(crate::sim::production::category_for_object)
-    else {
+    let Some(category) = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    )
+    .and_then(|rules| rules.object(type_id))
+    .map(crate::sim::production::category_for_object) else {
         return;
     };
     let queue = local_queue_view(
         match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     );
     let type_iid = local_interned(&match_state.sim_runtime, type_id);
     let per_factory_queues = crate::app::input::per_factory::is_enabled(&match_state.sim_runtime);
@@ -478,9 +911,12 @@ fn sidebar_cameo_press(
     let own_for_repeat = linked_factory.map(|(status, _)| status);
     // The scenario's rules, as the simulation reads them, not the Options
     // box: a change there waits for the next scenario.
-    let building_production_queue =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-            .is_some_and(|rules| rules.general.building_production_queue);
+    let building_production_queue = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    )
+    .is_some_and(|rules| rules.general.building_production_queue);
     // VERA `PerFactoryQueues=yes`: a structure click stays allowed while a
     // Construction Yard in the order's scope is idle.
     let per_factory_has_idle_structure =
@@ -526,7 +962,7 @@ fn sidebar_cameo_press(
     let ctrl_repeat = vera_keys
         && press == sidebar_eva::CameoPress::Left
         && is_ctrl_held(&match_state.input)
-        && super::build_repeat::repeats(category);
+        && crate::app::input::build_repeat::repeats(category);
     // VERA `PerFactoryQueues=yes`: a repeat keeps the scope selected now.
     let repeat_scope = crate::app::input::per_factory::scoped_orders(&match_state.sim_runtime)
         .then(|| {
@@ -820,7 +1256,7 @@ fn sidebar_cameo_press(
                 }
                 return;
             }
-            super::begin_ready_placement(
+            begin_ready_placement(
                 platform,
                 renderer,
                 diag,
@@ -840,262 +1276,514 @@ fn sidebar_cameo_press(
     }
 }
 
-pub(crate) fn apply_sidebar_action(
-    platform: &mut PlatformState,
-    config: &crate::app::config::Config,
+/// A superweapon cameo press. Phobos's `FireTacticalSW` keys call
+/// `LaunchSuper` without the `GUIBuildSound` its button's `Action` plays, so
+/// they pass `gui_sound: false`.
+pub(crate) fn press_super_weapon(
+    platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
+    frontend: &FrontendState,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
     strings: &Strings,
-    audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
-    settings: &mut RetailOptionsProfile,
-    action: SidebarAction,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    section: &str,
+    right: bool,
+    gui_sound: bool,
 ) {
-    apply_sidebar_action_inner(
+    press_super_weapon_slot(
         platform,
-        config,
         renderer,
         diag,
-        shell_art,
         frontend,
-        dialogs,
-        shell_layout,
         match_state,
         rules_source,
         shell_rules,
-        process_assets,
         strings,
-        audio,
-        persistence,
+        sounds,
         settings,
-        action,
-    );
-    super::commands::reconcile_paid_super_weapon_cursor(
-        &match_state.input,
-        &mut match_state.sim_runtime,
-        &match_state.match_diagnostics,
-        match_state.live_network.as_ref(),
+        section,
+        None,
+        right,
+        gui_sound,
     );
 }
 
-fn apply_sidebar_action_inner(
-    platform: &mut PlatformState,
-    config: &crate::app::config::Config,
+/// A superweapon cameo press optionally scoped to a specific silo building id
+/// (used by the experimental Left Support Powers bar's 1-building-1-slot grid).
+pub(crate) fn press_super_weapon_slot(
+    platform: &PlatformState,
     renderer: &RendererState,
     diag: &DiagnosticsState,
-    shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
-    dialogs: &mut DialogController,
-    shell_layout: &ShellLayout,
+    frontend: &FrontendState,
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    process_assets: &ProcessAssets,
     strings: &Strings,
-    audio: &mut AppAudioRuntime,
-    persistence: &PersistenceState,
-    settings: &mut RetailOptionsProfile,
-    action: SidebarAction,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    section: &str,
+    building_id: Option<u64>,
+    right: bool,
+    gui_sound: bool,
 ) {
-    if match_state.is_input_locked() {
-        return;
+    let ares = crate::app::shell_rules::active_rules(
+        rules_source,
+        shell_rules,
+        match_state.sim_runtime.rules(),
+    )
+    .is_some_and(crate::rules::ruleset::RuleSet::ares_form);
+    let selection = (|| {
+        let runtime = match_state.sim_runtime.runtime()?;
+        let sim = &runtime.simulation;
+        let rules = &runtime.resources.rules;
+        let owner = sim.control_projection().local_command_house()?;
+        let type_id = sim.interner().get(section)?;
+        let mut view = crate::sim::superweapon::superweapon_views_for_owner(sim, rules, &owner)
+            .into_iter()
+            .find(|view| view.type_id == type_id)?;
+        if !right {
+            mask_view_for_silo(&mut view, building_id, ares);
+        }
+        Some((view, rules.super_weapon(section)?.action.clone()))
+    })();
+    let click = crate::app::input::superweapon_cameo::press(
+        &mut match_state.input,
+        &mut match_state.match_presentation.sidebar_gadget_state,
+        selection.as_ref().map(|(view, _)| view),
+        selection.as_ref().and_then(|(_, action)| action.as_deref()),
+        right,
+    );
+    if gui_sound && click.gui_sound() {
+        sounds.push(UiSound::GuiBuild);
     }
-    match action {
-        SidebarAction::None => {}
-        // `RadarClass::AI @ 0x00653850`: input 0x80F3 (OPTBTN) writes
-        // in-scenario state 1, the options menu; 0x80F2 (DIPLOBTN) goes
-        // through the diplomacy owner's state 8/9 choice.
-        SidebarAction::OpenPauseMenu => open_pause_menu(
-            platform,
-            config,
-            renderer,
-            shell_art,
-            frontend,
-            dialogs,
-            shell_layout,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
-            strings,
-            audio,
-            persistence,
-            settings,
-        ),
-        SidebarAction::OpenDiplomacy => crate::app::input::diplomacy::open(
-            platform,
-            config,
-            renderer,
-            shell_art,
-            frontend,
-            dialogs,
-            shell_layout,
-            match_state,
-            rules_source,
-            shell_rules,
-            process_assets,
-            strings,
-            audio,
-            persistence,
-            settings,
-            crate::app::input::diplomacy::DiplomacyRequest::SidebarButton,
-        ),
-        SidebarAction::SelectTab(tab) => {
-            // Retained strips own their rows; changing tabs only selects a strip.
-            match_state.match_presentation.active_sidebar_tab = tab;
+    match click {
+        crate::app::input::superweapon_cameo::SuperWeaponClick::Refused
+            if selection.as_ref().is_some_and(|(view, _)| {
+                if ares {
+                    view.ares_refusal
+                        == Some(crate::sim::superweapon::AresCameoRefusal::InsufficientFunds)
+                } else {
+                    view.can_fire && !view.can_afford
+                }
+            }) =>
+        {
+            let cue = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            )
+            .and_then(|rules| {
+                rules
+                    .super_weapon(section)
+                    .map(|sw| crate::sim::superweapon::financial_type(rules, sw))
+            })
+            .and_then(|sw| sw.insufficient_funds_eva.clone());
+            if let Some(cue) = cue {
+                push_local_eva(&mut match_state.match_audio, &cue);
+            }
         }
-        SidebarAction::CameoPress {
-            type_id,
-            right,
-            shift,
-            at_build_limit,
-        } => {
-            let press = if right {
-                sidebar_eva::CameoPress::Right { shift }
-            } else {
-                sidebar_eva::CameoPress::Left
-            };
-            let mut sounds = UiSounds::default();
-            sidebar_cameo_press(
+        crate::app::input::superweapon_cameo::SuperWeaponClick::Target => {
+            match_state
+                .input
+                .armed_super_weapon_building
+                .arm(section, building_id);
+            let mut ctx = match_state.selection_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                &mut sounds,
                 settings,
-                &type_id,
-                press,
-                at_build_limit,
-                shift,
             );
-            play_ui_sounds(
+            queue_selection_snapshot_command(&mut ctx, sounds, Vec::new(), false);
+            // When the Rules were read the Ares way (`RuleSet::ares_form`),
+            // Ares 10034D60 (hook 6AAF9D) plays the type's EVA.SelectTarget,
+            // whose constructor default is the stock literal.
+            let cue = if ares {
                 crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
-                process_assets.audio_catalog(),
-                &mut audio.sfx_player,
-                sounds,
-            );
-        }
-        SidebarAction::SuperWeaponPress { section, right } => {
-            let mut sounds = UiSounds::default();
-            press_super_weapon(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
-                &mut sounds,
-                settings,
-                &section,
-                right,
-                true,
-            );
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
-                process_assets.audio_catalog(),
-                &mut audio.sfx_player,
-                sounds,
-            );
-        }
-        SidebarAction::ToggleRepairMode | SidebarAction::ToggleSellMode => {
-            use crate::ui::sidebar::gadget_flash::SelectionMode;
-            let mode = if matches!(action, SidebarAction::ToggleRepairMode) {
-                SelectionMode::Repair
-            } else {
-                SelectionMode::Sell
-            };
-            let has_building = match_state
-                .sim_runtime
-                .runtime()
-                .is_some_and(|runtime| local_has_manageable_building(&runtime.simulation));
-            let placement_armed = match_state.input.armed_building_type().is_some();
-            if match_state
-                .match_presentation
-                .sidebar_gadget_state
-                .toggle_selection_mode(mode, placement_armed, i32::from(has_building))
-            {
-                // NPatch (NPExt item 89, #2940): either selection-mode toggle
-                // also drops the bare Super pointer.
-                if crate::app::shell_rules::active_rules(
                     rules_source,
                     shell_rules,
                     match_state.sim_runtime.rules(),
                 )
-                .is_some_and(|rules| rules.npatch_fixes())
-                    && match_state.input.armed_super_weapon_type().is_some()
-                {
-                    match_state.input.targeting_mode = None;
-                    match_state.input.building_placement_preview = None;
-                }
-                let mut sounds = UiSounds::default();
-                let mut ctx = match_state.selection_ctx(
+                .and_then(|rules| rules.super_weapon(section))
+                .and_then(|sw| sw.select_target_eva.clone())
+            } else {
+                Some(sidebar_eva::EVA_SELECT_TARGET.to_owned())
+            };
+            if let Some(cue) = cue {
+                push_local_eva(&mut match_state.match_audio, &cue);
+            }
+        }
+        crate::app::input::superweapon_cameo::SuperWeaponClick::Launch(sw_type_id) => {
+            match_state.input.armed_super_weapon_building.clear();
+            if let Some(owner) = preferred_command_owner(&match_state.sim_runtime) {
+                crate::app::input::commands::queue_super_weapon_click_from_building(
+                    &mut match_state.sim_runtime,
+                    &match_state.match_diagnostics,
+                    match_state.live_network.as_ref(),
+                    &owner,
+                    sw_type_id,
+                    building_id,
+                    (0, 0),
+                );
+            }
+        }
+        _ => {
+            if right {
+                match_state.input.armed_super_weapon_building.clear();
+            }
+        }
+    }
+    if ares
+        && click == crate::app::input::superweapon_cameo::SuperWeaponClick::Refused
+        && let Some(refusal) = selection.as_ref().and_then(|(view, _)| view.ares_refusal)
+    {
+        // 10034DA0: CanFire's refusal plays EVA.Impatient (default -1).
+        if refusal == crate::sim::superweapon::AresCameoRefusal::NotReady
+            && let Some(cue) = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            )
+            .and_then(|rules| rules.super_weapon(section))
+            .and_then(|sw| sw.impatient_eva.clone())
+        {
+            push_local_eva(&mut match_state.match_audio, &cue);
+        }
+        let mut ctx = match_state.message_ctx(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        crate::app::input::messages::post_ares_superweapon_refusal(
+            &mut ctx,
+            strings,
+            sounds,
+            section,
+            refusal,
+        );
+    }
+}
+
+/// Handle pointer button press/release over the experimental Left Support
+/// Powers & Superweapons sidebar. Returns `true` when the event was consumed
+/// so it never falls through to the battlefield.
+pub(crate) fn handle_left_sw_bar_pointer(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    process_assets: &ProcessAssets,
+    strings: &Strings,
+    sfx_player: &mut Option<crate::audio::sfx::SfxPlayer>,
+    settings: &RetailOptionsProfile,
+    button: MouseButton,
+    pressed: bool,
+) -> bool {
+    if !pressed
+        || platform.capture.map_picture()
+        || platform.capture.running()
+        || !settings.effective_left_sw_bar()
+        || match_state
+            .match_presentation
+            .sidebar_projection
+            .view()
+            .is_none()
+    {
+        return false;
+    }
+    let x = match_state.input.cursor_x;
+    let y = match_state.input.cursor_y;
+    let Some(hit) = match_state.match_presentation.left_sw_bar.hit_test(x, y) else {
+        return false;
+    };
+    let mut sounds = UiSounds::default();
+    match hit {
+        crate::ui::left_sw_bar::LeftSwBarHit::ToggleCollapse => {
+            if button == MouseButton::Left {
+                match_state.match_presentation.left_sw_bar.toggle_expanded();
+                sounds.push(UiSound::GuiMainButton);
+            }
+        }
+        crate::ui::left_sw_bar::LeftSwBarHit::ClickSlot { slot_index } => {
+            let slot_target = match_state
+                .match_presentation
+                .left_sw_bar
+                .entry(slot_index)
+                .map(|entry| (entry.type_id.clone(), entry.building_id));
+            if let Some((section, building_id)) = slot_target
+                && matches!(button, MouseButton::Left | MouseButton::Right)
+            {
+                let right = button == MouseButton::Right;
+                press_super_weapon_slot(
                     platform,
                     renderer,
                     diag,
                     frontend,
+                    match_state,
                     rules_source,
                     shell_rules,
+                    strings,
+                    &mut sounds,
                     settings,
-                );
-                queue_selection_snapshot_command(&mut ctx, &mut sounds, Vec::new(), false);
-                play_ui_sounds(
-                    crate::app::shell_rules::active_rules(
-                        rules_source,
-                        shell_rules,
-                        match_state.sim_runtime.rules(),
-                    ),
-                    process_assets.audio_catalog(),
-                    &mut audio.sfx_player,
-                    sounds,
+                    &section,
+                    if right { None } else { building_id },
+                    right,
+                    true,
                 );
             }
         }
-        SidebarAction::Deploy => {
-            let mut sounds = UiSounds::default();
-            let (input, match_audio, mut bus) = match_state.input_command_bus(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                rules_source,
-                shell_rules,
-                settings,
+        crate::ui::left_sw_bar::LeftSwBarHit::PanelBackground => {}
+    }
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
+        process_assets.audio_catalog(),
+        sfx_player,
+        sounds,
+    );
+    true
+}
+
+#[cfg(all(test, tests_app_presentation))]
+mod wheel_tests {
+    use super::{WheelAction, hovered_unit_cameo, wheel_action, wheel_notch};
+
+    /// One notch is one row, whichever way it turns and however large the OS
+    /// reports the delta. gamemd tests only the sign of the wheel delta and then
+    /// executes a command that moves the strip by exactly one.
+    #[test]
+    fn magnitude_never_scales_the_step() {
+        for up in [0.5_f32, 1.0, 3.0, 120.0] {
+            assert_eq!(wheel_action(up), WheelAction::SidebarUp, "delta {up}");
+        }
+        for down in [-0.5_f32, -1.0, -3.0, -120.0] {
+            assert_eq!(wheel_action(down), WheelAction::SidebarDown, "delta {down}");
+        }
+    }
+
+    /// The native sign test maps zero to up; the Winit adapter filters
+    /// zero-motion events before that mapping.
+    #[test]
+    fn native_sign_test_maps_zero_to_up() {
+        assert_eq!(wheel_action(0.0), WheelAction::SidebarUp);
+    }
+
+    #[test]
+    fn zero_motion_events_issue_no_command() {
+        assert_eq!(wheel_notch(0.0), None);
+        assert_eq!(wheel_notch(-0.0), None);
+        assert_eq!(wheel_notch(-1.0), Some(WheelAction::SidebarDown));
+    }
+
+    #[test]
+    fn hovered_unit_cameo_matches_mobile_units_only() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::object_type::ObjectCategory;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::intern::StringInterner;
+        use crate::sim::production::{BuildOption, ProductionCategory};
+        use crate::ui::sidebar::cameo_order::CameoStrips;
+        use crate::ui::sidebar::{
+            ObserverEntry, SidebarChromeLayoutSpec, SidebarFrame, SidebarTab,
+            build_sidebar_view_with_spec, gadget_flash::SidebarGadgetState,
+        };
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "[BuildingTypes]\n0=GAPOWR\n1=GAPILL\n\
+             [InfantryTypes]\n0=E1\n\
+             [VehicleTypes]\n0=MTNK\n1=DEST\n\
+             [AircraftTypes]\n0=ORCA\n\
+             [GAPOWR]\nCost=800\nBuildCat=Power\n\
+             [GAPILL]\nCost=500\nBuildCat=Combat\n\
+             [E1]\nCost=200\n\
+             [MTNK]\nCost=700\n\
+             [DEST]\nCost=1000\nNaval=yes\n\
+             [ORCA]\nCost=1200\n",
+        ))
+        .expect("parse minimal rules");
+
+        let mut interner = StringInterner::new();
+        let make_option = |interner: &mut StringInterner,
+                           type_id: &str,
+                           object_category: ObjectCategory,
+                           queue_category: ProductionCategory,
+                           at_build_limit: bool| {
+            BuildOption {
+                type_id: interner.intern(type_id),
+                cost: 100,
+                object_category,
+                queue_category,
+                enabled: true,
+                at_build_limit,
+                reason: None,
+            }
+        };
+
+        let unit_options = [
+            make_option(
+                &mut interner,
+                "E1",
+                ObjectCategory::Infantry,
+                ProductionCategory::Infantry,
+                false,
+            ),
+            make_option(
+                &mut interner,
+                "MTNK",
+                ObjectCategory::Vehicle,
+                ProductionCategory::Vehicle,
+                false,
+            ),
+            make_option(
+                &mut interner,
+                "DEST",
+                ObjectCategory::Vehicle,
+                ProductionCategory::Ship,
+                true,
+            ),
+            make_option(
+                &mut interner,
+                "ORCA",
+                ObjectCategory::Aircraft,
+                ProductionCategory::Aircraft,
+                false,
+            ),
+        ];
+        let structure_options = [
+            make_option(
+                &mut interner,
+                "GAPOWR",
+                ObjectCategory::Building,
+                ProductionCategory::Building,
+                false,
+            ),
+            make_option(
+                &mut interner,
+                "GAPILL",
+                ObjectCategory::Building,
+                ProductionCategory::Defense,
+                false,
+            ),
+        ];
+        let gadget = SidebarGadgetState::default();
+        let make_view = |tab: SidebarTab, options: &[BuildOption]| {
+            let cameos = CameoStrips::layout_fixture(options, &[], &[]);
+            build_sidebar_view_with_spec(
+                SidebarChromeLayoutSpec::stock(),
+                SidebarFrame::native(1024, 768),
+                tab,
+                5000,
+                100,
+                0,
+                None,
+                &[],
+                options,
+                &[],
+                None,
+                Some(&interner),
+                &[],
+                &gadget,
+                None,
+                None,
+                None,
+                None,
+                [None; 2],
+                &cameos,
+            )
+        };
+        for (tab, expected_id, expected_cat, expected_limit) in [
+            (
+                SidebarTab::Infantry,
+                "E1",
+                ProductionCategory::Infantry,
+                false,
+            ),
+            (
+                SidebarTab::Vehicle,
+                "MTNK",
+                ProductionCategory::Vehicle,
+                false,
+            ),
+            (SidebarTab::Vehicle, "DEST", ProductionCategory::Ship, true),
+            (
+                SidebarTab::Vehicle,
+                "ORCA",
+                ProductionCategory::Aircraft,
+                false,
+            ),
+        ] {
+            let mut view = make_view(tab, &unit_options);
+            let item = view
+                .items
+                .iter_mut()
+                .find(|item| item.type_id == expected_id)
+                .expect("unit cameo visible");
+            item.at_build_limit = expected_limit;
+            let cx = item.rect.x + item.rect.w * 0.5;
+            let cy = item.rect.y + item.rect.h * 0.5;
+
+            assert_eq!(
+                hovered_unit_cameo(&view, &rules, cx, cy),
+                Some((expected_id.to_string(), expected_cat, expected_limit)),
+                "mobile cameo {expected_id} should match"
             );
-            queue_deploy_undeploy_for_selected(input, &mut bus, match_audio, strings, &mut sounds);
-            play_ui_sounds(
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
-                process_assets.audio_catalog(),
-                &mut audio.sfx_player,
-                sounds,
+            // Outside cameo rect falls back to strip scrolling.
+            assert_eq!(hovered_unit_cameo(&view, &rules, 0.0, 0.0), None);
+
+            // Observer strip suppresses cameo wheel queuing.
+            view.observer = Some(vec![ObserverEntry {
+                origin: [0.0, 0.0],
+                side: 0,
+                country: 0,
+                name: "Obs".to_string(),
+                rgb: [255, 255, 255],
+                lines: Vec::new(),
+            }]);
+            assert_eq!(hovered_unit_cameo(&view, &rules, cx, cy), None);
+        }
+
+        // Building, Defense, and Superweapon cameos return None so strip scrolling still works.
+        for (tab, type_id) in [
+            (SidebarTab::Building, "GAPOWR"),
+            (SidebarTab::Defense, "GAPILL"),
+        ] {
+            let mut view = make_view(tab, &structure_options);
+            let idx = view
+                .items
+                .iter()
+                .position(|item| item.type_id == type_id)
+                .expect("structure cameo visible");
+            let rect = view.items[idx].rect;
+            let cx = rect.x + rect.w * 0.5;
+            let cy = rect.y + rect.h * 0.5;
+            assert_eq!(
+                hovered_unit_cameo(&view, &rules, cx, cy),
+                None,
+                "structure cameo {type_id} should keep strip scrolling"
+            );
+
+            view.items[idx].is_superweapon = true;
+            assert_eq!(
+                hovered_unit_cameo(&view, &rules, cx, cy),
+                None,
+                "superweapon cameo should keep strip scrolling"
             );
         }
     }
 }
-
-pub(in crate::app::input) use crate::app::match_runtime::tactical_queries::local_has_manageable_building;
