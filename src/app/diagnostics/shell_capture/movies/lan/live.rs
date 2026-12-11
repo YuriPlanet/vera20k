@@ -11,60 +11,87 @@ use crate::sim::replay::ReplayLog;
 /// VERA room lists only who is in it, so a row's place there is not its
 /// index; the search starts from the first page.
 fn setup_control_at_row(
-    state: &mut AppState,
+    host: &mut dyn ShellCaptureHost,
     column: SetupColumn,
     row: usize,
 ) -> Result<Option<u16>> {
     use crate::ui::multiplayer_setup::{NEXT_ROWS, PREVIOUS_ROWS, VISIBLE_SETUP_ROWS};
     let pages = crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT / VISIBLE_SETUP_ROWS + 1;
     for _ in 0..pages {
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        if setup::view(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
-            rules,
-            &state.process_assets,
-            &state.strings,
-        )
-        .context("setup view")?
-        .first_row
-            == 0
-        {
+        let at_first = {
+            let owners = host.owners();
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    owners.frontend.chrome.shell_route(),
+                    owners.frontend.chrome.screen(),
+                ),
+                owners.shell_rules,
+                owners.match_state.sim_runtime.rules(),
+            );
+            setup::view(
+                owners.renderer,
+                &owners.frontend.setup_view_ctx(
+                    owners.match_state.session,
+                    owners.match_state.session_mode(),
+                ),
+                owners.dialogs,
+                owners.shell_layout,
+                owners.maps,
+                rules,
+                owners.process_assets,
+                owners.strings,
+            )
+            .context("setup view")?
+            .first_row
+                == 0
+        };
+        if at_first {
             break;
         }
-        setup_button(state, PREVIOUS_ROWS)?;
+        setup_button(host, PREVIOUS_ROWS)?;
     }
     for _ in 0..pages {
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        let view = setup::view(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
-            rules,
-            &state.process_assets,
-            &state.strings,
-        )
-        .context("setup view")?;
-        if let Some(combo) = view.combos.iter().find(|combo| {
-            combo.row as usize == row
-                && combo.visible
-                && SetupColumn::decode(combo.id).is_some_and(|(candidate, _)| candidate == column)
-        }) {
-            return Ok(Some(combo.id));
+        let outcome = {
+            let owners = host.owners();
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    owners.frontend.chrome.shell_route(),
+                    owners.frontend.chrome.screen(),
+                ),
+                owners.shell_rules,
+                owners.match_state.sim_runtime.rules(),
+            );
+            let view = setup::view(
+                owners.renderer,
+                &owners.frontend.setup_view_ctx(
+                    owners.match_state.session,
+                    owners.match_state.session_mode(),
+                ),
+                owners.dialogs,
+                owners.shell_layout,
+                owners.maps,
+                rules,
+                owners.process_assets,
+                owners.strings,
+            )
+            .context("setup view")?;
+            if let Some(combo) = view.combos.iter().find(|combo| {
+                combo.row as usize == row
+                    && combo.visible
+                    && SetupColumn::decode(combo.id)
+                        .is_some_and(|(candidate, _)| candidate == column)
+            }) {
+                Some(Some(combo.id))
+            } else if view.first_row + view.page_len >= view.row_count {
+                Some(None)
+            } else {
+                None
+            }
+        };
+        if let Some(found) = outcome {
+            return Ok(found);
         }
-        if view.first_row + view.page_len >= view.row_count {
-            return Ok(None);
-        }
-        setup_button(state, NEXT_ROWS)?;
+        setup_button(host, NEXT_ROWS)?;
     }
     anyhow::bail!("setup page navigation did not reach the participant")
 }
@@ -224,7 +251,7 @@ struct AiActivity {
 }
 
 impl AiActivity {
-    fn snapshot(&self, match_state: &MatchState) -> Result<Value> {
+    fn snapshot(&self, match_state: &ShellMatchView<'_>) -> Result<Value> {
         let runtime = match_state
             .sim_runtime
             .runtime()
@@ -264,7 +291,7 @@ impl AiActivity {
         )
     }
 
-    fn observe(&mut self, match_state: &MatchState) -> Result<()> {
+    fn observe(&mut self, match_state: &ShellMatchView<'_>) -> Result<()> {
         let launch = match_state
             .session
             .network_setup()
@@ -559,7 +586,7 @@ impl LiveLanCapture {
         }
     }
 
-    fn select_country(&mut self, state: &mut AppState) -> Result<()> {
+    fn select_country(&mut self, host: &mut dyn ShellCaptureHost) -> Result<()> {
         if (self.battle.is_none()
             && self
                 .config
@@ -569,33 +596,46 @@ impl LiveLanCapture {
         {
             return Ok(());
         }
-        let country = state
-            .process_assets
-            .multiplayer_countries()
-            .position(|(id, _)| id.eq_ignore_ascii_case("Americans"))
-            .context("retail Americans country")?;
-        let row = state
-            .match_state
-            .session
-            .network_setup()
-            .map(|launch| launch.local_player())
-            .and_then(|human| human.raw_slot_index)
-            .context("local setup row")?;
-        let control = setup_control_at_row(state, SetupColumn::Country, usize::from(row))?
+        let (country, row) = {
+            let owners = host.owners();
+            let country = owners
+                .process_assets
+                .multiplayer_countries()
+                .position(|(id, _)| id.eq_ignore_ascii_case("Americans"))
+                .context("retail Americans country")?;
+            let row = owners
+                .match_state
+                .session
+                .network_setup()
+                .map(|launch| launch.local_player())
+                .and_then(|human| human.raw_slot_index)
+                .context("local setup row")?;
+            (country, row)
+        };
+        let control = setup_control_at_row(host, SetupColumn::Country, usize::from(row))?
             .context("visible local country row")?;
         if self.isolation_start().is_some() {
+            let owners = host.owners();
             let rules = crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
-                    state.frontend.chrome.shell_route(),
-                    state.frontend.chrome.screen(),
+                    owners.frontend.chrome.shell_route(),
+                    owners.frontend.chrome.screen(),
                 ),
-                &state.shell_rules,
-                state.match_state.sim_runtime.rules(),
+                owners.shell_rules,
+                owners.match_state.sim_runtime.rules(),
             );
-            let view = setup::view(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
+            let view = setup::view(
+                owners.renderer,
+                &owners.frontend.setup_view_ctx(
+                    owners.match_state.session,
+                    owners.match_state.session_mode(),
+                ),
+                owners.dialogs,
+                owners.shell_layout,
+                owners.maps,
                 rules,
-                &state.process_assets,
-                &state.strings,
+                owners.process_assets,
+                owners.strings,
             )
             .context("isolation setup choices")?;
             let choices = &view.combo(control).context("local Country combo")?.choices;
@@ -603,21 +643,21 @@ impl LiveLanCapture {
                 "countries":choices.iter().filter(|choice| choice.value >= 0)
                     .map(|choice| json!({"value":choice.value,"text":choice.text}))
                     .collect::<Vec<_>>(),
-                "colors":crate::app::shell_rules::lobby_colors(crate::app::shell_rules::active_rules(crate::app::shell_rules::RulesSource::of(state.frontend.chrome.shell_route(), state.frontend.chrome.screen()), &state.shell_rules, state.match_state.sim_runtime.rules())),
+                "colors":crate::app::shell_rules::lobby_colors(rules),
             }));
         }
-        crate::app::online_driver::setup::apply_action(
-            state,
+        entry::setup_apply_action(
+            host,
             SetupAction::Select {
                 control,
                 value: i32::try_from(country)?,
             },
         );
         if let Some(color) = self.isolation_start() {
-            let control = setup_control_at_row(state, SetupColumn::Color, usize::from(row))?
+            let control = setup_control_at_row(host, SetupColumn::Color, usize::from(row))?
                 .context("visible local Color combo")?;
-            crate::app::online_driver::setup::apply_action(
-                state,
+            entry::setup_apply_action(
+                host,
                 SetupAction::Select {
                     control,
                     value: i32::from(color),
@@ -675,7 +715,7 @@ impl LiveLanCapture {
     /// In setup the guest picks Observer in its Side list: VERA's room
     /// moves it to the open spectator row. Then it picks a side, or in a room
     /// with teams presses a team's Join, and the room seats it again.
-    fn switch_sides(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
+    fn switch_sides(&mut self, host: &mut dyn ShellCaptureHost, frame: u32) -> Result<()> {
         if self.target != LanTarget::LiveGuest
             || self
                 .config
@@ -684,7 +724,8 @@ impl LiveLanCapture {
         {
             return Ok(());
         }
-        let Some(local) = state
+        let Some(local) = host
+            .owners()
             .match_state
             .session
             .network_setup()
@@ -704,33 +745,40 @@ impl LiveLanCapture {
             }
             _ => return Ok(()),
         }
-        let control = setup_control_at_row(state, SetupColumn::Country, usize::from(row))?
+        let control = setup_control_at_row(host, SetupColumn::Country, usize::from(row))?
             .context("visible local Side list")?;
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        let view = setup::view(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
-            rules,
-            &state.process_assets,
-            &state.strings,
-        )
-        .context("Side list view")?;
-        let value = view
-            .combo(control)
-            .context("local Side list")?
-            .choices
-            .iter()
-            .map(|item| item.value)
-            .find(|value| (*value == -3) != local.is_observer())
-            .filter(|_| view.enabled(control));
-        let Some(value) = value else {
-            // A spectator's Side list in a room with teams offers only
-            // Observer; it plays again through a team header's Join.
+        let (value, join) = {
+            let owners = host.owners();
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    owners.frontend.chrome.shell_route(),
+                    owners.frontend.chrome.screen(),
+                ),
+                owners.shell_rules,
+                owners.match_state.sim_runtime.rules(),
+            );
+            let view = setup::view(
+                owners.renderer,
+                &owners.frontend.setup_view_ctx(
+                    owners.match_state.session,
+                    owners.match_state.session_mode(),
+                ),
+                owners.dialogs,
+                owners.shell_layout,
+                owners.maps,
+                rules,
+                owners.process_assets,
+                owners.strings,
+            )
+            .context("Side list view")?;
+            let value = view
+                .combo(control)
+                .context("local Side list")?
+                .choices
+                .iter()
+                .map(|item| item.value)
+                .find(|value| (*value == -3) != local.is_observer())
+                .filter(|_| view.enabled(control));
             let join = view.headers.iter().position(|header| {
                 header.as_ref().is_some_and(|header| {
                     matches!(
@@ -741,11 +789,16 @@ impl LiveLanCapture {
                         && header.join_enabled
                 })
             });
+            (value, join)
+        };
+        let Some(value) = value else {
+            // A spectator's Side list in a room with teams offers only
+            // Observer; it plays again through a team header's Join.
             if local.is_observer()
                 && let Some(page_row) = join
             {
                 let control = crate::ui::multiplayer_setup::team_join(page_row);
-                crate::app::online_driver::setup::apply_action(state, SetupAction::Join { control });
+                entry::setup_apply_action(host, SetupAction::Join { control });
                 self.sides += 1;
                 self.event(
                     frame,
@@ -754,7 +807,7 @@ impl LiveLanCapture {
             }
             return Ok(());
         };
-        crate::app::online_driver::setup::apply_action(state, SetupAction::Select { control, value });
+        entry::setup_apply_action(host, SetupAction::Select { control, value });
         self.sides += 1;
         self.event(
             frame,
@@ -793,55 +846,66 @@ impl LiveLanCapture {
     /// Select an authored waypoint through the local human's visible Start
     /// combo. The configured waypoint is never used as a source/raw-row index.
     /// Read the real choice each time: later map selection can reset it to Auto.
-    fn select_start(&mut self, state: &mut AppState, start: Option<u8>) -> Result<bool> {
+    fn select_start(&mut self, host: &mut dyn ShellCaptureHost, start: Option<u8>) -> Result<bool> {
         let Some(start) = start else {
             return Ok(false);
         };
-        if self.start_matches(&state.match_state.session, Some(start))
-            || !self.start_selection_admitted(&state.match_state.session)
-        {
-            return Ok(false);
-        }
-        let row = state
-            .match_state
-            .session
-            .network_setup()
-            .and_then(|launch| launch.local_player().raw_slot_index)
-            .context("local start-choice row")?;
-        let control = setup_control_at_row(state, SetupColumn::Start, usize::from(row))?
+        let row = {
+            let owners = host.owners();
+            let session = owners.match_state.session;
+            if self.start_matches(session, Some(start)) || !self.start_selection_admitted(session) {
+                return Ok(false);
+            }
+            session
+                .network_setup()
+                .and_then(|launch| launch.local_player().raw_slot_index)
+                .context("local start-choice row")?
+        };
+        let control = setup_control_at_row(host, SetupColumn::Start, usize::from(row))?
             .context("visible local Start combo")?;
-        let rules = crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.chrome.shell_route(),
-                state.frontend.chrome.screen(),
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        );
-        let view = setup::view(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
-            rules,
-            &state.process_assets,
-            &state.strings,
-        )
-        .context("start-choice view")?;
-        let combo = view.combo(control).context("local Start combo")?;
-        ensure!(
-            view.enabled(control)
-                && combo
-                    .choices
-                    .iter()
-                    .any(|choice| choice.value == i32::from(start)),
-            "configured start is not available through the normal local combo"
-        );
-        crate::app::online_driver::setup::apply_action(
-            state,
+        {
+            let owners = host.owners();
+            let rules = crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    owners.frontend.chrome.shell_route(),
+                    owners.frontend.chrome.screen(),
+                ),
+                owners.shell_rules,
+                owners.match_state.sim_runtime.rules(),
+            );
+            let view = setup::view(
+                owners.renderer,
+                &owners.frontend.setup_view_ctx(
+                    owners.match_state.session,
+                    owners.match_state.session_mode(),
+                ),
+                owners.dialogs,
+                owners.shell_layout,
+                owners.maps,
+                rules,
+                owners.process_assets,
+                owners.strings,
+            )
+            .context("start-choice view")?;
+            let combo = view.combo(control).context("local Start combo")?;
+            ensure!(
+                view.enabled(control)
+                    && combo
+                        .choices
+                        .iter()
+                        .any(|choice| choice.value == i32::from(start)),
+                "configured start is not available through the normal local combo"
+            );
+        }
+        entry::setup_apply_action(
+            host,
             SetupAction::Select {
                 control,
                 value: i32::from(start),
             },
         );
         ensure!(
-            state
+            host.owners()
                 .match_state
                 .session
                 .network_setup()
@@ -890,46 +954,49 @@ impl LiveLanCapture {
 
     pub(super) fn after_present(
         &mut self,
-        state: &mut AppState,
+        host: &mut dyn ShellCaptureHost,
         rendered: PresentedShell,
         frame: u32,
     ) -> Result<()> {
-        if let Some(latency) = self.latency.as_mut() {
-            latency.observe_setup(&state.match_state);
-        }
-        ensure!(
-            state.frontend.main_menu.shell_error().is_none(),
-            "live LAN capture reached shell fallback"
-        );
-        // Only the explicitly armed external desync run accepts checksum CE.
-        // The disappearance runs still require the ordinary connection EA.
-        let expected_checksum = self
-            .failure
-            .as_ref()
-            .is_some_and(|failure| failure.expects_checksum());
-        ensure!(
-            state.match_state.network_failure.is_none() || expected_checksum,
-            "unexpected network failure modal during live capture"
-        );
-        if let Some(runtime) = state.match_state.sim_runtime.runtime() {
+        {
+            let owners = host.owners();
+            if let Some(latency) = self.latency.as_mut() {
+                latency.observe_setup(&owners.match_state);
+            }
             ensure!(
-                runtime.simulation.pending_network_failure().is_none() || expected_checksum,
-                "live LAN checksum failure: {:?}",
-                runtime.simulation.pending_network_failure()
+                owners.frontend.main_menu.shell_error().is_none(),
+                "live LAN capture reached shell fallback"
             );
+            // Only the explicitly armed external desync run accepts checksum CE.
+            // The disappearance runs still require the ordinary connection EA.
+            let expected_checksum = self
+                .failure
+                .as_ref()
+                .is_some_and(|failure| failure.expects_checksum());
             ensure!(
-                runtime.simulation.pending_network_interruption().is_none(),
-                "live LAN interrupted: {:?}",
-                runtime.simulation.pending_network_interruption()
+                owners.match_state.network_failure.is_none() || expected_checksum,
+                "unexpected network failure modal during live capture"
             );
-        }
-        if rendered == PresentedShell::NetworkSetup {
-            self.observe_map_admission(&state.frontend, &state.match_state.session)?;
+            if let Some(runtime) = owners.match_state.sim_runtime.runtime() {
+                ensure!(
+                    runtime.simulation.pending_network_failure().is_none() || expected_checksum,
+                    "live LAN checksum failure: {:?}",
+                    runtime.simulation.pending_network_failure()
+                );
+                ensure!(
+                    runtime.simulation.pending_network_interruption().is_none(),
+                    "live LAN interrupted: {:?}",
+                    runtime.simulation.pending_network_interruption()
+                );
+            }
+            if rendered == PresentedShell::NetworkSetup {
+                self.observe_map_admission(&owners.frontend, owners.match_state.session)?;
+            }
         }
         if let Some(mut rounds) = self.rounds.take() {
             let controls = rounds.controls(self);
             let result = if controls {
-                rounds.after_present(self, state, rendered, frame)
+                rounds.after_present(self, host, rendered, frame)
             } else {
                 Ok(())
             };
@@ -938,109 +1005,117 @@ impl LiveLanCapture {
                 return result;
             }
         }
-        if !self.guest_watched
-            && state
-                .match_state
-                .session
-                .network_setup()
-                .is_some_and(|launch| {
-                    launch
-                        .humans
-                        .iter()
-                        .any(|human| human.name == GUEST_NAME && human.is_observer())
-                })
         {
-            self.guest_watched = true;
-            self.event(frame, "the guest watches from a spectator row");
-        }
-        if frame % 120 == 0 {
-            log::debug!(
-                "live LAN {:?} render {frame}: phase={:?}, screen={:?}, setup={}",
-                self.target,
-                self.phase,
-                state.frontend.chrome.screen(),
-                state
+            let owners = host.owners();
+            if !self.guest_watched
+                && owners
                     .match_state
                     .session
                     .network_setup()
-                    .map_or(0, |launch| launch.humans.len())
-            );
-        }
-        let last_action_frame = self
-            .route
-            .last()
-            .and_then(|event| event["render_frame"].as_u64())
-            .unwrap_or(0) as u32;
-        if frame.saturating_sub(last_action_frame) >= 1000
-            && matches!(self.phase, Phase::GuestSetup | Phase::HostReady)
-            && state
-                .match_state
-                .session
-                .network_setup()
-                .is_none_or(|launch| launch.humans.len() < 2)
-        {
-            let lobby = state.frontend.lan.as_ref();
-            anyhow::bail!(
-                "live LAN admission stalled: phase={:?}, pending={:?}, modal={:?}, lobby={:?}",
-                self.phase,
-                lobby.and_then(|lobby| lobby.pending_game()),
-                lobby.and_then(|lobby| lobby.modal()),
-                lobby.map(|lobby| lobby.lobby())
-            );
+                    .is_some_and(|launch| {
+                        launch
+                            .humans
+                            .iter()
+                            .any(|human| human.name == GUEST_NAME && human.is_observer())
+                    })
+            {
+                self.guest_watched = true;
+                self.event(frame, "the guest watches from a spectator row");
+            }
+            if frame % 120 == 0 {
+                log::debug!(
+                    "live LAN {:?} render {frame}: phase={:?}, screen={:?}, setup={}",
+                    self.target,
+                    self.phase,
+                    owners.frontend.chrome.screen(),
+                    owners
+                        .match_state
+                        .session
+                        .network_setup()
+                        .map_or(0, |launch| launch.humans.len())
+                );
+            }
+            let last_action_frame = self
+                .route
+                .last()
+                .and_then(|event| event["render_frame"].as_u64())
+                .unwrap_or(0) as u32;
+            if frame.saturating_sub(last_action_frame) >= 1000
+                && matches!(self.phase, Phase::GuestSetup | Phase::HostReady)
+                && owners
+                    .match_state
+                    .session
+                    .network_setup()
+                    .is_none_or(|launch| launch.humans.len() < 2)
+            {
+                let lobby = owners.frontend.lan;
+                anyhow::bail!(
+                    "live LAN admission stalled: phase={:?}, pending={:?}, modal={:?}, lobby={:?}",
+                    self.phase,
+                    lobby.and_then(|lobby| lobby.pending_game()),
+                    lobby.and_then(|lobby| lobby.modal()),
+                    lobby.map(|lobby| lobby.lobby())
+                );
+            }
         }
         match self.phase {
             Phase::Main
-                if rendered == PresentedShell::MainMenu
-                    && steady_main_menu_capture_ready_for(
+                if rendered == PresentedShell::MainMenu && {
+                    let owners = host.owners();
+                    steady_main_menu_capture_ready_for(
                         MainMenuCaptureSnapshot::from_state(
-                            &state.platform,
-                            &state.renderer,
-                            &state.shell_art,
-                            &state.frontend,
-                            &state.match_state,
+                            owners.platform,
+                            owners.renderer,
+                            owners.shell_art,
+                            &owners.frontend,
+                            &owners.match_state,
                             crate::app::shell_rules::active_rules(
                                 crate::app::shell_rules::RulesSource::of(
-                                    state.frontend.chrome.shell_route(),
-                                    state.frontend.chrome.screen(),
+                                    owners.frontend.chrome.shell_route(),
+                                    owners.frontend.chrome.screen(),
                                 ),
-                                &state.shell_rules,
-                                state.match_state.sim_runtime.rules(),
+                                owners.shell_rules,
+                                owners.match_state.sim_runtime.rules(),
                             ),
-                            &state.settings,
+                            owners.settings,
                         ),
                         self.latency.is_some(),
-                    )? =>
+                    )?
+                } =>
             {
                 // Hidden-window transcript captures suppress physical LAN.
                 // Live captures install the real owner before normal Network
                 // input opens the shell; it retains sockets through gameplay.
-                LanCapture::isolated_root(&state.process_assets)?;
-                ensure!(
-                    state.match_state.lan_service.is_none(),
-                    "LAN transport was already installed"
-                );
-                let config = self.config.as_ref().expect("LAN transport configuration");
-                let build_version = state.platform.network_build_version().to_owned();
-                let mut service = match config.transport {
-                    LiveLanTransport::ProductionBroadcast => {
-                        crate::app::lan_service::LanService::open(build_version)?
-                    }
-                    LiveLanTransport::Explicit { bind, peer } => {
-                        let alternate = std::net::SocketAddrV4::new(*bind.ip(), bind.port() + 2);
-                        crate::app::lan_service::LanService::open_on(
-                            UdpBindConfig {
-                                primary: bind,
-                                alternate,
-                            },
-                            &[peer],
-                            build_version,
-                        )?
-                    }
-                };
-                service.start_io_pump()?;
-                state.match_state.lan_service = Some(service);
+                {
+                    let owners = host.owners_mut();
+                    LanCapture::isolated_root(owners.process_assets)?;
+                    ensure!(
+                        owners.match_state.lan_service.is_none(),
+                        "LAN transport was already installed"
+                    );
+                    let config = self.config.as_ref().expect("LAN transport configuration");
+                    let build_version = owners.platform.network_build_version().to_owned();
+                    let mut service = match config.transport {
+                        LiveLanTransport::ProductionBroadcast => {
+                            crate::app::lan_service::LanService::open(build_version)?
+                        }
+                        LiveLanTransport::Explicit { bind, peer } => {
+                            let alternate = std::net::SocketAddrV4::new(*bind.ip(), bind.port() + 2);
+                            crate::app::lan_service::LanService::open_on(
+                                UdpBindConfig {
+                                    primary: bind,
+                                    alternate,
+                                },
+                                &[peer],
+                                build_version,
+                            )?
+                        }
+                    };
+                    service.start_io_pump()?;
+                    *owners.match_state.lan_service = Some(service);
+                }
                 click_main_menu(
-                    state,
+                    host,
                     crate::ui::main_menu_shell::MainMenuControlId::Network0x578,
                 )?;
                 self.event(
@@ -1050,63 +1125,79 @@ impl LiveLanCapture {
                 self.phase = Phase::Lobby;
             }
             Phase::Lobby
-                if rendered == PresentedShell::LanLobby && lobby_settled(&state.frontend) =>
+                if rendered == PresentedShell::LanLobby && lobby_settled(&host.owners().frontend) =>
             {
                 let name = if self.host() { HOST_NAME } else { GUEST_NAME };
-                lobby_click(
-                    state,
-                    lobby::layout(&state.renderer.gpu, state.shell_layout.wide())
+                let name_rect = {
+                    let owners = host.owners();
+                    lobby::layout(&owners.renderer.gpu, owners.shell_layout.wide())
                         .rect(crate::ui::lan_shell::NAME)
-                        .unwrap_or_default(),
-                );
-                crate::app::online_driver::lan::key_press(state, Some(KeyCode::Home), None);
+                        .unwrap_or_default()
+                };
+                lobby_click(host, name_rect);
+                entry::lan_key_press(host, Some(KeyCode::Home), None);
                 for _ in 0..32 {
-                    crate::app::online_driver::lan::key_press(state, Some(KeyCode::Delete), None);
+                    entry::lan_key_press(host, Some(KeyCode::Delete), None);
                 }
-                crate::app::online_driver::lan::key_press(state, None, Some(name));
-                if state.frontend.multiplayer_shell_runtime.lan_observer() {
-                    lobby_click(
-                        state,
-                        lobby::layout(&state.renderer.gpu, state.shell_layout.wide())
-                            .rect(crate::ui::lan_shell::OBSERVER_TOGGLE)
-                            .unwrap_or_default(),
-                    );
+                entry::lan_key_press(host, None, Some(name));
+                let obs_rect = {
+                    let owners = host.owners();
+                    owners
+                        .frontend
+                        .multiplayer_shell_runtime
+                        .lan_observer()
+                        .then(|| {
+                            lobby::layout(&owners.renderer.gpu, owners.shell_layout.wide())
+                                .rect(crate::ui::lan_shell::OBSERVER_TOGGLE)
+                                .unwrap_or_default()
+                        })
+                };
+                if let Some(rect) = obs_rect {
+                    lobby_click(host, rect);
                 }
                 self.event(frame, "BB name entered through normal input");
                 if self.host() {
-                    create_lan_game(state)?;
+                    create_lan_game(host)?;
                     self.phase = Phase::HostSetup;
                 } else {
                     self.phase = Phase::Discover;
                 }
             }
             Phase::Discover
-                if rendered == PresentedShell::LanLobby && lobby_settled(&state.frontend) =>
+                if rendered == PresentedShell::LanLobby && lobby_settled(&host.owners().frontend) =>
             {
-                let found = state
-                    .frontend
-                    .lan
-                    .as_ref()
-                    .context("BB")?
-                    .lobby()
-                    .games
-                    .iter()
-                    .position(|game| game.name == HOST_NAME && game.open);
-                if let Some(index) = found {
-                    // Index0 is BB's synthetic no-game row. Drive its normal
-                    // selection handler, which emits the real query packet.
-                    let layout = lobby::layout(&state.renderer.gpu, state.shell_layout.wide());
-                    let lobby_state = state.frontend.lan.as_ref().context("BB")?.lobby();
-                    let top = lobby::list_top(&state.dialogs, crate::ui::lan_shell::GAMES);
-                    let geometry = vera20k_gui::shell::list::ShellListGeometry::new(
-                        layout.rect(crate::ui::lan_shell::GAMES).unwrap_or_default(),
-                        lobby_state.game_count(),
-                        top,
-                        vera20k_gui::shell::list::ListMetrics::scaled(layout.page.scale),
-                    );
-                    let (x, y) = list_row_point(geometry, index + 1, top);
-                    lobby_click(state, RectPx::new(x, y, 2, 2));
-                    lobby_button(state, crate::ui::lan_shell::JOIN)?;
+                let join_rect = {
+                    let owners = host.owners();
+                    let found = owners
+                        .frontend
+                        .lan
+                        .context("BB")?
+                        .lobby()
+                        .games
+                        .iter()
+                        .position(|game| game.name == HOST_NAME && game.open);
+                    if let Some(index) = found {
+                        // Index0 is BB's synthetic no-game row. Drive its normal
+                        // selection handler, which emits the real query packet.
+                        let layout =
+                            lobby::layout(&owners.renderer.gpu, owners.shell_layout.wide());
+                        let lobby_state = owners.frontend.lan.context("BB")?.lobby();
+                        let top = lobby::list_top(owners.dialogs, crate::ui::lan_shell::GAMES);
+                        let geometry = vera20k_gui::shell::list::ShellListGeometry::new(
+                            layout.rect(crate::ui::lan_shell::GAMES).unwrap_or_default(),
+                            lobby_state.game_count(),
+                            top,
+                            vera20k_gui::shell::list::ListMetrics::scaled(layout.page.scale),
+                        );
+                        let (x, y) = list_row_point(geometry, index + 1, top);
+                        Some(RectPx::new(x, y, 2, 2))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(rect) = join_rect {
+                    lobby_click(host, rect);
+                    lobby_button(host, crate::ui::lan_shell::JOIN)?;
                     self.event(frame, "discovered host selected; real Join request");
                     self.phase = Phase::GuestSetup;
                 }
@@ -1114,23 +1205,24 @@ impl LiveLanCapture {
             Phase::HostSetup => {
                 let selected = self.config.as_ref().and_then(|config| config.map.clone());
                 let prepared = if let Some(mut run) = self.cooperative.take() {
-                    let result = run.prepare_host(state, rendered, &mut self.route, frame);
+                    let result = run.prepare_host(host, rendered, &mut self.route, frame);
                     self.cooperative = Some(run);
                     let used = result?;
                     if used {
-                        self.open_human_rows(state, None)?;
+                        self.open_human_rows(host, None)?;
                     }
                     used
                 } else if let Some(mut rounds) = self.rounds.take() {
                     let result =
-                        rounds.prepare_host_map(self, state, rendered, frame, selected.as_deref());
+                        rounds.prepare_host_map(self, host, rendered, frame, selected.as_deref());
                     self.rounds = Some(rounds);
                     result?
-                } else if rendered == PresentedShell::NetworkSetup
-                    && setup_settled(&state.frontend, &state.shell_layout, true)
-                {
+                } else if rendered == PresentedShell::NetworkSetup && {
+                    let owners = host.owners();
+                    setup_settled(&owners.frontend, owners.shell_layout, true)
+                } {
                     self.prepare_host_setup(
-                        state,
+                        host,
                         selected.as_deref(),
                         self.expected_players,
                         None,
@@ -1149,53 +1241,65 @@ impl LiveLanCapture {
                 }
             }
             Phase::HostReady
-                if rendered == PresentedShell::NetworkSetup
-                    && setup_settled(&state.frontend, &state.shell_layout, true) =>
+                if rendered == PresentedShell::NetworkSetup && {
+                    let owners = host.owners();
+                    setup_settled(&owners.frontend, owners.shell_layout, true)
+                } =>
             {
-                if self.select_start(state, self.isolation_start())? {
+                if self.select_start(host, self.isolation_start())? {
                     return Ok(());
                 }
-                let session = &state.match_state.session;
-                if let Some(launch) = session.network_setup()
-                    && launch.humans.len() == 2
-                    && launch
-                        .humans
-                        .iter()
-                        .all(|human| human.raw_slot_index.is_some())
-                    && launch.humans.iter().enumerate().all(|(index, _)| {
-                        session.network_player_ready(index)
-                            && session.network_map_status(index) == Some(1)
+                let ready = {
+                    let owners = host.owners();
+                    let session = owners.match_state.session;
+                    session.network_setup().is_some_and(|launch| {
+                        launch.humans.len() == 2
+                            && launch
+                                .humans
+                                .iter()
+                                .all(|human| human.raw_slot_index.is_some())
+                            && launch.humans.iter().enumerate().all(|(index, _)| {
+                                session.network_player_ready(index)
+                                    && session.network_map_status(index) == Some(1)
+                            })
+                            && self.choices_made(session, self.isolation_start().is_some())
+                            && (!self.waits_for_spectator()
+                                || self.guest_watched
+                                    && launch.humans.iter().all(|human| !human.is_observer()))
                     })
-                    && self
-                        .choices_made(&state.match_state.session, self.isolation_start().is_some())
-                    && (!self.waits_for_spectator()
-                        || self.guest_watched
-                            && launch.humans.iter().all(|human| !human.is_observer()))
-                {
-                    setup_button(state, crate::ui::multiplayer_setup::START)?;
+                };
+                if ready {
+                    setup_button(host, crate::ui::multiplayer_setup::START)?;
                     self.event(frame, "all real acknowledgements present; Start clicked");
                     self.phase = Phase::Loading;
                 }
             }
             Phase::GuestSetup
-                if rendered == PresentedShell::NetworkSetup
-                    && setup_settled(&state.frontend, &state.shell_layout, false) =>
+                if rendered == PresentedShell::NetworkSetup && {
+                    let owners = host.owners();
+                    setup_settled(&owners.frontend, owners.shell_layout, false)
+                } =>
             {
                 // The guest's game accepts the received options and map by
                 // itself, and again after each host change, so the run stays
                 // in editable setup until the host starts.
-                self.select_country(state)?;
-                self.select_start(state, self.isolation_start())?;
-                self.switch_sides(state, frame)?;
+                self.select_country(host)?;
+                self.select_start(host, self.isolation_start())?;
+                self.switch_sides(host, frame)?;
             }
-            Phase::Loading | Phase::GuestSetup if *state.frontend.chrome.screen() == GameScreen::InGame => {
-                ensure!(
-                    state.match_state.live_network.is_some(),
-                    "loaded LAN match has no real command transport"
-                );
-                self.startup = Some(startup_receipt(&state.frontend.wol, &state.match_state)?);
-                if let Some(run) = self.cooperative.as_mut() {
-                    run.match_loaded(&state.match_state.session);
+            Phase::Loading | Phase::GuestSetup
+                if *host.owners().frontend.chrome.screen() == GameScreen::InGame =>
+            {
+                {
+                    let owners = host.owners();
+                    ensure!(
+                        owners.match_state.live_network.is_some(),
+                        "loaded LAN match has no real command transport"
+                    );
+                    self.startup = Some(startup_receipt(owners.frontend.wol, &owners.match_state)?);
+                    if let Some(run) = self.cooperative.as_mut() {
+                        run.match_loaded(owners.match_state.session);
+                    }
                 }
                 self.event(
                     frame,
@@ -1207,12 +1311,12 @@ impl LiveLanCapture {
         }
         if self.phase == Phase::Running {
             if let Some(run) = self.cooperative.as_mut() {
-                run.step(state, &mut self.route, frame)?;
+                run.step(host, &mut self.route, frame)?;
                 if run.done() {
                     self.phase = Phase::Finished;
                 }
             } else {
-                self.observe_run(state, frame, self.expected_players)?;
+                self.observe_run(host, frame, self.expected_players)?;
             }
         }
         Ok(())
@@ -1220,7 +1324,7 @@ impl LiveLanCapture {
 
     fn observe_map_admission(
         &mut self,
-        frontend: &FrontendState,
+        frontend: &ShellFrontendView<'_>,
         session: &MatchSession,
     ) -> Result<()> {
         let Some(launch) = session.network_setup() else {
@@ -1246,7 +1350,6 @@ impl LiveLanCapture {
         }
         let protocol = frontend
             .network_setup_protocol
-            .as_ref()
             .context("verified setup protocol")?;
         let generated = crate::map::rmg::is_seed_selection(file);
         let staging = if generated {
@@ -1262,7 +1365,7 @@ impl LiveLanCapture {
                 metadata.player_capacity,
             )?;
             Some(
-                json!({"text":text,"digest":crate::app::shell_network_setup::maps::staging_digest(&frontend.multiplayer_shell_runtime, session),
+                json!({"text":text,"digest":crate::app::shell_network_setup::maps::staging_digest(frontend.multiplayer_shell_runtime, session),
                 "count":checked.count,"width":checked.width,"height":checked.height}),
             )
         } else {
@@ -1281,111 +1384,145 @@ impl LiveLanCapture {
     }
     fn prepare_host_setup(
         &mut self,
-        state: &mut AppState,
+        host: &mut dyn ShellCaptureHost,
         selected_map: Option<&str>,
         players: usize,
         mode_id: Option<i32>,
         ai: Option<crate::skirmish_launch::AiDifficulty>,
     ) -> Result<()> {
-        if let Some(seed) = self
-            .config
-            .as_ref()
-            .and_then(|config| config.isolation_seed)
         {
-            state.match_state.session.set_network_start_seed(seed)?;
+            let owners = host.owners_mut();
+            if let Some(seed) = self
+                .config
+                .as_ref()
+                .and_then(|config| config.isolation_seed)
+            {
+                owners.match_state.session.set_network_start_seed(seed)?;
+            }
+            let mode = owners
+                .maps
+                .modes()
+                .iter()
+                .find(|mode| {
+                    mode_id.map_or(
+                        mode.class == crate::skirmish_modes::MpModeClass::Battle,
+                        |id| mode.id == id,
+                    )
+                })
+                .context("requested retail network mode")?;
+            let mode_id = mode.id;
+            let map_index = owners
+                .maps
+                .catalog()
+                .records()
+                .iter()
+                .position(|map| {
+                    (map.kind == crate::map::skirmish_scenarios::SkirmishScenarioKind::ConcreteMap
+                        || selected_map
+                            .is_some_and(|file| file.eq_ignore_ascii_case("RandMap.Sed")))
+                        && map.player_capacity >= (players + usize::from(ai.is_some())) as i32
+                        && selected_map
+                            .is_none_or(|file| map.file_name.eq_ignore_ascii_case(file))
+                        && crate::map::skirmish_scenarios::is_valid_map(map, mode, false)
+                })
+                .context("retail network map with enough starts")?;
+            let session_mode = owners.match_state.session_mode();
+            setup::commit_map_selection(
+                owners.config.game_config(),
+                owners.shell_art,
+                owners.frontend.wol.as_ref(),
+                owners.frontend.skirmish_shell_state,
+                owners.frontend.skirmish_aux,
+                owners.frontend.multiplayer_shell_runtime,
+                owners.frontend.network_setup_protocol,
+                owners.shell_layout,
+                owners.maps,
+                owners.match_state.session,
+                session_mode,
+                owners.process_assets,
+                mode_id,
+                map_index,
+                None,
+            )?;
         }
-        let mode = state
-            .maps
-            .modes()
-            .iter()
-            .find(|mode| {
-                mode_id.map_or(
-                    mode.class == crate::skirmish_modes::MpModeClass::Battle,
-                    |id| mode.id == id,
-                )
-            })
-            .context("requested retail network mode")?;
-        let mode_id = mode.id;
-        let map_index = state
-            .maps
-            .catalog()
-            .records()
-            .iter()
-            .position(|map| {
-                (map.kind == crate::map::skirmish_scenarios::SkirmishScenarioKind::ConcreteMap
-                    || selected_map.is_some_and(|file| file.eq_ignore_ascii_case("RandMap.Sed")))
-                    && map.player_capacity >= (players + usize::from(ai.is_some())) as i32
-                    && selected_map.is_none_or(|file| map.file_name.eq_ignore_ascii_case(file))
-                    && crate::map::skirmish_scenarios::is_valid_map(map, mode, false)
-            })
-            .context("retail network map with enough starts")?;
-        { let session_mode = state.match_state.session_mode(); setup::commit_map_selection(state.config.game_config(), &mut state.shell_art, state.frontend.wol.as_ref(), &state.frontend.skirmish_shell_state, &mut state.frontend.skirmish_aux, &mut state.frontend.multiplayer_shell_runtime, &mut state.frontend.network_setup_protocol, &state.shell_layout, &state.maps, &mut state.match_state.session, session_mode, &state.process_assets,
-            mode_id,
-            map_index,
-            None,
-        ) }?;
-        self.select_country(state)?;
-        self.open_human_rows(state, ai)
+        self.select_country(host)?;
+        self.open_human_rows(host, ai)
     }
 
     /// Open every free row to a human through the setup's Player combos,
     /// keeping one `ai` row when one is requested.
     fn open_human_rows(
         &mut self,
-        state: &mut AppState,
+        host: &mut dyn ShellCaptureHost,
         ai: Option<crate::skirmish_launch::AiDifficulty>,
     ) -> Result<()> {
         // Use the existing action admission, including current control
         // availability. The isolated profile must allow one open peer.
         let mut retained_ai = false;
         for row in 1..crate::skirmish_launch::NETWORK_PLAYER_SLOT_COUNT {
-            if state
-                .match_state
-                .session
-                .network_setup()
-                .is_some_and(|launch| {
-                    launch
-                        .humans
-                        .iter()
-                        .any(|human| human.raw_slot_index == Some(row as u8))
-                })
             {
-                continue;
+                let owners = host.owners();
+                if owners
+                    .match_state
+                    .session
+                    .network_setup()
+                    .is_some_and(|launch| {
+                        launch
+                            .humans
+                            .iter()
+                            .any(|human| human.raw_slot_index == Some(row as u8))
+                    })
+                {
+                    continue;
+                }
+                if !retained_ai
+                    && ai.is_some()
+                    && owners.match_state.session.network_display_ai(row as u8) == ai
+                {
+                    retained_ai = true;
+                    continue;
+                }
             }
-            if !retained_ai
-                && ai.is_some()
-                && state.match_state.session.network_display_ai(row as u8) == ai
-            {
-                retained_ai = true;
-                continue;
-            }
-            let Some(control) = setup_control_at_row(state, SetupColumn::Player, row)? else {
+            let Some(control) = setup_control_at_row(host, SetupColumn::Player, row)? else {
                 continue;
             };
-            if setup::view(&state.renderer, &state.frontend.setup_view_ctx(&state.match_state.session, state.match_state.session_mode()), &state.dialogs, &state.shell_layout, &state.maps,
-                crate::app::shell_rules::active_rules(
-                    crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
+            let should_open = {
+                let owners = host.owners();
+                setup::view(
+                    owners.renderer,
+                    &owners.frontend.setup_view_ctx(
+                        owners.match_state.session,
+                        owners.match_state.session_mode(),
                     ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
-                ),
-                &state.process_assets,
-                &state.strings,
-            )
-            .and_then(|view| view.combo(control).cloned())
-            .is_some_and(|combo| {
-                combo.visible
-                    && combo.enabled
-                    && combo.choices.iter().any(|choice| choice.value == 2)
-            }) {
-                crate::app::online_driver::setup::apply_action(state, SetupAction::Select { control, value: 2 });
+                    owners.dialogs,
+                    owners.shell_layout,
+                    owners.maps,
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            owners.frontend.chrome.shell_route(),
+                            owners.frontend.chrome.screen(),
+                        ),
+                        owners.shell_rules,
+                        owners.match_state.sim_runtime.rules(),
+                    ),
+                    owners.process_assets,
+                    owners.strings,
+                )
+                .and_then(|view| view.combo(control).cloned())
+                .is_some_and(|combo| {
+                    combo.visible
+                        && combo.enabled
+                        && combo.choices.iter().any(|choice| choice.value == 2)
+                })
+            };
+            if should_open {
+                entry::setup_apply_action(host, SetupAction::Select { control, value: 2 });
             }
         }
         // Keep ordinary host input on its local page after visiting the roster.
-        let _ = setup_control_at_row(state, SetupColumn::Player, 0)?;
-        let launch = state
+        let _ = setup_control_at_row(host, SetupColumn::Player, 0)?;
+        let owners = host.owners();
+        let launch = owners
             .match_state
             .session
             .network_setup()
@@ -1401,160 +1538,174 @@ impl LiveLanCapture {
 
     fn observe_run(
         &mut self,
-        state: &mut AppState,
+        host: &mut dyn ShellCaptureHost,
         frame: u32,
         active_players: usize,
     ) -> Result<()> {
         if let Some(failure) = self.failure.as_mut().filter(|failure| failure.armed()) {
-            if failure.step(state, frame, &mut self.route)? {
+            if failure.step(host, frame, &mut self.route)? {
+                let owners = host.owners_mut();
                 MoviesCapture::restore_neutral_pointer(
-                    &state.renderer.gpu,
-                    &mut state.match_state.input,
+                    &owners.renderer.gpu,
+                    owners.match_state.input,
                 );
                 self.phase = Phase::Finished;
             }
             return Ok(());
         }
         ensure!(
-            *state.frontend.chrome.screen() == GameScreen::InGame,
+            *host.owners().frontend.chrome.screen() == GameScreen::InGame,
             "live LAN match left gameplay before completion"
         );
         // Observe the frame this render admitted before another pass can
         // admit the next one. A lent runtime publishes no entities.
-        if self.battle.is_some() && state.match_state.sim_runtime.is_lent() {
-            if !state.match_state.sim_runtime.pass_may_run(true) {
+        if self.battle.is_some() && host.owners().match_state.sim_runtime.is_lent() {
+            if !host.owners_mut().match_state.sim_runtime.pass_may_run(true) {
                 return Ok(());
             }
-            crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+            entry::finish_threaded_frame(host);
         }
-        if self.battle.is_none() && self.mass.is_none() && self.latency.is_none() {
-            let simulation = &state
+        let (committed, required_frames, lan_battle_prefix, pending_network_wait) = {
+            let owners = host.owners_mut();
+            if self.battle.is_none() && self.mass.is_none() && self.latency.is_none() {
+                let observed_frame = {
+                    let simulation = &owners
+                        .match_state
+                        .sim_runtime
+                        .runtime()
+                        .context("live simulation")?
+                        .simulation;
+                    // A pending native frame may already have applied commands, but
+                    // its post-logic position is not committed for observation yet.
+                    if simulation.pending_network_wait() {
+                        return Ok(());
+                    }
+                    simulation.session().binary_frame()
+                };
+                self.observe_simple_input_applications(
+                    owners.match_state.match_diagnostics,
+                    observed_frame,
+                )?;
+            }
+            let simulation = &owners
                 .match_state
                 .sim_runtime
                 .runtime()
                 .context("live simulation")?
                 .simulation;
-            // A pending native frame may already have applied commands, but
-            // its post-logic position is not committed for observation yet.
-            if simulation.pending_network_wait() {
-                return Ok(());
+            let committed = simulation.session().binary_frame();
+            let pending_network_wait = simulation.pending_network_wait();
+            if let Some(ai) = self.ai.as_mut() {
+                ai.observe(&owners.match_state.as_view())?;
             }
-            self.observe_simple_input_applications(
-                &mut state.match_state.match_diagnostics,
-                simulation.session().binary_frame(),
-            )?;
-        }
-        let simulation = &state
-            .match_state
-            .sim_runtime
-            .runtime()
-            .context("live simulation")?
-            .simulation;
-        let committed = simulation.session().binary_frame();
-        if let Some(ai) = self.ai.as_mut() {
-            ai.observe(&state.match_state)?;
-        }
-        // While a tick holds the world on the simulation thread, `runtime()`
-        // is the presentation copy, which holds no objects
-        // (`Simulation::presentation_copy`): look again once it is home.
-        if self.battle.is_none()
-            && let Some(actor) = self.actor
-            && !state.match_state.sim_runtime.is_lent()
-        {
-            let entity = simulation
-                .entities()
-                .get(actor)
-                .with_context(|| {
+            // While a tick holds the world on the simulation thread, `runtime()`
+            // is the presentation copy, which holds no objects
+            // (`Simulation::presentation_copy`): look again once it is home.
+            if self.battle.is_none()
+                && let Some(actor) = self.actor
+                && !owners.match_state.sim_runtime.is_lent()
+            {
+                let entity = simulation.entities().get(actor).with_context(|| {
                     format!(
                         "commanded actor {actor} disappeared at native frame {committed}; last_seen={}; ai_activity={}",
                         json!(self.actor_last_seen),
                         json!(self.ai.as_ref().and_then(|ai| ai.activity.as_ref()))
                     )
                 })?;
-            self.actor_last_seen = Some(json!({"native_frame":committed,
-                "type":simulation.interner().resolve(entity.type_ref()),
-                "owner":simulation.interner().resolve(entity.owner()),
-                "health":entity.health.current(),"alive":entity.is_alive(),
-                "position":entity.position,"mission":entity.mission.current().raw(),
-                "destination":entity.navigation.nav_com()}));
-            self.observed_movement |= self
-                .origin
-                .is_some_and(|origin| origin != (entity.position.rx(), entity.position.ry()));
-            self.stop_observation.observe(
-                committed,
-                self.actions.iter().any(|action| {
-                    action["input"] == "Stop" && action.get("application_frame").is_some()
-                }),
-                serde_json::to_value(entity.position)?,
-                entity.navigation.nav_com().is_none() && entity.navigation.nav_queue().is_empty(),
+                self.actor_last_seen = Some(json!({"native_frame":committed,
+                    "type":simulation.interner().resolve(entity.type_ref()),
+                    "owner":simulation.interner().resolve(entity.owner()),
+                    "health":entity.health.current(),"alive":entity.is_alive(),
+                    "position":entity.position,"mission":entity.mission.current().raw(),
+                    "destination":entity.navigation.nav_com()}));
+                self.observed_movement |= self
+                    .origin
+                    .is_some_and(|origin| origin != (entity.position.rx(), entity.position.ry()));
+                self.stop_observation.observe(
+                    committed,
+                    self.actions.iter().any(|action| {
+                        action["input"] == "Stop" && action.get("application_frame").is_some()
+                    }),
+                    serde_json::to_value(entity.position)?,
+                    entity.navigation.nav_com().is_none()
+                        && entity.navigation.nav_queue().is_empty(),
+                );
+            }
+            ensure!(
+                committed >= self.checksums.len() as u32,
+                "native frame moved backwards"
             );
-        }
-        ensure!(
-            committed >= self.checksums.len() as u32,
-            "native frame moved backwards"
-        );
-        ensure!(
-            committed.min(self.required_frames()) - self.checksums.len() as u32 <= 256,
-            "capture missed overwritten checksum history"
-        );
-        let required_frames = self.required_frames();
-        while (self.checksums.len() as u32) < committed.min(required_frames) {
-            self.checksums.push(
-                state
+            ensure!(
+                committed.min(self.required_frames()) - self.checksums.len() as u32 <= 256,
+                "capture missed overwritten checksum history"
+            );
+            let required_frames = self.required_frames();
+            while (self.checksums.len() as u32) < committed.min(required_frames) {
+                self.checksums.push(
+                    owners
+                        .match_state
+                        .sim_runtime
+                        .checksum_history()
+                        .get(self.checksums.len() as u32),
+                );
+            }
+            if committed >= required_frames && self.simulation_hashes.is_empty() {
+                let replay = owners
                     .match_state
-                    .sim_runtime
-                    .checksum_history()
-                    .get(self.checksums.len() as u32),
-            );
-        }
-        if committed >= required_frames && self.simulation_hashes.is_empty() {
-            let replay = state
+                    .match_diagnostics
+                    .replay_log()
+                    .context("running match diagnostic replay")?;
+                self.simulation_hashes =
+                    recorded_simulation_hashes(replay, Some(u64::from(required_frames)))?;
+            }
+            let live = owners
                 .match_state
-                .match_diagnostics
-                .replay_log()
-                .context("running match diagnostic replay")?;
-            self.simulation_hashes =
-                recorded_simulation_hashes(replay, Some(u64::from(required_frames)))?;
-        }
-        let live = state
-            .match_state
-            .live_network
-            .as_ref()
-            .context("real live transport")?;
-        // A LAN battle ends at its own committed observation prefix. The peer
-        // can write that same prefix and exit before our next render; waiting
-        // for its final advertisement races that ordinary transport teardown.
-        // The pair runner still requires and compares both complete prefixes.
-        let lan_battle_prefix =
-            self.battle.is_some() && !self.target.online() && committed >= required_frames;
-        ensure!(
-            lan_battle_prefix || live.peers().len() + 1 == active_players,
-            "live diagnostic peer disappeared"
-        );
-        let wait = format!("{:?}", live.wait_info());
-        if self.last_wait.as_deref() != Some(&wait) {
-            self.route
-                .push(json!({"render_frame":frame,"native_frame":committed,"wait":wait}));
-            self.last_wait = Some(wait);
-        }
+                .live_network
+                .as_ref()
+                .context("real live transport")?;
+            // A LAN battle ends at its own committed observation prefix. The peer
+            // can write that same prefix and exit before our next render; waiting
+            // for its final advertisement races that ordinary transport teardown.
+            // The pair runner still requires and compares both complete prefixes.
+            let lan_battle_prefix =
+                self.battle.is_some() && !self.target.online() && committed >= required_frames;
+            ensure!(
+                lan_battle_prefix || live.peers().len() + 1 == active_players,
+                "live diagnostic peer disappeared"
+            );
+            let wait = format!("{:?}", live.wait_info());
+            if self.last_wait.as_deref() != Some(&wait) {
+                self.route
+                    .push(json!({"render_frame":frame,"native_frame":committed,"wait":wait}));
+                self.last_wait = Some(wait);
+            }
+            (
+                committed,
+                required_frames,
+                lan_battle_prefix,
+                pending_network_wait,
+            )
+        };
         if let Some(latency) = self.latency.as_mut() {
-            if latency.step(state, required_frames)? {
+            if latency.step(host, required_frames)? {
+                let owners = host.owners_mut();
                 MoviesCapture::restore_neutral_pointer(
-                    &state.renderer.gpu,
-                    &mut state.match_state.input,
+                    &owners.renderer.gpu,
+                    owners.match_state.input,
                 );
                 self.phase = Phase::Finished;
             }
             return Ok(());
         }
         if let Some(mass) = self.mass.as_mut() {
-            let complete = mass.step(state, committed)?;
+            let complete = mass.step(host, committed)?;
             if committed >= required_frames {
                 ensure!(
                     complete,
                     "mass input did not finish within the configured observation frames"
                 );
-                let live = state
+                let owners = host.owners_mut();
+                let live = owners
                     .match_state
                     .live_network
                     .as_ref()
@@ -1565,13 +1716,13 @@ impl LiveLanCapture {
                         .iter()
                         .all(|peer| peer.frame() >= required_frames as i32)
                 {
-                    state
+                    owners
                         .match_state
                         .match_diagnostics
                         .end_command_observation();
                     MoviesCapture::restore_neutral_pointer(
-                        &state.renderer.gpu,
-                        &mut state.match_state.input,
+                        &owners.renderer.gpu,
+                        owners.match_state.input,
                     );
                     self.phase = Phase::Finished;
                 }
@@ -1582,21 +1733,22 @@ impl LiveLanCapture {
             // Wait_For_Players is inside an unfinished native MainTick: Logic
             // may already have repaired a building, but DoList and the frame
             // commit are still pending. Observe only its committed result.
-            if simulation.pending_network_wait() {
+            if pending_network_wait {
                 return Ok(());
             }
-            let host = self.host();
+            let is_host = self.host();
             let battle = self.battle.as_mut().expect("battle target");
-            battle.step(state, committed, host, &mut self.actions)?;
+            battle.step(host, committed, is_host, &mut self.actions)?;
             if committed >= required_frames {
-                let missing = battle.missing(&state.match_state.sim_runtime)?;
+                let owners = host.owners_mut();
+                let missing = battle.missing(owners.match_state.sim_runtime)?;
                 ensure!(
                     missing.is_empty(),
                     "Battle opening incomplete: {}; missing {}",
                     battle.phase(),
                     missing.join(", ")
                 );
-                let live = state
+                let live = owners
                     .match_state
                     .live_network
                     .as_ref()
@@ -1609,8 +1761,8 @@ impl LiveLanCapture {
                         .all(|peer| peer.frame() >= required_frames as i32)
                 {
                     MoviesCapture::restore_neutral_pointer(
-                        &state.renderer.gpu,
-                        &mut state.match_state.input,
+                        &owners.renderer.gpu,
+                        owners.match_state.input,
                     );
                     self.phase = Phase::Finished;
                 }
@@ -1618,16 +1770,17 @@ impl LiveLanCapture {
             return Ok(());
         }
         if committed >= 10 && self.actor.is_none() {
-            self.issue_move(state, committed)?;
+            self.issue_move(host, committed)?;
         }
         if committed >= 80 && !self.stopped {
             let actor = self.actor.context("local move actor")?;
-            battle::mobile_stop_with_keyboard(state, actor)?;
+            battle::mobile_stop_with_keyboard(host, actor)?;
             self.stopped = true;
             self.actions
                 .push(json!({"native_frame":committed,"input":"Stop","actor":actor}));
         }
-        let live = state
+        let owners = host.owners_mut();
+        let live = owners
             .match_state
             .live_network
             .as_ref()
@@ -1653,14 +1806,14 @@ impl LiveLanCapture {
                 ensure!(
                     ai.activity.is_some(),
                     "AI House had no observed factory progress or new live entity; snapshot={}",
-                    ai.snapshot(&state.match_state)?
+                    ai.snapshot(&owners.match_state.as_view())?
                 );
             }
             ensure!(
                 self.observed_movement,
                 "Move never changed the actor's cell"
             );
-            let entity = state
+            let entity = owners
                 .match_state
                 .sim_runtime
                 .runtime()
@@ -1678,24 +1831,24 @@ impl LiveLanCapture {
             // Full actor/path reads above require the authoritative runtime.
             // Ending observation just after Stop would allow threaded ticks
             // and expose the renderer's entity-free copy to the next sample.
-            state
+            owners
                 .match_state
                 .match_diagnostics
                 .end_command_observation();
             MoviesCapture::restore_neutral_pointer(
-                &state.renderer.gpu,
-                &mut state.match_state.input,
+                &owners.renderer.gpu,
+                owners.match_state.input,
             );
             if let Some(failure) = self.failure.as_mut() {
                 let rules = crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
-                        state.frontend.chrome.shell_route(),
-                        state.frontend.chrome.screen(),
+                        owners.frontend.chrome.shell_route(),
+                        owners.frontend.chrome.screen(),
                     ),
-                    &state.shell_rules,
-                    state.match_state.sim_runtime.rules(),
+                    owners.shell_rules,
+                    owners.match_state.sim_runtime.rules(),
                 );
-                failure.arm(&state.match_state, rules, &state.strings)?;
+                failure.arm(&owners.match_state.as_view(), rules, owners.strings)?;
                 self.event(
                     frame,
                     if self.target.desync_failure() {
@@ -1711,12 +1864,12 @@ impl LiveLanCapture {
         Ok(())
     }
 
-    fn issue_move(&mut self, state: &mut AppState, frame: u32) -> Result<()> {
-        state
+    fn issue_move(&mut self, host: &mut dyn ShellCaptureHost, frame: u32) -> Result<()> {
+        host.owners_mut()
             .match_state
             .match_diagnostics
             .begin_command_observation();
-        let (actor, from, to) = battle::mobile_move_with_mouse(state)?;
+        let (actor, from, to) = battle::mobile_move_with_mouse(host)?;
         self.actor = Some(actor);
         self.origin = Some(from);
         self.actions.push(json!({"native_frame":frame,"input":"tactical Move","actor":actor,"from":from,"target":to}));
@@ -1864,8 +2017,8 @@ impl LiveLanCapture {
 
     pub(super) fn receipt(
         &self,
-        frontend: &FrontendState,
-        match_state: &MatchState,
+        frontend: &ShellFrontendView<'_>,
+        match_state: &ShellMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Result<Value> {
         if let Some(run) = &self.cooperative {
@@ -1874,23 +2027,23 @@ impl LiveLanCapture {
                     "service_boundary":"two independent App processes; normal WOL UI, deployed HTTPS lobby, authenticated UDP relay; ordinary frame boundary",
                     "scope":"online Cooperative: C0 campaign in the room's options, the first stage won on both, BC6 Continue, the kept room on the next stage and its loading over the relay; bounded runtime validation, not native parity",
                     "process_id":std::process::id(),"startup":self.startup,
-                    "online":online.cooperative_receipt(),"cooperative":run.receipt(frontend.chrome.screen(), &match_state.sim_runtime)?}));
+                    "online":online.cooperative_receipt(),"cooperative":run.receipt(frontend.chrome.screen(), match_state.sim_runtime)?}));
             }
             return Ok(json!({"target":format!("{:?}",self.target),
                 "service_boundary":"two independent App processes; real UDP/global/private queues; ordinary frame boundary",
                 "scope":"LAN Cooperative: C0 campaign, B6 Observe by both, BC6 records and the retried mission's loading over real UDP; bounded runtime validation, not native parity",
                 "process_id":std::process::id(),"startup":self.startup,"route":self.route,
-                "cooperative":run.receipt(frontend.chrome.screen(), &match_state.sim_runtime)?}));
+                "cooperative":run.receipt(frontend.chrome.screen(), match_state.sim_runtime)?}));
         }
         if let Some(online) = &self.rounds {
-            return online.receipt(&match_state.live_network);
+            return online.receipt(match_state.live_network);
         }
         self.round_receipt(match_state, rules)
     }
 
     fn round_receipt(
         &self,
-        match_state: &MatchState,
+        match_state: &ShellMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Result<Value> {
         ensure!(self.ready(), "live LAN capture has not finished");
@@ -1899,7 +2052,7 @@ impl LiveLanCapture {
 
     fn observed_receipt(
         &self,
-        match_state: &MatchState,
+        match_state: &ShellMatchView<'_>,
         rules: Option<&crate::rules::ruleset::RuleSet>,
     ) -> Result<Value> {
         ensure!(
@@ -1911,7 +2064,7 @@ impl LiveLanCapture {
             .runtime()
             .context("simulation")?
             .simulation;
-        let live = match_state.live_network.as_ref();
+        let live = match_state.live_network;
         ensure!(
             live.is_some()
                 || self
@@ -1953,29 +2106,35 @@ impl LiveLanCapture {
 /// Reuse the rendered hitbox and ordinary pointer handlers for both network
 /// entry routes; never inject a main-menu result from the capture driver.
 fn click_main_menu(
-    state: &mut AppState,
+    host: &mut dyn ShellCaptureHost,
     control: crate::ui::main_menu_shell::MainMenuControlId,
 ) -> Result<()> {
-    let layout = crate::app::frontend::shell_layout::main_menu_layout(
-        &state.renderer.gpu,
-        state.settings.wide_main_menu(),
-    );
-    let rect = layout
-        .buttons
-        .iter()
-        .find(|button| button.id == control)
-        .context("rendered multiplayer main-menu button")?
-        .rect;
-    set_window_pointer_to_rect_center(
-        &state.renderer,
-        state.frontend.chrome.screen(),
-        &mut state.match_state.input,
-        rect,
-    );
-    App::handle_main_menu_shell_mouse(state, None);
-    App::handle_main_menu_shell_mouse(state, Some(true));
-    App::handle_main_menu_shell_mouse(state, Some(false));
-    MoviesCapture::restore_neutral_pointer(&state.renderer.gpu, &mut state.match_state.input);
+    {
+        let owners = host.owners_mut();
+        let layout = crate::app::frontend::shell_layout::main_menu_layout(
+            &owners.renderer.gpu,
+            owners.settings.wide_main_menu(),
+        );
+        let rect = layout
+            .buttons
+            .iter()
+            .find(|button| button.id == control)
+            .context("rendered multiplayer main-menu button")?
+            .rect;
+        set_window_pointer_to_rect_center(
+            owners.renderer,
+            owners.frontend.chrome.screen(),
+            owners.match_state.input,
+            rect,
+        );
+    }
+    entry::handle_main_menu_shell_mouse(host, None);
+    entry::handle_main_menu_shell_mouse(host, Some(true));
+    entry::handle_main_menu_shell_mouse(host, Some(false));
+    {
+        let owners = host.owners_mut();
+        MoviesCapture::restore_neutral_pointer(&owners.renderer.gpu, owners.match_state.input);
+    }
     Ok(())
 }
 
@@ -1996,7 +2155,7 @@ fn recorded_simulation_hashes(
 }
 
 fn terminal_simulation_receipt(
-    match_state: &MatchState,
+    match_state: &ShellMatchView<'_>,
     replay_path: Option<&Path>,
 ) -> Result<Value> {
     let sim = &match_state
@@ -2039,8 +2198,8 @@ fn local_owner(session: &MatchSession) -> Result<String> {
 
 /// Source membership is the frozen launch; House IDs come only from the
 /// constructed world, never a previous resident runtime.
-fn startup_receipt(wol: &Option<WolVisit>, match_state: &MatchState) -> Result<Value> {
-    let session = &match_state.session;
+fn startup_receipt(wol: Option<&WolVisit>, match_state: &ShellMatchView<'_>) -> Result<Value> {
+    let session = match_state.session;
     let launch = session.network_setup().context("network setup")?;
     let sim = &match_state
         .sim_runtime
@@ -2048,7 +2207,7 @@ fn startup_receipt(wol: &Option<WolVisit>, match_state: &MatchState) -> Result<V
         .context("simulation")?
         .simulation;
     Ok(json!({
-        "match_id":crate::app::shell_wol::online_match_id(wol.as_ref()),
+        "match_id":crate::app::shell_wol::online_match_id(wol),
         "seed":session.network_start_seed(),
         "map":launch.selected_map_file,
         "max_ahead":session.network_max_ahead_frames(),

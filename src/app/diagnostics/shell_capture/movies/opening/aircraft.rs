@@ -14,8 +14,8 @@ const CLEAR_PIXEL: [u8; 4] = [255, 0, 255, 255];
 pub(super) fn observe(
     platform: &PlatformState,
     renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &MatchState,
+    frontend: &ShellFrontendView<'_>,
+    match_state: &ShellMatchView<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     process_assets: &ProcessAssets,
     settings: &RetailOptionsProfile,
@@ -76,7 +76,7 @@ pub(super) fn observe(
                 platform,
                 renderer,
                 frontend.chrome.screen(),
-                &match_state.match_presentation,
+                match_state.match_presentation,
                 settings,
                 &pool,
                 pieces,
@@ -114,7 +114,7 @@ pub(super) fn observe(
             );
         }
         let shroud = match_state.match_presentation.atlases().shroud_buffer();
-        let input = &match_state.input;
+        let input = match_state.input;
         let gpu = &renderer.gpu;
         observations.push(json!({
             "id": entity.stable_id(), "type": sim.interner().resolve(entity.type_ref()),
