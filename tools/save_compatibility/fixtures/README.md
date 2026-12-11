@@ -78,6 +78,7 @@ and executes the saved command before it accepts the fixture.
 | `phobos-alternate-flh-and-heal-base.sav` | merged writer (Phobos AlternateFLHs and `HealBaseNoScatter`) | `skirmish` |
 | `phobos-missing-cameo.sav` | `601c371f9b` (Phobos `MissingCameo` runtime switch) | `skirmish` |
 | `phobos-veinhole-weeds.sav` | `abb143b0ea` (Phobos veinhole monsters, weeder harvesting and weeds) | `skirmish` |
+| `phobos-team-considered-as.sav` | `68abc655db` (Phobos considered-as team members, PR #6115) | `skirmish` |
 
 The Kratos writer revision is in PR #5080. In a fresh clone, fetch it with
 `git fetch origin pull/5080/head` before checking out `bc55c35e7`. The Wasm
@@ -234,6 +235,11 @@ centre indexes it owns, the per-animation `IsAnimAttached` source flag and the
 attached-vein cell set, layout `0xEF6AD7E4`. Every older world fills no monster,
 empty indexes, `false` and an empty set, which is the state a map without veinholes
 played.
+
+The `phobos-team-considered-as` writer adds each team definition's recruit map
+(`TeamScriptVm::member_considered_as`), layout `0xE8034946`. Every older world
+converts with no considered types, which is how those matches recruited. It is the
+current writer after the veinhole/weeds and considered-as migrations merged.
 
 The `a17a144ca` fixture represents a unit after Chronosphere arrival with a live
 erase head and a clear warp-out flag. The shooter still holds its Attack order.

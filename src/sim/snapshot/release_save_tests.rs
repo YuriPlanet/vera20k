@@ -105,6 +105,7 @@ released_saves! {
     phobos_airburst_splits: "phobos-airburst-splits", 0xFD8B_B179, Skirmish;
     phobos_missing_cameo: "phobos-missing-cameo", 0xF238_D1CA, Skirmish;
     phobos_veinhole_weeds: "phobos-veinhole-weeds", 0xEF6A_D7E4, Skirmish;
+    phobos_team_considered_as: "phobos-team-considered-as", 0xE803_4946, Skirmish;
 }
 
 const TUNNEL_FIXTURE: &str = "v0.3.9-tunnel";
