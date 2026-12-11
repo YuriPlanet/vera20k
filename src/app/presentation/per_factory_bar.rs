@@ -2714,7 +2714,7 @@ mod tests {
             .spawn_object("GAWEAP", "Americans", 16, 10, 0, &rules)
             .expect("spawn wf2");
 
-        let mut host = SimHost::new(vera20k_core::sim_drivers());
+        let mut host = SimHost::without_drivers_for_test();
         let mut cache = PresentationFrameCache::default();
         let asked = crate::app::sidebar_projection::SidebarTypes::every_rules_type(&sim, &rules);
         host.install(Some(SimRuntime {

@@ -34,7 +34,6 @@ wasm = [
     "vera20k-rules/wasm",
     "vera20k-map/wasm",
     "vera20k-sim/wasm",
-    "vera20k-headless?/wasm",
     "vera20k-i18n/wasm",
     "vera20k-ui/wasm",
     "dep:wasm-bindgen",
@@ -43,7 +42,7 @@ wasm = [
     "dep:web-sys",
 ]
 # Picture decoding on the browser's worker pool.
-wasm-threads = ["wasm", "vera20k-sim/wasm-threads", "vera20k-headless?/wasm-threads", "dep:rayon"]
+wasm-threads = ["wasm", "vera20k-sim/wasm-threads", "dep:rayon"]
 # The offline performance recorder's GPU and phase counters (the client's `perf`).
 perf = []
 # The Noto/Unifont fallback fonts on Android (the client's `ui-fonts`).
@@ -54,8 +53,6 @@ test-support = [
     "vera20k-rules/test-support",
     "vera20k-map/test-support",
     "vera20k-sim/test-support",
-    "dep:vera20k-headless",
-    "vera20k-headless/test-support",
     "vera20k-ui/test-support",
     "vera20k-i18n/test-support",
 ]
@@ -69,7 +66,6 @@ vera20k-util = { path = "../util" }
 vera20k-rules = { path = "../rules" }
 vera20k-map = { path = "../map" }
 vera20k-sim = { path = "../sim" }
-vera20k-headless = { path = "../headless_scenario", optional = true }
 vera20k-i18n = { path = "../i18n" }
 vera20k-ui = { path = "../ui" }
 vera20k-gui = { path = "../../crates/gui" }
@@ -127,6 +123,9 @@ vera20k-i18n = { path = "../i18n", features = ["test-support"] }
 # wgpu's own naga, with the GLSL ES writer its WebGL2 backend uses, so the
 # browser fallback's shaders are translated in ordinary test runs.
 naga = { version = "31.0.1", features = ["wgsl-in", "glsl-out"] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+vera20k-headless = { path = "../headless_scenario", features = ["dev-overlays", "test-support", "wasm"] }
 
 [lints]
 workspace = true
