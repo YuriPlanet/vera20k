@@ -124,6 +124,23 @@ Source: `SWSidebarClass::AddButton`/`AddColumn`/`SortButtons`
 `[Sidebar]` reads in `src/Phobos.INI.cpp`, `RulesExt`/`SWTypeExt` body reads,
 and `src/Commands/FireTacticalSW.h`.
 
+## Test map
+
+`tests/maps/sw-sidebar.map` is the committed scene: a human MCV and six
+engineers beside four neutral superweapons and two power plants. Capturing the
+four buildings gives the column four ready cameos. Its layout, the `UIMD.INI`
+switch it cannot set and the regenerate command are in
+`tests/maps/sw-sidebar.md`.
+
+```powershell
+python -m tools.run_test_map sw-sidebar --interactive
+```
+
+`python -m tools.run_test_map list` shows it beside the other test maps, and
+`--ticks 1` is the headless load check. The map keeps the short handle
+`sw-sidebar`; this page's `phobos-superweapon-sidebar` name is its documentation
+URL, not a test map handle.
+
 ## Where VERA20K owns it
 
 - `rules/phobos_sw_sidebar.rs` — `uimd.ini`, global switches and side artwork
