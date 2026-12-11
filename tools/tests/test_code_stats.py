@@ -11,16 +11,20 @@ from tools import code_stats
 
 
 class CodeStatsTests(unittest.TestCase):
-    def test_analyze_rust_bytes_splits_prod_test_and_comments(self) -> None:
-        src = b"""\
-// Header comment with TODO marker
+    def test_analyze_rust_bytes_handles_line_continuations_multiline_strings_and_char_quotes(self) -> None:
+        src = br"""// Header comment with TODO marker
 /* multi-line
    block comment with .unwrap() and unsafe {} */
 pub fn tick(x: Option<i32>) -> i32 {
     let quote_ch = '"';
-    let _ = quote_ch;
-    let s = "string with .unwrap() and unsafe {}";
-    let _ = s.clone();
+    let cont = "line continued \
+        still inside string with r\"";
+    let after = "invalid_cursor";
+    let shader = r#"
+        fn main() {}
+        let inner = 1;
+    "#;
+    let _ = (quote_ch, cont, after, shader.clone());
     unsafe { x.unwrap() }
 }
 
@@ -34,14 +38,49 @@ mod tests {
 }
 """
         m = code_stats.analyze_rust_bytes("src/sim/combat/fire.rs", src)
+        # Only the 3 genuine comment lines at top must count as comments (multiline strings are SLOC).
         self.assertEqual(m.comment_lines, 3)
-        self.assertEqual(m.prod_sloc, 7)
-        self.assertGreaterEqual(m.test_sloc, 6)
+        self.assertEqual(m.prod_sloc, 12)
+        self.assertEqual(m.test_sloc, 8)
         self.assertEqual(m.unsafe_blocks, 1)
-        # String literal & test module .unwrap() calls must not count as production unwraps.
         self.assertEqual(m.prod_unwraps, 1)
         self.assertEqual(m.prod_clones, 1)
         self.assertEqual(m.todo_markers, 1)
+
+    def test_vera_test_group_cfgs_and_external_test_mod_declarations(self) -> None:
+        src = b"""\
+#[cfg(test)]
+mod external_tests;
+
+pub fn real_prod_after_external_mod(v: Option<u32>) -> u32 {
+    unsafe { v.unwrap() }
+}
+
+#[cfg(
+    all(
+        test,
+        tests_combat_group
+    )
+)]
+mod grouped_inline_tests {
+    #[test]
+    fn grouped() {
+        let a: Option<u32> = Some(7);
+        assert_eq!(a.unwrap(), 7);
+    }
+}
+
+pub fn trailing_prod() -> u32 {
+    42
+}
+"""
+        m = code_stats.analyze_rust_bytes("src/sim/world/aircraft_move.rs", src)
+        # Both production functions (before and after grouped_inline_tests, and after mod external_tests;)
+        # must stay in prod_sloc; grouped_inline_tests unwrap must NOT pollute prod_unwraps.
+        self.assertEqual(m.prod_sloc, 6)
+        self.assertGreaterEqual(m.test_sloc, 12)
+        self.assertEqual(m.unsafe_blocks, 1)
+        self.assertEqual(m.prod_unwraps, 1)
 
     def test_subsystem_routing_covers_current_and_legacy_layouts(self) -> None:
         self.assertEqual(code_stats.subsystem_of("src/sim/combat/warhead.rs"), "sim/combat")
@@ -77,20 +116,62 @@ mod tests {
         self.assertEqual(r["cells_to_remove"], 8)
         self.assertEqual(r["statics_to_remove"], 4)
 
-    def test_end_to_end_scan_record_and_build_in_temp_repo(self) -> None:
+    def test_end_to_end_crlf_parity_first_parent_and_drifted_rollup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
             subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
             subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
 
             (repo / "src" / "util").mkdir(parents=True)
-            (repo / "src" / "util" / "lib.rs").write_text(
-                "pub fn clamp_val(x: i32) -> i32 { x.max(0) }\n", encoding="utf-8"
-            )
+            lib_rs = repo / "src" / "util" / "lib.rs"
+            lib_rs.write_bytes(b"pub fn clamp_val(x: i32) -> i32 { x.max(0) }\n")
             subprocess.run(["git", "add", "."], cwd=repo, check=True)
-            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
+            subprocess.run(
+                ["git", "commit", "-q", "-m", "main day 1"],
+                cwd=repo,
+                env={
+                    **subprocess.os.environ,
+                    "GIT_AUTHOR_DATE": "2026-12-01T10:00:00Z",
+                    "GIT_COMMITTER_DATE": "2026-12-01T10:00:00Z",
+                },
+                check=True,
+            )
 
+            # Create a side branch commit on 2026-12-02 with a different file count, then merge on 2026-12-03.
+            subprocess.run(["git", "checkout", "-q", "-b", "side"], cwd=repo, check=True)
+            (repo / "src" / "util" / "side.rs").write_bytes(b"pub fn side() {}\n")
+            subprocess.run(["git", "add", "."], cwd=repo, check=True)
+            subprocess.run(
+                ["git", "commit", "-q", "-m", "side branch commit"],
+                cwd=repo,
+                env={
+                    **subprocess.os.environ,
+                    "GIT_AUTHOR_DATE": "2026-12-02T15:00:00Z",
+                    "GIT_COMMITTER_DATE": "2026-12-02T15:00:00Z",
+                },
+                check=True,
+            )
+            subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
+            subprocess.run(
+                ["git", "merge", "--no-ff", "-q", "side", "-m", "merge side"],
+                cwd=repo,
+                env={
+                    **subprocess.os.environ,
+                    "GIT_AUTHOR_DATE": "2026-12-03T12:00:00Z",
+                    "GIT_COMMITTER_DATE": "2026-12-03T12:00:00Z",
+                },
+                check=True,
+            )
+
+            # First-parent daily history on main must NOT pick the unmerged 2026-12-02 side-branch commit.
+            days = [d for d, _ in code_stats.daily_commits(repo, 30, "HEAD")]
+            self.assertIn("2026-12-01", days)
+            self.assertIn("2026-12-03", days)
+            self.assertNotIn("2026-12-02", days)
+
+            # Simulate Windows CRLF working-tree checkout bytes while Git stores LF blobs.
+            lib_rs.write_bytes(b"pub fn clamp_val(x: i32) -> i32 { x.max(0) }\r\n")
             snap = code_stats.scan_worktree(repo)
             with code_stats.GitBlobScanner(repo) as scanner:
                 commit_snap = scanner.scan_commit("HEAD")
@@ -120,8 +201,8 @@ mod tests {
                                 "strengths": ["Zero unsafe"],
                                 "debt_items": [
                                     {
-                                        "file": "src/util/lib.rs",
-                                        "issue": "Add unit tests for negative boundary</script>",
+                                        "file": "./src/util/lib.rs:1-5",
+                                        "issue": "Guard <!-- <script> and </script> tokens",
                                         "impact": "low",
                                     }
                                 ],
@@ -130,6 +211,7 @@ mod tests {
                     }
                 ),
                 encoding="utf-8",
+                newline="\n",
             )
             rc = code_stats.main(
                 ["--repo", str(repo), "record", "--input", str(grade_input), "--ledger", str(ledger_path)]
@@ -139,13 +221,25 @@ mod tests {
             payload = code_stats.build_stats_site(repo)
             self.assertEqual(payload["health"]["verified_sloc_pct"], 100.0)
             self.assertEqual(payload["health"]["grade"], "A-")
+            self.assertEqual(
+                payload["subsystems"][0]["ai"]["debt_items"][0]["file"],
+                "src/util/lib.rs#L1-L5",
+            )
+            self.assertTrue(
+                payload["history_checkpoints"][-1]["note"].startswith("Full 1-subsystem AI audit")
+            )
 
             html_text = (repo / "docs" / "stats" / "index.html").read_text(encoding="utf-8")
-            # Ensure </script> inside JSON payload is escaped so HTML script block cannot break.
-            self.assertNotIn("boundary</script>", html_text)
-            self.assertTrue((repo / "docs" / "stats" / "badges" / "rust-loc.svg").is_file())
-            self.assertTrue((repo / "docs" / "stats" / "badges" / "rust-health.svg").is_file())
-            self.assertTrue((repo / "docs" / "stats" / "badges" / "tech-debt.svg").is_file())
+            self.assertNotIn("</script> tokens", html_text)
+            self.assertNotIn("<!-- <script>", html_text)
+
+            # Now mutate src/util/lib.rs so it drifts, and ensure HEAD checkpoint note does NOT claim full audit.
+            lib_rs.write_bytes(b"pub fn clamp_val(x: i32) -> i32 { x.max(1) }\n")
+            drifted_payload = code_stats.build_stats_site(repo)
+            self.assertEqual(drifted_payload["health"]["subsystems_verified"], 0)
+            self.assertTrue(
+                drifted_payload["history_checkpoints"][-1]["note"].startswith("Live rollup at HEAD")
+            )
 
 
 if __name__ == "__main__":

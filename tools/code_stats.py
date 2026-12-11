@@ -146,12 +146,14 @@ _TODO_RE = re.compile(r"\b(?:TODO|FIXME|HACK|XXX)\b")
 _STRIP_TOKEN_RE = re.compile(
     r"b?'(?:\\x[0-9a-fA-F]{2}|\\u\{[0-9a-fA-F_]+\}|\\.|[^'\\\n])'"
     r'|b?r(#*)"[\s\S]*?"\1'
-    r'|b?"(?:\\.|[^"\\])*"'
+    r'|b?"(?:\\[\s\S]|[^"\\])*"'
     r"|/\*[\s\S]*?\*/"
     r"|//[^\n]*"
 )
-_INLINE_TEST_MOD_RE = re.compile(
-    r"(?m)^[ \t]*#\[\s*cfg\s*\(\s*test\s*\)\s*\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?mod\b"
+_TEST_MOD_DECL_RE = re.compile(
+    r"(?m)^[ \t]*#\[\s*cfg\s*\(([^\[\]]*)\)\s*\]"
+    r"(?:\s*#\[[^\[\]]*\])*"
+    r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*([\{;])"
 )
 
 
@@ -169,15 +171,89 @@ class FileMetrics:
 
 def _replace_strip_token(match: re.Match[str]) -> str:
     tok = match.group(0)
-    nl = "\n" * tok.count("\n")
     if tok.startswith("//") or tok.startswith("/*"):
-        return nl
-    return '""' + nl
+        return "\n" * tok.count("\n")
+    if "\n" not in tok:
+        return '""'
+    return "\n".join('""' if ln.strip() else "" for ln in tok.split("\n"))
+
+
+def _split_top_level_csv(expr: str) -> list[str]:
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    for idx, ch in enumerate(expr):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            item = expr[start:idx].strip()
+            if item:
+                parts.append(item)
+            start = idx + 1
+    tail = expr[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _cfg_is_test_only(cfg_inner: str) -> bool:
+    """Return True for #[cfg(test)], #[cfg(all(test, ...))], or test-support-only cfgs."""
+    expr = " ".join(cfg_inner.split())
+    if expr == "test":
+        return True
+    if expr.startswith("all(") and expr.endswith(")"):
+        args = _split_top_level_csv(expr[4:-1])
+        return "test" in args
+    if expr.startswith("any(") and expr.endswith(")"):
+        args = _split_top_level_csv(expr[4:-1])
+        return bool(args) and all(
+            a == "test" or a.replace(" ", "") == 'feature="test-support"' for a in args
+        )
+    return False
+
+
+def _split_inline_test_blocks(cleaned: str) -> tuple[str, str]:
+    """Separate production code from #[cfg(test)] / #[cfg(all(test, ...))] mod blocks."""
+    prod_chunks: list[str] = []
+    test_chunks: list[str] = []
+    last_prod = 0
+    pos = 0
+    n = len(cleaned)
+    while pos < n:
+        m = _TEST_MOD_DECL_RE.search(cleaned, pos)
+        if not m:
+            break
+        if not _cfg_is_test_only(m.group(1)):
+            pos = m.end()
+            continue
+        prod_chunks.append(cleaned[last_prod : m.start()])
+        if m.group(2) == ";":
+            # External test module declaration (`#[cfg(test)] mod tests;`); code after `;` stays prod.
+            test_chunks.append(cleaned[m.start() : m.end()])
+            last_prod = pos = m.end()
+        else:
+            depth = 1
+            idx = m.end()
+            while idx < n and depth > 0:
+                ch = cleaned[idx]
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                idx += 1
+            test_chunks.append(cleaned[m.start() : idx])
+            last_prod = pos = idx
+    if not test_chunks:
+        return cleaned, ""
+    prod_chunks.append(cleaned[last_prod:])
+    return "".join(prod_chunks), "\n".join(test_chunks)
 
 
 def analyze_rust_bytes(rel_path: str, data: bytes) -> FileMetrics:
     """Compute deterministic SLOC and hygiene counts for one .rs blob in C-regex speed."""
-    text = data.decode("utf-8", errors="replace")
+    text = data.replace(b"\r\n", b"\n").decode("utf-8", errors="replace")
     raw_lines = len(text.splitlines())
     non_blank = sum(1 for ln in text.splitlines() if ln.strip())
     todo_markers = len(_TODO_RE.findall(text))
@@ -187,13 +263,7 @@ def analyze_rust_bytes(rel_path: str, data: bytes) -> FileMetrics:
         prod_part = ""
         test_part = cleaned
     else:
-        m = _INLINE_TEST_MOD_RE.search(cleaned)
-        if m:
-            prod_part = cleaned[: m.start()]
-            test_part = cleaned[m.start() :]
-        else:
-            prod_part = cleaned
-            test_part = ""
+        prod_part, test_part = _split_inline_test_blocks(cleaned)
 
     prod_sloc = sum(1 for ln in prod_part.splitlines() if ln.strip()) if prod_part else 0
     test_sloc = sum(1 for ln in test_part.splitlines() if ln.strip()) if test_part else 0
@@ -481,17 +551,38 @@ def scan_worktree(repo_root: Path) -> dict[str, Any]:
         commit_sha = "0000000000"
         commit_date = date.today().isoformat()
 
-    raw = subprocess.check_output(["git", "-C", str(repo_root), "ls-files", "-z", "*.rs"])
-    paths = sorted(p.decode("utf-8", errors="replace") for p in raw.split(b"\0") if p)
+    raw_stage = subprocess.check_output(
+        ["git", "-C", str(repo_root), "ls-files", "--stage", "-z", "--", "*.rs"]
+    )
+    index_shas: dict[str, str] = {}
+    for entry in raw_stage.split(b"\0"):
+        if not entry:
+            continue
+        meta_b, path_b = entry.split(b"\t", 1)
+        meta_parts = meta_b.decode("ascii", errors="replace").split()
+        if len(meta_parts) >= 3 and meta_parts[2] == "0":
+            index_shas[path_b.decode("utf-8", errors="replace")] = meta_parts[1]
+
+    raw_dirty = subprocess.check_output(
+        ["git", "-C", str(repo_root), "diff-files", "--name-only", "-z", "--", "*.rs"]
+    )
+    dirty_paths = {p.decode("utf-8", errors="replace") for p in raw_dirty.split(b"\0") if p}
 
     by_sub: dict[str, list[tuple[str, str, FileMetrics]]] = {}
-    for rel_path in paths:
+    for rel_path in sorted(index_shas.keys()):
         full = repo_root / rel_path
         if not full.is_file():
             continue
         data = full.read_bytes()
-        # Match git's blob SHA-1 formula so working-tree hashes match git ls-tree!
-        git_blob_sha = hashlib.sha1(f"blob {len(data)}\0".encode("ascii") + data).hexdigest()
+        if rel_path not in dirty_paths:
+            # Reuse the Git index's exact blob SHA so Windows core.autocrlf=true checkouts
+            # match Linux/macOS git ls-tree hashes byte-for-byte.
+            git_blob_sha = index_shas[rel_path]
+        else:
+            lf_data = data.replace(b"\r\n", b"\n")
+            git_blob_sha = hashlib.sha1(
+                f"blob {len(lf_data)}\0".encode("ascii") + lf_data
+            ).hexdigest()
         fm = analyze_rust_bytes(rel_path, data)
         by_sub.setdefault(subsystem_of(rel_path), []).append((rel_path, git_blob_sha, fm))
 
@@ -626,13 +717,14 @@ def _assemble_snapshot(
 
 
 def daily_commits(repo_root: Path, days: int, ref: str = "HEAD") -> list[tuple[str, str]]:
-    """Return chronological [(YYYY-MM-DD, full_commit_sha)] with 1 commit per active day."""
+    """Return chronological [(YYYY-MM-DD, full_commit_sha)] along first-parent main history."""
     out = subprocess.check_output(
         [
             "git",
             "-C",
             str(repo_root),
             "log",
+            "--first-parent",
             f"--since={days} days ago",
             "--format=%cs %H",
             ref,
@@ -724,9 +816,18 @@ def validate_subsystem_grade(entry: dict[str, Any]) -> dict[str, Any]:
             impact = str(item.get("impact", "medium")).lower()
             if impact not in ("high", "medium", "low"):
                 impact = "medium"
+            raw_file = str(item.get("file", "")).strip().replace("\\", "/")
+            while raw_file.startswith("./") or raw_file.startswith("/"):
+                raw_file = raw_file[2:] if raw_file.startswith("./") else raw_file[1:]
+            # Normalize trailing :123 or :123-145 line citations to GitHub #L anchors.
+            raw_file = re.sub(
+                r":(\d+)(?:-(\d+))?$",
+                lambda m: f"#L{m.group(1)}" + (f"-L{m.group(2)}" if m.group(2) else ""),
+                raw_file,
+            )
             debt_items_clean.append(
                 {
-                    "file": str(item.get("file", "")),
+                    "file": raw_file,
                     "issue": str(item["issue"]).strip(),
                     "impact": impact,
                 }
@@ -979,6 +1080,19 @@ def build_stats_site(
 
     checkpoints = list(ledger.get("history_checkpoints", []))
     if health["has_grades"]:
+        fully_verified = (
+            health["subsystems_verified"] == health["subsystems_total"]
+            and health["subsystems_total"] > 0
+        )
+        default_note = (
+            f"Full {health['subsystems_total']}-subsystem AI audit at HEAD ({head_sum['commit']})."
+            if fully_verified
+            else (
+                f"Live rollup at HEAD ({head_sum['commit']}): "
+                f"{health['subsystems_verified']}/{health['subsystems_total']} subsystems "
+                f"hash-verified ({health['verified_sloc_pct']}% SLOC)."
+            )
+        )
         head_cp = {
             "date": head_sum["date"],
             "commit": head_sum["commit"],
@@ -988,14 +1102,18 @@ def build_stats_site(
             "grade": health["grade"],
             "tech_debt_pct": health["tech_debt_pct"],
             "pillars": health["pillars"],
-            "note": f"Full {health['subsystems_graded']}-subsystem AI audit at HEAD ({head_sum['commit']}).",
+            "note": default_note,
         }
         if not checkpoints or checkpoints[-1]["date"] < head_cp["date"]:
             checkpoints.append(head_cp)
         elif checkpoints[-1]["date"] == head_cp["date"]:
-            # Keep custom note if already present for today's commit.
             existing_note = checkpoints[-1].get("note")
-            if existing_note and not existing_note.startswith("Full "):
+            if (
+                fully_verified
+                and existing_note
+                and not existing_note.startswith("Full ")
+                and not existing_note.startswith("Live rollup ")
+            ):
                 head_cp["note"] = existing_note
             checkpoints[-1] = head_cp
 
@@ -1058,7 +1176,9 @@ def build_stats_site(
     )
 
     shell_html = SHELL_TEMPLATE.read_text(encoding="utf-8")
-    safe_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
+    # Escape '<' as \u003c (standard RFC 8259 JSON) so neither </script> nor <!-- can
+    # interact with the HTML5 script tokenizer.
+    safe_json = json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c")
     rendered_html = shell_html.replace("__VERA20K_STATS_PAYLOAD__", safe_json)
     (out_dir / "index.html").write_text(rendered_html, encoding="utf-8")
     return payload
@@ -1163,7 +1283,9 @@ def _cmd_backfill_daily(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
     ledger_path = Path(args.ledger).resolve() if args.ledger else repo / "docs/stats/rust-grades.json"
     ledger = load_ledger(ledger_path)
-    existing_by_date = {row["date"]: row for row in ledger.get("daily_metrics", [])}
+    existing_by_date = (
+        {} if args.force else {row["date"]: row for row in ledger.get("daily_metrics", [])}
+    )
 
     commits = daily_commits(repo, args.days, args.ref)
     scanned = 0
@@ -1232,7 +1354,11 @@ def _cmd_record(args: argparse.Namespace) -> int:
             raise ValueError(f"Unknown subsystem id: {sub_id}")
         ledger["subsystems"][sub_id] = validate_subsystem_grade(entry)
 
-    cp_by_date = {cp["date"]: cp for cp in ledger.get("history_checkpoints", [])}
+    cp_by_date = (
+        {}
+        if getattr(args, "replace_checkpoints", False)
+        else {cp["date"]: cp for cp in ledger.get("history_checkpoints", [])}
+    )
     for cp in payload.get("history_checkpoints", []):
         pillars = {k: int(round(float(cp["pillars"][k]))) for k in PILLAR_WEIGHTS}
         score = compute_weighted_pillar_score(pillars)
@@ -1304,6 +1430,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec = sub.add_parser("record", help="Merge validated AI JSON grades into rust-grades.json")
     p_rec.add_argument("--input", default="-", help="JSON file path or '-' for stdin")
     p_rec.add_argument("--ledger", help="Path to rust-grades.json")
+    p_rec.add_argument(
+        "--replace-checkpoints",
+        action="store_true",
+        help="Replace existing history_checkpoints instead of merging by date",
+    )
     p_rec.set_defaults(func=_cmd_record)
 
     p_bld = sub.add_parser("build", help="Generate docs/stats/index.html, JSON, and SVG badges")
