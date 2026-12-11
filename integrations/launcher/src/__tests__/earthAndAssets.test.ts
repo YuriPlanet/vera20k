@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_UI_LANG, I18N, UI_LANG_OPTIONS, normalizeUiLang, pickLang } from '../i18n/translations';
+import { ONLINE_COVER_ASSETS, getOnlineCoverForLang } from '../state/catalog';
+import { state } from '../state/store';
+import { renderVeraOnlineCoverPanelHtml } from '../views/onlineAlerts';
 import { UI_CLICK_SOUND_URL } from '../features/uiClickSound';
 import { MENU_MUSIC_PLAYLIST } from '../features/menuMusic';
 import {
@@ -96,12 +99,75 @@ describe('Earth shader, HD assets, and i18n regression guards', () => {
       expect(dims.height, `${name}.webp height`).toBeGreaterThanOrEqual(896);
     }
 
-    const onlineCoverPath = path.join(repoRoot, 'public/assets/vera-online-cover.webp');
-    expect(fs.existsSync(onlineCoverPath), 'vera-online-cover.webp must exist').toBe(true);
-    const onlineCoverDims = readWebpDimensions(onlineCoverPath);
-    expect(onlineCoverDims.width, 'vera-online-cover.webp width').toBeGreaterThanOrEqual(800);
-    expect(onlineCoverDims.height, 'vera-online-cover.webp height').toBeGreaterThanOrEqual(1200);
-    expect(onlineCoverDims.width * 3, 'vera-online-cover.webp 2:3 aspect ratio').toBe(onlineCoverDims.height * 2);
+    expect(fs.existsSync(path.join(repoRoot, 'public/assets/vera-online-cover.webp'))).toBe(false);
+    const expectedOnlineCovers = Object.values(ONLINE_COVER_ASSETS).sort();
+    const coverBuffers: Buffer[] = [];
+    for (const [code, src] of Object.entries(ONLINE_COVER_ASSETS)) {
+      const coverPath = path.join(repoRoot, 'public', src.replace(/^\/+/, ''));
+      expect(fs.existsSync(coverPath), `${code} (${src}) must exist`).toBe(true);
+      const buf = fs.readFileSync(coverPath);
+      expect(coverBuffers.some((prev) => prev.equals(buf)), `${code} cover must be distinct`).toBe(false);
+      coverBuffers.push(buf);
+      const dims = readWebpDimensions(coverPath);
+      expect(dims.width, `${code} cover width`).toBeGreaterThanOrEqual(800);
+      expect(dims.height, `${code} cover height`).toBeGreaterThanOrEqual(1200);
+      expect(dims.width * 3, `${code} cover 2:3 aspect ratio`).toBe(dims.height * 2);
+    }
+    const diskOnlineCovers = fs
+      .readdirSync(path.join(repoRoot, 'public/assets'))
+      .filter((name) => /^vera-online-cover.*\.webp$/.test(name))
+      .map((name) => `/assets/${name}`)
+      .sort();
+    expect(diskOnlineCovers).toEqual(expectedOnlineCovers);
+
+    expect(getOnlineCoverForLang('en')).toBe(ONLINE_COVER_ASSETS.us);
+    expect(getOnlineCoverForLang('en-GB')).toBe(ONLINE_COVER_ASSETS.us);
+    expect(getOnlineCoverForLang('zh-CN')).toBe(ONLINE_COVER_ASSETS.cn);
+    expect(getOnlineCoverForLang('zh_CN')).toBe(ONLINE_COVER_ASSETS.cn);
+    expect(getOnlineCoverForLang('  ZH_cn  ')).toBe(ONLINE_COVER_ASSETS.cn);
+    expect(getOnlineCoverForLang('zh')).toBe(ONLINE_COVER_ASSETS.cn);
+    expect(getOnlineCoverForLang('zh-Hans')).toBe(ONLINE_COVER_ASSETS.cn);
+    expect(getOnlineCoverForLang('zh-Hans-CN')).toBe(ONLINE_COVER_ASSETS.cn);
+    expect(getOnlineCoverForLang('de')).toBe(ONLINE_COVER_ASSETS.de);
+    expect(getOnlineCoverForLang('de-AT')).toBe(ONLINE_COVER_ASSETS.de);
+    expect(getOnlineCoverForLang('th')).toBe(ONLINE_COVER_ASSETS.th);
+    expect(getOnlineCoverForLang('th-TH')).toBe(ONLINE_COVER_ASSETS.th);
+    expect(getOnlineCoverForLang('vi')).toBe(ONLINE_COVER_ASSETS.vn);
+    expect(getOnlineCoverForLang('vi-VN')).toBe(ONLINE_COVER_ASSETS.vn);
+    for (const otherLang of [
+      'zh-TW',
+      'zh-HK',
+      'zh-Hant',
+      'zh-Hant-TW',
+      'es',
+      'pt-BR',
+      'ru',
+      'ko',
+      'ar',
+      'tr',
+      'sv',
+      'fr',
+      '',
+      null,
+      undefined,
+    ]) {
+      expect(getOnlineCoverForLang(otherLang), `fallback for ${String(otherLang)}`).toBe(ONLINE_COVER_ASSETS.de);
+    }
+
+    const coverNoticesText = fs.readFileSync(path.join(repoRoot, 'THIRD_PARTY_NOTICES.md'), 'utf8');
+    expect(coverNoticesText).toContain('public/assets/vera-online-cover-{us,cn,de,th,vn}.webp');
+
+    const prevLang = state.lang;
+    try {
+      (state as { lang: string }).lang = 'es';
+      const fallbackHtml = renderVeraOnlineCoverPanelHtml({ imgId: 'test-fallback-cover', panelClass: '' });
+      expect(fallbackHtml).toContain(`src="${ONLINE_COVER_ASSETS.de}"`);
+      (state as { lang: string }).lang = 'zh-TW';
+      const twFallbackHtml = renderVeraOnlineCoverPanelHtml({ imgId: 'test-tw-cover', panelClass: '' });
+      expect(twFallbackHtml).toContain(`src="${ONLINE_COVER_ASSETS.de}"`);
+    } finally {
+      state.lang = prevLang;
+    }
 
     const onlineLogoPath = path.join(repoRoot, 'public/assets/vera-online-logo.png');
     expect(fs.existsSync(onlineLogoPath), 'vera-online-logo.png must exist').toBe(true);

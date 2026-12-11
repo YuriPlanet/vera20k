@@ -1,4 +1,4 @@
-import { ART } from '../state/catalog';
+import { ART, getOnlineCoverForLang } from '../state/catalog';
 import { L, esc, state } from '../state/store';
 
 export interface OnlineAlertsCallbacks {
@@ -89,7 +89,7 @@ export function renderVeraOnlineCoverPanelHtml(opts: {
     <div class="vera-online-cover relative shrink-0 min-h-0 overflow-hidden border-b md:border-b-0 md:border-r border-[#52a0f2]/30 bg-[#040c1a] select-none ${opts.panelClass}">
       <img
         id="${opts.imgId}"
-        src="${ART.onlineCover}"
+        src="${getOnlineCoverForLang(state.lang)}"
         draggable="false"
         alt="${esc(
           L(

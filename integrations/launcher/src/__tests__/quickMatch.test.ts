@@ -1508,7 +1508,7 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
       const loginCoverEn = document.getElementById('online-login-cover-art') as HTMLImageElement | null;
       expect(loginScreen).not.toBeNull();
       expect(loginCoverEn).not.toBeNull();
-      expect(loginCoverEn?.getAttribute('src')).toBe('/assets/vera-online-cover.webp');
+      expect(loginCoverEn?.getAttribute('src')).toBe('/assets/vera-online-cover-us.webp');
       expect(loginCoverEn?.getAttribute('draggable')).toBe('false');
       expect(loginCoverEn?.getAttribute('alt')).toBe('Special Agent Tanya — VERA 20000 Online cover art');
       const loginLogoEn = document.getElementById('online-login-cover-logo') as HTMLImageElement | null;
@@ -1568,8 +1568,21 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
       app.state.online.liveChannels = [];
       app.state.online.liveMatches = [];
 
-      // Localizes cover alt cleanly across de, zh-CN, th, vi while keeping "VERA 20000 Online" heading without "Join"
+      // Localizes cover art flag patch and alt cleanly across de, zh-CN, th, vi while keeping "VERA 20000 Online" heading without "Join"
+      // Also exercise the setHtmlPreservingImages recycling path (loaded <img> nodes) across a cover switch:
+      // logo stays recycled while the cover <img> swaps cleanly to the new language's src.
+      const prevCoverEl = document.getElementById('online-login-cover-art') as HTMLImageElement;
+      const prevLogoEl = document.getElementById('online-login-cover-logo') as HTMLImageElement;
+      Object.defineProperty(prevCoverEl, 'complete', { value: true, configurable: true });
+      Object.defineProperty(prevCoverEl, 'naturalWidth', { value: 1024, configurable: true });
+      Object.defineProperty(prevLogoEl, 'complete', { value: true, configurable: true });
+      Object.defineProperty(prevLogoEl, 'naturalWidth', { value: 512, configurable: true });
       app.setUiLang('de');
+      expect(document.getElementById('online-login-cover-logo')).toBe(prevLogoEl);
+      expect(document.getElementById('online-login-cover-art')).not.toBe(prevCoverEl);
+      expect(document.getElementById('online-login-cover-art')?.getAttribute('src')).toBe(
+        '/assets/vera-online-cover-de.webp'
+      );
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
         'Spezialagentin Tanya — Titelbild für VERA 20000 Online'
       );
@@ -1581,6 +1594,9 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
       );
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('zh-CN');
+      expect(document.getElementById('online-login-cover-art')?.getAttribute('src')).toBe(
+        '/assets/vera-online-cover-cn.webp'
+      );
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
         '谭雅特工 — VERA 20000 Online 封面插画'
       );
@@ -1592,6 +1608,9 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
       );
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('th');
+      expect(document.getElementById('online-login-cover-art')?.getAttribute('src')).toBe(
+        '/assets/vera-online-cover-th.webp'
+      );
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
         'สายลับพิเศษทันย่า — ภาพปก VERA 20000 Online'
       );
@@ -1603,6 +1622,9 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
       );
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('vi');
+      expect(document.getElementById('online-login-cover-art')?.getAttribute('src')).toBe(
+        '/assets/vera-online-cover-vn.webp'
+      );
       expect(document.getElementById('online-login-cover-art')?.getAttribute('alt')).toBe(
         'Đặc vụ Tanya — Ảnh bìa VERA 20000 Online'
       );
@@ -1614,6 +1636,9 @@ describe('Quick Match, Open Lobbies, Watch Live & Online Auth', () => {
       );
       expect(document.querySelector('#vera-online-login-screen h2')?.textContent?.trim()).toBe('VERA 20000 Online');
       app.setUiLang('en');
+      expect(document.getElementById('online-login-cover-art')?.getAttribute('src')).toBe(
+        '/assets/vera-online-cover-us.webp'
+      );
 
       // Once signed in with 0 real open lobbies, the signed-out login cover disappears and 1 standing VeraBOT lobby appears
       app.state.online.connected = true;
