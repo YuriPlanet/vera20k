@@ -32,7 +32,7 @@ pub(crate) fn report_black_cell_causes(match_state: &MatchState) {
     };
 
     let owner =
-        crate::app::input::commands::preferred_local_owner_name(match_state).and_then(|name| {
+        crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime).and_then(|name| {
             match_state
                 .sim_runtime
                 .runtime()

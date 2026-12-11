@@ -22,17 +22,13 @@
 //! ## Dependency rules
 //! - Part of the app layer — may depend on everything.
 
-use crate::app::PlatformState;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::beacons::{self, BeaconTarget};
+use crate::app::input::dispatch::SelectionCtx;
+use crate::app::match_runtime::beacons::{self, BeaconManager, BeaconTarget};
+use crate::app::match_runtime::session::{MatchSession, SessionMode};
 use crate::app::match_runtime::sim_host::SimHost;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::presentation::state::MatchPresentationState;
-use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::UiSounds;
+use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 
 /// SetPlaceBeaconMode's argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,123 +78,68 @@ pub(crate) fn place_beacon_mode_transition(
 /// A change also clears the power byte (`0x004AC9C7`). The cursor rows reset
 /// by vt+0x48/+0x50 follow from the bytes.
 pub(crate) fn set_place_beacon_mode(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut SelectionCtx<'_>,
+    gadgets: &mut SidebarGadgetState,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     request: BeaconModeRequest,
 ) {
-    let gadgets = &match_state.match_presentation.sidebar_gadget_state;
     let modes = DisplayModes {
         repair: gadgets.repair_mode_on,
         sell: gadgets.sell_mode_on,
         beacon: gadgets.place_beacon_mode_on,
     };
-    let can_place = beacons::local_house_index(&match_state.sim_runtime)
-        .is_some_and(|house| match_state.match_presentation.beacons.can_place(house));
+    let can_place = beacons::local_house_index(ctx.bus.sim_runtime)
+        .is_some_and(|house| ctx.beacons.can_place(house));
     let Some(next) = place_beacon_mode_transition(
         request,
         modes,
-        match_state.input.armed_building_type().is_some(),
+        ctx.input.armed_building_type().is_some(),
         can_place,
     ) else {
         return;
     };
-    let gadgets = &mut match_state.match_presentation.sidebar_gadget_state;
     gadgets.repair_mode_on = next.repair;
     gadgets.sell_mode_on = next.sell;
     gadgets.place_beacon_mode_on = next.beacon;
     gadgets.power_mode_on = false;
     if next.beacon {
-        crate::app::input::dispatch::unselect_all(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-        );
+        crate::app::input::dispatch::unselect_all(ctx, sounds);
     }
 }
 
 /// `BeaconPlacementCommandClass::Execute 0x005370A0`: the key refuses
 /// GameMode 0 and 5.
 pub(crate) fn execute_command(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut SelectionCtx<'_>,
+    gadgets: &mut SidebarGadgetState,
+    session_mode: SessionMode,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
 ) {
-    if beacons::feedback_mode(match_state.session_mode()) {
-        enter_placement_mode(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-        );
+    if beacons::feedback_mode(session_mode) {
+        enter_placement_mode(ctx, gadgets, sounds);
     }
 }
 
 /// `Enter_Beacon_Placement_Mode 0x00731A30`, the button's whole action:
 /// refused once the local player is out (`[0x00A8B538]`).
 pub(crate) fn enter_placement_mode(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut SelectionCtx<'_>,
+    gadgets: &mut SidebarGadgetState,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
 ) {
-    let defeated = match_state
+    let defeated = ctx
+        .bus
         .sim_runtime
         .runtime()
         .is_none_or(|runtime| runtime.simulation.local_player_defeated());
     if !defeated {
-        set_place_beacon_mode(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            BeaconModeRequest::Toggle,
-        );
+        set_place_beacon_mode(ctx, gadgets, sounds, BeaconModeRequest::Toggle);
     }
 }
 
 /// Whether DetermineAction's no-selection arm answers a beacon action.
-pub(crate) fn mode_active(presentation: &MatchPresentationState) -> bool {
-    presentation.sidebar_gadget_state.place_beacon_mode_on
+pub(crate) fn mode_active(gadgets: &SidebarGadgetState) -> bool {
+    gadgets.place_beacon_mode_on
 }
 
 /// The coordinate both clicks and DetermineAction build from the Cell: its
@@ -217,199 +158,89 @@ fn cell_coord(sim_runtime: &SimHost, cell: (u16, u16)) -> [i32; 3] {
 }
 
 /// DetermineAction's 0x3D test (`0x00431090` at `0x006927BC`).
-pub(crate) fn beacon_at_cell(match_state: &MatchState, cell: (u16, u16)) -> bool {
-    match_state
-        .match_presentation
-        .beacons
-        .find_at(cell_coord(&match_state.sim_runtime, cell))
-        .is_some()
+pub(crate) fn beacon_at_cell(
+    beacons: &BeaconManager,
+    sim_runtime: &SimHost,
+    cell: (u16, u16),
+) -> bool {
+    beacons.find_at(cell_coord(sim_runtime, cell)).is_some()
 }
 
 /// BandBox_LeftUp's action 0x3C: PlaceBeacon for PlayerPtr unless the
-/// player is out, then the mode is left whatever happened.
+/// player is out, then the mode is left whatever happened. Returns the
+/// minimap effects for the caller to apply.
 pub(crate) fn place_at_cell(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut SelectionCtx<'_>,
+    gadgets: &mut SidebarGadgetState,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     cell: (u16, u16),
-) {
-    let defeated = match_state
+) -> beacons::BeaconEffects {
+    let defeated = ctx
+        .bus
         .sim_runtime
         .runtime()
         .is_none_or(|runtime| runtime.simulation.local_player_defeated());
-    if !defeated && let Some(house) = beacons::local_house_index(&match_state.sim_runtime) {
-        let coord = cell_coord(&match_state.sim_runtime, cell);
-        let mode = match_state.session_mode();
-        let rules = crate::app::shell_rules::active_rules(
-            rules_source,
-            shell_rules,
-            match_state.sim_runtime.rules(),
-        );
+    let mut minimap_effects = beacons::BeaconEffects::default();
+    if !defeated && let Some(house) = beacons::local_house_index(ctx.bus.sim_runtime) {
+        let coord = cell_coord(ctx.bus.sim_runtime, cell);
+        let rules = ctx.bus.rules();
         let effects = beacons::place_beacon(
-            &mut match_state.match_presentation.beacons,
-            &match_state.sim_runtime,
-            &mut match_state.session,
-            &mut match_state.match_audio,
-            mode,
+            ctx.beacons,
+            ctx.bus.sim_runtime,
+            session,
+            ctx.match_audio,
+            session_mode,
             rules,
             house,
             coord,
             None,
         );
-        apply_beacon_effects(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            effects,
-        );
+        for message in effects.hud_messages {
+            let mut msg_ctx = ctx.bus.message_ctx();
+            crate::app::input::messages::post_hud_message(&mut msg_ctx, strings, sounds, message);
+        }
+        minimap_effects = beacons::BeaconEffects {
+            hud_messages: Vec::new(),
+            radar_event: effects.radar_event,
+            erase_minimap_coord: effects.erase_minimap_coord,
+        };
     }
-    set_place_beacon_mode(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        BeaconModeRequest::Off,
-    );
+    set_place_beacon_mode(ctx, gadgets, sounds, BeaconModeRequest::Off);
+    minimap_effects
 }
 
 /// BandBox_LeftUp's action 0x3D: `SelectBeacon 0x00430F70` at the Cell.
 pub(crate) fn select_at_cell(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut SelectionCtx<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     cell: (u16, u16),
 ) {
-    let coord = cell_coord(&match_state.sim_runtime, cell);
-    if let Some((house, slot)) = match_state.match_presentation.beacons.find_at(coord) {
-        crate::app::input::dispatch::unselect_all(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-        );
-        match_state
-            .match_presentation
-            .beacons
-            .set_selected(house, slot);
+    let coord = cell_coord(ctx.bus.sim_runtime, cell);
+    if let Some((house, slot)) = ctx.beacons.find_at(coord) {
+        crate::app::input::dispatch::unselect_all(ctx, sounds);
+        ctx.beacons.set_selected(house, slot);
     }
 }
 
 /// `DeleteCommand 0x00731A10`'s beacon arm: with no planning node to delete,
-/// `DeleteBeacon(-1, -1)` (`0x00731A24`).
-pub(crate) fn delete_selected(match_state: &mut MatchState) {
-    let mode = match_state.session_mode();
-    let effects = beacons::delete_beacon(
-        &mut match_state.match_presentation.beacons,
-        &match_state.sim_runtime,
-        &mut match_state.session,
-        mode,
+/// `DeleteBeacon(-1, -1)` (`0x00731A24`). Returns minimap effects for the
+/// caller to apply.
+pub(crate) fn delete_selected(
+    beacons: &mut BeaconManager,
+    sim_runtime: &SimHost,
+    session: &mut MatchSession,
+    session_mode: SessionMode,
+) -> beacons::BeaconEffects {
+    beacons::delete_beacon(
+        beacons,
+        sim_runtime,
+        session,
+        session_mode,
         BeaconTarget::Selected,
-    );
-    apply_beacon_minimap_effects(match_state, effects);
-}
-
-#[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn apply_beacon_effects(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    effects: beacons::BeaconEffects,
-) {
-    for message in effects.hud_messages {
-        let mut ctx = match_state.message_ctx(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            rules_source,
-            shell_rules,
-            settings,
-        );
-        crate::app::input::messages::post_hud_message(&mut ctx, strings, sounds, message);
-    }
-    apply_beacon_minimap_effects(
-        match_state,
-        beacons::BeaconEffects {
-            hud_messages: Vec::new(),
-            radar_event: effects.radar_event,
-            erase_minimap_coord: effects.erase_minimap_coord,
-        },
-    );
-}
-
-fn apply_beacon_minimap_effects(match_state: &mut MatchState, effects: beacons::BeaconEffects) {
-    if let Some(((rx, ry), eva)) = effects.radar_event
-        && let Some(runtime) = match_state.sim_runtime.runtime()
-    {
-        let tick = runtime.simulation.session().tick();
-        let rules = &runtime.resources.rules;
-        if match_state
-            .match_presentation
-            .minimap
-            .as_mut()
-            .is_some_and(|minimap| {
-                minimap.admit_radar_event(
-                    crate::sim::radar::RadarEventRequest::new(
-                        crate::sim::radar::RadarEventType::BeaconPlaced,
-                        rx,
-                        ry,
-                    ),
-                    tick,
-                    Some(rules),
-                )
-            })
-            && let Some(eva) = eva
-        {
-            match_state.match_audio.push_local_eva(eva);
-        }
-    }
-    if let Some(coord) = effects.erase_minimap_coord
-        && let Some(art) = &match_state.match_presentation.beacon_art
-        && let Some(minimap) = &mut match_state.match_presentation.minimap
-    {
-        minimap.erase_beacon(art, coord);
-    }
+    )
 }
 
 #[cfg(all(test, tests_app_input_a_c))]

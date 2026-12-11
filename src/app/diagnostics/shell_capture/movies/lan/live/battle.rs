@@ -631,20 +631,30 @@ impl BattleOpening {
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
-                    commands::place_ready_building_at_cell(
+                    let (input, match_audio, mut bus) = state.match_state.input_command_bus(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
-                        &mut state.match_state,
                         rules_source,
                         &state.shell_rules,
-                        &state.strings,
-                        &mut sounds,
                         &state.settings,
+                    );
+                    if let Some(product_id) = commands::place_ready_building_at_cell(
+                        input,
+                        &mut bus,
+                        match_audio,
+                        &mut sounds,
                         "GAPOWR",
                         cursor,
-                    );
+                    ) {
+                        state
+                            .match_state
+                            .match_presentation
+                            .sidebar_projection
+                            .model
+                            .clear_ready_building(product_id);
+                    }
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(
@@ -774,20 +784,30 @@ impl BattleOpening {
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
-                    commands::place_ready_building_at_cell(
+                    let (input, match_audio, mut bus) = state.match_state.input_command_bus(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
-                        &mut state.match_state,
                         rules_source,
                         &state.shell_rules,
-                        &state.strings,
-                        &mut sounds,
                         &state.settings,
+                    );
+                    if let Some(product_id) = commands::place_ready_building_at_cell(
+                        input,
+                        &mut bus,
+                        match_audio,
+                        &mut sounds,
                         "GAPILE",
                         cursor,
-                    );
+                    ) {
+                        state
+                            .match_state
+                            .match_presentation
+                            .sidebar_projection
+                            .model
+                            .clear_ready_building(product_id);
+                    }
                     play_ui_sounds(
                         crate::app::shell_rules::active_rules(
                             crate::app::shell_rules::RulesSource::of(

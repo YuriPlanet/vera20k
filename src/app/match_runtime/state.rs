@@ -517,6 +517,385 @@ impl MatchState {
         }
     }
 
+    /// Split-borrow `&mut MatchInputState`, `&mut MatchAudioState`, and
+    /// [`CommandBus`] simultaneously from disjoint fields.
+    pub(crate) fn input_command_bus<'a>(
+        &'a mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &'a crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &'a crate::app::shell_rules::ShellRules,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> (
+        &'a mut crate::app::input::state::MatchInputState,
+        &'a mut crate::app::match_audio::MatchAudioState,
+        crate::app::input::commands::CommandBus<'a>,
+    ) {
+        let mode = self.session_mode();
+        let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let message_env = crate::app::input::messages::MessageEnv::from_parts(
+            platform,
+            renderer,
+            diag,
+            &frontend.screen,
+            scroll_text,
+            &self.match_presentation.sidebar_layout_spec,
+            &self.match_diagnostics,
+            &self.sim_runtime,
+            &self.match_presentation.house_color_map,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        let bus = crate::app::input::commands::CommandBus {
+            sim_runtime: &mut self.sim_runtime,
+            match_diagnostics: &self.match_diagnostics,
+            live_network: self.live_network.as_ref(),
+            messages: &mut self.messages,
+            message_env,
+        };
+        (&mut self.input, &mut self.match_audio, bus)
+    }
+
+    /// Split-borrow [`SelectionCtx`] from disjoint match fields (`Layer::Input`).
+    pub(crate) fn selection_ctx<'a>(
+        &'a mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &'a crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &'a crate::app::shell_rules::ShellRules,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> crate::app::input::dispatch::SelectionCtx<'a> {
+        let (ctx, _, _) = self.selection_and_gadgets_ctx(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        ctx
+    }
+
+    /// Split-borrow [`SelectionCtx`] alongside sidebar gadget state and target
+    /// lines from disjoint fields (`Layer::Input`).
+    pub(crate) fn selection_and_gadgets_ctx<'a>(
+        &'a mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &'a crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &'a crate::app::shell_rules::ShellRules,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> (
+        crate::app::input::dispatch::SelectionCtx<'a>,
+        &'a mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
+        &'a mut crate::app::match_runtime::tactical_queries::TargetLineState,
+    ) {
+        let mode = self.session_mode();
+        let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let message_env = crate::app::input::messages::MessageEnv::from_parts(
+            platform,
+            renderer,
+            diag,
+            &frontend.screen,
+            scroll_text,
+            &self.match_presentation.sidebar_layout_spec,
+            &self.match_diagnostics,
+            &self.sim_runtime,
+            &self.match_presentation.house_color_map,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        let show_flash_on_selecting = self.match_presentation.show_flash_on_selecting();
+        let bus = crate::app::input::commands::CommandBus {
+            sim_runtime: &mut self.sim_runtime,
+            match_diagnostics: &self.match_diagnostics,
+            live_network: self.live_network.as_ref(),
+            messages: &mut self.messages,
+            message_env,
+        };
+        let ctx = crate::app::input::dispatch::SelectionCtx {
+            input: &mut self.input,
+            bus,
+            match_audio: &mut self.match_audio,
+            beacons: &mut self.match_presentation.beacons,
+            show_flash_on_selecting,
+        };
+        (
+            ctx,
+            &mut self.match_presentation.sidebar_gadget_state,
+            &mut self.match_presentation.target_lines,
+        )
+    }
+
+    /// Split-borrow owners for beacon placement (`Layer::Input`).
+    pub(crate) fn beacon_place_ctx<'a>(
+        &'a mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &'a crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &'a crate::app::shell_rules::ShellRules,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> (
+        crate::app::input::dispatch::SelectionCtx<'a>,
+        &'a mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
+        &'a mut super::session::MatchSession,
+        super::session::SessionMode,
+    ) {
+        let mode = self.session_mode();
+        let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let message_env = crate::app::input::messages::MessageEnv::from_parts(
+            platform,
+            renderer,
+            diag,
+            &frontend.screen,
+            scroll_text,
+            &self.match_presentation.sidebar_layout_spec,
+            &self.match_diagnostics,
+            &self.sim_runtime,
+            &self.match_presentation.house_color_map,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        let show_flash_on_selecting = self.match_presentation.show_flash_on_selecting();
+        let bus = crate::app::input::commands::CommandBus {
+            sim_runtime: &mut self.sim_runtime,
+            match_diagnostics: &self.match_diagnostics,
+            live_network: self.live_network.as_ref(),
+            messages: &mut self.messages,
+            message_env,
+        };
+        let ctx = crate::app::input::dispatch::SelectionCtx {
+            input: &mut self.input,
+            bus,
+            match_audio: &mut self.match_audio,
+            beacons: &mut self.match_presentation.beacons,
+            show_flash_on_selecting,
+        };
+        (
+            ctx,
+            &mut self.match_presentation.sidebar_gadget_state,
+            &mut self.session,
+            mode,
+        )
+    }
+
+    /// Split-borrow read-only picking inputs alongside [`CommandBus`] for
+    /// repair/sell and power-mode clicks (`Layer::Input`).
+    pub(crate) fn pick_command_bus<'a>(
+        &'a mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &'a crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &'a crate::app::shell_rules::ShellRules,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> (
+        &'a crate::app::input::state::MatchInputState,
+        &'a crate::app::types::PaintedAnchors,
+        bool,
+        &'a crate::ui::sidebar::gadget_flash::SidebarGadgetState,
+        crate::app::input::commands::CommandBus<'a>,
+    ) {
+        let mode = self.session_mode();
+        let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let message_env = crate::app::input::messages::MessageEnv::from_parts(
+            platform,
+            renderer,
+            diag,
+            &frontend.screen,
+            scroll_text,
+            &self.match_presentation.sidebar_layout_spec,
+            &self.match_diagnostics,
+            &self.sim_runtime,
+            &self.match_presentation.house_color_map,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        let bus = crate::app::input::commands::CommandBus {
+            sim_runtime: &mut self.sim_runtime,
+            match_diagnostics: &self.match_diagnostics,
+            live_network: self.live_network.as_ref(),
+            messages: &mut self.messages,
+            message_env,
+        };
+        (
+            &self.input,
+            self.match_presentation.unit_motion.painted_anchors(),
+            self.sandbox_full_visibility,
+            &self.match_presentation.sidebar_gadget_state,
+            bus,
+        )
+    }
+
+    /// Read-only picking world bound to this match's last painted unit anchors.
+    pub(crate) fn pick_world<'a>(
+        &'a self,
+        config: &'a crate::app::config::Config,
+    ) -> crate::app::input::commands::PickWorld<'a> {
+        crate::app::input::commands::PickWorld {
+            config,
+            sim_runtime: &self.sim_runtime,
+            painted_anchors: self.match_presentation.unit_motion.painted_anchors(),
+            sandbox_full_visibility: self.sandbox_full_visibility,
+        }
+    }
+
+    /// Queue one ordinary deterministic command on this match state.
+    pub(crate) fn try_schedule_command(
+        &mut self,
+        owner: &str,
+        payload: crate::sim::command::Command,
+    ) -> Option<u64> {
+        crate::app::input::commands::try_schedule_command(
+            &mut self.sim_runtime,
+            &self.match_diagnostics,
+            self.live_network.as_ref(),
+            owner,
+            payload,
+        )
+    }
+
+    /// Queue one ordinary deterministic command, posting backpressure HUD
+    /// feedback if the local command queue is full.
+    #[allow(clippy::too_many_arguments, reason = "entry helper forwards caller arguments")]
+    pub(crate) fn schedule_command(
+        &mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
+        sounds: &mut crate::app::ui_sound::UiSounds,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+        owner: &str,
+        payload: crate::sim::command::Command,
+    ) {
+        let mut bus = self.command_bus(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        bus.schedule(sounds, owner, payload);
+    }
+
+    /// Whether the current cursor sits over the minimap or any live sidebar view.
+    pub(crate) fn cursor_over_minimap_or_sidebar(
+        &self,
+        platform: &crate::app::PlatformState,
+        renderer: &crate::app::renderer_state::RendererState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> bool {
+        crate::app::presentation::sidebar_render::is_cursor_over_minimap(
+            platform,
+            renderer,
+            frontend,
+            self,
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                self.sim_runtime.rules(),
+            ),
+            settings,
+        ) || crate::app::input::cursor::current_sidebar_view_hit(
+            platform,
+            renderer,
+            &frontend.screen,
+            self,
+            settings,
+        )
+    }
+
+    /// Apply beacon HUD and minimap effects returned by `Layer::Match`/`Layer::Input`.
+    #[allow(clippy::too_many_arguments, reason = "entry helper applies beacon presentation effects")]
+    pub(crate) fn apply_beacon_effects(
+        &mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &crate::app::shell_rules::ShellRules,
+        strings: &crate::app::strings::Strings,
+        sounds: &mut crate::app::ui_sound::UiSounds,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+        effects: super::beacons::BeaconEffects,
+    ) {
+        for message in effects.hud_messages {
+            let mut ctx = self.message_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::messages::post_hud_message(&mut ctx, strings, sounds, message);
+        }
+        self.apply_beacon_minimap_effects(super::beacons::BeaconEffects {
+            hud_messages: Vec::new(),
+            radar_event: effects.radar_event,
+            erase_minimap_coord: effects.erase_minimap_coord,
+        });
+    }
+
+    /// Apply minimap radar-event and beacon-erase effects returned by `Layer::Input`.
+    pub(crate) fn apply_beacon_minimap_effects(&mut self, effects: super::beacons::BeaconEffects) {
+        if let Some(((rx, ry), eva)) = effects.radar_event
+            && let Some(runtime) = self.sim_runtime.runtime()
+        {
+            let tick = runtime.simulation.session().tick();
+            let rules = &runtime.resources.rules;
+            if self
+                .match_presentation
+                .minimap
+                .as_mut()
+                .is_some_and(|minimap| {
+                    minimap.admit_radar_event(
+                        crate::sim::radar::RadarEventRequest::new(
+                            crate::sim::radar::RadarEventType::BeaconPlaced,
+                            rx,
+                            ry,
+                        ),
+                        tick,
+                        Some(rules),
+                    )
+                })
+                && let Some(eva) = eva
+            {
+                self.match_audio.push_local_eva(eva);
+            }
+        }
+        if let Some(coord) = effects.erase_minimap_coord
+            && let Some(art) = &self.match_presentation.beacon_art
+            && let Some(minimap) = &mut self.match_presentation.minimap
+        {
+            minimap.erase_beacon(art, coord);
+        }
+    }
+
     /// Tactical pick source bound to this match's last presented unit anchors
     /// and translucent-fog viewer (`Layer::Input` takes narrow borrows).
     pub(crate) fn presented_world<'a>(

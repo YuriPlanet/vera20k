@@ -509,7 +509,7 @@ pub(crate) fn build_bridge_shadow_instances(
     let concealment = (config.translucent_fog_enabled() && !match_state.sandbox_full_visibility)
         .then(|| {
             (
-                crate::app::input::commands::preferred_local_owner_name(match_state)
+                crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
                     .as_deref()
                     .and_then(|name| sim.interner().get(name)),
                 overlay_registry,

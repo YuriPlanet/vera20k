@@ -12,8 +12,7 @@ use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::{
-    cancel_build_by_type, preferred_command_owner, queue_build_by_type, schedule_command,
-    suspend_build,
+    cancel_build_by_type, preferred_command_owner, queue_build_by_type, suspend_build,
 };
 use crate::app::input::sidebar_eva;
 use crate::app::match_audio::MatchAudioState;
@@ -316,36 +315,28 @@ pub(crate) fn sidebar_cameo_wheel(
     }
     match click.order {
         Some(sidebar_eva::CameoOrder::Produce) => {
-            queue_build_by_type(
+            let (input, _, mut bus) = match_state.input_command_bus(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                &mut sounds,
                 settings,
-                &type_id,
-                1,
             );
+            queue_build_by_type(input, &mut bus, &mut sounds, &type_id, 1);
         }
         Some(sidebar_eva::CameoOrder::Abandon { all }) => {
-            cancel_build_by_type(
+            let (input, _, mut bus) = match_state.input_command_bus(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                &mut sounds,
                 settings,
-                &type_id,
-                all,
             );
+            cancel_build_by_type(input, &mut bus, &mut sounds, &type_id, all);
         }
         _ => {}
     }
@@ -690,117 +681,65 @@ fn sidebar_cameo_press(
                             Some(sim.interner().resolve(id).to_string())
                         })
                         .collect();
-                    for queued in &jumped {
-                        cancel_build_by_type(
-                            platform,
-                            renderer,
-                            diag,
-                            frontend,
-                            match_state,
-                            rules_source,
-                            shell_rules,
-                            strings,
-                            sounds,
-                            settings,
-                            queued,
-                            false,
-                        );
-                    }
-                    queue_build_by_type(
+                    let (input, _, mut bus) = match_state.input_command_bus(
                         platform,
                         renderer,
                         diag,
                         frontend,
-                        match_state,
                         rules_source,
                         shell_rules,
-                        strings,
-                        sounds,
                         settings,
-                        type_id,
-                        copies,
                     );
                     for queued in &jumped {
-                        queue_build_by_type(
-                            platform,
-                            renderer,
-                            diag,
-                            frontend,
-                            match_state,
-                            rules_source,
-                            shell_rules,
-                            strings,
-                            sounds,
-                            settings,
-                            queued,
-                            1,
-                        );
+                        cancel_build_by_type(input, &mut bus, sounds, queued, false);
+                    }
+                    queue_build_by_type(input, &mut bus, sounds, type_id, copies);
+                    for queued in &jumped {
+                        queue_build_by_type(input, &mut bus, sounds, queued, 1);
                     }
                 }
-                None => queue_build_by_type(
-                    platform,
-                    renderer,
-                    diag,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    strings,
-                    sounds,
-                    settings,
-                    type_id,
-                    repeat,
-                ),
+                None => {
+                    let (input, _, mut bus) = match_state.input_command_bus(
+                        platform,
+                        renderer,
+                        diag,
+                        frontend,
+                        rules_source,
+                        shell_rules,
+                        settings,
+                    );
+                    queue_build_by_type(input, &mut bus, sounds, type_id, repeat);
+                }
             }
         }
         Some(sidebar_eva::CameoOrder::Suspend) => {
-            suspend_build(
+            let (input, _, mut bus) = match_state.input_command_bus(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                sounds,
                 settings,
-                type_id,
             );
+            suspend_build(input, &mut bus, sounds, type_id);
             // Select6AB1D4 plays GUIBuildSound again before this ABANDON.
             if let Some(all) = click.then_abandon {
                 sounds.push(UiSound::GuiBuild);
-                cancel_build_by_type(
-                    platform,
-                    renderer,
-                    diag,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    strings,
-                    sounds,
-                    settings,
-                    type_id,
-                    all,
-                );
+                cancel_build_by_type(input, &mut bus, sounds, type_id, all);
             }
         }
         Some(sidebar_eva::CameoOrder::Abandon { all }) => {
-            cancel_build_by_type(
+            let (input, _, mut bus) = match_state.input_command_bus(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                sounds,
                 settings,
-                type_id,
-                all,
             );
+            cancel_build_by_type(input, &mut bus, sounds, type_id, all);
         }
         Some(sidebar_eva::CameoOrder::Place) => {
             // Select6AB30D plays GUIBuildSound before ObjectFindFactory5F5C20
@@ -828,20 +767,18 @@ fn sidebar_cameo_press(
                 return;
             };
             let Some(builder) = builder else {
-                cancel_build_by_type(
-                    platform,
-                    renderer,
-                    diag,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    strings,
-                    sounds,
-                    settings,
-                    type_id,
-                    false,
-                );
+                {
+                    let (input, _, mut bus) = match_state.input_command_bus(
+                        platform,
+                        renderer,
+                        diag,
+                        frontend,
+                        rules_source,
+                        shell_rules,
+                        settings,
+                    );
+                    cancel_build_by_type(input, &mut bus, sounds, type_id, false);
+                }
                 push_local_eva(
                     &mut match_state.match_audio,
                     sidebar_eva::EVA_UNABLE_TO_COMPLY,
@@ -868,15 +805,13 @@ fn sidebar_cameo_press(
                     Some((sim.interner().resolve(product_owner).to_owned(), record))
                 });
                 if let Some((owner, record)) = issued {
-                    schedule_command(
+                    match_state.schedule_command(
                         platform,
                         renderer,
                         diag,
                         frontend,
-                        match_state,
                         rules_source,
                         shell_rules,
-                        strings,
                         sounds,
                         settings,
                         &owner,
@@ -943,7 +878,12 @@ pub(crate) fn apply_sidebar_action(
         settings,
         action,
     );
-    super::commands::reconcile_paid_super_weapon_cursor(match_state);
+    super::commands::reconcile_paid_super_weapon_cursor(
+        &match_state.input,
+        &mut match_state.sim_runtime,
+        &match_state.match_diagnostics,
+        match_state.live_network.as_ref(),
+    );
 }
 
 fn apply_sidebar_action_inner(
@@ -1110,20 +1050,16 @@ fn apply_sidebar_action_inner(
                     match_state.input.building_placement_preview = None;
                 }
                 let mut sounds = UiSounds::default();
-                queue_selection_snapshot_command(
+                let mut ctx = match_state.selection_ctx(
                     platform,
                     renderer,
                     diag,
                     frontend,
-                    match_state,
                     rules_source,
                     shell_rules,
-                    strings,
-                    &mut sounds,
                     settings,
-                    Vec::new(),
-                    false,
                 );
+                queue_selection_snapshot_command(&mut ctx, &mut sounds, Vec::new(), false);
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         rules_source,
@@ -1138,18 +1074,16 @@ fn apply_sidebar_action_inner(
         }
         SidebarAction::Deploy => {
             let mut sounds = UiSounds::default();
-            queue_deploy_undeploy_for_selected(
+            let (input, match_audio, mut bus) = match_state.input_command_bus(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                &mut sounds,
                 settings,
             );
+            queue_deploy_undeploy_for_selected(input, &mut bus, match_audio, strings, &mut sounds);
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     rules_source,

@@ -982,17 +982,18 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::input::dispatch::queue_selection_snapshot_command(
+                let mut ctx = state.match_state.selection_ctx(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
-                    &mut state.match_state,
                     rules_source,
                     &state.shell_rules,
-                    &state.strings,
-                    &mut sounds,
                     &state.settings,
+                );
+                crate::app::input::dispatch::queue_selection_snapshot_command(
+                    &mut ctx,
+                    &mut sounds,
                     objects,
                     additive,
                 );
@@ -1092,12 +1093,10 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
         return;
     };
     for command in effects.commands {
-        if crate::app::input::commands::try_schedule_command(
-            &mut state.match_state,
-            &owner,
-            command,
-        )
-        .is_none()
+        if state
+            .match_state
+            .try_schedule_command(&owner, command)
+            .is_none()
         {
             log::debug!("ui.wasm: a module's command did not enter the command stream");
         }

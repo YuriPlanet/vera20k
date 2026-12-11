@@ -1119,7 +1119,12 @@ pub(crate) fn handle_mouse_input(
         return;
     }
     handle_mouse_input_inner(state, button, btn_state);
-    crate::app::input::commands::reconcile_paid_super_weapon_cursor(&mut state.match_state);
+    crate::app::input::commands::reconcile_paid_super_weapon_cursor(
+        &state.match_state.input,
+        &mut state.match_state.sim_runtime,
+        &state.match_state.match_diagnostics,
+        state.match_state.live_network.as_ref(),
+    );
 }
 
 fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state: ElementState) {

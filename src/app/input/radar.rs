@@ -353,7 +353,9 @@ pub(crate) fn minimap_beacon_armed(
     settings: &RetailOptionsProfile,
 ) -> bool {
     settings.minimap_beacons()
-        && crate::app::input::beacon::mode_active(&match_state.match_presentation)
+        && crate::app::input::beacon::mode_active(
+            &match_state.match_presentation.sidebar_gadget_state,
+        )
         && hover(
             platform,
             renderer,
@@ -410,7 +412,7 @@ fn hover(
         return None;
     }
     let sim = &match_state.sim_runtime.runtime()?.simulation;
-    let owner = crate::app::input::commands::preferred_local_owner_name(match_state)?;
+    let owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)?;
     let object = target
         .tracker_hit
         .and_then(|id| crate::app::input::entity_pick::hover_object_by_id(sim, id, &owner));
@@ -437,7 +439,9 @@ fn hover(
     let action = with_minimap_beacon(
         action(&query, armed, target.cell, object),
         settings.minimap_beacons(),
-        crate::app::input::beacon::mode_active(&match_state.match_presentation),
+        crate::app::input::beacon::mode_active(
+            &match_state.match_presentation.sidebar_gadget_state,
+        ),
         selected.is_empty(),
         match_state.input.armed_super_weapon_type().is_some(),
     );

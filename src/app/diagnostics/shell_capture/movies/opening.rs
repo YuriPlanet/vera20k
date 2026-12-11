@@ -1155,30 +1155,30 @@ impl OpeningCapture {
         };
         if let Some(group) = group {
             ensure!(
-                crate::app::input::commands::try_schedule_command(
-                    match_state,
-                    &owner,
-                    Command::AssignControlGroup {
-                        group,
-                        entity_ids: ids.clone()
-                    }
-                )
-                .is_some(),
+                match_state
+                    .try_schedule_command(
+                        &owner,
+                        Command::AssignControlGroup {
+                            group,
+                            entity_ids: ids.clone()
+                        }
+                    )
+                    .is_some(),
                 "group input rejected"
             );
         }
         for &entity_id in &ids {
             ensure!(
-                crate::app::input::commands::try_schedule_command(
-                    match_state,
-                    &owner,
-                    Command::AttackMove {
-                        entity_id,
-                        target: None,
-                        destination: Some(TargetKind::Cell(target.0, target.1))
-                    }
-                )
-                .is_some(),
+                match_state
+                    .try_schedule_command(
+                        &owner,
+                        Command::AttackMove {
+                            entity_id,
+                            target: None,
+                            destination: Some(TargetKind::Cell(target.0, target.1))
+                        }
+                    )
+                    .is_some(),
                 "attack-move input rejected"
             );
         }
@@ -1231,16 +1231,16 @@ impl OpeningCapture {
         }
         for &entity_id in &ids {
             ensure!(
-                crate::app::input::commands::try_schedule_command(
-                    match_state,
-                    &owner,
-                    Command::AttackMove {
-                        entity_id,
-                        target: None,
-                        destination: Some(TargetKind::Cell(cell.0, cell.1)),
-                    }
-                )
-                .is_some(),
+                match_state
+                    .try_schedule_command(
+                        &owner,
+                        Command::AttackMove {
+                            entity_id,
+                            target: None,
+                            destination: Some(TargetKind::Cell(cell.0, cell.1)),
+                        }
+                    )
+                    .is_some(),
                 "push attack-move input rejected"
             );
         }
@@ -1344,7 +1344,7 @@ fn opening_observation(
         .runtime()
         .context("opening observation has no runtime")?
         .simulation;
-    let viewer = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let viewer = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
         .and_then(|name| sim.interner().get(&name));
     // Read the same CellClass shroud owner as world drawing. Diagnostic misses
     // retain a separate Dummy, so observing a capture never changes the sim.
@@ -1735,7 +1735,7 @@ fn armed_player_units(
 /// The local House's campaign outcome, once Flag_To_Win or Flag_To_Lose set it.
 fn trace_outcome(match_state: &MatchState) -> Option<&'static str> {
     let sim = &match_state.sim_runtime.runtime()?.simulation;
-    let owner = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
         .and_then(|name| sim.interner().get(&name))?;
     let house = sim.houses().get(&owner)?;
     if house.has_won() {

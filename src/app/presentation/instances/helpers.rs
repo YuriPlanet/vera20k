@@ -323,7 +323,7 @@ fn tactical_bounded_entity_encounter_order(
     else {
         return Vec::new();
     };
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     // Screen selection takes what the battlefield shows.
     let Some(frame) = match_state
         .match_presentation

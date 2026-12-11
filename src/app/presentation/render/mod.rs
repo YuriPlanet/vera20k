@@ -296,7 +296,7 @@ pub(crate) fn render_game(
         &state.settings,
     );
 
-    let local_owner = preferred_local_owner_name(&state.match_state);
+    let local_owner = preferred_local_owner_name(&state.match_state.sim_runtime);
     let translucent_fog = state.config.translucent_fog_enabled();
     let sandbox = state.match_state.sandbox_full_visibility;
     // Effective viewport in world pixels — zoom shrinks what's visible.

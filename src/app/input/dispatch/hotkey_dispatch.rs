@@ -166,7 +166,7 @@ fn execute_type_select_tap(
             &map_order,
             &current,
             fog,
-            preferred_local_owner_name(match_state).as_deref(),
+            preferred_local_owner_name(&match_state.sim_runtime).as_deref(),
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -179,17 +179,18 @@ fn execute_type_select_tap(
     };
     let outcome = result.outcome;
     let across_map = result.across_map;
-    apply_selection_mutation(
+    let mut sel_ctx = match_state.selection_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
         rules_source,
         shell_rules,
-        strings,
-        sounds,
         settings,
+    );
+    apply_selection_mutation(
+        &mut sel_ctx,
+        sounds,
         result.mutation,
         TYPE_SELECT_TAP_VOICE_POLICY,
     );
@@ -210,7 +211,11 @@ fn execute_type_select_tap(
     // Native marks the tactical display dirty here but does not start action
     // lines. The visible-window event loop already requests a redraw from
     // `about_to_wait`, so the tap needs no duplicate redraw request.
-    apply_selection_action_line_policy(match_state, TYPE_SELECT_TAP_ACTION_LINE_POLICY);
+    apply_selection_action_line_policy(
+        &match_state.sim_runtime,
+        &mut match_state.match_presentation.target_lines,
+        TYPE_SELECT_TAP_ACTION_LINE_POLICY,
+    );
 }
 
 pub(crate) fn handle_hotkey_pressed(
@@ -226,7 +231,12 @@ pub(crate) fn handle_hotkey_pressed(
         return;
     }
     handle_hotkey_pressed_inner(state, resolution, physical_code);
-    super::commands::reconcile_paid_super_weapon_cursor(&mut state.match_state);
+    super::commands::reconcile_paid_super_weapon_cursor(
+        &state.match_state.input,
+        &mut state.match_state.sim_runtime,
+        &state.match_state.match_diagnostics,
+        state.match_state.live_network.as_ref(),
+    );
 }
 
 fn handle_hotkey_pressed_inner(
@@ -482,7 +492,7 @@ pub(crate) fn place_ready_building_for_tab(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
     tab: SidebarTab,
@@ -534,20 +544,16 @@ pub(crate) fn place_ready_building_for_tab(
             builder,
         );
         // ManualPlace4FB881 calls UnselectAll48DC90 only on entry.
-        queue_selection_snapshot_command(
+        let mut ctx = match_state.selection_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
-            Vec::new(),
-            false,
         );
+        queue_selection_snapshot_command(&mut ctx, sounds, Vec::new(), false);
         let gadgets = &mut match_state.match_presentation.sidebar_gadget_state;
         gadgets.disable_cursor_modes();
     }
@@ -634,97 +640,156 @@ fn dispatch_retail_hotkey(
         | HotkeyCommand::CameraDown
         | HotkeyCommand::CameraLeft
         | HotkeyCommand::CameraRight => {}
-        HotkeyCommand::HealthNav => selection_navigation::execute_category_navigation(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-            crate::app::types::CategoryNavigationKind::Health,
-        ),
-        HotkeyCommand::CombatantSelect => selection_navigation::execute_combatant_selection(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-        ),
-        HotkeyCommand::NextObject => selection_navigation::execute_object_navigation(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-            selection_navigation::ObjectDirection::Next,
-        ),
-        HotkeyCommand::PreviousObject => selection_navigation::execute_object_navigation(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-            selection_navigation::ObjectDirection::Previous,
-        ),
+        HotkeyCommand::HealthNav => {
+            let kind = crate::app::types::CategoryNavigationKind::Health;
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            );
+            let screen_order = if selection_navigation::needs_screen_order_for_category(
+                &match_state.input,
+                &match_state.sim_runtime,
+                rules,
+                kind,
+            ) {
+                crate::app::presentation::instances::tactical_screen_entity_encounter_order(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    match_state,
+                    settings,
+                )
+            } else {
+                Vec::new()
+            };
+            let (mut ctx, _, target_lines) = match_state.selection_and_gadgets_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            selection_navigation::execute_category_navigation(
+                &mut ctx,
+                target_lines,
+                &screen_order,
+                strings,
+                &mut sounds,
+                kind,
+            );
+        }
+        HotkeyCommand::CombatantSelect => {
+            let screen_order = if match_state.sim_runtime.runtime().is_some_and(|rt| {
+                selection_navigation::selection_navigation_allowed(&rt.simulation)
+            }) {
+                crate::app::presentation::instances::tactical_screen_entity_encounter_order(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    match_state,
+                    settings,
+                )
+            } else {
+                Vec::new()
+            };
+            let (mut ctx, _, target_lines) = match_state.selection_and_gadgets_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            selection_navigation::execute_combatant_selection(
+                &mut ctx,
+                target_lines,
+                &screen_order,
+                strings,
+                &mut sounds,
+            );
+        }
+        HotkeyCommand::NextObject | HotkeyCommand::PreviousObject => {
+            let direction = if command == HotkeyCommand::NextObject {
+                selection_navigation::ObjectDirection::Next
+            } else {
+                selection_navigation::ObjectDirection::Previous
+            };
+            let selected = {
+                let (mut ctx, gadgets, _) = match_state.selection_and_gadgets_ctx(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+                selection_navigation::execute_object_navigation(
+                    &mut ctx,
+                    gadgets,
+                    &mut sounds,
+                    direction,
+                )
+            };
+            if selected {
+                let (input, world) = match_state.camera_mut();
+                crate::app::input::camera::center_view_on_selection(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    input,
+                    world,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+                platform.window.request_redraw();
+            }
+        }
         HotkeyCommand::CursorCheat => {
             // 537EF0: flag only; the next mouse move refreshes the tooltip.
             match_state.input.cursor_coordinates = !match_state.input.cursor_coordinates;
         }
-        HotkeyCommand::StopObject => queue_stop_for_selected(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-        ),
-        HotkeyCommand::DeployObject => queue_deploy_undeploy_for_selected(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-        ),
-        HotkeyCommand::GuardObject => queue_guard_for_selected(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-        ),
+        HotkeyCommand::StopObject => {
+            let (input, match_audio, mut bus) = match_state.input_command_bus(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            queue_stop_for_selected(input, &mut bus, match_audio, strings, &mut sounds);
+        }
+        HotkeyCommand::DeployObject => {
+            let (input, match_audio, mut bus) = match_state.input_command_bus(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            queue_deploy_undeploy_for_selected(input, &mut bus, match_audio, strings, &mut sounds);
+        }
+        HotkeyCommand::GuardObject => {
+            let (input, match_audio, mut bus) = match_state.input_command_bus(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            queue_guard_for_selected(input, &mut bus, match_audio, strings, &mut sounds);
+        }
         // Set{Structure,Defense,Infantry,Unit}TabCommandClass::Execute
         // 535D90/535E50/535F10/535FA0: the target strip must hold an entry, and
         // the two structure tabs then place their completed building.
@@ -928,62 +993,50 @@ fn dispatch_retail_hotkey(
                 slot,
             );
         }
-        HotkeyCommand::TeamSelect(slot) => handle_control_group_command(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-            slot,
-            GroupPress::Key,
-        ),
-        HotkeyCommand::TeamAddSelect(slot) => handle_control_group_command(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-            slot,
-            GroupPress::Fixed(GroupPressAction::AddToSelection),
-        ),
-        HotkeyCommand::TeamCreate(slot) => handle_control_group_command(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-            slot,
-            GroupPress::Fixed(GroupPressAction::Assign),
-        ),
-        HotkeyCommand::TeamCenter(slot) => handle_control_group_command(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-            slot,
-            GroupPress::Fixed(GroupPressAction::Center),
-        ),
+        HotkeyCommand::TeamSelect(slot)
+        | HotkeyCommand::TeamAddSelect(slot)
+        | HotkeyCommand::TeamCreate(slot)
+        | HotkeyCommand::TeamCenter(slot) => {
+            let press = match command {
+                HotkeyCommand::TeamSelect(_) => GroupPress::Key,
+                HotkeyCommand::TeamAddSelect(_) => GroupPress::Fixed(GroupPressAction::AddToSelection),
+                HotkeyCommand::TeamCreate(_) => GroupPress::Fixed(GroupPressAction::Assign),
+                HotkeyCommand::TeamCenter(_) => GroupPress::Fixed(GroupPressAction::Center),
+                _ => unreachable!(),
+            };
+            let center = {
+                let (mut ctx, gadgets, target_lines) = match_state.selection_and_gadgets_ctx(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+                handle_control_group_command(
+                    &mut ctx,
+                    gadgets,
+                    target_lines,
+                    &mut sounds,
+                    slot,
+                    press,
+                )
+            };
+            if center {
+                let (input, world) = match_state.camera_mut();
+                crate::app::input::camera::center_view_on_selection(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    input,
+                    world,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+            }
+        }
         // Native SidebarUp/Down execute SidebarClass::Scroll 0x6A6A00 on the
         // active strip (up=true/false, tab -1), as the wheel does.
         HotkeyCommand::SidebarUp => sidebar_scroll_command(
@@ -1074,35 +1127,72 @@ fn dispatch_retail_hotkey(
         // DeleteCommand731A10: the retained planning node, else the selected beacon.
         HotkeyCommand::Delete => {
             if !crate::app::input::planning_mode::delete_highlighted(match_state) {
-                crate::app::input::beacon::delete_selected(match_state);
+                let mode = match_state.session_mode();
+                let effects = crate::app::input::beacon::delete_selected(
+                    &mut match_state.match_presentation.beacons,
+                    &match_state.sim_runtime,
+                    &mut match_state.session,
+                    mode,
+                );
+                match_state.apply_beacon_minimap_effects(effects);
             }
         }
-        HotkeyCommand::ScatterObject => queue_scatter_for_selected(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-        ),
-        HotkeyCommand::AllToCheer => queue_house_cheer(match_state),
-        HotkeyCommand::VeterancyNav => selection_navigation::execute_category_navigation(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-            crate::app::types::CategoryNavigationKind::Veterancy,
-        ),
+        HotkeyCommand::ScatterObject => {
+            let (input, match_audio, mut bus) = match_state.input_command_bus(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            queue_scatter_for_selected(input, &mut bus, match_audio, strings, &mut sounds);
+        }
+        HotkeyCommand::AllToCheer => {
+            queue_house_cheer(&mut match_state.input, &mut match_state.sim_runtime)
+        }
+        HotkeyCommand::VeterancyNav => {
+            let kind = crate::app::types::CategoryNavigationKind::Veterancy;
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                shell_rules,
+                match_state.sim_runtime.rules(),
+            );
+            let screen_order = if selection_navigation::needs_screen_order_for_category(
+                &match_state.input,
+                &match_state.sim_runtime,
+                rules,
+                kind,
+            ) {
+                crate::app::presentation::instances::tactical_screen_entity_encounter_order(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    match_state,
+                    settings,
+                )
+            } else {
+                Vec::new()
+            };
+            let (mut ctx, _, target_lines) = match_state.selection_and_gadgets_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            selection_navigation::execute_category_navigation(
+                &mut ctx,
+                target_lines,
+                &screen_order,
+                strings,
+                &mut sounds,
+                kind,
+            );
+        }
         HotkeyCommand::ToggleAlliance => crate::app::input::diplomacy::toggle_alliance_hotkey(
             match_state,
             rules_source,
@@ -1124,18 +1214,19 @@ fn dispatch_retail_hotkey(
                 crate::app::match_runtime::frame_pacer::wall_clock_ms(),
             );
         }
-        HotkeyCommand::PlaceBeacon => crate::app::input::beacon::execute_command(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-        ),
+        HotkeyCommand::PlaceBeacon => {
+            let mode = match_state.session_mode();
+            let (mut ctx, gadgets, _) = match_state.selection_and_gadgets_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::beacon::execute_command(&mut ctx, gadgets, mode, &mut sounds);
+        }
         HotkeyCommand::FireTacticalSw(index) => {
             if crate::app::shell_rules::active_rules(
                 rules_source,
@@ -1211,18 +1302,19 @@ fn dispatch_retail_hotkey(
                 );
             }
         }
-        HotkeyCommand::AutoLoad => crate::app::input::smart_command::hotkey_pressed(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-        ),
+        HotkeyCommand::AutoLoad => {
+            let mode = match_state.session_mode();
+            let (input, _, mut bus) = match_state.input_command_bus(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::smart_command::hotkey_pressed(input, mode, &mut bus, &mut sounds);
+        }
         HotkeyCommand::FpsCounter => {
             crate::app::presentation::ares_tactical_text::execute_fps_counter(
                 match_state,
@@ -1230,18 +1322,18 @@ fn dispatch_retail_hotkey(
                 shell_rules,
             )
         }
-        HotkeyCommand::TogglePower => crate::app::input::power_mode::execute_command(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            &mut sounds,
-            settings,
-        ),
+        HotkeyCommand::TogglePower => {
+            let (mut ctx, gadgets, _) = match_state.selection_and_gadgets_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::power_mode::execute_command(&mut ctx, gadgets, &mut sounds);
+        }
         // A chord runs in the window owner before this dispatch; a binding on
         // a typing key reaches here, after the chat edit.
         HotkeyCommand::PerformanceStats
@@ -1349,17 +1441,20 @@ fn dispatch_retail_hotkey(
             if crate::app::input::per_factory::is_enabled(&match_state.sim_runtime) => {}
         HotkeyCommand::RotatePrimary => {
             let mut sounds = UiSounds::default();
-            crate::app::input::primary_rotation::hotkey_pressed(
+            let (input, match_audio, mut bus) = match_state.input_command_bus(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                &mut sounds,
                 settings,
+            );
+            crate::app::input::primary_rotation::hotkey_pressed(
+                input,
+                match_audio,
+                &mut bus,
+                &mut sounds,
             );
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
@@ -1700,20 +1795,16 @@ pub(super) fn press_super_weapon_slot(
                 .input
                 .armed_super_weapon_building
                 .arm(section, building_id);
-            queue_selection_snapshot_command(
+            let mut ctx = match_state.selection_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                sounds,
                 settings,
-                Vec::new(),
-                false,
             );
+            queue_selection_snapshot_command(&mut ctx, sounds, Vec::new(), false);
             // When the Rules were read the Ares way (`RuleSet::ares_form`),
             // Ares 10034D60 (hook 6AAF9D) plays the type's EVA.SelectTarget,
             // whose constructor default is the stock literal.
@@ -1736,7 +1827,9 @@ pub(super) fn press_super_weapon_slot(
             match_state.input.armed_super_weapon_building.clear();
             if let Some(owner) = preferred_command_owner(&match_state.sim_runtime) {
                 crate::app::input::commands::queue_super_weapon_click_from_building(
-                    match_state,
+                    &mut match_state.sim_runtime,
+                    &match_state.match_diagnostics,
+                    match_state.live_network.as_ref(),
                     &owner,
                     sw_type_id,
                     building_id,
@@ -1820,20 +1913,38 @@ pub(crate) fn dispatch_command_bar(
                 return;
             }
             let mut sounds = UiSounds::default();
-            handle_control_group_command(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
-                &mut sounds,
-                settings,
-                group,
-                GroupPress::CommandBar,
-            );
+            let center = {
+                let (mut ctx, gadgets, target_lines) = match_state.selection_and_gadgets_ctx(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+                handle_control_group_command(
+                    &mut ctx,
+                    gadgets,
+                    target_lines,
+                    &mut sounds,
+                    group,
+                    GroupPress::CommandBar,
+                )
+            };
+            if center {
+                let (input, world) = match_state.camera_mut();
+                crate::app::input::camera::center_view_on_selection(
+                    platform,
+                    renderer,
+                    &frontend.screen,
+                    input,
+                    world,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
+            }
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -1882,18 +1993,16 @@ pub(crate) fn dispatch_command_bar(
         // directly, without the key's GameMode gate.
         7 => {
             let mut sounds = UiSounds::default();
-            crate::app::input::beacon::enter_placement_mode(
+            let (mut ctx, gadgets, _) = match_state.selection_and_gadgets_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                &mut sounds,
                 settings,
             );
+            crate::app::input::beacon::enter_placement_mode(&mut ctx, gadgets, &mut sounds);
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     rules_source,

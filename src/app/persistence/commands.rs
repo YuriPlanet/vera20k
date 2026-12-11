@@ -559,7 +559,7 @@ pub(crate) fn poll_autosave(
 /// through this too.
 pub(crate) fn apply_in_game_speed(match_state: &mut crate::app::match_runtime::state::MatchState) {
     if match_state.sim_runtime.is_installed() {
-        let owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+        let owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
         let speed = u8::try_from(match_state.match_presentation.in_game_options.game_speed).ok();
         let command = speed.and_then(|speed| {
             super::options::in_game_speed_command(
@@ -570,9 +570,7 @@ pub(crate) fn apply_in_game_speed(match_state: &mut crate::app::match_runtime::s
         if let Some(command) = command
             && owner
                 .as_deref()
-                .and_then(|owner| {
-                    crate::app::input::commands::try_schedule_command(match_state, owner, command)
-                })
+                .and_then(|owner| match_state.try_schedule_command(owner, command))
                 .is_none()
         {
             log::warn!(

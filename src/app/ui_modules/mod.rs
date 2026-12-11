@@ -851,7 +851,11 @@ pub(crate) fn render_frame(state: &mut AppState) {
         &state.shell_rules,
         state.match_state.sim_runtime.rules(),
     );
-    let selected = crate::app::input::dispatch::selected_in_order(&state.match_state, rules);
+    let selected = crate::app::input::dispatch::selected_in_order(
+        &state.match_state.input,
+        &state.match_state.sim_runtime,
+        rules,
+    );
     let playback = state.match_state.match_diagnostics.is_replay_playback();
     let now = Instant::now();
     let mut out = CallOutput::default();

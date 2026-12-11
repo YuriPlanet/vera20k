@@ -90,9 +90,9 @@ pub(crate) use hotkey_dispatch::{
 ))]
 pub(crate) use hotkey_dispatch::{dispatch_hud_hotkey, dispatch_hud_type_select};
 pub(crate) use selection::{
-    CommittedSelection, KeyModifiers, is_alt_held, is_ctrl_held, is_shift_held,
+    CommittedSelection, KeyModifiers, SelectionCtx, is_alt_held, is_ctrl_held, is_shift_held,
     queue_selection_snapshot_command, reconcile_selection_order_after_sim, selected_in_order,
-    selected_stable_ids_in_order, selection_order_for_world,
+    selected_stable_ids_in_order, selection_order_for_world, unselect_all,
 };
 use selection::{apply_selection_action_line_policy, apply_selection_mutation};
 #[cfg(all(test, tests_app_input_d_z))]
@@ -100,12 +100,10 @@ use selection::{
     apply_selection_action_line_policy_at_frame, insert_selected_id_by_role, logic_selects,
     reconcile_selection_order_for_sim, resolve_selection_mutation, selection_voice_recipients,
 };
-pub(super) use sidebar::local_has_manageable_building;
 #[cfg(test)]
 pub(crate) use sidebar::wheel_action;
 pub(crate) use sidebar::{
-    WheelAction, apply_sidebar_action, local_queue_view, push_local_eva, sidebar_scroll_command,
-    wheel_notch,
+    WheelAction, apply_sidebar_action, push_local_eva, sidebar_scroll_command, wheel_notch,
 };
 #[cfg(all(test, tests_app_input_d_z))]
 use unit_orders::deploy_key_command;
@@ -272,17 +270,18 @@ pub(crate) fn per_factory_bar_action(
             return;
         }
     };
-    apply_selection_mutation(
+    let mut ctx = match_state.selection_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
         rules_source,
         shell_rules,
-        strings,
-        sounds,
         settings,
+    );
+    apply_selection_mutation(
+        &mut ctx,
+        sounds,
         mutation,
         ORDINARY_SELECTION_VOICE_POLICY,
     );
@@ -314,7 +313,7 @@ pub(super) fn begin_ready_placement(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
     held_type: &str,
@@ -341,20 +340,16 @@ pub(super) fn begin_ready_placement(
         // This existing owner clears immediate selection/follow and
         // schedules the authoritative membership commit. A clear has
         // no additions, so its effects do not depend on cursor mode.
-        queue_selection_snapshot_command(
+        let mut ctx = match_state.selection_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
-            Vec::new(),
-            false,
         );
+        queue_selection_snapshot_command(&mut ctx, sounds, Vec::new(), false);
         let gadgets = &mut match_state.match_presentation.sidebar_gadget_state;
         gadgets.disable_cursor_modes();
     }
@@ -551,7 +546,9 @@ pub(crate) fn tactical_mouse(
                     // the release takes the band path over the last band's
                     // rectangle and places no beacon when that stale rectangle
                     // catches an object.
-                    || crate::app::input::beacon::mode_active(&match_state.match_presentation)
+                    || crate::app::input::beacon::mode_active(
+                        &match_state.match_presentation.sidebar_gadget_state,
+                    )
                     // VERA ferry: the armed click names the drop spot.
                     || match_state.input.ferry.armed()
                     // VERA guard zone: the armed click names the area to guard.
@@ -795,20 +792,24 @@ fn left_up_branches(
             ),
             LeftUp::Radar { target, .. } => target.cell,
         };
-        place_ready_building_at_cell(
+        let (input, match_audio, mut bus) = match_state.input_command_bus(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
-            &type_id,
-            cell,
         );
+        if let Some(product_id) =
+            place_ready_building_at_cell(input, &mut bus, match_audio, sounds, &type_id, cell)
+        {
+            match_state
+                .match_presentation
+                .sidebar_projection
+                .model
+                .clear_ready_building(product_id);
+        }
         return;
     }
     let LeftUp::Radar {
@@ -836,19 +837,27 @@ fn left_up_branches(
     // VERA minimap beacons: the beacon action places at the pick, as the
     // tactical release's 0x3C arm does at its Cell (0x004AC033).
     if beacon {
-        crate::app::input::beacon::place_at_cell(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            target.cell,
-        );
+        let effects = {
+            let (mut ctx, gadgets, session, mode) = match_state.beacon_place_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::beacon::place_at_cell(
+                &mut ctx,
+                gadgets,
+                session,
+                mode,
+                strings,
+                sounds,
+                target.cell,
+            )
+        };
+        match_state.apply_beacon_minimap_effects(effects);
         return;
     }
     // The selection's dispatch, each object asking its own What_Action
@@ -888,7 +897,10 @@ fn left_up_branches(
             .map(str::to_owned)
     {
         crate::app::input::commands::launch_super_weapon_at_cell(
-            match_state,
+            &mut match_state.input,
+            &mut match_state.sim_runtime,
+            &match_state.match_diagnostics,
+            match_state.live_network.as_ref(),
             rules_source,
             shell_rules,
             &armed,
@@ -932,48 +944,69 @@ fn tactical_left_up(
     ) {
         super::state::TacticalPointerMode::SuperWeapon(section) => {
             let section = section.to_owned();
-            crate::app::input::commands::launch_super_weapon_at_cursor(
+            let over_minimap_or_sidebar = match_state.cursor_over_minimap_or_sidebar(
                 platform,
-                config,
                 renderer,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
                 settings,
+            );
+            crate::app::input::commands::launch_super_weapon_at_cursor(
+                config,
+                &mut match_state.input,
+                match_state.match_presentation.unit_motion.painted_anchors(),
+                match_state.sandbox_full_visibility,
+                &mut match_state.sim_runtime,
+                &match_state.match_diagnostics,
+                match_state.live_network.as_ref(),
+                rules_source,
+                shell_rules,
+                over_minimap_or_sidebar,
                 &section,
             );
             return;
         }
         super::state::TacticalPointerMode::RepairSell => {
+            let (input, painted_anchors, sandbox_full_visibility, gadgets, mut bus) = match_state
+                .pick_command_bus(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
             crate::app::input::commands::try_repair_sell_mode_click(
-                platform,
                 config,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
+                input,
+                painted_anchors,
+                sandbox_full_visibility,
+                gadgets,
+                &mut bus,
                 sounds,
-                settings,
             );
             return;
         }
         super::state::TacticalPointerMode::Power => {
+            let (input, painted_anchors, sandbox_full_visibility, _gadgets, mut bus) = match_state
+                .pick_command_bus(
+                    platform,
+                    renderer,
+                    diag,
+                    frontend,
+                    rules_source,
+                    shell_rules,
+                    settings,
+                );
             crate::app::input::power_mode::click(
-                platform,
                 config,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
+                input,
+                painted_anchors,
+                sandbox_full_visibility,
+                &mut bus,
                 sounds,
-                settings,
             );
             return;
         }
@@ -1014,26 +1047,38 @@ fn tactical_left_up(
     // Past PlanMgr's release (0x00693225), DetermineAction answers 0x3C in
     // beacon mode with nothing selected (0x006929AF); the release places
     // the beacon (0x004AC033).
-    if selection_empty && crate::app::input::beacon::mode_active(&match_state.match_presentation) {
+    if selection_empty
+        && crate::app::input::beacon::mode_active(
+            &match_state.match_presentation.sidebar_gadget_state,
+        )
+    {
         let cell = crate::app::input::camera::screen_point_to_world_cell(
             &match_state.input,
             &match_state.sim_runtime,
             match_state.input.cursor_x,
             match_state.input.cursor_y,
         );
-        crate::app::input::beacon::place_at_cell(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            cell,
-        );
+        let effects = {
+            let (mut ctx, gadgets, session, mode) = match_state.beacon_place_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::beacon::place_at_cell(
+                &mut ctx,
+                gadgets,
+                session,
+                mode,
+                strings,
+                sounds,
+                cell,
+            )
+        };
+        match_state.apply_beacon_minimap_effects(effects);
         return;
     }
     // Only an active band box owns a clamped tactical endpoint.
@@ -1064,7 +1109,11 @@ fn tactical_left_up(
         // empty-catch bail and click fallthrough. The old
         // selection therefore flashes even when the box is empty.
         // Evidence: tools/procedural_drawing_oracle/action_lines.
-        apply_selection_action_line_policy(match_state, ORDINARY_SELECTION_ACTION_LINE_POLICY);
+        apply_selection_action_line_policy(
+            &match_state.sim_runtime,
+            &mut match_state.match_presentation.target_lines,
+            ORDINARY_SELECTION_ACTION_LINE_POLICY,
+        );
     }
     // BandBox_LeftUp 0x004AB9B0 does not early-return when nothing
     // was armed: with the band flag clear it falls straight through
@@ -1128,20 +1177,21 @@ fn tactical_left_up(
             sx,
             sy,
         );
-        if crate::app::input::beacon::beacon_at_cell(match_state, cell) {
-            crate::app::input::beacon::select_at_cell(
+        if crate::app::input::beacon::beacon_at_cell(
+            &match_state.match_presentation.beacons,
+            &match_state.sim_runtime,
+            cell,
+        ) {
+            let mut ctx = match_state.selection_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                sounds,
                 settings,
-                cell,
             );
+            crate::app::input::beacon::select_at_cell(&mut ctx, sounds, cell);
             return;
         }
     }
@@ -1217,21 +1267,26 @@ fn tactical_left_up(
                 sy,
             )
         {
-            apply_selection_mutation(
+            let mut ctx = match_state.selection_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                sounds,
                 settings,
+            );
+            apply_selection_mutation(
+                &mut ctx,
+                sounds,
                 mutation,
                 ORDINARY_SELECTION_VOICE_POLICY,
             );
-            apply_selection_action_line_policy(match_state, TYPE_SELECT_TAP_ACTION_LINE_POLICY);
+            apply_selection_action_line_policy(
+                &match_state.sim_runtime,
+                &mut match_state.match_presentation.target_lines,
+                TYPE_SELECT_TAP_ACTION_LINE_POLICY,
+            );
             return;
         }
     }
@@ -1298,7 +1353,7 @@ fn tactical_left_up(
                         ),
                         &click_order,
                         fog_ref,
-                        preferred_local_owner_name(match_state).as_deref(),
+                        preferred_local_owner_name(&match_state.sim_runtime).as_deref(),
                         world_x,
                         world_y,
                         Some(sim.interner()),
@@ -1311,7 +1366,7 @@ fn tactical_left_up(
                             &current_selection,
                             clicked_id,
                             pick_toggles,
-                            preferred_local_owner_name(match_state).as_deref(),
+                            preferred_local_owner_name(&match_state.sim_runtime).as_deref(),
                             crate::app::shell_rules::active_rules(
                                 rules_source,
                                 shell_rules,
@@ -1334,7 +1389,7 @@ fn tactical_left_up(
                             &click_order,
                             &current_selection,
                             fog_ref,
-                            preferred_local_owner_name(match_state).as_deref(),
+                            preferred_local_owner_name(&match_state.sim_runtime).as_deref(),
                             world_x,
                             world_y,
                             pick_toggles,
@@ -1363,7 +1418,7 @@ fn tactical_left_up(
                         &click_order,
                         &current_selection,
                         fog_ref,
-                        preferred_local_owner_name(match_state).as_deref(),
+                        preferred_local_owner_name(&match_state.sim_runtime).as_deref(),
                         world_x,
                         world_y,
                         pick_toggles,
@@ -1406,7 +1461,7 @@ fn tactical_left_up(
                         scope_order,
                         &current_selection,
                         fog_ref.map(|(fog, _)| fog),
-                        preferred_local_owner_name(match_state).as_deref(),
+                        preferred_local_owner_name(&match_state.sim_runtime).as_deref(),
                         min_x,
                         min_y,
                         max_x,
@@ -1439,7 +1494,7 @@ fn tactical_left_up(
                         &screen_order,
                         &current_selection,
                         fog_ref,
-                        preferred_local_owner_name(match_state).as_deref(),
+                        preferred_local_owner_name(&match_state.sim_runtime).as_deref(),
                         min_x,
                         min_y,
                         max_x,
@@ -1462,51 +1517,54 @@ fn tactical_left_up(
     if let Some(mutation) = queued_selection {
         if held_type_select_batch {
             if mutation.select.is_empty() {
-                apply_selection_mutation(
+                let mut ctx = match_state.selection_ctx(
                     platform,
                     renderer,
                     diag,
                     frontend,
-                    match_state,
                     rules_source,
                     shell_rules,
-                    strings,
-                    sounds,
                     settings,
+                );
+                apply_selection_mutation(
+                    &mut ctx,
+                    sounds,
                     mutation,
                     ORDINARY_SELECTION_VOICE_POLICY,
                 );
             } else {
                 let prior = match_state.input.selection_voice_enabled;
                 match_state.input.selection_voice_enabled = false;
-                apply_selection_mutation(
+                let mut ctx = match_state.selection_ctx(
                     platform,
                     renderer,
                     diag,
                     frontend,
-                    match_state,
                     rules_source,
                     shell_rules,
-                    strings,
-                    sounds,
                     settings,
+                );
+                apply_selection_mutation(
+                    &mut ctx,
+                    sounds,
                     mutation,
                     HELD_TYPE_SELECT_VOICE_POLICY,
                 );
                 match_state.input.selection_voice_enabled = prior;
             }
         } else {
-            apply_selection_mutation(
+            let mut ctx = match_state.selection_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                sounds,
                 settings,
+            );
+            apply_selection_mutation(
+                &mut ctx,
+                sounds,
                 mutation,
                 ORDINARY_SELECTION_VOICE_POLICY,
             );
@@ -1514,7 +1572,11 @@ fn tactical_left_up(
         // Click-select4ABE83 starts separately. A band release
         // already started before its empty-catch decision above.
         if !band_release {
-            apply_selection_action_line_policy(match_state, ORDINARY_SELECTION_ACTION_LINE_POLICY);
+            apply_selection_action_line_policy(
+                &match_state.sim_runtime,
+                &mut match_state.match_presentation.target_lines,
+                ORDINARY_SELECTION_ACTION_LINE_POLICY,
+            );
         }
     }
 }
@@ -1558,7 +1620,7 @@ fn double_click_type_select(
         &click_order,
         &screen_order,
         fog,
-        preferred_local_owner_name(match_state).as_deref(),
+        preferred_local_owner_name(&match_state.sim_runtime).as_deref(),
         world_x,
         world_y,
         rules,
@@ -1580,7 +1642,7 @@ fn cancel_armed_pointer_mode(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) -> bool {
@@ -1591,18 +1653,22 @@ fn cancel_armed_pointer_mode(
         return true;
     }
     // RightUp4AAE47: beacon mode is the last rung before Unselect_All.
-    if crate::app::input::beacon::mode_active(&match_state.match_presentation) {
-        crate::app::input::beacon::set_place_beacon_mode(
+    if crate::app::input::beacon::mode_active(
+        &match_state.match_presentation.sidebar_gadget_state,
+    ) {
+        let (mut ctx, gadgets, _) = match_state.selection_and_gadgets_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
+        );
+        crate::app::input::beacon::set_place_beacon_mode(
+            &mut ctx,
+            gadgets,
+            sounds,
             crate::app::input::beacon::BeaconModeRequest::Off,
         );
         return true;
@@ -1661,49 +1727,17 @@ fn handle_tactical_right_click(
         match_state.input.queued_order_mode = OrderMode::Move;
         match_state.input.touch_force_fire = false;
     } else {
-        unselect_all(
+        let mut ctx = match_state.selection_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
         );
+        unselect_all(&mut ctx, sounds);
     }
-}
-
-/// `Unselect_All_With_Mode_Reset 0x0048DC90`: the selection's clear, whose
-/// mutation also clears beacon selection.
-pub(crate) fn unselect_all(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-) {
-    queue_selection_snapshot_command(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        Vec::new(),
-        false,
-    );
 }
 
 /// Did the band rectangle cover any drawn object? Screen-space rectangle in, the

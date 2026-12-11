@@ -601,7 +601,7 @@ fn build_score_screen_model(
     );
     // Scenario +0x34B8: the side of session player 0's country, the local
     // player in a skirmish (0x0068779A..0x0068782D).
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
         .as_deref()
         .and_then(|owner| sim.interner().get(owner));
     let local_house = local_owner.and_then(|owner| sim.houses().get(&owner));
@@ -992,7 +992,12 @@ fn advance_in_game_runtime_mode(
     if let Some(committed) = resume_interrupted_frame(state, InterruptedFrame::TriggerMovie) {
         return committed;
     }
-    crate::app::input::commands::reconcile_paid_super_weapon_cursor(&mut state.match_state);
+    crate::app::input::commands::reconcile_paid_super_weapon_cursor(
+        &state.match_state.input,
+        &mut state.match_state.sim_runtime,
+        &state.match_state.match_diagnostics,
+        state.match_state.live_network.as_ref(),
+    );
     // VERA's canonical pause barrier is authoritative even for diagnostic
     // exact stepping. The derived predicate becomes true only after the
     // entire barrier frame, including a retained network transaction, finishes.
@@ -1012,18 +1017,16 @@ fn advance_in_game_runtime_mode(
             state.frontend.shell_route,
             &state.frontend.screen,
         );
-        crate::app::input::build_repeat::top_up(
+        let (input, _, mut bus) = state.match_state.input_command_bus(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
-            &mut state.match_state,
             rules_source,
             &state.shell_rules,
-            &state.strings,
-            &mut sounds,
             &state.settings,
         );
+        crate::app::input::build_repeat::top_up(input, &mut bus, &mut sounds);
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
@@ -2022,10 +2025,10 @@ fn advance_one_simulation_frame(
         .map(|sfx| sfx.pending_unit_voice_owners())
         .unwrap_or_default();
     // Compute local owner before mutable borrow of simulation.
-    let local_owner_for_fog = preferred_local_owner_name(&state.match_state);
+    let local_owner_for_fog = preferred_local_owner_name(&state.match_state.sim_runtime);
     // Cache local owner name before mutable sim borrow (avoids borrow conflict).
     let local_owner_name =
-        crate::app::input::commands::preferred_local_owner_name(&state.match_state);
+        crate::app::input::commands::preferred_local_owner_name(&state.match_state.sim_runtime);
     let sound_listener = crate::app::presentation::building_anim::sound_listener(
         &state.platform,
         &state.renderer,
@@ -2981,7 +2984,12 @@ fn finish_simulation_frame(
                 .commit_frame(drained_combat_lights);
         }
         crate::app::input::dispatch::reconcile_selection_order_after_sim(
-            &mut state.match_state,
+            &mut state.match_state.input,
+            &mut state.match_state.sim_runtime,
+            state
+                .match_state
+                .match_presentation
+                .show_flash_on_selecting(),
             &drained_lifecycle_outputs,
         );
         // Authored Team/trigger Focus and lock effects precede TacticalAI in this Logic visit.
@@ -3036,7 +3044,8 @@ fn finish_simulation_frame(
         // Rendering is rebuilt from lifecycle facts every frame. Replay the
         // app-owned transactions in native emission order for state that has a
         // direct attachment or retained audio handle.
-        let local_house = preferred_local_owner_name(&state.match_state).and_then(|owner| {
+        let local_house =
+            preferred_local_owner_name(&state.match_state.sim_runtime).and_then(|owner| {
             state
                 .match_state
                 .sim_runtime
@@ -3212,17 +3221,19 @@ fn finish_simulation_frame(
                                     minimap.erase_beacon(art, coord);
                                 }
                             }
-                            crate::app::input::beacon::set_place_beacon_mode(
+                            let (mut ctx, gadgets, _) = state.match_state.selection_and_gadgets_ctx(
                                 &state.platform,
                                 &state.renderer,
                                 &state.diag,
                                 &state.frontend,
-                                &mut state.match_state,
                                 rules_source,
                                 &state.shell_rules,
-                                &state.strings,
-                                &mut sounds,
                                 &state.settings,
+                            );
+                            crate::app::input::beacon::set_place_beacon_mode(
+                                &mut ctx,
+                                gadgets,
+                                &mut sounds,
                                 crate::app::input::beacon::BeaconModeRequest::Off,
                             );
                         }
@@ -3409,7 +3420,13 @@ fn finish_simulation_frame(
                 &state.settings,
             );
             // VERA primary rotation: the factory groups' turns.
-            crate::app::input::primary_rotation::frame_pass(&mut state.match_state);
+            crate::app::input::primary_rotation::frame_pass(
+                &mut state.match_state.input,
+                &mut state.match_state.sim_runtime,
+                &state.match_state.match_diagnostics,
+                state.match_state.live_network.as_ref(),
+                &mut state.match_state.match_audio,
+            );
         }
         // Black-cell census, on a schedule rather than a keypress: nobody hits a debug key
         // at the exact moment they notice the artifact. Spread-out ticks give a time series,

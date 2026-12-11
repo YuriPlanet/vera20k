@@ -371,7 +371,8 @@ impl TacticalCaptureSession {
                 row
             })
             .collect();
-        let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+        let local_owner =
+            crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
         let local_visibility_owner = local_owner
             .as_deref()
             .and_then(|owner| sim.interner().get(owner).map(|id| (owner, id)));

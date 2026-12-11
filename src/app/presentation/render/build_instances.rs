@@ -383,7 +383,7 @@ pub(super) fn build_world_instances(
         match_state.sim_runtime.presentation(),
         cached_frame.as_deref(),
     ) {
-        let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+        let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
         let shp_inputs = instances::shp_inputs(
             platform,
             renderer,
@@ -523,7 +523,7 @@ pub(super) fn build_world_instances(
                 &match_state.match_presentation.sidebar_layout_spec,
                 settings,
             );
-            let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state)
+            let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
                 .and_then(|name| runtime.simulation.interner().get(&name));
             instances::DisplayEffectInputs {
                 unit_motion: Some(&presentation.unit_motion),
@@ -630,7 +630,7 @@ pub(super) fn build_world_instances(
     // storage order and atlas identity never determine their submission order.
     // The frame's cursor pick serves the group labels and every health bar:
     // both read the hover flag the cursor's action target sets.
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let hovered = crate::app::presentation::ui_overlays::health_hover_target(hover);
     let mut group_labels = build_control_group_status_instances(
         platform,
@@ -1006,7 +1006,7 @@ pub(super) fn build_world_instances(
     ) {
         (Some(ui), Some(runtime), Some(frame)) => {
             let sim = &runtime.simulation;
-            let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+            let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
             let view = crate::app::ui_modules::field::FieldView {
                 unit_motion: &match_state.match_presentation.unit_motion,
                 sim,
@@ -1112,7 +1112,7 @@ fn build_pixel_fx_sparkle_instances(
             match_state.match_presentation.in_game_options.detail_level,
         );
 
-    let local_owner_name = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let local_owner_name = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_owner_id = match (match_state.sandbox_full_visibility, &local_owner_name) {
         (false, Some(owner)) => sim.interner().get(owner),
         _ => None,
@@ -1581,7 +1581,7 @@ pub(super) fn build_ui_instances(
             ),
             &cursor.selected,
             &match_state.match_presentation.house_color_map,
-            preferred_local_owner(match_state).as_deref(),
+            preferred_local_owner(&match_state.sim_runtime).as_deref(),
             view,
         );
 
@@ -1803,7 +1803,7 @@ fn build_placement_ghost(
     let Some(assets) = process_assets.manager() else {
         return Vec::new();
     };
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     // The placement ghost is a building of the local player's, so it follows
     // the relation colours like the finished building will.
     let remap_house = local_owner
@@ -1969,7 +1969,7 @@ pub(super) fn build_sidebar_instances(
                 .match_presentation
                 .frame(&match_state.sim_runtime);
             let frame = cached_frame.as_deref();
-            let player = crate::app::input::commands::preferred_local_owner_name(match_state);
+            let player = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
             let player =
                 sim.and_then(|sim| player.as_deref().and_then(|name| sim.interner().get(name)));
             let rules = crate::app::shell_rules::active_rules(

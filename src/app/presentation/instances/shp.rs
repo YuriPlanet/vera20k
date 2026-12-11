@@ -2470,7 +2470,7 @@ pub(crate) fn build_building_anim_instances(
         return;
     };
     let grid = match_state.match_presentation.lighting.grid();
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_owner_id = local_owner
         .as_deref()
         .and_then(|name| sim.interner().get(name));

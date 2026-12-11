@@ -111,7 +111,11 @@ impl CursorTargets {
             &match_state.sim_runtime,
             &match_state.input.cursor_targets_seen,
             || Self {
-                selected: crate::app::input::dispatch::selected_in_order(match_state, rules),
+                selected: crate::app::input::dispatch::selected_in_order(
+                    &match_state.input,
+                    &match_state.sim_runtime,
+                    rules,
+                ),
                 hover: match_state.cursor_hover_object(config, rules),
             },
         )
@@ -340,7 +344,7 @@ fn find_cursor_feedback_kind(
     );
     if let super::state::TacticalPointerMode::SuperWeapon(section) = pointer_mode {
         if let Some(runtime) = match_state.sim_runtime.runtime()
-            && let Some(owner) = preferred_local_owner_name(match_state)
+            && let Some(owner) = preferred_local_owner_name(&match_state.sim_runtime)
                 .and_then(|name| runtime.simulation.interner().get(&name))
             && let Some(sw_type) = runtime.simulation.interner().get(section)
         {
@@ -368,8 +372,8 @@ fn find_cursor_feedback_kind(
             }
         }
         if !crate::app::input::commands::super_weapon_pointer_target_at_cursor_is_valid(
-            config,
-            match_state,
+            &match_state.input,
+            match_state.pick_world(config),
             rules,
             section,
         ) {
@@ -408,41 +412,24 @@ fn find_cursor_feedback_kind(
             match_state.input.cursor_x,
             match_state.input.cursor_y,
         );
+        let pick = match_state.pick_world(config);
         // Ares 3.0 10057E70 (hook 0x6929FC): an own sellable Unit or
         // Aircraft answers SellUnit.
         if !repair
-            && crate::app::input::commands::own_sellable_unit_under_point(
-                config,
-                match_state,
-                rules,
-                wx,
-                wy,
-            )
-            .is_some()
+            && crate::app::input::commands::own_sellable_unit_under_point(pick, rules, wx, wy)
+                .is_some()
         {
             return Some(CursorFeedbackKind::SellUnit);
         }
         let valid = if repair {
-            crate::app::input::commands::own_repairable_building_under_point(
-                config,
-                match_state,
-                rules,
-                wx,
-                wy,
-            )
-            .is_some()
+            crate::app::input::commands::own_repairable_building_under_point(pick, rules, wx, wy)
+                .is_some()
         } else {
-            crate::app::input::commands::own_sellable_building_under_point(
-                config,
-                match_state,
-                rules,
-                wx,
-                wy,
-            )
-            .is_some()
+            crate::app::input::commands::own_sellable_building_under_point(pick, rules, wx, wy)
+                .is_some()
                 || crate::app::input::commands::sell_wall_under_cursor_is_eligible(
-                    config,
-                    match_state,
+                    &match_state.input,
+                    pick,
                     overlay_registry,
                     rules,
                 )
@@ -458,7 +445,12 @@ fn find_cursor_feedback_kind(
     // entries.
     if matches!(pointer_mode, super::state::TacticalPointerMode::Power) {
         let kind = CursorFeedbackKind::TogglePower(
-            super::power_mode::building_under_cursor(config, match_state, rules).is_some(),
+            super::power_mode::building_under_cursor(
+                &match_state.input,
+                match_state.pick_world(config),
+                rules,
+            )
+            .is_some(),
         );
         return Some(super::ares_cursor::tactical(
             kind,
@@ -524,7 +516,9 @@ fn find_cursor_feedback_kind(
     // (0x006928A9) would replace 0x3D is never set in YR: its only write of
     // 1, SetWaypointMode 0x004AC7A7, is only ever called with 0.
     if selected.is_empty() {
-        if crate::app::input::beacon::mode_active(&match_state.match_presentation) {
+        if crate::app::input::beacon::mode_active(
+            &match_state.match_presentation.sidebar_gadget_state,
+        ) {
             return Some(CursorFeedbackKind::PlaceBeacon);
         }
         let cell = crate::app::input::camera::screen_point_to_world_cell(
@@ -533,7 +527,11 @@ fn find_cursor_feedback_kind(
             match_state.input.cursor_x,
             match_state.input.cursor_y,
         );
-        if crate::app::input::beacon::beacon_at_cell(match_state, cell) {
+        if crate::app::input::beacon::beacon_at_cell(
+            &match_state.match_presentation.beacons,
+            &match_state.sim_runtime,
+            cell,
+        ) {
             return Some(CursorFeedbackKind::Select);
         }
     }
@@ -565,7 +563,7 @@ fn find_cursor_feedback_kind(
             ares(kind, &overrides)
         });
     }
-    let owner = preferred_local_owner_name(match_state)?;
+    let owner = preferred_local_owner_name(&match_state.sim_runtime)?;
     let hover_object = targets.hover;
     if selected.is_empty() {
         let fog = (!match_state.sandbox_full_visibility).then(|| sim.fog());
@@ -636,7 +634,7 @@ impl<'a> ActionQuery<'a> {
             sim,
             rules,
             overlays: overlay_registry,
-            viewer: preferred_local_owner_name(match_state)
+            viewer: preferred_local_owner_name(&match_state.sim_runtime)
                 .and_then(|owner| sim.interner().get(&owner)),
             selected,
             modifier,

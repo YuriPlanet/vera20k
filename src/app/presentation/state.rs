@@ -468,6 +468,19 @@ impl MatchPresentationState {
             self.relation_color_generation = self.relation_color_generation.wrapping_add(1);
         }
     }
+
+    /// Whether Phobos `[Phobos] ShowFlashOnSelecting` is active (always `false`
+    /// without the `phobos` feature).
+    pub(crate) fn show_flash_on_selecting(&self) -> bool {
+        #[cfg(feature = "phobos")]
+        {
+            self.show_flash_on_selecting
+        }
+        #[cfg(not(feature = "phobos"))]
+        {
+            false
+        }
+    }
 }
 
 /// Each owner's colour under the relation-colours toggle, as `local_owner`

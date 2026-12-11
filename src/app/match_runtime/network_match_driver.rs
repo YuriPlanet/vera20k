@@ -36,12 +36,11 @@ pub(crate) fn apply_lan_receive_effects(
         &state.frontend.screen,
     );
     if let Some(effects) = beacon {
-        crate::app::input::beacon::apply_beacon_effects(
+        state.match_state.apply_beacon_effects(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
-            &mut state.match_state,
             rules_source,
             &state.shell_rules,
             &state.strings,

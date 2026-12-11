@@ -368,6 +368,26 @@ impl PlanningRefusal {
 /// AC4C08, silent730A90 duration1E0, and Rules+700 ScoldSound.
 /// ClickedEvent6FFE00 ->639FD0 shares them too and scolds once more:
 /// [`refuse_clicked_event`].
+pub(crate) fn refuse_with(
+    planning: &mut PlanningInputState,
+    ctx: &mut crate::app::input::messages::MessageCtx<'_>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    match_audio: &mut crate::app::match_audio::MatchAudioState,
+    strings: &Strings,
+    action: PlanningRefusal,
+) {
+    let Some(csf_key) = action.csf_key() else {
+        return;
+    };
+    if !planning.admit_refusal() {
+        return;
+    }
+    crate::app::input::messages::post_planning_message(ctx, strings, csf_key);
+    let sound =
+        rules.and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
+    ui_sound(match_audio, sound);
+}
+
 pub(crate) fn refuse(
     platform: &PlatformState,
     renderer: &RendererState,
@@ -400,6 +420,30 @@ pub(crate) fn refuse(
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
     ui_sound(&mut match_state.match_audio, sound);
+}
+
+/// Narrow-borrow form of [`refuse_clicked_event`] (`Layer::Input`).
+pub(crate) fn refuse_clicked_event_with(
+    planning: &mut PlanningInputState,
+    ctx: &mut crate::app::input::messages::MessageCtx<'_>,
+    rules: Option<&crate::rules::ruleset::RuleSet>,
+    match_audio: &mut crate::app::match_audio::MatchAudioState,
+    strings: &Strings,
+    action: PlanningRefusal,
+    calls: usize,
+) {
+    let Some(csf_key) = action.csf_key() else {
+        return;
+    };
+    let (posts, scolds) = planning.clicked_event_refusal(calls);
+    if posts {
+        crate::app::input::messages::post_planning_message(ctx, strings, csf_key);
+    }
+    let sound =
+        rules.and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
+    for _ in 0..scolds {
+        ui_sound(match_audio, sound.clone());
+    }
 }
 
 /// ClickedEvent6FFE00 ->639FD0 for the Stop, Scatter and Deploy keys: the
@@ -508,18 +552,18 @@ pub(crate) fn frame_pass(
     )
     .is_empty();
     if let Some(message) = match_state.input.planning.begin_frame_pass(empty) {
-        crate::app::input::dispatch::unselect_all(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-        );
+        {
+            let mut ctx = match_state.selection_ctx(
+                platform,
+                renderer,
+                diag,
+                frontend,
+                rules_source,
+                shell_rules,
+                settings,
+            );
+            crate::app::input::dispatch::unselect_all(&mut ctx, sounds);
+        }
         refuse(
             platform,
             renderer,
@@ -758,7 +802,7 @@ fn selected_planning_actors(
     match_state: &MatchState,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> Vec<u64> {
-    let mut selected = selected_in_order(match_state, rules);
+    let mut selected = selected_in_order(&match_state.input, &match_state.sim_runtime, rules);
     if let Some(rt) = match_state.sim_runtime.runtime()
         && rt.simulation.session().has_custom_control_grants()
     {

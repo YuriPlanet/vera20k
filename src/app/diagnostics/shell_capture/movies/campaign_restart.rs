@@ -225,7 +225,9 @@ impl RestartCapture {
         // Controlled reachable counter lag; the wallet is unchanged. Preserve
         // this display through warm and cold ordinary saved-game admission.
         let saved_counter = if target == RestartTarget::SavedVictory {
-            let owner = crate::app::input::commands::preferred_local_owner_name(&state.match_state)
+            let owner = crate::app::input::commands::preferred_local_owner_name(
+                &state.match_state.sim_runtime,
+            )
                 .context("campaign credits owner")?;
             let actual = before.money.context("campaign wallet")?[0].max(0);
             let projection = &mut state

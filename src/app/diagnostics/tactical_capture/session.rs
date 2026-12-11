@@ -619,8 +619,7 @@ impl TacticalCaptureSession {
         owner: &str,
         command: Command,
     ) -> Result<()> {
-        let execute_tick =
-            crate::app::input::commands::try_schedule_command(match_state, owner, command);
+        let execute_tick = match_state.try_schedule_command(owner, command);
         let script = self
             .controller
             .script_mut()

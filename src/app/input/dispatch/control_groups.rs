@@ -2,23 +2,17 @@
 //! and the recall, add-team and centre-camera team walks.
 
 use super::{
-    KeyModifiers, ORDINARY_SELECTION_ACTION_LINE_POLICY, TEAM_SELECTION_VOICE_POLICY,
+    KeyModifiers, ORDINARY_SELECTION_ACTION_LINE_POLICY, SelectionCtx, TEAM_SELECTION_VOICE_POLICY,
     apply_selection_action_line_policy, apply_selection_mutation, selected_stable_ids_in_order,
 };
-use crate::app::PlatformState;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
 use crate::app::input::commands::preferred_command_owner;
 use crate::app::input::entity_pick::SelectionMutation;
-use crate::app::match_runtime::sim_host::SimHost;
-use crate::app::match_runtime::sim_host::SimWrite;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::renderer_state::RendererState;
-use crate::app::strings::Strings;
+use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
+use crate::app::match_runtime::tactical_queries::TargetLineState;
 use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
 use crate::sim::command::Command;
+use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
 
 /// Double-tap window for the centre-on-group shortcut, in milliseconds.
 /// The engine compares `timeGetTime()` against the last recall stamp, so this
@@ -262,52 +256,51 @@ pub(super) fn live_group_members(
         .collect()
 }
 
+/// Returns `true` when the press resolved to [`GroupPressAction::Center`] so
+/// the caller centres the camera on the resulting selection.
 pub(super) fn handle_control_group_command(
-    platform: &PlatformState,
-    renderer: &mut RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut SelectionCtx<'_>,
+    gadgets: &mut SidebarGadgetState,
+    target_lines: &mut TargetLineState,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     group_idx: usize,
     press: GroupPress,
-) {
+) -> bool {
     if group_idx >= 10 {
-        return;
+        return false;
     }
-    let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation);
-    let group = sim
-        .map(|sim| sim.projected_control_groups()[group_idx].clone())
-        .unwrap_or_default();
-    let selected = selected_stable_ids_in_order(
-        sim,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        &match_state.input.selection_order,
-        match_state.input.selection_order_pending,
-    );
-    let last_press = match_state
-        .input
-        .last_control_group_press
-        .map(|(slot, at)| (slot, at.elapsed()));
-    let action = match press {
-        GroupPress::Fixed(action) => action,
-        GroupPress::CommandBar => command_bar_team_press_action(
-            &team_walk_members(sim, &group),
-            &team_walk_members(sim, &selected),
-        ),
-        GroupPress::Key => control_group_action_for_input(
-            KeyModifiers::default(),
-            group_idx,
-            &group,
-            &selected,
-            last_press,
+    let (group, selected, action) = {
+        let sim = ctx.bus.sim_runtime.runtime().map(|rt| &rt.simulation);
+        let group = sim
+            .map(|sim| sim.projected_control_groups()[group_idx].clone())
+            .unwrap_or_default();
+        let selected = selected_stable_ids_in_order(
             sim,
-        )
-        .expect("a bare team-select binding always resolves"),
+            ctx.bus.rules(),
+            &ctx.input.selection_order,
+            ctx.input.selection_order_pending,
+        );
+        let last_press = ctx
+            .input
+            .last_control_group_press
+            .map(|(slot, at)| (slot, at.elapsed()));
+        let action = match press {
+            GroupPress::Fixed(action) => action,
+            GroupPress::CommandBar => command_bar_team_press_action(
+                &team_walk_members(sim, &group),
+                &team_walk_members(sim, &selected),
+            ),
+            GroupPress::Key => control_group_action_for_input(
+                KeyModifiers::default(),
+                group_idx,
+                &group,
+                &selected,
+                last_press,
+                sim,
+            )
+            .expect("a bare team-select binding always resolves"),
+        };
+        (group, selected, action)
     };
 
     if action != GroupPressAction::Assign {
@@ -323,113 +316,62 @@ pub(super) fn handle_control_group_command(
         // planning mode is a separate owner these Display setters do not
         // cancel. TeamAssign 731060 is not evidenced to clear any mode, so
         // Assign keeps every armed mode as it is.
-        crate::app::input::power_mode::disable(match_state);
-        match_state
-            .match_presentation
-            .sidebar_gadget_state
-            .disable_selection_modes(match_state.input.armed_building_type().is_some());
+        crate::app::input::power_mode::disable(ctx.input, gadgets);
+        gadgets.disable_selection_modes(ctx.input.armed_building_type().is_some());
         // NPatch (NPExt item 89, #2940): Recall, Center and AddTeam also
         // drop the bare Super pointer, so its reference ring does not stay
         // attached after an ordinary team key.
-        if crate::app::shell_rules::active_rules(
-            rules_source,
-            shell_rules,
-            match_state.sim_runtime.rules(),
-        )
-        .is_some_and(|rules| rules.npatch_fixes())
-            && match_state.input.armed_super_weapon_type().is_some()
+        if ctx.bus.rules().is_some_and(|rules| rules.npatch_fixes())
+            && ctx.input.armed_super_weapon_type().is_some()
         {
-            match_state.input.targeting_mode = None;
-            match_state.input.building_placement_preview = None;
+            ctx.input.targeting_mode = None;
+            ctx.input.building_placement_preview = None;
         }
         crate::app::input::beacon::set_place_beacon_mode(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
+            ctx,
+            gadgets,
             sounds,
-            settings,
             crate::app::input::beacon::BeaconModeRequest::Off,
         );
     }
-    let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation);
+    let selection = {
+        let sim = ctx.bus.sim_runtime.runtime().map(|rt| &rt.simulation);
+        team_selection(sim, action, &group, &selected)
+    };
     match action {
         GroupPressAction::Assign => {
-            queue_control_group_assignment(&mut match_state.sim_runtime, group_idx, selected);
+            queue_control_group_assignment(ctx.bus.sim_runtime, group_idx, selected);
+            false
         }
         GroupPressAction::Center => {
             // Alt+digit and Recall's double tap both run CenterCamera, which
             // centres on the resulting selection (`MapClass::CenterMap
             // 0x004AE290` at `0x0073149E`), extra kept units included.
-            if let Some(selection) = team_selection(sim, action, &group, &selected) {
-                queue_team_selection(
-                    platform,
-                    renderer,
-                    diag,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    strings,
-                    sounds,
-                    settings,
-                    selection,
-                );
+            if let Some(selection) = selection {
+                queue_team_selection(ctx, sounds, selection);
             }
-            let (input, world) = match_state.camera_mut();
-            crate::app::input::camera::center_view_on_selection(
-                platform,
-                renderer,
-                &frontend.screen,
-                input,
-                world,
-                rules_source,
-                shell_rules,
-                settings,
-            );
+            true
         }
         GroupPressAction::AddToSelection => {
-            if let Some(selection) = team_selection(sim, action, &group, &selected) {
-                queue_team_selection(
-                    platform,
-                    renderer,
-                    diag,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    strings,
-                    sounds,
-                    settings,
-                    selection,
-                );
+            if let Some(selection) = selection {
+                queue_team_selection(ctx, sounds, selection);
             }
+            false
         }
         GroupPressAction::Recall => {
             // A recall on an empty group still clears the selection: the
             // deselect-all runs before the select loop, unconditionally.
-            match_state.input.last_control_group_press =
+            ctx.input.last_control_group_press =
                 Some((group_idx, crate::util::time::Instant::now()));
-            if let Some(selection) = team_selection(sim, action, &group, &selected) {
-                queue_team_selection(
-                    platform,
-                    renderer,
-                    diag,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    strings,
-                    sounds,
-                    settings,
-                    selection,
-                );
+            if let Some(selection) = selection {
+                queue_team_selection(ctx, sounds, selection);
             }
-            apply_selection_action_line_policy(match_state, ORDINARY_SELECTION_ACTION_LINE_POLICY);
+            apply_selection_action_line_policy(
+                ctx.bus.sim_runtime,
+                target_lines,
+                ORDINARY_SELECTION_ACTION_LINE_POLICY,
+            );
+            false
         }
     }
 }
@@ -437,29 +379,13 @@ pub(super) fn handle_control_group_command(
 /// One team walk's Selects (Recall, AddTeam, CenterCamera), with their
 /// latch rule.
 fn queue_team_selection(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut SelectionCtx<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     selection: TeamSelection,
 ) {
     apply_selection_mutation(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
+        ctx,
         sounds,
-        settings,
         SelectionMutation {
             clear: selection.clear,
             select: selection.select,

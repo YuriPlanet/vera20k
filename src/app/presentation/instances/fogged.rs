@@ -45,7 +45,7 @@ pub(crate) fn build_fogged_instances(
         return ObjectLayerPass::default();
     }
     let sim = &runtime.simulation;
-    let Some(viewer) = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let Some(viewer) = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
         .and_then(|owner| sim.interner().get(&owner))
     else {
         return ObjectLayerPass::default();

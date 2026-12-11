@@ -254,7 +254,7 @@ pub(crate) fn refresh_draw_state(match_state: &mut MatchState) {
     let Some(runtime) = match_state.sim_runtime.presentation() else {
         return;
     };
-    let Some(owner_name) = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let Some(owner_name) = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
     else {
         return;
     };

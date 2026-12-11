@@ -67,7 +67,7 @@ pub(crate) fn refresh_coordinate_sound_gains(
         .sim_runtime
         .presentation()
         .map(|runtime| runtime.simulation.client_world());
-    let local_owner = preferred_local_owner_name(match_state);
+    let local_owner = preferred_local_owner_name(&match_state.sim_runtime);
     let Some(catalog) = process_assets.audio_catalog() else {
         return;
     };
@@ -424,7 +424,7 @@ pub(crate) fn update_power_bar_anim(
     wall_ms: u64,
     visits: u64,
 ) {
-    let owner_name = preferred_local_owner_name(match_state);
+    let owner_name = preferred_local_owner_name(&match_state.sim_runtime);
     let bar_height_px = power_bar_budget_px(
         platform,
         renderer,
@@ -645,7 +645,7 @@ fn drain_sound_events_inner(
 
     let events = match_state.match_audio.sound_events.drain();
     let listener = sound_listener(platform, renderer, screen, match_state, settings);
-    let local_owner = preferred_local_owner_name(match_state);
+    let local_owner = preferred_local_owner_name(&match_state.sim_runtime);
     // The bombs' and owners' coordinates are the frame's
     // (`presentation::frame`).
     match_state

@@ -93,7 +93,7 @@ pub(crate) fn advance_sidebar_credits(
     if visits == 0 {
         return;
     }
-    let Some(owner_name) = preferred_local_owner_name(match_state) else {
+    let Some(owner_name) = preferred_local_owner_name(&match_state.sim_runtime) else {
         return;
     };
     let Some(sim) = match_state
@@ -491,7 +491,7 @@ fn refresh_projection(
         &match_state.match_presentation.sidebar_layout_spec,
     );
     let visible_rows = sidebar::compute_layout_with_spec(spec, sidebar_frame).side2_tile_count;
-    let Some(owner_name) = preferred_local_owner_name(match_state) else {
+    let Some(owner_name) = preferred_local_owner_name(&match_state.sim_runtime) else {
         match_state.match_presentation.sidebar_projection.clear();
         match_state.match_presentation.left_sw_bar.clear_plan();
         return;
@@ -1086,7 +1086,7 @@ fn build_view(
 /// RepaintSidebarFor2Frames 6A60E0 only set redraw flags and RedrawUntilFrame;
 /// VERA draws the sidebar every frame, so they have no port.
 pub(crate) fn refresh_sidebar_cameo_draw_state(match_state: &mut MatchState) {
-    let Some(owner_name) = preferred_local_owner_name(match_state) else {
+    let Some(owner_name) = preferred_local_owner_name(&match_state.sim_runtime) else {
         return;
     };
     // The entries' availability is the frame's (`presentation::frame`).
@@ -1628,7 +1628,7 @@ pub(crate) fn current_sidebar_side(
     let owner = if ares {
         None
     } else {
-        preferred_local_owner_name(match_state)
+        preferred_local_owner_name(&match_state.sim_runtime)
     };
     project_sidebar_side(sim, owner.as_deref(), ares)
 }

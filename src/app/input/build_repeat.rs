@@ -17,13 +17,8 @@
 //! one per factory in it plus one waiting, and its top-ups are refused
 //! without a sound (docs/en/multi-factory-production.md).
 
-use crate::app::PlatformState;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::renderer_state::RendererState;
-use crate::app::strings::Strings;
+use crate::app::input::commands::CommandBus;
+use crate::app::input::state::MatchInputState;
 use crate::app::ui_sound::UiSounds;
 use crate::sim::production::{BuildQueueState, ProductionCategory, QueueItemView};
 
@@ -140,40 +135,28 @@ pub(crate) fn repeats(category: ProductionCategory) -> bool {
 
 /// Top up every repeated type once per game frame, before the frame's logic.
 pub(crate) fn top_up(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    input: &mut MatchInputState,
+    bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
 ) {
-    if match_state.input.build_repeat.types.is_empty() {
+    if input.build_repeat.types.is_empty() {
         return;
     }
-    let Some(tick) = match_state
+    let Some(tick) = bus
         .sim_runtime
         .runtime()
         .map(|runtime| runtime.simulation.session().tick())
     else {
         return;
     };
-    let rules = crate::app::shell_rules::active_rules(
-        rules_source,
-        shell_rules,
-        match_state.sim_runtime.rules(),
-    );
+    let rules = bus.rules();
     let queue = crate::app::match_runtime::tactical_queries::local_queue_view_for(
-        &match_state.sim_runtime,
+        bus.sim_runtime,
         rules,
     );
     // Per-factory: each repeated type's factory kind, and the local factories.
-    let slots = super::per_factory::factory_slots(&match_state.sim_runtime);
-    let categories: Vec<(String, Option<ProductionCategory>)> = match_state
-        .input
+    let slots = super::per_factory::factory_slots(bus.sim_runtime);
+    let categories: Vec<(String, Option<ProductionCategory>)> = input
         .build_repeat
         .types
         .iter()
@@ -203,46 +186,20 @@ pub(crate) fn top_up(
         }
     };
     let due = {
-        let sim = match_state
+        let sim = bus
             .sim_runtime
             .runtime()
             .map(|runtime| &runtime.simulation);
         let interned = |name: &str| sim.and_then(|sim| sim.interner().get(name));
-        // Split borrow: the repeat set is in `input`, the sim in `sim_runtime`.
-        let repeat = &mut match_state.input.build_repeat;
+        let repeat = &mut input.build_repeat;
         repeat.due(tick, &queue, interned, kept)
     };
     for (type_id, scope) in due {
         match scope {
-            Some(scope) => super::commands::queue_build_in_scope(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
-                sounds,
-                settings,
-                &type_id,
-                scope,
-                true,
-            ),
-            None => super::commands::queue_build_by_type(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
-                sounds,
-                settings,
-                &type_id,
-                1,
-            ),
+            Some(scope) => {
+                super::commands::queue_build_in_scope(bus, sounds, &type_id, scope, true)
+            }
+            None => super::commands::queue_build_by_type(input, bus, sounds, &type_id, 1),
         }
     }
 }

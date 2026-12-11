@@ -492,12 +492,9 @@ impl TacticalCaptureSession {
             // The sole ordinary input producer owns envelope encoding, stamping
             // and queuing. This diagnostic does not add the input-delay setting
             // or bypass ordinary House/actor admission in the next frame.
-            let execute_tick = crate::app::input::commands::try_schedule_command(
-                match_state,
-                &command.owner,
-                payload.clone(),
-            )
-            .context("ordinary command producer refused scheduled input")?;
+            let execute_tick = match_state
+                .try_schedule_command(&command.owner, payload.clone())
+                .context("ordinary command producer refused scheduled input")?;
             ensure!(
                 execute_tick == issued_tick,
                 "ordinary producer changed the issue stamp"

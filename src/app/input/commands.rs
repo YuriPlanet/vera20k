@@ -2,18 +2,43 @@
 //!
 //! Split from the presentation render path. Part of the app layer — may depend on everything.
 
-use crate::app::PlatformState;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_audio::MatchAudioState;
+use crate::app::match_diagnostics::MatchDiagnosticsState;
 use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::renderer_state::RendererState;
-use crate::app::strings::Strings;
+use crate::app::types::PaintedAnchors;
 use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
+use crate::net::live_commands::LiveCommandSession;
 use crate::sim::command::{Command, CommandEnvelope};
 use crate::sim::intern::InternedId;
+use crate::ui::sidebar::gadget_flash::SidebarGadgetState;
+
+/// Read-only picking view over simulation, config, and painted unit anchors (`Layer::Input`).
+#[derive(Clone, Copy)]
+pub(crate) struct PickWorld<'a> {
+    pub(crate) config: &'a crate::app::config::Config,
+    pub(crate) sim_runtime: &'a SimHost,
+    pub(crate) painted_anchors: &'a PaintedAnchors,
+    pub(crate) sandbox_full_visibility: bool,
+}
+
+impl<'a> PickWorld<'a> {
+    pub(crate) fn presented_world(
+        &self,
+        rules: Option<&'a crate::rules::ruleset::RuleSet>,
+        sim: &'a crate::sim::world::Simulation,
+    ) -> crate::app::input::entity_pick::PresentedWorld<'a> {
+        crate::app::input::entity_pick::presented_for(
+            self.config,
+            self.sim_runtime,
+            self.sandbox_full_visibility,
+            Some(self.painted_anchors),
+            rules,
+            sim,
+        )
+    }
+}
 
 #[cfg(all(test, tests_app_input_a_c))]
 #[path = "ground_command_native_tests.rs"]
@@ -34,13 +59,13 @@ fn intern_in_sim(sim_runtime: &mut SimHost, s: &str) -> InternedId {
 /// match plays per-factory queues, whose orders name the selected factories
 /// of that category (`presentation::per_factory_bar::command_scope`).
 fn per_factory_category(
-    match_state: &MatchState,
+    sim_runtime: &SimHost,
     type_id: &str,
 ) -> Option<crate::sim::production::ProductionCategory> {
-    if !super::per_factory::scoped_orders(&match_state.sim_runtime) {
+    if !super::per_factory::scoped_orders(sim_runtime) {
         return None;
     }
-    super::per_factory::rules(&match_state.sim_runtime)
+    super::per_factory::rules(sim_runtime)
         .and_then(|rules| rules.object(type_id))
         .map(crate::sim::production::category_for_object)
 }
@@ -55,26 +80,18 @@ fn per_factory_category(
 /// hash exactly like repeated clicks. All of them carry the current tick, so
 /// they execute in one frame and in issue order.
 pub(crate) fn queue_build_by_type(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    input: &MatchInputState,
+    bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     type_id: &str,
     repeat: u32,
 ) {
-    let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
+    let Some(owner) = bus.command_owner() else {
         return;
     };
-    let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
-    let scope = per_factory_category(match_state, type_id).map(|category| {
-        super::per_factory::command_scope(&match_state.sim_runtime, &match_state.input, category)
-    });
+    let type_interned = intern_in_sim(bus.sim_runtime, type_id);
+    let scope = per_factory_category(bus.sim_runtime, type_id)
+        .map(|category| super::per_factory::command_scope(bus.sim_runtime, input, category));
     for _ in 0..repeat.max(1) {
         let command = match &scope {
             Some(scope) => Command::QueueProductionAtFactory {
@@ -86,20 +103,7 @@ pub(crate) fn queue_build_by_type(
                 type_id: type_interned,
             },
         };
-        schedule_command(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            &owner,
-            command,
-        );
+        bus.schedule(sounds, &owner, command);
     }
     log::info!(
         "Build command queued: owner={} type={} count={} issue_frame=current",
@@ -113,35 +117,18 @@ pub(crate) fn queue_build_by_type(
 /// `scope` (empty for ALL). `repeat` marks a build repeat's top-up, which the
 /// simulation refuses without a sound.
 pub(crate) fn queue_build_in_scope(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     type_id: &str,
     scope: Vec<u64>,
     repeat: bool,
 ) {
-    let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
+    let Some(owner) = bus.command_owner() else {
         return;
     };
-    let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
-    schedule_command(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
+    let type_interned = intern_in_sim(bus.sim_runtime, type_id);
+    bus.schedule(
         sounds,
-        settings,
         &owner,
         Command::QueueProductionAtFactory {
             type_id: type_interned,
@@ -152,39 +139,19 @@ pub(crate) fn queue_build_in_scope(
 }
 
 pub(crate) fn suspend_build(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    input: &MatchInputState,
+    bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     type_id: &str,
 ) {
-    let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
+    let Some(owner) = bus.command_owner() else {
         return;
     };
-    if let Some(category) = per_factory_category(match_state, type_id) {
-        let scope = super::per_factory::command_scope(
-            &match_state.sim_runtime,
-            &match_state.input,
-            category,
-        );
-        let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
-        schedule_command(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
+    if let Some(category) = per_factory_category(bus.sim_runtime, type_id) {
+        let scope = super::per_factory::command_scope(bus.sim_runtime, input, category);
+        let type_interned = intern_in_sim(bus.sim_runtime, type_id);
+        bus.schedule(
             sounds,
-            settings,
             &owner,
             Command::SuspendProductionAtFactory {
                 category,
@@ -195,7 +162,7 @@ pub(crate) fn suspend_build(
         log::info!("Per-factory build hold command queued: owner={owner} type={type_id}");
         return;
     }
-    let record = match_state.sim_runtime.runtime().and_then(|runtime| {
+    let record = bus.sim_runtime.runtime().and_then(|runtime| {
         let sim = &runtime.simulation;
         sim.encode_production_record(
             sim.interner().get(&owner)?,
@@ -205,20 +172,7 @@ pub(crate) fn suspend_build(
         )
     });
     if let Some(record) = record {
-        schedule_command(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            &owner,
-            Command::SynchronizedRecord { record },
-        );
+        bus.schedule(sounds, &owner, Command::SynchronizedRecord { record });
     }
     log::info!(
         "Build hold command queued: owner={} type={} issue_frame=current",
@@ -228,31 +182,20 @@ pub(crate) fn suspend_build(
 }
 
 pub(crate) fn cancel_build_by_type(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    input: &MatchInputState,
+    bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     type_id: &str,
     all: bool,
 ) {
-    let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
+    let Some(owner) = bus.command_owner() else {
         return;
     };
-    let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
-    let command = match per_factory_category(match_state, type_id) {
+    let type_interned = intern_in_sim(bus.sim_runtime, type_id);
+    let command = match per_factory_category(bus.sim_runtime, type_id) {
         Some(category) => Command::CancelProductionAtFactory {
             type_id: type_interned,
-            scope_buildings: super::per_factory::command_scope(
-                &match_state.sim_runtime,
-                &match_state.input,
-                category,
-            ),
+            scope_buildings: super::per_factory::command_scope(bus.sim_runtime, input, category),
             all,
         },
         None => Command::CancelProductionByType {
@@ -260,20 +203,7 @@ pub(crate) fn cancel_build_by_type(
             all,
         },
     };
-    schedule_command(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        &owner,
-        command,
-    );
+    bus.schedule(sounds, &owner, command);
     log::info!(
         "Build cancel-by-type queued: owner={} type={} all={} issue_frame=current",
         owner,
@@ -284,20 +214,19 @@ pub(crate) fn cancel_build_by_type(
 
 /// Stable id of the visible object selected by the tactical object picker.
 pub(super) fn visible_object_under_point(
-    config: &crate::app::config::Config,
-    match_state: &MatchState,
+    pick: PickWorld<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     world_x: f32,
     world_y: f32,
 ) -> Option<u64> {
-    let sim = match_state.sim_runtime.runtime().map(|rt| &rt.simulation)?;
-    let owner = preferred_local_owner(match_state)?;
+    let sim = pick.sim_runtime.runtime().map(|rt| &rt.simulation)?;
+    let owner = pick.sim_runtime.local_player_owner()?;
     crate::app::input::entity_pick::hover_target_at_point(
-        match_state.presented_world(config, rules, sim),
+        pick.presented_world(rules, sim),
         world_x,
         world_y,
-        &owner,
-        match_state.sandbox_full_visibility,
+        owner,
+        pick.sandbox_full_visibility,
     )
     .map(|hover| hover.stable_id)
 }
@@ -330,12 +259,12 @@ fn super_weapon_pointer_target_is_valid(
 /// Reuse the ordinary visible-object picker; do not prefer a building behind
 /// the object the pointer actually selects. No target or alliance is retained.
 pub(crate) fn super_weapon_pointer_target_at_cursor_is_valid(
-    config: &crate::app::config::Config,
-    match_state: &MatchState,
+    input: &MatchInputState,
+    pick: PickWorld<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     section: &str,
 ) -> bool {
-    let Some(runtime) = match_state.sim_runtime.runtime() else {
+    let Some(runtime) = pick.sim_runtime.runtime() else {
         return true;
     };
     let Some(sw) = runtime.resources.rules.super_weapon(section) else {
@@ -344,21 +273,19 @@ pub(crate) fn super_weapon_pointer_target_at_cursor_is_valid(
     if sw.kind != crate::rules::superweapon_type::SuperWeaponKind::ForceShield {
         return true;
     }
-    let Some(viewer) = preferred_local_owner(match_state)
-        .and_then(|owner| runtime.simulation.interner().get(&owner))
+    let Some(viewer) = pick
+        .sim_runtime
+        .local_player_owner()
+        .and_then(|owner| runtime.simulation.interner().get(owner))
     else {
         return false;
     };
-    let world = crate::app::input::camera::screen_point_to_world(
-        &match_state.input,
-        match_state.input.cursor_x,
-        match_state.input.cursor_y,
-    );
+    let world = crate::app::input::camera::screen_point_to_world(input, input.cursor_x, input.cursor_y);
     super_weapon_pointer_target_is_valid(
         &runtime.simulation,
         viewer,
         sw.kind,
-        visible_object_under_point(config, match_state, rules, world.0, world.1),
+        visible_object_under_point(pick, rules, world.0, world.1),
     )
 }
 
@@ -384,26 +311,25 @@ fn own_building_id(sim_runtime: &SimHost, stable_id: u64) -> Option<u64> {
 /// Shared by the repair cursor feedback (`input::cursor`) and the repair
 /// click handler below so the two never disagree about the target.
 pub(crate) fn own_repairable_building_under_point(
-    config: &crate::app::config::Config,
-    match_state: &MatchState,
+    pick: PickWorld<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     world_x: f32,
     world_y: f32,
 ) -> Option<u64> {
     own_repairable_building_id(
-        match_state,
+        pick.sim_runtime,
         rules,
-        visible_object_under_point(config, match_state, rules, world_x, world_y)?,
+        visible_object_under_point(pick, rules, world_x, world_y)?,
     )
 }
 
 fn own_repairable_building_id(
-    match_state: &MatchState,
+    sim_runtime: &SimHost,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     stable_id: u64,
 ) -> Option<u64> {
-    let id = own_building_id(&match_state.sim_runtime, stable_id)?;
-    let sim = &match_state.sim_runtime.runtime()?.simulation;
+    let id = own_building_id(sim_runtime, stable_id)?;
+    let sim = &sim_runtime.runtime()?.simulation;
     crate::sim::production::can_repair_building(sim.entities(), sim.interner(), rules?, id)
         .then_some(id)
 }
@@ -412,26 +338,25 @@ fn own_repairable_building_id(
 /// cursor takes it: `DisplayClass::DetermineAction 0x006929F2` asks the
 /// building's `CanSell` (`production::can_sell_building`).
 pub(crate) fn own_sellable_building_under_point(
-    config: &crate::app::config::Config,
-    match_state: &MatchState,
+    pick: PickWorld<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     world_x: f32,
     world_y: f32,
 ) -> Option<u64> {
     own_sellable_building_id(
-        match_state,
+        pick.sim_runtime,
         rules,
-        visible_object_under_point(config, match_state, rules, world_x, world_y)?,
+        visible_object_under_point(pick, rules, world_x, world_y)?,
     )
 }
 
 fn own_sellable_building_id(
-    match_state: &MatchState,
+    sim_runtime: &SimHost,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     stable_id: u64,
 ) -> Option<u64> {
-    let id = own_building_id(&match_state.sim_runtime, stable_id)?;
-    let sim = &match_state.sim_runtime.runtime()?.simulation;
+    let id = own_building_id(sim_runtime, stable_id)?;
+    let sim = &sim_runtime.runtime()?.simulation;
     crate::sim::production::can_sell_building(sim, rules?, id).then_some(id)
 }
 
@@ -441,26 +366,25 @@ fn own_sellable_building_id(
 /// 0x006929F2` found the object's owner the player and its CanBeSold
 /// (`production::foot_can_be_sold`) true, while Ares plays.
 pub(crate) fn own_sellable_unit_under_point(
-    config: &crate::app::config::Config,
-    match_state: &MatchState,
+    pick: PickWorld<'_>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     world_x: f32,
     world_y: f32,
 ) -> Option<u64> {
     own_sellable_unit_id(
-        match_state,
+        pick.sim_runtime,
         rules,
-        visible_object_under_point(config, match_state, rules, world_x, world_y)?,
+        visible_object_under_point(pick, rules, world_x, world_y)?,
     )
 }
 
 fn own_sellable_unit_id(
-    match_state: &MatchState,
+    sim_runtime: &SimHost,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     stable_id: u64,
 ) -> Option<u64> {
     let rules = rules.filter(|rules| rules.ares())?;
-    let sim = &match_state.sim_runtime.runtime()?.simulation;
+    let sim = &sim_runtime.runtime()?.simulation;
     let control = sim.control_projection();
     let owner = control.local_command_house()?;
     let entity = sim.entities().get(stable_id)?;
@@ -476,39 +400,36 @@ fn own_sellable_unit_id(
 }
 
 pub(crate) fn sell_wall_under_cursor_is_eligible(
-    config: &crate::app::config::Config,
-    match_state: &MatchState,
+    input: &MatchInputState,
+    pick: PickWorld<'_>,
     overlay_registry: Option<&crate::rules::overlay_types::OverlayTypeRegistry>,
     rules: Option<&crate::rules::ruleset::RuleSet>,
 ) -> bool {
-    let (world_x, world_y) = crate::app::input::camera::screen_point_to_world(
-        &match_state.input,
-        match_state.input.cursor_x,
-        match_state.input.cursor_y,
-    );
-    if visible_object_under_point(config, match_state, rules, world_x, world_y).is_some() {
+    let (world_x, world_y) =
+        crate::app::input::camera::screen_point_to_world(input, input.cursor_x, input.cursor_y);
+    if visible_object_under_point(pick, rules, world_x, world_y).is_some() {
         return false;
     }
     let (rx, ry) = crate::app::input::camera::screen_point_to_world_cell(
-        &match_state.input,
-        &match_state.sim_runtime,
-        match_state.input.cursor_x,
-        match_state.input.cursor_y,
+        input,
+        pick.sim_runtime,
+        input.cursor_x,
+        input.cursor_y,
     );
-    let Some(owner) = preferred_local_owner(match_state) else {
+    let Some(owner) = pick.sim_runtime.local_player_owner() else {
         return false;
     };
     match (
-        match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
+        pick.sim_runtime.runtime().map(|rt| &rt.simulation),
         overlay_registry,
     ) {
         (Some(sim), Some(overlays)) => sell_wall_command_for_cell(
             sim,
             overlays,
-            &owner,
+            owner,
             rx,
             ry,
-            match_state.sandbox_full_visibility,
+            pick.sandbox_full_visibility,
             false,
         )
         .is_some(),
@@ -568,81 +489,47 @@ fn sell_wall_command_for_cell(
 /// repair/sell mode was active (the click is consumed by the mode regardless of
 /// whether it landed on a building), `false` when neither mode is on.
 pub(crate) fn try_repair_sell_mode_click(
-    platform: &PlatformState,
     config: &crate::app::config::Config,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    input: &MatchInputState,
+    painted_anchors: &PaintedAnchors,
+    sandbox_full_visibility: bool,
+    gadgets: &SidebarGadgetState,
+    bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
 ) -> bool {
-    let repair = match_state
-        .match_presentation
-        .sidebar_gadget_state
-        .repair_mode_on;
-    let sell = match_state
-        .match_presentation
-        .sidebar_gadget_state
-        .sell_mode_on;
+    let repair = gadgets.repair_mode_on;
+    let sell = gadgets.sell_mode_on;
     if !repair && !sell {
         return false;
     }
-    let (world_x, world_y) = crate::app::input::camera::screen_point_to_world(
-        &match_state.input,
-        match_state.input.cursor_x,
-        match_state.input.cursor_y,
-    );
-    let object_under_cursor = visible_object_under_point(
-        config,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        world_x,
-        world_y,
-    );
-    let building = object_under_cursor.and_then(|id| {
-        if repair {
-            own_repairable_building_id(
-                match_state,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
-                id,
-            )
-        } else {
-            own_sellable_building_id(
-                match_state,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
-                id,
-            )
-        }
-    });
-    // `DisplayClass::BandBox_LeftUp @ 0x004AB9B0`'s action 0xD (SellUnit)
-    // arm: a Unit or Aircraft target queues the same SELL event.
-    let building = building.or_else(|| {
-        object_under_cursor.filter(|_| !repair).and_then(|id| {
-            own_sellable_unit_id(
-                match_state,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
-                id,
-            )
-        })
-    });
+    let (world_x, world_y) =
+        crate::app::input::camera::screen_point_to_world(input, input.cursor_x, input.cursor_y);
+    let (object_under_cursor, building) = {
+        let rules = bus.rules();
+        let pick = PickWorld {
+            config,
+            sim_runtime: bus.sim_runtime,
+            painted_anchors,
+            sandbox_full_visibility,
+        };
+        let object_under_cursor = visible_object_under_point(pick, rules, world_x, world_y);
+        let building = object_under_cursor
+            .and_then(|id| {
+                if repair {
+                    own_repairable_building_id(bus.sim_runtime, rules, id)
+                } else {
+                    own_sellable_building_id(bus.sim_runtime, rules, id)
+                }
+            })
+            .or_else(|| {
+                object_under_cursor
+                    .filter(|_| !repair)
+                    .and_then(|id| own_sellable_unit_id(bus.sim_runtime, rules, id))
+            });
+        (object_under_cursor, building)
+    };
     if let Some(entity_id) = building {
-        let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
+        let Some(owner) = bus.command_owner() else {
             return true;
         };
         let payload = if repair {
@@ -650,33 +537,20 @@ pub(crate) fn try_repair_sell_mode_click(
         } else {
             Command::SellBuilding { entity_id }
         };
-        schedule_command(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            &owner,
-            payload,
-        );
+        bus.schedule(sounds, &owner, payload);
     } else if sell && object_under_cursor.is_none() {
         let (rx, ry) = crate::app::input::camera::screen_point_to_world_cell(
-            &match_state.input,
-            &match_state.sim_runtime,
-            match_state.input.cursor_x,
-            match_state.input.cursor_y,
+            input,
+            bus.sim_runtime,
+            input.cursor_x,
+            input.cursor_y,
         );
-        let Some(owner) = preferred_local_owner(match_state) else {
+        let Some(owner) = bus.local_owner() else {
             return true;
         };
         let payload = match (
-            match_state.sim_runtime.runtime().map(|rt| &rt.simulation),
-            crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
+            bus.sim_runtime.runtime().map(|rt| &rt.simulation),
+            bus.overlays(),
         ) {
             (Some(sim), Some(overlays)) => sell_wall_command_for_cell(
                 sim,
@@ -684,28 +558,15 @@ pub(crate) fn try_repair_sell_mode_click(
                 &owner,
                 rx,
                 ry,
-                match_state.sandbox_full_visibility,
+                sandbox_full_visibility,
                 false,
             ),
             _ => None,
         };
-        if let Some(payload) = payload {
-            if let Some(command_owner) = preferred_command_owner(&match_state.sim_runtime) {
-                schedule_command(
-                    platform,
-                    renderer,
-                    diag,
-                    frontend,
-                    match_state,
-                    rules_source,
-                    shell_rules,
-                    strings,
-                    sounds,
-                    settings,
-                    &command_owner,
-                    payload,
-                );
-            }
+        if let Some(payload) = payload
+            && let Some(command_owner) = bus.command_owner()
+        {
+            bus.schedule(sounds, &command_owner, payload);
         }
     }
     true
@@ -713,36 +574,26 @@ pub(crate) fn try_repair_sell_mode_click(
 
 /// BandBox_LeftUp's placement branch (`0x004ABA16..0x004ABC67`) for the
 /// clicked `cursor_cell`: the tactical click's Cell, or the radar release's
-/// (`0x00653D58`).
+/// (`0x00653D58`). Returns `Some(product_id)` when a placement command was
+/// submitted so the caller can clear the sidebar's ready-building badge.
 pub(crate) fn place_ready_building_at_cell(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    input: &mut MatchInputState,
+    bus: &mut CommandBus<'_>,
+    match_audio: &mut MatchAudioState,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     type_id: &str,
     cursor_cell: (u16, u16),
-) {
+) -> Option<Option<u64>> {
     // The original producer refuses a null current product and uses the
     // issuer captured by ManualPlace, rather than choosing a House again.
-    let Some(issuer) = match_state.input.building_placement_issuer() else {
-        return;
-    };
-    let Some(owner) = match_state
+    let issuer = input.building_placement_issuer()?;
+    let owner = bus
         .sim_runtime
         .runtime()
-        .map(|runtime| runtime.simulation.interner().resolve(issuer).to_string())
-    else {
-        return;
-    };
+        .map(|runtime| runtime.simulation.interner().resolve(issuer).to_string())?;
     // LeftUp4ABA16..4ABA59 uses its supplied clicked Cell and recomputes
     // proximity, rather than latching the previous draw's coordinate/result.
-    let (origin, in_build_area) = match_state
+    let (origin, in_build_area) = bus
         .sim_runtime
         .runtime()
         .and_then(|runtime| {
@@ -766,14 +617,12 @@ pub(crate) fn place_ready_building_at_cell(
     // checks it after the freshly recomputed proximity1180(4ABAA4/4ABAB2).
     // Over the radar the centre is the last tactical one
     // ([`crate::app::match_runtime::sim_tick::FoundationCentre::Tactical`]).
-    let visible = match_state
-        .input
+    let visible = input
         .building_placement_preview
         .as_ref()
         .is_none_or(|preview| preview.foundation_visible);
     if !in_build_area || !visible {
-        if let Some(reason) = match_state
-            .input
+        if let Some(reason) = input
             .building_placement_preview
             .as_ref()
             .and_then(|preview| preview.reason.as_ref())
@@ -794,14 +643,12 @@ pub(crate) fn place_ready_building_at_cell(
         // saved ready product through the existing input lifecycle owner.
         // Native: cameo_order local_invalid_site_retains_then_valid_place;
         // placement_render documents the Cell draw/admission boundary.
-        match_state
-            .match_audio
-            .push_local_eva(crate::app::input::sidebar_eva::EVA_CANNOT_DEPLOY_HERE);
-        return;
+        match_audio.push_local_eva(crate::app::input::sidebar_eva::EVA_CANNOT_DEPLOY_HERE);
+        return None;
     }
     // LeftUp4ABC09 writes the release Cell before SetPendingFoundation4ABC41.
     // The queued order and pending grid share the resolved foundation origin.
-    let (pending_preview, pending_category) = match_state
+    let (pending_preview, pending_category) = bus
         .sim_runtime
         .runtime()
         .map(|runtime| {
@@ -821,18 +668,9 @@ pub(crate) fn place_ready_building_at_cell(
             (preview, category)
         })
         .unwrap_or((None, None));
-    let type_interned = intern_in_sim(&mut match_state.sim_runtime, type_id);
-    schedule_command(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
+    let type_interned = intern_in_sim(bus.sim_runtime, type_id);
+    bus.schedule(
         sounds,
-        settings,
         &owner,
         Command::PlaceReadyBuilding {
             type_id: type_interned,
@@ -842,16 +680,7 @@ pub(crate) fn place_ready_building_at_cell(
     );
     // Clear placement mode immediately so the foundation preview stops following
     // the cursor after the order is issued.
-    if let Some(product_id) = match_state
-        .input
-        .submit_building_placement(pending_preview, pending_category)
-    {
-        match_state
-            .match_presentation
-            .sidebar_projection
-            .model
-            .clear_ready_building(product_id);
-    }
+    let cleared = input.submit_building_placement(pending_preview, pending_category);
     log::info!(
         "Ready building placement queued: owner={} type={} cell=({}, {}) execute_tick=current",
         owner,
@@ -859,13 +688,14 @@ pub(crate) fn place_ready_building_at_cell(
         rx,
         ry
     );
+    cleared
 }
 
 /// Schedule `Command::LaunchSuperWeapon` at the current cursor cell.
 ///
 /// `section` is the SW INI section name (e.g., "LightningStormSpecial").
 ///
-/// Returns early when the cursor is over the sidebar or minimap — this
+/// Returns early when `over_minimap_or_sidebar` is true — this
 /// matters for the release of the arming click itself, which lands on the
 /// cameo. On a real tactical-map click it schedules the command, as
 /// `DisplayClass::BandBox_LeftUp @ 0x004AB9B0` queues the SPECIAL_PLACE event
@@ -874,34 +704,24 @@ pub(crate) fn place_ready_building_at_cell(
 /// the sim's ClickFire still owns instance admission. The click's action is
 /// the armed type's `Action=` (`SuperWeaponTypeClass::GetAction @
 /// 0x006CEF80`), which [`special_place_type`] maps to the type it names.
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for superweapon launch")]
 pub(crate) fn launch_super_weapon_at_cursor(
-    platform: &PlatformState,
     config: &crate::app::config::Config,
-    renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    input: &mut MatchInputState,
+    painted_anchors: &PaintedAnchors,
+    sandbox_full_visibility: bool,
+    sim_runtime: &mut SimHost,
+    match_diagnostics: &MatchDiagnosticsState,
+    live_network: Option<&LiveCommandSession>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    settings: &RetailOptionsProfile,
+    over_minimap_or_sidebar: bool,
     section: &str,
 ) {
     // Guard: arming click's RELEASE lands on the cameo. Don't fire the SW
     // at a bogus off-map cell behind the sidebar panel; leave the mode
     // armed so the next real map click fires.
-    if crate::app::presentation::sidebar_render::is_cursor_over_minimap(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        settings,
-    ) || crate::app::input::cursor::current_sidebar_view_hit(
-        platform,
-        renderer,
-        &frontend.screen,
-        match_state,
-        settings,
-    ) {
+    if over_minimap_or_sidebar {
         return;
     }
 
@@ -909,30 +729,39 @@ pub(crate) fn launch_super_weapon_at_cursor(
     // invalid pointer target. FindFirstOfAction6CEEB0 then finds no retail
     // type, so BandBox_LeftUp4AC20C queues no SPECIAL_PLACE and keeps the
     // selected Super. Do not move this UI-only gate into the launch receiver.
-    if !super_weapon_pointer_target_at_cursor_is_valid(
-        config,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
-        section,
-    ) {
+    let valid_target = {
+        let rules =
+            crate::app::shell_rules::active_rules(rules_source, shell_rules, sim_runtime.rules());
+        let pick = PickWorld {
+            config,
+            sim_runtime,
+            painted_anchors,
+            sandbox_full_visibility,
+        };
+        super_weapon_pointer_target_at_cursor_is_valid(input, pick, rules, section)
+    };
+    if !valid_target {
         return;
     }
 
     let cell = crate::app::input::camera::screen_point_to_world_cell(
-        &match_state.input,
-        &match_state.sim_runtime,
-        match_state.input.cursor_x,
-        match_state.input.cursor_y,
+        input,
+        sim_runtime,
+        input.cursor_x,
+        input.cursor_y,
     );
     let Some(action) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, sim_runtime.rules())
             .and_then(|rules| rules.super_weapon(section))
             .map(|super_weapon| super_weapon.action.as_deref().unwrap_or("None").to_owned())
     else {
         return;
     };
     launch_super_weapon_at_cell(
-        match_state,
+        input,
+        sim_runtime,
+        match_diagnostics,
+        live_network,
         rules_source,
         shell_rules,
         section,
@@ -985,8 +814,12 @@ pub(crate) fn special_place_type<'a>(
 /// the armed type, at the clicked `(rx, ry)`: the tactical click's Cell, or
 /// the radar release's (`0x00653D58`), whose action names no pointer target
 /// to admit.
+#[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for superweapon launch")]
 pub(crate) fn launch_super_weapon_at_cell(
-    match_state: &mut MatchState,
+    input: &mut MatchInputState,
+    sim_runtime: &mut SimHost,
+    match_diagnostics: &MatchDiagnosticsState,
+    live_network: Option<&LiveCommandSession>,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
     armed: &str,
@@ -994,23 +827,22 @@ pub(crate) fn launch_super_weapon_at_cell(
     (rx, ry): (u16, u16),
 ) {
     let Some(section) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
+        crate::app::shell_rules::active_rules(rules_source, shell_rules, sim_runtime.rules())
             .and_then(|rules| special_place_type(rules, armed, action))
             .map(str::to_owned)
     else {
         return;
     };
     let section = section.as_str();
-    let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
+    let Some(owner) = preferred_command_owner(sim_runtime) else {
         return;
     };
-    let source_building_id = match_state
-        .input
-        .armed_super_weapon_building
-        .take_for(section);
-    let sw_type_id = intern_in_sim(&mut match_state.sim_runtime, section);
+    let source_building_id = input.armed_super_weapon_building.take_for(section);
+    let sw_type_id = intern_in_sim(sim_runtime, section);
     queue_super_weapon_click_from_building(
-        match_state,
+        sim_runtime,
+        match_diagnostics,
+        live_network,
         &owner,
         sw_type_id,
         source_building_id,
@@ -1032,13 +864,15 @@ pub(crate) fn launch_super_weapon_at_cell(
 /// house timer. Paid source/final clicks use explicit extension commands; stock
 /// commands and native capture payloads are unchanged.
 pub(crate) fn queue_super_weapon_click_from_building(
-    match_state: &mut MatchState,
+    sim_runtime: &mut SimHost,
+    match_diagnostics: &MatchDiagnosticsState,
+    live_network: Option<&LiveCommandSession>,
     owner: &str,
     sw_type_id: InternedId,
     source_building_id: Option<u64>,
     cell: (u16, u16),
 ) {
-    let Some(runtime) = match_state.sim_runtime.runtime() else {
+    let Some(runtime) = sim_runtime.runtime() else {
         return;
     };
     let sim = &runtime.simulation;
@@ -1055,7 +889,7 @@ pub(crate) fn queue_super_weapon_click_from_building(
     ) else {
         return;
     };
-    try_schedule_command(match_state, owner, command);
+    try_schedule_command(sim_runtime, match_diagnostics, live_network, owner, command);
 }
 
 fn super_weapon_click_command(
@@ -1128,26 +962,30 @@ fn super_weapon_click_command(
 /// Every local cursor cancellation/reselection submits a ticketed command,
 /// never a direct Simulation write. Called after input and before the next
 /// ordinary frame so building placement and campaign mode clears participate.
-pub(crate) fn reconcile_paid_super_weapon_cursor(match_state: &mut MatchState) {
-    let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
+pub(crate) fn reconcile_paid_super_weapon_cursor(
+    input: &MatchInputState,
+    sim_runtime: &mut SimHost,
+    match_diagnostics: &MatchDiagnosticsState,
+    live_network: Option<&LiveCommandSession>,
+) {
+    let Some(owner) = preferred_command_owner(sim_runtime) else {
         return;
     };
-    let Some(runtime) = match_state.sim_runtime.runtime() else {
+    let Some(runtime) = sim_runtime.runtime() else {
         return;
     };
     let sim = &runtime.simulation;
     let Some(owner_id) = sim.interner().get(&owner) else {
         return;
     };
-    let selected = match_state
-        .input
+    let selected = input
         .targeting_mode
         .as_ref()
         .and_then(crate::app::types::TargetingMode::as_super_weapon);
     if let Some(command) =
         paid_super_weapon_cursor_cancellation(sim, &runtime.resources.rules, owner_id, selected)
     {
-        try_schedule_command(match_state, &owner, command);
+        try_schedule_command(sim_runtime, match_diagnostics, live_network, &owner, command);
     }
 }
 
@@ -1193,8 +1031,8 @@ pub(crate) fn schedule_stress_attack_moves(
         .count()
 }
 
-pub(crate) fn preferred_local_owner_name(match_state: &MatchState) -> Option<String> {
-    preferred_local_owner(match_state)
+pub(crate) fn preferred_local_owner_name(sim_runtime: &SimHost) -> Option<String> {
+    preferred_local_owner(sim_runtime)
 }
 
 /// The local player is the live scenario's saved current House
@@ -1202,8 +1040,8 @@ pub(crate) fn preferred_local_owner_name(match_state: &MatchState) -> Option<Str
 /// `A83D4C`). A world without one has no local player: commands are not
 /// issued and presentation draws no local-owner state. Selection, structure
 /// counts and roster order never stand in for it.
-pub(crate) fn preferred_local_owner(match_state: &MatchState) -> Option<String> {
-    match_state.local_player_owner().map(str::to_owned)
+pub(crate) fn preferred_local_owner(sim_runtime: &SimHost) -> Option<String> {
+    sim_runtime.local_player_owner().map(str::to_owned)
 }
 
 /// The issuer's primary House can differ from the represented view House.
@@ -1492,6 +1330,15 @@ impl<'a> CommandBus<'a> {
         self.message_env.active_rules(self.sim_runtime)
     }
 
+    pub(crate) fn overlays(
+        &self,
+    ) -> Option<&crate::rules::overlay_types::OverlayTypeRegistry> {
+        crate::app::shell_rules::active_overlays(
+            self.message_env.shell_rules,
+            self.sim_runtime.rules(),
+        )
+    }
+
     pub(crate) fn local_owner(&self) -> Option<String> {
         self.sim_runtime.local_player_owner().map(str::to_owned)
     }
@@ -1500,12 +1347,16 @@ impl<'a> CommandBus<'a> {
         preferred_command_owner(self.sim_runtime)
     }
 
+    pub(crate) fn executed_by(&self, now: u64) -> u64 {
+        command_executed_by(self.sim_runtime, self.live_network, now)
+    }
+
     pub(crate) fn message_ctx(&mut self) -> crate::app::input::messages::MessageCtx<'_> {
         self.message_env.ctx(self.sim_runtime, self.messages)
     }
 
     pub(crate) fn try_schedule(&mut self, owner: &str, payload: Command) -> Option<u64> {
-        try_schedule_command_parts(
+        try_schedule_command(
             self.sim_runtime,
             self.match_diagnostics,
             self.live_network,
@@ -1539,11 +1390,15 @@ impl<'a> CommandBus<'a> {
     }
 }
 
-/// Queue one ordinary deterministic command using narrow borrows (`Layer::Input`).
-pub(crate) fn try_schedule_command_parts(
+/// Queue one ordinary deterministic command and return its actual execute tick.
+///
+/// Tactical certification records this raw issue ordinal. Offline input does
+/// not pre-delay the envelope; the next ordinary command drain admits it.
+/// Network transfer overwrites the stamp with its negotiated ahead frame.
+pub(crate) fn try_schedule_command(
     sim_runtime: &mut SimHost,
-    match_diagnostics: &crate::app::match_diagnostics::MatchDiagnosticsState,
-    live_network: Option<&crate::net::live_commands::LiveCommandSession>,
+    match_diagnostics: &MatchDiagnosticsState,
+    live_network: Option<&LiveCommandSession>,
     owner: &str,
     payload: Command,
 ) -> Option<u64> {
@@ -1580,38 +1435,15 @@ pub(crate) fn try_schedule_command_parts(
     )
 }
 
-/// Queue one ordinary deterministic command and return its actual execute tick.
-///
-/// Tactical certification records this raw issue ordinal. Offline input does
-/// not pre-delay the envelope; the next ordinary command drain admits it.
-/// Network transfer overwrites the stamp with its negotiated ahead frame.
-pub(crate) fn try_schedule_command(
-    match_state: &mut MatchState,
+/// Alias kept for existing narrow-borrow callers.
+pub(crate) fn try_schedule_command_parts(
+    sim_runtime: &mut SimHost,
+    match_diagnostics: &MatchDiagnosticsState,
+    live_network: Option<&LiveCommandSession>,
     owner: &str,
     payload: Command,
 ) -> Option<u64> {
-    try_schedule_command_parts(
-        &mut match_state.sim_runtime,
-        &match_state.match_diagnostics,
-        match_state.live_network.as_ref(),
-        owner,
-        payload,
-    )
-}
-
-/// Narrow-borrow form of [`command_executed_by`].
-pub(crate) fn command_executed_by_parts(
-    sim_runtime: &SimHost,
-    live_network: Option<&crate::net::live_commands::LiveCommandSession>,
-    now: u64,
-) -> u64 {
-    executed_by(
-        now,
-        live_network.and_then(|live| live.relay_head_frame()),
-        sim_runtime
-            .runtime()
-            .and_then(|runtime| runtime.simulation.session().network_max_ahead_frames()),
-    )
+    try_schedule_command(sim_runtime, match_diagnostics, live_network, owner, payload)
 }
 
 /// Frames past the relay's head, or past MaxAhead, that a command sent now
@@ -1624,12 +1456,27 @@ const EXECUTE_MARGIN: u64 = 90;
 /// last heard of, which is far ahead while the game catches up; a direct
 /// match's lockstep puts it up to MaxAhead frames past now. A VERA helper
 /// that sends a toggle waits for this before it sends another.
-pub(crate) fn command_executed_by(match_state: &MatchState, now: u64) -> u64 {
-    command_executed_by_parts(
-        &match_state.sim_runtime,
-        match_state.live_network.as_ref(),
+pub(crate) fn command_executed_by(
+    sim_runtime: &SimHost,
+    live_network: Option<&LiveCommandSession>,
+    now: u64,
+) -> u64 {
+    executed_by(
         now,
+        live_network.and_then(|live| live.relay_head_frame()),
+        sim_runtime
+            .runtime()
+            .and_then(|runtime| runtime.simulation.session().network_max_ahead_frames()),
     )
+}
+
+/// Alias kept for existing narrow-borrow callers.
+pub(crate) fn command_executed_by_parts(
+    sim_runtime: &SimHost,
+    live_network: Option<&LiveCommandSession>,
+    now: u64,
+) -> u64 {
+    command_executed_by(sim_runtime, live_network, now)
 }
 
 fn executed_by(now: u64, relay_head: Option<u32>, max_ahead: Option<i32>) -> u64 {
@@ -1686,85 +1533,19 @@ pub(super) fn schedule_rules_command_in_sim(
     schedule_command_in_sim(sim, owner, payload)
 }
 
-/// Preserve the existing unit-returning command boundary for ordinary callers.
-pub(crate) fn schedule_command(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    _strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    owner: &str,
-    payload: Command,
-) {
-    if try_schedule_command(match_state, owner, payload).is_none()
-        && match_state
-            .sim_runtime
-            .runtime()
-            .is_some_and(|runtime| runtime.simulation.available_local_command_slots() == 0)
-    {
-        let mut ctx = match_state.message_ctx(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            rules_source,
-            shell_rules,
-            settings,
-        );
-        super::messages::post_command_backpressure(&mut ctx, sounds);
-    }
-}
-
-pub(super) fn selection_input_has_capacity(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    _strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    count: usize,
-) -> bool {
-    let blocked = match_state
-        .sim_runtime
-        .runtime()
-        .is_some_and(|runtime| count > runtime.simulation.available_local_command_slots());
-    if blocked {
-        let mut ctx = match_state.message_ctx(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            rules_source,
-            shell_rules,
-            settings,
-        );
-        super::messages::post_command_backpressure(&mut ctx, sounds);
-    }
-    !blocked
-}
-
 /// AllToCheer536C00 ->730F30. The input owner retains only its admission
 /// frame; the ordinary scheduler and native Event2D codec own the command.
-pub(crate) fn queue_house_cheer(match_state: &mut MatchState) {
-    let Some(owner) = preferred_command_owner(&match_state.sim_runtime) else {
+pub(crate) fn queue_house_cheer(input: &mut MatchInputState, sim_runtime: &mut SimHost) {
+    let Some(owner) = preferred_command_owner(sim_runtime) else {
         return;
     };
-    let Some(runtime) = match_state.sim_runtime.write_sim(SimWrite::Command) else {
+    let Some(runtime) = sim_runtime.write_sim(SimWrite::Command) else {
         return;
     };
     let _ = queue_house_cheer_in_sim(
         &mut runtime.simulation,
         &runtime.resources.rules,
-        &mut match_state.input,
+        input,
         &owner,
     );
 }

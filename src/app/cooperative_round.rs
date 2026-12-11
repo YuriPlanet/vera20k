@@ -383,7 +383,7 @@ fn build_model(
     };
     let time =
         crate::ui::score_shell::format_elapsed(&time_model, &strings.text("TXT_TIME_FORMAT_HOURS"));
-    let side = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let side = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
         .as_deref()
         .and_then(|owner| sim.interner().get(owner))
         .and_then(|owner| sim.houses().get(&owner))

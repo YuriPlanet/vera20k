@@ -533,18 +533,16 @@ fn apply(state: &mut AppState, command: Command, chat_lines: &mut Vec<String>) {
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            crate::app::input::dispatch::unselect_all(
+            let mut ctx = state.match_state.selection_ctx(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
-                &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
-                &state.strings,
-                &mut sounds,
                 &state.settings,
             );
+            crate::app::input::dispatch::unselect_all(&mut ctx, &mut sounds);
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
@@ -674,7 +672,8 @@ fn cameo_tab(state: &AppState, id: &str) -> Option<SidebarTab> {
 /// Keep only the selected objects of one type.
 fn select_type(state: &mut AppState, type_name: &str) {
     let selected = crate::app::input::dispatch::selected_in_order(
-        &state.match_state,
+        &state.match_state.input,
+        &state.match_state.sim_runtime,
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
@@ -710,17 +709,18 @@ fn select_type(state: &mut AppState, type_name: &str) {
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    crate::app::input::dispatch::queue_selection_snapshot_command(
+    let mut ctx = state.match_state.selection_ctx(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
-        &mut state.match_state,
         rules_source,
         &state.shell_rules,
-        &state.strings,
-        &mut sounds,
         &state.settings,
+    );
+    crate::app::input::dispatch::queue_selection_snapshot_command(
+        &mut ctx,
+        &mut sounds,
         keep,
         false,
     );
@@ -746,17 +746,18 @@ fn select(state: &mut AppState, ids: Vec<u64>) {
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    crate::app::input::dispatch::queue_selection_snapshot_command(
+    let mut ctx = state.match_state.selection_ctx(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
-        &mut state.match_state,
         rules_source,
         &state.shell_rules,
-        &state.strings,
-        &mut sounds,
         &state.settings,
+    );
+    crate::app::input::dispatch::queue_selection_snapshot_command(
+        &mut ctx,
+        &mut sounds,
         ids,
         false,
     );
@@ -786,7 +787,8 @@ fn keep_category(state: &mut AppState, kind: &str) {
         _ => return,
     };
     let selected = crate::app::input::dispatch::selected_in_order(
-        &state.match_state,
+        &state.match_state.input,
+        &state.match_state.sim_runtime,
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
@@ -862,7 +864,8 @@ fn click(state: &mut AppState, button: winit::event::MouseButton) {
 /// The one selected object when it is an own building.
 fn selected_building(state: &AppState) -> Option<u64> {
     let selected = crate::app::input::dispatch::selected_in_order(
-        &state.match_state,
+        &state.match_state.input,
+        &state.match_state.sim_runtime,
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
@@ -876,7 +879,8 @@ fn selected_building(state: &AppState) -> Option<u64> {
         return None;
     };
     let sim = &state.match_state.sim_runtime.runtime()?.simulation;
-    let owner = crate::app::input::commands::preferred_local_owner_name(&state.match_state)?;
+    let owner =
+        crate::app::input::commands::preferred_local_owner_name(&state.match_state.sim_runtime)?;
     let entity = sim.entities().get(id)?;
     (entity.category() == crate::map::entities::EntityCategory::Structure
         && sim.interner().get(&owner) == Some(entity.owner()))
@@ -906,15 +910,13 @@ fn building_order(state: &mut AppState, action: &str) {
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    crate::app::input::commands::schedule_command(
+    state.match_state.schedule_command(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
-        &mut state.match_state,
         rules_source,
         &state.shell_rules,
-        &state.strings,
         &mut sounds,
         &state.settings,
         &owner,
@@ -1348,7 +1350,8 @@ pub(crate) fn tapped(state: &mut AppState) {
     let now = crate::app::match_runtime::frame_pacer::wall_clock_ms() as f64;
     let own_type = object_under_cursor(state).and_then(|id| {
         let sim = &state.match_state.sim_runtime.runtime()?.simulation;
-        let owner = crate::app::input::commands::preferred_local_owner_name(&state.match_state)?;
+        let owner =
+        crate::app::input::commands::preferred_local_owner_name(&state.match_state.sim_runtime)?;
         let entity = sim.entities().get(id)?;
         (entity.category() != crate::map::entities::EntityCategory::Structure
             && sim.interner().get(&owner) == Some(entity.owner()))
@@ -1658,7 +1661,8 @@ fn snapshot(state: &mut AppState) -> Value {
     out["supers"] = Value::Array(supers);
 
     let selected = crate::app::input::dispatch::selected_in_order(
-        match_state,
+        &match_state.input,
+        &match_state.sim_runtime,
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(frontend.shell_route, &frontend.screen),
             &state.shell_rules,
@@ -1728,7 +1732,8 @@ fn snapshot(state: &mut AppState) -> Value {
                 ),
             });
         }
-        let owner = crate::app::input::commands::preferred_local_owner_name(match_state)
+        let owner =
+            crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
             .and_then(|owner| sim.interner().get(&owner));
         let shown = hud(|hud| hud.info)
             .and_then(|id| Some((id, sim.entities().get(id)?)))
@@ -1784,7 +1789,8 @@ fn health_ratio(
 /// superweapons apart.
 fn strip_items(state: &mut AppState) -> (Vec<Value>, Vec<Value>) {
     let match_state = &mut state.match_state;
-    let Some(owner_name) = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let Some(owner_name) =
+        crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
     else {
         return Default::default();
     };

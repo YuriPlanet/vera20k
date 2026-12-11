@@ -595,23 +595,23 @@ impl MoviesCapture {
                 &state.match_state,
                 &state.settings,
             )?);
-            let owner = crate::app::input::commands::preferred_local_owner_name(&state.match_state)
-                .context("initial save control has no local player")?;
+            let owner = crate::app::input::commands::preferred_local_owner_name(
+                &state.match_state.sim_runtime,
+            )
+            .context("initial save control has no local player")?;
             // The ordinary Options producer queues this before the admitted
             // frame. The automatic file must contain its consumed value.
             let mut sounds = UiSounds::default();
-            crate::app::input::commands::schedule_command(
+            state.match_state.schedule_command(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
-                &mut state.match_state,
                 crate::app::shell_rules::RulesSource::of(
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 ),
                 &state.shell_rules,
-                &state.strings,
                 &mut sounds,
                 &state.settings,
                 &owner,

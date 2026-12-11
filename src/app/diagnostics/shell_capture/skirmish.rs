@@ -848,7 +848,8 @@ impl SkirmishCapture {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         wanted: impl Fn(&crate::rules::object_type::ObjectType) -> bool,
     ) -> Option<u64> {
-        let owner = crate::app::input::commands::preferred_local_owner_name(match_state)?;
+        let owner =
+            crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)?;
         let sim = &match_state.sim_runtime.runtime()?.simulation;
         let rules = rules?;
         sim.entities()
@@ -875,7 +876,7 @@ impl SkirmishCapture {
         match_state: &mut MatchState,
         rules_source: crate::app::shell_rules::RulesSource,
         shell_rules: &crate::app::shell_rules::ShellRules,
-        strings: &Strings,
+        _strings: &Strings,
         sounds: &mut UiSounds,
         settings: &RetailOptionsProfile,
         frame: u32,
@@ -903,8 +904,9 @@ impl SkirmishCapture {
             self.phase = Phase::Scoring;
             return Ok(());
         }
-        let owner = crate::app::input::commands::preferred_local_owner_name(match_state)
-            .context("no local owner in the game")?;
+        let owner =
+            crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
+                .context("no local owner in the game")?;
         if !self.deploy_sent {
             let mcv = Self::local_entity(
                 match_state,
@@ -916,15 +918,13 @@ impl SkirmishCapture {
                 |object| object.deploys_into.is_some(),
             )
             .context("the local player has no MCV")?;
-            crate::app::input::commands::schedule_command(
+            match_state.schedule_command(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
                 sounds,
                 settings,
                 &owner,
@@ -944,15 +944,13 @@ impl SkirmishCapture {
                 |object| object.construction_yard,
             )
         {
-            crate::app::input::commands::schedule_command(
+            match_state.schedule_command(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
                 sounds,
                 settings,
                 &owner,

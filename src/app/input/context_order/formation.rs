@@ -112,7 +112,7 @@ pub(crate) fn queue_formation_line(
     path: &crate::app::input::formation_line::FormationPath,
 ) -> bool {
     let order_mode = match_state.input.queued_order_mode;
-    let Some(owner) = preferred_local_owner(match_state) else {
+    let Some(owner) = preferred_local_owner(&match_state.sim_runtime) else {
         return false;
     };
     let current_objects = selected_stable_ids_in_order(

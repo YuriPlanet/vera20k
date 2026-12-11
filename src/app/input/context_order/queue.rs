@@ -333,7 +333,7 @@ fn queue_context_order(
     // ([`super::ares_ivan_grinds`]).
     let force_fire_key = is_ctrl_held(&match_state.input);
     let order_mode = match_state.input.queued_order_mode;
-    let Some(owner) = preferred_local_owner(match_state) else {
+    let Some(owner) = preferred_local_owner(&match_state.sim_runtime) else {
         return false;
     };
     let owner_id: InternedId = match_state

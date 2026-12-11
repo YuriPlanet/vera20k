@@ -317,7 +317,7 @@ impl App {
         let Some(sim) = match_state.sim_runtime.runtime().map(|rt| &rt.simulation) else {
             return false;
         };
-        crate::app::input::commands::preferred_local_owner(match_state)
+        crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime)
             .as_deref()
             .and_then(|owner| sim.interner().get(owner))
             .is_some_and(|owner| sim.ready_outcome_for_owner(owner).is_some())
@@ -881,16 +881,15 @@ impl App {
     /// `0x0048CAB2`) and add it to the ring only while it holds fewer than
     /// 0x80 events; the latch is cleared either way.
     fn queue_local_destruct(match_state: &mut crate::app::match_runtime::state::MatchState) {
-        let Some(owner) = crate::app::input::commands::preferred_local_owner(match_state) else {
+        let Some(owner) =
+            crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime)
+        else {
             log::warn!("Abort DESTRUCT has no local command owner");
             return;
         };
-        if crate::app::input::commands::try_schedule_command(
-            match_state,
-            &owner,
-            crate::sim::command::Command::Destruct,
-        )
-        .is_none()
+        if match_state
+            .try_schedule_command(&owner, crate::sim::command::Command::Destruct)
+            .is_none()
         {
             log::warn!("Abort DESTRUCT event could not be queued for '{owner}'");
         }
@@ -974,16 +973,15 @@ impl App {
         if match_state.scenario_exit.is_some() {
             return;
         }
-        let Some(owner) = crate::app::input::commands::preferred_local_owner(match_state) else {
+        let Some(owner) =
+            crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime)
+        else {
             log::warn!("Abort Mission confirmation has no local command owner");
             return;
         };
-        if crate::app::input::commands::try_schedule_command(
-            match_state,
-            &owner,
-            crate::sim::command::Command::ExitMatch,
-        )
-        .is_none()
+        if match_state
+            .try_schedule_command(&owner, crate::sim::command::Command::ExitMatch)
+            .is_none()
         {
             log::warn!("Abort Mission EXIT event could not be queued for '{owner}'");
             return;
@@ -1106,7 +1104,8 @@ impl App {
             &mut audio.sfx_player,
             sounds,
         );
-        let local_owner = crate::app::input::commands::preferred_local_owner(match_state);
+        let local_owner =
+            crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime);
         let local_owner_id = local_owner.as_deref().and_then(|owner| {
             match_state
                 .sim_runtime
