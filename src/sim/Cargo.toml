@@ -51,6 +51,7 @@ wasm = [
     "vera20k-sim-base/wasm",
     "vera20k-sim-pathfinding/wasm",
     "vera20k-sim-bridge/wasm",
+    "vera20k-sim-radiation/wasm",
     "vera20k-skirmish-launch/wasm",
     "vera20k-sim-world/wasm",
     "dep:web-time",
@@ -62,6 +63,7 @@ wasm-threads = [
     "vera20k-sim-base/wasm-threads",
     "vera20k-sim-pathfinding/wasm-threads",
     "vera20k-sim-bridge/wasm-threads",
+    "vera20k-sim-radiation/wasm-threads",
     "vera20k-sim-world/wasm-threads",
     "dep:rayon",
     "dep:wasm_sync",
@@ -74,6 +76,7 @@ telemetry = [
     "vera20k-sim-base/telemetry",
     "vera20k-sim-pathfinding/telemetry",
     "vera20k-sim-bridge/telemetry",
+    "vera20k-sim-radiation/telemetry",
     "vera20k-sim-world/telemetry",
 ]
 unit-ai-split = ["telemetry", "vera20k-sim-world/unit-ai-split"]
@@ -86,6 +89,7 @@ test-support = [
     "vera20k-sim-base/test-support",
     "vera20k-sim-pathfinding/test-support",
     "vera20k-sim-bridge/test-support",
+    "vera20k-sim-radiation/test-support",
     "vera20k-skirmish-launch/test-support",
     "vera20k-sim-world/test-support",
 ]
@@ -116,6 +120,7 @@ vera20k-map = { path = "../map" }
 vera20k-sim-base = { path = "base" }
 vera20k-sim-pathfinding = { path = "pathfinding" }
 vera20k-sim-bridge = { path = "bridge_state" }
+vera20k-sim-radiation = { path = "radiation_crate" }
 vera20k-skirmish-launch = { path = "../skirmish_launch" }
 vera20k-sim-world = { path = "ecs_world" }
 vera20k-wasm-ext-abi = { path = "../../crates/wasm-ext/abi" }
@@ -149,6 +154,7 @@ vera20k-map = { path = "../map", features = ["test-support"] }
 vera20k-sim-base = { path = "base", features = ["test-support"] }
 vera20k-sim-pathfinding = { path = "pathfinding", features = ["test-support"] }
 vera20k-sim-bridge = { path = "bridge_state", features = ["test-support"] }
+vera20k-sim-radiation = { path = "radiation_crate", features = ["test-support"] }
 vera20k-skirmish-launch = { path = "../skirmish_launch", features = ["test-support"] }
 vera20k-sim-world = { path = "ecs_world", features = ["test-support"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }

@@ -976,6 +976,7 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
                 // The world's consequence commit arms the tail's radiation
                 // sites; the fixture keeps its field here.
                 if world.receiver_fixture.as_ref().unwrap().radiation_enabled {
+                    let mut light_deltas = Vec::new();
                     for detonation in effects.rad_detonations.drain(..) {
                         world.radiation.apply_detonation(
                             detonation,
@@ -983,9 +984,10 @@ pub(crate) fn tick_combat_with_fog_and_main_rng_with_terrain_area(
                             &world.session.theater(),
                             rules,
                             world.map.resolved_terrain.as_ref(),
-                            &mut world.lighting_sources,
+                            &mut light_deltas,
                         );
                     }
+                    world.lighting_sources.apply_radiation_deltas(light_deltas);
                 }
                 result
                     .consequences

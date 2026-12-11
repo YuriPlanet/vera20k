@@ -718,12 +718,14 @@ impl Simulation {
                     );
             }
             FrameStep::Radiation => {
+                let mut light_deltas = Vec::new();
                 self.radiation.tick_decay(
                     self.session.binary_frame(),
                     rules,
                     self.map.resolved_terrain.as_ref(),
-                    &mut self.lighting_sources,
+                    &mut light_deltas,
                 );
+                self.lighting_sources.apply_radiation_deltas(light_deltas);
                 // `LightSourceClass::UpdateLightConverts @ 0x00554D50`
                 // (0x0055B5EA..0x0055B5F1, a 6 ms budget) applies the cell
                 // light converts a deferred light change queued. Every light

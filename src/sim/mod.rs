@@ -179,7 +179,7 @@ pub(crate) mod overlay_mark_host; // the live Simulation's host of OverlayClass:
 pub mod smudge_grid;
 
 // --- Per-cell radiation field (sites, spread/decay; damage applied by combat) ---
-pub mod radiation;
+pub use vera20k_sim_radiation::sim::radiation;
 
 // --- Phobos DigitalDisplay: read-only numeric projections ---
 pub mod digital_display;

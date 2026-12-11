@@ -109,14 +109,16 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
             }
             source.clone()
         };
+        let mut light_deltas = Vec::new();
         state.apply_detonation(
             detonation.clone(),
             0,
             &scene.sim().test_parts().session.theater(),
             rules,
             terrain,
-            &mut events,
+            &mut light_deltas,
         );
+        events.apply_radiation_deltas(light_deltas);
         let mut current_source = publish(&mut events);
         let mut frame = 0;
         let refresh = input["refresh_frame"].as_u64().map(|frame| frame as u32);
@@ -125,6 +127,7 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
             let end = expected["frame"].as_u64().unwrap() as u32;
             while frame < end {
                 frame += 1;
+                let mut light_deltas = Vec::new();
                 if refresh == Some(frame) {
                     state.apply_detonation(
                         detonation.clone(),
@@ -132,10 +135,11 @@ fn assert_light_lifecycle(map: &str, packet: &'static str) {
                         &scene.sim().test_parts().session.theater(),
                         rules,
                         terrain,
-                        &mut events,
+                        &mut light_deltas,
                     );
                 }
-                state.tick_decay(frame, rules, terrain, &mut events);
+                state.tick_decay(frame, rules, terrain, &mut light_deltas);
+                events.apply_radiation_deltas(light_deltas);
                 current_source = publish(&mut events);
             }
             if expected["site"].is_null() {
@@ -325,7 +329,7 @@ fn field_operations_match_native_overlap_controls() {
             row["factor_bits"]
         );
         let mut state = RadiationState::default();
-        let mut lights = crate::sim::light_sources::LightingSources::default();
+        let mut deltas = Vec::new();
         let mut frame = 0;
         for stage in row["stages"].as_array().unwrap() {
             let action = &stage["action"];
@@ -346,14 +350,14 @@ fn field_operations_match_native_overlap_controls() {
                         &scene.test_parts().session.theater(),
                         &rules,
                         terrain,
-                        &mut lights,
+                        &mut deltas,
                     );
                 }
                 "tick_to" => {
                     let end = u32::try_from(action["frame"].as_u64().unwrap()).unwrap();
                     while frame < end {
                         frame += 1;
-                        state.tick_decay(frame, &rules, terrain, &mut lights);
+                        state.tick_decay(frame, &rules, terrain, &mut deltas);
                     }
                 }
                 "decay" => {
@@ -451,7 +455,7 @@ fn stock_sites_stay_on_the_legacy_wire_without_a_bound_type() {
         "TEMPERATE",
         &rules,
         None,
-        &mut crate::sim::light_sources::LightingSources::default(),
+        &mut Vec::new(),
     );
     let site = state.sites().next().expect("site");
     assert!(
@@ -479,7 +483,7 @@ fn restore_rejects_missing_or_duplicate_radiation_update_slots() {
         &theater,
         RuleSet::empty_for_test(),
         None,
-        &mut crate::sim::light_sources::LightingSources::default(),
+        &mut Vec::new(),
     );
     let id = sim.test_parts_mut().radiation.sites().next().expect("site").id();
     sim.test_parts_mut().radiation.creation_order_mut_for_test().push(id);
@@ -523,7 +527,7 @@ fn equal_current_fields_with_different_update_order_hash_differently() {
                 &theater,
                 RuleSet::empty_for_test(),
                 None,
-                &mut crate::sim::light_sources::LightingSources::default(),
+                &mut Vec::new(),
             );
         }
     }
@@ -559,7 +563,7 @@ fn serialized_radius_that_changes_future_decay_is_hash_relevant() {
         &theater,
         RuleSet::empty_for_test(),
         None,
-        &mut crate::sim::light_sources::LightingSources::default(),
+        &mut Vec::new(),
     );
     let mut restored = crate::sim::world::Simulation::new();
     *restored.test_parts_mut().radiation =

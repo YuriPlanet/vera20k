@@ -361,12 +361,10 @@ fn overlapping_stock_fields_preserve_serialized_bits_hash_and_decay() {
     let terrain = scene.test_parts().map.resolved_terrain.clone();
     for frame in 16..110 {
         for world in [&mut reference, &mut restored] {
-            world.test_parts_mut().radiation.tick_decay(
-                frame,
-                &rules,
-                terrain.as_ref(),
-                &mut crate::sim::light_sources::LightingSources::default(),
-            );
+            world
+                .test_parts_mut()
+                .radiation
+                .tick_decay(frame, &rules, terrain.as_ref(), &mut Vec::new());
         }
         assert_eq!(
             save_codec::serialize(restored.test_parts().radiation).unwrap(),

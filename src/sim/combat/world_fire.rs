@@ -4611,6 +4611,7 @@ pub(crate) fn tick_combat(
     // Production Bullet transactions install their sites synchronously through
     // DamageConsequences.
     if radiation_enabled(&world.receiver_fixture) {
+        let mut discarded_deltas = Vec::new();
         for det in effects.rad_detonations.drain(..) {
             world.radiation.apply_detonation(
                 det,
@@ -4618,7 +4619,7 @@ pub(crate) fn tick_combat(
                 &world.session.theater(),
                 rules,
                 world.map.resolved_terrain.as_ref(),
-                &mut crate::sim::light_sources::LightingSources::default(),
+                &mut discarded_deltas,
             );
         }
     }

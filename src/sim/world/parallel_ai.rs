@@ -1515,24 +1515,28 @@ mod tests {
             ry: 12,
             ..det1.clone()
         };
+        let mut light_deltas = Vec::new();
         sim.radiation.apply_detonation(
             det1,
             sim.session.binary_frame(),
             "TEMPERATE",
             &rules,
             sim.map.resolved_terrain.as_ref(),
-            &mut sim.lighting_sources,
+            &mut light_deltas,
         );
+        sim.lighting_sources.apply_radiation_deltas(light_deltas);
         let gen_after_first = sim.radiation.generation();
         assert!(!sim.radiation.is_empty());
+        let mut light_deltas = Vec::new();
         sim.radiation.apply_detonation(
             det2,
             sim.session.binary_frame(),
             "TEMPERATE",
             &rules,
             sim.map.resolved_terrain.as_ref(),
-            &mut sim.lighting_sources,
+            &mut light_deltas,
         );
+        sim.lighting_sources.apply_radiation_deltas(light_deltas);
         assert_ne!(
             sim.radiation.generation(),
             gen_after_first,

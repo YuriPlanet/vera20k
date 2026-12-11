@@ -1609,8 +1609,10 @@ impl Simulation {
         &mut self.map.crate_authority
     }
     #[cfg(any(test, feature = "test-support"))]
-    pub fn radiation_mut_for_test(&mut self) -> &mut crate::sim::radiation::RadiationState {
-        &mut self.radiation
+    pub fn radiation_mut_for_test(&mut self) -> RadiationTestHandle<'_> {
+        RadiationTestHandle {
+            radiation: &mut self.radiation,
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -2289,14 +2291,42 @@ impl Simulation {
         theater: &str,
         rules: &RuleSet,
     ) {
+        let mut light_deltas = Vec::new();
         self.radiation.apply_detonation(
             detonation,
             self.session.binary_frame(),
             theater,
             rules,
             self.map.resolved_terrain.as_ref(),
-            &mut self.lighting_sources,
+            &mut light_deltas,
         );
+        self.lighting_sources.apply_radiation_deltas(light_deltas);
+    }
+}
+
+/// Test-only bridge for callers outside `vera20k-sim` that pass a
+/// [`crate::sim::light_sources::LightingSources`] alongside a radiation
+/// detonation.
+#[cfg(any(test, feature = "test-support"))]
+pub struct RadiationTestHandle<'a> {
+    radiation: &'a mut crate::sim::radiation::RadiationState,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl RadiationTestHandle<'_> {
+    pub fn apply_detonation(
+        &mut self,
+        det: crate::sim::radiation::RadDetonation,
+        frame: u32,
+        theater: &str,
+        rules: &RuleSet,
+        terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
+        lights: &mut crate::sim::light_sources::LightingSources,
+    ) {
+        let mut light_deltas = Vec::new();
+        self.radiation
+            .apply_detonation(det, frame, theater, rules, terrain, &mut light_deltas);
+        lights.apply_radiation_deltas(light_deltas);
     }
 }
 
