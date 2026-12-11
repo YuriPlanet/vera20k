@@ -634,8 +634,8 @@
     },
     "de/phobos-projectile-gravity.md": {
       "source": "en/phobos-projectile-gravity.md",
-      "sourceHash": "44ec436c70dc179c685ff9250ba0a6b9c4faed9be7eb11c1fc2064906ef997b0",
-      "translationHash": "809c9ed35026d7e19083618e6bec1f98f63d765c28f52f47c0c7c515932383ff"
+      "sourceHash": "ad556cedb79774eeb22560369a9f5abc6de17adf517c364a47f0ee7a32aea7bd",
+      "translationHash": "7e2a0df4a2a2845c730a737389d89d45bc5475eb62b45a939978b31db991d203"
     },
     "de/phobos-prone-speed.md": {
       "source": "en/phobos-prone-speed.md",
@@ -689,8 +689,8 @@
     },
     "de/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "cb8bfd1692f89b6897108a5d54e4366b4d52aa0a7755925e1699628f1e8dc55d",
-      "translationHash": "1616e2bc3445e1a3095c327fe4c00509bd0468c63fafdc56a83c87b169e18b00"
+      "sourceHash": "136bc0179ad9c509acde008296c0747226fb61a309c476a60f355072b19a6c76",
+      "translationHash": "12f34c4cda982b15f20d89c7453e31b9711ef8028ccaf02ad5e1aa6971912039"
     },
     "de/primary-rotation.md": {
       "source": "en/primary-rotation.md",
@@ -1534,8 +1534,8 @@
     },
     "zh-CN/phobos-projectile-gravity.md": {
       "source": "en/phobos-projectile-gravity.md",
-      "sourceHash": "44ec436c70dc179c685ff9250ba0a6b9c4faed9be7eb11c1fc2064906ef997b0",
-      "translationHash": "6faa1833bfcadabd56a5930b4b8207b9e9a51788bfa46989c2b1a87b330e1611"
+      "sourceHash": "ad556cedb79774eeb22560369a9f5abc6de17adf517c364a47f0ee7a32aea7bd",
+      "translationHash": "9cdaa41baabbfbcc9b57367273b7fa41d5bba02084a0cb62bd9d9a2fb0d07932"
     },
     "zh-CN/phobos-prone-speed.md": {
       "source": "en/phobos-prone-speed.md",
@@ -1589,8 +1589,8 @@
     },
     "zh-CN/phobos.md": {
       "source": "en/phobos.md",
-      "sourceHash": "cb8bfd1692f89b6897108a5d54e4366b4d52aa0a7755925e1699628f1e8dc55d",
-      "translationHash": "bd7a5999e577e4336c91a72931e489e38a172de2de3dc3a934b6170a8b02bd93"
+      "sourceHash": "136bc0179ad9c509acde008296c0747226fb61a309c476a60f355072b19a6c76",
+      "translationHash": "1f24a9c8c74d7a1b72a2ac85effb7bb458f3a6b31db387c7b7b11e88b3896871"
     },
     "zh-CN/picture-model-tutorial.md": {
       "source": "en/picture-model-tutorial.md",

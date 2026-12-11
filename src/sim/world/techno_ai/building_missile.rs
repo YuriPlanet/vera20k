@@ -607,9 +607,13 @@ fn weapon_zero_shot(id: u64, (rx, ry): (u16, u16)) -> crate::sim::combat::world_
 
 /// The shell's launch speed from the cannon to `cell` (`0x0043EBED..
 /// 0x0043EC00`, `0x0044D06A..0x0044D085`): `Ballistic_Launch_Speed` of
-/// `ObjectClass::Distance` (`0x005F6360`) under `[General] Gravity=`.
+/// `ObjectClass::Distance` (`0x005F6360`) under weapon 0's projectile
+/// gravity. Phobos hooks `0x0044D074`, the FILD at `0x0044D06A`, and passes
+/// `GetAdjustedGravity(weapon 0's Projectile)`; unset `Gravity=` keeps
+/// `[AudioVisual] Gravity=`.
 fn emp_launch_speed(
     entities: &EntityStore,
+    interner: &StringInterner,
     voxel_anims: &VoxelAnimStore,
     terrain_objects: &TerrainObjectStore,
     terrain: Option<&ResolvedTerrainGrid>,
@@ -628,8 +632,37 @@ fn emp_launch_speed(
     .unwrap_or(0);
     crate::util::native_ballistics::ballistic_launch_speed(
         distance,
-        crate::util::native_ballistics::BallisticGravity::Rules(rules.general.gravity),
+        crate::util::native_ballistics::BallisticGravity::Value(weapon_zero_gravity(
+            entities, interner, rules, id,
+        )),
         false,
+    )
+}
+
+/// `BulletTypeExt::GetAdjustedGravity` for weapon 0's projectile, or the
+/// `[AudioVisual] Gravity=` Rules value when there is no weapon or projectile.
+/// `0x0044D264` and `0x0044D2AE` load the same value in the pitch solves.
+fn weapon_zero_gravity(
+    entities: &EntityStore,
+    interner: &StringInterner,
+    rules: &RuleSet,
+    id: u64,
+) -> crate::util::native_x87::NativeF64Bits {
+    let rules_gravity =
+        || crate::sim::projectile::projectile_gravity(rules.general.gravity, None, false);
+    let Some(entity) = entities.get(id) else {
+        return rules_gravity();
+    };
+    let Some(weapon) = weapon_zero(entities, interner, rules, entity) else {
+        return rules_gravity();
+    };
+    let Some(projectile) = rules.weapon_projectile(weapon) else {
+        return rules_gravity();
+    };
+    crate::sim::projectile::projectile_gravity(
+        rules.general.gravity,
+        projectile.gravity(rules.phobos()),
+        projectile.floater,
     )
 }
 
@@ -638,7 +671,8 @@ fn emp_launch_speed(
 /// the planar distance of the integer `dy·dy + dx·dx` through
 /// `Sqrt_Approx` and ftol, the height `dz`, and
 /// `Ballistics::SolveLaunchDirection` with ShouldUseHighTrajectory
-/// (`0x0070D590`), retried at `speed * 10 / 8`.
+/// (`0x0070D590`), retried at `speed * 10 / 8`. Both solves use weapon 0's
+/// projectile gravity; Phobos hooks the `0x0044D264` and `0x0044D2AE` loads.
 fn emp_arc_pitch(
     entities: &EntityStore,
     voxel_anims: &VoxelAnimStore,
@@ -690,7 +724,7 @@ fn emp_arc_pitch(
             )
         }
     };
-    let gravity = crate::sim::projectile::projectile_gravity(rules.general.gravity, None, false);
+    let gravity = weapon_zero_gravity(entities, interner, rules, id);
     let solve = |speed| {
         crate::sim::projectile::launch::solve_launch_direction(
             range, height, speed, gravity, high_root,
@@ -729,6 +763,7 @@ fn emp_barrel_pitch(
 ) -> Option<u16> {
     let speed = emp_launch_speed(
         entities,
+        interner,
         voxel_anims,
         terrain_objects,
         terrain,
@@ -857,6 +892,7 @@ fn emp_shot<'r>(
     );
     let speed = emp_launch_speed(
         &substrate.entities,
+        &*interner,
         &substrate.voxel_anims,
         terrain_objects,
         terrain,
@@ -1453,6 +1489,26 @@ mod tests {
         rules
     }
 
+    /// `RULES` with weapon 0 on the silo and a Phobos-enabled projectile whose
+    /// authored `Gravity=` is `gravity` (none leaves the key unset).
+    fn emp_rules(gravity: Option<&str>) -> RuleSet {
+        let art = IniFile::from_str(ART);
+        let mut ini = crate::sim::arena_fixture::clear_ground_ini(RULES);
+        let mut patch = String::from(
+            "[General]\nPhobos=yes\n[AudioVisual]\nGravity=3\n\
+             [Projectiles]\n0=EMPShell\n[NAMISL]\nPrimary=EMPWeapon\n\
+             [EMPWeapon]\nDamage=100\nProjectile=EMPShell\nSpeed=100\nWarhead=NukeMaker\n\
+             [EMPShell]\nROT=0\nFloater=no\n",
+        );
+        if let Some(gravity) = gravity {
+            patch.push_str(&format!("Gravity={gravity}\n"));
+        }
+        ini.merge(&IniFile::from_str(&patch));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules
+    }
+
     /// A silo (or a building that is not one) at (20, 30) whose owner's
     /// NukeTarget is `target`, on ground raised `target_level` there.
     fn world(
@@ -1566,5 +1622,105 @@ mod tests {
             ],
             [ground.x, ground.y, ground.z + 416]
         );
+    }
+
+    /// Phobos `BuildingClass_Mission_Missile_ApplyGravity` (`0x0044D074`,
+    /// `0x0044D264`, `0x0044D2AE`): weapon 0's projectile gravity feeds both
+    /// the launch speed and the arc pitch. Unset `Gravity=` keeps the retail
+    /// `[AudioVisual] Gravity=`.
+    #[test]
+    fn emp_cannon_uses_weapon_zero_projectile_gravity() {
+        use crate::util::native_ballistics::{BallisticGravity, ballistic_launch_speed};
+        use crate::util::native_x87::NativeF64Bits;
+
+        let target = (50, 60);
+        let source = ProjectileCoord::new(20 * 256 + 128, 30 * 256 + 128, 0);
+
+        let stock_rules = emp_rules(None);
+        let (stock_sim, stock_id) = world(&stock_rules, "NAMISL", target, 0);
+        let stock_distance = object_distance_to(
+            &stock_sim.substrate.entities,
+            &stock_sim.substrate.voxel_anims,
+            &stock_sim.terrain_objects,
+            stock_sim.map.resolved_terrain.as_ref(),
+            stock_id,
+            TargetKind::Cell(target.0, target.1),
+        )
+        .unwrap_or(0);
+        let stock_speed = emp_launch_speed(
+            &stock_sim.substrate.entities,
+            &stock_sim.interner,
+            &stock_sim.substrate.voxel_anims,
+            &stock_sim.terrain_objects,
+            stock_sim.map.resolved_terrain.as_ref(),
+            &stock_rules,
+            stock_id,
+            target,
+        );
+        assert_eq!(
+            stock_speed,
+            ballistic_launch_speed(stock_distance, BallisticGravity::Rules(3), false)
+        );
+        let stock_pitch = emp_arc_pitch(
+            &stock_sim.substrate.entities,
+            &stock_sim.substrate.voxel_anims,
+            &stock_sim.interner,
+            &stock_sim.terrain_objects,
+            &stock_sim.session,
+            stock_sim.map.resolved_terrain.as_ref(),
+            &stock_rules,
+            stock_id,
+            source,
+            target,
+            stock_speed,
+        )
+        .expect("the stock arc reaches the target cell");
+
+        let phobos_rules = emp_rules(Some("48"));
+        let (phobos_sim, phobos_id) = world(&phobos_rules, "NAMISL", target, 0);
+        let phobos_distance = object_distance_to(
+            &phobos_sim.substrate.entities,
+            &phobos_sim.substrate.voxel_anims,
+            &phobos_sim.terrain_objects,
+            phobos_sim.map.resolved_terrain.as_ref(),
+            phobos_id,
+            TargetKind::Cell(target.0, target.1),
+        )
+        .unwrap_or(0);
+        let phobos_speed = emp_launch_speed(
+            &phobos_sim.substrate.entities,
+            &phobos_sim.interner,
+            &phobos_sim.substrate.voxel_anims,
+            &phobos_sim.terrain_objects,
+            phobos_sim.map.resolved_terrain.as_ref(),
+            &phobos_rules,
+            phobos_id,
+            target,
+        );
+        assert_eq!(
+            phobos_speed,
+            ballistic_launch_speed(
+                phobos_distance,
+                BallisticGravity::Value(NativeF64Bits::from_bits(48.0f64.to_bits())),
+                false
+            )
+        );
+        assert_ne!(phobos_speed, stock_speed);
+
+        let phobos_pitch = emp_arc_pitch(
+            &phobos_sim.substrate.entities,
+            &phobos_sim.substrate.voxel_anims,
+            &phobos_sim.interner,
+            &phobos_sim.terrain_objects,
+            &phobos_sim.session,
+            phobos_sim.map.resolved_terrain.as_ref(),
+            &phobos_rules,
+            phobos_id,
+            source,
+            target,
+            phobos_speed,
+        )
+        .expect("the heavier arc reaches the target cell");
+        assert_ne!(phobos_pitch, stock_pitch);
     }
 }
