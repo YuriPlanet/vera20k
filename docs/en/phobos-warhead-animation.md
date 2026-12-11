@@ -29,20 +29,24 @@ WarheadAnimZAdjust=-15             ; integer, per-warhead AnimZAdjust fallback
 AnimList.PickRandom=false          ; boolean
 AnimList.CreateAll=false           ; boolean
 AnimList.CreationInterval=0        ; integer, >0 enables the gate
-AnimList.ScatterMin=               ; float, cells; default 0.125 for an Inviso bullet, 0 otherwise
-AnimList.ScatterMax=               ; float, cells; same default
+AnimList.ScatterMin=               ; float, cells; unset keeps the -1 lepton sentinel
+AnimList.ScatterMax=               ; float, cells; same
 SplashList=                        ; Animation list; absent inherits [CombatDamage] SplashList
 SplashList.PickRandom=false        ; boolean
 SplashList.CreateAll=false         ; boolean
 SplashList.CreationInterval=0      ; integer, >0 enables the gate
-SplashList.ScatterMin=             ; float, cells; default 0.125 for an Inviso bullet, 0 otherwise
-SplashList.ScatterMax=             ; float, cells; same default
+SplashList.ScatterMin=             ; float, cells; unset keeps the -1 lepton sentinel
+SplashList.ScatterMax=             ; float, cells; same
 CreateAnimsOnZeroDamage=           ; boolean; absent falls back to [General]
 Conventional.IgnoreUnits=          ; boolean; absent falls back to [General]
 PlayAnimAboveSurface=false         ; boolean
 PlayAnimUnderground=true           ; boolean
 AnimZAdjust=                       ; integer; absent falls back to [AudioVisual] WarheadAnimZAdjust
 ```
+
+An omitted `ScatterMin` or `ScatterMax` keeps Phobos' `-1` lepton sentinel.
+When the other bound is set, the native range includes that sentinel; it is
+not replaced by `0`.
 
 The keys are read at the end of the WarheadType body. `SplashList=` follows
 Phobos' nullable vector: absent or `<default>` inherits the global
@@ -70,8 +74,10 @@ empty list instead of falling back.
 when `PlayAnimAboveSurface=yes`, drops it below the floor when
 `PlayAnimUnderground=no`, applies `AnimZAdjust` (falling back to
 `[AudioVisual] WarheadAnimZAdjust`), scatters each constructed animation by
-`ScatterMin..ScatterMax` cells, and sets the animation's owner House.
-`CreationInterval` gates the whole tail before any list expansion: a positive
+`ScatterMin..ScatterMax` cells, and sets the animation's owner House. With
+neither bound set, an `Inviso` bullet scatters 32 leptons (0.125 cell) and
+any other animation does not scatter. `CreationInterval` gates the whole tail
+before any list expansion: a positive
 interval keeps one counter per firing Techno, shared by every interval-bearing
 warhead that Techno fires, or one counter per warhead type when the bullet has
 no live Techno owner. The counter resets to the interval and creates when it is
@@ -87,9 +93,7 @@ explosions) still create their single animation.
 The switch covers these keys only; with it off the stock selection, the stock
 global `[CombatDamage] SplashList` and the stock `Inviso` scatter remain. An
 empty `SplashList` with `SplashList.PickRandom=yes` still consumes the native
-`RandomRanged(0, -1)` draw, matching Phobos. When only one `ScatterMin` or
-`ScatterMax` bound is set, VERA clamps the absent bound to `0` instead of
-passing Phobos' `-1` sentinel into `RandomRanged`. The `CreationInterval` counters are
+`RandomRanged(0, -1)` draw, matching Phobos. The `CreationInterval` counters are
 transient across a save and load, like the per-warhead runtime counters: a load
 restarts the gate. This feature does not load Phobos DLLs or establish complete
 mod compatibility.

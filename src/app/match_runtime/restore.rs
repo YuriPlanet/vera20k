@@ -169,12 +169,9 @@ pub(crate) fn commit_prepared_load(
             )
         });
     // Load rearms614; reapply physical audio without a new pause acquisition.
-    crate::app::input::campaign_input::resume_pause(
-        &state.frontend.screen,
-        &mut state.match_state,
-        &mut state.audio,
-        wall_ms,
-    );
+    state
+        .match_state
+        .resume_pause(&state.frontend.screen, &mut state.audio, wall_ms);
     state.match_state.sandbox_full_visibility = false;
     let runtime = state
         .match_state
@@ -238,30 +235,26 @@ pub(crate) fn commit_prepared_load(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &state.match_state.match_presentation,
+        &state.match_state.match_presentation.sidebar_layout_spec,
         &state.settings,
     )
     .0 as i32;
-    let message_list = &mut state.match_state.match_presentation.message_list;
-    *message_list = crate::ui::messages::MessageList::scenario();
-    message_list.set_width(tactical_w);
+    state.match_state.messages.reset_for_restore(tactical_w);
     let mut sounds = UiSounds::default();
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    crate::app::input::messages::post_art_problems(
+    let mut ctx = state.match_state.message_ctx(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
-        &mut state.match_state,
         rules_source,
         &state.shell_rules,
-        &state.strings,
-        &mut sounds,
         &state.settings,
     );
+    crate::app::input::messages::post_art_problems(&mut ctx, &mut sounds);
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
@@ -393,11 +386,13 @@ pub(crate) fn commit_prepared_load(
         &mut state.match_state.input,
         &mut state.match_state.match_presentation.sidebar_gadget_state,
     );
+    let (input, world) = state.match_state.camera_mut();
     crate::app::input::camera::restore_tactical_view(
         &state.platform,
         &mut state.renderer,
         &state.frontend.screen,
-        &mut state.match_state,
+        input,
+        world,
         &state.settings,
         committed.details.tactical_view,
     );

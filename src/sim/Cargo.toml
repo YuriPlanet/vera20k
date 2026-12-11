@@ -133,6 +133,7 @@ vera20k-wasm-ext-abi = { path = "../../crates/wasm-ext/abi" }
 glam = { workspace = true }
 fixed = { version = "1", features = ["serde"] }
 libm = "0.2.16"
+smallvec = { version = "1", features = ["const_new"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

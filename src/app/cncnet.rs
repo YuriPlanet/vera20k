@@ -1107,7 +1107,7 @@ impl App {
         }
         external_launch.record_result(|| {
             // A watcher has no result: the followed player's is not its own.
-            if crate::app::match_runtime::watching::active(match_state) {
+            if match_state.is_watching() {
                 return None;
             }
             let sim = match_state

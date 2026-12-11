@@ -274,8 +274,8 @@ describe('Orbital credits controller DOM lifecycle & controls', () => {
     lang = 'en';
     musicState = {
       enabled: true,
-      trackTitle: 'Claimed by the Void',
-      trackArtist: 'vitalezzz',
+      trackTitle: 'Target Position',
+      trackArtist: 'Alexandr Zhelanov',
       trackIndex: 0,
       trackCount: 2,
     };
@@ -293,8 +293,8 @@ describe('Orbital credits controller DOM lifecycle & controls', () => {
     });
     const onNextTrack = vi.fn(() => {
       musicState.trackIndex = (musicState.trackIndex + 1) % musicState.trackCount;
-      musicState.trackTitle = 'Target Position';
-      musicState.trackArtist = 'Alexandr Zhelanov';
+      musicState.trackTitle = 'Claimed by the Void';
+      musicState.trackArtist = 'vitalezzz';
     });
     const onEnsureMusicPlaying = vi.fn();
     const onClose = vi.fn();
@@ -345,10 +345,10 @@ describe('Orbital credits controller DOM lifecycle & controls', () => {
     expect(ctrl.getState().playing).toBe(false);
 
     // Music buttons invoke callbacks and update displayed soundtrack
-    expect(overlay.querySelector('#credits-music-label')?.textContent).toContain('Claimed by the Void');
+    expect(overlay.querySelector('#credits-music-label')?.textContent).toContain('Target Position');
     overlay.querySelector<HTMLButtonElement>('#credits-music-next')!.click();
     expect(onNextTrack).toHaveBeenCalledTimes(1);
-    expect(overlay.querySelector('#credits-music-label')?.textContent).toContain('Target Position');
+    expect(overlay.querySelector('#credits-music-label')?.textContent).toContain('Claimed by the Void');
 
     overlay.querySelector<HTMLButtonElement>('#credits-music-toggle')!.click();
     expect(onToggleMusic).toHaveBeenCalledTimes(1);
@@ -476,8 +476,8 @@ describe('Orbital credits controller DOM lifecycle & controls', () => {
     musicState = {
       enabled: true,
       awaitingGesture: true,
-      trackTitle: 'Claimed by the Void',
-      trackArtist: 'vitalezzz',
+      trackTitle: 'Target Position',
+      trackArtist: 'Alexandr Zhelanov',
       trackIndex: 0,
       trackCount: 2,
     };

@@ -95,7 +95,7 @@ pub(crate) fn projectile_visitor<'a>(
     // Bullet468090's FirersPalette arm (`0x004683A1..0x004683D1`): the
     // retained +114 House's scheme, else the local player's.
     let house_colors = match_state.match_presentation.effective_house_color_map();
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state);
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime);
     let local_scheme = local_owner
         .as_deref()
         .and_then(|owner| house_colors.get(owner).copied())

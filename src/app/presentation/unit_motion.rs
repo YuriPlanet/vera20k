@@ -270,6 +270,10 @@ impl Picture {
 #[derive(Debug, Default)]
 pub(crate) struct UnitMotion {
     presented: Picture,
+    /// Last presented anchors by stable id, rebuilt on `commit_presented` /
+    /// `clear` so `Layer::Input` pickers read plain coordinates without naming
+    /// `UnitMotion`.
+    painted_anchors: crate::app::types::PaintedAnchors,
     /// Object visitors share the match while constructing a candidate draw.
     /// Readers outside that draw only ever see the last published picture.
     drawing: RefCell<Picture>,
@@ -288,6 +292,7 @@ pub(crate) struct IntermediateKinds {
 impl UnitMotion {
     pub(crate) fn clear(&mut self) {
         self.presented.begin(0, None, 1.0);
+        self.painted_anchors.clear();
         self.drawing.get_mut().begin(0, None, 1.0);
     }
 
@@ -301,6 +306,15 @@ impl UnitMotion {
 
     pub(crate) fn commit_presented(&mut self) {
         std::mem::swap(&mut self.presented, self.drawing.get_mut());
+        self.painted_anchors.clear();
+        self.painted_anchors.reserve(self.presented.units.len());
+        for (&id, &row) in &self.presented.units {
+            let mut anchor = self.presented.transform(row).anchor;
+            if row.locomotor == LocomotorKind::Fly {
+                anchor[1] = self.presented.fly_body_y(row);
+            }
+            self.painted_anchors.insert(id, anchor);
+        }
     }
 
     pub(crate) fn needs_redraw(&self, frame: u32, fraction: Option<f32>) -> bool {
@@ -572,12 +586,11 @@ impl UnitMotion {
     }
 
     pub(crate) fn painted_anchor(&self, id: u64) -> Option<[f32; 2]> {
-        let row = *self.presented.units.get(&id)?;
-        let mut anchor = self.presented.transform(row).anchor;
-        if row.locomotor == LocomotorKind::Fly {
-            anchor[1] = self.presented.fly_body_y(row);
-        }
-        Some(anchor)
+        self.painted_anchors.get(&id).copied()
+    }
+
+    pub(crate) fn painted_anchors(&self) -> &crate::app::types::PaintedAnchors {
+        &self.painted_anchors
     }
 }
 

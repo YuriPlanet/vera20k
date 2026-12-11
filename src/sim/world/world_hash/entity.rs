@@ -244,6 +244,8 @@ pub(super) fn hash_entity_owed(
             shield.hash(hasher);
         }
     }
+    // The Techno's shared animation interval decides a later detonation, so
+    // it is live state in every build even when no Phobos feature is compiled.
     entity
         .seldom
         .wh_anim_remaining_creation_interval

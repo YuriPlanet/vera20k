@@ -4,9 +4,7 @@
 
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::cursor::{
-    CursorTargets, current_cursor_feedback_kind, cursor_id_for_feedback,
-};
+use crate::app::input::cursor::{CursorTargets, cursor_id_for_feedback};
 use crate::app::input::entity_pick::HoverObject;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -1183,10 +1181,10 @@ pub(crate) fn build_control_group_status_instances(
             platform,
             renderer,
             &frontend.screen,
-            &match_state.match_presentation,
+            &match_state.match_presentation.sidebar_layout_spec,
             settings,
         );
-    let zoom = match_state.input.zoom_level;
+    let zoom = match_state.input.zoom_level();
     let tactical_clip = [
         (tactical_x as f32 / zoom).round() as i32,
         (tactical_y as f32 / zoom).round() as i32,
@@ -1203,7 +1201,7 @@ pub(crate) fn build_control_group_status_instances(
         &match_state.match_presentation.house_color_map,
         &rules.house_color_ramps,
         &renderer.bit_font,
-        [match_state.input.camera_x, match_state.input.camera_y],
+        [match_state.input.camera_x(), match_state.input.camera_y()],
         sw,
         sh,
         tactical_clip,
@@ -1574,10 +1572,10 @@ pub(crate) fn build_building_status_instances(
         platform,
         renderer,
         &frontend.screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
-    let zoom = match_state.input.zoom_level;
+    let zoom = match_state.input.zoom_level();
     build_building_status_render_instances(
         sim,
         &frame,
@@ -1587,7 +1585,7 @@ pub(crate) fn build_building_status_instances(
         &rules.house_color_ramps,
         &renderer.bit_font,
         csf,
-        [match_state.input.camera_x, match_state.input.camera_y],
+        [match_state.input.camera_x(), match_state.input.camera_y()],
         zoom,
         [left as i32, top as i32, width as i32, height as i32],
         rules,
@@ -3743,13 +3741,16 @@ fn active_cursor_id(
     targets: &CursorTargets,
 ) -> Option<CursorId> {
     match_state.match_presentation.software_cursor.as_ref()?;
-    let kind = current_cursor_feedback_kind(
+    let kind = match_state.current_cursor_feedback_kind(
         platform,
         config,
         renderer,
         frontend,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
         crate::app::shell_rules::active_overlays(shell_rules, match_state.sim_runtime.rules()),
         settings,
         targets,
@@ -3781,10 +3782,13 @@ pub(crate) fn shown_cursor_id(
     shell_rules: &crate::app::shell_rules::ShellRules,
     settings: &RetailOptionsProfile,
 ) -> Option<CursorId> {
-    let targets = CursorTargets::read(
+    let targets = match_state.cursor_targets(
         config,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     );
     active_cursor_id(
         platform,
@@ -3823,10 +3827,13 @@ pub(crate) fn static_default_cursor(
     ) {
         return false;
     }
-    let targets = CursorTargets::read(
+    let targets = match_state.cursor_targets(
         config,
-        match_state,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules()),
+        crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            match_state.sim_runtime.rules(),
+        ),
     );
     active_cursor_id(
         platform,
@@ -3904,8 +3911,10 @@ pub(crate) fn build_software_cursor_instances(
         && crate::app::input::planning_mode::node_at_cursor(
             platform,
             renderer,
-            frontend,
-            match_state,
+            &frontend.screen,
+            &match_state.input,
+            &match_state.sim_runtime,
+            &match_state.match_presentation.sidebar_layout_spec,
             crate::app::shell_rules::active_rules(
                 rules_source,
                 shell_rules,
@@ -3945,8 +3954,8 @@ pub(crate) fn build_software_cursor_instances(
     // Note: cursor_x/y are in screen space; camera offset is NOT applied (cursor is UI).
     let sprite = SpriteInstance {
         position: [
-            match_state.input.cursor_x + match_state.input.camera_x - sequence.hotspot[0],
-            match_state.input.cursor_y + match_state.input.camera_y - sequence.hotspot[1],
+            match_state.input.cursor_x() + match_state.input.camera_x() - sequence.hotspot[0],
+            match_state.input.cursor_y() + match_state.input.camera_y() - sequence.hotspot[1],
         ],
         size: [frame.width, frame.height],
         uv_origin: [0.0, 0.0],

@@ -4429,6 +4429,15 @@ fn emit_detonation_anim(
                 detonation,
                 rules.phobos(),
             );
+            let victim_house = match detonation.target {
+                ProjectileTarget::Entity(id) => {
+                    substrate.entities.get(id).map(|target| target.owner())
+                }
+                ProjectileTarget::Terrain(_)
+                | ProjectileTarget::Cell { .. }
+                | ProjectileTarget::DummyCell
+                | ProjectileTarget::None => None,
+            };
             for effect in detonation_anim::bullet_effects(
                 playfield_bounds,
                 playfield_size_height,
@@ -4448,6 +4457,7 @@ fn emit_detonation_anim(
                 detonation.source_id,
                 crit_active,
                 invoker_house,
+                victim_house,
             ) {
                 crate::sim::world::damage_consequences::admit_explosion_effect(
                     object_placement_scope_depth,

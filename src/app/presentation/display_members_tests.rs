@@ -69,7 +69,7 @@ fn each_display_member_is_filed_under_its_store_and_terrain_is_left_out() {
             id: tank_id,
             kind: ObjectKind::Record {
                 slot: 0,
-                span: ScreenSpan::of(frame.object(tank_id).unwrap()),
+                span: screen_span_of(frame.object(tank_id).unwrap()),
             },
         }]
     );
@@ -153,7 +153,7 @@ fn an_aircraft_span_covers_its_shadow_on_the_ground() {
     );
     entity.position.set_exact_z_leptons_for_test(Some(1500));
     let record = ObjectRecord::of_test(&entity);
-    let span = ScreenSpan::of(&record);
+    let span = screen_span_of(&record);
     let [x, y] = crate::sim::movement::ground_pose::position_world_xy(&record.position);
     for locomotor in [LocomotorKind::Fly, LocomotorKind::Rocket] {
         let shadow = crate::render::aircraft_shadow::pose(

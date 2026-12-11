@@ -48,7 +48,7 @@ fn fixture() -> (Simulation, RuleSet, MatchInputState) {
     }
     let mut input = MatchInputState::new(Default::default());
     input.selection_order = vec![3, 1];
-    input.follow_target = Some(3);
+    input.set_follow_target(Some(3));
     (sim, rules, input)
 }
 
@@ -102,12 +102,12 @@ fn saved_view_replaces_reused_ids_and_preserves_order_and_raw_bookmarks() {
         let mut outgoing = MatchInputState::new(Default::default());
         outgoing.selection_order = vec![1, 3];
         outgoing.selection_order_pending = true;
-        outgoing.follow_target = Some(1);
-        outgoing.last_control_group_press = Some((9, std::time::Instant::now()));
+        outgoing.set_follow_target(Some(1));
+        outgoing.record_control_group_press(Some((9, std::time::Instant::now())));
         outgoing.view_bookmarks.seed_all(9, 9);
         // This owner restores only established saved facts. A future input
         // lifecycle change must not be smuggled in as blanket initialization.
-        outgoing.keys_held.insert(winit::keyboard::KeyCode::KeyA);
+        outgoing.press_held_key(winit::keyboard::KeyCode::KeyA);
         outgoing.zoom_level = 2.0;
         outgoing.zoom_target = 2.0;
         let prepared = PreparedSavedLocalView::new(saved, &sim, &rules).unwrap();
@@ -128,8 +128,8 @@ fn saved_view_replaces_reused_ids_and_preserves_order_and_raw_bookmarks() {
                 .is_none(),
             "the entity snapshot is the only group owner"
         );
-        assert_eq!(outgoing.follow_target, Some(3));
-        assert_eq!(outgoing.last_control_group_press, None);
+        assert_eq!(outgoing.follow_target(), Some(3));
+        assert_eq!(outgoing.last_control_group_press(), None);
         assert_eq!(
             outgoing
                 .view_bookmarks
@@ -137,7 +137,7 @@ fn saved_view_replaces_reused_ids_and_preserves_order_and_raw_bookmarks() {
                 .map(|cell| cell.map(|v| v as i16)),
             expected,
         );
-        assert!(outgoing.keys_held.contains(&winit::keyboard::KeyCode::KeyA));
+        assert!(outgoing.is_key_held(winit::keyboard::KeyCode::KeyA));
         assert_eq!(outgoing.zoom_level, 2.0);
         assert_eq!(outgoing.zoom_target, 2.0);
     }
@@ -146,8 +146,7 @@ fn saved_view_replaces_reused_ids_and_preserves_order_and_raw_bookmarks() {
 #[test]
 fn pending_selection_survives_load_until_the_existing_queue_owner_drains_it() {
     let (mut sim, rules, mut input) = fixture();
-    input.selection_order = vec![2, 1];
-    input.selection_order_pending = true;
+    input.replace_selection_order(vec![2, 1], true);
     let owner = sim.session().current_house().unwrap();
     sim.queue_command(CommandEnvelope::new(
         owner,
@@ -248,15 +247,15 @@ fn malformed_local_view_is_rejected_before_the_outgoing_input_changes() {
 #[test]
 fn capture_prunes_departed_references_but_preserves_saved_idle_follow() {
     let (sim, rules, mut input) = fixture();
-    input.follow_target = Some(99);
+    input.set_follow_target(Some(99));
     let saved = serialized_capture(&input, &sim, &rules);
     assert_eq!(sim.projected_control_groups()[0], [2, 3]);
     assert_eq!(saved.follow_target(), None);
-    assert_eq!(input.follow_target, Some(99), "capture is read-only");
+    assert_eq!(input.follow_target(), Some(99), "capture is read-only");
     let prepared = PreparedSavedLocalView::new(saved, &sim, &rules).unwrap();
-    input.follow_target = Some(1);
+    input.set_follow_target(Some(1));
     commit(prepared, &mut input);
-    assert_eq!(input.follow_target, None);
+    assert_eq!(input.follow_target(), None);
 }
 
 /// MouseLoad5BDF70 replaces the raw Display body before no-init6AC840;
@@ -310,11 +309,7 @@ fn idle_saved_view_replaces_outgoing_building_placement_and_preview() {
         wall_autofill_cells: vec![],
     });
     let pending_preview = outgoing.building_placement_preview.clone();
-    outgoing.submit_building_placement(
-        &mut crate::app::sidebar_projection::SidebarModel::default(),
-        pending_preview,
-        None,
-    );
+    outgoing.submit_building_placement(pending_preview, None);
     assert!(outgoing.begin_building_placement("UNIT", 3, owner));
 
     commit(

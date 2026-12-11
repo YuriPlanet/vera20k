@@ -1188,8 +1188,8 @@ impl WolCapture {
         } {
             // The connection-lost row types itself out on the wall clock.
             let revealed = match_state
-                .match_presentation
-                .message_list
+                .messages
+                .list()
                 .messages()
                 .iter()
                 .all(|message| {

@@ -1,5 +1,5 @@
 //! App identity after the real prepare/commit load transaction, without GPU state.
-use super::schedule_command_in_sim;
+use crate::app::input::commands::schedule_command_in_sim;
 use crate::app::match_runtime::state::scenario_local_owner;
 use crate::app::persistence::{LoadPreparationView, PreparedLoad, SaveRepository};
 use crate::map::resolved_terrain::ResolvedTerrainGrid;

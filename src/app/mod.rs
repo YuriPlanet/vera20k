@@ -10,7 +10,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::keyboard::{KeyCode, PhysicalKey};
 #[cfg(any(
     all(feature = "wasm", target_arch = "wasm32", target_os = "unknown"),
     target_os = "android"
@@ -61,7 +61,7 @@ pub(crate) mod commander_feedback;
 pub(crate) use vera20k_app_leaf::app::config;
 mod cooperative_round;
 #[cfg(feature = "debug-tools")]
-pub(crate) mod debug_tools;
+pub(crate) use vera20k_app_input::app::debug_tools;
 mod device_loss;
 pub(crate) mod diagnostics;
 /// Which screen the game opens on: the Display list's own translation between
@@ -83,7 +83,9 @@ pub use headless::run_map_picture_helper;
 mod hidden_run;
 mod in_game;
 mod initialize;
+pub(crate) mod in_game_dispatch;
 pub(crate) mod input;
+pub(crate) mod input_driver;
 
 /// Android's hardware pointing-device bridge (the JNI entry point in the
 /// `vera20k-android` cdylib).

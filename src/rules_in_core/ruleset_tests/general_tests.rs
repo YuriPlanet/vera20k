@@ -329,6 +329,78 @@ fn unit_delivery_activation_sound_binding_keeps_known_values_across_unknown_laye
 }
 
 #[test]
+fn yuri_global_sound_references_retain_valid_voc_across_invalid_map_overrides() {
+    use crate::rules::native_processing::RulesLayerKind;
+
+    let sounds = crate::rules::sound_ini::SoundRegistry::from_ini(&IniFile::from_str(
+        "[SoundList]\n\
+         0=PsychicDominatorActivate\n\
+         1=GeneticMutatorActivate\n\
+         2=SlavesFreed\n\
+         3=AltDominator\n\
+         [PsychicDominatorActivate]\nSounds=$spsydom\n\
+         [GeneticMutatorActivate]\nSounds=$sgenmut\n\
+         [SlavesFreed]\nSounds=islavfr\n\
+         [AltDominator]\nSounds=altdom\n",
+    ));
+    let mut layers = RulesLayerStack::new(IniFile::from_str(
+        "[AudioVisual]\n\
+         PsychicDominatorActivateSound=psychicdominatoractivate\n\
+         GeneticMutatorActivateSound=GENETICMUTATORACTIVATE\n\
+         SlavesFreeSound=slavesfreed\n",
+    ));
+    let inspect = |layers: &RulesLayerStack| {
+        let processed = layers.process_with_fixed_art(&IniFile::empty()).unwrap();
+        let mut rules = RuleSet::from_processed_rules(&processed).unwrap();
+        rules.bind_type_sound_references(&processed, &sounds);
+        (
+            rules.general.psychic_dominator_activate_sound.clone(),
+            rules.general.genetic_mutator_activate_sound.clone(),
+            rules.general.slaves_free_sound.clone(),
+        )
+    };
+    assert_eq!(
+        inspect(&layers),
+        (
+            Some("PsychicDominatorActivate".to_string()),
+            Some("GeneticMutatorActivate".to_string()),
+            Some("SlavesFreed".to_string()),
+        )
+    );
+    // Invalid or empty map overrides must retain the prior valid Voc IDs.
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str(
+            "[AudioVisual]\n\
+             PsychicDominatorActivateSound=NoSuchSound\n\
+             GeneticMutatorActivateSound=\n\
+             SlavesFreeSound=BogusCue\n",
+        ),
+    );
+    assert_eq!(
+        inspect(&layers),
+        (
+            Some("PsychicDominatorActivate".to_string()),
+            Some("GeneticMutatorActivate".to_string()),
+            Some("SlavesFreed".to_string()),
+        )
+    );
+    // A subsequent valid map override replaces the retained Voc ID.
+    layers.push(
+        RulesLayerKind::Scenario,
+        IniFile::from_str("[AudioVisual]\nPsychicDominatorActivateSound=altdominator\n"),
+    );
+    assert_eq!(
+        inspect(&layers),
+        (
+            Some("AltDominator".to_string()),
+            Some("GeneticMutatorActivate".to_string()),
+            Some("SlavesFreed".to_string()),
+        )
+    );
+}
+
+#[test]
 #[ignore = "slow; CI runs it"]
 fn ai_hate_delays_retain_layers_and_saved_rules_lifetime() {
     use crate::rules::native_processing::RulesLayerKind;

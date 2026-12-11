@@ -4,7 +4,7 @@
 //! `GameScreen::MainMenu` branch in the app facade small.
 
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::maps::Maps;
 use crate::ui::shell::controller::DialogController;
 

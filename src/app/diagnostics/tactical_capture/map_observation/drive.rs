@@ -91,8 +91,7 @@ impl TacticalCaptureSession {
         });
         self.map_state_mut()?.inputs = Some(inputs);
         diag.use_map_presentation_clock()?;
-        match_state.input.cursor_x = 0.0;
-        match_state.input.cursor_y = 0.0;
+        match_state.input.set_cursor_position(0.0, 0.0);
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         platform.frame_pacer.reanchor(now_ms);
         Ok(())
@@ -290,8 +289,7 @@ impl TacticalCaptureSession {
             // center. Apply an explicit diagnostic position once, before the
             // initial observation/commands; absent profiles keep that center.
             if let Some([x, y]) = cursor_position {
-                state.match_state.input.cursor_x = x as f32;
-                state.match_state.input.cursor_y = y as f32;
+                state.match_state.input.set_cursor_position(x as f32, y as f32);
             }
             self.map_state_mut()?.initial =
                 Some(self.map_fingerprint(&state.match_state.sim_runtime)?);
@@ -319,11 +317,13 @@ impl TacticalCaptureSession {
                 presentation.apply_wheel_zoom(state)?;
             }
             if let Some([rx, ry]) = camera_cell {
+                let (input, world) = state.match_state.camera_mut();
                 crate::app::input::camera::center_camera_on_cell(
                     &state.platform,
                     &state.renderer,
                     &state.frontend.screen,
-                    &mut state.match_state,
+                    input,
+                    world,
                     &state.settings,
                     rx,
                     ry,
@@ -490,12 +490,9 @@ impl TacticalCaptureSession {
             // The sole ordinary input producer owns envelope encoding, stamping
             // and queuing. This diagnostic does not add the input-delay setting
             // or bypass ordinary House/actor admission in the next frame.
-            let execute_tick = crate::app::input::commands::try_schedule_command(
-                match_state,
-                &command.owner,
-                payload.clone(),
-            )
-            .context("ordinary command producer refused scheduled input")?;
+            let execute_tick = match_state
+                .try_schedule_command(&command.owner, payload.clone())
+                .context("ordinary command producer refused scheduled input")?;
             ensure!(
                 execute_tick == issued_tick,
                 "ordinary producer changed the issue stamp"
@@ -538,14 +535,14 @@ impl TacticalCaptureSession {
                     &state.renderer,
                     &state.frontend.screen,
                     &state.match_state.input
-                ) && state.match_state.input.hotkey_modifiers.is_empty()
+                ) && state.match_state.input.hotkey_modifiers().is_empty()
                     && !state.match_state.input.selection_state.is_band_box_active(),
                 "gesture requires idle ordinary input without modifiers or an active band box"
             );
             ensure!(
                 [
-                    state.match_state.input.cursor_x,
-                    state.match_state.input.cursor_y
+                    state.match_state.input.cursor_x(),
+                    state.match_state.input.cursor_y()
                 ] == neutral.map(|v| v as f32),
                 "gesture did not start at the sealed neutral cursor"
             );
@@ -696,8 +693,7 @@ impl TacticalCaptureSession {
                 let move_cursor = |state: &mut AppState, [x, y]: [u32; 2]| {
                     // Profile coordinates are render-target pixels already. The
                     // OS window/upscale conversion is not a second input source.
-                    state.match_state.input.cursor_x = x as f32;
-                    state.match_state.input.cursor_y = y as f32;
+                    state.match_state.input.set_cursor_position(x as f32, y as f32);
                     let rules_source = crate::app::shell_rules::RulesSource::of(
                         state.frontend.shell_route,
                         &state.frontend.screen,
@@ -714,7 +710,7 @@ impl TacticalCaptureSession {
                         &state.strings,
                         &state.settings,
                     );
-                    crate::app::input::dispatch::handle_cursor_moved_in_game(state);
+                    crate::app::input_driver::handle_cursor_moved_in_game(state);
                 };
                 let mouse_button = if right {
                     MouseButton::Right
@@ -726,7 +722,7 @@ impl TacticalCaptureSession {
                         &state.diag,
                         &mut state.match_state,
                     );
-                    crate::app::input::dispatch::handle_mouse_input(state, mouse_button, edge);
+                    crate::app::input_driver::handle_mouse_input(state, mouse_button, edge);
                 };
                 let modifier_keys = literal_modifiers(scheduled.gesture.modifiers())?;
                 literal_modifier_edges(
@@ -812,13 +808,13 @@ impl TacticalCaptureSession {
                         } else {
                             command_bar.as_ref().map(|(_, handle)| *handle)
                         };
-                        expected.is_some() && routed == expected && !mouse.captured
+                        expected.is_some() && routed == expected && !mouse.is_captured()
                     } else if scheduled.gesture.is_minimap() {
-                        state.match_state.input.minimap_press_active() && !mouse.captured
+                        state.match_state.input.minimap_press_active() && !mouse.is_captured()
                     } else {
                         // A plain click lands on the battlefield, or on a
                         // button the side's layout added.
-                        mouse.captured
+                        mouse.is_captured()
                             || routed.is_some_and(|node| {
                                 crate::app::input::chrome_input::is_layout_button(
                                     &state.match_state.match_presentation,
@@ -928,11 +924,11 @@ impl TacticalCaptureSession {
                 &state.renderer,
                 &state.frontend.screen,
                 &state.match_state.input,
-            ) && state.match_state.input.hotkey_modifiers.is_empty()
+            ) && state.match_state.input.hotkey_modifiers().is_empty()
                 && !state.match_state.input.selection_state.is_band_box_active()
                 && [
-                    state.match_state.input.cursor_x,
-                    state.match_state.input.cursor_y,
+                    state.match_state.input.cursor_x(),
+                    state.match_state.input.cursor_y(),
                 ] == neutral.map(|value| value as f32);
             ensure!(
                 band_box_before_release == matches!(scheduled.gesture, MapGesture::Drag { .. }),

@@ -22,7 +22,7 @@ use crate::app::frontend::shell_transition::{
 };
 use crate::app::frontend::state::FrontendState;
 use crate::app::frontend::state::ShellMessageBox;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::mods::Mods;
 use crate::app::persistence::options_profile::RetailOptionsProfile;

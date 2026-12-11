@@ -6,7 +6,6 @@ use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
 use crate::app::frontend::fullscreen_movie::MoviePlayer;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::campaign_input;
 use crate::app::lan_service::CampaignControlSend;
 use crate::app::match_runtime::narrative_sync::{Clip, HostRelease, enabled};
 use crate::app::match_runtime::state::MatchState;
@@ -111,12 +110,11 @@ pub(crate) fn service(state: &mut AppState, wall_ms: u64) {
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            campaign_input::apply_pause_service(
+            state.match_state.apply_pause_service(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
-                &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
                 &state.process_assets,
@@ -431,12 +429,11 @@ fn release(
         return;
     };
     if barrier.movie_pause {
-        campaign_input::apply_pause_service(
+        match_state.apply_pause_service(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
             process_assets,
@@ -447,12 +444,11 @@ fn release(
         );
     }
     if barrier.timed {
-        campaign_input::apply_pause_service(
+        match_state.apply_pause_service(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
             process_assets,
@@ -465,7 +461,7 @@ fn release(
     if let Some(live) = match_state.live_network.as_mut() {
         live.set_narrative_hold(None);
     }
-    campaign_input::resume_pause(&frontend.screen, match_state, audio, wall_ms);
+    match_state.resume_pause(&frontend.screen, audio, wall_ms);
     platform.frame_pacer.reanchor(wall_ms);
     platform.window.request_redraw();
 }

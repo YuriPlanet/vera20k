@@ -700,6 +700,63 @@ fn simulation_config_hash_covers_phobos_warhead_animation_rules() {
     );
 }
 
+#[test]
+fn simulation_config_hash_covers_phobos_make_infantry_owner() {
+    let make = |owner: &str| {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n[Warheads]\n0=WH\n[WH]\nAnimList=A\nAnimList.CreateAll=yes\n\
+             [Animations]\n0=A\n",
+        );
+        let art = IniFile::from_str(&format!("[A]\nMakeInfantry=0\nMakeInfantryOwner={owner}\n"));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules
+    };
+    let base = make("Victim");
+    let mut changed = make("Invoker");
+    assert!(
+        changed.phobos(),
+        "the test's Phobos key turns the switch on"
+    );
+    let config = changed
+        .art()
+        .anim_runtime_config("A")
+        .expect("the test's animation has a runtime config");
+    assert_eq!(config.make_infantry, 0);
+    assert_eq!(
+        config.phobos_make_infantry_owner,
+        crate::rules::ares_warhead::HouseSelector::Invoker
+    );
+    changed.source_ini_hash = base.source_ini_hash;
+    assert_ne!(
+        base.simulation_config_hash(),
+        changed.simulation_config_hash(),
+        "a MakeInfantryOwner selector changes the simulation config"
+    );
+}
+
+#[test]
+fn simulation_config_hash_covers_phobos_create_unit_owner() {
+    let make = |keys: &str| {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=yes\n[Warheads]\n0=WH\n[WH]\nAnimList=A\nAnimList.CreateAll=yes\n\
+             [Animations]\n0=A\n",
+        );
+        let art = IniFile::from_str(&format!("[A]\nCreateUnit=MTNK\n{keys}"));
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
+        rules
+    };
+    let base = make("");
+    let mut changed = make("CreateUnit.Owner=Invoker\n");
+    changed.source_ini_hash = base.source_ini_hash;
+    assert_ne!(
+        base.simulation_config_hash(),
+        changed.simulation_config_hash(),
+        "a CreateUnit owner changes the simulation config"
+    );
+}
+
 #[cfg(feature = "phobos")]
 #[test]
 fn simulation_config_hash_covers_warhead_jumpjet_overrides() {

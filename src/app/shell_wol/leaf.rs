@@ -13,7 +13,7 @@ use crate::app::frontend::shell_layout;
 use crate::app::frontend::shell_layout::ShellLayout;
 use crate::app::frontend::skirmish_shell_render::gui_paint;
 use crate::app::frontend::state::FrontendState;
-use crate::app::input::ime::ImeState;
+use crate::app::types::ImeState;
 use crate::app::match_runtime::state::MatchState;
 use crate::app::process_assets::ProcessAssets;
 use crate::app::renderer_state::RendererState;

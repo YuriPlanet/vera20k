@@ -982,7 +982,16 @@ impl SelectionOverlay {
         camera_x: f32,
         camera_y: f32,
     ) -> Vec<SpriteInstance> {
-        let (min_x, min_y, max_x, max_y) = match selection.drag_rect() {
+        self.build_drag_rect_from(selection.drag_rect(), camera_x, camera_y)
+    }
+
+    pub fn build_drag_rect_from(
+        &self,
+        drag_rect: Option<(f32, f32, f32, f32)>,
+        camera_x: f32,
+        camera_y: f32,
+    ) -> Vec<SpriteInstance> {
+        let (min_x, min_y, max_x, max_y) = match drag_rect {
             Some(r) => r,
             None => return Vec::new(),
         };

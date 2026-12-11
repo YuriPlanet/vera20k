@@ -1367,7 +1367,7 @@ pub(crate) fn build_overlay_instances(
         Some(a) => a,
         None => return,
     };
-    let (cam_x, cam_y) = (match_state.input.camera_x, match_state.input.camera_y);
+    let (cam_x, cam_y) = (match_state.input.camera_x(), match_state.input.camera_y());
     let (origin_y, world_height) = match_state
         .match_presentation
         .terrain_grid
@@ -1381,7 +1381,7 @@ pub(crate) fn build_overlay_instances(
             .presentation()
             .map_or((None, None, false), |runtime| {
                 let sim = &runtime.simulation;
-                let viewer = crate::app::input::commands::preferred_local_owner_name(match_state)
+                let viewer = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
                     .as_deref()
                     .and_then(|name| sim.interner().get(name));
                 (
@@ -1660,11 +1660,11 @@ pub(crate) fn build_weapon_wave_instances(
     else {
         return;
     };
-    let observer = crate::app::input::commands::preferred_local_owner(match_state)
+    let observer = crate::app::input::commands::preferred_local_owner(&match_state.sim_runtime)
         .as_deref()
         .and_then(|owner| sim.interner().get(owner));
     let camera =
-        [match_state.input.camera_x, match_state.input.camera_y].map(|value| value.floor() as i32);
+        [match_state.input.camera_x(), match_state.input.camera_y()].map(|value| value.floor() as i32);
     let rules = &match_state
         .sim_runtime
         .presentation()

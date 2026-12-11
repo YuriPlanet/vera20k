@@ -520,9 +520,10 @@ fn capture_debug(
     sim: &Simulation,
 ) -> DebugPanel {
     let (cursor_rx, cursor_ry) = crate::app::input::camera::screen_point_to_world_cell(
-        match_state,
-        match_state.input.cursor_x,
-        match_state.input.cursor_y,
+        &match_state.input,
+        &match_state.sim_runtime,
+        match_state.input.cursor_x(),
+        match_state.input.cursor_y(),
     );
     let path_grid = sim.path_grid();
     let active_speed_type = crate::app::diagnostics::debug_overlays::resolve_debug_speed_type(

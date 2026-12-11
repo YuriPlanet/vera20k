@@ -3888,6 +3888,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "ureq",
+ "vera20k-app-input",
  "vera20k-app-leaf",
  "vera20k-app-match",
  "vera20k-app-services",
@@ -3922,6 +3923,25 @@ dependencies = [
  "log",
  "ndk-context",
  "vera20k",
+ "winit",
+]
+
+[[package]]
+name = "vera20k-app-input"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "serde",
+ "serde_json",
+ "vera20k-app-leaf",
+ "vera20k-app-match",
+ "vera20k-audio",
+ "vera20k-core",
+ "vera20k-gui",
+ "vera20k-i18n",
+ "vera20k-render",
+ "vera20k-ui",
  "winit",
 ]
 
@@ -4319,6 +4339,7 @@ dependencies = [
  "same-file",
  "serde",
  "serde_json",
+ "smallvec",
  "tempfile",
  "thiserror 2.0.18",
  "vera20k-assets",

@@ -66,8 +66,10 @@ pub(super) fn build(
     let hovered = node(crate::app::input::planning_mode::hover_node(
         platform,
         renderer,
-        frontend,
-        match_state,
+        &frontend.screen,
+        &match_state.input,
+        &match_state.sim_runtime,
+        &match_state.match_presentation.sidebar_layout_spec,
         rules,
         settings,
     ));

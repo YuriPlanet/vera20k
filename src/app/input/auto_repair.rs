@@ -24,12 +24,13 @@
 //! not know the order was automatic, hear the click as they would a wrench
 //! click.
 
-use crate::app::input::commands::{
-    command_executed_by, preferred_local_owner_name, try_schedule_command,
-};
-use crate::app::match_audio::QuietSound;
-use crate::app::match_runtime::state::MatchState;
+use crate::app::input::commands::{command_executed_by_parts, try_schedule_command_parts};
+use crate::app::input::state::MatchInputState;
+use crate::app::match_audio::{MatchAudioState, QuietSound};
+use crate::app::match_diagnostics::MatchDiagnosticsState;
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::net::live_commands::LiveCommandSession;
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
 use crate::sim::world::Simulation;
@@ -41,7 +42,7 @@ const MAX_ORDERS: usize = 16;
 
 /// The Repair orders sent whose buildings are still held back.
 #[derive(Debug, Default)]
-pub(crate) struct AutoRepairState {
+pub struct AutoRepairState {
     /// Building and the last frame its order holds it back.
     sent: Vec<(u64, u64)>,
 }
@@ -50,7 +51,7 @@ impl AutoRepairState {
     /// Of the buildings that want repair, the ones to send the order now:
     /// those no earlier order holds back, at most [`MAX_ORDERS`]. Each is
     /// held back until frame `until`.
-    pub(crate) fn orders(&mut self, wanting: &[u64], now: u64, until: u64) -> Vec<u64> {
+    pub fn orders(&mut self, wanting: &[u64], now: u64, until: u64) -> Vec<u64> {
         self.sent.retain(|&(_, last)| now < last);
         let mut orders = Vec::new();
         for &building in wanting {
@@ -97,16 +98,23 @@ fn start_sounds(sim: &Simulation, rules: &RuleSet, building: u64) -> Vec<QuietSo
 
 /// Once per logic frame: every [`CHECK_INTERVAL`] frames, while the option is
 /// on, send the Repair order to the local player's buildings that want it.
-pub(crate) fn frame_pass(match_state: &mut MatchState, options_profile: &RetailOptionsProfile) {
+pub fn frame_pass(
+    input: &mut MatchInputState,
+    sim_runtime: &mut SimHost,
+    match_audio: &mut MatchAudioState,
+    match_diagnostics: &MatchDiagnosticsState,
+    live_network: Option<&LiveCommandSession>,
+    options_profile: &RetailOptionsProfile,
+) {
     if !options_profile.auto_repair() {
-        match_state.input.auto_repair.sent.clear();
+        input.auto_repair.sent.clear();
         return;
     }
-    let Some(owner_name) = preferred_local_owner_name(match_state) else {
+    let Some(owner_name) = sim_runtime.local_player_owner().map(str::to_owned) else {
         return;
     };
     let (now, until, orders) = {
-        let Some(runtime) = match_state.sim_runtime.runtime() else {
+        let Some(runtime) = sim_runtime.runtime() else {
             return;
         };
         let sim = &runtime.simulation;
@@ -118,7 +126,7 @@ pub(crate) fn frame_pass(match_state: &mut MatchState, options_profile: &RetailO
         let Some(owner) = sim.interner().get(&owner_name) else {
             return;
         };
-        let until = command_executed_by(match_state, now);
+        let until = command_executed_by_parts(sim_runtime, live_network, now);
         let wanting = crate::sim::production::buildings_wanting_repair(
             sim.entities(),
             sim.interner(),
@@ -126,8 +134,7 @@ pub(crate) fn frame_pass(match_state: &mut MatchState, options_profile: &RetailO
             rules,
             owner,
         );
-        let orders: Vec<_> = match_state
-            .input
+        let orders: Vec<_> = input
             .auto_repair
             .orders(&wanting, now, until)
             .into_iter()
@@ -136,19 +143,21 @@ pub(crate) fn frame_pass(match_state: &mut MatchState, options_profile: &RetailO
         (now, until, orders)
     };
     for (entity_id, sounds) in orders {
-        if try_schedule_command(
-            match_state,
+        if try_schedule_command_parts(
+            sim_runtime,
+            match_diagnostics,
+            live_network,
             &owner_name,
             Command::ToggleRepair { entity_id },
         )
         .is_none()
         {
-            match_state.input.auto_repair.not_sent(entity_id);
+            input.auto_repair.not_sent(entity_id);
             continue;
         }
         // The order lands while it holds the building back, or not at all.
         for sound in sounds {
-            match_state.match_audio.quiet.expect(sound, now, until);
+            match_audio.quiet.expect(sound, now, until);
         }
     }
 }

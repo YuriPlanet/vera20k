@@ -328,7 +328,7 @@ fn mind_control_sound_keeps_pre_capture_house_and_original_raw_location() {
         .sound_events
         .iter()
         .filter_map(|event| match event {
-            SimSoundEvent::VocAt {
+            SimSoundEvent::TacticalVocAt {
                 sound_id,
                 audible_to,
                 rx,
@@ -345,10 +345,7 @@ fn mind_control_sound_keeps_pre_capture_house_and_original_raw_location() {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        sounds,
-        [(Some([houses[0], houses[2]]), raw.x, raw.y, raw.z)]
-    );
+    assert_eq!(sounds, [([houses[0], houses[2]], raw.x, raw.y, raw.z)]);
     // This checks simulation event fields only. Campaign IsHumanPlayer and
     // presentation-local filtering are not certified by the owner-ID event.
 }

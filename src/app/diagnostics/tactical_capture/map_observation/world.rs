@@ -680,7 +680,7 @@ pub(super) fn terrain_render_observation(
             y + crate::map::terrain::TILE_HEIGHT / 2.0,
         ]
     });
-    let camera = [match_state.input.camera_x, match_state.input.camera_y];
+    let camera = [match_state.input.camera_x(), match_state.input.camera_y()];
     let a_source = (!match_state.sandbox_full_visibility)
         .then_some(presentation.shroud_buffer.as_ref())
         .flatten();

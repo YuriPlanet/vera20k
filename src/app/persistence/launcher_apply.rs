@@ -194,7 +194,8 @@ fn apply_box(
                 platform,
                 renderer,
                 &frontend.screen,
-                match_state,
+                &mut match_state.input,
+                &match_state.match_presentation.sidebar_layout_spec,
                 settings,
             )
         }

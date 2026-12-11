@@ -22,20 +22,15 @@
 //! it, it ends with the match, and it ends when the key is pressed on the
 //! same factories again or fewer than two of them are left.
 
-use crate::app::PlatformState;
-use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::input::commands::{
-    command_executed_by, preferred_local_owner_name, try_schedule_command,
-};
+use crate::app::input::commands::{CommandBus, command_executed_by, try_schedule_command};
 use crate::app::input::dispatch::selected_stable_ids_in_order;
-use crate::app::match_audio::QuietSound;
-use crate::app::match_runtime::state::MatchState;
-use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::renderer_state::RendererState;
-use crate::app::strings::Strings;
+use crate::app::input::state::MatchInputState;
+use crate::app::match_audio::{MatchAudioState, QuietSound};
+use crate::app::match_diagnostics::MatchDiagnosticsState;
+use crate::app::match_runtime::sim_host::SimHost;
 use crate::app::ui_sound::UiSounds;
 use crate::map::entities::EntityCategory;
+use crate::net::live_commands::LiveCommandSession;
 use crate::rules::object_type::{FactoryType, ObjectCategory};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::Command;
@@ -140,14 +135,14 @@ impl RotationGroup {
 
 /// The local player's rotation groups, at most one for each kind.
 #[derive(Debug, Default)]
-pub(crate) struct PrimaryRotationState {
+pub struct PrimaryRotationState {
     groups: Vec<RotationGroup>,
 }
 
 /// The member that takes over from `primary`: the next in order, wrapping
 /// round, or the first when the primary is not one of them. `None` when no
 /// other member can.
-pub(crate) fn next_primary(members: &[u64], primary: Option<u64>) -> Option<u64> {
+pub fn next_primary(members: &[u64], primary: Option<u64>) -> Option<u64> {
     let next = match primary.and_then(|id| members.iter().position(|&member| member == id)) {
         Some(at) => members[(at + 1) % members.len()],
         None => *members.first()?,
@@ -315,30 +310,34 @@ impl PrimaryRotationState {
 /// Send the groups' orders; each one admitted leaves its "Primary building
 /// selected" line unheard on this game until frame `until`.
 fn send(
-    match_state: &mut MatchState,
+    sim_runtime: &mut SimHost,
+    match_diagnostics: &MatchDiagnosticsState,
+    live_network: Option<&LiveCommandSession>,
+    match_audio: &mut MatchAudioState,
     rotation: &mut PrimaryRotationState,
     owner_name: &str,
     owner: InternedId,
     turns: Vec<Turn>,
     now: u64,
 ) {
-    let until = command_executed_by(match_state, now);
+    let until = command_executed_by(sim_runtime, live_network, now);
     rotation.admit_turns(turns, until, |order| {
         // A full local queue is backpressure: the order goes out later, and
         // the turn is still owed. Any other refusal is permanent, and the
         // group does not offer the turn again.
-        let no_room = match_state
-            .sim_runtime
+        let no_room = sim_runtime
             .runtime()
             .is_some_and(|runtime| runtime.simulation.available_local_command_slots() == 0);
-        if try_schedule_command(match_state, owner_name, order).is_none() {
+        if try_schedule_command(sim_runtime, match_diagnostics, live_network, owner_name, order)
+            .is_none()
+        {
             return if no_room {
                 Admitted::NoRoom
             } else {
                 Admitted::Refused
             };
         }
-        match_state.match_audio.quiet.expect(
+        match_audio.quiet.expect(
             QuietSound::HouseEva {
                 owner,
                 event: PRIMARY_SELECTED_EVA,
@@ -351,23 +350,17 @@ fn send(
 }
 
 /// The Rotate Primary key.
-pub(crate) fn hotkey_pressed(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+pub fn hotkey_pressed(
+    input: &mut MatchInputState,
+    match_audio: &mut MatchAudioState,
+    bus: &mut CommandBus<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
 ) {
-    let Some(owner_name) = preferred_local_owner_name(match_state) else {
+    let Some(owner_name) = bus.local_owner() else {
         return;
     };
-    let mut rotation = std::mem::take(&mut match_state.input.primary_rotation);
-    let result = match_state.sim_runtime.runtime().and_then(|runtime| {
+    let mut rotation = std::mem::take(&mut input.primary_rotation);
+    let result = bus.sim_runtime.runtime().and_then(|runtime| {
         let sim = &runtime.simulation;
         let rules = &runtime.resources.rules;
         let owner = sim.interner().get(&owner_name)?;
@@ -375,45 +368,50 @@ pub(crate) fn hotkey_pressed(
         let selected = selected_stable_ids_in_order(
             Some(sim),
             Some(rules),
-            &match_state.input.selection_order,
-            match_state.input.selection_order_pending,
+            input.selection_order(),
+            input.selection_order_pending(),
         );
         let (rotating, turns) = rotation.toggle(sim, rules, owner, &selected, now)?;
         Some((owner, now, rotating, turns))
     });
     let rotating = result.map(|(owner, now, rotating, turns)| {
-        send(match_state, &mut rotation, &owner_name, owner, turns, now);
+        send(
+            bus.sim_runtime,
+            bus.match_diagnostics,
+            bus.live_network,
+            match_audio,
+            &mut rotation,
+            &owner_name,
+            owner,
+            turns,
+            now,
+        );
         rotating
     });
-    match_state.input.primary_rotation = rotation;
+    input.primary_rotation = rotation;
     if let Some(rotating) = rotating {
-        crate::app::input::messages::post_primary_rotation(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            rotating,
-        );
+        let mut ctx = bus.message_ctx();
+        crate::app::input::messages::post_primary_rotation(&mut ctx, sounds, rotating);
     }
 }
 
 /// Once per logic frame: every [`CHECK_INTERVAL`] frames look at the groups
 /// and send their orders.
-pub(crate) fn frame_pass(match_state: &mut MatchState) {
-    if match_state.input.primary_rotation.groups.is_empty() {
+pub fn frame_pass(
+    input: &mut MatchInputState,
+    sim_runtime: &mut SimHost,
+    match_diagnostics: &MatchDiagnosticsState,
+    live_network: Option<&LiveCommandSession>,
+    match_audio: &mut MatchAudioState,
+) {
+    if input.primary_rotation.groups.is_empty() {
         return;
     }
-    let Some(owner_name) = preferred_local_owner_name(match_state) else {
+    let Some(owner_name) = sim_runtime.local_player_owner().map(str::to_owned) else {
         return;
     };
-    let mut rotation = std::mem::take(&mut match_state.input.primary_rotation);
-    let result = match_state.sim_runtime.runtime().and_then(|runtime| {
+    let mut rotation = std::mem::take(&mut input.primary_rotation);
+    let result = sim_runtime.runtime().and_then(|runtime| {
         let sim = &runtime.simulation;
         let now = sim.session().tick();
         if now % CHECK_INTERVAL != 0 {
@@ -424,9 +422,19 @@ pub(crate) fn frame_pass(match_state: &mut MatchState) {
         Some((owner, now, turns))
     });
     if let Some((owner, now, turns)) = result {
-        send(match_state, &mut rotation, &owner_name, owner, turns, now);
+        send(
+            sim_runtime,
+            match_diagnostics,
+            live_network,
+            match_audio,
+            &mut rotation,
+            &owner_name,
+            owner,
+            turns,
+            now,
+        );
     }
-    match_state.input.primary_rotation = rotation;
+    input.primary_rotation = rotation;
 }
 
 #[cfg(all(test, tests_app_input_d_z))]

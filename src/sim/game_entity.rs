@@ -2075,6 +2075,14 @@ impl GameEntity {
         self.owner
     }
 
+    /// Phobos `TechnoExt::WHAnimRemainingCreationInterval`: gate one
+    /// detonation against this Techno's shared animation interval.
+    pub(crate) fn warhead_anim_interval_allows(&mut self, interval: i32) -> bool {
+        self.seldom
+            .wh_anim_remaining_creation_interval
+            .interval_allows(interval)
+    }
+
     /// Constructor House identity, preserved across ownership transfers and load.
     pub fn initial_owner(&self) -> InternedId {
         self.seldom.initial_owner

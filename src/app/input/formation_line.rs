@@ -37,11 +37,11 @@ const CELL_WIDTH: f32 = crate::map::terrain::TILE_WIDTH;
 const CELL_HEIGHT: f32 = crate::map::terrain::TILE_HEIGHT;
 
 /// A map cell as the matching sees it.
-pub(crate) type Cell = (i32, i32);
+pub type Cell = (i32, i32);
 
 /// The line being drawn: the cursor's trail in world pixels.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct FormationPath {
+pub struct FormationPath {
     nodes: Vec<(f32, f32)>,
     /// How many units were selected at the press: the dots drawn.
     units: usize,
@@ -90,13 +90,13 @@ impl FormationPath {
 
     /// The release orders the group: a line long enough, or any block, as a
     /// block's bare click is its tightest shape.
-    pub(crate) fn is_order(&self) -> bool {
+    pub fn is_order(&self) -> bool {
         self.block || self.is_line()
     }
 
     /// One point per unit, in world pixels: along the line, or the block's
     /// rows.
-    pub(crate) fn points(&self, count: usize) -> Vec<(f32, f32)> {
+    pub fn points(&self, count: usize) -> Vec<(f32, f32)> {
         if self.block {
             self.block_points(count)
         } else {
@@ -216,7 +216,7 @@ impl FormationPath {
 
     /// The dots to draw: one per selected unit. A block shows from the
     /// press, a line once it has a second node.
-    pub(crate) fn dots(&self) -> Vec<(f32, f32)> {
+    pub fn dots(&self) -> Vec<(f32, f32)> {
         if self.units < 2 || (!self.block && self.nodes.len() < 2) {
             return Vec::new();
         }
@@ -226,19 +226,19 @@ impl FormationPath {
 
 /// The held Formation Line key and the path drawn while it was down.
 #[derive(Debug, Default)]
-pub(crate) struct FormationLineState {
+pub struct FormationLineState {
     held_key: Option<KeyCode>,
     path: Option<FormationPath>,
 }
 
 impl FormationLineState {
-    pub(crate) fn press_key(&mut self, physical: KeyCode) {
+    pub fn press_key(&mut self, physical: KeyCode) {
         self.held_key = Some(physical);
     }
 
     /// The key came up. A line already being drawn stays until the button
     /// does: the press decided what the drag is.
-    pub(crate) fn release_key(&mut self, physical: KeyCode) -> bool {
+    pub fn release_key(&mut self, physical: KeyCode) -> bool {
         if self.held_key == Some(physical) {
             self.held_key = None;
             return true;
@@ -246,41 +246,41 @@ impl FormationLineState {
         false
     }
 
-    pub(crate) fn clear_key(&mut self) {
+    pub fn clear_key(&mut self) {
         self.held_key = None;
     }
 
-    pub(crate) fn key_held(&self) -> bool {
+    pub fn key_held(&self) -> bool {
         self.held_key.is_some()
     }
 
     /// Start a line, or with `block` a block's front row, at the press point for
     /// `units` selected units.
-    pub(crate) fn begin(&mut self, world: (f32, f32), units: usize, block: bool) {
+    pub fn begin(&mut self, world: (f32, f32), units: usize, block: bool) {
         self.path = Some(FormationPath::new(world, units, block));
     }
 
     /// Is a line being drawn?
-    pub(crate) fn drawing(&self) -> bool {
+    pub fn drawing(&self) -> bool {
         self.path.is_some()
     }
 
-    pub(crate) fn extend(&mut self, world: (f32, f32)) {
+    pub fn extend(&mut self, world: (f32, f32)) {
         if let Some(path) = self.path.as_mut() {
             path.push(world);
         }
     }
 
     /// End the drag and hand over what was drawn.
-    pub(crate) fn finish(&mut self) -> Option<FormationPath> {
+    pub fn finish(&mut self) -> Option<FormationPath> {
         self.path.take()
     }
 
-    pub(crate) fn cancel(&mut self) {
+    pub fn cancel(&mut self) {
         self.path = None;
     }
 
-    pub(crate) fn path(&self) -> Option<&FormationPath> {
+    pub fn path(&self) -> Option<&FormationPath> {
         self.path.as_ref()
     }
 }
@@ -295,7 +295,7 @@ impl FormationLineState {
 /// a piece no two straight routes cross, as a crossed pair always travels
 /// further than the same pair uncrossed. Units beside a cut can get a
 /// slightly longer trip than one solve over the whole group would give them.
-pub(crate) fn assign(units: &[(u64, Cell)], points: &[Cell]) -> Vec<(u64, Cell)> {
+pub fn assign(units: &[(u64, Cell)], points: &[Cell]) -> Vec<(u64, Cell)> {
     let count = units.len().min(points.len());
     let mut units = units[..count].to_vec();
     let mut orders = Vec::with_capacity(count);

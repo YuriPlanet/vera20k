@@ -553,11 +553,11 @@ fn command_input_context(match_state: &MatchState) -> Result<Value> {
     let sim = simulation(&match_state.sim_runtime)?;
     Ok(json!({"available":sim.available_local_command_slots(),
         "pending_local":sim.pending_local_command_count(),
-        "input_locked":crate::app::input::campaign_input::is_locked(match_state),
+        "input_locked":match_state.is_input_locked(),
         "scenario_paused":sim.session().scenario_paused(),
         "network_failure":sim.pending_network_failure(),
         "network_interruption":sim.pending_network_interruption(),
-        "chat_editing":match_state.match_presentation.message_list.editing(),
+        "chat_editing":match_state.messages.list().editing(),
         "planning":match_state.input.planning.active()}))
 }
 fn simulation(sim_runtime: &SimHost) -> Result<&crate::sim::world::Simulation> {

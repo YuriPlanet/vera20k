@@ -110,8 +110,7 @@ impl HiddenRun {
                     &mut state.process_assets,
                 )?;
                 crate::app::loading::pump::begin_loading(state, request);
-                state.match_state.input.zoom_level = 1.0;
-                state.match_state.input.zoom_target = 1.0;
+                state.match_state.input.set_zoom_immediate(1.0);
                 Ok(())
             }
             #[cfg(feature = "video")]

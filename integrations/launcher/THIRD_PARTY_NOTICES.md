@@ -11,13 +11,13 @@ The high-resolution equirectangular Earth maps in `public/assets/earth/` (`8k_da
 
 The main menu playlist in `public/assets/audio/` loops two default tracks and includes two optional bonus tracks (enabled in Settings → Launcher):
 
-1. **`claimed-by-the-void.mp3` — "Claimed by the Void"** by `vitalezzz`
-   - Source: https://opengameart.org/content/claimed-by-the-void
-   - License: Creative Commons Zero (CC0 1.0 Universal) — https://creativecommons.org/publicdomain/zero/1.0/
-
-2. **`target-position.mp3` — "Target Position"** by Alexandr Zhelanov (https://soundcloud.com/alexandr-zhelanov)
+1. **`target-position.mp3` — "Target Position"** by Alexandr Zhelanov (https://soundcloud.com/alexandr-zhelanov)
    - Source: https://opengameart.org/content/target-position
    - License: Creative Commons Attribution 3.0 Unported (CC BY 3.0) — https://creativecommons.org/licenses/by/3.0/
+
+2. **`claimed-by-the-void.mp3` — "Claimed by the Void"** by `vitalezzz`
+   - Source: https://opengameart.org/content/claimed-by-the-void
+   - License: Creative Commons Zero (CC0 1.0 Universal) — https://creativecommons.org/publicdomain/zero/1.0/
 
 3. **`circuits.mp3` — "Circuits"** by Alexander Nakarada (https://creatorchords.com)
    - Source: https://creatorchords.com/music/circuits/
@@ -53,7 +53,7 @@ Inline national flag vector geometry in `src/features/flags.ts` is adapted from 
 
 ## VERA20K Original Launcher Artwork
 
-The stylized default portrait (`public/assets/avatar.jpg`), the 20 additional commander avatars (`public/assets/avatars/*.jpg`, 21 portraits total including the default), the VERA Online cover artwork (`public/assets/vera-online-cover.webp`), the 4 stylized fallback terrain previews (`public/assets/maps/{desert,snow,urban,veralive}.webp`), the 6 campaign faction banners (`public/assets/campaign/factions/{allied,soviet,yuri,epsilon,foehn,neutral}.webp`), the 5 campaign theater backdrops (`public/assets/campaign/theaters/{urban,desert,snow,lunar,temperate}.webp`), and bespoke campaign mission artwork (`public/assets/campaign/missions/*.webp`) are original artwork created for the VERA20K desktop launcher and contain no Electronic Arts / Westwood retail game assets. VERA20K brand marks (`public/assets/title_logo.png`, `public/assets/vera_icon.png`, and `src-tauri/icons/*`) are subject to the branding and trademark terms in [../../LEGAL.md](../../LEGAL.md#vera20k-branding).
+The stylized default portrait (`public/assets/avatar.jpg`), the 20 additional commander avatars (`public/assets/avatars/*.jpg`, 21 portraits total including the default), the VERA Online cover artwork (`public/assets/vera-online-cover.webp`), the 4 stylized fallback terrain previews (`public/assets/maps/{desert,snow,urban,veralive}.webp`), the 6 campaign faction banners (`public/assets/campaign/factions/{allied,soviet,yuri,epsilon,foehn,neutral}.webp`), the 5 campaign theater backdrops (`public/assets/campaign/theaters/{urban,desert,snow,lunar,temperate}.webp`), and bespoke campaign mission artwork (`public/assets/campaign/missions/*.webp`) are original artwork created for the VERA20K desktop launcher and contain no Electronic Arts / Westwood retail game assets. VERA20K brand marks (`public/assets/title_logo.png`, `public/assets/vera_icon.png`, `public/assets/vera-online-logo.png`, and `src-tauri/icons/*`) are subject to the branding and trademark terms in [../../LEGAL.md](../../LEGAL.md#vera20k-branding).
 
 ## Open-Source Libraries
 

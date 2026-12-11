@@ -200,7 +200,7 @@ pub(crate) fn drive_local_player_outcome_exit(state: &mut AppState, wall_ms: u64
     // docs/en/spawn.md "Watching": a launcher's watcher is none of the players,
     // so the House it stands in deciding ends the watch with no verdict or
     // score page of that player's, and its launch with no result.
-    if state.external_launch.is_external() && super::watching::active(&state.match_state) {
+    if state.external_launch.is_external() && state.match_state.is_watching() {
         log::info!("The watched match is decided; the watcher leaves it");
         crate::app::App::leave_network_wait_to_main_menu(state);
         return;
@@ -584,8 +584,8 @@ fn build_score_screen_model(
     let rows = resolve_score_rows(
         sim,
         raw_snapshot,
-        &crate::app::presentation::house_ui::HouseUiSources::from_state(
-            match_state,
+        &crate::app::match_protocol::house_ui::HouseUiSources::new(
+            &match_state.match_presentation.house_color_map,
             rules,
             strings.table(),
             &computer,
@@ -601,7 +601,7 @@ fn build_score_screen_model(
     );
     // Scenario +0x34B8: the side of session player 0's country, the local
     // player in a skirmish (0x0068779A..0x0068782D).
-    let local_owner = crate::app::input::commands::preferred_local_owner_name(match_state)
+    let local_owner = crate::app::input::commands::preferred_local_owner_name(&match_state.sim_runtime)
         .as_deref()
         .and_then(|owner| sim.interner().get(owner));
     let local_house = local_owner.and_then(|owner| sim.houses().get(&owner));
@@ -992,7 +992,12 @@ fn advance_in_game_runtime_mode(
     if let Some(committed) = resume_interrupted_frame(state, InterruptedFrame::TriggerMovie) {
         return committed;
     }
-    crate::app::input::commands::reconcile_paid_super_weapon_cursor(&mut state.match_state);
+    crate::app::input::commands::reconcile_paid_super_weapon_cursor(
+        &state.match_state.input,
+        &mut state.match_state.sim_runtime,
+        &state.match_state.match_diagnostics,
+        state.match_state.live_network.as_ref(),
+    );
     // VERA's canonical pause barrier is authoritative even for diagnostic
     // exact stepping. The derived predicate becomes true only after the
     // entire barrier frame, including a retained network transaction, finishes.
@@ -1012,18 +1017,16 @@ fn advance_in_game_runtime_mode(
             state.frontend.shell_route,
             &state.frontend.screen,
         );
-        crate::app::input::build_repeat::top_up(
+        let (input, _, mut bus) = state.match_state.input_command_bus(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
-            &mut state.match_state,
             rules_source,
             &state.shell_rules,
-            &state.strings,
-            &mut sounds,
             &state.settings,
         );
+        crate::app::input::build_repeat::top_up(input, &mut bus, &mut sounds);
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 crate::app::shell_rules::RulesSource::of(
@@ -1106,12 +1109,11 @@ fn advance_in_game_runtime_mode(
             state.frontend.shell_route,
             &state.frontend.screen,
         );
-        crate::app::input::campaign_input::poll_pause(
+        state.match_state.poll_pause(
             &state.platform,
             &state.renderer,
             &state.diag,
             &state.frontend,
-            &mut state.match_state,
             rules_source,
             &state.shell_rules,
             &state.process_assets,
@@ -1229,17 +1231,21 @@ fn advance_in_game_runtime_mode(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    let mouse_scroll = crate::app::input::camera::sample_mouse_scroll(
-        &state.platform,
-        &state.renderer,
-        &state.frontend,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.settings,
-        decision.scroll_input,
-        scroll_steps,
-    );
+    let mouse_scroll = {
+        let (input, world) = state.match_state.camera_mut();
+        crate::app::input::camera::sample_mouse_scroll(
+            &state.platform,
+            &state.renderer,
+            &state.frontend.screen,
+            input,
+            world,
+            rules_source,
+            &state.shell_rules,
+            &state.settings,
+            decision.scroll_input,
+            scroll_steps,
+        )
+    };
     if decision.run_sim {
         let tick_lane = decision.tick_lane;
         let resume = if resume_wait {
@@ -1399,11 +1405,13 @@ fn advance_in_game_runtime_mode(
             );
         }
     } else if let Some(request) = mouse_scroll {
+        let (input, world) = state.match_state.camera_mut();
         crate::app::input::camera::commit_camera_scroll(
             &state.platform,
             &state.renderer,
             &state.frontend.screen,
-            &mut state.match_state,
+            input,
+            world,
             &state.settings,
             request,
         );
@@ -1632,22 +1640,29 @@ pub(crate) fn service_beside_tick<R>(
         decision.frames_running,
         false,
     );
-    if let Some(request) = crate::app::input::camera::sample_mouse_scroll(
-        platform,
-        renderer,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        settings,
-        decision.scroll_input,
-        scroll_steps,
-    ) {
+    let sampled = {
+        let (input, world) = match_state.camera_mut();
+        crate::app::input::camera::sample_mouse_scroll(
+            platform,
+            renderer,
+            &frontend.screen,
+            input,
+            world,
+            rules_source,
+            shell_rules,
+            settings,
+            decision.scroll_input,
+            scroll_steps,
+        )
+    };
+    if let Some(request) = sampled {
+        let (input, world) = match_state.camera_mut();
         crate::app::input::camera::commit_camera_scroll(
             platform,
             renderer,
             &frontend.screen,
-            match_state,
+            input,
+            world,
             settings,
             request,
         );
@@ -1771,7 +1786,7 @@ fn after_simulation_pass<R>(
         .sidebar_projection
         .view()
         .is_some()
-        && !crate::app::input::campaign_input::is_locked(match_state)
+        && !match_state.is_input_locked()
     {
         crate::app::presentation::sidebar_render::republish_sidebar_projection(
             platform,
@@ -1850,22 +1865,35 @@ fn after_simulation_pass<R>(
             tick_start_ms,
         );
     }
-    crate::app::input::camera::queue_keyboard_scroll(match_state, scroll_steps);
+    let messages_editing = match_state.messages.editing();
+    {
+        let (input, world) = match_state.camera_mut();
+        crate::app::input::camera::queue_keyboard_scroll(
+            input,
+            world,
+            messages_editing,
+            scroll_steps,
+        );
+    }
     if decision.tactical_mutation || replaying {
+        let (input, world) = match_state.camera_mut();
         crate::app::input::camera::animate_zoom(
             platform,
             renderer,
             &frontend.screen,
-            match_state,
+            input,
+            world,
             settings,
         );
     }
     if decision.tactical_mutation {
+        let (input, world) = match_state.camera_mut();
         update_building_placement_preview(
             platform,
             renderer,
-            frontend,
-            match_state,
+            &frontend.screen,
+            input,
+            world,
             rules_source,
             shell_rules,
             settings,
@@ -1997,10 +2025,10 @@ fn advance_one_simulation_frame(
         .map(|sfx| sfx.pending_unit_voice_owners())
         .unwrap_or_default();
     // Compute local owner before mutable borrow of simulation.
-    let local_owner_for_fog = preferred_local_owner_name(&state.match_state);
+    let local_owner_for_fog = preferred_local_owner_name(&state.match_state.sim_runtime);
     // Cache local owner name before mutable sim borrow (avoids borrow conflict).
     let local_owner_name =
-        crate::app::input::commands::preferred_local_owner_name(&state.match_state);
+        crate::app::input::commands::preferred_local_owner_name(&state.match_state.sim_runtime);
     let sound_listener = crate::app::presentation::building_anim::sound_listener(
         &state.platform,
         &state.renderer,
@@ -2186,11 +2214,13 @@ fn advance_one_simulation_frame(
             state.frontend.shell_route,
             &state.frontend.screen,
         );
+        let (input, world) = state.match_state.camera_mut();
         update_building_placement_preview(
             &state.platform,
             &state.renderer,
-            &state.frontend,
-            &mut state.match_state,
+            &state.frontend.screen,
+            input,
+            world,
             rules_source,
             &state.shell_rules,
             &state.settings,
@@ -2204,12 +2234,11 @@ fn advance_one_simulation_frame(
             &state.shell_rules,
             state.match_state.sim_runtime.rules(),
         );
-        crate::app::input::cursor::answer_kept_questions(
+        state.match_state.answer_kept_questions(
             &state.platform,
             &state.config,
             &state.renderer,
             &state.frontend,
-            &state.match_state,
             rules,
             crate::app::shell_rules::active_overlays(
                 &state.shell_rules,
@@ -2232,11 +2261,13 @@ fn advance_one_simulation_frame(
             .sim_runtime
             .lend_prepared(Box::new(job), prep);
         if let Some(request) = mouse_scroll {
+            let (input, world) = state.match_state.camera_mut();
             crate::app::input::camera::commit_camera_scroll(
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &mut state.match_state,
+                input,
+                world,
                 &state.settings,
                 request,
             );
@@ -2719,17 +2750,19 @@ fn finish_simulation_frame(
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
-                    crate::app::input::messages::post_hud_message(
+                    let mut ctx = state.match_state.message_ctx(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
-                        &mut state.match_state,
                         rules_source,
                         &state.shell_rules,
+                        &state.settings,
+                    );
+                    crate::app::input::messages::post_hud_message(
+                        &mut ctx,
                         &state.strings,
                         &mut sounds,
-                        &state.settings,
                         message,
                     );
                     play_ui_sounds(
@@ -2875,8 +2908,7 @@ fn finish_simulation_frame(
             // match without a minimap renderer has no such client, so nothing
             // is admitted and the radar-gated EVA lines stay silent.
             let radar_frame = sim.session().tick();
-            super::super_selection::follow_selection_writes(
-                &mut state.match_state.input.targeting_mode,
+            state.match_state.input.follow_super_selection_writes(
                 &frame_sound_events,
                 sim,
                 &resources.rules,
@@ -2926,7 +2958,7 @@ fn finish_simulation_frame(
                 &mut state.match_state.match_presentation.hidden_super_anims,
                 sim,
                 super::super_selection::chrono_warp_selected(
-                    state.match_state.input.targeting_mode.as_ref(),
+                    state.match_state.input.targeting_mode(),
                     &resources.rules,
                 ),
                 local_owner_name.as_deref(),
@@ -2950,7 +2982,12 @@ fn finish_simulation_frame(
                 .commit_frame(drained_combat_lights);
         }
         crate::app::input::dispatch::reconcile_selection_order_after_sim(
-            &mut state.match_state,
+            &mut state.match_state.input,
+            &mut state.match_state.sim_runtime,
+            state
+                .match_state
+                .match_presentation
+                .show_flash_on_selecting(),
             &drained_lifecycle_outputs,
         );
         // Authored Team/trigger Focus and lock effects precede TacticalAI in this Logic visit.
@@ -2961,21 +2998,28 @@ fn finish_simulation_frame(
         // follow's SetView (0x55B6F3) overwrites both requested/current view.
         // Applying here also uses any LocalSize changes from this frame.
         if let Some(frame) = camera_logic_frame {
+            let briefing_open = state.match_state.match_presentation.in_game_menu
+                == crate::ui::pause_menu::InGameMenuState::MissionBriefing;
+            let (input, world) = state.match_state.camera_mut();
             crate::app::input::camera::advance_camera_ai(
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &mut state.match_state,
+                input,
+                world,
                 &state.settings,
+                briefing_open,
                 mouse_scroll.unwrap_or((0.0, 0.0)),
                 frame,
             );
         } else if let Some(request) = mouse_scroll {
+            let (input, world) = state.match_state.camera_mut();
             crate::app::input::camera::commit_camera_scroll(
                 &state.platform,
                 &state.renderer,
                 &state.frontend.screen,
-                &mut state.match_state,
+                input,
+                world,
                 &state.settings,
                 request,
             );
@@ -2983,18 +3027,23 @@ fn finish_simulation_frame(
         // Native drives the follow camera from the tail of
         // LogicClass__PerTickUpdate 0x0055B6B8, after every object has updated,
         // so the view lands on this tick's position rather than the last one's.
-        crate::app::input::camera::update_follow_camera(
-            &state.platform,
-            &state.renderer,
-            &state.frontend.screen,
-            &mut state.match_state,
-            &state.settings,
-            &drained_lifecycle_outputs,
-        );
+        {
+            let (input, world) = state.match_state.camera_mut();
+            crate::app::input::camera::update_follow_camera(
+                &state.platform,
+                &state.renderer,
+                &state.frontend.screen,
+                input,
+                world,
+                &state.settings,
+                &drained_lifecycle_outputs,
+            );
+        }
         // Rendering is rebuilt from lifecycle facts every frame. Replay the
         // app-owned transactions in native emission order for state that has a
         // direct attachment or retained audio handle.
-        let local_house = preferred_local_owner_name(&state.match_state).and_then(|owner| {
+        let local_house =
+            preferred_local_owner_name(&state.match_state.sim_runtime).and_then(|owner| {
             state
                 .match_state
                 .sim_runtime
@@ -3044,11 +3093,13 @@ fn finish_simulation_frame(
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
+                let (input, world) = state.match_state.camera_mut();
                 update_building_placement_preview(
                     &state.platform,
                     &state.renderer,
-                    &state.frontend,
-                    &mut state.match_state,
+                    &state.frontend.screen,
+                    input,
+                    world,
                     rules_source,
                     &state.shell_rules,
                     &state.settings,
@@ -3102,16 +3153,21 @@ fn finish_simulation_frame(
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
-                    crate::app::input::planning_mode::append_output(
+                    let (input, mut bus, match_audio, _) = state.match_state.planning_ctx(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
-                        &mut state.match_state,
                         rules_source,
                         &state.shell_rules,
-                        &state.strings,
                         &state.settings,
+                    );
+                    let mut msg_ctx = bus.message_ctx();
+                    crate::app::input::planning_mode::append_output(
+                        input,
+                        &mut msg_ctx,
+                        match_audio,
+                        &state.strings,
                         Some(owner) == local_house,
                         message,
                         false,
@@ -3122,16 +3178,21 @@ fn finish_simulation_frame(
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
-                    crate::app::input::planning_mode::append_output(
+                    let (input, mut bus, match_audio, _) = state.match_state.planning_ctx(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
-                        &mut state.match_state,
                         rules_source,
                         &state.shell_rules,
-                        &state.strings,
                         &state.settings,
+                    );
+                    let mut msg_ctx = bus.message_ctx();
+                    crate::app::input::planning_mode::append_output(
+                        input,
+                        &mut msg_ctx,
+                        match_audio,
+                        &state.strings,
                         Some(owner) == local_house,
                         message,
                         true,
@@ -3168,17 +3229,19 @@ fn finish_simulation_frame(
                                     minimap.erase_beacon(art, coord);
                                 }
                             }
-                            crate::app::input::beacon::set_place_beacon_mode(
+                            let (mut ctx, gadgets, _) = state.match_state.selection_and_gadgets_ctx(
                                 &state.platform,
                                 &state.renderer,
                                 &state.diag,
                                 &state.frontend,
-                                &mut state.match_state,
                                 rules_source,
                                 &state.shell_rules,
-                                &state.strings,
-                                &mut sounds,
                                 &state.settings,
+                            );
+                            crate::app::input::beacon::set_place_beacon_mode(
+                                &mut ctx,
+                                gadgets,
+                                &mut sounds,
                                 crate::app::input::beacon::BeaconModeRequest::Off,
                             );
                         }
@@ -3199,7 +3262,7 @@ fn finish_simulation_frame(
                         presentation
                             .sidebar_gadget_state
                             .close_command_bar_at_local_defeat();
-                        presentation.chat.local_player_defeated();
+                        state.match_state.messages.chat_mut().local_player_defeated();
                     }
                     state
                         .match_state
@@ -3314,18 +3377,16 @@ fn finish_simulation_frame(
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            crate::app::input::planning_mode::frame_pass(
+            let mut ctx = state.match_state.selection_ctx(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
-                &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
-                &state.strings,
-                &mut sounds,
                 &state.settings,
             );
+            crate::app::input::planning_mode::frame_pass(&mut ctx, &state.strings, &mut sounds);
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     crate::app::shell_rules::RulesSource::of(
@@ -3341,14 +3402,37 @@ fn finish_simulation_frame(
             );
             // VERA ferry: the routes' orders, as ordinary input for a later
             // frame.
-            crate::app::input::ferry::frame_pass(&mut state.match_state);
+            crate::app::input::ferry::frame_pass(
+                &mut state.match_state.input,
+                &mut state.match_state.sim_runtime,
+                &state.match_state.match_diagnostics,
+                state.match_state.live_network.as_ref(),
+            );
             // VERA guard zone: ground area defense and air patrol/rearm orders.
-            crate::app::input::guard_zone::frame_pass(&mut state.match_state);
+            crate::app::input::guard_zone::frame_pass(
+                &mut state.match_state.input,
+                &mut state.match_state.sim_runtime,
+                &state.match_state.match_diagnostics,
+                state.match_state.live_network.as_ref(),
+            );
             // VERA Auto Repair: Repair orders for damaged buildings, the same
             // way.
-            crate::app::input::auto_repair::frame_pass(&mut state.match_state, &state.settings);
+            crate::app::input::auto_repair::frame_pass(
+                &mut state.match_state.input,
+                &mut state.match_state.sim_runtime,
+                &mut state.match_state.match_audio,
+                &state.match_state.match_diagnostics,
+                state.match_state.live_network.as_ref(),
+                &state.settings,
+            );
             // VERA primary rotation: the factory groups' turns.
-            crate::app::input::primary_rotation::frame_pass(&mut state.match_state);
+            crate::app::input::primary_rotation::frame_pass(
+                &mut state.match_state.input,
+                &mut state.match_state.sim_runtime,
+                &state.match_state.match_diagnostics,
+                state.match_state.live_network.as_ref(),
+                &mut state.match_state.match_audio,
+            );
         }
         // Black-cell census, on a schedule rather than a keypress: nobody hits a debug key
         // at the exact moment they notice the artifact. Spread-out ticks give a time series,
@@ -3359,7 +3443,12 @@ fn finish_simulation_frame(
         // early ticks missed the symptom entirely: the interesting state is a mostly-explored
         // map with holes left in it, which only appears well into a session.
         if census_tick.is_some_and(|tick| tick == 150 || (tick > 150 && tick % 900 == 0)) {
-            crate::app::input::dispatch::report_black_cell_causes(&state.match_state);
+            crate::app::input::dispatch::report_black_cell_causes(
+                state.match_state.match_presentation.terrain_grid.as_ref(),
+                state.match_state.match_presentation.tile_atlas.as_ref(),
+                &state.match_state.sim_runtime,
+                state.match_state.sandbox_full_visibility,
+            );
         }
 
         for message in hud_messages {
@@ -3368,17 +3457,19 @@ fn finish_simulation_frame(
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            crate::app::input::messages::post_hud_message(
+            let mut ctx = state.match_state.message_ctx(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
-                &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
+                &state.settings,
+            );
+            crate::app::input::messages::post_hud_message(
+                &mut ctx,
                 &state.strings,
                 &mut sounds,
-                &state.settings,
                 message,
             );
             play_ui_sounds(
@@ -3479,8 +3570,7 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                 outermost,
             } => {
                 let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-                crate::app::input::campaign_input::enter_pause(
-                    &mut state.match_state,
+                state.match_state.enter_pause(
                     &mut state.audio,
                     *duration,
                     *outermost,
@@ -3489,9 +3579,8 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
             }
             TriggerEffect::ScenarioResume => {
                 let now = crate::app::match_runtime::frame_pacer::wall_clock_ms();
-                crate::app::input::campaign_input::resume_pause(
+                state.match_state.resume_pause(
                     &state.frontend.screen,
-                    &mut state.match_state,
                     &mut state.audio,
                     now,
                 );
@@ -3576,11 +3665,13 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
+                let (input, world) = state.match_state.camera_mut();
                 crate::app::input::camera::apply_home_camera(
                     &state.platform,
                     &mut state.renderer,
-                    &state.frontend,
-                    &mut state.match_state,
+                    &state.frontend.screen,
+                    input,
+                    world,
                     rules_source,
                     &state.shell_rules,
                     &state.settings,
@@ -3588,11 +3679,13 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                 );
             }
             TriggerEffect::CameraAtCoord { coord, velocity } => {
+                let (input, world) = state.match_state.camera_mut();
                 crate::app::input::camera::apply_trigger_camera(
                     &state.platform,
                     &state.renderer,
                     &state.frontend.screen,
-                    &mut state.match_state,
+                    input,
+                    world,
                     &state.settings,
                     *coord,
                     *velocity,
@@ -3603,12 +3696,11 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::input::campaign_input::apply_lock_effect(
+                state.match_state.apply_lock_effect(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
-                    &mut state.match_state,
                     rules_source,
                     &state.shell_rules,
                     &state.process_assets,
@@ -3638,15 +3730,17 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
             }
             TriggerEffect::LocalizedMessage { csf_label } => {
                 let mut sounds = UiSounds::default();
-                crate::app::input::messages::post_trigger_message(
+                let mut ctx = state.match_state.message_ctx_match_rules(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
-                    &mut state.match_state,
+                    &state.settings,
+                );
+                crate::app::input::messages::post_trigger_message(
+                    &mut ctx,
                     &state.strings,
                     &mut sounds,
-                    &state.settings,
                     csf_label,
                 );
                 play_ui_sounds(
@@ -3671,17 +3765,18 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::input::messages::post_chat_line(
+                let mut ctx = state.match_state.message_ctx(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
-                    &mut state.match_state,
                     rules_source,
                     &state.shell_rules,
-                    &state.strings,
-                    &mut sounds,
                     &state.settings,
+                );
+                crate::app::input::messages::post_chat_line(
+                    &mut ctx,
+                    &mut sounds,
                     &name,
                     &text,
                     [1.0, 0.4, 0.4],
@@ -3707,17 +3802,18 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::input::messages::post_chat_line(
+                let mut ctx = state.match_state.message_ctx(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
-                    &mut state.match_state,
                     rules_source,
                     &state.shell_rules,
-                    &state.strings,
-                    &mut sounds,
                     &state.settings,
+                );
+                crate::app::input::messages::post_chat_line(
+                    &mut ctx,
+                    &mut sounds,
                     &name,
                     text,
                     [1.0, 0.8, 0.4],

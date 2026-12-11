@@ -34,6 +34,278 @@ use crate::render::terrain_draw::{
 };
 use crate::ui::sidebar::SidebarFrame;
 
+/// Touch HUD stage constants shared with `mobile_hud` so `sidebar_frame_for`
+/// computes radar sizing from `PlatformState` without reaching up into
+/// `Presentation`.
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub const TOUCH_HUD_DESIGN_W: f64 = 1280.0;
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub const TOUCH_HUD_DESIGN_H: f64 = 590.0;
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub const TOUCH_HUD_DESIGN_SCALE: (f64, f64) = (0.5, 1.25);
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+const TOUCH_HUD_RADAR_DESIGN_W: f64 = 190.0;
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+const TOUCH_HUD_RADAR_SIDEBAR_W: f64 = 168.0;
+
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub fn touch_hud_active() -> bool {
+    crate::touch_hud::active()
+}
+
+#[cfg(not(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+)))]
+pub fn touch_hud_active() -> bool {
+    false
+}
+
+/// The sidebar's size (frame pixels per 100 sidebar pixels) that draws the
+/// radar as large as the touch overlay around it, on a frame `frame_width`
+/// wide. `None` while the touch HUD is off.
+#[cfg(any(
+    test,
+    feature = "test-support",
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub fn touch_hud_sidebar_percent(
+    platform: &crate::app::PlatformState,
+    frame_width: u32,
+) -> Option<u32> {
+    if !touch_hud_active() {
+        return None;
+    }
+    let window = platform.window.inner_size();
+    let dpr = platform.window.scale_factor().max(0.5);
+    let (css_w, css_h) = (
+        f64::from(window.width.max(1)) / dpr,
+        f64::from(window.height.max(1)) / dpr,
+    );
+    let scale = (css_w / TOUCH_HUD_DESIGN_W)
+        .min(css_h / TOUCH_HUD_DESIGN_H)
+        .clamp(TOUCH_HUD_DESIGN_SCALE.0, TOUCH_HUD_DESIGN_SCALE.1);
+    let window_px = TOUCH_HUD_RADAR_DESIGN_W * scale * dpr;
+    let frame_px = window_px * f64::from(frame_width.max(1)) / f64::from(window.width.max(1));
+    Some(((frame_px / TOUCH_HUD_RADAR_SIDEBAR_W * 100.0).round() as u32).max(50))
+}
+
+/// Whether HD art is on (`render::hd_switch`), and whether its debug tint is: the
+/// `VERA20K_HD_ART` capture override, else `[VERA] HdArt=`, which the Options
+/// list and the HD art key (Page Up) set. Either way only with an HD art pack
+/// (`render::hd_art::pack_available`): without one the setting is kept but
+/// draws nothing.
+pub fn hd_art_on(
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) -> (bool, bool) {
+    if !crate::render::hd_art::pack_available() {
+        return (false, false);
+    }
+    crate::render::hd_switch::env_override().unwrap_or((settings.hd_art_on(), false))
+}
+
+/// The sidebar's place and size in the match frame (`ui::sidebar::frame`),
+/// drawn at the window's pixels when the match zooms. `spec` is the side's
+/// layout (`MatchPresentationState::sidebar_layout_spec`).
+pub fn sidebar_frame(
+    platform: &crate::app::PlatformState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+) -> SidebarFrame {
+    sidebar_frame_in(
+        platform,
+        settings,
+        renderer,
+        screen,
+        spec,
+        renderer.render_size(screen),
+    )
+}
+
+/// [`sidebar_frame`] laid out in `size` pixels instead of the screen's: the
+/// in-game shell paints at window chrome pixels, which a whole-map spectator
+/// frame is larger than (`RendererState::window_chrome_size`).
+pub fn sidebar_frame_in(
+    platform: &crate::app::PlatformState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    (width, height): (u32, u32),
+) -> SidebarFrame {
+    let zoom = renderer
+        .match_zoom_pass(screen)
+        .map_or(100, |pass| pass.geometry().percent);
+    let capture = platform.capture.choices();
+    // Touch HUD computes `sidebar_percent` continuously from screen geometry
+    // (often 150% or another non-100-multiple). Drawing at a whole scale
+    // prevents 1 px minimap borders from rasterizing at alternating 1/2 px
+    // thicknesses (2 px vs 4 px after 2x copy) and keeps minimap cells crisp.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    let touch_hud = touch_hud_active();
+    #[cfg(not(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    )))]
+    let touch_hud = false;
+    let frame = sidebar_frame_for(platform, settings, spec, width, height).in_window(
+        zoom,
+        touch_hud || settings.draws_hd_radar(capture) || settings.draws_smooth_sidebar(capture),
+    );
+    // VERA's HD sidebar draws Normal at 2 and Large at 3 and halves them: its
+    // pictures need a whole scale of 2 or more (`render::sidebar_smoothing`).
+    // Touch HUD also keeps a whole draw scale on unzoomed non-integer screens.
+    if touch_hud || hd_art_on(settings).0 {
+        frame.with_whole_draw_scale()
+    } else {
+        frame
+    }
+}
+
+/// [`sidebar_frame`] for a frame of `width` x `height`. Captures take their
+/// own size (`CapturePresentation`), Normal unless the profile says.
+pub fn sidebar_frame_for(
+    platform: &crate::app::PlatformState,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    width: u32,
+    height: u32,
+) -> SidebarFrame {
+    // The browser touch HUD sizes its radar to the page's overlay.
+    #[cfg(any(
+        target_os = "android",
+        all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+    ))]
+    if let Some(percent) = touch_hud_sidebar_percent(platform, width) {
+        return SidebarFrame::for_layout(width, height, percent, spec);
+    }
+    let size = settings.sidebar_size(platform.capture.choices());
+    // The side's layout decides how wide the column is and where it and
+    // the bar sit.
+    SidebarFrame::for_layout(width, height, size.percent(width, height), spec)
+}
+
+/// Tactical viewport rectangle `(x, y, width, height)` in frame pixels for a
+/// given sidebar layout specification.
+pub fn tactical_viewport_px_for_spec(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) -> (u32, u32, u32, u32) {
+    #[cfg(feature = "telemetry-dashboard")]
+    if *screen == crate::ui::game_screen::GameScreen::InGame
+        && let Some((width, height)) = renderer.spectator_view_size()
+    {
+        return (0, 0, width, height);
+    }
+    sidebar_frame(platform, settings, renderer, screen, spec).tactical_rect()
+}
+
+/// One battlefield overlay piece's box `[x, y, width, height]` in frame pixels.
+pub fn field_part_rect_for_spec(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    part: crate::ui::field_layout::FieldPart,
+) -> [i32; 4] {
+    let (x, y, width, height) =
+        tactical_viewport_px_for_spec(platform, renderer, screen, spec, settings);
+    spec.field
+        .part_rect(part, [x as i32, y as i32, width as i32, height as i32])
+}
+
+/// Plain-data view anchor for the in-match message list, computed from Leaf
+/// viewport/layout state so `Layer::Messages` never reaches up into `Input` or
+/// `Presentation`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MessageLaneView {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub typing: bool,
+}
+
+/// Compute the message list's frame-space anchor and typing animation switch.
+pub fn message_lane_view(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    typing: bool,
+) -> MessageLaneView {
+    let [x, y, width, _] = field_part_rect_for_spec(
+        platform,
+        renderer,
+        screen,
+        spec,
+        settings,
+        crate::ui::field_layout::FieldPart::Messages,
+    );
+    let (_, tactical_y, _, _) =
+        tactical_viewport_px_for_spec(platform, renderer, screen, spec, settings);
+    let top = renderer.performance_overlay.message_top();
+    #[cfg(target_os = "android")]
+    let (x, y) = {
+        let window = platform.window.inner_size();
+        let (dx, dy) = crate::util::display_insets::frame_offset(
+            (renderer.render_width(screen), renderer.render_height(screen)),
+            (window.width, window.height),
+        );
+        (x + dx, y.max(tactical_y as i32 + top + dy))
+    };
+    #[cfg(not(target_os = "android"))]
+    let y = y.max(tactical_y as i32 + top);
+    MessageLaneView {
+        x,
+        y,
+        width,
+        typing,
+    }
+}
+
 /// A part of the sidebar with a surface of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarPart {

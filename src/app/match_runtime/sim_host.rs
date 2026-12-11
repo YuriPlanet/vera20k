@@ -223,6 +223,39 @@ impl SimHost {
         self.runtime().map(|rt| &rt.resources.rules)
     }
 
+    /// The live scenario's pinned player, including a successfully restored save.
+    pub fn local_player_owner(&self) -> Option<&str> {
+        let sim = &self.runtime()?.simulation;
+        sim.session()
+            .current_house()
+            .map(|owner| sim.interner().resolve(owner))
+    }
+
+    /// HouseClass 4F860B/4F8732 services audio/network inside Main_Tick.
+    /// The retained frame owns this hold; ordinary modal/input dispatch waits.
+    pub fn house_outcome_wait_pending(&self) -> bool {
+        self.runtime()
+            .is_some_and(|rt| rt.simulation.pending_outcome_wait().is_some())
+    }
+
+    /// Native mirror A8ED9C is copied from Scenario+35A2. App consumers read
+    /// the session owner directly, including before its presentation effect
+    /// drains.
+    pub fn campaign_input_locked(
+        &self,
+        mode: crate::app::match_runtime::session::SessionMode,
+    ) -> bool {
+        self.runtime().is_some_and(|runtime| {
+            runtime.simulation.session().input_locked()
+                || (runtime.simulation.session().scenario_paused()
+                    && matches!(
+                        mode,
+                        crate::app::match_runtime::session::SessionMode::Campaign
+                            | crate::app::match_runtime::session::SessionMode::Skirmish
+                    ))
+        })
+    }
+
     /// The installed world's committed simulation tick, or 0 without a world.
     pub fn committed_tick(&self) -> u64 {
         self.runtime()

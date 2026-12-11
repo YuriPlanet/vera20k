@@ -120,7 +120,7 @@ fn shake_central_rect(
     let source_height = renderer.render_height(screen);
     // The strip spans what the column leaves: left of it, right of a column
     // on the left, or the whole frame under a floating one.
-    let sidebar_frame = crate::app::state::sidebar_frame(
+    let sidebar_frame = crate::app::presentation::sidebar_surface::sidebar_frame(
         platform,
         settings,
         renderer,
@@ -349,10 +349,9 @@ impl App {
         let mut result = RuntimeServiceResult::default();
         // A watcher catching up plays minutes of its match at once, muted,
         // with a longer budget a picture (`LocalFramePacer::permits_catch_up`).
-        let watcher_catching_up = crate::app::match_runtime::watching::catching_up(
-            &state.match_state,
-            crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32,
-        );
+        let watcher_catching_up = state
+            .match_state
+            .watcher_catching_up(crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32);
         let restoring = state
             .match_state
             .live_network
@@ -532,7 +531,28 @@ impl App {
             &mut state.match_state,
         );
         #[cfg(feature = "debug-tools")]
-        crate::app::debug_tools::service(state);
+        {
+            let scenario_exit_or_outcome = state.match_state.scenario_exit.is_some()
+                || state.match_state.scenario_outcome.is_some();
+            let live_network_present = state.match_state.live_network.is_some();
+            let frame_stopped = state.match_state.frame_stopped;
+            let other_paused = state.match_state.paused_excluding_debug_pause();
+            let mut ctx = crate::app::debug_tools::DebugToolsContext {
+                frame_pacer: &mut state.platform.frame_pacer,
+                diag: &mut state.diag,
+                screen: &state.frontend.screen,
+                session: &state.match_state.session,
+                live_network_present,
+                sim_runtime: &mut state.match_state.sim_runtime,
+                match_diagnostics: &mut state.match_state.match_diagnostics,
+                scenario_exit_or_outcome,
+                frame_stopped,
+                sandbox_full_visibility: &mut state.match_state.sandbox_full_visibility,
+                debug_pause: &mut state.match_state.debug_pause,
+                other_paused,
+            };
+            crate::app::debug_tools::service(&mut ctx);
+        }
         // HouseClass keeps simulating for SavourDelay, then blocks on the
         // current outcome Vox before it raises the victory/defeat exit global.
         // Drive that gate before deciding whether another sim frame is legal.
@@ -541,7 +561,41 @@ impl App {
             // Playback never services lobby/relay or routes recorded EXIT and
             // outcomes into live teardown. Keep the final battlefield visible.
             #[cfg(target_os = "android")]
-            crate::app::mobile_hud::tick(state);
+            {
+                while let Some(step) = crate::app::mobile_hud::step_next_command(state) {
+                    match step {
+                        crate::app::mobile_hud::HudStep::Chat(line) => {
+                            crate::app::input_driver::chat_send_line(state, &line);
+                        }
+                        crate::app::mobile_hud::HudStep::Action(dispatch) => {
+                            if let Some(kind) =
+                                crate::app::in_game_dispatch::apply_mobile_hud_dispatch(
+                                    &mut state.platform,
+                                    &state.config,
+                                    &mut state.renderer,
+                                    &state.diag,
+                                    &mut state.shell_art,
+                                    &mut state.frontend,
+                                    &mut state.dialogs,
+                                    &state.shell_layout,
+                                    &mut state.maps,
+                                    &mut state.match_state,
+                                    &state.shell_rules,
+                                    &state.process_assets,
+                                    &mut state.strings,
+                                    &mut state.audio,
+                                    &state.persistence,
+                                    &mut state.settings,
+                                    dispatch,
+                                )
+                            {
+                                crate::app::mobile_hud::keep_category(state, &kind);
+                            }
+                        }
+                    }
+                }
+                crate::app::mobile_hud::finish_tick(state);
+            }
             #[cfg(target_os = "android")]
             if let Some(request) = crate::app::mobile_hud::take_leave_request() {
                 match request {
@@ -606,7 +660,41 @@ impl App {
             target_os = "android",
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
-        crate::app::mobile_hud::tick(state);
+        {
+            while let Some(step) = crate::app::mobile_hud::step_next_command(state) {
+                match step {
+                    crate::app::mobile_hud::HudStep::Chat(line) => {
+                        crate::app::input_driver::chat_send_line(state, &line);
+                    }
+                    crate::app::mobile_hud::HudStep::Action(dispatch) => {
+                        if let Some(kind) =
+                            crate::app::in_game_dispatch::apply_mobile_hud_dispatch(
+                                &mut state.platform,
+                                &state.config,
+                                &mut state.renderer,
+                                &state.diag,
+                                &mut state.shell_art,
+                                &mut state.frontend,
+                                &mut state.dialogs,
+                                &state.shell_layout,
+                                &mut state.maps,
+                                &mut state.match_state,
+                                &state.shell_rules,
+                                &state.process_assets,
+                                &mut state.strings,
+                                &mut state.audio,
+                                &state.persistence,
+                                &mut state.settings,
+                                dispatch,
+                            )
+                        {
+                            crate::app::mobile_hud::keep_category(state, &kind);
+                        }
+                    }
+                }
+            }
+            crate::app::mobile_hud::finish_tick(state);
+        }
         #[cfg(any(
             target_os = "android",
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -1397,7 +1485,7 @@ impl App {
             settings,
             saved_games,
         );
-        crate::app::input::hardware_cursor::show(
+        crate::app::input_driver::show_hardware_cursor(
             platform,
             renderer,
             &frontend.screen,
@@ -1652,7 +1740,28 @@ impl App {
         // Client extension modules (`ui.wasm`): their events and render call
         // follow the frame's service, so the picture judged below shows what
         // they changed and their console lines join this frame's messages.
-        crate::app::ui_modules::render_frame(state);
+        for command in crate::app::ui_modules::render_frame(state) {
+            crate::app::in_game_dispatch::run_button_command(
+                &mut state.platform,
+                &state.config,
+                &mut state.renderer,
+                &mut state.diag,
+                &mut state.shell_art,
+                &mut state.frontend,
+                &mut state.dialogs,
+                &state.shell_layout,
+                &mut state.maps,
+                &mut state.match_state,
+                &state.shell_rules,
+                &state.process_assets,
+                &mut state.strings,
+                &mut state.audio,
+                &mut state.persistence,
+                &mut state.settings,
+                command,
+                false,
+            );
+        }
         // Native polls timed pause before Logic, then Manage55DDA5 afterwards.
         // Retain that admission: Action110 can enter a new hold during Logic.
         // Exact-step diagnostics already advanced their admitted frame above.
@@ -1668,24 +1777,45 @@ impl App {
             let now_u32 = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
             let pass_lapsed =
                 crate::app::shell_wol::relay_pass_lapsed(state.frontend.wol.as_ref(), now_u32);
-            crate::app::input::messages::show_status_notices(
+            let pause_status = crate::app::input::pause_menu::multiplayer_control(&state.match_state)
+                .and_then(|control| control.status);
+            let main_tick_frozen = state.match_state.main_tick_frozen();
+            let scroll_text = state
+                .frontend
+                .multiplayer_shell_runtime
+                .scroll_text(state.match_state.session_mode());
+            let match_state = &mut state.match_state;
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                &state.shell_rules,
+                match_state.sim_runtime.rules(),
+            );
+            let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
-                &state.frontend,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
+                &state.frontend.screen,
+                scroll_text,
+                &match_state.match_presentation.sidebar_layout_spec,
+                &match_state.match_diagnostics,
+                &match_state.sim_runtime,
+                &match_state.match_presentation.house_color_map,
+                rules,
+                &mut match_state.messages,
                 &state.settings,
+            );
+            crate::app::input::messages::show_status_notices(
+                &mut ctx,
+                &state.frontend.screen,
+                match_state.live_network.as_ref(),
+                &match_state.match_diagnostics,
+                pause_status,
                 pass_lapsed,
             );
             crate::app::input::messages::update(
-                &state.platform,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                &mut state.match_state,
-                &state.settings,
+                &mut ctx,
+                &state.frontend.screen,
+                main_tick_frozen,
                 runtime_pass.main_tick_admitted || hidden_run.is_some(),
             )
         };
@@ -1905,7 +2035,7 @@ impl App {
         state.renderer.gpu.timer().begin_frame(&mut encoder);
         state.renderer.window_ui.begin_frame();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        if state.match_state.input.retail_screenshot_requested {
+        if state.match_state.input.retail_screenshot_requested() {
             state
                 .renderer
                 .retail_screenshot_frame_cache
@@ -2661,7 +2791,7 @@ impl App {
                 state.match_state.match_presentation.unit_motion.begin_draw(
                     motion_frame,
                     motion_clock.map(|span| span.fraction(Instant::now())),
-                    state.match_state.input.zoom_level,
+                    state.match_state.input.zoom_level(),
                 );
                 //53B460 copies the already-composed surface, before this
                 //frame's world replaces it. The effect owns the retained copy.
@@ -2673,7 +2803,7 @@ impl App {
                         &state.platform,
                         &state.renderer,
                         &state.frontend.screen,
-                        &state.match_state.match_presentation,
+                        &state.match_state.match_presentation.sidebar_layout_spec,
                         &state.settings,
                     ),
                 );
@@ -3074,8 +3204,7 @@ impl App {
         } else {
             None
         };
-        let screenshot_requested =
-            std::mem::take(&mut state.match_state.input.retail_screenshot_requested);
+        let screenshot_requested = state.match_state.input.take_retail_screenshot_request();
         // Browser capture reads the visible canvas, not the native retained
         // PCX composition (which requires a synchronous GPU map and std::fs).
         let retail_screenshot_current_frame = screenshot_requested
@@ -3589,7 +3718,7 @@ fn performance_match_panel(
         platform,
         renderer,
         screen,
-        &match_state.match_presentation,
+        &match_state.match_presentation.sidebar_layout_spec,
         settings,
     );
     let (scale, origin) = renderer
@@ -3605,7 +3734,7 @@ fn performance_match_panel(
             renderer.render_size(screen),
             (window.width, window.height),
         );
-        let lane = match_state.match_presentation.message_list.x() as f32;
+        let lane = match_state.messages.x() as f32;
         (lane * scale - edge * scale, y as f32 * scale + dy as f32)
     };
     #[cfg(not(target_os = "android"))]

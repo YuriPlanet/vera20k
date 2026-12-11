@@ -1,0 +1,2979 @@
+import {
+  createLobbyRoom,
+  downloadRoomMap,
+  fetchLobbyLeaderboard,
+  fetchLobbyPlayerProfile,
+  fetchLobbyStats,
+  fetchOnlineMapCatalog,
+  fetchRememberedAccount,
+  isTauriRuntime,
+  joinLobbyRoom,
+  joinPairedQuickMatch,
+  launchOnlineMatch,
+  probeRoomMap,
+  refreshLobbySnapshot,
+  resumeOnlineMatch,
+  sendLobbyCommand,
+  signInLobby,
+  signOutLobby,
+  translateLobbyText,
+  uploadRoomMap,
+  watchLiveMatch,
+  type DeepLinkAction,
+  type LobbyEventsPayload,
+  type LobbySignInRequest,
+  type LobbySnapshotEvent,
+  type ProbeRoom,
+  type RoomMapProbeResult,
+  type SessionStatusEvent,
+} from '../backend/tauriBridge';
+import type { EvaluatedAchievement } from '../features/achievementBadges';
+import {
+  areAllRoomHumansReady,
+  isWhisperOrMention,
+  shouldTriggerAllReadyCue,
+  type AudioCueKind,
+} from '../features/audioCues';
+import { selectQuickMatchLocalMaps } from '../features/liveHudAndQm';
+import { openConfirmModal } from '../features/modals';
+import {
+  LOBBY_COLORS,
+  OBSERVER_COLOR_INDEX,
+  buildProtocolModeDescriptor,
+  buildVeraChangesJson,
+  classifyLobbyError,
+  computeStagingDigestHex,
+  detectRoomEdition,
+  getLobbyColor,
+  hasNewReleasePhrase,
+  isSafeBareLogicalMapName,
+  normalizeUpgradeCrateLimit,
+  pickQuickMatchMapIndex,
+  resolveOnlineGameModeForEdition,
+  resolveQuickMatchPicks,
+} from '../features/onlineCompat';
+import { badgeFromOs, badgeFromWolPoints } from '../features/rankBadges';
+import { translateTargetCode } from '../features/rmgAndChat';
+import type { SettingsTab } from '../features/settingsModal';
+import {
+  aiDifficultyToOs,
+  aiDifficultyToWireName,
+  pickFreeColorIndex,
+  wireNameToAiDifficulty,
+  type ColorEntry,
+} from '../features/teamTools';
+import {
+  MAPS,
+  STOCK_ROOM_MODES,
+  getStockRoomModeById,
+  type ChatMessage,
+  type HostMapDraft,
+  type RoomSeat,
+} from '../state/catalog';
+import { computeRoomReadySignature, persistConfig, recordRecentMap } from '../state/persistence';
+import {
+  L,
+  getActiveRoomMode,
+  hasActiveRoom,
+  isLiveOnline,
+  mapText,
+  state,
+} from '../state/store';
+import { formatTimeFromEpoch, showToast } from '../ui/dom';
+import {
+  badgeNameFromIndex,
+  clearLiveRoomState,
+  countryIndexToLabel,
+  countryLabelToIndex,
+  getRoomColorPalette,
+  getSelectableCountries,
+  guessFeaturedMapId,
+  isCountryBannedInRoom,
+  isGenericRosterPlaceholder,
+  lobbyHostLabel,
+  lookupLadderEntry,
+  profileRuntime,
+  resetLiveUserLadderStats,
+  resetOnlineLadderAndProfileState,
+  resolveDefaultRoomMapPath,
+  setLadderEntry,
+  speedCodeToLabel,
+  speedLabelToCode,
+} from '../ui/rosterAndLobbyFormat';
+import type { OnlineAuthTab } from '../views/modals/authAndPlayerModals';
+import { closeModal, openModal } from '../views/modals/modalHost';
+
+export interface LiveTickDirtyFlags {
+  roomLiveDirty?: boolean;
+  qmLiveDirty?: boolean;
+  ladderRatingsDirty?: boolean;
+  chatDirty?: boolean;
+}
+
+export interface OnlineControllerDeps {
+  renderAll: () => void;
+  renderChrome: () => void;
+  applyLiveTickDomPatches: (flags: LiveTickDirtyFlags) => void;
+  patchChatMessageTranslation: (msg: ChatMessage) => void;
+  openAccountModal: (initialTab?: SettingsTab) => void;
+  openOnlineAuthModal: (initialTab?: OnlineAuthTab) => void;
+  openCreateRoomModal: (opts?: { preselectedMap?: HostMapDraft | null }) => void;
+  getInstalledEngineVersionString: () => string | null;
+  refreshUpdates: (silent?: boolean) => Promise<unknown>;
+  ensureQuickMatchProbeReady: () => Promise<void>;
+  ensureQuickMatchSearchTimerStarted: () => void;
+  stopQuickMatchSearchTimer: () => void;
+  leaveQuickMatchQueueIfActive: (notifyServer: boolean) => void;
+  invalidatePendingBotTakeover: () => void;
+  promoteRoomQueue: () => boolean;
+  syncAchievementsNow: (opts?: { notify?: boolean }) => EvaluatedAchievement[];
+  triggerLobbyCue: (kind: AudioCueKind, title?: string, body?: string, force?: boolean) => void;
+  handleDeepLinkAction: (action: DeepLinkAction, replayed?: boolean) => Promise<void>;
+}
+
+const ONLINE_CATALOG_RETRY_COOLDOWN_MS = 30_000;
+
+export function createOnlineController(deps: OnlineControllerDeps) {
+  const {
+    renderAll,
+    renderChrome,
+    applyLiveTickDomPatches,
+    patchChatMessageTranslation,
+    openAccountModal,
+    openOnlineAuthModal,
+    openCreateRoomModal,
+    getInstalledEngineVersionString,
+    refreshUpdates,
+    ensureQuickMatchProbeReady,
+    ensureQuickMatchSearchTimerStarted,
+    stopQuickMatchSearchTimer,
+    leaveQuickMatchQueueIfActive,
+    invalidatePendingBotTakeover,
+    promoteRoomQueue,
+    syncAchievementsNow,
+    triggerLobbyCue,
+    handleDeepLinkAction,
+  } = deps;
+
+  let initialSnapshotSeq = 0;
+  let watchLaunchPending = false;
+
+  function requestLadderForNames(names: string[]): void {
+    const needed: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of names) {
+      const n = (raw || '').trim();
+      if (!n || isGenericRosterPlaceholder(n)) continue;
+      const lower = n.toLowerCase();
+      if (seen.has(lower) || lookupLadderEntry(n) || state.online.ladderRequestedNames.has(lower)) continue;
+      seen.add(lower);
+      needed.push(n);
+    }
+    if (!needed.length) return;
+    if (!state.online.connected) {
+      for (const n of needed) {
+        state.online.pendingLadderNames.add(n);
+      }
+      return;
+    }
+    for (const n of needed) {
+      state.online.pendingLadderNames.delete(n);
+      state.online.ladderRequestedNames.add(n.toLowerCase());
+    }
+    for (let i = 0; i < needed.length; i += 64) {
+      const batch = needed.slice(i, i + 64);
+      void sendLobbyCommand('ladder', { names: batch })
+        .then((ev) => applyLobbyEvents(ev))
+        .catch(() => {
+          for (const n of batch) {
+            state.online.ladderRequestedNames.delete(n.toLowerCase());
+          }
+        });
+    }
+  }
+
+  function getOfficialQuickMatchMaps(): { file: string; name: string }[] {
+    if (state.user.activeMod) return [];
+    const raw = state.engine.liveProbeJson?.quick_match_maps;
+    if (!Array.isArray(raw)) return [];
+    const out: { file: string; name: string }[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const file = typeof item.file === 'string' ? item.file.trim() : '';
+      if (!isSafeBareLogicalMapName(file)) continue;
+      const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : file;
+      out.push({ file, name });
+    }
+    return out;
+  }
+
+  function buildHostOptionsPayload(): Record<string, unknown> {
+    const r = state.activeRoom;
+    const rm = state.online.room;
+    const probe = rm.localMapProbe;
+    const mode = getActiveRoomMode();
+    const modeDef = resolveOnlineGameModeForEdition(mode.id, state.engine.liveProbeJson, rm.roomEdition);
+    const modeIsFfa = !modeDef.allies_allowed || r.teamsCount === 0;
+    const humanSeats = r.seats.filter((s) => !s.isAi);
+    const aiSeats = modeDef.allowsAi ? r.seats.filter((s) => s.isAi) : [];
+    const allHumans = [
+      ...humanSeats.map((s, idx) => ({
+        name: s.name,
+        raw_slot_index: idx,
+        role: { Player: { group: 0 } },
+        slot: {
+          color_index: s.colorIdx,
+          color_random: Boolean(s.colorRandom),
+          country: isCountryBannedInRoom(s.country) ? 0 : Math.max(0, countryLabelToIndex(s.country)),
+          country_random: s.country === 'Random' || isCountryBannedInRoom(s.country),
+          start_position: s.start > 0 ? { Position: s.start - 1 } : 'Auto',
+          team: !modeIsFfa && r.teamsCount >= 2 && s.team >= 0 ? { Team: s.team } : 'None',
+        },
+      })),
+      ...r.spectators.map((sp, i) => ({
+        name: sp.name,
+        raw_slot_index: Math.min(29, humanSeats.length + aiSeats.length + i),
+        role: 'Observer',
+        slot: {
+          color_index: 8,
+          color_random: false,
+          country: 0,
+          country_random: false,
+          start_position: 'Auto',
+          team: 'None',
+        },
+      })),
+    ];
+
+    const opponents = aiSeats.map((ai, i) => ({
+      color_index: ai.colorIdx,
+      color_random: Boolean(ai.colorRandom),
+      country: isCountryBannedInRoom(ai.country) ? 0 : Math.max(0, countryLabelToIndex(ai.country)),
+      country_random: ai.country === 'Random' || isCountryBannedInRoom(ai.country),
+      difficulty: aiDifficultyToWireName(ai.aiDifficulty),
+      raw_slot_index: humanSeats.length + i,
+      start_position: ai.start > 0 ? { Position: ai.start - 1 } : 'Auto',
+      team: !modeIsFfa && r.teamsCount >= 2 && ai.team >= 0 ? { Team: ai.team } : 'None',
+    }));
+
+    const occupiedCount = humanSeats.length + opponents.length;
+    const aiSlotCap = Math.max(8, Math.min(30, Math.max(r.maxUsers, occupiedCount)));
+    const aiSlots = Array.from({ length: aiSlotCap }, (_, idx) => ({
+      slot_index: idx,
+      valid: idx >= humanSeats.length && idx < occupiedCount,
+    }));
+
+    const humanNodes = allHumans.map((h, idx) => ({
+      observer: h.role === 'Observer',
+      priority: idx,
+      source_order: idx,
+    }));
+
+    const openCount = Math.max(0, r.maxUsers - occupiedCount - Math.max(0, r.closedSeats));
+    const observersAllowed = r.allowSpectators && mode.observers_allowed;
+    const vacancies = Array.from({ length: 30 }, (_, idx) => {
+      if (idx < occupiedCount) return 'closed';
+      if (idx < occupiedCount + openCount) return 'open';
+      if (observersAllowed && idx === 29 && occupiedCount + openCount < 30) return 'observer';
+      return 'closed';
+    });
+
+    const mapCap = probe?.maxStartWaypoints || (MAPS[r.mapId]?.capacity ?? 8);
+    const sha = probe?.sourceSha256 || '0'.repeat(64);
+    const eff = probe?.effectiveDigest || sha;
+    const isOfficialMixMap = Boolean(!rm.localMapPath && rm.officialMapFileName);
+    const prevHostMeta = (rm.hostOptions?.map_metadata || {}) as Record<string, unknown>;
+    const prevLaunch = (rm.hostOptions?.launch || {}) as Record<string, unknown>;
+    const prevSelectedMap =
+      typeof prevLaunch.selected_map_file === 'string' ? prevLaunch.selected_map_file.trim() : '';
+    const prevOfficialMatches =
+      isOfficialMixMap &&
+      Boolean(
+        prevSelectedMap &&
+          rm.officialMapFileName &&
+          prevSelectedMap.toLowerCase() === rm.officialMapFileName.toLowerCase()
+      );
+    const preservedOfficialDigest =
+      prevOfficialMatches && typeof prevHostMeta.digest === 'string' && prevHostMeta.digest.trim()
+        ? prevHostMeta.digest.trim()
+        : '';
+    const preservedOfficialDisplayName =
+      prevOfficialMatches &&
+      typeof prevHostMeta.display_name === 'string' &&
+      prevHostMeta.display_name.trim()
+        ? prevHostMeta.display_name.trim()
+        : '';
+    const probedOfficialDisplayName =
+      isOfficialMixMap && rm.officialMapFileName
+        ? getOfficialQuickMatchMaps().find(
+            (m) => m.file.toLowerCase() === rm.officialMapFileName!.toLowerCase()
+          )?.name || ''
+        : '';
+    const mapFileName = probe?.mapFileName || rm.officialMapFileName || MAPS[r.mapId]?.scenario || 'HECK.MAP';
+    const mapDisplayName =
+      preservedOfficialDisplayName || probedOfficialDisplayName || probe?.displayName || mapText(r.mapId).name;
+
+    const opts: Record<string, unknown> = {
+      ally_change_allowed: modeDef.allies_allowed && r.options.allyChangeAllowed,
+      bases: mode.requires_bases ? true : r.options.bases,
+      bridges_destroyable: r.options.bridgesDestroyable,
+      build_off_ally: modeDef.allies_allowed && r.options.buildOffAlly,
+      crates: r.options.crates,
+      default_ai_difficulty: 1,
+      fog_of_war: r.options.fogOfWar,
+      game_speed: speedLabelToCode(r.options.speed),
+      harvester_truce: r.options.harvesterTruce,
+      mcv_redeploy: r.options.mcvRepacks,
+      multi_engineer: r.options.multiEngineer,
+      short_game: r.options.shortGame,
+      shroud: true,
+      starting_credits: r.options.credits,
+      super_weapons: r.options.superweapons,
+      tech_level: r.options.techLevel,
+      tiberium_grows: true,
+      unit_count: r.options.unitCount,
+    };
+    if (r.teamsCount >= 2 && mode.class !== 'FreeForAll' && mode.class !== 'Cooperative' && !rm.isQuickMatch) {
+      opts.teams = Math.min(15, r.teamsCount);
+    }
+    if (!rm.isQuickMatch) {
+      if (r.options.noHarvesterAutoAttack) {
+        opts.no_harvester_auto_attack = true;
+      }
+      const crateLimit = normalizeUpgradeCrateLimit(r.options.upgradeCrateLimit);
+      if (crateLimit >= 2) {
+        opts.upgrade_crate_limit = crateLimit;
+      }
+      if (r.options.extraUpgradeCrates) {
+        opts.extra_upgrade_crates = true;
+      }
+      const bans = r.options.bans;
+      if (bans.yuri || bans.france || bans.spy || bans.stolenTech) {
+        opts.bans = {
+          yuri: Boolean(bans.yuri),
+          france: Boolean(bans.france),
+          spy: Boolean(bans.spy),
+          stolen_tech: Boolean(bans.stolenTech),
+        };
+      }
+      const observerByLower = new Map(r.spectators.map((sp) => [sp.name.toLowerCase(), sp.name]));
+      const seenQueue = new Set<string>();
+      const queueNames: string[] = [];
+      for (const rawName of [...r.queue.map((q) => q.name), ...r.spectatorQueue]) {
+        const lower = rawName.toLowerCase();
+        const canonical = observerByLower.get(lower);
+        if (!canonical || seenQueue.has(lower)) continue;
+        seenQueue.add(lower);
+        queueNames.push(canonical);
+      }
+      if (queueNames.length > 0) {
+        opts.queue = queueNames.slice(0, 30);
+      }
+      const hostRules: Record<string, unknown> = {};
+      if (r.options.terrainDeformation) hostRules.terrain_deformation = true;
+      if (r.options.superweaponLimit >= 2 && r.options.superweaponLimit <= 20) {
+        hostRules.superweapon_limit = r.options.superweaponLimit;
+      }
+      if (r.options.buildingQueue) hostRules.building_production_queue = true;
+      if (Object.keys(hostRules).length > 0) {
+        opts.host_rules = hostRules;
+      }
+    }
+
+    const payload: Record<string, unknown> = {
+      cooperative_difficulty: 1,
+      launch: {
+        ai_player_count: opponents.length,
+        humans: allHumans,
+        local_player_index: 0,
+        mode: buildProtocolModeDescriptor(modeDef),
+        opponents,
+        options: opts,
+        pre_fill_house_roster: {
+          ai_slots: aiSlots,
+          fixed_tail: ['Neutral', 'Special'],
+          human_nodes: humanNodes,
+        },
+        selected_map_file: mapFileName,
+      },
+      map_metadata: {
+        byte_length: probe?.byteLength ?? 0,
+        digest: probe?.mapDigest || preservedOfficialDigest || sha.slice(0, 32),
+        display_name: mapDisplayName,
+        effective_digest: eff,
+        official: isOfficialMixMap,
+        player_capacity: Math.min(mapCap, 30),
+        source_sha256: sha,
+      },
+      observer_row: observersAllowed ? 29 : null,
+      seed: rm.seed || 4242,
+      vacancies,
+    };
+    if (rm.isQuickMatch) {
+      payload.watching = 'delayed';
+    } else if (r.watching === 'live' || r.watching === 'delayed') {
+      payload.watching = r.watching;
+    }
+    if (rm.randomMapMeta && !rm.isQuickMatch) {
+      payload.random_map = rm.randomMapMeta;
+    }
+    return payload;
+  }
+
+  function onlineRoomModFolder(isQuickMatch = state.online.room.isQuickMatch): string | null {
+    return isQuickMatch ? null : state.user.activeMod;
+  }
+
+  function roomForProbe(options: Record<string, unknown> | null): ProbeRoom | null {
+    const ruleset = state.online.room.officialRuleset;
+    const launch = options?.launch;
+    if (!ruleset || !options || !launch || typeof launch !== 'object') return null;
+    return { official_ruleset: ruleset, options };
+  }
+
+  async function ensureHostMapProbed(): Promise<RoomMapProbeResult | null> {
+    const rm = state.online.room;
+    const isOfficialTarget = !rm.localMapPath && Boolean(rm.officialMapFileName);
+    const mapPath = isOfficialTarget ? rm.officialMapFileName : resolveDefaultRoomMapPath();
+    if (!mapPath || !state.engine.veraBin) return null;
+    const activeMode = getActiveRoomMode();
+    const modeDef = resolveOnlineGameModeForEdition(
+      activeMode.id,
+      state.engine.liveProbeJson,
+      rm.roomEdition
+    );
+    if (
+      (isOfficialTarget ? rm.officialMapFileName === mapPath : rm.localMapPath === mapPath) &&
+      rm.localMapProbe &&
+      rm.localMapProbeModeId === modeDef.id
+    ) {
+      return rm.localMapProbe;
+    }
+    try {
+      const modFolder = onlineRoomModFolder();
+      const probeRoom = roomForProbe(rm.hostOptions);
+      const probed = probeRoom
+        ? await probeRoomMap(
+            state.engine.veraBin,
+            state.engine.ra2Dir,
+            modFolder,
+            mapPath,
+            modeDef.id,
+            probeRoom
+          )
+        : await probeRoomMap(
+            state.engine.veraBin,
+            state.engine.ra2Dir,
+            modFolder,
+            mapPath,
+            modeDef.id
+          );
+      if (isOfficialTarget) {
+        rm.localMapPath = null;
+        rm.officialMapFileName = mapPath;
+      } else {
+        rm.localMapPath = mapPath;
+        rm.officialMapFileName = null;
+      }
+      rm.localMapProbe = probed;
+      rm.localMapProbeModeId = modeDef.id;
+      return probed;
+    } catch (err) {
+      showToast(
+        L(
+          `Map probe failed: ${String(err)}`,
+          `地图校验失败：${String(err)}`,
+          `Kartenprüfung fehlgeschlagen: ${String(err)}`,
+          `ตรวจสอบแผนที่ล้มเหลว: ${String(err)}`,
+          `Kiểm tra bản đồ thất bại: ${String(err)}`
+        ),
+        'warning'
+      );
+      return null;
+    }
+  }
+
+  async function probeRoomAgreement(
+    mapPath: string,
+    room: ProbeRoom,
+    retry = false
+  ): Promise<RoomMapProbeResult | null> {
+    const rm = state.online.room;
+    const modFolder = onlineRoomModFolder();
+    const key = JSON.stringify([
+      state.engine.veraBin,
+      getInstalledEngineVersionString(),
+      state.engine.ra2Dir,
+      mapPath,
+      modFolder,
+      room,
+    ]);
+    if (rm.roomProbe?.key === key && (rm.roomProbe.result || !retry)) return rm.roomProbe.result;
+    if (!state.engine.veraBin) return null;
+    const mode = (room.options.launch as Record<string, unknown>).mode as Record<string, unknown> | undefined;
+    let result: RoomMapProbeResult | null = null;
+    let error = '';
+    try {
+      result = await probeRoomMap(
+        state.engine.veraBin,
+        state.engine.ra2Dir,
+        modFolder,
+        mapPath,
+        Number(mode?.id ?? 1),
+        room
+      );
+    } catch (err) {
+      error = String(err);
+      showToast(
+        L(
+          `Room rules probe failed: ${error}`,
+          `房间规则校验失败：${error}`,
+          `Raumregel-Prüfung fehlgeschlagen: ${error}`,
+          `ตรวจสอบกติกาห้องล้มเหลว: ${error}`,
+          `Kiểm tra luật phòng thất bại: ${error}`
+        ),
+        'warning'
+      );
+    }
+    rm.roomProbe = { key, result, error };
+    renderAll();
+    return result;
+  }
+
+  function officialRulesFields(agreement: RoomMapProbeResult | null): Record<string, string> {
+    return agreement
+      ? {
+          official_rules_version: agreement.officialRulesVersion,
+          official_rules_digest: agreement.officialRulesDigest,
+        }
+      : {};
+  }
+
+  async function publishHostOptions(uploadMapIfNeeded = false): Promise<void> {
+    if (!isTauriRuntime() || !state.online.connected || !state.online.room.inRoom || !state.online.room.isHost) {
+      return;
+    }
+    const rm = state.online.room;
+    const hadMapTarget = Boolean(
+      (!rm.localMapPath && rm.officialMapFileName) || resolveDefaultRoomMapPath()
+    );
+    const probed = await ensureHostMapProbed();
+    if (state.engine.veraBin && hadMapTarget && !probed) {
+      return;
+    }
+    const payload = buildHostOptionsPayload();
+    const accepted = state.online.room.hostOptions;
+    state.online.room.hostOptions = payload;
+    try {
+      let res: Awaited<ReturnType<typeof sendLobbyCommand>>;
+      try {
+        res = await sendLobbyCommand('options', { options: payload });
+      } catch (err) {
+        if (state.online.room.hostOptions === payload) state.online.room.hostOptions = accepted;
+        throw err;
+      }
+      applyLobbyEvents(res);
+      if (uploadMapIfNeeded && state.online.room.localMapPath) {
+        state.online.room.mapUploading = true;
+        applyLiveTickDomPatches({ roomLiveDirty: true });
+        try {
+          await uploadRoomMap(state.online.room.localMapPath);
+        } catch {
+          // Library maps or already uploaded maps may already be available
+        } finally {
+          state.online.room.mapUploading = false;
+          applyLiveTickDomPatches({ roomLiveDirty: true });
+        }
+      }
+    } catch (err) {
+      showToast(String(err), 'warning');
+    }
+  }
+
+  async function sendGuestChoice(observer = false): Promise<void> {
+    if (!isTauriRuntime() || !state.online.connected || !state.online.room.inRoom || state.online.room.isHost) {
+      return;
+    }
+    const r = state.activeRoom;
+    const me = r.seats.find((s) => s.isMe);
+    const row = me ? Math.max(0, r.seats.indexOf(me)) : 0;
+    const slot: Record<string, unknown> =
+      !observer && !me
+        ? {
+            color_index: 0,
+            color_random: true,
+            country: 0,
+            country_random: true,
+            start_position: 'Auto',
+            team: 'None',
+          }
+        : {
+            color_index: observer ? OBSERVER_COLOR_INDEX : me?.colorIdx ?? 2,
+            color_random: observer ? false : Boolean(me?.colorRandom),
+            country: me ? Math.max(0, countryLabelToIndex(me.country)) : 0,
+            country_random: me ? me.country === 'Random' : false,
+            start_position: me && me.start > 0 ? { Position: me.start - 1 } : 'Auto',
+            team: !observer && r.teamsCount > 0 && me && me.team >= 0 ? { Team: me.team } : 'None',
+          };
+    try {
+      const res = await sendLobbyCommand('choices', { row, slot, observer });
+      applyLobbyEvents(res);
+    } catch (err) {
+      showToast(String(err), 'warning');
+    }
+  }
+
+  async function syncGuestMapAndReady(
+    revision: number,
+    hostOptions: Record<string, unknown>,
+    retry = false
+  ): Promise<void> {
+    if (!isTauriRuntime() || !state.online.connected || !state.online.room.inRoom) return;
+    const rm = state.online.room;
+    const meta = (hostOptions.map_metadata || {}) as Record<string, unknown>;
+    const targetSha = String(meta.source_sha256 || '').toLowerCase();
+    const launch = (hostOptions.launch || {}) as Record<string, unknown>;
+    const modeId = Number(((launch.mode as Record<string, unknown> | undefined)?.id ?? 1));
+    const rawSelectedMap = typeof launch.selected_map_file === 'string' ? launch.selected_map_file.trim() : '';
+    const isOfficialMap = Boolean(meta.official);
+    const safeOfficialMapName =
+      isOfficialMap && isSafeBareLogicalMapName(rawSelectedMap) ? rawSelectedMap : null;
+    const downloadFileName = isSafeBareLogicalMapName(rawSelectedMap) ? rawSelectedMap : 'custom.map';
+    const room = roomForProbe(hostOptions);
+
+    const version =
+      state.engine.liveProbeJson?.version ||
+      rm.localMapProbe?.version ||
+      state.engine.versionStr ||
+      '';
+    const rulesDigest =
+      state.engine.liveProbeJson?.game_modes?.find((m) => m.id === modeId)?.rules_digest ||
+      state.engine.liveProbeJson?.rules_digest ||
+      rm.localMapProbe?.rulesDigest ||
+      '';
+
+    let probeRes: RoomMapProbeResult | null = null;
+    let agreement: RoomMapProbeResult | null = null;
+    const cacheTargetMatches = isOfficialMap
+      ? Boolean(rm.localMapPath || (safeOfficialMapName && rm.officialMapFileName === safeOfficialMapName))
+      : Boolean(rm.localMapPath);
+    if (
+      cacheTargetMatches &&
+      rm.localMapProbe &&
+      rm.localMapProbe.sourceSha256 === targetSha &&
+      rm.localMapProbeModeId === modeId
+    ) {
+      probeRes = rm.localMapProbe;
+    } else if (targetSha.length === 64 && state.engine.veraBin) {
+      if (safeOfficialMapName) {
+        try {
+          const directProbe = room
+            ? await probeRoomAgreement(safeOfficialMapName, room, retry)
+            : await probeRoomMap(
+                state.engine.veraBin,
+                state.engine.ra2Dir,
+                onlineRoomModFolder(),
+                safeOfficialMapName,
+                modeId
+              );
+          if (directProbe && directProbe.sourceSha256 === targetSha) {
+            rm.localMapPath = null;
+            rm.officialMapFileName = safeOfficialMapName;
+            rm.localMapProbe = directProbe;
+            rm.localMapProbeModeId = modeId;
+            probeRes = directProbe;
+            if (room) agreement = directProbe;
+          }
+        } catch {
+          // Fall through to loose-file/lobby download lookup below.
+        }
+      }
+      if (!probeRes) {
+        rm.mapDownloading = true;
+        applyLiveTickDomPatches({ roomLiveDirty: true });
+        try {
+          const dl = await downloadRoomMap(state.engine.veraBin, targetSha, downloadFileName);
+          rm.localMapPath = dl.path;
+          rm.officialMapFileName = null;
+          probeRes = await probeRoomMap(
+            state.engine.veraBin,
+            state.engine.ra2Dir,
+            onlineRoomModFolder(),
+            dl.path,
+            modeId
+          );
+          rm.localMapProbe = probeRes;
+          rm.localMapProbeModeId = modeId;
+        } catch {
+          probeRes = null;
+        } finally {
+          rm.mapDownloading = false;
+          renderAll();
+        }
+      }
+    }
+
+    const randomMapObj = (hostOptions.random_map || null) as Record<string, unknown> | null;
+    const stagingDigest = await computeStagingDigestHex(randomMapObj?.start_staging);
+    rm.stagingDigest = stagingDigest;
+
+    const hasMap = Boolean(probeRes && (targetSha.length !== 64 || probeRes.sourceSha256 === targetSha));
+    const probeMapTarget =
+      rm.localMapPath || (safeOfficialMapName ? rm.officialMapFileName || safeOfficialMapName : null);
+    if (!agreement && room && hasMap && probeMapTarget) {
+      agreement = await probeRoomAgreement(probeMapTarget, room, retry);
+    }
+    const mapDigest = hasMap && probeRes ? probeRes.sourceSha256 : '';
+    const effDigest = hasMap && probeRes ? probeRes.effectiveDigest : '0'.repeat(64);
+    const verToSend = agreement?.version || probeRes?.version || version;
+    const rulesToSend = agreement?.rulesDigest || probeRes?.rulesDigest || rulesDigest;
+    const officialRules = officialRulesFields(agreement);
+
+    try {
+      const ms = await sendLobbyCommand('map_status', {
+        status: hasMap ? 1 : 0,
+        revision,
+        version: verToSend,
+        rules_digest: rulesToSend,
+        ...officialRules,
+        map_digest: mapDigest,
+        effective_map_digest: effDigest,
+        staging_digest: stagingDigest,
+      });
+      applyLobbyEvents(ms);
+      if (hasMap && (!room || agreement)) {
+        const rd = await sendLobbyCommand('ready', {
+          ready: true,
+          revision,
+          version: verToSend,
+          rules_digest: rulesToSend,
+          ...officialRules,
+          map_digest: mapDigest,
+          effective_map_digest: effDigest,
+          staging_digest: stagingDigest,
+        });
+        applyLobbyEvents(rd);
+      }
+    } catch {
+      // Non-fatal if revision already advanced
+    }
+  }
+
+  function hydrateActiveRoomFromHostOptions(revision: number, hostOptions: Record<string, unknown>): void {
+    const r = state.activeRoom;
+    const rm = state.online.room;
+    rm.revision = revision;
+    rm.hostOptions = hostOptions;
+    rm.randomMapMeta =
+      hostOptions.random_map && typeof hostOptions.random_map === 'object'
+        ? (hostOptions.random_map as Record<string, unknown>)
+        : null;
+    r.revision = revision;
+
+    const launch = (hostOptions.launch || {}) as Record<string, unknown>;
+    const opts = (launch.options || {}) as Record<string, unknown>;
+    const humans = Array.isArray(launch.humans) ? (launch.humans as Record<string, unknown>[]) : [];
+    const opponents = Array.isArray(launch.opponents) ? (launch.opponents as Record<string, unknown>[]) : [];
+    const meta = (hostOptions.map_metadata || {}) as Record<string, unknown>;
+    const displayName = String(meta.display_name || launch.selected_map_file || '');
+    if (displayName) {
+      r.mapId = guessFeaturedMapId(displayName);
+    }
+    const targetSha = String(meta.source_sha256 || '').toLowerCase();
+    const rawSelected = typeof launch.selected_map_file === 'string' ? launch.selected_map_file.trim() : '';
+    const nextOfficialMap =
+      Boolean(meta.official) && isSafeBareLogicalMapName(rawSelected) ? rawSelected : null;
+    if (nextOfficialMap) {
+      if (rm.officialMapFileName !== nextOfficialMap || rm.localMapPath !== null) {
+        rm.officialMapFileName = nextOfficialMap;
+        rm.localMapPath = null;
+        if (targetSha.length === 64 && rm.localMapProbe?.sourceSha256 !== targetSha) {
+          rm.localMapProbe = null;
+          rm.localMapProbeModeId = null;
+        }
+      }
+    } else {
+      const hadOfficial = Boolean(rm.officialMapFileName);
+      rm.officialMapFileName = null;
+      if (
+        (hadOfficial && !rm.localMapPath) ||
+        (targetSha.length === 64 && rm.localMapProbe && rm.localMapProbe.sourceSha256 !== targetSha)
+      ) {
+        rm.localMapProbe = null;
+        rm.localMapProbeModeId = null;
+      }
+    }
+    const hasExplicitTeams = typeof opts.teams === 'number';
+    r.teamsCount = hasExplicitTeams ? Math.max(0, Math.min(15, Number(opts.teams))) : 0;
+    const launchMode = (launch.mode || {}) as Record<string, unknown>;
+    rm.roomEdition = detectRoomEdition(rm.officialRuleset, launchMode);
+    const resolvedMode =
+      typeof launchMode.id === 'number'
+        ? getStockRoomModeById(launchMode.id)
+        : launchMode.class === 'FreeForAll' || (!hasExplicitTeams && r.teamsCount === 0)
+          ? STOCK_ROOM_MODES[1]
+          : STOCK_ROOM_MODES[0];
+    const resolvedOnlineMode = resolveOnlineGameModeForEdition(
+      resolvedMode.id,
+      state.engine.liveProbeJson,
+      rm.roomEdition
+    );
+    if (r.gameModeId !== resolvedMode.id || r.modeId !== resolvedMode.id) {
+      rm.localMapProbe = null;
+      rm.localMapProbeModeId = null;
+    }
+    r.gameModeId = resolvedMode.id;
+    r.modeId = resolvedMode.id;
+    r.mode = resolvedMode.name;
+    r.options.speed = speedCodeToLabel(Number(opts.game_speed ?? 0));
+    r.options.credits = Number(opts.starting_credits ?? 10000);
+    r.options.unitCount = Number(opts.unit_count ?? 10);
+    r.options.techLevel = Number(opts.tech_level ?? 10);
+    r.options.shortGame = Boolean(opts.short_game ?? true);
+    r.options.superweapons = Boolean(opts.super_weapons ?? false);
+    r.options.mcvRepacks = Boolean(opts.mcv_redeploy ?? true);
+    r.options.bases = Boolean(opts.bases ?? true);
+    r.options.crates = Boolean(opts.crates ?? false);
+    r.options.upgradeCrateLimit = normalizeUpgradeCrateLimit(opts.upgrade_crate_limit);
+    r.options.extraUpgradeCrates = Boolean(opts.extra_upgrade_crates ?? false);
+    r.options.fogOfWar = Boolean(opts.fog_of_war ?? false);
+    r.options.buildOffAlly = Boolean(opts.build_off_ally ?? true);
+    r.options.multiEngineer = Boolean(opts.multi_engineer ?? false);
+    r.options.harvesterTruce = Boolean(opts.harvester_truce ?? false);
+    r.options.bridgesDestroyable = Boolean(opts.bridges_destroyable ?? true);
+    r.options.allyChangeAllowed = Boolean(opts.ally_change_allowed ?? true);
+    r.options.noHarvesterAutoAttack = Boolean(opts.no_harvester_auto_attack ?? false);
+    const bansObj = (opts.bans || {}) as Record<string, unknown>;
+    r.options.bans = {
+      yuri: Boolean(bansObj.yuri ?? false),
+      france: Boolean(bansObj.france ?? false),
+      spy: Boolean(bansObj.spy ?? false),
+      stolenTech: Boolean(bansObj.stolen_tech ?? false),
+    };
+    const hostRules = (opts.host_rules || {}) as Record<string, unknown>;
+    r.options.terrainDeformation = Boolean(hostRules.terrain_deformation ?? false);
+    r.options.buildingQueue = Boolean(hostRules.building_production_queue ?? false);
+    const swLim = Number(hostRules.superweapon_limit ?? 0);
+    r.options.superweaponLimit = swLim >= 2 && swLim <= 20 ? swLim : 0;
+    r.allowSpectators =
+      hostOptions.observer_row === undefined
+        ? resolvedMode.observers_allowed
+        : hostOptions.observer_row !== null;
+    r.watching =
+      hostOptions.watching === 'live' || hostOptions.watching === 'delayed'
+        ? String(hostOptions.watching)
+        : 'off';
+    const myNick = (state.online.nickname || state.user.name).toLowerCase();
+    const rawQueue = Array.isArray(opts.queue) ? (opts.queue as unknown[]) : [];
+
+    const newSeats: RoomSeat[] = [];
+    const newSpecs: { id: string; name: string; os: number; isMe: boolean }[] = [];
+    let maxExplicitTeam = -1;
+
+    for (const h of humans) {
+      const name = String(h.name || 'Player');
+      const isMe = name.toLowerCase() === myNick;
+      const isHost = name.toLowerCase() === rm.hostName.toLowerCase();
+      const lad = lookupLadderEntry(name);
+      const isObs = h.role === 'Observer';
+      if (isObs) {
+        newSpecs.push({ id: `spec-${name}`, name, os: lad?.os ?? 16.67, isMe });
+        continue;
+      }
+      const slot = (h.slot || {}) as Record<string, unknown>;
+      const startObj = slot.start_position as Record<string, unknown> | string | undefined;
+      const startPos =
+        startObj && typeof startObj === 'object' && typeof startObj.Position === 'number'
+          ? startObj.Position + 1
+          : 0;
+      const teamObj = slot.team as Record<string, unknown> | string | undefined;
+      const explicitTeam =
+        teamObj && typeof teamObj === 'object' && typeof teamObj.Team === 'number'
+          ? Math.max(0, Math.min(14, teamObj.Team))
+          : null;
+      if (explicitTeam !== null && explicitTeam > maxExplicitTeam) {
+        maxExplicitTeam = explicitTeam;
+      }
+      const teamIdx = explicitTeam ?? 0;
+      const rawColor = Number(slot.color_index ?? 0);
+      newSeats.push({
+        id: `human-${name}`,
+        name,
+        isHost,
+        isMe,
+        isAi: false,
+        os: lad?.os ?? null,
+        badge: lad?.badge || '',
+        team: teamIdx,
+        country: countryIndexToLabel(Number(slot.country ?? 0), Boolean(slot.country_random)),
+        colorIdx: getLobbyColor(rawColor).index,
+        colorRandom: Boolean(slot.color_random),
+        start: startPos,
+        ready: Boolean(rm.readyMap[name]),
+      });
+    }
+
+    opponents.forEach((ai, i) => {
+      const startObj = ai.start_position as Record<string, unknown> | string | undefined;
+      const startPos =
+        startObj && typeof startObj === 'object' && typeof startObj.Position === 'number'
+          ? startObj.Position + 1
+          : 0;
+      const teamObj = ai.team as Record<string, unknown> | string | undefined;
+      const explicitTeam =
+        teamObj && typeof teamObj === 'object' && typeof teamObj.Team === 'number'
+          ? Math.max(0, Math.min(14, teamObj.Team))
+          : null;
+      if (explicitTeam !== null && explicitTeam > maxExplicitTeam) {
+        maxExplicitTeam = explicitTeam;
+      }
+      const teamIdx = explicitTeam ?? 0;
+      const aiDiff = wireNameToAiDifficulty(ai.difficulty);
+      const rawColor = Number(ai.color_index ?? ((i + 2) % 8));
+      newSeats.push({
+        id: `ai-${i}`,
+        name: `VERA AI (#${i + 1})`,
+        isHost: false,
+        isMe: false,
+        isAi: true,
+        os: aiDifficultyToOs(aiDiff),
+        badge: 'AI',
+        team: teamIdx,
+        country: countryIndexToLabel(Number(ai.country ?? 0), Boolean(ai.country_random)),
+        colorIdx: getLobbyColor(rawColor).index,
+        colorRandom: Boolean(ai.color_random),
+        start: startPos,
+        ready: true,
+        aiDifficulty: aiDiff,
+      });
+    });
+
+    if (!hasExplicitTeams && maxExplicitTeam >= 0 && resolvedOnlineMode.allies_allowed) {
+      r.teamsCount = Math.max(2, Math.min(15, maxExplicitTeam + 1));
+    }
+
+    if (newSeats.length > 0 || newSpecs.length > 0) {
+      r.seats = newSeats;
+      r.spectators = newSpecs;
+    }
+    const seatedLower = new Set(r.seats.map((s) => s.name.toLowerCase()));
+    const seenHydratedQueue = new Set<string>();
+    const hydratedQueueNames: string[] = [];
+    for (const item of rawQueue) {
+      const qName = String(item || '').trim();
+      const lower = qName.toLowerCase();
+      if (!qName || seatedLower.has(lower) || seenHydratedQueue.has(lower)) continue;
+      seenHydratedQueue.add(lower);
+      hydratedQueueNames.push(qName);
+    }
+    r.spectatorQueue = [...hydratedQueueNames];
+    r.queue = hydratedQueueNames.map((qName) => ({
+      id: `q-${qName}`,
+      name: qName,
+      os: state.online.ladderMap[qName]?.os ?? 16.67,
+      isMe: qName.toLowerCase() === myNick,
+    }));
+    if (Array.isArray(hostOptions.vacancies)) {
+      const cap = Math.max(r.maxUsers, r.seats.length);
+      const openVacancies = (hostOptions.vacancies as unknown[])
+        .slice(0, cap)
+        .filter((v) => v === 'open').length;
+      r.closedSeats = Math.max(0, cap - r.seats.length - openVacancies);
+    }
+  }
+
+  function resolveRoomRandomPicksBeforeStart(): boolean {
+    const r = state.activeRoom;
+    let changed = false;
+    const selectable = getSelectableCountries();
+    const allowedCountries = selectable.filter(
+      (c) => !isCountryBannedInRoom(c.label) && !isCountryBannedInRoom(c.name || '')
+    );
+    const countryPool = allowedCountries.length > 0 ? allowedCountries : selectable;
+    const usedColors = new Set<number>();
+    for (const s of r.seats) {
+      if (!s.colorRandom) usedColors.add(s.colorIdx);
+    }
+    const pickFreeColor = (): number => {
+      const retail = LOBBY_COLORS.filter((c) => c.retail && !usedColors.has(c.index));
+      if (retail.length > 0) return retail[0].index;
+      const anyFree = LOBBY_COLORS.filter((c) => !usedColors.has(c.index));
+      if (anyFree.length > 0) return anyFree[0].index;
+      return LOBBY_COLORS[0].index;
+    };
+    const seenConcrete = new Set<number>();
+    for (const s of r.seats) {
+      if ((s.country === 'Random' || isCountryBannedInRoom(s.country)) && countryPool.length > 0) {
+        const idx = Math.floor(Math.random() * countryPool.length);
+        s.country = countryIndexToLabel(countryPool[idx].index, false);
+        changed = true;
+      }
+      if (s.colorRandom || (r.seats.length <= 8 && seenConcrete.has(s.colorIdx))) {
+        const nextColor = pickFreeColor();
+        s.colorIdx = nextColor;
+        s.colorRandom = false;
+        usedColors.add(nextColor);
+        changed = true;
+      }
+      seenConcrete.add(s.colorIdx);
+    }
+    return changed;
+  }
+
+  async function startOnlineRoomMatch(): Promise<void> {
+    const rm = state.online.room;
+    if (!isTauriRuntime() || !state.online.connected || !rm.inRoom) return;
+    if (!rm.isHost) {
+      showToast(
+        L(
+          'Only the room host can start the match.',
+          '只有房主可以开始比赛',
+          'Nur der Raum-Host kann das Match starten.',
+          'เฉพาะโฮสต์ของห้องเท่านั้นที่เริ่มแมตช์ได้',
+          'Chỉ chủ phòng mới có thể bắt đầu trận đấu.'
+        ),
+        'warning'
+      );
+      return;
+    }
+    const r = state.activeRoom;
+    if (r.seats.length < 2) {
+      showToast(
+        L(
+          'Need at least 2 playing participants (humans or AI) to start.',
+          '至少需要 2 名参赛者（玩家或电脑）才能开始比赛',
+          'Mindestens 2 Teilnehmer (Spieler oder KI) zum Starten erforderlich.',
+          'ต้องมีผู้เข้าแข่งขันอย่างน้อย 2 ฝ่าย (ผู้เล่นหรือ AI) เพื่อเริ่มแมตช์',
+          'Cần ít nhất 2 bên tham chiến (người chơi hoặc AI) để bắt đầu.'
+        ),
+        'warning'
+      );
+      return;
+    }
+    if (!state.engine.veraBin || !state.engine.ra2Dir) {
+      showToast(
+        L(
+          'Configure VERA20k binary and Retail YR folder first.',
+          '请先配置 VERA20k 程序路径和原版游戏目录。',
+          'Bitte zuerst VERA20k-Programmdatei und Original-YR-Ordner konfigurieren.',
+          'กรุณาตั้งค่าไฟล์โปรแกรม VERA20k และโฟลเดอร์เกม YR ก่อน',
+          'Hãy cấu hình tệp VERA20k và thư mục YR gốc trước.'
+        ),
+        'warning'
+      );
+      openAccountModal();
+      return;
+    }
+
+    if (!rm.isQuickMatch && resolveRoomRandomPicksBeforeStart()) {
+      r.revision++;
+      renderAll();
+      showToast(
+        L(
+          'Resolved random colors/countries and synced room — click Start once players re-sync.',
+          '已解析随机颜色/国家并同步给房间成员，请再次点击开始',
+          'Zufällige Farben/Länder aufgelöst & synchronisiert — erneut Start klicken, sobald alle synchron sind.',
+          'สุ่มสี/ประเทศและซิงค์ห้องแล้ว — คลิกเริ่มเกมอีกครั้งเมื่อผู้เล่นซิงค์ครบ',
+          'Đã chốt màu/quốc gia ngẫu nhiên và đồng bộ phòng — nhấn Bắt đầu khi mọi người đồng bộ xong.'
+        ),
+        'info'
+      );
+      await publishHostOptions(false);
+      return;
+    }
+
+    rm.startPending = true;
+    applyLiveTickDomPatches({ roomLiveDirty: true });
+    try {
+      const probed = await ensureHostMapProbed();
+      if (!probed) {
+        throw new Error('Select a valid local map before starting the online match.');
+      }
+      const room = roomForProbe(rm.hostOptions);
+      const agreementMapTarget = rm.localMapPath || rm.officialMapFileName;
+      const agreement =
+        room && agreementMapTarget ? await probeRoomAgreement(agreementMapTarget, room, true) : null;
+      if (room && !agreement) {
+        throw new Error(rm.roomProbe?.error || 'VERA20k could not probe this room.');
+      }
+      const reported = agreement ?? probed;
+      const users = [
+        ...r.seats.filter((s) => !s.isAi).map((s) => s.name),
+        ...r.spectators.map((sp) => sp.name),
+      ];
+      const res = await sendLobbyCommand('start', {
+        users,
+        revision: rm.revision,
+        version: reported.version,
+        rules_digest: reported.rulesDigest,
+        ...officialRulesFields(agreement),
+        effective_map_digest: probed.effectiveDigest,
+        staging_digest: rm.stagingDigest || '',
+      });
+      if (rm.localMapPath) recordRecentMap(rm.localMapPath);
+      applyLobbyEvents(res);
+    } catch (err) {
+      rm.startPending = false;
+      rm.qmAutoStarted = false;
+      showToast(String(err), 'warning');
+      applyLiveTickDomPatches({ roomLiveDirty: true });
+    }
+  }
+
+  async function handleGameStartedEvent(payload: Record<string, unknown>): Promise<void> {
+    const rm = state.online.room;
+    rm.startPending = false;
+    rm.visitingLobby = false;
+    rm.visitLobbyPending = false;
+    const matchId = String(payload.match_id || '');
+    rm.activeMatchId = matchId;
+    triggerLobbyCue(
+      'matchStarting',
+      L('VERA20k — Match Starting!', 'VERA20k — 对局启动！', 'VERA20k — Match startet!', 'VERA20k — เริ่มแมตช์แล้ว!', 'VERA20k — Trận đấu bắt đầu!'),
+      rm.channelName
+        ? L(
+            `Launching VERA20k for room "${rm.channelName}"`,
+            `房间「${rm.channelName}」正在启动游戏`,
+            `VERA20k wird für Raum „${rm.channelName}“ gestartet`,
+            `กำลังเริ่ม VERA20k สำหรับห้อง "${rm.channelName}"`,
+            `Đang khởi chạy VERA20k cho phòng "${rm.channelName}"`
+          )
+        : L(
+            'Launching VERA20k via Cloudflare Relay',
+            '正在通过 Cloudflare 中继启动 VERA20k',
+            'VERA20k wird über Cloudflare-Relay gestartet',
+            'กำลังเริ่ม VERA20k ผ่านรีเลย์ Cloudflare',
+            'Đang khởi chạy VERA20k qua Cloudflare Relay'
+          )
+    );
+    if (!state.engine.veraBin || !state.engine.ra2Dir) {
+      showToast(
+        L(
+          'Match started, but VERA20k binary/RA2 folder is not configured!',
+          '对局已开始，但尚未配置 VERA20k 程序或 RA2 目录！',
+          'Match gestartet, aber VERA20k-Programm/RA2-Ordner nicht konfiguriert!',
+          'แมตช์เริ่มแล้ว แต่ยังไม่ได้ตั้งค่าไฟล์ VERA20k หรือโฟลเดอร์ RA2!',
+          'Trận đấu đã bắt đầu nhưng chưa cấu hình VERA20k / thư mục RA2!'
+        ),
+        'warning'
+      );
+      openAccountModal();
+      return;
+    }
+    const hostOpts = rm.hostOptions || buildHostOptionsPayload();
+    const mapMeta = (hostOpts.map_metadata || {}) as Record<string, unknown>;
+    const mapName = String(mapMeta.display_name || mapText(state.activeRoom.mapId).name);
+    if (rm.localMapPath) recordRecentMap(rm.localMapPath);
+    const backToRoom = !rm.isQuickMatch;
+    const tournament = rm.tournament ?? (rm.isQuickMatch ? 1 : 0);
+    if (matchId) {
+      const usersArr = Array.isArray(payload.users) ? payload.users : [];
+      state.online.resumableMatch = {
+        matchId,
+        gameStarted: payload,
+        hostOptions: hostOpts,
+        pings: new Array<number>(usersArr.length).fill(0),
+        pingsConfirmed: false,
+        mapPath: rm.localMapPath,
+        mapName,
+        backToRoom,
+        tournament,
+      };
+    }
+    showToast(
+      L(
+        'Match started — launching VERA20k via Cloudflare Relay…',
+        '比赛已启动 — 正在通过 Cloudflare 中继启动 VERA20k…',
+        'Match gestartet — VERA20k wird über Cloudflare-Relay gestartet…',
+        'แมตช์เริ่มแล้ว — กำลังเปิด VERA20k ผ่านรีเลย์ Cloudflare…',
+        'Trận đã bắt đầu — đang mở VERA20k qua Cloudflare Relay…'
+      ),
+      'success'
+    );
+    try {
+      state.engine.lastLaunchMeta = null;
+      const res = await launchOnlineMatch(
+        state.engine.veraBin,
+        state.engine.ra2Dir,
+        onlineRoomModFolder(rm.isQuickMatch),
+        payload,
+        hostOpts,
+        rm.localMapPath,
+        backToRoom,
+        tournament > 0 ? tournament : undefined
+      );
+      showToast(
+        L(
+          `Online multiplayer match launched (PID ${res.pid})`,
+          `多人对战已启动 (PID ${res.pid})`,
+          `Online-Mehrspielerpartie gestartet (PID ${res.pid})`,
+          `เริ่มแมตช์ออนไลน์แล้ว (PID ${res.pid})`,
+          `Đã khởi chạy trận trực tuyến (PID ${res.pid})`
+        ),
+        'success'
+      );
+    } catch (err) {
+      showToast(
+        L(
+          `Failed to launch online match: ${String(err)}`,
+          `启动在线对战失败：${String(err)}`,
+          `Online-Match konnte nicht gestartet werden: ${String(err)}`,
+          `เริ่มแมตช์ออนไลน์ล้มเหลว: ${String(err)}`,
+          `Không thể khởi chạy trận trực tuyến: ${String(err)}`
+        ),
+        'warning'
+      );
+    }
+  }
+
+  async function triggerResumeOnlineMatch(): Promise<void> {
+    const rmMatch = state.online.resumableMatch;
+    if (!rmMatch) return;
+    if (!isTauriRuntime() || !state.online.connected) {
+      openOnlineAuthModal('signin');
+      return;
+    }
+    if (!state.engine.veraBin || !state.engine.ra2Dir) {
+      showToast(
+        L(
+          'Configure VERA20k binary and Retail YR folder first.',
+          '请先配置 VERA20k 程序与原版尤里的复仇目录。',
+          'Bitte zuerst das VERA20k-Programm und den Original-YR-Ordner konfigurieren.',
+          'กรุณาตั้งค่าไฟล์โปรแกรม VERA20k และโฟลเดอร์เกม YR ก่อน',
+          'Hãy cấu hình tệp VERA20k và thư mục YR gốc trước.'
+        ),
+        'warning'
+      );
+      openAccountModal('install');
+      return;
+    }
+    try {
+      showToast(
+        L(
+          'Requesting fresh match resume grant…',
+          '正在请求中继重连票据…',
+          'Fordere neue Wiederverbindungs-Freigabe an…',
+          'กำลังขอตั๋วเชื่อมต่อแมตช์ใหม่…',
+          'Đang yêu cầu vé kết nối lại trận đấu…'
+        ),
+        'info'
+      );
+      state.engine.lastLaunchMeta = null;
+      const res = await resumeOnlineMatch(
+        state.engine.veraBin,
+        state.engine.ra2Dir,
+        onlineRoomModFolder(rmMatch.backToRoom === false || state.online.room.isQuickMatch),
+        rmMatch.matchId,
+        rmMatch.gameStarted,
+        rmMatch.hostOptions,
+        rmMatch.pings,
+        rmMatch.mapPath,
+        rmMatch.backToRoom ?? !state.online.room.isQuickMatch,
+        rmMatch.tournament ?? (state.online.room.tournament ?? (state.online.room.isQuickMatch ? 1 : 0))
+      );
+      state.online.room.activeMatchId = rmMatch.matchId;
+      showToast(
+        L(
+          `Reconnected to active match (PID ${res.pid})`,
+          `已重连至对局 (PID ${res.pid})`,
+          `Wieder mit laufendem Match verbunden (PID ${res.pid})`,
+          `เชื่อมต่อกลับเข้าสู่แมตช์แล้ว (PID ${res.pid})`,
+          `Đã kết nối lại trận đang diễn ra (PID ${res.pid})`
+        ),
+        'success'
+      );
+      renderAll();
+    } catch (err) {
+      const msg = String(err);
+      showToast(msg, 'warning');
+      if (msg.toLowerCase().includes('unknown_match') || msg.toLowerCase().includes('404') || msg.toLowerCase().includes('409')) {
+        state.online.resumableMatch = null;
+        if (state.online.room.inRoom && state.online.room.isQuickMatch) {
+          clearLiveRoomState();
+          if (state.online.connected) {
+            void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
+              .then((r) => applyLobbyEvents(r))
+              .catch(() => {});
+          }
+        }
+        renderAll();
+      }
+    }
+  }
+
+  function applyResolvedQuickMatchSetup(): void {
+    const paired = state.online.qm.paired;
+    const rm = state.online.room;
+    if (!paired || !rm.isHost || !rm.isQuickMatch) return;
+
+    const selectable = getSelectableCountries().map((c) => c.index);
+    const resolved = resolveQuickMatchPicks(paired.seed, paired.host, paired.guest, selectable);
+    const r = state.activeRoom;
+    r.gameModeId = 1;
+    r.modeId = 1;
+    r.mode = 'Battle';
+    r.teamsCount = 0;
+    r.maxUsers = 2;
+    r.watching = 'delayed';
+    r.options.speed = '60 FPS (Fast)';
+    r.options.credits = 10000;
+    r.options.unitCount = 10;
+    r.options.techLevel = 10;
+    r.options.shortGame = true;
+    r.options.superweapons = false;
+    r.options.mcvRepacks = true;
+    r.options.noHarvesterAutoAttack = false;
+    r.options.upgradeCrateLimit = 0;
+    r.options.extraUpgradeCrates = false;
+    r.options.terrainDeformation = false;
+    r.options.buildingQueue = false;
+    r.options.superweaponLimit = 0;
+    r.options.bans = { yuri: false, france: false, spy: false, stolenTech: false };
+    rm.officialMapFileName = null;
+    rm.roomEdition = 'yr';
+    rm.randomMapMeta = null;
+    rm.stagingDigest = '';
+    rm.localMapProbe = null;
+    rm.localMapProbeModeId = null;
+
+    const official2p = getOfficialQuickMatchMaps();
+    const local2p = selectQuickMatchLocalMaps({
+      localMaps: state.localMaps,
+      hdPreviews: state.hdPreviews,
+      cardPreviews: state.mapCardPreviews,
+    });
+    if (official2p.length > 0) {
+      const picked = official2p[pickQuickMatchMapIndex(paired.seed, official2p.length)];
+      rm.localMapPath = null;
+      rm.officialMapFileName = picked.file;
+      rm.localMapProbe = null;
+      r.mapId = guessFeaturedMapId(picked.name || picked.file);
+    } else if (local2p.length > 0) {
+      const picked = local2p[pickQuickMatchMapIndex(paired.seed, local2p.length)];
+      rm.localMapPath = picked.path;
+      rm.officialMapFileName = null;
+      rm.localMapProbe = null;
+      r.mapId = guessFeaturedMapId(picked.name || picked.filename);
+    } else {
+      rm.localMapPath = null;
+      rm.officialMapFileName = null;
+      rm.localMapProbe = null;
+      const featured2p = Object.values(MAPS).filter((m) => m.capacity === 2 || m.spawns.length === 2);
+      if (featured2p.length > 0) {
+        const picked = featured2p[pickQuickMatchMapIndex(paired.seed, featured2p.length)];
+        r.mapId = picked.id;
+      }
+    }
+
+    const myNick = (state.online.nickname || state.user.name).toLowerCase();
+    const makeSeat = (entry: { name: string; country: number; color: number }, isHostSeat: boolean): RoomSeat => {
+      const lad = lookupLadderEntry(entry.name);
+      return {
+        id: `human-${entry.name}`,
+        name: entry.name,
+        isHost: isHostSeat,
+        isMe: entry.name.toLowerCase() === myNick,
+        isAi: false,
+        os: lad?.os ?? null,
+        badge: lad?.badge || '',
+        team: 0,
+        country: countryIndexToLabel(entry.country, false),
+        colorIdx: getLobbyColor(entry.color).index,
+        colorRandom: false,
+        start: 0,
+        ready: false,
+      };
+    };
+    r.seats = [makeSeat(resolved.host, true), makeSeat(resolved.guest, false)];
+    r.spectators = [];
+    r.queue = [];
+    r.spectatorQueue = [];
+  }
+
+  function maybeAutoStartQuickMatch(): void {
+    const rm = state.online.room;
+    if (!rm.inRoom || !rm.isHost || !rm.isQuickMatch || rm.qmAutoStarted || rm.startPending) return;
+    const humans = state.activeRoom.seats.filter((s) => !s.isAi);
+    if (humans.length !== 2) return;
+    const allReady = humans.every(
+      (s) => rm.readyMap[s.name] === true && rm.mapStatusMap[s.name] === 1
+    );
+    if (allReady) {
+      rm.qmAutoStarted = true;
+      void startOnlineRoomMatch();
+    }
+  }
+
+  async function handleQuickMatchPairing(qmData: {
+    seed: number;
+    host: { name: string; country: number; color: number };
+    guest: { name: string; country: number; color: number };
+  }): Promise<void> {
+    invalidatePendingBotTakeover();
+    leaveQuickMatchQueueIfActive(false);
+    state.online.qm.paired = qmData;
+    state.online.room.isQuickMatch = true;
+    state.online.room.qmAutoStarted = false;
+    const myNick = (state.online.nickname || state.user.name).toLowerCase();
+    const roomName = `${qmData.host.name}'s_game`;
+    const isHost = qmData.host.name.toLowerCase() === myNick;
+    const opponentName = isHost ? qmData.guest.name : qmData.host.name;
+    triggerLobbyCue(
+      'matchFound',
+      L('VERA20k — Quick Match Found!', 'VERA20k — 快速匹配成功！', 'VERA20k — Schnellspiel gefunden!', 'VERA20k — พบคู่ต่อสู้จับคู่ด่วน!', 'VERA20k — Đã tìm thấy trận Đấu Nhanh!'),
+      L(`Opponent: ${opponentName}`, `对手：${opponentName}`, `Gegner: ${opponentName}`, `คู่ต่อสู้: ${opponentName}`, `Đối thủ: ${opponentName}`)
+    );
+    state.online.qm.statusLines.push(
+      L(
+        `Match found! ${qmData.host.name} vs ${qmData.guest.name} (seed ${qmData.seed})`,
+        `匹配成功！${qmData.host.name} 对阵 ${qmData.guest.name}（种子 ${qmData.seed}）`,
+        `Match gefunden! ${qmData.host.name} gegen ${qmData.guest.name} (Seed ${qmData.seed})`,
+        `พบแมตช์แล้ว! ${qmData.host.name} ปะทะ ${qmData.guest.name} (ซี้ด ${qmData.seed})`,
+        `Đã tìm thấy trận! ${qmData.host.name} vs ${qmData.guest.name} (seed ${qmData.seed})`
+      )
+    );
+    showToast(
+      L(
+        `Quick Match found! Opponent: ${opponentName}`,
+        `匹配成功！对手：${opponentName}`,
+        `Schnellspiel gefunden! Gegner: ${opponentName}`,
+        `จับคู่ด่วนสำเร็จ! คู่ต่อสู้: ${opponentName}`,
+        `Tìm trận thành công! Đối thủ: ${opponentName}`
+      ),
+      'success'
+    );
+    renderAll();
+
+    try {
+      if (isHost) {
+        if (isTauriRuntime() && state.engine.veraBin && !state.engine.liveProbeJson && !state.user.activeMod) {
+          await ensureQuickMatchProbeReady();
+        }
+        state.online.room.seed = qmData.seed;
+        const ev = await createLobbyRoom(roomName, 2, '', true, 1, true);
+        applyLobbyEvents(ev);
+      } else {
+        const ev = await joinPairedQuickMatch(roomName);
+        applyLobbyEvents(ev);
+      }
+    } catch (err) {
+      state.online.room.isQuickMatch = false;
+      state.online.room.tournament = null;
+      showToast(
+        L(
+          `Quick Match join failed: ${String(err)}`,
+          `加入快速匹配失败：${String(err)}`,
+          `Beitritt zum Schnellen Spiel fehlgeschlagen: ${String(err)}`,
+          `เข้าร่วมจับคู่ด่วนล้มเหลว: ${String(err)}`,
+          `Tham gia Đấu Nhanh thất bại: ${String(err)}`
+        ),
+        'warning'
+      );
+    }
+  }
+
+  function applyLobbyEvents(payload: LobbyEventsPayload): void {
+    if (!payload || !Array.isArray(payload.events) || payload.events.length === 0) return;
+    let structuralDirty = false;
+    let roomLiveDirty = false;
+    let qmLiveDirty = false;
+    let ladderRatingsDirty = false;
+    let chatDirty = false;
+    const namesToFetch: string[] = [];
+
+    for (const ev of payload.events) {
+      if (typeof ev.sequence === 'number') {
+        if (state.online.seenSeqs.has(ev.sequence)) continue;
+        if (state.online.seenSeqs.size > 5000) state.online.seenSeqs.clear();
+        state.online.seenSeqs.add(ev.sequence);
+      }
+      const p = (ev.payload || {}) as Record<string, unknown>;
+      if (ev.kind === 'joined' || ev.kind === 'created' || ev.kind === 'room_reopened') {
+        const ch = p.channel as Record<string, unknown> | undefined;
+        const chName = String(ch?.name || '');
+        const chKind = Number(ch?.kind ?? 0);
+        const rawMembers = Array.isArray(p.members) ? (p.members as Record<string, unknown>[]) : [];
+        const parsedMembers = rawMembers.map((m) => ({
+          player_id: String(m.player_id || ''),
+          name: String(m.name || ''),
+          flags: Number(m.flags || 0),
+          squad: m.squad ? String(m.squad) : undefined,
+          clan_tag: m.clan_tag ? String(m.clan_tag) : undefined,
+        }));
+        for (const m of parsedMembers) {
+          if (m.name && m.name !== 'matchbot') namesToFetch.push(m.name);
+        }
+
+        if (chName === 'Lob_41_2') {
+          state.online.members = parsedMembers;
+          if (p.visit === true) {
+            state.online.room.visitLobbyPending = false;
+            if (
+              state.online.room.inRoom &&
+              state.subTab === 'room' &&
+              state.chatChannel === 'room'
+            ) {
+              state.online.room.visitingLobby = false;
+              if (isTauriRuntime() && state.online.connected && state.online.features.includes('visit_lobby')) {
+                void sendLobbyCommand('end_visit', {})
+                  .then((r) => applyLobbyEvents(r))
+                  .catch(() => {});
+              }
+            } else {
+              state.online.room.visitingLobby = true;
+            }
+          } else {
+            leaveQuickMatchQueueIfActive(false);
+          }
+          structuralDirty = true;
+        } else if (chName === 'Lob_40_0') {
+          state.online.qm.inQueue = true;
+          ensureQuickMatchSearchTimerStarted();
+          structuralDirty = true;
+        } else if (chKind === 41 && chName) {
+          leaveQuickMatchQueueIfActive(false);
+          const rm = state.online.room;
+          const myNick = (state.online.nickname || state.user.name).toLowerCase();
+          const hostMem = parsedMembers.find((m) => Boolean(m.flags & 1)) || parsedMembers[0];
+          rm.inRoom = true;
+          rm.channelName = chName;
+          rm.channelId = String(ch?.id || chName);
+          rm.tournament = ch && ch.tournament !== undefined ? Number(ch.tournament) || 0 : null;
+          if (ch && ch.game_flags !== undefined) {
+            rm.isQuickMatch = (Number(ch.game_flags) & 0x1800) !== 0;
+          }
+          rm.members = parsedMembers;
+          rm.hostName = hostMem?.name || state.online.nickname || state.user.name;
+          rm.isHost = rm.hostName.toLowerCase() === myNick;
+          rm.readyMap = {};
+          rm.allReadyNotifiedKey = null;
+          rm.mapStatusMap = {};
+          rm.activeMatchId = null;
+          rm.startPending = false;
+          rm.visitingLobby = false;
+          rm.visitLobbyPending = false;
+          if (ev.kind === 'room_reopened') {
+            rm.roomChatLines.push({
+              time: formatTimeFromEpoch(),
+              from: 'System',
+              system: true,
+              text: L(
+                'Match ended — room reopened for rematch.',
+                '上一局已结束，房间已重新开放，可立即开始下一局！',
+                'Match beendet — Raum für Revanche wieder geöffnet.',
+                'จบแมตช์แล้ว — เปิดห้องอีกครั้งสำหรับนัดล้างตา',
+                'Trận đấu kết thúc — phòng đã mở lại để tái đấu.'
+              ),
+            });
+          } else {
+            rm.officialMapFileName = null;
+            rm.roomEdition = 'yr';
+            if (ev.kind === 'created') {
+              rm.officialRuleset = null;
+              rm.hostOptions = null;
+              rm.roomProbe = null;
+            }
+            if (!rm.isHost) {
+              rm.localMapPath = null;
+              rm.localMapProbe = null;
+              rm.localMapProbeModeId = null;
+              rm.officialRuleset = null;
+              rm.roomProbe = null;
+            }
+            rm.roomChatLines = [
+              {
+                time: formatTimeFromEpoch(),
+                from: 'System',
+                system: true,
+                text: L(
+                  `Entered live room: ${chName} (Host: ${rm.hostName})`,
+                  `已加入在线房间：${chName}（房主：${rm.hostName}）`,
+                  `Live-Raum betreten: ${chName} (Host: ${rm.hostName})`,
+                  `เข้าร่วมห้องออนไลน์แล้ว: ${chName} (โฮสต์: ${rm.hostName})`,
+                  `Đã vào phòng trực tuyến: ${chName} (Chủ phòng: ${rm.hostName})`
+                ),
+              },
+            ];
+          }
+
+          const r = state.activeRoom;
+          const prevSeatsByName = new Map(
+            r.seats.filter((s) => !s.isAi).map((s) => [s.name.toLowerCase(), s])
+          );
+          const prevAiSeats =
+            ev.kind === 'room_reopened' &&
+            resolveOnlineGameModeForEdition(
+              getActiveRoomMode().id,
+              state.engine.liveProbeJson,
+              rm.roomEdition
+            ).allowsAi
+              ? r.seats.filter((s) => s.isAi).map((s) => ({ ...s, ready: true }))
+              : [];
+          r.joined = true;
+          r.id = rm.channelId;
+          r.name = chName;
+          r.nameZh = chName;
+          r.nameDe = chName;
+          r.maxUsers = Number(ch?.max_users || r.maxUsers || 30);
+          r.closedSeats = 0;
+          const joinPalette: ColorEntry[] = getRoomColorPalette().map((c) => ({ index: c.index, hex: c.hex }));
+          const usedJoinColors: number[] = [];
+          const reopenedHumans: RoomSeat[] = parsedMembers.map((m, idx) => {
+            const prev = ev.kind === 'room_reopened' ? prevSeatsByName.get(m.name.toLowerCase()) : undefined;
+            const lad = lookupLadderEntry(m.name);
+            const colorIdx = prev ? prev.colorIdx : pickFreeColorIndex(usedJoinColors, joinPalette, idx);
+            usedJoinColors.push(colorIdx);
+            return {
+              id: `human-${m.name}`,
+              name: m.name,
+              isHost: m.name.toLowerCase() === rm.hostName.toLowerCase(),
+              isMe: m.name.toLowerCase() === myNick,
+              isAi: false,
+              os: lad?.os ?? prev?.os ?? null,
+              badge: lad?.badge || prev?.badge || '',
+              team: prev ? prev.team : r.teamsCount > 0 ? idx % r.teamsCount : 0,
+              country: prev ? prev.country : 'Random',
+              colorIdx,
+              colorRandom: prev?.colorRandom,
+              start: prev ? prev.start : 0,
+              ready: false,
+            };
+          });
+          const keptAiSeats = prevAiSeats.slice(0, Math.max(0, r.maxUsers - reopenedHumans.length));
+          r.seats = [...reopenedHumans, ...keptAiSeats];
+          r.spectators = [];
+          r.queue = [];
+          r.spectatorQueue = [];
+          state.topSection = 'multiplayer';
+          state.subTab = 'room';
+          state.chatChannel = 'room';
+          structuralDirty = true;
+
+          if (ev.kind === 'room_reopened') {
+            state.online.resumableMatch = null;
+          }
+          if (rm.isHost && (ev.kind === 'created' || ev.kind === 'room_reopened')) {
+            if (rm.isQuickMatch) {
+              if (state.online.qm.paired && parsedMembers.length >= 2) {
+                applyResolvedQuickMatchSetup();
+                void publishHostOptions(true);
+              }
+            } else {
+              void publishHostOptions(true);
+            }
+          }
+        }
+      } else if (ev.kind === 'member_joined') {
+        const m = p.member as Record<string, unknown> | undefined;
+        if (m && m.name) {
+          const entry = {
+            player_id: String(m.player_id || ''),
+            name: String(m.name || ''),
+            flags: Number(m.flags || 0),
+            squad: m.squad ? String(m.squad) : undefined,
+            clan_tag: m.clan_tag ? String(m.clan_tag) : undefined,
+          };
+          if (entry.name !== 'matchbot') namesToFetch.push(entry.name);
+          if (p.visit === true || !state.online.room.inRoom) {
+            const idx = state.online.members.findIndex((x) => x.name === entry.name);
+            if (idx >= 0) state.online.members[idx] = entry;
+            else state.online.members.push(entry);
+          } else {
+            const rm = state.online.room;
+            const idx = rm.members.findIndex((x) => x.name.toLowerCase() === entry.name.toLowerCase());
+            const wasAlreadyInRoom = idx >= 0;
+            if (idx >= 0) rm.members[idx] = entry;
+            else rm.members.push(entry);
+            if (!wasAlreadyInRoom) {
+              rm.allReadyNotifiedKey = null;
+            }
+            const myNickLower = (state.online.nickname || state.user.name).toLowerCase();
+            if (
+              !wasAlreadyInRoom &&
+              entry.name.toLowerCase() !== myNickLower &&
+              entry.name.toLowerCase() !== 'matchbot'
+            ) {
+              triggerLobbyCue(
+                'playerJoined',
+                L('Player Joined Room', '玩家加入房间', 'Spieler hat Raum betreten', 'ผู้เล่นเข้าร่วมห้อง', 'Người chơi vào phòng'),
+                L(
+                  `${entry.name} joined ${rm.channelName}`,
+                  `${entry.name} 加入了 ${rm.channelName}`,
+                  `${entry.name} ist ${rm.channelName} beigetreten`,
+                  `${entry.name} เข้าร่วม ${rm.channelName}`,
+                  `${entry.name} đã vào ${rm.channelName}`
+                )
+              );
+            }
+            if (
+              rm.isHost &&
+              rm.isQuickMatch &&
+              state.online.qm.paired &&
+              entry.name.toLowerCase() === state.online.qm.paired.guest.name.toLowerCase()
+            ) {
+              applyResolvedQuickMatchSetup();
+              void publishHostOptions(true);
+            } else {
+              if (
+                entry.name.toLowerCase() !== 'matchbot' &&
+                !state.activeRoom.seats.some((s) => s.name.toLowerCase() === entry.name.toLowerCase()) &&
+                !state.activeRoom.spectators.some((s) => s.name.toLowerCase() === entry.name.toLowerCase())
+              ) {
+                const lad = lookupLadderEntry(entry.name);
+                const openSlots = Math.max(
+                  0,
+                  state.activeRoom.maxUsers -
+                    state.activeRoom.seats.length -
+                    Math.max(0, state.activeRoom.closedSeats)
+                );
+                if (openSlots > 0) {
+                  const joinPalette: ColorEntry[] = getRoomColorPalette().map((c) => ({ index: c.index, hex: c.hex }));
+                  state.activeRoom.seats.push({
+                    id: `human-${entry.name}`,
+                    name: entry.name,
+                    isHost: false,
+                    isMe: entry.name.toLowerCase() === (state.online.nickname || '').toLowerCase(),
+                    isAi: false,
+                    os: lad?.os ?? null,
+                    badge: lad?.badge || '',
+                    team:
+                      state.activeRoom.teamsCount > 0
+                        ? state.activeRoom.seats.length % state.activeRoom.teamsCount
+                        : 0,
+                    country: 'Random',
+                    colorIdx: pickFreeColorIndex(
+                      state.activeRoom.seats.map((s) => s.colorIdx),
+                      joinPalette,
+                      state.activeRoom.seats.length
+                    ),
+                    start: 0,
+                    ready: false,
+                  });
+                  state.activeRoom.closedSeats = Math.min(
+                    state.activeRoom.closedSeats,
+                    Math.max(0, state.activeRoom.maxUsers - state.activeRoom.seats.length)
+                  );
+                } else {
+                  const isMeJoiner = entry.name.toLowerCase() === (state.online.nickname || '').toLowerCase();
+                  state.activeRoom.spectators.push({
+                    id: `spec-${entry.name}`,
+                    name: entry.name,
+                    os: lad?.os ?? 16.67,
+                    isMe: isMeJoiner,
+                  });
+                  if (!state.activeRoom.queue.some((q) => q.name.toLowerCase() === entry.name.toLowerCase())) {
+                    state.activeRoom.queue.push({
+                      id: `q-${entry.name}`,
+                      name: entry.name,
+                      os: lad?.os ?? 16.67,
+                      isMe: isMeJoiner,
+                    });
+                  }
+                  if (!state.activeRoom.spectatorQueue.includes(entry.name)) {
+                    state.activeRoom.spectatorQueue.push(entry.name);
+                  }
+                }
+              }
+              if (rm.isHost) {
+                void publishHostOptions(false);
+              }
+            }
+          }
+          structuralDirty = true;
+        }
+      } else if (ev.kind === 'member_left') {
+        const name = String(p.name || '');
+        if (name) {
+          if (p.visit === true || !state.online.room.inRoom) {
+            state.online.members = state.online.members.filter((x) => x.name !== name);
+          } else {
+            const rm = state.online.room;
+            rm.members = rm.members.filter((x) => x.name.toLowerCase() !== name.toLowerCase());
+            delete rm.readyMap[name];
+            rm.allReadyNotifiedKey = null;
+            delete rm.mapStatusMap[name];
+            const wasSeated = state.activeRoom.seats.some((s) => s.name === name);
+            state.activeRoom.seats = state.activeRoom.seats.filter((s) => s.name !== name);
+            state.activeRoom.spectators = state.activeRoom.spectators.filter((s) => s.name !== name);
+            state.activeRoom.queue = state.activeRoom.queue.filter((q) => q.name !== name);
+            state.activeRoom.spectatorQueue = state.activeRoom.spectatorQueue.filter((q) => q !== name);
+            if (rm.isHost) {
+              if (wasSeated) promoteRoomQueue();
+              void publishHostOptions(false);
+            }
+          }
+          structuralDirty = true;
+        }
+      } else if (ev.kind === 'host_changed') {
+        const m = (p.member || {}) as Record<string, unknown>;
+        const ch = (p.channel || null) as Record<string, unknown> | null;
+        const newHost = String(m.name || '');
+        if (newHost) {
+          const rm = state.online.room;
+          const wasHost = rm.isHost;
+          rm.hostName = newHost;
+          rm.isHost = newHost.toLowerCase() === (state.online.nickname || '').toLowerCase();
+          rm.readyMap = {};
+          rm.startPending = false;
+          rm.allReadyNotifiedKey = null;
+          if (ch && typeof ch.name === 'string' && ch.name.trim()) {
+            rm.channelName = ch.name;
+            state.activeRoom.name = ch.name;
+            state.activeRoom.nameZh = ch.name;
+            state.activeRoom.nameDe = ch.name;
+          }
+          state.activeRoom.seats.forEach((s) => {
+            s.isHost = s.name.toLowerCase() === newHost.toLowerCase();
+            s.ready = false;
+          });
+          if (!wasHost && rm.isHost) {
+            triggerLobbyCue(
+              'playerJoined',
+              L('You Are Now Host', '您已成为房主', 'Du bist jetzt Host', 'คุณเป็นโฮสต์แล้ว', 'Bạn hiện là Chủ phòng'),
+              L(
+                `Host privileges for "${rm.channelName}" transferred to you`,
+                `房间「${rm.channelName}」的房主权限已移交给您`,
+                `Host-Rechte für „${rm.channelName}“ wurden an dich übertragen`,
+                `สิทธิ์โฮสต์ของห้อง "${rm.channelName}" ถูกโอนให้คุณแล้ว`,
+                `Quyền chủ phòng "${rm.channelName}" đã chuyển cho bạn`
+              )
+            );
+          }
+          const handoverMsg = L(
+            `Host handed over to ${newHost}`,
+            `房主已移交给 ${newHost}`,
+            `Host-Rolle an ${newHost} übergeben`,
+            `โอนสิทธิ์โฮสต์ให้ ${newHost} แล้ว`,
+            `Đã chuyển quyền chủ phòng cho ${newHost}`
+          );
+          rm.roomChatLines.push({
+            time: formatTimeFromEpoch(),
+            from: 'System',
+            system: true,
+            text: handoverMsg,
+          });
+          showToast(handoverMsg, 'info');
+          if (rm.isHost) void publishHostOptions(false);
+          structuralDirty = true;
+        }
+      } else if (ev.kind === 'channel_left' || ev.kind === 'kicked') {
+        const leftChName = String(
+          ((p.channel as Record<string, unknown> | undefined)?.name) || p.channel_name || p.name || ''
+        );
+        const isQmChannelLeave =
+          leftChName === 'Lob_40_0' ||
+          (!state.online.room.inRoom &&
+            (state.online.qm.inQueue || state.qm.searching) &&
+            leftChName === '');
+        if (isQmChannelLeave) {
+          leaveQuickMatchQueueIfActive(false);
+          structuralDirty = true;
+          continue;
+        }
+        const wasInRoom = state.online.room.inRoom;
+        clearLiveRoomState();
+        if (ev.kind === 'kicked') {
+          const by = String(((p.by as Record<string, unknown> | undefined)?.name) || 'Host');
+          triggerLobbyCue(
+            'roomAlert',
+            L('Kicked from Room', '已被移出房间', 'Aus Raum entfernt', 'ถูกเชิญออกจากห้อง', 'Bị đuổi khỏi phòng'),
+            L(`Removed by ${by}`, `操作者：${by}`, `Entfernt von ${by}`, `ดำเนินการโดย ${by}`, `Thực hiện bởi ${by}`)
+          );
+          showToast(
+            L(
+              `You were kicked from the room by ${by}`,
+              `您已被 ${by} 移出房间`,
+              `Du wurdest von ${by} aus dem Raum entfernt`,
+              `คุณถูก ${by} เชิญออกจากห้อง`,
+              `Bạn đã bị ${by} mời khỏi phòng`
+            ),
+            'warning'
+          );
+        } else if (wasInRoom) {
+          showToast(L('Room closed', '房间已关闭', 'Raum geschlossen', 'ห้องถูกปิดแล้ว', 'Phòng đã đóng'), 'info');
+        }
+        if (wasInRoom && state.online.connected) {
+          void sendLobbyCommand('join', { channel: 'Lob_41_2', key: '' })
+            .then((r) => applyLobbyEvents(r))
+            .catch(() => {});
+        }
+        structuralDirty = true;
+      } else if (ev.kind === 'options') {
+        const rev = Number(p.revision ?? 0);
+        const optsObj = (p.options || {}) as Record<string, unknown>;
+        state.online.room.officialRuleset =
+          p.official_ruleset && typeof p.official_ruleset === 'object'
+            ? (p.official_ruleset as Record<string, unknown>)
+            : null;
+        state.online.room.readyMap = {};
+        state.online.room.mapStatusMap = {};
+        hydrateActiveRoomFromHostOptions(rev, optsObj);
+        void syncGuestMapAndReady(rev, optsObj);
+        structuralDirty = true;
+      } else if (ev.kind === 'choices') {
+        if (state.online.room.isHost) {
+          const from = String(p.from || '');
+          const isObs = Boolean(p.observer);
+          const slot = (p.slot || {}) as Record<string, unknown>;
+          if (from) {
+            if (isObs) {
+              const wasSeated = state.activeRoom.seats.some((s) => s.name === from);
+              state.activeRoom.seats = state.activeRoom.seats.filter((s) => s.name !== from);
+              state.activeRoom.spectatorQueue = state.activeRoom.spectatorQueue.filter((q) => q !== from);
+              if (!state.activeRoom.spectators.some((sp) => sp.name === from)) {
+                state.activeRoom.spectators.push({
+                  id: `spec-${from}`,
+                  name: from,
+                  os: state.online.ladderMap[from]?.os ?? 16.67,
+                  isMe: false,
+                });
+              }
+              state.activeRoom.queue = state.activeRoom.queue.filter((q) => q.name !== from);
+              if (wasSeated) promoteRoomQueue();
+            } else {
+              let seat = state.activeRoom.seats.find((s) => s.name === from);
+              const newlySeated = !seat;
+              if (!seat) {
+                const openSlots = Math.max(
+                  0,
+                  state.activeRoom.maxUsers -
+                    state.activeRoom.seats.length -
+                    Math.max(0, state.activeRoom.closedSeats)
+                );
+                if (openSlots <= 0) {
+                  if (!state.activeRoom.spectators.some((sp) => sp.name === from)) {
+                    state.activeRoom.spectators.push({
+                      id: `spec-${from}`,
+                      name: from,
+                      os: state.online.ladderMap[from]?.os ?? 16.67,
+                      isMe: false,
+                    });
+                  }
+                  if (!state.activeRoom.queue.some((q) => q.name === from)) {
+                    state.activeRoom.queue.push({
+                      id: `q-${from}`,
+                      name: from,
+                      os: state.online.ladderMap[from]?.os ?? 16.67,
+                      isMe: false,
+                    });
+                  }
+                  if (!state.activeRoom.spectatorQueue.includes(from)) {
+                    state.activeRoom.spectatorQueue.push(from);
+                  }
+                  void publishHostOptions(false);
+                  structuralDirty = true;
+                  continue;
+                }
+                state.activeRoom.spectators = state.activeRoom.spectators.filter((sp) => sp.name !== from);
+                state.activeRoom.queue = state.activeRoom.queue.filter((q) => q.name !== from);
+                state.activeRoom.spectatorQueue = state.activeRoom.spectatorQueue.filter((q) => q !== from);
+                const lad = lookupLadderEntry(from);
+                seat = {
+                  id: `human-${from}`,
+                  name: from,
+                  isHost: false,
+                  isMe: false,
+                  isAi: false,
+                  os: lad?.os ?? null,
+                  badge: lad?.badge || '',
+                  team: 0,
+                  country: 'Random',
+                  colorIdx: pickFreeColorIndex(
+                    state.activeRoom.seats.map((s) => s.colorIdx),
+                    getRoomColorPalette().map((c) => ({ index: c.index, hex: c.hex })),
+                    state.activeRoom.seats.length
+                  ),
+                  start: 0,
+                  ready: false,
+                };
+                state.activeRoom.seats.push(seat);
+              }
+              if (slot.country !== undefined || slot.country_random !== undefined) {
+                const nextCountry = countryIndexToLabel(Number(slot.country ?? 0), Boolean(slot.country_random));
+                seat.country = isCountryBannedInRoom(nextCountry) ? 'Random' : nextCountry;
+              }
+              if (
+                newlySeated &&
+                (Boolean(slot.color_random) || slot.color_index === OBSERVER_COLOR_INDEX)
+              ) {
+                seat.colorRandom = false;
+              } else {
+                if (typeof slot.color_index === 'number') {
+                  seat.colorIdx = getLobbyColor(slot.color_index).index;
+                }
+                if (slot.color_random !== undefined) {
+                  seat.colorRandom = Boolean(slot.color_random);
+                }
+              }
+              if (slot.start_position !== undefined) {
+                const startObj = slot.start_position as Record<string, unknown> | string | undefined;
+                seat.start =
+                  startObj && typeof startObj === 'object' && typeof startObj.Position === 'number'
+                    ? startObj.Position + 1
+                    : 0;
+              }
+              const teamObj = slot.team as Record<string, unknown> | string | undefined;
+              if (teamObj && typeof teamObj === 'object' && typeof teamObj.Team === 'number') {
+                seat.team = Math.max(0, Math.min(14, teamObj.Team));
+              }
+            }
+            void publishHostOptions(false);
+            structuralDirty = true;
+          }
+        }
+      } else if (ev.kind === 'ready') {
+        const from = String(p.from || '');
+        const evRev = typeof p.revision === 'number' ? p.revision : null;
+        if (from && (evRev === null || evRev === state.online.room.revision)) {
+          const isReady = Boolean(p.ready);
+          const wasAllReady = areAllRoomHumansReady(state.activeRoom.seats);
+          state.online.room.readyMap[from] = isReady;
+          const seat = state.activeRoom.seats.find(
+            (s) => s.name === from || s.name.toLowerCase() === from.toLowerCase()
+          );
+          if (seat) seat.ready = isReady;
+          if (!isReady) {
+            state.online.room.allReadyNotifiedKey = null;
+          }
+          const myNickLower = (state.online.nickname || state.user.name).toLowerCase();
+          if (
+            state.online.room.inRoom &&
+            isReady &&
+            from.toLowerCase() !== myNickLower &&
+            shouldTriggerAllReadyCue(wasAllReady, state.activeRoom.seats)
+          ) {
+            const sig = computeRoomReadySignature();
+            if (sig !== state.online.room.allReadyNotifiedKey) {
+              state.online.room.allReadyNotifiedKey = sig;
+              triggerLobbyCue(
+                'allReady',
+                L('All Players Ready', '全员已准备就绪', 'Alle Spieler bereit', 'ผู้เล่นพร้อมครบทุกคน', 'Tất cả người chơi đã sẵn sàng'),
+                L(
+                  `Everyone in "${state.online.room.channelName}" is ready`,
+                  `房间「${state.online.room.channelName}」全员已准备`,
+                  `Alle in „${state.online.room.channelName}“ sind bereit`,
+                  `ทุกคนในห้อง "${state.online.room.channelName}" พร้อมแล้ว`,
+                  `Mọi người trong "${state.online.room.channelName}" đã sẵn sàng`
+                )
+              );
+            }
+          }
+          maybeAutoStartQuickMatch();
+          roomLiveDirty = true;
+        }
+      } else if (ev.kind === 'map_status') {
+        const from = String(p.from || '');
+        const evRev = typeof p.revision === 'number' ? p.revision : null;
+        if (from && (evRev === null || evRev === state.online.room.revision)) {
+          state.online.room.mapStatusMap[from] = Number(p.status ?? 0);
+          maybeAutoStartQuickMatch();
+          roomLiveDirty = true;
+        }
+      } else if (ev.kind === 'timing_confirmed') {
+        const matchId = String(p.match_id || '');
+        const pings = Array.isArray(p.pings) ? (p.pings as unknown[]).map((x) => Math.max(0, Number(x) || 0)) : [];
+        if (
+          state.online.resumableMatch &&
+          (!matchId || state.online.resumableMatch.matchId === matchId) &&
+          pings.length > 0
+        ) {
+          state.online.resumableMatch.pings = pings;
+          state.online.resumableMatch.pingsConfirmed = true;
+        }
+      } else if (ev.kind === 'located') {
+        const ch = p.channel as Record<string, unknown> | null | undefined;
+        const who = state.pendingLocateName || L('Commander', '该玩家', 'Kommandant', 'ผู้บัญชาการ', 'Chỉ huy');
+        state.pendingLocateName = null;
+        const chName = ch && typeof ch.name === 'string' && ch.name ? ch.name : null;
+        const label = chName === 'Lob_41_2' ? 'VERA20K Online' : chName;
+        const chatText = label
+          ? L(`${who} is currently in: ${label}`, `${who} 当前位于：${label}`, `${who} befindet sich in: ${label}`, `${who} อยู่ที่: ${label}`, `${who} đang ở: ${label}`)
+          : L(
+              `${who} is offline or not in a channel.`,
+              `${who} 当前不在线或不在任何房间内`,
+              `${who} ist offline oder in keinem Kanal.`,
+              `${who} ออฟไลน์หรือไม่ได้อยู่ในแชนเนล`,
+              `${who} đang ngoại tuyến hoặc không ở trong kênh nào.`
+            );
+        const list =
+          state.chatChannel === 'room' && state.online.room.inRoom
+            ? state.online.room.roomChatLines
+            : state.online.chatLines;
+        list.push({ time: formatTimeFromEpoch(), from: 'System', system: true, text: chatText });
+        chatDirty = true;
+        if (!chName) {
+          showToast(
+            L(
+              'Player is offline or not in a channel.',
+              '该玩家当前不在线或不在任何房间内',
+              'Spieler ist offline oder in keinem Kanal.',
+              'ผู้เล่นออฟไลน์หรือไม่ได้อยู่ในแชนเนล',
+              'Người chơi đang ngoại tuyến hoặc không ở trong kênh nào.'
+            ),
+            'info'
+          );
+        } else {
+          const chKind = Number(ch?.kind ?? 0);
+          if (chKind === 41) {
+            openConfirmModal({
+              title: L('Player Located in Game Room', '已定位玩家所在房间', 'Spieler im Spielraum gefunden', 'พบผู้เล่นในห้องเกม', 'Đã tìm thấy người chơi trong phòng đấu'),
+              message: L(
+                `Player is currently in game room "${chName}". Join this room now?`,
+                `该玩家正在游戏房间「${chName}」中。是否立即加入该房间？`,
+                `Der Spieler befindet sich im Spielraum „${chName}“. Jetzt beitreten?`,
+                `ผู้เล่นอยู่ในห้องเกม "${chName}" ต้องการเข้าร่วมห้องนี้ทันทีหรือไม่?`,
+                `Người chơi đang ở phòng "${chName}". Tham gia phòng này ngay?`
+              ),
+              confirmLabel: L('Join Room', '加入房间', 'Raum beitreten', 'เข้าร่วมห้อง', 'Vào phòng'),
+              cancelLabel: L('Close', '关闭', 'Schließen', 'ปิด', 'Đóng'),
+              openModal,
+              closeModal,
+              onConfirm: () => {
+                void handleDeepLinkAction({
+                  kind: 'join',
+                  roomName: chName,
+                  password: null,
+                  raw: `vera20k://join/${encodeURIComponent(chName)}`,
+                });
+              },
+            });
+          } else {
+            showToast(
+              L(`Player is in channel: ${label}`, `该玩家位于公共频道：${label}`, `Spieler ist im Kanal: ${label}`, `ผู้เล่นอยู่ในแชนเนล: ${label}`, `Người chơi đang ở kênh: ${label}`),
+              'info'
+            );
+          }
+        }
+      } else if (ev.kind === 'map_available') {
+        const rm = state.online.room;
+        if (rm.inRoom && rm.hostOptions) {
+          void syncGuestMapAndReady(rm.revision, rm.hostOptions);
+        }
+      } else if (ev.kind === 'balance') {
+        if (state.online.room.isHost && Array.isArray(p.teams)) {
+          for (const item of p.teams as Record<string, unknown>[]) {
+            const name = String(item.name || '');
+            const team = Number(item.team ?? 0);
+            const seat = state.activeRoom.seats.find((s) => s.name === name);
+            if (seat) seat.team = team;
+          }
+          void publishHostOptions(false);
+          structuralDirty = true;
+        }
+      } else if (ev.kind === 'game_started') {
+        void handleGameStartedEvent(p);
+        structuralDirty = true;
+      } else if (ev.kind === 'relay_renewed') {
+        const mid = String(p.match_id || '');
+        if (mid) state.online.room.activeMatchId = mid;
+        if (
+          state.online.resumableMatch &&
+          (!mid || state.online.resumableMatch.matchId === mid) &&
+          p.relay &&
+          typeof p.relay === 'object'
+        ) {
+          state.online.resumableMatch.gameStarted = {
+            ...state.online.resumableMatch.gameStarted,
+            relay: p.relay,
+          };
+        }
+        const msgText = L(
+          'Online match relay connection resumed ✓',
+          '已恢复在线对局中继连接 ✓',
+          'Relay-Verbindung zum Online-Match wiederhergestellt ✓',
+          'เชื่อมต่อรีเลย์แมตช์ออนไลน์อีกครั้งแล้ว ✓',
+          'Đã khôi phục kết nối relay trận trực tuyến ✓'
+        );
+        state.online.room.roomChatLines.push({
+          time: formatTimeFromEpoch(),
+          from: 'System',
+          system: true,
+          text: msgText,
+        });
+        showToast(msgText, 'success');
+        roomLiveDirty = true;
+        chatDirty = true;
+      } else if (ev.kind === 'start_rejected') {
+        state.online.room.startPending = false;
+        state.online.room.qmAutoStarted = false;
+        const reason = String(p.message || 'Match start was rejected.');
+        triggerLobbyCue(
+          'roomAlert',
+          L('Match Start Rejected', '比赛启动被拒绝', 'Match-Start abgelehnt', 'การเริ่มแมตช์ถูกปฏิเสธ', 'Bắt đầu trận bị từ chối'),
+          reason
+        );
+        showToast(reason, 'warning');
+        roomLiveDirty = true;
+      } else if (ev.kind === 'buddies') {
+        if (Array.isArray(p.names)) {
+          state.online.buddies = new Set((p.names as unknown[]).map((n) => String(n)));
+          structuralDirty = true;
+        }
+      } else if (ev.kind === 'ladder') {
+        if ('season' in p) {
+          const nextSeason = typeof p.season === 'number' ? p.season : null;
+          if (nextSeason !== state.online.ladderSeason) {
+            state.online.ladderSeason = nextSeason;
+            state.online.ladderMap = {};
+            state.online.ladderRequestedNames.clear();
+            state.online.myProfile = null;
+            state.online.myProfileLoadedFor = null;
+            if (isLiveOnline()) {
+              resetLiveUserLadderStats();
+              for (const s of state.activeRoom.seats) {
+                if (!s.isAi) {
+                  s.os = null;
+                  s.badge = '';
+                }
+              }
+            }
+            const incomingNames = new Set<string>();
+            for (const rec of (Array.isArray(p.records) ? p.records : []) as Record<string, unknown>[]) {
+              if (rec?.name) incomingNames.add(String(rec.name).toLowerCase());
+            }
+            for (const hs of (Array.isArray(p.high_scores) ? p.high_scores : []) as Record<string, unknown>[]) {
+              if (hs?.name) incomingNames.add(String(hs.name).toLowerCase());
+            }
+            for (const m of state.online.members) {
+              if (m.name && m.name !== 'matchbot' && !incomingNames.has(m.name.toLowerCase())) {
+                namesToFetch.push(m.name);
+              }
+            }
+            for (const s of state.activeRoom.seats) {
+              if (!s.isAi && s.name && !incomingNames.has(s.name.toLowerCase())) {
+                namesToFetch.push(s.name);
+              }
+            }
+            if (state.online.nickname && !incomingNames.has(state.online.nickname.toLowerCase())) {
+              namesToFetch.push(state.online.nickname);
+            }
+            if (state.subTab === 'profile') {
+              void ensureMyProfileLoaded(true);
+            }
+            structuralDirty = true;
+          }
+        }
+        const syncLadderPlayer = (
+          name: string,
+          next: { os: number; rank: number; wins: number; losses: number; badge: string }
+        ) => {
+          setLadderEntry(name, next);
+          const lower = name.toLowerCase();
+          if (state.online.nickname && lower === state.online.nickname.toLowerCase()) {
+            if (next.os > 0 || next.rank > 0 || next.wins > 0 || next.losses > 0) {
+              state.user.os = next.os;
+              state.user.rank = next.rank;
+              state.user.wins = next.wins;
+              state.user.losses = next.losses;
+            }
+            state.user.badge = next.badge;
+            syncAchievementsNow({ notify: false });
+          }
+          const seat = state.activeRoom.seats.find((s) => !s.isAi && s.name.toLowerCase() === lower);
+          if (seat) {
+            if (next.os > 0 || next.rank > 0) seat.os = next.os;
+            seat.badge = next.badge;
+          }
+          ladderRatingsDirty = true;
+        };
+        const records = Array.isArray(p.records) ? (p.records as Record<string, unknown>[]) : [];
+        for (const rec of records) {
+          const name = String(rec.name || '');
+          if (!name) continue;
+          const os = Number(rec.os ?? rec.points ?? 0);
+          const rank = Number(rec.rank ?? 0);
+          const wins = Number(rec.wins ?? 0);
+          const losses = Number(rec.losses ?? 0);
+          const badge =
+            typeof rec.badge === 'number'
+              ? badgeNameFromIndex(rec.badge, rank, os)
+              : badgeFromOs(os, rank).nameEn;
+          syncLadderPlayer(name, { os, rank, wins, losses, badge });
+        }
+        const highScores = Array.isArray(p.high_scores) ? (p.high_scores as Record<string, unknown>[]) : [];
+        for (const hs of highScores) {
+          const name = String(hs.name || '');
+          if (!name) continue;
+          const prev = lookupLadderEntry(name);
+          const points = Number(hs.points ?? 0);
+          const rank = prev && prev.rank > 0 ? prev.rank : Number(hs.rank ?? 0);
+          const badge = badgeFromWolPoints(points).nameEn;
+          syncLadderPlayer(name, {
+            os: prev?.os ?? 0,
+            rank,
+            wins: prev?.wins ?? 0,
+            losses: prev?.losses ?? 0,
+            badge,
+          });
+        }
+      } else if (ev.kind === 'chat') {
+        const fromObj = (p.from || {}) as Record<string, unknown>;
+        const fromName = String(fromObj.name || 'System');
+        const rawText = String(p.text || '');
+        if (!rawText) continue;
+
+        if (fromName.toLowerCase() === 'matchbot') {
+          const poolMatch = /^Pool\s+(\d+)/i.exec(rawText.trim());
+          if (poolMatch) {
+            state.qm.pool = Number(poolMatch[1]);
+            qmLiveDirty = true;
+          } else if (/^Working$/i.test(rawText.trim())) {
+            state.online.qm.statusLines.push('Matchbot: Searching for an evenly matched opponent…');
+            qmLiveDirty = true;
+          } else if (/^Info\s+/i.test(rawText.trim())) {
+            state.online.qm.statusLines.push(rawText.trim().replace(/^Info\s+/i, ''));
+            if (state.online.qm.statusLines.length > 8) {
+              state.online.qm.statusLines.shift();
+            }
+            qmLiveDirty = true;
+          }
+          const qmPayload = p.quick_match as
+            | {
+                seed: number;
+                host: { name: string; country: number; color: number };
+                guest: { name: string; country: number; color: number };
+              }
+            | undefined;
+          if (qmPayload && qmPayload.host && qmPayload.guest) {
+            void handleQuickMatchPairing(qmPayload);
+            structuralDirty = true;
+          }
+          continue;
+        }
+
+        if (fromName && !isGenericRosterPlaceholder(fromName)) {
+          namesToFetch.push(fromName);
+        }
+        const isPrivate = Boolean(p.private);
+        const isAction = Boolean(p.action);
+        if (
+          isPrivate &&
+          fromName &&
+          fromName.toLowerCase() !== (state.online.nickname || state.user.name).toLowerCase()
+        ) {
+          state.online.lastPageSender = fromName;
+        }
+        if (hasNewReleasePhrase(p.phrases)) {
+          state.engine.skippedEngineVersion = null;
+          void refreshUpdates(false);
+        }
+        const text = isPrivate ? `[PM] ${rawText}` : isAction ? `* ${rawText}` : rawText;
+        const msg: ChatMessage = {
+          time: formatTimeFromEpoch(typeof p.sent_at === 'number' ? p.sent_at : undefined),
+          from: fromName,
+          text,
+        };
+        const isRoomMsg = state.online.room.inRoom && p.visit !== true;
+        const targetList = isRoomMsg ? state.online.room.roomChatLines : state.online.chatLines;
+        targetList.push(msg);
+        if (targetList.length > 250) {
+          targetList.splice(0, targetList.length - 250);
+        }
+        const msgChan: 'lobby' | 'room' = isRoomMsg ? 'room' : 'lobby';
+        const myNick = state.online.nickname || state.user.name;
+        const isMe = Boolean(myNick && fromName.toLowerCase() === myNick.toLowerCase());
+        if (isPrivate && !isMe && fromName) {
+          state.lastPagerName = fromName;
+        }
+        if (!isMe && (!state.chatOpen || state.chatChannel !== msgChan)) {
+          state.chatUnread[msgChan] = true;
+        }
+        chatDirty = true;
+
+        const target = translateTargetCode(state.translateLang);
+        if (!isMe && isWhisperOrMention(rawText, myNick, isPrivate)) {
+          triggerLobbyCue(
+            'whisper',
+            isPrivate
+              ? L(`Whisper from ${fromName}`, `来自 ${fromName} 的私聊`, `Flüsternachricht von ${fromName}`, `ข้อความกระซิบจาก ${fromName}`, `Tin nhắn riêng từ ${fromName}`)
+              : L(`${fromName} mentioned you`, `${fromName} 提到了你`, `${fromName} hat dich erwähnt`, `${fromName} กล่าวถึงคุณ`, `${fromName} đã nhắc đến bạn`),
+            rawText.slice(0, 120)
+          );
+        }
+        if (target && !isMe && rawText.trim().length > 1) {
+          void translateLobbyText(rawText, target)
+            .then((res) => {
+              const sameLang =
+                Boolean(res.source) && res.source!.trim().toLowerCase() === target.toLowerCase();
+              if (!sameLang && res.text && res.text.trim() && res.text.trim() !== rawText.trim()) {
+                msg.translated = res.text.trim();
+                if (state.chatOpen) {
+                  patchChatMessageTranslation(msg);
+                }
+              }
+            })
+            .catch(() => {});
+        }
+      } else if (ev.kind === 'error') {
+        const message = String(p.message || p.error || 'Lobby error');
+        showToast(message, 'warning');
+      }
+    }
+
+    if (namesToFetch.length) requestLadderForNames(namesToFetch);
+    if (structuralDirty) {
+      renderAll();
+    } else if (roomLiveDirty || qmLiveDirty || ladderRatingsDirty || chatDirty) {
+      applyLiveTickDomPatches({
+        roomLiveDirty,
+        qmLiveDirty,
+        ladderRatingsDirty,
+        chatDirty,
+      });
+    }
+  }
+
+  async function ensureMyProfileLoaded(force = false): Promise<void> {
+    if (!isLiveOnline() || !state.online.connected || !state.online.nickname || state.user.isGuest) {
+      return;
+    }
+    const targetName = state.online.nickname;
+    const targetUrl = state.online.lobbyUrl;
+    const cacheKey = `${targetUrl}::${targetName.toLowerCase()}`;
+    if (!force && state.online.myProfileLoading) return;
+    if (!force && state.online.myProfileLoadedFor === cacheKey) return;
+    const reqSeq = ++profileRuntime.myProfileRequestSeq;
+    state.online.myProfileLoading = true;
+    if (state.subTab === 'profile') renderAll();
+    try {
+      const prof = await fetchLobbyPlayerProfile(targetUrl, targetName);
+      if (
+        reqSeq !== profileRuntime.myProfileRequestSeq ||
+        !state.online.connected ||
+        state.user.isGuest ||
+        state.online.nickname !== targetName ||
+        state.online.lobbyUrl !== targetUrl
+      ) {
+        return;
+      }
+      state.online.myProfile = prof;
+      state.online.myProfileLoadedFor = cacheKey;
+      const existingLad = lookupLadderEntry(targetName);
+      if (prof) {
+        const hasExplicitBadge = prof.badge != null || prof.os != null;
+        const badge = hasExplicitBadge
+          ? badgeNameFromIndex(prof.badge, prof.rank, prof.os)
+          : existingLad?.badge || '';
+        state.user.os = typeof prof.os === 'number' ? prof.os : 0;
+        state.user.rank = typeof prof.rank === 'number' ? prof.rank : 0;
+        state.user.wins = prof.wins ?? 0;
+        state.user.losses = prof.losses ?? 0;
+        state.user.badge = badge;
+        if (badge || prof.os != null || (prof.rank ?? 0) > 0) {
+          setLadderEntry(targetName, {
+            os: prof.os ?? existingLad?.os ?? 0,
+            rank: prof.rank ?? existingLad?.rank ?? 0,
+            wins: prof.wins ?? 0,
+            losses: prof.losses ?? 0,
+            badge,
+          });
+        }
+        const mySeat = state.activeRoom.seats.find(
+          (s) => !s.isAi && s.name.toLowerCase() === targetName.toLowerCase()
+        );
+        if (mySeat) {
+          mySeat.badge = badge;
+          mySeat.os = typeof prof.os === 'number' ? prof.os : existingLad?.os ?? null;
+        }
+        syncAchievementsNow({ notify: false });
+      } else if (!existingLad) {
+        resetLiveUserLadderStats();
+      }
+    } catch {
+      if (
+        reqSeq === profileRuntime.myProfileRequestSeq &&
+        state.online.connected &&
+        !state.user.isGuest &&
+        state.online.nickname === targetName &&
+        state.online.lobbyUrl === targetUrl
+      ) {
+        state.online.myProfile = null;
+        state.online.myProfileLoadedFor = cacheKey;
+        if (!lookupLadderEntry(targetName)) {
+          resetLiveUserLadderStats();
+        }
+      }
+    } finally {
+      if (reqSeq === profileRuntime.myProfileRequestSeq) {
+        state.online.myProfileLoading = false;
+        if (state.subTab === 'profile' || state.subTab === 'badges') {
+          renderAll();
+        } else {
+          applyLiveTickDomPatches({ ladderRatingsDirty: true });
+        }
+      }
+    }
+  }
+
+  function applyLobbyStatus(status: SessionStatusEvent): void {
+    const prevNick = state.online.nickname;
+    const prevUrl = state.online.lobbyUrl;
+    const prevAccount = state.online.account;
+    const prevConnected = state.online.connected;
+    const prevPlayerId = state.online.playerId;
+    state.online.connected = status.connected;
+    state.online.streamMode = status.streamMode || (status.connected ? 'ws' : 'offline');
+    if (status.lobbyUrl) state.online.lobbyUrl = status.lobbyUrl;
+    state.online.playerId = status.playerId;
+    state.online.nickname = status.nickname;
+    state.online.account = status.account;
+    state.online.features = status.features || [];
+    state.online.motd = status.motd;
+    state.online.error = status.error;
+
+    if (status.connected && status.nickname) {
+      state.user.name = status.nickname;
+      state.user.isGuest = !status.account;
+      const identityChanged =
+        !prevConnected ||
+        prevPlayerId !== status.playerId ||
+        prevNick !== status.nickname ||
+        prevUrl !== state.online.lobbyUrl ||
+        prevAccount !== status.account;
+      if (identityChanged) {
+        invalidatePendingBotTakeover();
+        if (prevUrl !== state.online.lobbyUrl) {
+          resetOnlineLadderAndProfileState();
+        } else {
+          profileRuntime.myProfileRequestSeq += 1;
+          state.online.myProfile = null;
+          state.online.myProfileLoadedFor = null;
+          state.online.myProfileLoading = false;
+        }
+        if (isLiveOnline()) {
+          resetLiveUserLadderStats();
+        }
+      }
+      if (status.account) {
+        void ensureMyProfileLoaded(false);
+      }
+      const ladderSeed: string[] = [
+        status.nickname,
+        ...Array.from(state.online.pendingLadderNames),
+        ...state.online.members.map((m) => m.name),
+        ...(hasActiveRoom() ? state.activeRoom.seats.filter((s) => !s.isAi).map((s) => s.name) : []),
+      ];
+      for (const m of [...state.online.liveMatches, ...state.online.liveRunning]) {
+        for (const n of m.names || []) {
+          if (n) ladderSeed.push(n);
+        }
+      }
+      state.online.pendingLadderNames.clear();
+      requestLadderForNames(ladderSeed);
+    } else if (!status.connected) {
+      initialSnapshotSeq += 1;
+      state.online.initialSnapshotPending = false;
+      invalidatePendingBotTakeover();
+      state.online.members = [];
+      state.online.buddies.clear();
+      state.online.seenSeqs.clear();
+      resetOnlineLadderAndProfileState();
+      if (isLiveOnline()) {
+        state.user.isGuest = false;
+        resetLiveUserLadderStats();
+        state.online.qm.inQueue = false;
+        clearLiveRoomState();
+        stopQuickMatchSearchTimer();
+      }
+      state.online.liveChannels = [];
+      state.online.liveMatches = [];
+      state.online.liveRunning = [];
+      state.online.resumableMatch = null;
+    }
+    renderAll();
+  }
+
+  function applyLobbySnapshot(snap: LobbySnapshotEvent): void {
+    state.online.initialSnapshotPending = false;
+    state.online.liveChannels = snap.channels || [];
+    state.online.liveMatches = snap.matches || [];
+    state.online.liveRunning = snap.running || [];
+    if (snap.stats) state.online.stats = snap.stats;
+
+    if (state.online.connected) {
+      const visiblePlayerNames: string[] = [];
+      for (const m of [...state.online.liveMatches, ...state.online.liveRunning]) {
+        for (const n of m.names || []) {
+          if (n) visiblePlayerNames.push(n);
+        }
+      }
+      if (visiblePlayerNames.length) {
+        requestLadderForNames(visiblePlayerNames);
+      }
+    }
+
+    if (state.online.connected && !state.online.room.inRoom && state.queuedRunningIds.size > 0) {
+      for (const ch of state.online.liveChannels) {
+        const matchedKey = state.queuedRunningIds.has(ch.id)
+          ? ch.id
+          : state.queuedRunningIds.has(ch.name)
+            ? ch.name
+            : null;
+        if (matchedKey) {
+          state.queuedRunningIds.delete(matchedKey);
+          triggerLobbyCue(
+            'matchFound',
+            L('Queued Room Reopened!', '排队房间已开放！', 'Warteschlangen-Raum wieder offen!', 'ห้องที่ต่อคิวเปิดอีกครั้งแล้ว!', 'Phòng chờ đã mở lại!'),
+            L(`Auto-joining ${ch.name}`, `正在自动加入：${ch.name}`, `Trete ${ch.name} automatisch bei`, `กำลังเข้าร่วมอัตโนมัติ: ${ch.name}`, `Đang tự động vào ${ch.name}`)
+          );
+          showToast(
+            L(
+              `Queued room reopened — joining ${ch.name}…`,
+              `预约的房间已重新开放，正在自动加入：${ch.name}`,
+              `Raum wieder offen — trete ${ch.name} bei…`,
+              `ห้องที่ต่อคิวเปิดอีกครั้ง — กำลังเข้าร่วม ${ch.name}…`,
+              `Phòng chờ đã mở lại — đang vào ${ch.name}…`
+            ),
+            'success'
+          );
+          void joinLobbyRoom(ch.name, '')
+            .then((ev) => applyLobbyEvents(ev))
+            .catch((e) => showToast(String(e), 'warning'));
+          break;
+        }
+      }
+    }
+    renderAll();
+  }
+
+  async function refreshOnlinePublicData(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    const url = state.online.lobbyUrl;
+    const [stats, lb, rem] = await Promise.all([
+      fetchLobbyStats(url).catch(() => null),
+      fetchLobbyLeaderboard(url, state.online.selectedSeason).catch(() => null),
+      fetchRememberedAccount(url).catch(() => null),
+    ]);
+    if (stats) state.online.stats = stats;
+    if (lb) state.online.leaderboard = lb;
+    state.online.remembered = rem;
+    void ensureOnlineMapCatalog(false, true);
+    renderAll();
+  }
+
+  async function ensureOnlineMapCatalog(force = false, silent = false): Promise<void> {
+    if (!isTauriRuntime()) return;
+    if (state.online.catalogLoading) return;
+    if (state.online.catalog && !force) return;
+    if (
+      silent &&
+      !force &&
+      state.online.catalogLastFailedMs > 0 &&
+      Date.now() - state.online.catalogLastFailedMs < ONLINE_CATALOG_RETRY_COOLDOWN_MS
+    ) {
+      return;
+    }
+    if (force) {
+      state.onlinePreviewFailed.clear();
+      state.online.catalogLastFailedMs = 0;
+    }
+    const requestedUrl = state.online.lobbyUrl;
+    state.online.catalogLoading = true;
+    if (!silent) renderAll();
+    try {
+      const cat = await fetchOnlineMapCatalog(requestedUrl, state.engine.veraBin);
+      if (state.online.lobbyUrl !== requestedUrl) return;
+      if (cat) {
+        state.online.catalog = cat;
+        state.online.catalogLastFailedMs = 0;
+      } else {
+        state.online.catalogLastFailedMs = Date.now();
+      }
+    } catch (err) {
+      if (state.online.lobbyUrl === requestedUrl) {
+        state.online.catalogLastFailedMs = Date.now();
+      }
+      if (!silent) {
+        showToast(
+          L(
+            `Online map library error: ${String(err)}`,
+            `在线地图库错误：${String(err)}`,
+            `Fehler in der Online-Kartenbibliothek: ${String(err)}`,
+            `ข้อผิดพลาดคลังแผนที่ออนไลน์: ${String(err)}`,
+            `Lỗi thư viện bản đồ trực tuyến: ${String(err)}`
+          ),
+          'warning'
+        );
+      }
+    } finally {
+      state.online.catalogLoading = false;
+      renderAll();
+    }
+  }
+
+  async function performSignIn(
+    req: Partial<LobbySignInRequest> & { mode: 'guest' | 'password' | 'remembered' }
+  ): Promise<string | null> {
+    if (!isTauriRuntime()) {
+      showToast(
+        L(
+          'VERA 20000 Online sign-in requires the native desktop app',
+          'VERA 20000 Online 登录需要在原生桌面端应用中使用',
+          'Die Anmeldung bei VERA 20000 Online erfordert die native Desktop-App',
+          'การลงชื่อเข้าใช้ VERA 20000 Online ต้องใช้แอปเดสก์ท็อป',
+          'Đăng nhập VERA 20000 Online yêu cầu ứng dụng máy tính'
+        ),
+        'info'
+      );
+      return L('Requires native desktop app', '需要原生桌面端应用', 'Erfordert die native Desktop-App', 'ต้องใช้แอปเดสก์ท็อป', 'Yêu cầu ứng dụng máy tính');
+    }
+    state.online.signInBusy = true;
+    renderChrome();
+    try {
+      const activeModTitle =
+        state.localMods?.mods.find((m) => m.folder === state.user.activeMod)?.title ||
+        state.user.activeMod;
+      const pkgVer =
+        state.engine.liveProbeJson?.build_identity?.package_version ||
+        state.engine.versionStr?.split(':')[0] ||
+        null;
+      const agreementBuild =
+        state.engine.liveProbeJson?.version || state.engine.versionStr || null;
+      const status = await signInLobby({
+        ...req,
+        lobbyUrl: state.online.lobbyUrl,
+        veraVersion: pkgVer,
+        veraBuild: agreementBuild,
+        uiLang: state.lang,
+        veraChanges: buildVeraChangesJson(state.engine.liveProbeJson, activeModTitle),
+      });
+      state.online.maintenanceMessage = null;
+      state.online.upgradeRequiredMessage = null;
+      state.online.chatLines = [];
+      const now = formatTimeFromEpoch();
+      state.online.chatLines.push({
+        time: now,
+        from: 'System',
+        system: true,
+        text: L(
+          `Connected to ${lobbyHostLabel()} (Public channel: VERA20K Online · ${status.nickname || ''})`,
+          `已连接 ${lobbyHostLabel()}（公共频道：VERA20K Online · ${status.nickname || ''}）`,
+          `Verbunden mit ${lobbyHostLabel()} (Öffentlicher Kanal: VERA20K Online · ${status.nickname || ''})`,
+          `เชื่อมต่อ ${lobbyHostLabel()} แล้ว (แชนเนลสาธารณะ: VERA20K Online · ${status.nickname || ''})`,
+          `Đã kết nối ${lobbyHostLabel()} (Kênh chung: VERA20K Online · ${status.nickname || ''})`
+        ),
+      });
+      if (status.motd) {
+        state.online.chatLines.push({
+          time: now,
+          from: 'System',
+          system: true,
+          text: `MOTD: ${status.motd}`,
+        });
+      }
+      const snapshotSeq = ++initialSnapshotSeq;
+      state.online.initialSnapshotPending = true;
+      applyLobbyStatus(status);
+      void persistConfig();
+      void fetchRememberedAccount(state.online.lobbyUrl)
+        .then((r) => {
+          state.online.remembered = r;
+        })
+        .catch(() => {});
+      void refreshLobbySnapshot()
+        .then((snap) => {
+          if (snapshotSeq !== initialSnapshotSeq || !state.online.connected) return;
+          applyLobbySnapshot(snap);
+        })
+        .catch(() => {
+          if (snapshotSeq !== initialSnapshotSeq) return;
+          state.online.initialSnapshotPending = false;
+          renderAll();
+        });
+      if (!state.online.catalog) {
+        state.online.catalogLastFailedMs = 0;
+        void ensureOnlineMapCatalog(false, true);
+      }
+      showToast(
+        L(
+          `Connected to VERA 20000 Online as ${status.nickname || ''}`,
+          `已登录 VERA 20000 Online：${status.nickname || ''}`,
+          `Bei VERA 20000 Online angemeldet als ${status.nickname || ''}`,
+          `เชื่อมต่อ VERA 20000 Online ในชื่อ ${status.nickname || ''}`,
+          `Đã đăng nhập VERA 20000 Online với tên ${status.nickname || ''}`
+        ),
+        'success'
+      );
+      if (state.pendingDeepLink) {
+        const dl = state.pendingDeepLink;
+        state.pendingDeepLink = null;
+        state.pendingHostMap = null;
+        setTimeout(() => {
+          void handleDeepLinkAction(dl, true);
+        }, 0);
+      } else if (state.pendingHostMap) {
+        const hostDraft = state.pendingHostMap;
+        state.pendingHostMap = null;
+        setTimeout(() => {
+          openCreateRoomModal({ preselectedMap: hostDraft });
+        }, 0);
+      }
+      return null;
+    } catch (err) {
+      const msg = String(err);
+      const kind = classifyLobbyError(msg);
+      if (kind === 'upgrade_required') {
+        state.online.upgradeRequiredMessage = msg;
+        state.engine.skippedEngineVersion = null;
+        void refreshUpdates(false);
+      } else if (kind === 'maintenance') {
+        state.online.maintenanceMessage = msg;
+      }
+      showToast(msg, 'warning');
+      return msg;
+    } finally {
+      state.online.signInBusy = false;
+      renderAll();
+    }
+  }
+
+  function clearLocalOnlineSessionState(): void {
+    initialSnapshotSeq += 1;
+    state.online.initialSnapshotPending = false;
+    invalidatePendingBotTakeover();
+    state.online.connected = false;
+    state.online.streamMode = 'offline';
+    state.online.playerId = null;
+    state.online.nickname = null;
+    state.online.account = false;
+    state.online.motd = null;
+    state.online.members = [];
+    state.online.buddies.clear();
+    state.online.seenSeqs.clear();
+    resetOnlineLadderAndProfileState();
+    state.user.isGuest = false;
+    resetLiveUserLadderStats();
+    clearLiveRoomState();
+    state.online.chatLines = [];
+    state.online.liveChannels = [];
+    state.online.liveMatches = [];
+    state.online.liveRunning = [];
+    state.online.resumableMatch = null;
+    state.online.lastPageSender = null;
+    state.online.qm.inQueue = false;
+    stopQuickMatchSearchTimer();
+    state.pendingHostMap = null;
+    state.pendingDeepLink = null;
+  }
+
+  async function performSignOut(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    try {
+      await signOutLobby();
+    } catch {
+      // ignore
+    }
+    clearLocalOnlineSessionState();
+    showToast(L('Signed out of VERA 20000 Online', '已退出 VERA 20000 Online', 'Von VERA 20000 Online abgemeldet', 'ออกจากระบบ VERA 20000 Online แล้ว', 'Đã đăng xuất VERA 20000 Online'), 'info');
+    renderAll();
+    void refreshOnlinePublicData();
+  }
+
+  async function triggerRealWatchMatch(matchId: string): Promise<void> {
+    if (!isTauriRuntime()) {
+      showToast(
+        L(
+          'Live relay watch requires the native Tauri desktop app',
+          '直播中继观战需要桌面客户端',
+          'Live-Relay-Zuschauen erfordert die Desktop-App',
+          'การชมสดผ่านรีเลย์ต้องใช้แอปเดสก์ท็อป',
+          'Xem trực tiếp qua relay yêu cầu ứng dụng máy tính'
+        ),
+        'info'
+      );
+      return;
+    }
+    if (watchLaunchPending || state.engine.running) {
+      showToast(
+        L(
+          'VERA20k is already running — close the active game before watching another match',
+          'VERA20k 正在运行 — 请先关闭当前对局再观战其他比赛',
+          'VERA20k läuft bereits — schließe das aktive Spiel, bevor du ein anderes Match ansiehst',
+          'VERA20k กำลังทำงานอยู่ — ปิดเกมที่เปิดอยู่ก่อนรับชมแมตช์อื่น',
+          'VERA20k đang chạy — hãy đóng trận hiện tại trước khi xem trận khác'
+        ),
+        'warning'
+      );
+      return;
+    }
+    if (!state.online.connected) {
+      openOnlineAuthModal();
+      return;
+    }
+    if (!state.engine.veraBin || !state.engine.ra2Dir) {
+      showToast(
+        L(
+          'Configure your VERA20k executable and Retail YR folder first',
+          '请先在设置中配置 VERA20k 可执行文件与红警2路径',
+          'Bitte zuerst VERA20k-Programmdatei und Original-YR-Ordner konfigurieren',
+          'กรุณาตั้งค่าไฟล์โปรแกรม VERA20k และโฟลเดอร์เกม YR ก่อน',
+          'Hãy cấu hình tệp VERA20k và thư mục YR gốc trước'
+        ),
+        'warning'
+      );
+      openAccountModal();
+      return;
+    }
+    watchLaunchPending = true;
+    try {
+      showToast(
+        L(
+          'Acquiring watch ticket & launching VERA20k…',
+          '正在获取观战票据并启动 VERA20k…',
+          'Zuschauerticket wird abgerufen & VERA20k gestartet…',
+          'กำลังรับตั๋วชมสดและเปิด VERA20k…',
+          'Đang lấy vé xem trực tiếp & khởi chạy VERA20k…'
+        ),
+        'info'
+      );
+      const res = await watchLiveMatch(
+        state.engine.veraBin,
+        state.engine.ra2Dir,
+        matchId,
+        state.user.activeMod
+      );
+      showToast(
+        L(
+          `Live relay watch launched (PID ${res.pid})`,
+          `观战流已启动 (PID ${res.pid})`,
+          `Live-Zuschauerstream gestartet (PID ${res.pid})`,
+          `เปิดสตรีมชมสดแล้ว (PID ${res.pid})`,
+          `Đã mở luồng xem trực tiếp (PID ${res.pid})`
+        ),
+        'success'
+      );
+    } catch (err) {
+      showToast(String(err), 'warning');
+    } finally {
+      watchLaunchPending = false;
+    }
+  }
+
+  return {
+    requestLadderForNames,
+    buildHostOptionsPayload,
+    ensureHostMapProbed,
+    publishHostOptions,
+    sendGuestChoice,
+    syncGuestMapAndReady,
+    hydrateActiveRoomFromHostOptions,
+    resolveRoomRandomPicksBeforeStart,
+    startOnlineRoomMatch,
+    handleGameStartedEvent,
+    triggerResumeOnlineMatch,
+    getOfficialQuickMatchMaps,
+    applyResolvedQuickMatchSetup,
+    maybeAutoStartQuickMatch,
+    handleQuickMatchPairing,
+    applyLobbyEvents,
+    ensureMyProfileLoaded,
+    applyLobbyStatus,
+    applyLobbySnapshot,
+    refreshOnlinePublicData,
+    ensureOnlineMapCatalog,
+    performSignIn,
+    clearLocalOnlineSessionState,
+    performSignOut,
+    triggerRealWatchMatch,
+  };
+}

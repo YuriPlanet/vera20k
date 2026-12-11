@@ -5,7 +5,7 @@ pub(crate) use vera20k_app_match::app::match_runtime::audio_pump::movie_owns_the
 pub(crate) use vera20k_app_match::app::match_runtime::{
     beacons, deferred_effects, eva_producers, hud_message, narrative_sync, network_match,
     network_quality, scenario_exit, scenario_pause, session, sim_host, sim_tick, sound_dispatch,
-    startup,
+    startup, tactical_queries,
 };
 
 mod frame_effects;
@@ -15,11 +15,10 @@ pub(crate) mod network_match_driver;
 pub(crate) use vera20k_app_leaf::app::match_runtime::{frame_pacer, redraw_gate};
 pub(crate) mod sim_tick_driver;
 pub(crate) mod state;
-mod super_selection;
+pub(crate) use vera20k_app_input::app::match_runtime::{super_selection, watching};
 
 pub(crate) mod restore;
 pub(crate) mod stage_result;
-pub(crate) mod watching;
 
 #[cfg(feature = "telemetry-dashboard")]
 pub use vera20k_app_leaf::app::match_runtime::telemetry;

@@ -694,6 +694,27 @@ mod lifecycle_hash_tests {
     }
 
     #[test]
+    fn phobos_warhead_animation_runtime_changes_state_hash() {
+        let mut sim = Simulation::new();
+        let before = sim.state_hash();
+        let warhead = sim.interner.intern("WH");
+        assert!(sim.warhead_anim_runtime.interval_allows(warhead, 2));
+        assert_ne!(before, sim.state_hash());
+    }
+
+    #[test]
+    fn phobos_techno_warhead_animation_interval_changes_state_hash() {
+        assert_entity_mutation_changes_hash(|entity| {
+            assert!(
+                entity
+                    .seldom
+                    .wh_anim_remaining_creation_interval
+                    .interval_allows(3)
+            );
+        });
+    }
+
+    #[test]
     fn custom_foundation_geometry_changes_state_hash_despite_equal_names() {
         let _ares = crate::rules::ares_switch::read_ares_way(true);
         let rows = crate::rules::foundation::custom_tests::native_rows();
