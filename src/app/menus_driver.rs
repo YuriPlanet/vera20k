@@ -236,11 +236,13 @@ pub(crate) fn in_game_pointer(
         InGameMenuState::Diplomacy => {
             let mode = match_state.session_mode();
             let taunts_on = frontend.multiplayer_shell_runtime.taunts_on(mode);
-            let skirmish_map =
-                crate::app::frontend::skirmish_shell_render::skirmish_selected_map_name(
-                    frontend, maps,
-                )
-                .map(str::to_owned);
+            let skirmish_map = (!mode.execution_topology().is_lockstep())
+                .then(|| {
+                    crate::app::frontend::skirmish_shell_render::skirmish_selected_map_name(
+                        frontend, maps,
+                    )
+                })
+                .flatten();
             let effect = crate::app::input::diplomacy::pointer(
                 platform,
                 renderer,
@@ -259,7 +261,7 @@ pub(crate) fn in_game_pointer(
                 audio,
                 settings,
                 taunts_on,
-                skirmish_map.as_deref(),
+                skirmish_map,
                 down,
             );
             if let Some(next_taunts) = effect.set_taunts {
@@ -1426,6 +1428,68 @@ fn apply_saved_game_effects(state: &mut AppState, effects: Vec<SavedGameEffect>)
                     &state.strings,
                     result_msg.as_ref().map(|()| ()).map_err(String::as_str),
                 );
+            }
+            SavedGameEffect::ConvertSaveGame {
+                source,
+                description,
+                target_path,
+            } => {
+                let result = state.persistence.repository.migrate_to_slot(
+                    &source,
+                    &description.display_text(),
+                    target_path.as_deref(),
+                );
+                let rules = active_rules(
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let follow = crate::app::shell_saved_games::report_convert_save_result(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.screen,
+                    &state.shell_layout,
+                    state.match_state.session_mode(),
+                    &state.match_state.campaign_names,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    &mut state.saved_games,
+                    &mut state.match_state.menus,
+                    &state.persistence.repository,
+                    rules,
+                    &state.strings,
+                    &state.settings,
+                    &source,
+                    result,
+                );
+                apply_saved_game_effects(state, follow);
+            }
+            SavedGameEffect::DeleteSaveGame { file_name } => {
+                let result = state.persistence.repository.delete(&file_name);
+                let rules = active_rules(
+                    RulesSource::of(state.frontend.shell_route, &state.frontend.screen),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                );
+                let follow = crate::app::shell_saved_games::report_delete_save_result(
+                    &state.platform,
+                    &state.renderer,
+                    &state.frontend.screen,
+                    &state.shell_layout,
+                    state.match_state.session_mode(),
+                    &state.match_state.campaign_names,
+                    &state.match_state.sim_runtime,
+                    &state.match_state.match_presentation,
+                    &mut state.saved_games,
+                    &mut state.match_state.menus,
+                    &state.persistence.repository,
+                    rules,
+                    &state.strings,
+                    &state.settings,
+                    &file_name,
+                    result,
+                );
+                apply_saved_game_effects(state, follow);
             }
             SavedGameEffect::RequestLoad(path) => {
                 crate::app::persistence::commands::request_saved_game_load(

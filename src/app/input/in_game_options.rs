@@ -49,6 +49,7 @@ pub fn apply_in_game_speed(
                 .is_none()
         {
             log::warn!(
+                target: "vera20k::app::persistence::commands",
                 "In-game Options could not queue GameSpeed={} for the local house",
                 options.game_speed
             );

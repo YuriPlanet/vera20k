@@ -45,6 +45,14 @@ pub enum SavedGameEffect {
         path: Option<PathBuf>,
         description: SeedDescription,
     },
+    ConvertSaveGame {
+        source: PathBuf,
+        description: SeedDescription,
+        target_path: Option<PathBuf>,
+    },
+    DeleteSaveGame {
+        file_name: PathBuf,
+    },
     RequestLoad(PathBuf),
 }
 
@@ -452,7 +460,9 @@ pub fn report_save_game_result(
     }
 }
 
-fn finish_saved_game_write(
+/// Apply the result of a host save conversion (`SaveRepository::migrate_to_slot`),
+/// returning to the Load list with the migrated file selected or showing an error prompt.
+pub fn report_convert_save_result(
     platform: &PlatformState,
     renderer: &RendererState,
     screen: &GameScreen,
@@ -467,6 +477,129 @@ fn finish_saved_game_write(
     rules: Option<&RuleSet>,
     strings: &Strings,
     settings: &RetailOptionsProfile,
+    source: &Path,
+    result: Result<PathBuf, crate::sim::snapshot::repository::SaveMigrationError>,
+) -> Vec<SavedGameEffect> {
+    let mut effects = Vec::new();
+    match result {
+        Ok(output) => return_to_saved_game_list(
+            platform,
+            renderer,
+            screen,
+            shell_layout,
+            session_mode,
+            campaign_names,
+            sim_runtime,
+            presentation,
+            saved_games,
+            menus,
+            repository,
+            rules,
+            strings,
+            settings,
+            output,
+            &mut effects,
+        ),
+        Err(error) => {
+            log::warn!("Convert save {}: {error}", source.display());
+            show_saved_game_prompt(
+                screen,
+                saved_games,
+                menus,
+                strings,
+                SavedSeedPromptPurpose::Error,
+                crate::i18n::tr(error.message_key()),
+                false,
+            );
+        }
+    }
+    effects
+}
+
+/// Apply the result of a host save deletion (`SaveRepository::delete`),
+/// removing the row (and closing the browser if empty) or showing an error prompt.
+pub fn report_delete_save_result(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    screen: &GameScreen,
+    shell_layout: &ShellLayout,
+    session_mode: SessionMode,
+    campaign_names: &CampaignScenarioNames,
+    sim_runtime: &SimHost,
+    presentation: &MatchPresentationState,
+    saved_games: &mut SavedGamesPage,
+    menus: &mut MatchMenusState,
+    repository: &SaveRepository,
+    rules: Option<&RuleSet>,
+    strings: &Strings,
+    settings: &RetailOptionsProfile,
+    file_name: &PathBuf,
+    result: std::io::Result<()>,
+) -> Vec<SavedGameEffect> {
+    let mut effects = Vec::new();
+    if let Err(error) = result {
+        log::warn!("Delete browser: {}: {error}", file_name.display());
+        if *screen == GameScreen::MainMenu && error.kind() != std::io::ErrorKind::NotFound {
+            let label = strings.label("GUI:Delete", "Delete");
+            show_saved_game_prompt(
+                screen,
+                saved_games,
+                menus,
+                strings,
+                SavedSeedPromptPurpose::Error,
+                format!("{label}\n\n{error}"),
+                false,
+            );
+            return effects;
+        }
+    }
+    let mode = active_browser(screen, saved_games, menus)
+        .map_or(SavedSeedMode::Delete, |browser| browser.mode);
+    let rows = browser_rows(
+        platform,
+        renderer,
+        screen,
+        shell_layout,
+        sim_runtime,
+        presentation,
+        menus,
+        rules,
+        settings,
+        mode,
+    );
+    if *screen == GameScreen::MainMenu {
+        saved_games.remove_save(file_name, rows);
+    } else if let Some(browser) = menus.saved_game_browser_mut() {
+        browser.remove_entry(file_name, rows);
+    }
+    let empty = active_browser(screen, saved_games, menus)
+        .is_some_and(|browser| browser.entries.is_empty());
+    if empty {
+        close_saved_game_browser_into(
+            platform,
+            renderer,
+            screen,
+            shell_layout,
+            session_mode,
+            campaign_names,
+            sim_runtime,
+            presentation,
+            saved_games,
+            menus,
+            repository,
+            rules,
+            strings,
+            settings,
+            &mut effects,
+        );
+    }
+    effects
+}
+
+fn finish_saved_game_write(
+    screen: &GameScreen,
+    saved_games: &SavedGamesPage,
+    menus: &MatchMenusState,
     path: Option<PathBuf>,
     description: SeedDescription,
     effects: &mut Vec<SavedGameEffect>,
@@ -475,38 +608,11 @@ fn finish_saved_game_write(
         .and_then(|b| b.conversion_source())
         .cloned()
     {
-        match repository.migrate_to_slot(&source, &description.display_text(), path.as_deref()) {
-            Ok(output) => return_to_saved_game_list(
-                platform,
-                renderer,
-                screen,
-                shell_layout,
-                session_mode,
-                campaign_names,
-                sim_runtime,
-                presentation,
-                saved_games,
-                menus,
-                repository,
-                rules,
-                strings,
-                settings,
-                output,
-                effects,
-            ),
-            Err(error) => {
-                log::warn!("Convert save {}: {error}", source.display());
-                show_saved_game_prompt(
-                    screen,
-                    saved_games,
-                    menus,
-                    strings,
-                    SavedSeedPromptPurpose::Error,
-                    crate::i18n::tr(error.message_key()),
-                    false,
-                );
-            }
-        }
+        effects.push(SavedGameEffect::ConvertSaveGame {
+            source,
+            description,
+            target_path: path,
+        });
         return;
     }
     effects.push(SavedGameEffect::WriteSaveGame { path, description });
@@ -569,81 +675,15 @@ fn resolve_saved_game_prompt(
             file_name,
             description,
         } if affirmative => finish_saved_game_write(
-            platform,
-            renderer,
             screen,
-            shell_layout,
-            session_mode,
-            campaign_names,
-            sim_runtime,
-            presentation,
             saved_games,
             menus,
-            repository,
-            rules,
-            strings,
-            settings,
             Some(file_name),
             description,
             effects,
         ),
         SavedSeedPromptPurpose::Delete { file_name } if affirmative => {
-            if let Err(error) = repository.delete(&file_name) {
-                log::warn!("Delete browser: {}: {error}", file_name.display());
-                if *screen == GameScreen::MainMenu && error.kind() != std::io::ErrorKind::NotFound {
-                    let label = strings.label("GUI:Delete", "Delete");
-                    show_saved_game_prompt(
-                        screen,
-                        saved_games,
-                        menus,
-                        strings,
-                        SavedSeedPromptPurpose::Error,
-                        format!("{label}\n\n{error}"),
-                        false,
-                    );
-                    return;
-                }
-            }
-            let mode = active_browser(screen, saved_games, menus)
-                .map_or(SavedSeedMode::Delete, |browser| browser.mode);
-            let rows = browser_rows(
-                platform,
-                renderer,
-                screen,
-                shell_layout,
-                sim_runtime,
-                presentation,
-                menus,
-                rules,
-                settings,
-                mode,
-            );
-            if *screen == GameScreen::MainMenu {
-                saved_games.remove_save(&file_name, rows);
-            } else if let Some(browser) = menus.saved_game_browser_mut() {
-                browser.remove_entry(&file_name, rows);
-            }
-            let empty = active_browser(screen, saved_games, menus)
-                .is_some_and(|browser| browser.entries.is_empty());
-            if empty {
-                close_saved_game_browser_into(
-                    platform,
-                    renderer,
-                    screen,
-                    shell_layout,
-                    session_mode,
-                    campaign_names,
-                    sim_runtime,
-                    presentation,
-                    saved_games,
-                    menus,
-                    repository,
-                    rules,
-                    strings,
-                    settings,
-                    effects,
-                );
-            }
+            effects.push(SavedGameEffect::DeleteSaveGame { file_name });
         }
         _ => {}
     }
@@ -721,20 +761,9 @@ fn apply_saved_game_outcome(
                 );
             } else {
                 finish_saved_game_write(
-                    platform,
-                    renderer,
                     screen,
-                    shell_layout,
-                    session_mode,
-                    campaign_names,
-                    sim_runtime,
-                    presentation,
                     saved_games,
                     menus,
-                    repository,
-                    rules,
-                    strings,
-                    settings,
                     None,
                     description,
                     effects,

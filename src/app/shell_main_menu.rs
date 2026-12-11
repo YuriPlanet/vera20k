@@ -2750,7 +2750,7 @@ impl App {
                     .single_player_shell_state
                     .load_saved_game_enabled =>
             {
-                let results = Self::open_load_saved_game_page(
+                let sounds = Self::open_load_saved_game_page(
                     &state.renderer,
                     &mut state.shell_art,
                     &mut state.frontend,
@@ -2763,13 +2763,6 @@ impl App {
                     &state.persistence.repository,
                     &mut state.saved_games,
                 );
-                let mut sounds = UiSounds::default();
-                for result in results {
-                    if let crate::ui::shell::saved_file_input::BrowserInputResult::Cue(cue) = result
-                    {
-                        sounds.push(UiSound::from(cue));
-                    }
-                }
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         crate::app::shell_rules::RulesSource::of(

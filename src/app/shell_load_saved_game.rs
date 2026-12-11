@@ -20,6 +20,7 @@ use crate::app::renderer_state::RendererState;
 use crate::app::saved_games_page::SavedGamesPage;
 use crate::app::shell_route::ShellRoute;
 use crate::app::strings::Strings;
+use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::render::gpu::GpuContext;
 use crate::ui::game_screen::GameScreen;
 use crate::ui::shell::controller::DialogController;
@@ -28,10 +29,9 @@ use crate::ui::shell::saved_games::LOAD_SAVED_GAME_PAGE;
 use crate::ui::skirmish_shell::{SavedSeedBrowserState, SavedSeedMode};
 
 impl App {
-    /// State 9: `0x00558F2E` creates `0xB7` with the rows `0x005596A0`
-    /// scanned, and `0x00558FC8..0x00558FE5` enables Load from the row count.
-    /// Returns what the first pointer message asks of the saved-game loop,
-    /// for the caller to apply.
+    /// State 9: creates the Load Saved Game page with scanned rows and enables
+    /// Load from the row count. Returns the UI cues emitted by the opening hover
+    /// pass for the caller to play.
     #[must_use]
     pub(super) fn open_load_saved_game_page(
         renderer: &RendererState,
@@ -45,7 +45,7 @@ impl App {
         settings: &RetailOptionsProfile,
         repository: &SaveRepository,
         saved_games: &mut SavedGamesPage,
-    ) -> Vec<BrowserInputResult<PathBuf>> {
+    ) -> UiSounds {
         Self::destroy_current_shell_dialog(frontend, dialogs);
         // The error message box paints from the skirmish chrome atlas.
         let _ = Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
@@ -61,7 +61,8 @@ impl App {
             None,
         );
         saved_games.show_rows(browser);
-        // The status help is the cursor's from the first frame.
+        // The status help is the cursor's from the first frame; hover over a
+        // fresh browser emits cues only.
         let results = Self::load_saved_game_pointer(
             &renderer.gpu,
             shell_layout,
@@ -69,9 +70,19 @@ impl App {
             saved_games,
             None,
         );
+        let mut sounds = UiSounds::default();
+        for result in results {
+            match result {
+                BrowserInputResult::Cue(cue) => sounds.push(UiSound::from(cue)),
+                _ => debug_assert!(
+                    false,
+                    "opening hover over Load Saved Game emitted non-cue result"
+                ),
+            }
+        }
         let dialog = LOAD_SAVED_GAME_PAGE.dialog;
         Self::show_shell_page(frontend, dialogs, ShellRoute::LoadSavedGame, dialog);
-        results
+        sounds
     }
 
     /// Back's teardown has run: state 9 returns false and state 1 recreates
