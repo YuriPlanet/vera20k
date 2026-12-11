@@ -1013,7 +1013,6 @@ impl ObjectType {
 
     /// Phobos `InfantryTypeExt::InfantryAutoDeploy`, unset when the key is
     /// absent.
-    #[cfg(feature = "phobos")]
     pub const fn infantry_auto_deploy(&self) -> Option<bool> {
         self.infantry_auto_deploy
     }

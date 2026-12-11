@@ -789,7 +789,6 @@ impl Simulation {
         // Phobos `InfantryAutoDeploy`: the hook at `0x00522373`
         // (`InfantryClass_ApproachTarget_InfantryAutoDeploy`) turns the Foot
         // body's return into a jump to the deploy arm at `0x00522378`.
-        #[cfg(feature = "phobos")]
         if self
             .substrate
             .entities
@@ -814,7 +813,7 @@ impl Simulation {
                 &mut self.lifecycle_test_events,
                 &mut self.sound_events,
                 &self.active_wave_links,
-                &self.team_script_vm,
+                &*self.team_script_vm,
                 &self.houses,
                 &self.map,
                 &self.power_states,
@@ -1197,7 +1196,6 @@ pub(crate) fn approach_target_is_noop(
     let Some(object) = interner.object_type(actor.type_ref(), rules) else {
         return true;
     };
-    #[cfg(feature = "phobos")]
     if actor.category() == EntityCategory::Infantry && rules.infantry_auto_deploy_for(object) {
         return false;
     }
@@ -2822,7 +2820,6 @@ fn plan_foot_approach_readonly(
     {
         return None;
     }
-    #[cfg(feature = "phobos")]
     if actor.category() == EntityCategory::Infantry && rules.infantry_auto_deploy_for(object) {
         return None;
     }
@@ -3351,7 +3348,6 @@ pub(crate) fn answer_batched_approaches(
         {
             continue;
         }
-        #[cfg(feature = "phobos")]
         if cat == EntityCategory::Infantry && rules.infantry_auto_deploy_for(object) {
             continue;
         }

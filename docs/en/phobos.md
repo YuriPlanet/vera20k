@@ -30,6 +30,7 @@ match reach the same answer from the same rules, mode and map
 - [Custom pip sizes and frames](phobos-pip-scale.md)
 - [Warhead self-damage](phobos-allow-damage-on-self.md)
 - [Type select for buildings](phobos-building-type-selectable.md)
+- [Infantry auto deploy](phobos-infantry-auto-deploy.md)
 
 The rest is not ported yet, so no build has it. Its code is still behind
 `cfg(feature = "phobos")`, which is no Cargo feature any more; each piece moves into every build

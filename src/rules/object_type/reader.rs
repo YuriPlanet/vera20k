@@ -1175,9 +1175,8 @@ impl ObjectType {
             deploy_fire_weapon: section.read_int("DeployFireWeapon", 1),
             // Phobos holds this in InfantryTypeExt, so only an
             // `[InfantryTypes]` section carries it.
-            #[cfg(feature = "phobos")]
             infantry_auto_deploy: if category == ObjectCategory::Infantry {
-                section.read_phobos_nullable_bool("InfantryAutoDeploy", None)
+                phobos_read(|| section.read_phobos_nullable_bool("InfantryAutoDeploy", None))
             } else {
                 None
             },

@@ -857,10 +857,12 @@ pub fn launch_super_weapon_at_cell(
 }
 
 /// Queue a superweapon click optionally scoped to a specific provider building
-/// (`SuperWeaponPerBuilding=yes`), falling back to native `LaunchSuperWeapon`
-/// whenever no building was selected or the superweapon uses a single shared
-/// house timer. Paid source/final clicks use explicit extension commands; stock
-/// commands and native capture payloads are unchanged.
+/// (`SuperWeaponPerBuilding=yes`). The click names its building (VERA's 0x35)
+/// while the house has more than one building charging the superweapon; with
+/// one, with no building selected, or with a single shared house timer it is
+/// the native `LaunchSuperWeapon` (SPECIAL_PLACE, 0x12). Paid source/final
+/// clicks use explicit extension commands; stock commands and native capture
+/// payloads are unchanged.
 pub fn queue_super_weapon_click_from_building(
     sim_runtime: &mut SimHost,
     match_diagnostics: &MatchDiagnosticsState,
@@ -920,10 +922,12 @@ fn super_weapon_click_command(
             target_ry: cell.1,
         }
     } else if let Some(building_id) = source_building_id.filter(|_| {
+        // One building's shot is the stock SPECIAL_PLACE's (0x12); with more,
+        // the click names its building (0x35).
         sim.super_weapons()
             .get(&owner_id)
             .and_then(|supers| supers.get(&sw_type_id))
-            .is_some_and(|inst| inst.charge_owner().is_some())
+            .is_some_and(|inst| inst.launch_names_its_building())
     }) {
         let effective_owner = if sim.session().has_custom_control_grants() {
             sim.control_projection()
@@ -1991,3 +1995,7 @@ mod paid_superweapon_tests;
 #[cfg(all(test, tests_app_input_a_c))]
 #[path = "force_shield_target_tests.rs"]
 mod force_shield_target_tests;
+
+#[cfg(all(test, tests_app_input_a_c))]
+#[path = "per_building_click_tests.rs"]
+mod per_building_click_tests;

@@ -381,6 +381,77 @@ fn a_self_damaging_trigger_chain_stops_at_its_depth_cap() {
     assert_eq!(scene.sim().ext_modules().status()[0].1, None);
 }
 
+/// A trigger whose actions are all `Module` deliveries runs nothing at
+/// once, so it cannot extend a chain: inside one, its firing neither counts
+/// nor waits (RFC 0001 section 5, "Chains"). A map module watching the
+/// subject of the mod's self-damaging chain gets every hit at once, the
+/// deepest included, and the chain goes exactly as deep as it does alone.
+#[test]
+#[ignore = "slow; CI runs it"]
+fn a_watch_inside_a_chain_neither_counts_nor_waits() {
+    use super::chains::MAX_CHAIN_DEPTH;
+    use super::tests::{install, mem_i32};
+    let Some(mut scene) = scenario() else { return };
+    let victim = sturdy_object(&scene);
+    let warhead = scene
+        .runtime
+        .resources
+        .rules
+        .warhead_index("Super")
+        .expect("Super") as i32;
+    let chain = def(
+        0,
+        2,
+        &[Ev::on(EVENT_TAKE_DAMAGE)],
+        &[(ACTION_DAMAGE, 0, warhead, 1)],
+    );
+    let watch = def(0, 2, &[Ev::on(EVENT_TAKE_DAMAGE)], &[]);
+    install(
+        &mut scene,
+        ModuleSource::Mod,
+        &module(&chain, victim as i64, ""),
+    );
+    install(
+        &mut scene,
+        ModuleSource::Map,
+        &module(&watch, victim as i64, ""),
+    );
+    scene.tick();
+    for slot in 0..2 {
+        assert_eq!(
+            (mem_i32(&scene, slot, 72), mem_i32(&scene, slot, 76)),
+            (0, 0),
+            "module {slot}: create and bind answer Ok"
+        );
+    }
+    let health = |scene: &HeadlessScenario| {
+        scene
+            .sim()
+            .entities()
+            .get(victim)
+            .expect("victim lives")
+            .health
+            .current()
+    };
+    let before = health(&scene);
+    hit(&mut scene, victim, 10);
+    let depth = MAX_CHAIN_DEPTH as usize;
+    assert_eq!(health(&scene), before - 10 - depth as i32);
+    let triggers = scene.sim().trigger_runtime().module_triggers();
+    assert_eq!(triggers.deferred_of(ModuleSource::Mod), 1);
+    assert_eq!(triggers.queued(ModuleSource::Mod), depth);
+    assert_eq!(
+        triggers.deferred_of(ModuleSource::Map),
+        0,
+        "the watch never waits"
+    );
+    assert_eq!(
+        triggers.queued(ModuleSource::Map),
+        depth + 1,
+        "the watch has every hit at once"
+    );
+}
+
 /// A mind control's ChangeOwner (CaptureManager's) raises `HouseTransferred`
 /// with `value` 1.
 #[test]

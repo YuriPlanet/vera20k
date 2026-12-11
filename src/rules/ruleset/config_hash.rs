@@ -331,6 +331,27 @@ impl RuleSet {
             .hash(&mut hasher);
         }
         if self.phobos {
+            // `InfantryAutoDeploy` changes whether a computer infantryman
+            // leaves the Foot body for the deploy arm. Keep stock data out of
+            // the digest by tagging the domain only when a key resolves it.
+            if self.general.infantry_auto_deploy
+                || self
+                    .object_list
+                    .iter()
+                    .any(|object| object.infantry_auto_deploy.is_some())
+            {
+                b"phobos-infantry-auto-deploy-v1".hash(&mut hasher);
+                self.general.infantry_auto_deploy.hash(&mut hasher);
+                Self::by_upper_id(
+                    self.object_list
+                        .iter()
+                        .filter(|object| object.category == ObjectCategory::Infantry)
+                        .map(|object| (&object.id, object.infantry_auto_deploy)),
+                )
+                .hash(&mut hasher);
+            }
+        }
+        if self.phobos {
             // Custom falling damage changes what a bridge or paradrop landing
             // does to a surviving/damaged unit. The ratios are binary64, so
             // hash their bits rather than the platform-formatted float.

@@ -1,0 +1,750 @@
+mod auth;
+mod maps;
+mod rooms;
+mod spawn_ini;
+#[cfg(test)]
+mod tests;
+mod ws;
+
+pub use auth::get_remembered_account;
+#[cfg(test)]
+pub use maps::is_safe_catalog_filename;
+#[cfg(test)]
+pub use rooms::{format_quick_match_request, room_file_json};
+#[cfg(test)]
+pub use spawn_ini::{
+    build_player_relay_spawn_ini, build_player_relay_spawn_ini_with_resume,
+    build_player_relay_spawn_ini_with_resume_and_scenario, build_watch_spawn_ini,
+    build_watch_spawn_ini_with_scenario,
+};
+#[cfg(test)]
+pub use ws::build_events_ws_url;
+
+use crate::config::default_lobby_url;
+use crate::relay_probes::ProbeSchedule;
+use crate::vera_cli::RunningEngine;
+use reqwest::header::AUTHORIZATION;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::{watch, Mutex};
+use uuid::Uuid;
+
+use rooms::parse_match_resume_response;
+use ws::update_session_from_events;
+
+pub const PUBLIC_CHANNEL_NAME: &str = "Lob_41_2";
+pub const QUICK_MATCH_CHANNEL_NAME: &str = "Lob_40_0";
+const MAP_CHUNK_SIZE: usize = 32_768;
+const MAX_ROOM_MAP_BYTES: usize = 8 * 1024 * 1024;
+const OFFICIAL_LOBBY_URL: &str = "https://lobby.vera20k.org";
+/// A room's `ex_info` as an in-game host advertises it
+/// (`version,hash,ai,observer_taken,observer_open,scenario`). The game
+/// refuses to join a room whose version is not 25 ("Game versions
+/// incompatible"). In a lobby that pins official rulesets it skips the
+/// rules hash, and in VERA's lobby the counts and scenario only describe the
+/// room, so they stay empty here.
+pub const ROOM_EX_INFO: &str = "25,0,0,0,0,";
+/// `GAME_QUICK_MATCH` (`0x800`) from `wol_lobby::channels`: the bit a Quick
+/// Match or Quick Co-op create sets (`runners.rs:273`). In-game Quick Match
+/// guests require `game_flags & 0x1800 != 0` in `admit()`, while custom lobby
+/// browsers (including custom tournament rooms) require `game_flags & 0x1800 == 0`.
+pub const GAME_QUICK_MATCH_FLAG: u32 = 0x800;
+const OFFICIAL_CATEGORIES_URL: &str = "https://vera20k.org/maps/categories.json";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LobbyStatsResponse {
+    pub ok: bool,
+    pub lobby_url: String,
+    pub protocol: u32,
+    pub worker_version: Option<String>,
+    pub rtt_ms: u64,
+    pub online: u64,
+    pub in_game: u64,
+    pub open_games: u64,
+    pub games_24h: u64,
+    pub games_total: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RememberedInfo {
+    pub name: String,
+    pub has_token: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct RememberedAccount {
+    name: String,
+    sign_in_token: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInRequest {
+    pub lobby_url: Option<String>,
+    /// `"guest"` | `"password"` | `"remembered"`
+    pub mode: String,
+    pub nickname: Option<String>,
+    pub password: Option<String>,
+    #[serde(default)]
+    pub remember: bool,
+    pub vera_version: Option<String>,
+    pub vera_build: Option<String>,
+    pub ui_lang: Option<String>,
+    /// Optional JSON object (or already percent-encoded JSON) for `Vera-Changes`.
+    pub vera_changes: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayResumeConfig {
+    pub pings: Vec<u32>,
+    pub cursor: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionStatusEvent {
+    pub connected: bool,
+    pub stream_mode: String, // "ws" | "poll" | "offline"
+    pub lobby_url: String,
+    pub player_id: Option<String>,
+    pub nickname: Option<String>,
+    pub account: bool,
+    pub features: Vec<String>,
+    pub motd: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LobbyEventsPayload {
+    pub events: Vec<Value>,
+    pub cursor: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LobbySnapshotEvent {
+    pub channels: Vec<Value>,
+    pub matches: Vec<Value>,
+    pub running: Vec<Value>,
+    pub stats: Option<LobbyStatsResponse>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineCatalogMap {
+    pub sha256: String,
+    pub name: String,
+    pub file_name: String,
+    pub players: u32,
+    pub byte_length: u64,
+    pub categories: Vec<String>,
+    pub installed: bool,
+    pub installed_path: Option<String>,
+    pub preview_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineMapCatalogResponse {
+    pub revision: u64,
+    pub total: usize,
+    pub maps: Vec<OnlineCatalogMap>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomMapUploadResult {
+    pub sha256: String,
+    pub byte_length: u64,
+    pub chunks_uploaded: usize,
+    pub skipped_by_library: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomMapDownloadResult {
+    pub path: String,
+    pub sha256: String,
+    pub byte_length: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomMapProbeResult {
+    pub version: String,
+    pub rules_digest: String,
+    pub source_sha256: String,
+    pub effective_digest: String,
+    /// The room's `map_metadata.digest`: the map's `[Digest]` entry reported by
+    /// `vera20k --probe` (`map.digest`), falling back to [`map_digest_entry`] for older builds.
+    pub map_digest: String,
+    pub byte_length: u64,
+    pub max_start_waypoints: u32,
+    pub display_name: String,
+    pub map_file_name: String,
+    /// The room's official ruleset when the probe was given the room (`room` in the probe's
+    /// report), which `ready`, `map_status` and `start` carry; empty without a room.
+    pub official_rules_version: String,
+    pub official_rules_digest: String,
+}
+
+#[derive(Debug, Clone)]
+struct ActiveSession {
+    lobby_url: String,
+    player_id: String,
+    nickname: String,
+    token: String,
+    account: bool,
+    features: Vec<String>,
+    motd: Option<String>,
+    cursor: u64,
+    stream_mode: String,
+    active_match_id: Option<String>,
+    room_tournament: i32,
+    room_quick_coop: bool,
+    watch_started: HashMap<String, Value>,
+}
+
+#[derive(Clone)]
+pub struct LobbyManager {
+    http: reqwest::Client,
+    session: Arc<Mutex<Option<ActiveSession>>>,
+    stop_tx: Arc<Mutex<Option<watch::Sender<bool>>>>,
+    /// When the session's relay probe passes are due (relay_probes.rs).
+    probes: Arc<std::sync::Mutex<ProbeSchedule>>,
+    /// Serializes live watch setup so double-clicks cannot overwrite or unwatch an active watch.
+    watch_in_flight: Arc<AtomicBool>,
+}
+
+struct WatchInFlightGuard {
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for WatchInFlightGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
+
+fn try_begin_watch_launch(
+    running: &RunningEngine,
+    in_flight: &Arc<AtomicBool>,
+) -> Result<WatchInFlightGuard, String> {
+    if running.busy() {
+        return Err(
+            "VERA20k is already running. Close the active game before watching another match."
+                .to_string(),
+        );
+    }
+    if in_flight
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("A live watch launch is already in progress.".to_string());
+    }
+    Ok(WatchInFlightGuard {
+        flag: Arc::clone(in_flight),
+    })
+}
+
+impl Default for LobbyManager {
+    fn default() -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(8))
+            .build()
+            .expect("reqwest client");
+        Self {
+            http,
+            session: Arc::new(Mutex::new(None)),
+            stop_tx: Arc::new(Mutex::new(None)),
+            probes: Arc::new(std::sync::Mutex::new(ProbeSchedule::default())),
+            watch_in_flight: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+pub fn normalize_lobby_url(raw: Option<&str>) -> String {
+    let trimmed = raw.map(str::trim).unwrap_or("");
+    if trimmed.is_empty() {
+        return default_lobby_url();
+    }
+    trimmed.trim_end_matches('/').to_string()
+}
+
+fn extract_error_code(body: &str) -> Option<String> {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.get("error")
+                .and_then(|e| e.get("code"))
+                .and_then(|c| c.as_str())
+                .map(String::from)
+        })
+        .filter(|s| !s.is_empty())
+}
+
+fn extract_api_error(status: reqwest::StatusCode, body: &str) -> String {
+    if let Ok(v) = serde_json::from_str::<Value>(body) {
+        if let Some(err) = v.get("error") {
+            let code = err.get("code").and_then(|c| c.as_str()).unwrap_or("");
+            let msg = err.get("message").and_then(|m| m.as_str()).unwrap_or("");
+            if !msg.is_empty() && !code.is_empty() {
+                return format!("{msg} ({code})");
+            }
+            if !msg.is_empty() {
+                if status == reqwest::StatusCode::UPGRADE_REQUIRED {
+                    return format!("{msg} (upgrade_required)");
+                }
+                return msg.to_string();
+            }
+            if !code.is_empty() {
+                return format!("Lobby error: {code} (HTTP {})", status.as_u16());
+            }
+        }
+    }
+    if status == reqwest::StatusCode::UPGRADE_REQUIRED {
+        return "A newer VERA20k release is required to play online. (upgrade_required)".to_string();
+    }
+    format!("Lobby request failed (HTTP {})", status.as_u16())
+}
+
+fn percent_decode_strict(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = (bytes[i + 1] as char).to_digit(16)?;
+            let lo = (bytes[i + 2] as char).to_digit(16)?;
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b);
+            i += 1;
+        } else {
+            return None;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Encodes a `Vera-Changes` JSON object into the exact RFC 3986 percent-encoded ASCII
+/// header format accepted by VERA20k Protocol v4 (`docs/en/lobby-protocol.md`, max 8192 chars).
+/// Accepts either a raw JSON object string or a strictly percent-encoded JSON object string.
+pub fn encode_vera_changes_header(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let json_text = if trimmed.starts_with('{') {
+        trimmed.to_string()
+    } else if trimmed.starts_with("%7B") || trimmed.starts_with("%7b") {
+        percent_decode_strict(trimmed)?
+    } else {
+        return None;
+    };
+    let val: Value = serde_json::from_str(&json_text).ok()?;
+    if !val.is_object() {
+        return None;
+    }
+    let encoded: String = val
+        .to_string()
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect();
+    if encoded.len() > 8192 {
+        return None;
+    }
+    Some(encoded)
+}
+
+fn emit_lobby_status_alert(app: &AppHandle, status: reqwest::StatusCode, body: &str, message: &str) {
+    let code = extract_error_code(body);
+    if status == reqwest::StatusCode::UPGRADE_REQUIRED
+        || code.as_deref() == Some("upgrade_required")
+    {
+        let _ = app.emit("lobby-upgrade-required", json!({ "message": message }));
+    } else if status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+        && code.as_deref() == Some("maintenance")
+    {
+        let _ = app.emit("lobby-maintenance", json!({ "message": message }));
+    }
+}
+
+fn status_from_session(s: &Option<ActiveSession>, lobby_url: &str, error: Option<String>) -> SessionStatusEvent {
+    match s {
+        Some(active) => SessionStatusEvent {
+            connected: true,
+            stream_mode: active.stream_mode.clone(),
+            lobby_url: active.lobby_url.clone(),
+            player_id: Some(active.player_id.clone()),
+            nickname: Some(active.nickname.clone()),
+            account: active.account,
+            features: active.features.clone(),
+            motd: active.motd.clone(),
+            error,
+        },
+        None => SessionStatusEvent {
+            connected: false,
+            stream_mode: "offline".to_string(),
+            lobby_url: lobby_url.to_string(),
+            player_id: None,
+            nickname: None,
+            account: false,
+            features: Vec::new(),
+            motd: None,
+            error,
+        },
+    }
+}
+
+/// What a relay launch's `[Relay]` adds for its online room (VERA20k `docs/en/spawn.md`,
+/// "Online rooms"): `Room`, naming the room file staged beside `spawn.ini` ([`ROOM_FILE`]), and
+/// `Cursor`, the last lobby event the launcher read on the session, so the game reads on after
+/// it. A resumed game reads after its `ResumeCursor` instead.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RelayRoomKeys {
+    pub room: bool,
+    pub cursor: Option<u64>,
+    pub back_to_room: bool,
+}
+
+impl LobbyManager {
+    pub async fn status(&self, lobby_url: Option<&str>) -> SessionStatusEvent {
+        let guard = self.session.lock().await;
+        status_from_session(&guard, &normalize_lobby_url(lobby_url), None)
+    }
+
+    pub async fn fetch_health_and_stats(
+        &self,
+        lobby_url: Option<&str>,
+    ) -> Result<LobbyStatsResponse, String> {
+        let base = normalize_lobby_url(lobby_url);
+        let t0 = Instant::now();
+        let health_res = self
+            .http
+            .get(format!("{base}/health"))
+            .send()
+            .await
+            .map_err(|e| format!("Could not reach {base}: {e}"))?;
+        let rtt_ms = t0.elapsed().as_millis() as u64;
+        if !health_res.status().is_success() {
+            let st = health_res.status();
+            let txt = health_res.text().await.unwrap_or_default();
+            return Err(extract_api_error(st, &txt));
+        }
+        let health: Value = health_res
+            .json()
+            .await
+            .map_err(|e| format!("Invalid /health JSON: {e}"))?;
+
+        let stats_res = self
+            .http
+            .get(format!("{base}/v1/stats"))
+            .send()
+            .await
+            .map_err(|e| format!("Failed to fetch /v1/stats: {e}"))?;
+        let stats: Value = if stats_res.status().is_success() {
+            stats_res.json().await.unwrap_or_else(|_| json!({}))
+        } else {
+            json!({})
+        };
+
+        Ok(LobbyStatsResponse {
+            ok: health.get("status").and_then(|v| v.as_str()) == Some("ok"),
+            lobby_url: base,
+            protocol: health.get("protocol").and_then(|v| v.as_u64()).unwrap_or(4) as u32,
+            worker_version: health
+                .get("worker_version")
+                .and_then(|v| v.as_str())
+                .map(String::from),
+            rtt_ms,
+            online: stats.get("online").and_then(|v| v.as_u64()).unwrap_or(0),
+            in_game: stats.get("in_game").and_then(|v| v.as_u64()).unwrap_or(0),
+            open_games: stats.get("open_games").and_then(|v| v.as_u64()).unwrap_or(0),
+            games_24h: stats.get("games_24h").and_then(|v| v.as_u64()).unwrap_or(0),
+            games_total: stats
+                .get("games_total")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+        })
+    }
+
+    pub async fn fetch_leaderboard(
+        &self,
+        lobby_url: Option<&str>,
+        season: Option<u32>,
+    ) -> Result<Value, String> {
+        let base = normalize_lobby_url(lobby_url);
+        let url = match season {
+            Some(n) => format!("{base}/v1/leaderboard?season={n}"),
+            None => format!("{base}/v1/leaderboard"),
+        };
+        let res = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| format!("Failed to load leaderboard: {e}"))?;
+        let st = res.status();
+        let text = res.text().await.unwrap_or_default();
+        if !st.is_success() {
+            return Err(extract_api_error(st, &text));
+        }
+        serde_json::from_str(&text).map_err(|e| format!("Invalid leaderboard JSON: {e}"))
+    }
+
+    pub async fn fetch_player_profile(
+        &self,
+        lobby_url: Option<&str>,
+        name: &str,
+    ) -> Result<Value, String> {
+        let trimmed = name.trim();
+        if trimmed.is_empty()
+            || !trimmed
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return Err("Invalid player name".to_string());
+        }
+        let base = normalize_lobby_url(lobby_url);
+        let res = self
+            .http
+            .get(format!("{base}/v1/players/{trimmed}"))
+            .send()
+            .await
+            .map_err(|e| format!("Failed to fetch profile: {e}"))?;
+        let st = res.status();
+        let text = res.text().await.unwrap_or_default();
+        if !st.is_success() {
+            return Err(extract_api_error(st, &text));
+        }
+        serde_json::from_str(&text).map_err(|e| format!("Invalid player profile JSON: {e}"))
+    }
+
+    pub async fn send_command(
+        &self,
+        app: &AppHandle,
+        operation: &str,
+        payload: Value,
+    ) -> Result<LobbyEventsPayload, String> {
+        let (base, token, cursor) = {
+            let guard = self.session.lock().await;
+            let sess = guard
+                .as_ref()
+                .ok_or_else(|| "Not signed in to VERA 20000 Online.".to_string())?;
+            (sess.lobby_url.clone(), sess.token.clone(), sess.cursor)
+        };
+
+        let res = self
+            .http
+            .post(format!("{base}/v1/commands"))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .json(&json!({
+                "request_id": Uuid::new_v4().to_string(),
+                "after": cursor,
+                "operation": operation,
+                "payload": payload
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("Lobby command '{operation}' failed: {e}"))?;
+
+        let st = res.status();
+        let txt = res.text().await.unwrap_or_default();
+        if !st.is_success() {
+            let err = extract_api_error(st, &txt);
+            emit_lobby_status_alert(app, st, &txt, &err);
+            return Err(err);
+        }
+
+        let parsed: Value =
+            serde_json::from_str(&txt).map_err(|e| format!("Invalid command reply JSON: {e}"))?;
+        let mut events = parsed
+            .get("events")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if crate::relay_probes::take_probes_cleared(&mut events) {
+            self.probe_again();
+        }
+        let new_cursor = parsed
+            .get("cursor")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(cursor);
+
+        {
+            let mut guard = self.session.lock().await;
+            if let Some(sess) = guard.as_mut() {
+                if new_cursor > sess.cursor {
+                    sess.cursor = new_cursor;
+                }
+                update_session_from_events(sess, &events);
+            }
+        }
+
+        let out = LobbyEventsPayload {
+            events,
+            cursor: new_cursor,
+        };
+        if !out.events.is_empty() {
+            let _ = app.emit("lobby-events", &out);
+        }
+        Ok(out)
+    }
+
+    pub async fn translate_text(&self, text: &str, target: &str) -> Result<Value, String> {
+        let (base, token) = {
+            let guard = self.session.lock().await;
+            let sess = guard
+                .as_ref()
+                .ok_or_else(|| "Sign in to VERA 20000 Online to use translation.".to_string())?;
+            (sess.lobby_url.clone(), sess.token.clone())
+        };
+
+        let res = self
+            .http
+            .post(format!("{base}/v1/translate"))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .json(&json!({ "text": text, "target": target }))
+            .send()
+            .await
+            .map_err(|e| format!("Translation request failed: {e}"))?;
+        let st = res.status();
+        let txt = res.text().await.unwrap_or_default();
+        if !st.is_success() {
+            return Err(extract_api_error(st, &txt));
+        }
+        serde_json::from_str(&txt).map_err(|e| format!("Invalid translate JSON: {e}"))
+    }
+
+    pub async fn fetch_snapshot_internal(&self) -> Result<LobbySnapshotEvent, String> {
+        let (base, token) = {
+            let guard = self.session.lock().await;
+            let sess = guard
+                .as_ref()
+                .ok_or_else(|| "Not signed in to VERA 20000 Online.".to_string())?;
+            (sess.lobby_url.clone(), sess.token.clone())
+        };
+
+        let ch_fut = self
+            .http
+            .get(format!("{base}/v1/channels?kind=41"))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .send();
+        let m_fut = self
+            .http
+            .get(format!("{base}/v1/matches"))
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .send();
+        let stats_fut = self.fetch_health_and_stats(Some(&base));
+
+        let (ch_res, m_res, stats_res) = tokio::join!(ch_fut, m_fut, stats_fut);
+
+        let channels = match ch_res {
+            Ok(r) if r.status().is_success() => r
+                .json::<Value>()
+                .await
+                .ok()
+                .and_then(|v| v.get("channels").and_then(|c| c.as_array()).cloned())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+
+        let (matches, running) = match m_res {
+            Ok(r) if r.status().is_success() => {
+                let v = r.json::<Value>().await.unwrap_or_else(|_| json!({}));
+                let ms = v
+                    .get("matches")
+                    .and_then(|x| x.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let rs = v
+                    .get("running")
+                    .and_then(|x| x.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                (ms, rs)
+            }
+            _ => (Vec::new(), Vec::new()),
+        };
+
+        Ok(LobbySnapshotEvent {
+            channels,
+            matches,
+            running,
+            stats: stats_res.ok(),
+        })
+    }
+
+    /// The last lobby event this launcher read on its session: a launched game reads on after it
+    /// (`[Relay] Cursor`).
+    async fn session_cursor(&self) -> Option<u64> {
+        self.session.lock().await.as_ref().map(|sess| sess.cursor)
+    }
+
+    pub async fn resume_match(&self, app: &AppHandle, match_id: &str) -> Result<Value, String> {
+        let trimmed = match_id.trim();
+        if trimmed.is_empty() {
+            return Err("Match ID is required to resume.".to_string());
+        }
+        let (base, token, cursor) = {
+            let guard = self.session.lock().await;
+            let Some(sess) = guard.as_ref() else {
+                return Err("Sign in to VERA 20000 Online before resuming a match.".to_string());
+            };
+            (sess.lobby_url.clone(), sess.token.clone(), sess.cursor)
+        };
+        let res = self
+            .http
+            .get(format!("{base}/v1/match/resume"))
+            .query(&[("match_id", trimmed)])
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .send()
+            .await
+            .map_err(|e| format!("Failed to reach /v1/match/resume: {e}"))?;
+        let status = res.status();
+        let body = res.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(extract_api_error(status, &body));
+        }
+        let parsed: Value = serde_json::from_str(&body)
+            .map_err(|e| format!("Invalid /v1/match/resume JSON: {e}"))?;
+        let (new_cursor, event) = parse_match_resume_response(&parsed, trimmed, cursor)?;
+        {
+            let mut guard = self.session.lock().await;
+            if let Some(sess) = guard.as_mut() {
+                if new_cursor > sess.cursor {
+                    sess.cursor = new_cursor;
+                }
+                sess.active_match_id = Some(trimmed.to_string());
+            }
+        }
+        let _ = app.emit(
+            "lobby-events",
+            &LobbyEventsPayload {
+                events: vec![event],
+                cursor: new_cursor,
+            },
+        );
+        Ok(parsed)
+    }
+}

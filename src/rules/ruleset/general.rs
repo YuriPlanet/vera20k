@@ -1869,8 +1869,7 @@ pub struct GeneralRules {
     pub ai_auto_deploy_frame_delay: Vec<i32>,
     /// Phobos `[General] InfantryAutoDeploy` (`RulesExt`, default false): the
     /// default for the TechnoType key that re-enables the undeployed
-    /// `Approach_Target` arm at `0x00522434`.
-    #[cfg(feature = "phobos")]
+    /// `Approach_Target` arm at `0x00522434`. Read through the Phobos switch.
     pub infantry_auto_deploy: bool,
     /// Phobos `[General] AllowDamageOnSelf` (`RulesExt`, default false): the
     /// fallback for a warhead's `Nullable<bool>` when the warhead section
@@ -2640,7 +2639,6 @@ impl Default for GeneralRules {
             enable_power_surplus: false,
             power_surplus_scale_to_drain_amount: 0,
             ai_auto_deploy_frame_delay: Vec::new(),
-            #[cfg(feature = "phobos")]
             infantry_auto_deploy: false,
             allow_damage_on_self: false,
             decloak_damaged_targets: true,
@@ -4042,8 +4040,7 @@ impl GeneralRules {
             ai_auto_deploy_frame_delay: general
                 .read_int_list("AIAutoDeployFrameDelay")
                 .unwrap_or_default(),
-            #[cfg(feature = "phobos")]
-            infantry_auto_deploy: general.read_bool("InfantryAutoDeploy", false),
+            infantry_auto_deploy: phobos_read(|| general.read_bool("InfantryAutoDeploy", false)),
             allow_damage_on_self: crate::rules::phobos_switch::phobos_read(|| {
                 general.read_bool("AllowDamageOnSelf", false)
             }),
