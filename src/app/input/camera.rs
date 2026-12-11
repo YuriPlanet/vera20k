@@ -1492,7 +1492,7 @@ pub(crate) fn queue_keyboard_scroll(match_state: &mut MatchState, steps: ScrollS
         return;
     }
     let held = |arrow| {
-        !match_state.match_presentation.message_list.editing()
+        !match_state.messages.editing()
             && match_state
                 .input
                 .camera_scroll_keys
@@ -2318,24 +2318,13 @@ pub(crate) fn tactical_viewport_px(
     presentation: &MatchPresentationState,
     settings: &RetailOptionsProfile,
 ) -> (u32, u32, u32, u32) {
-    // The spectator's whole-map frame has no sidebar: the match is drawn at
-    // the dedicated 1080p size and the picture is the frame itself. Leaving
-    // the sidebar column in the battlefield would leave that band of the frame
-    // undrawn and squeeze the map's visible area into the rest.
-    #[cfg(feature = "telemetry-dashboard")]
-    if *screen == GameScreen::InGame
-        && let Some((width, height)) = renderer.spectator_view_size()
-    {
-        return (0, 0, width, height);
-    }
-    crate::app::presentation::sidebar_surface::sidebar_frame(
+    crate::app::presentation::sidebar_surface::tactical_viewport_px_for_spec(
         platform,
-        settings,
         renderer,
         screen,
         &presentation.sidebar_layout_spec,
+        settings,
     )
-    .tactical_rect()
 }
 
 /// The tactical view's height in world pixels, where a blit clipped to the

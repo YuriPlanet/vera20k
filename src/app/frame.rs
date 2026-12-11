@@ -562,7 +562,9 @@ impl App {
             // Playback never services lobby/relay or routes recorded EXIT and
             // outcomes into live teardown. Keep the final battlefield visible.
             #[cfg(target_os = "android")]
-            crate::app::mobile_hud::tick(state);
+            for line in crate::app::mobile_hud::tick(state) {
+                crate::app::input_driver::chat_send_line(state, &line);
+            }
             #[cfg(target_os = "android")]
             if let Some(request) = crate::app::mobile_hud::take_leave_request() {
                 match request {
@@ -627,7 +629,9 @@ impl App {
             target_os = "android",
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
         ))]
-        crate::app::mobile_hud::tick(state);
+        for line in crate::app::mobile_hud::tick(state) {
+            crate::app::input_driver::chat_send_line(state, &line);
+        }
         #[cfg(any(
             target_os = "android",
             all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
@@ -1689,24 +1693,45 @@ impl App {
             let now_u32 = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
             let pass_lapsed =
                 crate::app::shell_wol::relay_pass_lapsed(state.frontend.wol.as_ref(), now_u32);
-            crate::app::input::messages::show_status_notices(
+            let pause_status = crate::app::input::pause_menu::multiplayer_control(&state.match_state)
+                .and_then(|control| control.status);
+            let main_tick_frozen = state.match_state.main_tick_frozen();
+            let scroll_text = state
+                .frontend
+                .multiplayer_shell_runtime
+                .scroll_text(state.match_state.session_mode());
+            let match_state = &mut state.match_state;
+            let rules = crate::app::shell_rules::active_rules(
+                rules_source,
+                &state.shell_rules,
+                match_state.sim_runtime.rules(),
+            );
+            let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
-                &state.frontend,
-                &mut state.match_state,
-                rules_source,
-                &state.shell_rules,
+                &state.frontend.screen,
+                scroll_text,
+                &match_state.match_presentation.sidebar_layout_spec,
+                &match_state.match_diagnostics,
+                &match_state.sim_runtime,
+                &match_state.match_presentation.house_color_map,
+                rules,
+                &mut match_state.messages,
                 &state.settings,
+            );
+            crate::app::input::messages::show_status_notices(
+                &mut ctx,
+                &state.frontend.screen,
+                match_state.live_network.as_ref(),
+                &match_state.match_diagnostics,
+                pause_status,
                 pass_lapsed,
             );
             crate::app::input::messages::update(
-                &state.platform,
-                &state.renderer,
-                &state.diag,
-                &state.frontend,
-                &mut state.match_state,
-                &state.settings,
+                &mut ctx,
+                &state.frontend.screen,
+                main_tick_frozen,
                 runtime_pass.main_tick_admitted || hidden_run.is_some(),
             )
         };
@@ -3626,7 +3651,7 @@ fn performance_match_panel(
             renderer.render_size(screen),
             (window.width, window.height),
         );
-        let lane = match_state.match_presentation.message_list.x() as f32;
+        let lane = match_state.messages.x() as f32;
         (lane * scale - edge * scale, y as f32 * scale + dy as f32)
     };
     #[cfg(not(target_os = "android"))]

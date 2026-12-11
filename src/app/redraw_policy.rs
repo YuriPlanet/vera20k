@@ -136,7 +136,7 @@ pub(crate) fn still_frame<R>(
                 || crate::app::radar_movie::has_pending(&match_state.match_presentation)
                 || presentation.chrono_screen.active()
                 || presentation.power_bar_anim.in_motion()
-                || presentation.message_list.revealing()
+                || match_state.messages.revealing()
                 || detail.threshold_wraps()
                 // Ares' FPS counter line shows each new sample's average.
                 || (presentation.ares_fps_counter
@@ -158,7 +158,7 @@ pub(crate) fn still_frame<R>(
                 shake_px,
                 tooltip,
                 sidebar_view: presentation.sidebar_projection.view_revision(),
-                messages: presentation.message_list.messages().len(),
+                messages: match_state.messages.messages().len(),
                 detail_fps: detail.frame_rate(),
                 talk_bubble: presentation.talk_bubble.shown(clock.wall_ms()),
                 atlas_growths: presentation.atlas_growth.published(),

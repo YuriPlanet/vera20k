@@ -971,17 +971,18 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            crate::app::input::messages::post_chat_line(
+            let mut ctx = state.match_state.message_ctx(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
-                &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
-                &state.strings,
-                &mut sounds,
                 &state.settings,
+            );
+            crate::app::input::messages::post_chat_line(
+                &mut ctx,
+                &mut sounds,
                 &name,
                 &text,
                 [1.0, 0.4, 0.4],
@@ -1005,17 +1006,18 @@ fn post_lines(state: &mut AppState, lines: Vec<(String, bool)>) {
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            crate::app::input::messages::post_chat_line(
+            let mut ctx = state.match_state.message_ctx(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
-                &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
-                &state.strings,
-                &mut sounds,
                 &state.settings,
+            );
+            crate::app::input::messages::post_chat_line(
+                &mut ctx,
+                &mut sounds,
                 &name,
                 &line,
                 [1.0, 0.8, 0.4],

@@ -2961,8 +2961,8 @@ impl LanCapture {
                     ensure!(
                         state
                             .match_state
-                            .match_presentation
-                            .message_list
+                            .messages
+                            .list()
                             .messages()
                             .iter()
                             .any(|message| squash(&message.text) == squash(&text)),
@@ -2972,7 +2972,7 @@ impl LanCapture {
                         "elapsed_since_observed_local100_ms":elapsed.as_millis(),"historical_sources":launch.humans.len(),
                         "connected_sources":state.match_state.session.network_connected_source_indices(),
                         "disconnected_source":peer,"mapped_house":peer_slot.owner_name,"pending_flag_to_die":true,
-                        "message_rows":state.match_state.match_presentation.message_list.messages().iter().map(|message|&message.text).collect::<Vec<_>>()}));
+                        "message_rows":state.match_state.messages.list().messages().iter().map(|message|&message.text).collect::<Vec<_>>()}));
                 }
                 let sim = &state
                     .match_state
@@ -3192,8 +3192,8 @@ impl LanCapture {
                     );
                     let rows: Vec<String> = state
                         .match_state
-                        .match_presentation
-                        .message_list
+                        .messages
+                        .list()
                         .messages()
                         .iter()
                         .map(|message| message.text.clone())
@@ -3286,8 +3286,8 @@ impl LanCapture {
                 );
                 let rows: Vec<String> = state
                     .match_state
-                    .match_presentation
-                    .message_list
+                    .messages
+                    .list()
                     .messages()
                     .iter()
                     .map(|message| message.text.clone())
@@ -3772,8 +3772,8 @@ impl LanCapture {
                 };
                 let rows: Vec<String> = state
                     .match_state
-                    .match_presentation
-                    .message_list
+                    .messages
+                    .list()
                     .messages()
                     .iter()
                     .map(|message| message.text.clone())
@@ -3817,8 +3817,8 @@ impl LanCapture {
         let rows = |state: &AppState| -> Vec<String> {
             state
                 .match_state
-                .match_presentation
-                .message_list
+                .messages
+                .list()
                 .messages()
                 .iter()
                 .map(|message| message.text.clone())
@@ -3836,7 +3836,7 @@ impl LanCapture {
                 let mut sounds = UiSounds::default();
                 let rules_source =
                     RulesSource::of(state.frontend.shell_route, &state.frontend.screen);
-                crate::app::input::chat::receive_packet(
+                crate::app::input_driver::chat_receive_packet(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
@@ -3844,7 +3844,6 @@ impl LanCapture {
                     &mut state.match_state,
                     rules_source,
                     &state.shell_rules,
-                    &state.strings,
                     &mut sounds,
                     &state.settings,
                     &peer,
@@ -3992,8 +3991,8 @@ impl LanCapture {
                 line(state, Key::Named(NamedKey::Backspace), "typing", false);
                 let edit = state
                     .match_state
-                    .match_presentation
-                    .message_list
+                    .messages
+                    .list()
                     .edit_line()
                     .context("no edit line")?;
                 ensure!(
@@ -4188,7 +4187,7 @@ impl LanCapture {
                     mode,
                     &mut state.match_state.session,
                     &state.match_state.sim_runtime,
-                    &state.match_state.match_presentation.chat,
+                    state.match_state.messages.chat(),
                     &state.process_assets,
                     &mut state.audio,
                     2,
@@ -4878,9 +4877,9 @@ fn chat_key(
         winit::event::ElementState::Pressed,
         winit::event::ElementState::Released,
     ] {
-        crate::app::input::keyboard::in_game_key_edge(
+        crate::app::input_driver::in_game_key_edge(
             state,
-            crate::app::input::keyboard::InGameKeyEdge {
+            crate::app::types::InGameKeyEdge {
                 physical,
                 logical,
                 unmodified: logical,

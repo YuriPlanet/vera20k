@@ -998,8 +998,8 @@ impl WolCapture {
                     let rows = |state: &AppState| {
                         state
                             .match_state
-                            .match_presentation
-                            .message_list
+                            .messages
+                            .list()
                             .messages()
                             .len()
                     };
@@ -1011,7 +1011,7 @@ impl WolCapture {
                         );
                     }
                     let lost = state.strings.label("TXT_WOL_CONNLOST", "TXT_WOL_CONNLOST");
-                    let messages = state.match_state.match_presentation.message_list.messages();
+                    let messages = state.match_state.messages.list().messages();
                     ensure!(
                         rows(state) == before + 1
                             && messages.last().is_some_and(|row| row.text.contains(&lost)),
@@ -1073,8 +1073,8 @@ impl WolCapture {
                 let left = state.strings.label("TXT_LEFT_GAME", "TXT_LEFT_GAME");
                 let posted = state
                     .match_state
-                    .match_presentation
-                    .message_list
+                    .messages
+                    .list()
                     .messages()
                     .iter()
                     .any(|row| row.text.contains(left.trim_start_matches("%s").trim()));
@@ -1088,8 +1088,8 @@ impl WolCapture {
                     sim.session().wol_tournament_game(),
                     state
                         .match_state
-                        .match_presentation
-                        .message_list
+                        .messages
+                        .list()
                         .messages()
                         .iter()
                         .map(|row| row.text.clone())

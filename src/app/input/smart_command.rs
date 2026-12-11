@@ -679,19 +679,16 @@ pub(crate) fn hotkey_pressed(
             order,
         );
     }
-    crate::app::input::messages::post_eva_auto_loaded(
+    let mut ctx = match_state.message_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
         rules_source,
         shell_rules,
-        strings,
-        sounds,
         settings,
-        count,
     );
+    crate::app::input::messages::post_eva_auto_loaded(&mut ctx, sounds, count);
     log::info!("Smart command: issued {count} orders");
 }
 

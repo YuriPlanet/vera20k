@@ -155,6 +155,7 @@ pub(crate) fn request_debug_frame_step_if_paused(frame_step: &mut DebugFrameStep
     }
 }
 
+#[cfg(feature = "dev-overlays")]
 pub(crate) fn request_debug_frame_step(frame_step: &mut DebugFrameStep, match_state: &MatchState) {
     request_debug_frame_step_if_paused(frame_step, match_state.paused());
 }
@@ -320,15 +321,17 @@ pub(super) fn handle_dev_hotkey_pressed(state: &mut AppState, code: winit::keybo
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            crate::app::input::messages::post_selection_navigation_text(
+            let mut ctx = state.match_state.message_ctx(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
-                &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
                 &state.settings,
+            );
+            crate::app::input::messages::post_selection_navigation_text(
+                &mut ctx,
                 &format!("Debug speed {speed}x"),
             );
         }

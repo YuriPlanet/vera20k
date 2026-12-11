@@ -375,7 +375,7 @@ pub(crate) fn view(
     };
     let computer = strings.text("TXT_COMPUTER");
     let listeners: Vec<_> = (0..sim.houses().order().len())
-        .map(|index| match_state.match_presentation.chat.listens(index))
+        .map(|index| match_state.messages.chat().listens(index))
         .collect();
     let switches = DiplomacyRules {
         allies_allowed: rules.general.allies_allowed,
@@ -777,8 +777,8 @@ fn toggle_chat_box(
         return;
     };
     match_state
-        .match_presentation
-        .chat
+        .messages
+        .chat_mut()
         .set_listens(index, !chat.checked);
     sounds.push(UiSound::GuiCheckbox);
 }

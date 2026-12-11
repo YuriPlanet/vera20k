@@ -305,11 +305,12 @@ pub(crate) fn cancel_aim_radar_touch() {
 }
 
 /// Apply the overlay's queued buttons and publish what it shows. Runs once
-/// per pass of the app's frame service.
-pub(crate) fn tick(state: &mut AppState) {
+/// per pass of the app's frame service. Returns any chat lines queued by the
+/// touch HUD for the frame driver to send.
+pub(crate) fn tick(state: &mut AppState) -> Vec<String> {
     if !active() {
         state.match_state.match_presentation.touch_hud_rects.clear();
-        return;
+        return Vec::new();
     }
     let in_game = state.frontend.screen == GameScreen::InGame
         && state.match_state.sim_runtime.runtime().is_some();
@@ -317,6 +318,7 @@ pub(crate) fn tick(state: &mut AppState) {
     let replay = state.match_state.match_diagnostics.is_replay_playback();
     #[cfg(target_os = "android")]
     let watching = !replay && crate::app::match_runtime::watching::active(&state.match_state);
+    let mut chat_lines = Vec::new();
     while let Some(line) = crate::touch_hud::take_command() {
         if !in_game {
             continue;
@@ -327,7 +329,7 @@ pub(crate) fn tick(state: &mut AppState) {
             Ok(
                 command @ (Command::Dock { .. } | Command::Drawer { .. } | Command::Safe { .. }),
             ) => {
-                apply(state, command);
+                apply(state, command, &mut chat_lines);
             }
             #[cfg(target_os = "android")]
             Ok(_) if !gestures(state) => {}
@@ -342,7 +344,7 @@ pub(crate) fn tick(state: &mut AppState) {
                             | Command::Base
                             | Command::Event
                     ) => {}
-            Ok(command) => apply(state, command),
+            Ok(command) => apply(state, command, &mut chat_lines),
             Err(error) => log::warn!("Touch HUD: bad command {line}: {error}"),
         }
     }
@@ -381,7 +383,7 @@ pub(crate) fn tick(state: &mut AppState) {
         due
     });
     if !due {
-        return;
+        return chat_lines;
     }
     let snapshot = if in_game {
         snapshot(state)
@@ -389,9 +391,10 @@ pub(crate) fn tick(state: &mut AppState) {
         json!({ "v": crate::touch_hud::PROTOCOL, "inGame": false })
     };
     crate::touch_hud::publish(snapshot.to_string());
+    chat_lines
 }
 
-fn apply(state: &mut AppState, command: Command) {
+fn apply(state: &mut AppState, command: Command, chat_lines: &mut Vec<String>) {
     use crate::app::input::dispatch::{dispatch_command_bar, dispatch_hud_hotkey};
     match command {
         Command::Tab { tab } => {
@@ -567,7 +570,7 @@ fn apply(state: &mut AppState, command: Command) {
                 dispatch_hud_hotkey(state, HotkeyCommand::Options);
             }
         }
-        Command::Chat { text } => crate::app::input::chat::send_line(state, &text),
+        Command::Chat { text } => chat_lines.push(text),
         Command::Repair => sidebar(state, SidebarAction::ToggleRepairMode),
         Command::Sell => sidebar(state, SidebarAction::ToggleSellMode),
         Command::Confirm => {
@@ -852,8 +855,8 @@ fn select_all_type(state: &mut AppState, type_name: &str) {
 /// A press and release of `button` where the cursor is, as the mouse gives.
 fn click(state: &mut AppState, button: winit::event::MouseButton) {
     use winit::event::ElementState;
-    crate::app::input::dispatch::handle_mouse_input(state, button, ElementState::Pressed);
-    crate::app::input::dispatch::handle_mouse_input(state, button, ElementState::Released);
+    crate::app::input_driver::handle_mouse_input(state, button, ElementState::Pressed);
+    crate::app::input_driver::handle_mouse_input(state, button, ElementState::Released);
 }
 
 /// The one selected object when it is an own building.
@@ -1261,11 +1264,10 @@ fn poll_long_press(state: &mut AppState) {
     let Some(origin) = state.match_state.input.touch_mapper.poll_held(now) else {
         return;
     };
-    crate::app::state::set_cursor_from_window(
+    state.match_state.input.set_cursor_from_window_in_screen(
         &state.platform,
         &state.renderer,
         &state.frontend.screen,
-        &mut state.match_state.input,
         origin.x as f32,
         origin.y as f32,
     );
@@ -1279,7 +1281,7 @@ fn poll_long_press(state: &mut AppState) {
         .input
         .touch_mapper
         .begin_held_box(winit::event::DeviceId::dummy());
-    crate::app::input::dispatch::handle_mouse_input(
+    crate::app::input_driver::handle_mouse_input(
         state,
         winit::event::MouseButton::Left,
         winit::event::ElementState::Pressed,

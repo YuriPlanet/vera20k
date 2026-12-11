@@ -465,8 +465,8 @@ impl FailureCapture {
             &[crate::assets::csf_file::CsfArg::Str(&self.peer_name)],
         );
         let lost_count = match_state
-            .match_presentation
-            .message_list
+            .messages
+            .list()
             .messages()
             .iter()
             .filter(|message| message.text == lost_line)

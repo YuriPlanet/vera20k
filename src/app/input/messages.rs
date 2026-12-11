@@ -5,22 +5,181 @@
 //! and builds the text instances drawn between sidebar text and tooltip.
 //!
 //! ## Dependency rules
-//! - Part of the app layer — may depend on everything.
+//! - `Layer::Messages`: may depend on `Leaf`, `Match`, `Services`, `Render`,
+//!   `Ui`, `Audio`, `I18n` and simulation/rules crates; never `Input`,
+//!   `Presentation`, `Menus`, `Pages`, `Navigation`, or `Entry`.
 
-#[cfg(target_os = "android")]
-use crate::app::AppState;
 use crate::app::PlatformState;
 use crate::app::diagnostics::state::DiagnosticsState;
-use crate::app::frontend::state::FrontendState;
-use crate::app::match_runtime::state::MatchState;
 use crate::app::persistence::options_profile::RetailOptionsProfile;
-use crate::app::presentation::state::MatchPresentationState;
-use crate::app::presentation::text_hud::{self, TextHud};
 use crate::app::renderer_state::RendererState;
 use crate::app::strings::Strings;
-use crate::app::ui_sound::{UiSound, UiSounds, play_ui_sounds};
-use crate::render::batch::SpriteInstance;
+use crate::app::ui_sound::{UiSound, UiSounds};
 use crate::ui::game_screen::GameScreen;
+
+/// Borrowed context for posting and updating in-match messages (`Layer::Messages`).
+pub(crate) struct MessageCtx<'a> {
+    pub(crate) messages: &'a mut MatchMessagesState,
+    pub(crate) bit_font: &'a crate::render::bit_font::BitFont,
+    pub(crate) sim_runtime: &'a crate::app::match_runtime::sim_host::SimHost,
+    pub(crate) rules: Option<&'a crate::rules::ruleset::RuleSet>,
+    pub(crate) house_colors: &'a crate::map::houses::HouseColorMap,
+    pub(crate) now_ms: u64,
+    pub(crate) lane: crate::app::presentation::sidebar_surface::MessageLaneView,
+    pub(crate) detailed_eva_text: bool,
+}
+
+impl<'a> MessageCtx<'a> {
+    pub(crate) fn from_parts(
+        platform: &PlatformState,
+        renderer: &'a RendererState,
+        diag: &DiagnosticsState,
+        screen: &GameScreen,
+        scroll_text: bool,
+        sidebar_layout_spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+        match_diagnostics: &crate::app::match_diagnostics::MatchDiagnosticsState,
+        sim_runtime: &'a crate::app::match_runtime::sim_host::SimHost,
+        house_colors: &'a crate::map::houses::HouseColorMap,
+        rules: Option<&'a crate::rules::ruleset::RuleSet>,
+        messages: &'a mut MatchMessagesState,
+        settings: &RetailOptionsProfile,
+    ) -> Self {
+        Self {
+            messages,
+            bit_font: &renderer.bit_font,
+            sim_runtime,
+            rules,
+            house_colors,
+            now_ms: match_diagnostics.presentation_now_ms(diag, sim_runtime),
+            lane: crate::app::presentation::sidebar_surface::message_lane_view(
+                platform,
+                renderer,
+                screen,
+                sidebar_layout_spec,
+                settings,
+                scroll_text,
+            ),
+            detailed_eva_text: settings.detailed_eva_text(),
+        }
+    }
+
+    pub(crate) fn sync_view(&mut self) {
+        self.messages.list.set_typing(self.lane.typing);
+        self.messages
+            .list
+            .set_view(self.lane.x, self.lane.y, self.lane.width);
+    }
+}
+
+/// Closed owner for in-match messages, chat state, and Android touch-chat
+/// timers (`Layer::Messages`).
+pub(crate) struct MatchMessagesState {
+    list: crate::ui::messages::MessageList,
+    chat: crate::app::input::chat::ChatState,
+    #[cfg(target_os = "android")]
+    chat_hint_due: Option<crate::util::time::Instant>,
+    #[cfg(target_os = "android")]
+    touch_opened_at: Option<crate::util::time::Instant>,
+}
+
+impl Default for MatchMessagesState {
+    fn default() -> Self {
+        Self {
+            // The Constructor `0x005D39D0` (from Session's static constructor
+            // `0x00697256`) leaves an empty list that nothing posts to before
+            // Read_Scenario's Init.
+            list: crate::ui::messages::MessageList::scenario(),
+            chat: Default::default(),
+            #[cfg(target_os = "android")]
+            chat_hint_due: None,
+            #[cfg(target_os = "android")]
+            touch_opened_at: None,
+        }
+    }
+}
+
+impl MatchMessagesState {
+    pub(crate) fn list(&self) -> &crate::ui::messages::MessageList {
+        &self.list
+    }
+
+    pub(crate) fn list_mut(&mut self) -> &mut crate::ui::messages::MessageList {
+        &mut self.list
+    }
+
+    pub(crate) fn replace_list(&mut self, list: crate::ui::messages::MessageList) {
+        self.list = list;
+    }
+
+    pub(crate) fn reset_for_restore(&mut self, width: i32) {
+        self.list = crate::ui::messages::MessageList::scenario();
+        self.list.set_width(width);
+    }
+
+    pub(crate) fn chat(&self) -> &crate::app::input::chat::ChatState {
+        &self.chat
+    }
+
+    pub(crate) fn chat_mut(&mut self) -> &mut crate::app::input::chat::ChatState {
+        &mut self.chat
+    }
+
+    pub(crate) fn reset_chat(&mut self) {
+        self.chat = Default::default();
+    }
+
+    pub(crate) fn list_and_chat_mut(
+        &mut self,
+    ) -> (
+        &mut crate::ui::messages::MessageList,
+        &mut crate::app::input::chat::ChatState,
+    ) {
+        (&mut self.list, &mut self.chat)
+    }
+
+    pub(crate) fn editing(&self) -> bool {
+        self.list.editing()
+    }
+
+    pub(crate) fn revealing(&self) -> bool {
+        self.list.revealing()
+    }
+
+    pub(crate) fn messages(&self) -> &[crate::ui::messages::Message] {
+        self.list.messages()
+    }
+
+    pub(crate) fn x(&self) -> i32 {
+        self.list.x()
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn touch_opened_recently(&self) -> bool {
+        self.touch_opened_at
+            .is_some_and(|at| at.elapsed() < crate::util::time::Duration::from_millis(400))
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn mark_touch_opened(&mut self) {
+        self.touch_opened_at = Some(crate::util::time::Instant::now());
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn poll_chat_hint_due(&mut self, now: crate::util::time::Instant) -> bool {
+        use crate::util::time::Duration;
+        let Some(due) = self.chat_hint_due else {
+            self.chat_hint_due = Some(now + Duration::from_secs(5));
+            return false;
+        };
+        if now < due {
+            return false;
+        }
+        // One attempt per match: `chat_hint::consume` writes the flag when the
+        // line is posted, and a spent flag keeps later matches silent.
+        self.chat_hint_due = Some(now + Duration::from_secs(3600));
+        true
+    }
+}
 
 /// Fallback while match color schemes are unavailable.
 const MESSAGE_RGB_SYSTEM: [f32; 3] = [1.0, 1.0, 1.0];
@@ -35,42 +194,22 @@ const BEACON_HELP_TIMEOUT_MS: u64 = 0xE1 * 16;
 const TYPE_SELECT_FALLBACK_SCHEME_ENTRY: crate::rules::house_colors::HouseColorIndex =
     crate::rules::house_colors::HouseColorIndex(3 / 2);
 
-/// Add_Message5D3DD5 and Manage5D4449 read process timer887338/887340.
-/// Menu/Scenario pause stops polling, not this clock. EnterPause683EB0 and
-/// ExitPause683FB0 only stop/rearm the separate Scenario614 score clock.
-/// Source: original gamemd.exe instructions and message-pause native controls.
-pub(crate) fn message_now_ms(diag: &DiagnosticsState, match_state: &MatchState) -> u64 {
-    match_state
-        .match_diagnostics
-        .presentation_now_ms(diag, &match_state.sim_runtime)
-}
-
 /// Original TAction11 6DE0B0..6DE122 resolves its CSF label, selects the
 /// scenario-side priority through69A310 and adds a non-silent4046 row.
 /// MessageDelay's ftol result is in WallClock16ms buckets, not sim frames.
 pub(crate) fn post_trigger_message(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     csf_key: &str,
 ) {
-    let Some((rgb, timeout)) = trigger_message_style(match_state) else {
+    let Some((rgb, timeout)) = trigger_message_style(ctx.sim_runtime) else {
         return;
     };
     post_localized_message(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
+        ctx,
         strings,
         sounds,
-        settings,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text: csf_key,
@@ -85,26 +224,24 @@ pub(crate) fn post_trigger_message(
 /// `text` names, or else `text` itself (the rule of the node `Label`,
 /// appendix 7.10), as a trigger message row; `rgb` replaces the trigger
 /// message's colour.
-pub(crate) fn post_module_message(state: &mut crate::app::AppState, text: &str, rgb: Option<[f32; 3]>) {
-    let Some((side_rgb, timeout)) = trigger_message_style(&state.match_state) else {
+pub(crate) fn post_module_message(
+    ctx: &mut MessageCtx<'_>,
+    strings: &Strings,
+    sounds: &mut UiSounds,
+    text: &str,
+    rgb: Option<[f32; 3]>,
+) {
+    let Some((side_rgb, timeout)) = trigger_message_style(ctx.sim_runtime) else {
         return;
     };
-    let resolved = state
-        .strings
+    let resolved = strings
         .table()
         .and_then(|csf| csf.get(text))
         .unwrap_or(text)
         .to_owned();
-    let mut sounds = UiSounds::default();
     post_resolved_message(
-        &state.platform,
-        &state.renderer,
-        &state.diag,
-        &state.frontend,
-        &mut state.match_state,
-        &state.strings,
-        &mut sounds,
-        &state.settings,
+        ctx,
+        sounds,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text: &resolved,
@@ -113,24 +250,13 @@ pub(crate) fn post_module_message(state: &mut crate::app::AppState, text: &str, 
             silent: false,
         },
     );
-    play_ui_sounds(
-        crate::app::shell_rules::active_rules(
-            crate::app::shell_rules::RulesSource::of(
-                state.frontend.shell_route,
-                &state.frontend.screen,
-            ),
-            &state.shell_rules,
-            state.match_state.sim_runtime.rules(),
-        ),
-        state.process_assets.audio_catalog(),
-        &mut state.audio.sfx_player,
-        sounds,
-    );
 }
 
 /// TAction11's row style: the scenario side's colour and MessageDelay.
-fn trigger_message_style(match_state: &MatchState) -> Option<([f32; 3], Option<u64>)> {
-    let runtime = match_state.sim_runtime.runtime()?;
+fn trigger_message_style(
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+) -> Option<([f32; 3], Option<u64>)> {
+    let runtime = sim_runtime.runtime()?;
     // The selected campaign opening keeps its startup player/country. The
     // existing House owner supplies that side; a later scenario-side change
     // independent of the current House remains a separate retained-field gap.
@@ -206,87 +332,40 @@ fn trigger_message_rgb(
 
 /// Post the localized, silent HUD result of one executed TypeSelect tap.
 pub(crate) fn post_type_select_feedback(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
     csf_key: &str,
 ) {
-    post_silent_house_feedback(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        settings,
-        csf_key,
-        TYPE_SELECT_MESSAGE_TIMEOUT_MS,
-    );
+    post_silent_house_feedback(ctx, strings, csf_key, TYPE_SELECT_MESSAGE_TIMEOUT_MS);
 }
 
 /// PlanMgr's refusals (63A0D0/639FD0/639130/638120/637270) and help
 /// (63A120/63A1B0) use the same silent730A90 HUD owner with duration1E0.
 /// A refusal's separate ScoldSound belongs to the planning input owner.
 pub(crate) fn post_planning_message(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
     csf_key: &str,
 ) {
-    post_silent_house_feedback(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        settings,
-        csf_key,
-        0x1E0 * 16,
-    );
+    post_silent_house_feedback(ctx, strings, csf_key, 0x1E0 * 16);
 }
 
 fn post_silent_house_feedback(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
-    settings: &RetailOptionsProfile,
     csf_key: &str,
     timeout_ms: u64,
 ) {
-    sync_view(platform, renderer, frontend, match_state, settings);
-    let now = message_now_ms(diag, match_state);
+    ctx.sync_view();
     let rgb = house_message_rgb(
-        crate::app::input::commands::preferred_local_owner_name(match_state).as_deref(),
-        &match_state.match_presentation.house_color_map,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-            .map(|rules| rules.color_schemes.as_slice()),
+        ctx.sim_runtime.local_player_owner(),
+        ctx.house_colors,
+        ctx.rules.map(|rules| rules.color_schemes.as_slice()),
     );
-    let font = &renderer.bit_font;
+    let font = ctx.bit_font;
     let measure = |s: &str| font.text_width(s) as i32;
     let outcome = add_localized_message(
-        &mut match_state.match_presentation.message_list,
+        &mut ctx.messages.list,
         strings.table(),
         &crate::ui::messages::MessagePost {
             prefix: None,
@@ -295,7 +374,7 @@ fn post_silent_house_feedback(
             timeout_ms: Some(timeout_ms),
             silent: true,
         },
-        now,
+        ctx.now_ms,
         &measure,
     );
     debug_assert!(
@@ -350,27 +429,15 @@ fn add_localized_message(
 
 /// HealthNav uses the same silent, house-colored 0xF0-bucket message add as
 /// TypeSelect, after formatting MSG:UnitsWorth/NoUnitsSel/NavEmpty (733569).
-pub(crate) fn post_selection_navigation_text(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    settings: &RetailOptionsProfile,
-    text: &str,
-) {
-    sync_view(platform, renderer, frontend, match_state, settings);
-    let now = message_now_ms(diag, match_state);
+pub(crate) fn post_selection_navigation_text(ctx: &mut MessageCtx<'_>, text: &str) {
+    ctx.sync_view();
     let rgb = house_message_rgb(
-        crate::app::input::commands::preferred_local_owner_name(match_state).as_deref(),
-        &match_state.match_presentation.house_color_map,
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-            .map(|rules| rules.color_schemes.as_slice()),
+        ctx.sim_runtime.local_player_owner(),
+        ctx.house_colors,
+        ctx.rules.map(|rules| rules.color_schemes.as_slice()),
     );
-    let font = &renderer.bit_font;
-    match_state.match_presentation.message_list.add_message(
+    let font = ctx.bit_font;
+    ctx.messages.list.add_message(
         &crate::ui::messages::MessagePost {
             prefix: None,
             text,
@@ -378,7 +445,7 @@ pub(crate) fn post_selection_navigation_text(
             timeout_ms: Some(TYPE_SELECT_MESSAGE_TIMEOUT_MS),
             silent: true,
         },
-        now,
+        ctx.now_ms,
         &|s| font.text_width(s) as i32,
     );
 }
@@ -504,16 +571,9 @@ fn ares_message_post<'a>(
 /// A cameo press refusal's line, with the local player as the firer: the
 /// select hook 10034DA0 prints only the funds and CannotFire labels.
 pub(crate) fn post_ares_superweapon_refusal(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     section: &str,
     refusal: crate::sim::superweapon::AresCameoRefusal,
 ) {
@@ -524,74 +584,45 @@ pub(crate) fn post_ares_superweapon_refusal(
         R::InsufficientFunds => M::InsufficientFunds,
         R::NotReady | R::ManualFireDisabled | R::Unstoppable => return,
     };
-    let owner = crate::app::input::commands::preferred_local_owner_name(match_state);
-    post_ares_superweapon_message(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        section,
-        message,
-        owner.as_deref(),
-    );
+    let owner = ctx.sim_runtime.local_player_owner().map(str::to_owned);
+    post_ares_superweapon_message(ctx, strings, sounds, section, message, owner.as_deref());
 }
 
 /// SWTypeExt::PrintMessage10033BD0 of one label of `section`, for `firer`
 /// (the House whose colour Message.FirerColor picks; None prints Gold).
 pub(crate) fn post_ares_superweapon_message(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     section: &str,
     message: crate::rules::superweapon_type::AresSuperWeaponMessage,
     firer: Option<&str>,
 ) {
-    let Some(sw_messages) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-            .and_then(|rules| rules.super_weapon(section))
-            .map(|sw| sw.ares_messages().clone())
-    else {
+    let Some(rules) = ctx.rules else {
         return;
     };
-    let player = crate::app::input::commands::preferred_local_owner_name(match_state);
-    let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-    else {
+    let Some(sw) = rules.super_weapon(section) else {
         return;
     };
+    let player = ctx.sim_runtime.local_player_owner();
     let Some(post) = ares_message_post(
-        &sw_messages,
+        sw.ares_messages(),
         message,
         &rules.color_schemes,
-        &match_state.match_presentation.house_color_map,
+        ctx.house_colors,
         firer,
-        player.as_deref(),
+        player,
         rules.general.message_delay_minutes,
     ) else {
         return;
     };
-    post_localized_message(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        strings,
+    post_message_inner(
+        ctx.messages,
+        ctx.bit_font,
+        ctx.now_ms,
+        ctx.lane,
+        strings.table(),
         sounds,
-        settings,
         &post,
     );
 }
@@ -602,20 +633,13 @@ pub(crate) fn post_ares_superweapon_message(
 /// The callers' text flags still share the existing bitmap-text lane; this
 /// transport does not establish native glyph/style raster equivalence.
 pub(crate) fn post_hud_message(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     message: HudMessage,
 ) {
     if let HudMessage::AresSuperWeaponRefused(sw_type) = message {
-        let section = match_state.sim_runtime.runtime().and_then(|runtime| {
+        let section = ctx.sim_runtime.runtime().and_then(|runtime| {
             runtime
                 .simulation
                 .interner()
@@ -624,16 +648,9 @@ pub(crate) fn post_hud_message(
         });
         if let Some(section) = section {
             post_ares_superweapon_refusal(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
+                ctx,
                 strings,
                 sounds,
-                settings,
                 &section,
                 crate::sim::superweapon::AresCameoRefusal::CannotFire,
             );
@@ -646,7 +663,7 @@ pub(crate) fn post_hud_message(
         firer,
     } = message
     {
-        let names = match_state.sim_runtime.runtime().and_then(|runtime| {
+        let names = ctx.sim_runtime.runtime().and_then(|runtime| {
             let interner = runtime.simulation.interner();
             Some((
                 interner.try_resolve(sw_type)?.to_owned(),
@@ -655,16 +672,9 @@ pub(crate) fn post_hud_message(
         });
         if let Some((section, firer)) = names {
             post_ares_superweapon_message(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
+                ctx,
                 strings,
                 sounds,
-                settings,
                 &section,
                 message,
                 firer.as_deref(),
@@ -673,7 +683,7 @@ pub(crate) fn post_hud_message(
         return;
     }
     if let HudMessage::AresTechCaptureLabel(label) = message {
-        let Some(label) = match_state.sim_runtime.runtime().and_then(|runtime| {
+        let Some(label) = ctx.sim_runtime.runtime().and_then(|runtime| {
             runtime
                 .simulation
                 .interner()
@@ -682,140 +692,75 @@ pub(crate) fn post_hud_message(
         }) else {
             return;
         };
-        let Some(rules) = crate::app::shell_rules::active_rules(
-            rules_source,
-            shell_rules,
-            match_state.sim_runtime.rules(),
-        ) else {
+        let Some(rules) = ctx.rules else {
             return;
         };
         let post = crate::ui::messages::MessagePost {
             prefix: None,
             text: &label,
             rgb: house_message_rgb(
-                crate::app::input::commands::preferred_local_owner_name(match_state).as_deref(),
-                &match_state.match_presentation.house_color_map,
+                ctx.sim_runtime.local_player_owner(),
+                ctx.house_colors,
                 Some(&rules.color_schemes),
             ),
             timeout_ms: hud_message_timeout_ms(message, rules),
             silent: false,
         };
-        post_localized_message(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            strings,
+        post_message_inner(
+            ctx.messages,
+            ctx.bit_font,
+            ctx.now_ms,
+            ctx.lane,
+            strings.table(),
             sounds,
-            settings,
             &post,
         );
         return;
     }
     if let HudMessage::EvaObjectLine { label, type_id } = message {
-        if let Some(name) = eva_text_product_name(
-            match_state,
-            crate::app::shell_rules::active_rules(
-                rules_source,
-                shell_rules,
-                match_state.sim_runtime.rules(),
-            ),
-            strings,
-            type_id,
-        ) {
-            post_eva_text(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
-                strings,
-                sounds,
-                settings,
-                label,
-                &name,
-            );
+        if let Some(name) = eva_text_product_name(ctx.sim_runtime, ctx.rules, strings, type_id) {
+            post_eva_text(ctx, sounds, label, &name);
         }
         return;
     }
     if let HudMessage::EvaTextLine { label } = message {
-        post_eva_plain_text(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            label,
-        );
+        post_eva_plain_text(ctx, sounds, label);
         return;
     }
     let Some(key) = hud_message_csf_key(message) else {
         return;
     };
     if let HudMessage::PlayerDefeated(house) | HudMessage::PlayerChangedSpeed(house) = message {
-        post_house_line(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            key,
-            house,
-            HouseLineColor::Player,
-        );
+        post_house_line(ctx, strings, sounds, key, house, HouseLineColor::Player);
         return;
     }
     if let HudMessage::Alliance { owner, other, .. } = message {
         post_house_names_line(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
+            ctx,
             strings,
             sounds,
-            settings,
             key,
             &[owner, other],
             HouseLineColor::Country,
         );
         return;
     }
-    let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-    else {
+    let Some(rules) = ctx.rules else {
         return;
     };
     let rgb = house_message_rgb(
-        crate::app::input::commands::preferred_local_owner_name(match_state).as_deref(),
-        &match_state.match_presentation.house_color_map,
+        ctx.sim_runtime.local_player_owner(),
+        ctx.house_colors,
         Some(&rules.color_schemes),
     );
     if let Some(post) = hud_message_post(message, rules, rgb) {
-        post_localized_message(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            strings,
+        post_message_inner(
+            ctx.messages,
+            ctx.bit_font,
+            ctx.now_ms,
+            ctx.lane,
+            strings.table(),
             sounds,
-            settings,
             &post,
         );
     }
@@ -825,17 +770,12 @@ pub(crate) fn post_hud_message(
 /// ([`crate::assets::csf_file::type_ui_name`]); a type with no `UIName=`
 /// keeps its rules key (e.g. `HTNK`).
 fn eva_text_product_name(
-    match_state: &MatchState,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     strings: &Strings,
     type_id: crate::sim::intern::InternedId,
 ) -> Option<String> {
-    let section = match_state
-        .sim_runtime
-        .runtime()?
-        .simulation
-        .interner()
-        .resolve(type_id);
+    let section = sim_runtime.runtime()?.simulation.interner().resolve(type_id);
     eva_text_name(section, rules?, strings.table())
 }
 
@@ -859,16 +799,9 @@ fn eva_text_name(
 /// while on-hold, unable-to-comply and select-target arms speak other lines.
 /// The cancel line has its own row; see [`post_eva_cancel`].
 pub(crate) fn post_eva_production_start(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     eva_line: &str,
     type_key: &str,
 ) {
@@ -877,36 +810,16 @@ pub(crate) fn post_eva_production_start(
         crate::app::input::sidebar_eva::EVA_TRAINING => "VERA:EvaTrainingStarted",
         _ => return,
     };
-    post_eva_type_line(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        label,
-        type_key,
-    );
+    post_eva_type_line(ctx, strings, sounds, label, type_key);
 }
 
 /// `EVA_Canceled` (`SelectClass::Action @ 0x006AAD00`, `0x006AAE39`) names
 /// nothing either, and a single `ABANDON` removed exactly the clicked cameo's
 /// type. `structure` comes from the strip that owns the click.
 pub(crate) fn post_eva_cancel(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     type_key: &str,
     structure: bool,
 ) {
@@ -915,59 +828,26 @@ pub(crate) fn post_eva_cancel(
     } else {
         "VERA:EvaTrainingCanceled"
     };
-    post_eva_type_line(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        label,
-        type_key,
-    );
+    post_eva_type_line(ctx, strings, sounds, label, type_key);
 }
 
 fn post_eva_type_line(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     label: &str,
     type_key: &str,
 ) {
-    if !settings.detailed_eva_text() {
+    if !ctx.detailed_eva_text {
         return;
     }
-    let Some(name) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-            .and_then(|rules| eva_text_name(type_key, rules, strings.table()))
+    let Some(name) = ctx
+        .rules
+        .and_then(|rules| eva_text_name(type_key, rules, strings.table()))
     else {
         return;
     };
-    post_eva_text(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        label,
-        &name,
-    );
+    post_eva_text(ctx, sounds, label, &name);
 }
 
 /// Post one detailed EVA text row from the VERA template `label`, with the
@@ -977,76 +857,37 @@ fn post_eva_type_line(
 /// Detailed EVA text for a newly unlocked construction option. The voice is
 /// app-local (sidebar cameo insert), so its text is posted beside that voice
 /// rather than through the sim sound-events bridge.
-pub(crate) fn post_eva_new_construction(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-) {
-    post_eva_plain_text(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        "VERA:EvaNewConstruction",
-    );
+pub(crate) fn post_eva_new_construction(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds) {
+    post_eva_plain_text(ctx, sounds, "VERA:EvaNewConstruction");
 }
 
 /// Post one detailed EVA row with no subject object: `label` is a complete
 /// VERA template (no `{name}` slot), used for alerts whose sim event carries
 /// no type id. Shares the switch and the subtitle styling with
 /// [`post_eva_text`].
-fn post_eva_plain_text(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    label: &str,
-) {
-    if !settings.detailed_eva_text() {
+fn post_eva_plain_text(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, label: &str) {
+    if !ctx.detailed_eva_text {
         return;
     }
     let Some(text) = crate::i18n::find(label) else {
         return;
     };
-    let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-    else {
+    let Some(rules) = ctx.rules else {
         return;
     };
     let timeout_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
     let rgb = house_message_rgb(
-        crate::app::input::commands::preferred_local_owner_name(match_state).as_deref(),
-        &match_state.match_presentation.house_color_map,
+        ctx.sim_runtime.local_player_owner(),
+        ctx.house_colors,
         Some(&rules.color_schemes),
     );
-    post_resolved_message(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        strings,
+    post_message_inner(
+        ctx.messages,
+        ctx.bit_font,
+        ctx.now_ms,
+        ctx.lane,
+        None,
         sounds,
-        settings,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text: &text,
@@ -1057,47 +898,30 @@ fn post_eva_plain_text(
     );
 }
 
-fn post_eva_text(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    label: &str,
-    name: &str,
-) {
-    if !settings.detailed_eva_text() {
+fn post_eva_text(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, label: &str, name: &str) {
+    if !ctx.detailed_eva_text {
         return;
     }
     let Some(template) = crate::i18n::find(label) else {
         return;
     };
     let text = crate::i18n::fill(&template, &[("name", &name)]);
-    let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-    else {
+    let Some(rules) = ctx.rules else {
         return;
     };
     let timeout_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
     let rgb = house_message_rgb(
-        crate::app::input::commands::preferred_local_owner_name(match_state).as_deref(),
-        &match_state.match_presentation.house_color_map,
+        ctx.sim_runtime.local_player_owner(),
+        ctx.house_colors,
         Some(&rules.color_schemes),
     );
-    post_resolved_message(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        strings,
+    post_message_inner(
+        ctx.messages,
+        ctx.bit_font,
+        ctx.now_ms,
+        ctx.lane,
+        None,
         sounds,
-        settings,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text: &text,
@@ -1118,44 +942,32 @@ fn auto_loaded_line(count: usize) -> Option<String> {
 /// Shares the detailed-EVA text lane and every one of its gates; the count is
 /// the number of orders the hotkey actually scheduled, never a guess.
 pub(crate) fn post_eva_auto_loaded(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     count: usize,
 ) {
-    if !settings.detailed_eva_text() {
+    if !ctx.detailed_eva_text {
         return;
     }
     let Some(text) = auto_loaded_line(count) else {
         return;
     };
-    let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-    else {
+    let Some(rules) = ctx.rules else {
         return;
     };
     let timeout_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
     let rgb = house_message_rgb(
-        crate::app::input::commands::preferred_local_owner_name(match_state).as_deref(),
-        &match_state.match_presentation.house_color_map,
+        ctx.sim_runtime.local_player_owner(),
+        ctx.house_colors,
         Some(&rules.color_schemes),
     );
-    post_resolved_message(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        strings,
+    post_message_inner(
+        ctx.messages,
+        ctx.bit_font,
+        ctx.now_ms,
+        ctx.lane,
+        None,
         sounds,
-        settings,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text: &text,
@@ -1182,85 +994,35 @@ pub(crate) enum HouseLineColor {
 /// TXT_LEFT_GAME/TXT_CONNECTION_LOST (name read at 5DA772); MPlayer_Defeated
 /// posts TXT_PLAYER_DEFEATED (4FC271..4FC2DB local, 4FC34F..4FC3AD remote).
 pub(crate) fn post_house_line(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     key: &str,
     house: crate::sim::intern::InternedId,
     color: HouseLineColor,
 ) {
-    post_house_names_line(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        key,
-        &[house],
-        color,
-    );
+    post_house_names_line(ctx, strings, sounds, key, &[house], color);
 }
 
 /// [`post_house_line`] naming player `name` instead of the House: VERA
 /// shared control names which of a shared House's players left.
 pub(crate) fn post_player_house_line(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     key: &str,
     house: crate::sim::intern::InternedId,
     name: &str,
     color: HouseLineColor,
 ) {
-    post_named_house_line(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        key,
-        house,
-        &[name.to_owned()],
-        color,
-    );
+    post_named_house_line(ctx, strings, sounds, key, house, &[name.to_owned()], color);
 }
 
 /// [`post_house_line`] with one `%s` per House, coloured by the first.
 fn post_house_names_line(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     key: &str,
     houses: &[crate::sim::intern::InternedId],
     color: HouseLineColor,
@@ -1269,12 +1031,8 @@ fn post_house_names_line(
         .iter()
         .map(|&house| {
             crate::app::match_protocol::house_ui::house_ui_name(
-                &match_state.sim_runtime,
-                crate::app::shell_rules::active_rules(
-                    rules_source,
-                    shell_rules,
-                    match_state.sim_runtime.rules(),
-                ),
+                ctx.sim_runtime,
+                ctx.rules,
                 strings,
                 house,
             )
@@ -1286,46 +1044,20 @@ fn post_house_names_line(
     let Some(&house) = houses.first() else {
         return;
     };
-    post_named_house_line(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        key,
-        house,
-        &names,
-        color,
-    );
+    post_named_house_line(ctx, strings, sounds, key, house, &names, color);
 }
 
 /// The line itself: the template with `names`, coloured by `house`.
 fn post_named_house_line(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     key: &str,
     house: crate::sim::intern::InternedId,
     names: &[String],
     color: HouseLineColor,
 ) {
-    let Some(sim) = match_state
-        .sim_runtime
-        .runtime()
-        .map(|runtime| &runtime.simulation)
-    else {
+    let Some(sim) = ctx.sim_runtime.runtime().map(|runtime| &runtime.simulation) else {
         return;
     };
     let owner = sim.interner().resolve(house).to_string();
@@ -1334,17 +1066,13 @@ fn post_named_house_line(
         .get(&house)
         .and_then(|house_state| house_state.country())
         .map(|country| sim.interner().resolve(country).to_string());
-    let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-    else {
+    let Some(rules) = ctx.rules else {
         return;
     };
     let rgb = match color {
-        HouseLineColor::Player => house_message_rgb(
-            Some(&owner),
-            &match_state.match_presentation.house_color_map,
-            Some(&rules.color_schemes),
-        ),
+        HouseLineColor::Player => {
+            house_message_rgb(Some(&owner), ctx.house_colors, Some(&rules.color_schemes))
+        }
         HouseLineColor::Country => {
             // HouseType+0xC0 holds 2*entry+1 (ReadColor 0x474A90).
             // RESIDUAL (kept by the maintainer, 2026-11-15): a multiplayer
@@ -1362,15 +1090,13 @@ fn post_named_house_line(
         .map(|name| crate::assets::csf_file::CsfArg::Str(name))
         .collect();
     let text = crate::assets::csf_file::format_csf(&template, &args);
-    post_resolved_message(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        strings,
+    post_message_inner(
+        ctx.messages,
+        ctx.bit_font,
+        ctx.now_ms,
+        ctx.lane,
+        None,
         sounds,
-        settings,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text: &text,
@@ -1384,17 +1110,17 @@ fn post_named_house_line(
 /// MapPlayerColorToScheme `0x0069A310` of a player's Session colour: VERA
 /// reads it as the House's own scheme, as MPlayer_Defeated's lines do.
 pub(crate) fn player_line_rgb(
-    match_state: &MatchState,
+    sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+    house_colors: &crate::map::houses::HouseColorMap,
     rules: Option<&crate::rules::ruleset::RuleSet>,
     owner: crate::sim::intern::InternedId,
 ) -> [f32; 3] {
-    let owner = match_state
-        .sim_runtime
+    let owner = sim_runtime
         .runtime()
-        .map(|runtime| runtime.simulation.interner().resolve(owner).to_string());
+        .map(|runtime| runtime.simulation.interner().resolve(owner));
     house_message_rgb(
-        owner.as_deref(),
-        &match_state.match_presentation.house_color_map,
+        owner,
+        house_colors,
         rules.map(|rules| rules.color_schemes.as_slice()),
     )
 }
@@ -1418,35 +1144,23 @@ pub(crate) fn packet_player_line_rgb(
 /// MessageDelay*900 buckets and silent 0, so IncomingMessage plays once
 /// (`0x0055F0A8..0x0055F104` echo, `0x0048D93A..0x0048D98D` receive).
 pub(crate) fn post_chat_line(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     name: &str,
     text: &str,
     rgb: [f32; 3],
 ) {
-    let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-    else {
+    let Some(rules) = ctx.rules else {
         return;
     };
     let timeout_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
-    post_resolved_message(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        strings,
+    post_message_inner(
+        ctx.messages,
+        ctx.bit_font,
+        ctx.now_ms,
+        ctx.lane,
+        None,
         sounds,
-        settings,
         &crate::ui::messages::MessagePost {
             prefix: Some(name),
             text,
@@ -1460,33 +1174,23 @@ pub(crate) fn post_chat_line(
 /// Radar subtitle callback `0x005BF360`: literal text, scheme 0 and native
 /// MessageList duration buckets; cue Position/RGB belong to full-screen movies.
 pub(crate) fn post_movie_subtitle(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     text: &str,
     duration: u32,
 ) {
-    let rgb =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-            .map_or(MESSAGE_RGB_SYSTEM, |rules| {
-                country_message_rgb(0, &rules.color_schemes)
-            });
-    post_resolved_message(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        strings,
+    let rgb = ctx
+        .rules
+        .map_or(MESSAGE_RGB_SYSTEM, |rules| {
+            country_message_rgb(0, &rules.color_schemes)
+        });
+    post_message_inner(
+        ctx.messages,
+        ctx.bit_font,
+        ctx.now_ms,
+        ctx.lane,
+        None,
         sounds,
-        settings,
         &movie_subtitle_post(text, duration, rgb),
     );
 }
@@ -1510,113 +1214,38 @@ fn movie_subtitle_post(
 /// scheme (`0x004E12D0` with `0x00822728`), flags 0x16, MessageDelay*900
 /// (`0x0055EED0..0x0055EF2C`).
 pub(crate) fn post_observer_refusal(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
 ) {
-    post_grey_row(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        "TXT_OBSERVER_CANT_SEND",
-        true,
-        true,
-    );
+    post_grey_row(ctx, Some(strings), sounds, "TXT_OBSERVER_CANT_SEND", true);
 }
 
 /// The message row for a WOL page, locate or send result during a match
 /// (0x007A92F9, 0x007AA5D5, 0x007A9800). VERA omits the retail pager's
 /// reply hint because that dialog is only available outside the match.
-pub(crate) fn post_wol_row(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    text: &str,
-) {
-    post_grey_row(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        text,
-        false,
-        false,
-    );
+pub(crate) fn post_wol_row(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, text: &str) {
+    post_grey_row(ctx, None, sounds, text, false);
 }
 
 /// The WOL NetStatus sink's lost connection in a match (`0x007AA7C0..`):
 /// one `TXT_WOL_CONNLOST` row in the same scheme, flags and timeout, with
 /// its sound.
 pub(crate) fn post_wol_connection_lost(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
 ) {
-    post_grey_row(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        "TXT_WOL_CONNLOST",
-        true,
-        false,
-    );
+    post_grey_row(ctx, Some(strings), sounds, "TXT_WOL_CONNLOST", false);
 }
 
 /// Cooperative `+0xA0`'s save result (`0x005C37B7..0x005C381F`):
 /// `TXT_COOP_SAVE_SUCCESS` or `TXT_COOP_SAVE_FAILED`, a Grey row with its
 /// sound.
 pub(crate) fn post_cooperative_save_result(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     saved: bool,
 ) {
     let key = if saved {
@@ -1624,21 +1253,7 @@ pub(crate) fn post_cooperative_save_result(
     } else {
         "TXT_COOP_SAVE_FAILED"
     };
-    post_grey_row(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        key,
-        true,
-        false,
-    );
+    post_grey_row(ctx, Some(strings), sounds, key, false);
 }
 
 /// `GadgetClass::GetColorScheme`'s "Grey" (`0x004E12D0`) as a row colour.
@@ -1655,38 +1270,26 @@ fn grey_rgb(rules: &crate::rules::ruleset::RuleSet) -> [f32; 3] {
 }
 
 /// A row in `GadgetClass::GetColorScheme` (`0x004E12D0`, "Grey"), flags
-/// 0x16, `MessageDelay * 900`; `text` is a CSF key when `localize`.
+/// 0x16, `MessageDelay * 900`; `text` is a CSF key when `strings` is `Some`.
 fn post_grey_row(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut MessageCtx<'_>,
+    strings: Option<&Strings>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     text: &str,
-    localize: bool,
     silent: bool,
 ) {
-    let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-    else {
+    let Some(rules) = ctx.rules else {
         return;
     };
     let timeout_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
     let rgb = grey_rgb(rules);
-    post_message(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        strings,
+    post_message_inner(
+        ctx.messages,
+        ctx.bit_font,
+        ctx.now_ms,
+        ctx.lane,
+        strings.and_then(Strings::table),
         sounds,
-        settings,
         &crate::ui::messages::MessagePost {
             prefix: None,
             text,
@@ -1694,73 +1297,24 @@ fn post_grey_row(
             timeout_ms,
             silent,
         },
-        localize,
     );
 }
 
 /// A change to the relay's shared timeline (`network_match`): a speed
 /// change, or another player's shared pause or resume. gamemd has no such
 /// lines, so `text` is VERA's own, not a CSF key.
-pub(crate) fn post_relay_notice(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    text: &str,
-) {
-    post_grey_row(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        text,
-        false,
-        false,
-    );
+pub(crate) fn post_relay_notice(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, text: &str) {
+    post_grey_row(ctx, None, sounds, text, false);
 }
 
 /// VERA: the answer to a `/pause` or `/resume` chat line
 /// (`pause_menu::chat_command`); `text` is VERA's own, not a CSF key.
 pub(crate) fn post_chat_command_answer(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     text: &str,
 ) {
-    post_grey_row(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        text,
-        false,
-        false,
-    );
+    post_grey_row(ctx, None, sounds, text, false);
 }
 
 /// VERA: what online play and a replay are doing, as silent Grey rows
@@ -1770,49 +1324,41 @@ pub(crate) fn post_chat_command_answer(
 /// A replay's hint expires as any row does; the other notices stay while
 /// their state lasts. gamemd has none of these, so the texts are VERA's own.
 pub(crate) fn show_status_notices(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    settings: &RetailOptionsProfile,
+    ctx: &mut MessageCtx<'_>,
+    screen: &GameScreen,
+    live_network: Option<&crate::net::live_commands::LiveCommandSession>,
+    match_diagnostics: &crate::app::match_diagnostics::MatchDiagnosticsState,
+    pause_status: Option<&'static str>,
     pass_lapsed: bool,
 ) {
     use crate::ui::messages::NoticeSlot;
-    if frontend.screen != GameScreen::InGame {
+    if *screen != GameScreen::InGame {
         return;
     }
-    let Some(rules) =
-        crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
-    else {
+    let Some(rules) = ctx.rules else {
         return;
     };
     let rgb = grey_rgb(rules);
     let delay_ms = message_delay_timeout_ms(rules.general.message_delay_minutes);
     let now_u32 = crate::app::match_runtime::frame_pacer::wall_clock_ms() as u32;
     let network = crate::app::match_runtime::network_match::recovery_notice(
-        match_state.live_network.as_ref(),
-        &match_state.sim_runtime,
+        live_network,
+        ctx.sim_runtime,
         now_u32,
         pass_lapsed,
     )
     .map(crate::i18n::tr);
-    let pause = crate::app::input::pause_menu::multiplayer_control(match_state)
-        .and_then(|control| control.status)
-        .map(crate::i18n::tr);
-    let diagnostics = &match_state.match_diagnostics;
-    let replay_ms = if diagnostics.playback_playing() {
+    let pause = pause_status.map(crate::i18n::tr);
+    let replay_ms = if match_diagnostics.playback_playing() {
         delay_ms
     } else {
         None
     };
-    let replay = diagnostics.playback_status();
-    sync_view(platform, renderer, frontend, match_state, settings);
-    let now = message_now_ms(diag, match_state);
-    let font = &renderer.bit_font;
-    let list = &mut match_state.match_presentation.message_list;
+    let replay = match_diagnostics.playback_status();
+    ctx.sync_view();
+    let now = ctx.now_ms;
+    let font = ctx.bit_font;
+    let list = &mut ctx.messages.list;
     for (slot, text, timeout_ms) in [
         (NoticeSlot::Network, network, None),
         (NoticeSlot::Pause, pause, None),
@@ -1834,42 +1380,18 @@ pub(crate) fn show_status_notices(
 /// VERA: a match whose `veraui.ini` had lines the game could not use says so
 /// once, naming the first; the log lists them all.
 pub(crate) fn post_layout_problem(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
+    problems: &[crate::ui::match_layout::LayoutProblem],
 ) {
-    let Some(place) = match_state
-        .match_presentation
-        .match_layouts
-        .problems()
+    let Some(place) = problems
         .first()
         .map(crate::ui::match_layout::LayoutProblem::place)
     else {
         return;
     };
     let text = crate::i18n::tr_fill("VERA:LayoutFileProblem", &[("where", &place)]);
-    post_grey_row(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        &text,
-        false,
-        false,
-    );
+    post_grey_row(ctx, None, sounds, &text, false);
 }
 
 /// The most art problems [`post_art_problems`] shows as rows of their own.
@@ -1880,44 +1402,21 @@ const ART_PROBLEM_ROWS: usize = 3;
 /// the match has loaded: the first few problems, then how many more the log
 /// lists. The lines name sections, keys and files, so they stay in English.
 /// Art that declares neither key reports nothing, and nothing is shown.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn post_art_problems(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-) {
+pub(crate) fn post_art_problems(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds) {
     let problems = crate::rules::art_problems::take();
-    let mut post = |text: &str, silent: bool| {
-        post_grey_row(
-            platform,
-            renderer,
-            diag,
-            frontend,
-            match_state,
-            rules_source,
-            shell_rules,
-            strings,
-            sounds,
-            settings,
-            text,
-            false,
-            silent,
-        );
-    };
     // One incoming-message sound for the lot.
     for (row, line) in problems.iter().take(ART_PROBLEM_ROWS).enumerate() {
-        post(line, row > 0);
+        post_grey_row(ctx, None, sounds, line, row > 0);
     }
     if problems.len() > ART_PROBLEM_ROWS {
         let more = problems.len() - ART_PROBLEM_ROWS;
-        post(&format!("And {more} more art problems (see the log)."), true);
+        post_grey_row(
+            ctx,
+            None,
+            sounds,
+            &format!("And {more} more art problems (see the log)."),
+            true,
+        );
     }
 }
 
@@ -1935,16 +1434,8 @@ pub(crate) enum LayoutEditLine {
 /// Tell the player the layout edit mode is on and how to use it, or that it
 /// is off and whether what they moved is kept.
 pub(crate) fn post_layout_edit(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     line: LayoutEditLine,
 ) {
     let key = match line {
@@ -1952,37 +1443,15 @@ pub(crate) fn post_layout_edit(
         LayoutEditLine::Saved => "VERA:LayoutEditDone",
         LayoutEditLine::Cancelled => "VERA:LayoutEditCancelled",
     };
-    post_grey_row(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        &crate::i18n::tr(key),
-        false,
-        false,
-    );
+    post_grey_row(ctx, None, sounds, &crate::i18n::tr(key), false);
 }
 
 /// VERA formation lock (`context_order::toggle_formation_lock`): say that
 /// the selection's units were locked, and how many, or unlocked. gamemd has
 /// no such line, so the text is VERA's own.
 pub(crate) fn post_formation_lock(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     locked: bool,
     units: usize,
 ) {
@@ -1991,37 +1460,15 @@ pub(crate) fn post_formation_lock(
     } else {
         crate::i18n::tr("VERA:FormationUnlocked")
     };
-    post_grey_row(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        &text,
-        false,
-        true,
-    );
+    post_grey_row(ctx, None, sounds, &text, true);
 }
 
 /// VERA primary rotation (`input::primary_rotation`): say how many factories
 /// now take turns, or that the selected ones stopped. gamemd has no such
 /// line, so the text is VERA's own.
 pub(crate) fn post_primary_rotation(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     factories: usize,
 ) {
     let text = if factories > 0 {
@@ -2029,162 +1476,82 @@ pub(crate) fn post_primary_rotation(
     } else {
         crate::i18n::tr("VERA:PrimaryRotationOff")
     };
-    post_grey_row(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        &text,
-        false,
-        true,
-    );
+    post_grey_row(ctx, None, sounds, &text, true);
 }
 
 /// VERA's HD art key (`render::hd_switch`): say that HD art is now on or off, or,
 /// for None, that it needs an HD art pack mod. gamemd has no such line.
-pub(crate) fn post_hd_art(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-    on: Option<bool>,
-) {
+pub(crate) fn post_hd_art(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds, on: Option<bool>) {
     let text = crate::i18n::tr(match on {
         Some(true) => "VERA:HdArtOnLine",
         Some(false) => "VERA:HdArtOffLine",
         None => "VERA:HdLookNeedsPack",
     });
-    post_grey_row(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
-        sounds,
-        settings,
-        &text,
-        false,
-        true,
-    );
+    post_grey_row(ctx, None, sounds, &text, true);
 }
 
-pub(super) fn post_command_backpressure(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    rules_source: crate::app::shell_rules::RulesSource,
-    shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
-    sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
-) {
+pub(super) fn post_command_backpressure(ctx: &mut MessageCtx<'_>, sounds: &mut UiSounds) {
     post_grey_row(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        rules_source,
-        shell_rules,
-        strings,
+        ctx,
+        None,
         sounds,
-        settings,
         &crate::i18n::tr("VERA:CommandsStillSending"),
-        false,
         true,
     );
 }
 
 /// Post a row whose `text` is a CSF key.
 fn post_localized_message(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    ctx: &mut MessageCtx<'_>,
     strings: &Strings,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     post: &crate::ui::messages::MessagePost<'_>,
 ) {
-    post_message(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        strings,
+    post_message_inner(
+        ctx.messages,
+        ctx.bit_font,
+        ctx.now_ms,
+        ctx.lane,
+        strings.table(),
         sounds,
-        settings,
         post,
-        true,
     );
 }
 
 /// Post a row whose `text` is already formatted from its CSF template.
 fn post_resolved_message(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    strings: &Strings,
+    ctx: &mut MessageCtx<'_>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     post: &crate::ui::messages::MessagePost<'_>,
 ) {
-    post_message(
-        platform,
-        renderer,
-        diag,
-        frontend,
-        match_state,
-        strings,
+    post_message_inner(
+        ctx.messages,
+        ctx.bit_font,
+        ctx.now_ms,
+        ctx.lane,
+        None,
         sounds,
-        settings,
         post,
-        false,
     );
 }
 
-fn post_message(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    strings: &Strings,
+fn post_message_inner(
+    messages: &mut MatchMessagesState,
+    bit_font: &crate::render::bit_font::BitFont,
+    now_ms: u64,
+    lane: crate::app::presentation::sidebar_surface::MessageLaneView,
+    csf: Option<&crate::assets::csf_file::CsfFile>,
     sounds: &mut UiSounds,
-    settings: &RetailOptionsProfile,
     post: &crate::ui::messages::MessagePost<'_>,
-    localize: bool,
 ) {
-    sync_view(platform, renderer, frontend, match_state, settings);
-    let now = message_now_ms(diag, match_state);
-    let font = &renderer.bit_font;
+    messages.list.set_typing(lane.typing);
+    messages.list.set_view(lane.x, lane.y, lane.width);
     let outcome = add_localized_message(
-        &mut match_state.match_presentation.message_list,
-        strings.table().filter(|_| localize),
+        &mut messages.list,
+        csf,
         post,
-        now,
-        &|s| font.text_width(s) as i32,
+        now_ms,
+        &|s| bit_font.text_width(s) as i32,
     );
     if outcome.play_sound {
         sounds.push(UiSound::IncomingMessage);
@@ -2234,23 +1601,17 @@ fn house_message_rgb(
 /// Main_Tick55DDA5 polls Manage only when its offline menu/Scenario holds
 /// permit it. On the first resumed pass, deadlines include the entire hold.
 pub(crate) fn update(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    settings: &RetailOptionsProfile,
+    ctx: &mut MessageCtx<'_>,
+    screen: &GameScreen,
+    main_tick_frozen: bool,
     main_tick_admitted: bool,
 ) -> Option<u64> {
-    if frontend.screen != GameScreen::InGame
-        || !poll_is_admitted(main_tick_admitted, match_state.main_tick_frozen())
-    {
+    if *screen != GameScreen::InGame || !poll_is_admitted(main_tick_admitted, main_tick_frozen) {
         return None;
     }
-    sync_view(platform, renderer, frontend, match_state, settings);
-    let now = message_now_ms(diag, match_state);
-    match_state.match_presentation.message_list.manage(now);
-    Some(now)
+    ctx.sync_view();
+    ctx.messages.list.manage(ctx.now_ms);
+    Some(ctx.now_ms)
 }
 
 /// A hold created by an already-admitted Logic cannot revoke this pass's
@@ -2262,9 +1623,15 @@ fn poll_is_admitted(main_tick_admitted: bool, currently_frozen: bool) -> bool {
 /// Android: whether a window-space point lies in the message lane, where a
 /// long press opens the chat instead of the right-click cancel.
 #[cfg(target_os = "android")]
-pub(crate) fn lane_contains_window_px(state: &AppState, px: i32, py: i32) -> bool {
-    let (lx, ly, lw, lh) = state.match_state.match_presentation.message_list.lane_box();
-    let (lx, ly, lw, lh) = match state.renderer.tactical_zoom(&state.frontend.screen) {
+pub(crate) fn lane_contains_window_px(
+    renderer: &RendererState,
+    screen: &GameScreen,
+    messages: &MatchMessagesState,
+    px: i32,
+    py: i32,
+) -> bool {
+    let (lx, ly, lw, lh) = messages.list.lane_box();
+    let (lx, ly, lw, lh) = match renderer.tactical_zoom(screen) {
         Some(zoom) => {
             let (x, y) = zoom.source_to_window(lx as f32, ly as f32);
             let scale = zoom.scale();
@@ -2282,69 +1649,8 @@ pub(crate) fn lane_contains_window_px(state: &AppState, px: i32, py: i32) -> boo
 
 /// Android: the open chat edit's text and caret, for seeding the input method.
 #[cfg(target_os = "android")]
-pub(crate) fn ime_edit_state(state: &AppState) -> Option<(String, usize)> {
-    state
-        .match_state
-        .match_presentation
-        .message_list
-        .edit_ime_state()
-}
-
-fn sync_view(
-    platform: &PlatformState,
-    renderer: &RendererState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
-    settings: &RetailOptionsProfile,
-) {
-    let typing = frontend
-        .multiplayer_shell_runtime
-        .scroll_text(match_state.session_mode());
-    match_state
-        .match_presentation
-        .message_list
-        .set_typing(typing);
-    // The list spans its box: the tactical viewport, the frame beside the
-    // sidebar, unless the side's layout gives it another.
-    // VERA's performance panel holds the viewport's top left while it shows, and the
-    // list and its edit line start below it.
-    let [x, y, width, _] = crate::app::presentation::field_parts::rect(
-        platform,
-        renderer,
-        &frontend.screen,
-        &match_state.match_presentation,
-        settings,
-        crate::ui::field_layout::FieldPart::Messages,
-    );
-    let (_, tactical_y, _, _) = crate::app::input::camera::tactical_viewport_px(
-        platform,
-        renderer,
-        &frontend.screen,
-        &match_state.match_presentation,
-        settings,
-    );
-    let top = renderer.performance_overlay.message_top();
-    // Android: the battle view fills the window, so the screen's rounded
-    // corner and its cutout sit over the lane's first rows. Move the lane in
-    // by what they hide, from screen pixels to the render frame's own units.
-    #[cfg(target_os = "android")]
-    let (x, y) = {
-        let window = platform.window.inner_size();
-        let (dx, dy) = crate::util::display_insets::frame_offset(
-            (
-                renderer.render_width(&frontend.screen),
-                renderer.render_height(&frontend.screen),
-            ),
-            (window.width, window.height),
-        );
-        (x + dx, y.max(tactical_y as i32 + top + dy))
-    };
-    #[cfg(not(target_os = "android"))]
-    let y = y.max(tactical_y as i32 + top);
-    match_state
-        .match_presentation
-        .message_list
-        .set_view(x, y, width);
+pub(crate) fn ime_edit_state(messages: &MatchMessagesState) -> Option<(String, usize)> {
+    messages.list.edit_ime_state()
 }
 
 /// Android: the one-shot "touch here to chat" line, five seconds into the first
@@ -2352,60 +1658,44 @@ fn sync_view(
 /// with Touch Controls has its own Chat button, and its long press shows what
 /// is under the finger instead, so it neither posts the line nor spends it.
 #[cfg(target_os = "android")]
-pub(crate) fn maybe_post_chat_hint(state: &mut AppState) {
-    use crate::util::time::Duration;
-    if !state.match_state.session_mode().is_network() || crate::app::mobile_hud::active() {
+pub(crate) fn maybe_post_chat_hint(
+    ctx: &mut MessageCtx<'_>,
+    session_mode: crate::app::match_runtime::session::SessionMode,
+    settings_dir: Option<&std::path::Path>,
+) {
+    if !session_mode.is_network() || crate::app::presentation::sidebar_surface::touch_hud_active() {
         return;
     }
     let now = crate::util::time::Instant::now();
-    let Some(due) = state.match_state.input.chat_hint_due else {
-        state.match_state.input.chat_hint_due = Some(now + Duration::from_secs(5));
-        return;
-    };
-    if now < due {
+    if !ctx.messages.poll_chat_hint_due(now) {
         return;
     }
-    // One attempt per match: `chat_hint::consume` writes the flag when the line
-    // is posted, and a spent flag keeps later matches silent.
-    state.match_state.input.chat_hint_due = Some(now + Duration::from_secs(3600));
-    let Some(config) = state.config.game_config() else {
+    let Some(settings_dir) = settings_dir else {
         return;
     };
-    let settings = config.paths.settings_dir().to_path_buf();
-    if crate::app::persistence::chat_hint::consume(&settings) {
-        post_chat_hint(state);
+    if crate::app::persistence::chat_hint::consume(settings_dir) {
+        post_chat_hint(ctx);
     }
 }
 
 /// Android: the hint line itself, in neutral white so it never reads as a
 /// player's chat message, expiring after ten seconds.
 #[cfg(target_os = "android")]
-fn post_chat_hint(state: &mut AppState) {
-    sync_view(
-        &state.platform,
-        &state.renderer,
-        &state.frontend,
-        &mut state.match_state,
-        &state.settings,
-    );
+fn post_chat_hint(ctx: &mut MessageCtx<'_>) {
+    ctx.sync_view();
     let text = crate::i18n::tr("VERA:TouchToChat");
-    let now = message_now_ms(&state.diag, &state.match_state);
-    let font = &state.renderer.bit_font;
-    state
-        .match_state
-        .match_presentation
-        .message_list
-        .add_message(
-            &crate::ui::messages::MessagePost {
-                prefix: None,
-                text: &text,
-                rgb: [1.0, 1.0, 1.0],
-                timeout_ms: Some(10_000),
-                silent: true,
-            },
-            now,
-            &|s| font.text_width(s) as i32,
-        );
+    let font = ctx.bit_font;
+    ctx.messages.list.add_message(
+        &crate::ui::messages::MessagePost {
+            prefix: None,
+            text: &text,
+            rgb: [1.0, 1.0, 1.0],
+            timeout_ms: Some(10_000),
+            silent: true,
+        },
+        ctx.now_ms,
+        &|s| font.text_width(s) as i32,
+    );
 }
 
 /// Prepare one successful offline TextLabel paint, using raw wall time for
@@ -2416,21 +1706,15 @@ fn post_chat_hint(state: &mut AppState) {
 /// typing sound once per successful paint. It steps whether or not a layout
 /// shows the messages.
 pub(crate) fn advance_messages(
-    diag: &DiagnosticsState,
-    frontend: &FrontendState,
-    match_state: &mut MatchState,
+    messages: &mut MatchMessagesState,
+    screen: &GameScreen,
+    wall_ms: u32,
     sounds: &mut UiSounds,
 ) {
-    if frontend.screen != GameScreen::InGame {
+    if *screen != GameScreen::InGame {
         return;
     }
-    let wall_ms = match_state
-        .match_diagnostics
-        .presentation_now_ms(diag, &match_state.sim_runtime) as u32;
-    let requests = match_state
-        .match_presentation
-        .message_list
-        .advance_reveal(wall_ms);
+    let requests = messages.list.advance_reveal(wall_ms);
     if requests > 0 {
         for _ in 0..requests {
             sounds.push(UiSound::MessageCharTyped);
@@ -2438,50 +1722,17 @@ pub(crate) fn advance_messages(
     }
 }
 
-/// The message lines as they stand after this frame's
-/// [`advance_messages`], drawn through `hud`.
-pub(crate) fn build_message_instances(
-    ime: &crate::app::types::ImeState,
-    bit_font: &crate::render::bit_font::BitFont,
-    screen: &GameScreen,
-    match_state: &MatchState,
-    hud: &mut TextHud,
-) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
-    if *screen != GameScreen::InGame {
-        return (Vec::new(), Vec::new());
-    }
-    // A layout that leaves the messages out only takes them off the screen.
-    if !crate::app::presentation::field_parts::shows(
-        &match_state.match_presentation,
-        crate::ui::field_layout::FieldPart::Messages,
-    ) {
-        return (Vec::new(), Vec::new());
-    }
-    let rows = message_rows(
-        bit_font,
-        &match_state.match_presentation.message_list,
-        ime.composition(crate::app::types::ImeTarget::InGameChat)
-            .map(|(units, _)| units),
-    );
-    draw_message_rows(
-        bit_font,
-        &rows,
-        [match_state.input.camera_x, match_state.input.camera_y],
-        hud,
-    )
-}
-
 /// The open edit line in window pixels, where the input method shows its
 /// candidates; `None` while no edit is open.
 pub(crate) fn ime_edit_rect(
     renderer: &RendererState,
     screen: &GameScreen,
-    presentation: &MatchPresentationState,
+    messages: &MatchMessagesState,
 ) -> Option<crate::ui::shell::geom::RectPx> {
     if *screen != GameScreen::InGame {
         return None;
     }
-    let list = &presentation.message_list;
+    let list = &messages.list;
     let edit = list.edit_line()?;
     let font = &renderer.bit_font;
     // The message rows are frame pixels, which a zoomed match shows scaled
@@ -2516,7 +1767,7 @@ pub(crate) struct MessageRow {
 /// caret), the input method's composition after its typed text, then the
 /// messages. A hidden edit (the beacon label's) draws nothing, nor its
 /// composition.
-fn message_rows(
+pub(crate) fn message_rows(
     font: &crate::render::bit_font::BitFont,
     list: &crate::ui::messages::MessageList,
     composition: Option<&[u16]>,
@@ -2549,62 +1800,9 @@ fn message_rows(
         .collect()
 }
 
-/// The rows as a box node and a label node of `hud` each: the box one pixel
-/// out around the text, behind its own glyphs (box depth 0.00023, text
-/// 0.00022, the tooltip lane's ordering). Returns the boxes and the glyphs.
-fn draw_message_rows(
-    font: &crate::render::bit_font::BitFont,
-    rows: &[MessageRow],
-    camera_offset: [f32; 2],
-    hud: &mut TextHud,
-) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
-    hud.begin();
-    for row in rows {
-        // Message rows are screen-space, but `draw_pooled_ui` binds the
-        // live world camera and the shader subtracts it. Add that camera
-        // back here so scrolling cannot displace the HUD text.
-        let width = font.text_width(&row.text) as f32;
-        let height = font.cell_height() as f32;
-        let corner = [row.x as i32 - 1, row.y - 1];
-        hud.fill(
-            vera20k_gui::Rect::new(corner[0], corner[1], width as i32 + 2, height as i32 + 2),
-            [
-                row.x - 1.0 + camera_offset[0],
-                row.y as f32 - 1.0 + camera_offset[1],
-            ],
-            [width + 2.0, height + 2.0],
-            text_hud::rgb([0; 3]),
-            0.00023,
-        );
-        hud.text(
-            vera20k_gui::Rect::new(row.x as i32, row.y, width as i32, height as i32),
-            &row.text,
-            [row.x + camera_offset[0], row.y as f32 + camera_offset[1]],
-            text_hud::rgb(row.rgb),
-            Some((0.00022, row.reveal)),
-        );
-    }
-    hud.finish(font);
-    (
-        hud.boxes().copied().collect(),
-        hud.glyphs().copied().collect(),
-    )
-}
-
 #[cfg(all(test, tests_app_input_d_z))]
 mod tests {
     use super::*;
-
-    /// The rows of `list` drawn through a fresh tree.
-    fn message_instances(
-        font: &crate::render::bit_font::BitFont,
-        list: &crate::ui::messages::MessageList,
-        composition: Option<&[u16]>,
-        camera_offset: [f32; 2],
-    ) -> (Vec<SpriteInstance>, Vec<SpriteInstance>) {
-        let rows = message_rows(font, list, composition);
-        draw_message_rows(font, &rows, camera_offset, &mut TextHud::default())
-    }
 
     #[test]
     fn movie_subtitle_rows_keep_native_duration_and_literal_text() {
@@ -3032,9 +2230,9 @@ mod tests {
             4,
         );
         assert_eq!(list.advance_reveal(now as u32), 1);
-        assert_eq!(message_instances(&font, &list, None, [0.0; 2]).1.len(), 1);
+        assert_eq!(message_rows(&font, &list, None)[0].reveal, 1);
         assert_eq!(list.advance_reveal(now as u32 + 16), 1);
-        assert_eq!(message_instances(&font, &list, None, [0.0; 2]).1.len(), 2);
+        assert_eq!(message_rows(&font, &list, None)[0].reveal, 2);
         // Offline menus skip Manage. Equality still retains the row; a
         // first resumed poll past the deadline removes it immediately.
         assert!(!list.manage(deadline));

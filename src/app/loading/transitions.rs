@@ -944,40 +944,42 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
     {
         message_list.set_width(tactical_width as i32);
     }
-    state.match_state.match_presentation.message_list = message_list;
+    state.match_state.messages.replace_list(message_list);
     let mut sounds = UiSounds::default();
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    crate::app::input::messages::post_layout_problem(
-        &state.platform,
-        &state.renderer,
-        &state.diag,
-        &state.frontend,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.strings,
-        &mut sounds,
-        &state.settings,
-    );
-    let rules_source = crate::app::shell_rules::RulesSource::of(
-        state.frontend.shell_route,
-        &state.frontend.screen,
-    );
-    crate::app::input::messages::post_art_problems(
-        &state.platform,
-        &state.renderer,
-        &state.diag,
-        &state.frontend,
-        &mut state.match_state,
-        rules_source,
-        &state.shell_rules,
-        &state.strings,
-        &mut sounds,
-        &state.settings,
-    );
+    {
+        let mode = state.match_state.session_mode();
+        let scroll_text = state.frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let match_state = &mut state.match_state;
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend.screen,
+            scroll_text,
+            &match_state.match_presentation.sidebar_layout_spec,
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            &match_state.match_presentation.house_color_map,
+            rules,
+            &mut match_state.messages,
+            &state.settings,
+        );
+        crate::app::input::messages::post_layout_problem(
+            &mut ctx,
+            &mut sounds,
+            match_state.match_presentation.match_layouts.problems(),
+        );
+        crate::app::input::messages::post_art_problems(&mut ctx, &mut sounds);
+    }
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(
@@ -991,7 +993,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         &mut state.audio.sfx_player,
         sounds,
     );
-    state.match_state.match_presentation.chat = Default::default();
+    state.match_state.messages.reset_chat();
     // Clear_Scene6851F0 -> 534450 resets BeaconManagerClass (53499B).
     // Display Init_Clear4A88C0 clears +11B0..+11B2, not beacon mode +11B4.
     state.match_state.match_presentation.beacons = Default::default();

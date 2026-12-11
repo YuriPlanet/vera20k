@@ -700,7 +700,7 @@ pub(crate) fn chat_command(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
     want: bool,
@@ -710,17 +710,18 @@ pub(crate) fn chat_command(
     if let Some(label) = answer
         && (!ask || request_multiplayer_pause(&platform.window, match_state, want))
     {
-        crate::app::input::messages::post_chat_command_answer(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
+        );
+        crate::app::input::messages::post_chat_command_answer(
+            &mut ctx,
+            sounds,
             &crate::i18n::tr(label),
         );
     }

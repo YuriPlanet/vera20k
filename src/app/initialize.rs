@@ -1285,6 +1285,7 @@ impl App {
                         startup: Default::default(),
                         sim_runtime: crate::app::match_runtime::sim_host::SimHost::new(),
                         input: crate::app::input::state::MatchInputState::new(hotkey_bindings),
+                        messages: Default::default(),
                         match_presentation:
                             crate::app::presentation::state::MatchPresentationState {
                                 frame_cache:
@@ -1314,11 +1315,6 @@ impl App {
                                 minimap_hud: Default::default(),
                                 added_grid_scroll: Vec::new(),
                                 tooltips: startup_tooltips,
-                                // The Constructor `0x005D39D0` (from Session's static
-                                // constructor `0x00697256`) leaves an empty list that
-                                // nothing posts to before Read_Scenario's Init.
-                                message_list: crate::ui::messages::MessageList::scenario(),
-                                chat: Default::default(),
                                 beacons: Default::default(),
                                 in_game_menu: crate::ui::pause_menu::InGameMenuState::default(),
                                 modal_latch: true,

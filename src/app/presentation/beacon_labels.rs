@@ -120,7 +120,7 @@ pub(crate) fn instances(
         return (fills, outlines, texts);
     };
     let presentation = &match_state.match_presentation;
-    let editing = presentation.message_list.editing();
+    let editing = match_state.messages.editing();
     let now_ms = crate::app::input::tooltips::now_ms(diag, match_state);
     let font = &renderer.bit_font;
     let camera = [match_state.input.camera_x, match_state.input.camera_y];
@@ -171,8 +171,13 @@ pub(crate) fn instances(
         let Some(clipped) = intersect(rect, bounds) else {
             continue;
         };
-        let rgb = crate::app::input::messages::player_line_rgb(match_state, rules, owner)
-            .map(|channel| (channel * 255.0).round() as u8);
+        let rgb = crate::app::input::messages::player_line_rgb(
+            &match_state.sim_runtime,
+            &match_state.match_presentation.house_color_map,
+            rules,
+            owner,
+        )
+        .map(|channel| (channel * 255.0).round() as u8);
         let tint = rgb565
             .unpack_rgb8(rgb565.pack_rgb8(rgb))
             .map(|channel| f32::from(channel) / 255.0);

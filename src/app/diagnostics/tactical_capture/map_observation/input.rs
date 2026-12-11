@@ -265,8 +265,8 @@ impl MapLocalInputObservation {
                 &input.category_navigation,
             ),
             hud_messages: match_state
-                .match_presentation
-                .message_list
+                .messages
+                .list()
                 .messages()
                 .iter()
                 .map(|message| message.text.clone())
@@ -854,7 +854,8 @@ impl MapKeyboardGestureReceipt {
         key_edge: Option<MapKeyEdge>,
     ) -> Result<Self> {
         use crate::app::input::hotkeys::{self, HotkeyResolution};
-        use crate::app::input::keyboard::{InGameKeyEdge, in_game_key_edge};
+        use crate::app::input_driver::in_game_key_edge;
+        use crate::app::types::InGameKeyEdge;
         use winit::event::ElementState;
         use winit::keyboard::KeyLocation;
         ensure!(

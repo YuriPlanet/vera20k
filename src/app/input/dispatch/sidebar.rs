@@ -257,33 +257,28 @@ pub(crate) fn sidebar_cameo_wheel(
     }
     if let Some(line) = click.eva {
         push_local_eva(&mut match_state.match_audio, line);
-        crate::app::input::messages::post_eva_production_start(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
+            settings,
+        );
+        crate::app::input::messages::post_eva_production_start(
+            &mut ctx,
             strings,
             &mut sounds,
-            settings,
             line,
             &type_id,
         );
         if line == sidebar_eva::EVA_CANCELED && sidebar_eva::cancel_names_clicked_type(click.order)
         {
             crate::app::input::messages::post_eva_cancel(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
+                &mut ctx,
                 strings,
                 &mut sounds,
-                settings,
                 &type_id,
                 false,
             );
@@ -583,20 +578,22 @@ fn sidebar_cameo_press(
     }
     if let Some(line) = click.eva {
         push_local_eva(&mut match_state.match_audio, line);
-        // Accessibility: `EVA_Building` / `EVA_Training` / `EVA_Canceled`
-        // name no object, but the clicked cameo's type key is right here.
-        // Other click lines (hold, refusal, target select) post nothing.
-        crate::app::input::messages::post_eva_production_start(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
+            settings,
+        );
+        // Accessibility: `EVA_Building` / `EVA_Training` / `EVA_Canceled`
+        // name no object, but the clicked cameo's type key is right here.
+        // Other click lines (hold, refusal, target select) post nothing.
+        crate::app::input::messages::post_eva_production_start(
+            &mut ctx,
             strings,
             sounds,
-            settings,
             line,
             type_id,
         );
@@ -605,16 +602,9 @@ fn sidebar_cameo_press(
         if line == sidebar_eva::EVA_CANCELED && sidebar_eva::cancel_names_clicked_type(click.order)
         {
             crate::app::input::messages::post_eva_cancel(
-                platform,
-                renderer,
-                diag,
-                frontend,
-                match_state,
-                rules_source,
-                shell_rules,
+                &mut ctx,
                 strings,
                 sounds,
-                settings,
                 type_id,
                 sidebar_eva::is_structure_strip(category),
             );

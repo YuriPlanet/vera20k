@@ -655,8 +655,8 @@ impl RestartCapture {
                 let expected = state.strings.label("MISSION:Sov2Obj2", "MISSION:Sov2Obj2");
                 let row = state
                     .match_state
-                    .match_presentation
-                    .message_list
+                    .messages
+                    .list()
                     .messages()
                     .iter()
                     .find(|row| row.text == expected);
@@ -705,8 +705,8 @@ impl RestartCapture {
                     ensure!(
                         state
                             .match_state
-                            .match_presentation
-                            .message_list
+                            .messages
+                            .list()
                             .messages()
                             .iter()
                             .any(|row| row.text == pause.text),
@@ -754,8 +754,8 @@ impl RestartCapture {
                 ensure!(
                     !state
                         .match_state
-                        .match_presentation
-                        .message_list
+                        .messages
+                        .list()
                         .messages()
                         .iter()
                         .any(|row| row.text == pause.text),
@@ -1255,7 +1255,7 @@ impl RestartCapture {
     ) {
         self.objective_observations.push(json!({"phase": phase,
             "wall_ms": crate::app::input::tooltips::now_ms(diag, match_state), "tick": Self::simulation_tick(&match_state.sim_runtime).ok(),
-            "rows": match_state.match_presentation.message_list.messages().iter()
+            "rows": match_state.messages.list().messages().iter()
                 .map(|row| json!({"text": row.text, "deadline_ms": row.deadline_ms})).collect::<Vec<_>>() }));
     }
 

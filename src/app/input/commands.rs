@@ -1602,7 +1602,7 @@ pub(crate) fn schedule_command(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
     owner: &str,
@@ -1614,18 +1614,16 @@ pub(crate) fn schedule_command(
             .runtime()
             .is_some_and(|runtime| runtime.simulation.available_local_command_slots() == 0)
     {
-        super::messages::post_command_backpressure(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
         );
+        super::messages::post_command_backpressure(&mut ctx, sounds);
     }
 }
 
@@ -1637,7 +1635,7 @@ pub(super) fn selection_input_has_capacity(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
     count: usize,
@@ -1647,18 +1645,16 @@ pub(super) fn selection_input_has_capacity(
         .runtime()
         .is_some_and(|runtime| count > runtime.simulation.available_local_command_slots());
     if blocked {
-        super::messages::post_command_backpressure(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
         );
+        super::messages::post_command_backpressure(&mut ctx, sounds);
     }
     !blocked
 }

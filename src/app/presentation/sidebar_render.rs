@@ -588,7 +588,7 @@ fn refresh_projection(
                 renderer.render_width(&frontend.screen) as f32,
                 renderer.render_height(&frontend.screen) as f32,
             ),
-            message_rows: match_state.match_presentation.message_list.messages().len(),
+            message_rows: match_state.messages.messages().len(),
             layout_pref: settings.left_support_power_layout(),
             scale_pref: settings.left_support_power_scale(),
         },
@@ -736,18 +736,16 @@ fn refresh_projection(
             crate::app::input::sidebar_eva::EVA_NEW_CONSTRUCTION_OPTIONS,
         );
         let mut sounds = UiSounds::default();
-        crate::app::input::messages::post_eva_new_construction(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            &mut sounds,
             settings,
         );
+        crate::app::input::messages::post_eva_new_construction(&mut ctx, &mut sounds);
         play_ui_sounds(
             crate::app::shell_rules::active_rules(
                 rules_source,

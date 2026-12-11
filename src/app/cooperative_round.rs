@@ -129,17 +129,19 @@ pub(crate) fn mission_ended(
                 .multiplayer_shell_runtime
                 .record_cooperative_win(rows, elapsed_ticks, house)
         {
-            crate::app::input::messages::post_cooperative_save_result(
+            let mut ctx = match_state.message_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
+                settings,
+            );
+            crate::app::input::messages::post_cooperative_save_result(
+                &mut ctx,
                 strings,
                 sounds,
-                settings,
                 saved,
             );
         }

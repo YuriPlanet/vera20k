@@ -31,6 +31,7 @@ pub(crate) mod ion_blasts;
 pub(crate) mod lasers;
 pub(crate) mod left_sw_bar;
 pub(crate) mod line_trails;
+pub(crate) mod messages_render;
 pub(crate) mod observer_strip;
 pub(crate) mod outcome_banner;
 pub(crate) mod overlay_index;

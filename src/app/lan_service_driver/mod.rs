@@ -839,7 +839,7 @@ fn receive(
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            crate::app::input::chat::receive_packet(
+            crate::app::input_driver::chat_receive_packet(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
@@ -847,7 +847,6 @@ fn receive(
                 &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
-                &state.strings,
                 &mut sounds,
                 &state.settings,
                 &name,

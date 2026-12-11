@@ -357,19 +357,16 @@ pub(crate) fn apply_beacon_effects(
     effects: beacons::BeaconEffects,
 ) {
     for message in effects.hud_messages {
-        crate::app::input::messages::post_hud_message(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
-            sounds,
             settings,
-            message,
         );
+        crate::app::input::messages::post_hud_message(&mut ctx, strings, sounds, message);
     }
     apply_beacon_minimap_effects(
         match_state,

@@ -39,6 +39,8 @@ pub(crate) struct MatchState {
     pub(crate) sim_runtime: super::sim_host::SimHost,
     /// Match input owner (F12): camera, zoom, cursor, keys, hotkeys.
     pub(crate) input: crate::app::input::state::MatchInputState,
+    /// Closed owner for in-match messages, chat, and touch-chat timers.
+    pub(crate) messages: crate::app::input::messages::MatchMessagesState,
     /// Match presentation owner (F12), part 1: per-match atlases + cursor.
     pub(crate) match_presentation: crate::app::presentation::state::MatchPresentationState,
     /// Per-match audio owner (F11): sound event queue + EVA latches; resets
@@ -217,9 +219,71 @@ impl MatchState {
 
     /// The live scenario's pinned player, including a successfully restored save.
     pub(crate) fn local_player_owner(&self) -> Option<&str> {
-        self.sim_runtime
-            .runtime()
-            .and_then(|runtime| scenario_local_owner(&runtime.simulation))
+        self.sim_runtime.local_player_owner()
+    }
+
+    /// Narrow borrowed message-posting context (`Layer::Messages`) built from
+    /// disjoint fields of this match state and its shell inputs.
+    pub(crate) fn message_ctx<'a>(
+        &'a mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &'a crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        rules_source: crate::app::shell_rules::RulesSource,
+        shell_rules: &'a crate::app::shell_rules::ShellRules,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> crate::app::input::messages::MessageCtx<'a> {
+        let mode = self.session_mode();
+        let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            shell_rules,
+            self.sim_runtime.rules(),
+        );
+        crate::app::input::messages::MessageCtx::from_parts(
+            platform,
+            renderer,
+            diag,
+            &frontend.screen,
+            scroll_text,
+            &self.match_presentation.sidebar_layout_spec,
+            &self.match_diagnostics,
+            &self.sim_runtime,
+            &self.match_presentation.house_color_map,
+            rules,
+            &mut self.messages,
+            settings,
+        )
+    }
+
+    /// Narrow borrowed message-posting context when the caller does not have
+    /// `ShellRules` (falls back to the active match's rules).
+    pub(crate) fn message_ctx_match_rules<'a>(
+        &'a mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &'a crate::app::renderer_state::RendererState,
+        diag: &crate::app::diagnostics::state::DiagnosticsState,
+        frontend: &crate::app::frontend::state::FrontendState,
+        settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    ) -> crate::app::input::messages::MessageCtx<'a> {
+        let mode = self.session_mode();
+        let scroll_text = frontend.multiplayer_shell_runtime.scroll_text(mode);
+        let rules = self.sim_runtime.rules();
+        crate::app::input::messages::MessageCtx::from_parts(
+            platform,
+            renderer,
+            diag,
+            &frontend.screen,
+            scroll_text,
+            &self.match_presentation.sidebar_layout_spec,
+            &self.match_diagnostics,
+            &self.sim_runtime,
+            &self.match_presentation.house_color_map,
+            rules,
+            &mut self.messages,
+            settings,
+        )
     }
 
     /// Immutable view of the running simulation (F10): the read boundary

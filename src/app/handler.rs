@@ -663,7 +663,9 @@ impl App {
             ScreenPage::MainMenu if left => Self::handle_main_menu_shell_mouse(state, down),
             ScreenPage::InGameShell(_) | ScreenPage::Battlefield => match edge {
                 None => dispatch::handle_cursor_moved_in_game(state),
-                Some((button, edge)) => dispatch::handle_mouse_input(state, button, edge),
+                Some((button, edge)) => {
+                    crate::app::input_driver::handle_mouse_input(state, button, edge)
+                }
             },
             _ => {}
         }
@@ -871,7 +873,7 @@ impl App {
                         );
                     }
                     Input::Button(button, edge) => {
-                        dispatch::handle_mouse_input(state, button, edge)
+                        crate::app::input_driver::handle_mouse_input(state, button, edge)
                     }
                     Input::Wheel(_) => {}
                 }
@@ -1634,9 +1636,9 @@ impl App {
             );
         }
         let escape = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape);
-        crate::app::input::keyboard::in_game_key_edge(
+        crate::app::input_driver::in_game_key_edge(
             state,
-            crate::app::input::keyboard::InGameKeyEdge {
+            crate::app::types::InGameKeyEdge {
                 physical: KeyCode::Escape,
                 logical: &escape,
                 unmodified: &escape,
@@ -2155,9 +2157,9 @@ impl App {
             );
         }
         let unmodified = event.key_without_modifiers();
-        crate::app::input::keyboard::in_game_key_edge(
+        crate::app::input_driver::in_game_key_edge(
             state,
-            crate::app::input::keyboard::InGameKeyEdge {
+            crate::app::types::InGameKeyEdge {
                 physical: code,
                 logical: &event.logical_key,
                 unmodified: &unmodified,
@@ -2989,12 +2991,14 @@ impl ApplicationHandler for App {
                         )
                     });
                     let inside = crate::app::input::messages::lane_contains_window_px(
-                        state,
+                        &state.renderer,
+                        &state.frontend.screen,
+                        &state.match_state.messages,
                         touch.location.x as i32,
                         touch.location.y as i32,
                     );
                     if in_game && right && inside {
-                        crate::app::input::chat::open_touch_edit(state);
+                        crate::app::input_driver::chat_open_touch_edit(state);
                         return;
                     }
                     // Android: once the chat edit is open, a fresh tap on the
@@ -3004,7 +3008,7 @@ impl ApplicationHandler for App {
                     if in_game
                         && inside
                         && matches!(touch.phase, winit::event::TouchPhase::Started)
-                        && crate::app::input::chat::send_touch(state)
+                        && crate::app::input_driver::chat_send_touch(state)
                     {
                         return;
                     }

@@ -257,10 +257,6 @@ pub(crate) struct MatchInputState {
     pub(crate) primary_rotation: super::primary_rotation::PrimaryRotationState,
     pub(crate) category_navigation:
         crate::app::input::dispatch::selection_navigation::CategoryNavigation,
-    /// Android: when this match's one-shot touch-chat hint is due; `None`
-    /// until the first network frame arms it. Presentation only.
-    #[cfg(target_os = "android")]
-    pub(crate) chat_hint_due: Option<crate::util::time::Instant>,
     /// Original CursorCheat toggle A8F7D8, consumed by tactical tooltips.
     pub(crate) cursor_coordinates: bool,
     /// One-shot Shift+S request, consumed at the next render submission.
@@ -516,6 +512,33 @@ impl MatchInputState {
         self.last_cursor_window = Some(point);
     }
 
+    /// Store a pointer position given in window pixels, in the space `screen`
+    /// reads it in.
+    pub(crate) fn set_cursor_from_window_in_screen(
+        &mut self,
+        platform: &crate::app::PlatformState,
+        renderer: &crate::app::renderer_state::RendererState,
+        screen: &crate::ui::game_screen::GameScreen,
+        x: f32,
+        y: f32,
+    ) {
+        self.set_cursor_from_window(
+            (x, y),
+            renderer.tactical_zoom(screen),
+            platform.confines_pointer(),
+        );
+    }
+
+    /// Move the stored cursor into the space `screen` reads it in, before each
+    /// window event.
+    pub(crate) fn sync_cursor_space_in_screen(
+        &mut self,
+        renderer: &crate::app::renderer_state::RendererState,
+        screen: &crate::ui::game_screen::GameScreen,
+    ) {
+        self.sync_cursor_space(renderer.tactical_zoom(screen));
+    }
+
     /// The pointer in the pixels the current screen paints and hit-tests in:
     /// the match frame's during a match (source pixels when zoomed), the
     /// window's elsewhere.
@@ -686,8 +709,6 @@ impl MatchInputState {
     /// Construct the match input owner with the ordinary startup defaults.
     pub(crate) fn new(hotkey_bindings: crate::app::input::hotkeys::HotkeyBindings) -> Self {
         Self {
-            #[cfg(target_os = "android")]
-            chat_hint_due: None,
             cursor_visibility: Default::default(),
             shown_cursor: Default::default(),
             software_cursor_animation: crate::app::input::cursor::CursorAnimation::new(),

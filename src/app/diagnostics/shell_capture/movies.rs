@@ -2860,7 +2860,7 @@ fn check_loaded_sidebar_buttons(state: &mut AppState) -> Result<()> {
         state.match_state.input.cursor_x = rect.x + rect.w / 2.0;
         state.match_state.input.cursor_y = rect.y + rect.h / 2.0;
         for edge in [ElementState::Pressed, ElementState::Released] {
-            crate::app::input::dispatch::handle_mouse_input(state, MouseButton::Left, edge);
+            crate::app::input_driver::handle_mouse_input(state, MouseButton::Left, edge);
         }
         // Options opens when the simulation consumes the queued request.
         if index == 1 && !state.match_state.paused() {
@@ -2927,7 +2927,7 @@ pub(super) fn press_in_game(
         rect,
     );
     crate::app::input::dispatch::handle_cursor_moved_in_game(state);
-    crate::app::input::dispatch::handle_mouse_input(
+    crate::app::input_driver::handle_mouse_input(
         state,
         winit::event::MouseButton::Left,
         winit::event::ElementState::Pressed,
@@ -2955,7 +2955,7 @@ pub(super) fn click_in_game(
     rect: crate::ui::shell::geom::RectPx,
 ) -> [i32; 2] {
     let point = press_in_game(state, rect);
-    crate::app::input::dispatch::handle_mouse_input(
+    crate::app::input_driver::handle_mouse_input(
         state,
         winit::event::MouseButton::Left,
         winit::event::ElementState::Released,

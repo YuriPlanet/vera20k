@@ -223,6 +223,89 @@ pub fn sidebar_frame_for(
     SidebarFrame::for_layout(width, height, size.percent(width, height), spec)
 }
 
+/// Tactical viewport rectangle `(x, y, width, height)` in frame pixels for a
+/// given sidebar layout specification.
+pub fn tactical_viewport_px_for_spec(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+) -> (u32, u32, u32, u32) {
+    #[cfg(feature = "telemetry-dashboard")]
+    if *screen == crate::ui::game_screen::GameScreen::InGame
+        && let Some((width, height)) = renderer.spectator_view_size()
+    {
+        return (0, 0, width, height);
+    }
+    sidebar_frame(platform, settings, renderer, screen, spec).tactical_rect()
+}
+
+/// One battlefield overlay piece's box `[x, y, width, height]` in frame pixels.
+pub fn field_part_rect_for_spec(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    part: crate::ui::field_layout::FieldPart,
+) -> [i32; 4] {
+    let (x, y, width, height) =
+        tactical_viewport_px_for_spec(platform, renderer, screen, spec, settings);
+    spec.field
+        .part_rect(part, [x as i32, y as i32, width as i32, height as i32])
+}
+
+/// Plain-data view anchor for the in-match message list, computed from Leaf
+/// viewport/layout state so `Layer::Messages` never reaches up into `Input` or
+/// `Presentation`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MessageLaneView {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub typing: bool,
+}
+
+/// Compute the message list's frame-space anchor and typing animation switch.
+pub fn message_lane_view(
+    platform: &crate::app::PlatformState,
+    renderer: &crate::app::renderer_state::RendererState,
+    screen: &crate::ui::game_screen::GameScreen,
+    spec: &crate::ui::sidebar::SidebarChromeLayoutSpec,
+    settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
+    typing: bool,
+) -> MessageLaneView {
+    let [x, y, width, _] = field_part_rect_for_spec(
+        platform,
+        renderer,
+        screen,
+        spec,
+        settings,
+        crate::ui::field_layout::FieldPart::Messages,
+    );
+    let (_, tactical_y, _, _) =
+        tactical_viewport_px_for_spec(platform, renderer, screen, spec, settings);
+    let top = renderer.performance_overlay.message_top();
+    #[cfg(target_os = "android")]
+    let (x, y) = {
+        let window = platform.window.inner_size();
+        let (dx, dy) = crate::util::display_insets::frame_offset(
+            (renderer.render_width(screen), renderer.render_height(screen)),
+            (window.width, window.height),
+        );
+        (x + dx, y.max(tactical_y as i32 + top + dy))
+    };
+    #[cfg(not(target_os = "android"))]
+    let y = y.max(tactical_y as i32 + top);
+    MessageLaneView {
+        x,
+        y,
+        width,
+        typing,
+    }
+}
+
 /// A part of the sidebar with a surface of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarPart {

@@ -1,0 +1,1509 @@
+//! Entry-layer in-game input and chat driver (`Layer::Entry`).
+//!
+//! Coordinates cross-layer routing for in-game mouse buttons, keyboard edges,
+//! IME/touch chat actions, skirmish cheat commands/spawn placement, and chat
+//! side-effect application (`UiSounds`, minimap beacon radar events, shared
+//! `/pause`/`/resume`, and WOL chat translation). Pure message/chat state
+//! machines live in `app::input::messages` and `app::input::chat`
+//! (`Layer::Messages`); pure tactical input lives in `app::input::*`
+//! (`Layer::Input`).
+
+use winit::event::{ElementState, MouseButton};
+use winit::keyboard::{Key, NamedKey};
+
+use crate::app::AppState;
+use crate::app::PlatformState;
+use crate::app::diagnostics::state::DiagnosticsState;
+use crate::app::frontend::state::FrontendState;
+use crate::app::input::chat::{self, ChatEffects, SkirmishCommand, parse_skirmish_command};
+use crate::app::input::dispatch::{
+    handle_left_sw_bar_pointer, is_shift_held, minimap_mouse, per_factory_bar_action,
+    tactical_mouse,
+};
+use crate::app::input::hotkeys;
+use crate::app::input::precedence::{ModalPage, modal_page};
+use crate::app::match_runtime::session::SessionMode;
+use crate::app::match_runtime::state::MatchState;
+use crate::app::persistence::options_profile::RetailOptionsProfile;
+use crate::app::process_assets::ProcessAssets;
+use crate::app::renderer_state::RendererState;
+use crate::app::types::InGameKeyEdge;
+use crate::app::ui_sound::{UiSounds, play_ui_sounds};
+use crate::sim::skirmish_cheats::SkirmishCheat;
+
+fn apply_radar_events(match_state: &mut MatchState, radar_events: &[(u16, u16)]) {
+    if radar_events.is_empty() {
+        return;
+    }
+    let Some(runtime) = match_state.sim_runtime.runtime() else {
+        return;
+    };
+    let tick = runtime.simulation.session().tick();
+    let rules = &runtime.resources.rules;
+    let Some(minimap) = match_state.match_presentation.minimap.as_mut() else {
+        return;
+    };
+    for &(rx, ry) in radar_events {
+        minimap.admit_radar_event(
+            crate::sim::radar::RadarEventRequest::new(
+                crate::sim::radar::RadarEventType::BeaconPlaced,
+                rx,
+                ry,
+            ),
+            tick,
+            Some(rules),
+        );
+    }
+}
+
+fn apply_chat_effects(state: &mut AppState, effects: ChatEffects) {
+    apply_radar_events(&mut state.match_state, &effects.radar_events);
+    play_ui_sounds(
+        crate::app::shell_rules::active_rules(
+            crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            ),
+            &state.shell_rules,
+            state.match_state.sim_runtime.rules(),
+        ),
+        state.process_assets.audio_catalog(),
+        &mut state.audio.sfx_player,
+        effects.sounds,
+    );
+    if effects.cancel_skirmish_spawn {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
+        cancel_skirmish_spawn(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
+            &state.settings,
+        );
+    }
+    for want in effects.pause_commands {
+        let mut sounds = UiSounds::default();
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
+        crate::app::input::pause_menu::chat_command(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
+            &state.strings,
+            &mut sounds,
+            &state.settings,
+            want,
+        );
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                rules_source,
+                &state.shell_rules,
+                state.match_state.sim_runtime.rules(),
+            ),
+            state.process_assets.audio_catalog(),
+            &mut state.audio.sfx_player,
+            sounds,
+        );
+    }
+    for line in effects.skirmish_commands {
+        let reply = skirmish_command(state, &line).unwrap_or_else(crate::i18n::tr);
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
+        let mut ctx = state.match_state.message_ctx(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            rules_source,
+            &state.shell_rules,
+            &state.settings,
+        );
+        crate::app::input::messages::post_selection_navigation_text(&mut ctx, &reply);
+    }
+}
+
+/// Skirmish chat follows the active local match, including its ordinary input locks.
+fn skirmish_input_available(match_state: &MatchState) -> bool {
+    let mode = match_state.session_mode();
+    mode == SessionMode::Skirmish
+        && !match_state.match_diagnostics.is_replay_playback()
+        && !match_state.frame_stopped
+        && !match_state.paused()
+        && !match_state.sim_runtime.campaign_input_locked(mode)
+        && !match_state.sim_runtime.house_outcome_wait_pending()
+}
+
+pub(crate) fn chat_key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> bool {
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    let session_mode = state.match_state.session_mode();
+    let scroll_text = state
+        .frontend
+        .multiplayer_shell_runtime
+        .scroll_text(session_mode);
+    let modifiers = state.match_state.input.hotkey_modifiers;
+    let skirmish_available = skirmish_input_available(&state.match_state);
+    let skirmish_cheats_enabled = state.settings.skirmish_cheats();
+    let skirmish_spawn_armed = state.match_state.input.skirmish_spawn.is_some();
+    let mut effects = ChatEffects::default();
+    let consumed = {
+        let match_state = &mut state.match_state;
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend.screen,
+            scroll_text,
+            &match_state.match_presentation.sidebar_layout_spec,
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            &match_state.match_presentation.house_color_map,
+            rules,
+            &mut match_state.messages,
+            &state.settings,
+        );
+        chat::key_edge(
+            &mut ctx,
+            &mut match_state.session,
+            &mut match_state.match_presentation.beacons,
+            &state.platform.ime,
+            &state.strings,
+            session_mode,
+            modifiers,
+            skirmish_available,
+            skirmish_cheats_enabled,
+            skirmish_spawn_armed,
+            edge,
+            &mut effects,
+        )
+    };
+    apply_chat_effects(state, effects);
+    consumed
+}
+
+pub(crate) fn chat_commit_text(state: &mut AppState, text: &str) {
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    let session_mode = state.match_state.session_mode();
+    let scroll_text = state
+        .frontend
+        .multiplayer_shell_runtime
+        .scroll_text(session_mode);
+    let mut effects = ChatEffects::default();
+    {
+        let match_state = &mut state.match_state;
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend.screen,
+            scroll_text,
+            &match_state.match_presentation.sidebar_layout_spec,
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            &match_state.match_presentation.house_color_map,
+            rules,
+            &mut match_state.messages,
+            &state.settings,
+        );
+        chat::commit_text(
+            &mut ctx,
+            &mut match_state.session,
+            &mut match_state.match_presentation.beacons,
+            &state.platform.ime,
+            &state.strings,
+            session_mode,
+            text,
+            &mut effects,
+        );
+    }
+    apply_chat_effects(state, effects);
+}
+
+pub(crate) fn chat_composition_changed(
+    ime: &crate::app::types::ImeState,
+    match_state: &mut MatchState,
+) {
+    let session_mode = match_state.session_mode();
+    let mut radar_events = Vec::new();
+    chat::composition_changed(
+        ime,
+        &mut match_state.messages,
+        &mut match_state.match_presentation.beacons,
+        &match_state.sim_runtime,
+        &mut match_state.session,
+        session_mode,
+        &mut radar_events,
+    );
+    apply_radar_events(match_state, &radar_events);
+}
+
+fn chat_right_button(state: &mut AppState) {
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    let session_mode = state.match_state.session_mode();
+    let scroll_text = state
+        .frontend
+        .multiplayer_shell_runtime
+        .scroll_text(session_mode);
+    let mut effects = ChatEffects::default();
+    {
+        let match_state = &mut state.match_state;
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend.screen,
+            scroll_text,
+            &match_state.match_presentation.sidebar_layout_spec,
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            &match_state.match_presentation.house_color_map,
+            rules,
+            &mut match_state.messages,
+            &state.settings,
+        );
+        chat::right_button(
+            &mut ctx,
+            &mut match_state.session,
+            &mut match_state.match_presentation.beacons,
+            &state.platform.ime,
+            &state.strings,
+            session_mode,
+            &mut effects,
+        );
+    }
+    apply_chat_effects(state, effects);
+}
+
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn chat_open_touch_edit(state: &mut AppState) -> bool {
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    let session_mode = state.match_state.session_mode();
+    let scroll_text = state
+        .frontend
+        .multiplayer_shell_runtime
+        .scroll_text(session_mode);
+    let skirmish_available = skirmish_input_available(&state.match_state);
+    let mut effects = ChatEffects::default();
+    let opened = {
+        let match_state = &mut state.match_state;
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend.screen,
+            scroll_text,
+            &match_state.match_presentation.sidebar_layout_spec,
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            &match_state.match_presentation.house_color_map,
+            rules,
+            &mut match_state.messages,
+            &state.settings,
+        );
+        chat::open_touch_edit(
+            &mut ctx,
+            &match_state.session,
+            &state.strings,
+            skirmish_available,
+            &mut effects,
+        )
+    };
+    apply_chat_effects(state, effects);
+    opened
+}
+
+#[cfg(any(
+    target_os = "android",
+    all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn chat_send_line(state: &mut AppState, text: &str) {
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    let session_mode = state.match_state.session_mode();
+    let scroll_text = state
+        .frontend
+        .multiplayer_shell_runtime
+        .scroll_text(session_mode);
+    let skirmish_available = skirmish_input_available(&state.match_state);
+    let mut effects = ChatEffects::default();
+    {
+        let match_state = &mut state.match_state;
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend.screen,
+            scroll_text,
+            &match_state.match_presentation.sidebar_layout_spec,
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            &match_state.match_presentation.house_color_map,
+            rules,
+            &mut match_state.messages,
+            &state.settings,
+        );
+        chat::send_line(
+            &mut ctx,
+            &mut match_state.session,
+            &mut match_state.match_presentation.beacons,
+            &state.platform.ime,
+            &state.strings,
+            session_mode,
+            skirmish_available,
+            text,
+            &mut effects,
+        );
+    }
+    apply_chat_effects(state, effects);
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn chat_backspace(state: &mut AppState) {
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    let session_mode = state.match_state.session_mode();
+    let scroll_text = state
+        .frontend
+        .multiplayer_shell_runtime
+        .scroll_text(session_mode);
+    let mut effects = ChatEffects::default();
+    {
+        let match_state = &mut state.match_state;
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend.screen,
+            scroll_text,
+            &match_state.match_presentation.sidebar_layout_spec,
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            &match_state.match_presentation.house_color_map,
+            rules,
+            &mut match_state.messages,
+            &state.settings,
+        );
+        chat::backspace(
+            &mut ctx,
+            &mut match_state.session,
+            &mut match_state.match_presentation.beacons,
+            &state.platform.ime,
+            &state.strings,
+            session_mode,
+            &mut effects,
+        );
+    }
+    apply_chat_effects(state, effects);
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn chat_send_touch(state: &mut AppState) -> bool {
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    let session_mode = state.match_state.session_mode();
+    let scroll_text = state
+        .frontend
+        .multiplayer_shell_runtime
+        .scroll_text(session_mode);
+    let mut effects = ChatEffects::default();
+    let sent = {
+        let match_state = &mut state.match_state;
+        let rules = crate::app::shell_rules::active_rules(
+            rules_source,
+            &state.shell_rules,
+            match_state.sim_runtime.rules(),
+        );
+        let mut ctx = crate::app::input::messages::MessageCtx::from_parts(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend.screen,
+            scroll_text,
+            &match_state.match_presentation.sidebar_layout_spec,
+            &match_state.match_diagnostics,
+            &match_state.sim_runtime,
+            &match_state.match_presentation.house_color_map,
+            rules,
+            &mut match_state.messages,
+            &state.settings,
+        );
+        chat::send_touch(
+            &mut ctx,
+            &mut match_state.session,
+            &mut match_state.match_presentation.beacons,
+            &state.platform.ime,
+            &state.strings,
+            session_mode,
+            &mut effects,
+        )
+    };
+    apply_chat_effects(state, effects);
+    sent
+}
+
+pub(crate) fn chat_receive_packet(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &mut FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    sounds: &mut UiSounds,
+    settings: &RetailOptionsProfile,
+    name: &str,
+    color: i32,
+    text: &str,
+) {
+    let units = {
+        let mut ctx = match_state.message_ctx(
+            platform,
+            renderer,
+            diag,
+            frontend,
+            rules_source,
+            shell_rules,
+            settings,
+        );
+        chat::receive_packet(&mut ctx, sounds, name, color, text)
+    };
+    crate::app::shell_wol::translation::received(
+        frontend.wol.as_mut(),
+        settings,
+        &units,
+        false,
+        crate::app::shell_wol::translation::TranslatedLine::Match {
+            name: name.to_owned(),
+            color,
+        },
+    );
+}
+
+fn ready_skirmish_cheats(state: &mut AppState) -> Result<(), &'static str> {
+    if !skirmish_input_available(&state.match_state) {
+        return Err("VERA:CheatUnavailable");
+    }
+    if !state.settings.skirmish_cheats() {
+        return Err("VERA:CheatDisabled");
+    }
+    crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+    skirmish_input_available(&state.match_state)
+        .then_some(())
+        .ok_or("VERA:CheatUnavailable")
+}
+
+fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static str> {
+    ready_skirmish_cheats(state)?;
+    match parse_skirmish_command(line)? {
+        SkirmishCommand::Help => Ok(crate::i18n::tr("VERA:CheatHelp")),
+        SkirmishCommand::Apply(command) => {
+            apply_skirmish_cheat(&mut state.match_state, &state.process_assets, command)
+        }
+        SkirmishCommand::Place(order) => {
+            let rt = state
+                .match_state
+                .sim_runtime
+                .home_runtime()
+                .ok_or("VERA:CheatUnavailable")?;
+            let unit = crate::sim::skirmish_cheats::skirmish_spawn_type(
+                &rt.resources.rules,
+                order.type_id(),
+                order.count(),
+            )?;
+            let prompt = crate::i18n::tr_fill(
+                "VERA:CheatChooseSpawnCell",
+                &[("count", &order.count()), ("unit", &unit.id)],
+            );
+            // A button held while typing cannot confirm the new order.
+            state.match_state.input.cancel_tactical_drag();
+            crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
+            state.match_state.input.skirmish_spawn = Some(order);
+            Ok(prompt)
+        }
+    }
+}
+
+fn cancel_skirmish_spawn(
+    platform: &PlatformState,
+    renderer: &RendererState,
+    diag: &DiagnosticsState,
+    frontend: &FrontendState,
+    match_state: &mut MatchState,
+    rules_source: crate::app::shell_rules::RulesSource,
+    shell_rules: &crate::app::shell_rules::ShellRules,
+    settings: &RetailOptionsProfile,
+) -> bool {
+    if match_state.input.skirmish_spawn.take().is_none() {
+        return false;
+    }
+    match_state.input.tactical_mouse.release();
+    let mut ctx = match_state.message_ctx(
+        platform,
+        renderer,
+        diag,
+        frontend,
+        rules_source,
+        shell_rules,
+        settings,
+    );
+    crate::app::input::messages::post_selection_navigation_text(
+        &mut ctx,
+        &crate::i18n::tr("VERA:CheatSpawnCancelled"),
+    );
+    true
+}
+
+/// Consume the whole placement gesture before gadgets, selection and unit orders.
+/// A right drag still pans the view, and a right click cancels.
+fn skirmish_spawn_mouse(state: &mut AppState, button: MouseButton, pressed: bool) -> bool {
+    if state.match_state.input.skirmish_spawn.is_none() {
+        return false;
+    }
+    let mouse = &mut state.match_state.input.tactical_mouse;
+    match (button, pressed) {
+        (MouseButton::Left, _) if mouse.right_held() => {}
+        (MouseButton::Left, true) => {
+            if crate::app::input::camera::spawn_pointer_world_point(
+                &state.platform,
+                &state.renderer,
+                &state.frontend.screen,
+                &state.match_state,
+                &state.settings,
+            )
+            .is_some()
+            {
+                state.match_state.input.tactical_mouse.begin_left_press();
+            } else {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                let mut ctx = state.match_state.message_ctx(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.settings,
+                );
+                crate::app::input::messages::post_selection_navigation_text(
+                    &mut ctx,
+                    &crate::i18n::tr("VERA:CheatPointAtMap"),
+                );
+            }
+        }
+        (MouseButton::Left, false) if mouse.end_left_press() => {
+            let result = place_skirmish_spawn(state);
+            if !matches!(result, Err("VERA:CheatPointAtMap")) {
+                state.match_state.input.skirmish_spawn = None;
+            }
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            let mut ctx = state.match_state.message_ctx(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                rules_source,
+                &state.shell_rules,
+                &state.settings,
+            );
+            crate::app::input::messages::post_selection_navigation_text(
+                &mut ctx,
+                &result.unwrap_or_else(crate::i18n::tr),
+            );
+        }
+        (MouseButton::Right, true) => {
+            let cursor = state.match_state.input.cursor_position();
+            state
+                .match_state
+                .input
+                .tactical_mouse
+                .begin_right_drag(cursor);
+        }
+        (MouseButton::Right, false) if mouse.end_right_press() == Some(true) => {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            cancel_skirmish_spawn(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.settings,
+            );
+        }
+        (MouseButton::Left | MouseButton::Right, false) => {}
+        _ => return false,
+    }
+    true
+}
+
+fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
+    use crate::app::match_runtime::sim_tick;
+    // Preserve the point in the displayed camera before joining an outstanding tick.
+    let (x, y) = crate::app::input::camera::spawn_pointer_world_point(
+        &state.platform,
+        &state.renderer,
+        &state.frontend.screen,
+        &state.match_state,
+        &state.settings,
+    )
+    .ok_or("VERA:CheatPointAtMap")?;
+    ready_skirmish_cheats(state)?;
+    let sim = &state
+        .match_state
+        .sim_runtime
+        .home_runtime()
+        .ok_or("VERA:CheatUnavailable")?
+        .simulation;
+    let terrain = sim_tick::tactical_cells(sim).ok_or("VERA:CheatPointAtMap")?;
+    let cell = sim_tick::world_point_to_cell(x, y, Some(terrain));
+    let order = state
+        .match_state
+        .input
+        .skirmish_spawn
+        .as_ref()
+        .ok_or("VERA:CheatUnavailable")?;
+    // The replay owns the confirmed order. Keep the cursor armed if the map
+    // rejects the cell, so the player can click again without retyping.
+    let command = SkirmishCheat::SpawnAt {
+        type_id: order.type_id().to_owned(),
+        count: order.count(),
+        cell,
+    };
+    apply_skirmish_cheat(&mut state.match_state, &state.process_assets, command)
+}
+
+fn apply_skirmish_cheat(
+    match_state: &mut MatchState,
+    process_assets: &ProcessAssets,
+    command: SkirmishCheat,
+) -> Result<String, &'static str> {
+    use crate::app::match_runtime::{sim_host::SimWrite, sim_tick};
+    use crate::i18n::{tr, tr_fill};
+    use crate::sim::skirmish_cheats::CheatEffect;
+    sim_tick::prepare_replay_recording(
+        &match_state.sim_runtime,
+        &match_state.session,
+        &match_state.startup,
+        &mut match_state.match_diagnostics,
+        match_state.loaded_map_source.as_ref(),
+        match_state.loaded_map_hash,
+        match_state
+            .live_network
+            .as_ref()
+            .is_some_and(|live| live.dispatches_every_frame()),
+        process_assets,
+    );
+    let Some(rt) = match_state.sim_runtime.write_sim(SimWrite::Command) else {
+        return Err("VERA:CheatUnavailable");
+    };
+    let result = match match_state.match_diagnostics.replay_log_mut() {
+        Some(log) => log.apply_skirmish_cheat(&mut rt.simulation, &rt.resources.rules, command),
+        None => rt
+            .simulation
+            .apply_skirmish_cheat(&command, &rt.resources.rules),
+    };
+    Ok(match result? {
+        CheatEffect::Money(amount) => tr_fill("VERA:CheatMoney", &[("amount", &amount)]),
+        CheatEffect::SpySat => tr("VERA:CheatSpySat"),
+        CheatEffect::Spawned {
+            placed,
+            requested,
+            type_id,
+        } => tr_fill(
+            "VERA:CheatSpawn",
+            &[
+                ("placed", &placed),
+                ("count", &requested),
+                ("unit", &type_id),
+            ],
+        ),
+    })
+}
+
+/// VERA improvement (`[General] ClearHeldScrollKeysOnPause=`, default true)
+/// and NPatch (NPExt item 95, #2941): whether a key release clears held scroll
+/// key state even when the pause gate refuses the edge. Defaults to `true` when
+/// no rules are loaded yet; setting `ClearHeldScrollKeysOnPause=no` runs
+/// gamemd's path unchanged (unless `NPatch=yes`).
+fn should_clear_held_scroll_keys_on_pause(rules: Option<&crate::rules::ruleset::RuleSet>) -> bool {
+    rules.is_none_or(|rules| rules.npatch_fixes() || rules.general.clear_held_scroll_keys_on_pause)
+}
+
+pub(crate) fn in_game_key_edge(
+    state: &mut AppState,
+    edge: InGameKeyEdge<'_>,
+    paused_at_event: bool,
+) {
+    // Releases must clear custom scroll state even when chat or a pause owns
+    // the key. Forget its old direction before resolving a new press as well.
+    if state
+        .match_state
+        .input
+        .camera_scroll_keys
+        .release(edge.physical)
+    {
+        state.match_state.input.keys_held.remove(&edge.physical);
+    }
+    // The Formation Line key comes up whoever owns the edge, as above; so
+    // does the ferry's waypoint key.
+    if !edge.state.is_pressed() {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
+        crate::app::input::ferry::via_key_edge(
+            &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
+            edge.physical,
+            false,
+        );
+        state
+            .match_state
+            .input
+            .formation_line
+            .release_key(edge.physical);
+    }
+    // VERA improvement (`[General] ClearHeldScrollKeysOnPause=`, default true)
+    // and NPatch (NPExt item 95, #2941): a release clears the held key even
+    // when the pause gate refuses the edge, so a key held when the match
+    // is paused or detached cannot leave camera scroll running afterwards.
+    if should_clear_held_scroll_keys_on_pause(crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        state.match_state.sim_runtime.rules(),
+    )) && !edge.state.is_pressed()
+    {
+        state.match_state.input.keys_held.remove(&edge.physical);
+        if let Some(scroll_key) = hotkeys::physical_scroll_key(edge.physical) {
+            state.match_state.input.keys_held.remove(&scroll_key);
+        }
+    }
+    // Native chat owns its edit keys before game-local chords or hotkeys.
+    if chat_key_edge(state, &edge) {
+        if !edge.state.is_pressed() {
+            state.match_state.input.keys_held.remove(&edge.physical);
+            if let Some(scroll_key) = hotkeys::physical_scroll_key(edge.physical) {
+                state.match_state.input.keys_held.remove(&scroll_key);
+            }
+        }
+        return;
+    }
+    // Shared pause keeps network chat usable without admitting gameplay keys.
+    // Local modal/capture filtering has already happened in the window owner.
+    if !hotkeys::input_admitted_while_paused(paused_at_event, edge.logical) {
+        return;
+    }
+    let is_escape = matches!(edge.logical, Key::Named(NamedKey::Escape));
+    let locked = crate::app::input::campaign_input::is_locked(&state.match_state);
+    // Esc dismisses a client module's node before the game's own Escape
+    // (RFC 0001 section 10, `Dismiss`).
+    if is_escape
+        && edge.state.is_pressed()
+        && !edge.repeat
+        && !locked
+        && !paused_at_event
+        && crate::app::ui_modules::key_escape(state)
+    {
+        return;
+    }
+    let binding_key = hotkeys::binding_logical_key(edge.logical, edge.unmodified, edge.location);
+    let mut resolution = state.match_state.input.hotkey_bindings.resolve_event(
+        binding_key,
+        edge.location,
+        state.match_state.input.hotkey_modifiers,
+    );
+    // EncodeAndEnqueue54F200 admits Escape while A8ED9C is set and refuses
+    // other buffered keys. ProcessCommand55DF80 then falls back to Options
+    // for the Escape base key even if its ordinary binding cannot execute.
+    if locked && is_escape {
+        resolution = hotkeys::HotkeyResolution::Command(hotkeys::HotkeyCommand::Options);
+    }
+    // VERA ferry: while its drop click is armed, the Planning Mode key marks
+    // the clicks that add waypoints and does not open Planning Mode.
+    if state.match_state.input.ferry.armed()
+        && !locked
+        && !paused_at_event
+        && resolution == hotkeys::HotkeyResolution::Command(hotkeys::HotkeyCommand::PlanningMode)
+    {
+        if edge.state.is_pressed() {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            crate::app::input::ferry::via_key_edge(
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                edge.physical,
+                true,
+            );
+        }
+        return;
+    }
+    let owned_planning_release =
+        !edge.state.is_pressed() && state.match_state.input.planning.owns_key(edge.physical);
+    if owned_planning_release || !locked || is_escape {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
+        let planning_consumed = crate::app::input::planning_mode::key_edge(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
+            &state.strings,
+            &state.settings,
+            resolution,
+            edge.physical,
+            edge.state,
+            edge.repeat,
+        );
+        let consumed = planning_consumed || {
+            let mut sounds = UiSounds::default();
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            let consumed = crate::app::input::dispatch::handle_type_select_key_edge(
+                &state.platform,
+                &state.renderer,
+                &state.diag,
+                &state.frontend,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.strings,
+                &mut sounds,
+                &state.settings,
+                resolution,
+                edge.physical,
+                edge.state,
+                edge.repeat,
+            );
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                ),
+                state.process_assets.audio_catalog(),
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+            consumed
+        };
+        // VERA formation line: its key is held, not run.
+        if edge.state.is_pressed()
+            && !consumed
+            && !locked
+            && !paused_at_event
+            && resolution
+                == hotkeys::HotkeyResolution::Command(hotkeys::HotkeyCommand::FormationLine)
+        {
+            state
+                .match_state
+                .input
+                .formation_line
+                .press_key(edge.physical);
+        }
+        if edge.state.is_pressed() && !edge.repeat && !consumed {
+            crate::app::input::dispatch::handle_hotkey_pressed(state, resolution, edge.physical);
+        }
+    }
+    // A key no game hotkey holds goes to the client modules' hotkeys: game
+    // hotkeys win (RFC 0001 section 10).
+    if edge.state.is_pressed()
+        && !edge.repeat
+        && !locked
+        && !paused_at_event
+        && resolution == hotkeys::HotkeyResolution::Unhandled
+    {
+        let modifiers = state.match_state.input.hotkey_modifiers;
+        crate::app::ui_modules::key_unused(state, binding_key, edge.location, modifiers);
+    }
+    // Paused capture changes no held-key state, even on the closing Escape.
+    if paused_at_event {
+        return;
+    }
+    if edge.state.is_pressed() {
+        if let Some(scroll_key) = hotkeys::camera_command_key(resolution)
+            && !locked
+        {
+            state
+                .match_state
+                .input
+                .camera_scroll_keys
+                .press(edge.physical, scroll_key);
+            state.match_state.input.keys_held.insert(edge.physical);
+        } else if let Some(scroll_key) = hotkeys::fallback_scroll_key(resolution)
+            && !locked
+        {
+            state.match_state.input.keys_held.insert(scroll_key);
+        } else if hotkeys::physical_scroll_key(edge.physical).is_none() {
+            state.match_state.input.keys_held.insert(edge.physical);
+        }
+    } else {
+        // Release clears an admitted scroll flag even after a binding/NumLock change.
+        state.match_state.input.keys_held.remove(&edge.physical);
+        if let Some(scroll_key) = hotkeys::fallback_scroll_key(resolution)
+            .or_else(|| hotkeys::physical_scroll_key(edge.physical))
+        {
+            state.match_state.input.keys_held.remove(&scroll_key);
+        }
+    }
+}
+
+/// Handle mouse button press/release for selection and move commands.
+///
+/// The match's chrome runs FIRST (study G22/A8, `input::chrome_input`): its
+/// buttons and cameos fire/consume there; the full-tactical catcher and the
+/// minimap region decide WHICH body runs (the regions are sticky, so a drag
+/// stays bound to its region across the sidebar boundary). A `NotConsumed`
+/// click hits no live control and does nothing; empty-sidebar / off-window
+/// clicks do nothing (gamemd's sidebar-body gadget swallows them, A6). The middle
+/// button has no tactical behavior; with VERA's wheel zoom on, its press over
+/// the battlefield resets the view distance. Right-press is owned by the tactical catcher
+/// (viewport-only), so right-clicking dead sidebar chrome no longer deselects —
+/// matching gamemd.
+pub(crate) fn handle_mouse_input(
+    state: &mut AppState,
+    button: MouseButton,
+    btn_state: ElementState,
+) {
+    // The window path routes these pages in its own handler from the same
+    // decision (`input::precedence`); captures enter here directly.
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        state.match_state.sim_runtime.rules(),
+    );
+    if modal_page(
+        &state.platform,
+        &state.renderer,
+        &state.shell_art,
+        &state.frontend,
+        &state.movie_player,
+        &state.movies,
+        &state.match_state,
+        rules,
+        &state.settings,
+        &state.saved_games,
+    ) == Some(ModalPage::NetworkFailure)
+    {
+        let mut sounds = UiSounds::default();
+        crate::app::match_runtime::network_failure::mouse(
+            &state.platform,
+            &state.renderer,
+            &state.frontend,
+            &mut state.dialogs,
+            &mut state.match_state,
+            &mut sounds,
+            button,
+            btn_state.is_pressed(),
+        );
+        play_ui_sounds(
+            crate::app::shell_rules::active_rules(
+                crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                ),
+                &state.shell_rules,
+                state.match_state.sim_runtime.rules(),
+            ),
+            state.process_assets.audio_catalog(),
+            &mut state.audio.sfx_player,
+            sounds,
+        );
+        return;
+    }
+    handle_mouse_input_inner(state, button, btn_state);
+    crate::app::input::commands::reconcile_paid_super_weapon_cursor(&mut state.match_state);
+}
+
+fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state: ElementState) {
+    use crate::app::input::chrome_input::ChromeRoute;
+    let pressed = btn_state.is_pressed();
+    state
+        .match_state
+        .input
+        .tactical_mouse
+        .record_physical_button(button, pressed);
+    let rules = crate::app::shell_rules::active_rules(
+        crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        ),
+        &state.shell_rules,
+        state.match_state.sim_runtime.rules(),
+    );
+    match modal_page(
+        &state.platform,
+        &state.renderer,
+        &state.shell_art,
+        &state.frontend,
+        &state.movie_player,
+        &state.movies,
+        &state.match_state,
+        rules,
+        &state.settings,
+        &state.saved_games,
+    ) {
+        // 0xEA is pushed over the game and any open page.
+        Some(ModalPage::NetworkWait) => {
+            if !pressed {
+                state.match_state.input.cancel_tactical_drag();
+                crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
+            }
+            let mut sounds = UiSounds::default();
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            crate::app::input::connection::mouse(
+                &state.platform,
+                &state.renderer,
+                &state.frontend,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.strings,
+                &mut sounds,
+                &state.settings,
+                button,
+                pressed,
+            );
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    crate::app::shell_rules::RulesSource::of(
+                        state.frontend.shell_route,
+                        &state.frontend.screen,
+                    ),
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                ),
+                state.process_assets.audio_catalog(),
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+            return;
+        }
+        Some(ModalPage::Keyboard) => {
+            crate::app::input::keyboard::mouse(state, button, pressed);
+            return;
+        }
+        // The shell error card is main-menu only.
+        Some(ModalPage::ShellError | ModalPage::NetworkFailure | ModalPage::ShellMessageBox)
+        | None => {}
+    }
+    // VERA: in the layout edit mode the mouse moves the interface's parts and
+    // reaches nothing else in the match.
+    if crate::app::input::layout_edit::active(&state.match_state.match_presentation)
+        && !state.match_state.paused()
+    {
+        let rules_source = crate::app::shell_rules::RulesSource::of(
+            state.frontend.shell_route,
+            &state.frontend.screen,
+        );
+        crate::app::input::layout_edit::mouse(
+            &state.platform,
+            &state.config,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            rules_source,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio,
+            &state.settings,
+            button,
+            pressed,
+        );
+        return;
+    }
+    // Paused in-game Options overlay owns the mouse: route press/release/checkbox/
+    // Back here and CONSUME the click so it never reaches the tactical viewport or
+    // a gadget (no unit orders behind the overlay). KD-6.
+    if state.match_state.paused() {
+        if !pressed {
+            state.match_state.input.cancel_tactical_drag();
+            crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
+        }
+        match state.match_state.match_presentation.in_game_menu {
+            crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
+                if button == MouseButton::Left {
+                    crate::app::App::saved_game_mouse(state, pressed);
+                }
+            }
+            menu if button == MouseButton::Left => {
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                crate::app::input::dialog_page::in_game_pointer(
+                    &mut state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &state.diag,
+                    &mut state.shell_art,
+                    &mut state.frontend,
+                    &mut state.dialogs,
+                    &state.shell_layout,
+                    &mut state.maps,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &mut state.process_assets,
+                    &mut state.strings,
+                    &mut state.audio,
+                    &state.persistence,
+                    &mut state.settings,
+                    menu,
+                    Some(pressed),
+                );
+            }
+            _ => {}
+        }
+        return;
+    }
+    // ScrollHandleMouse6930A0 refuses ordinary pointer messages while the
+    // Scenario input lock is active; capture cancellation already ran in46.
+    if crate::app::input::campaign_input::is_locked(&state.match_state) {
+        return;
+    }
+    // Client module nodes lie over the match: a press on a clickable one, a
+    // press that dismisses one, or a map click a module captures never
+    // reaches the chrome or the battlefield (RFC 0001 section 10).
+    if crate::app::ui_modules::pointer_button(state, button, pressed) {
+        return;
+    }
+    // The stock tactical handler has no middle-button case. VERA's optional
+    // wheel zoom takes a press over the battlefield as its reset.
+    if button == MouseButton::Middle {
+        if pressed {
+            crate::app::input::camera::middle_press_resets_view_distance(
+                &state.platform,
+                &state.renderer,
+                &state.frontend.screen,
+                &mut state.match_state,
+                &state.settings,
+            );
+        }
+        return;
+    }
+    // MessageList::Input 0x005D4510 ends an open chat edit on the right
+    // button, press or release, and leaves the click to the game.
+    if button == MouseButton::Right {
+        chat_right_button(state);
+    }
+    if skirmish_spawn_mouse(state, button, pressed) {
+        return;
+    }
+    // VERA `PerFactoryQueues=yes`: the bottom production bar lies over the
+    // command bar and takes its own clicks.
+    let cursor = (
+        state.match_state.input.cursor_x,
+        state.match_state.input.cursor_y,
+    );
+    let shift = is_shift_held(&state.match_state.input);
+    let tab = state.match_state.match_presentation.active_sidebar_tab;
+    if let Some(action) = state.match_state.match_presentation.per_factory_bar.press(
+        cursor,
+        button == MouseButton::Left,
+        pressed,
+        shift,
+        tab,
+        state.settings.effective_six_tabs(),
+        crate::app::match_runtime::frame_pacer::wall_clock_ms(),
+    ) {
+        if let Some(action) = action {
+            let rules_source = crate::app::shell_rules::RulesSource::of(
+                state.frontend.shell_route,
+                &state.frontend.screen,
+            );
+            let mut sounds = UiSounds::default();
+            per_factory_bar_action(
+                &state.platform,
+                &mut state.renderer,
+                &state.diag,
+                &state.frontend,
+                &mut state.match_state,
+                rules_source,
+                &state.shell_rules,
+                &state.strings,
+                &mut sounds,
+                &state.settings,
+                action,
+            );
+            play_ui_sounds(
+                crate::app::shell_rules::active_rules(
+                    rules_source,
+                    &state.shell_rules,
+                    state.match_state.sim_runtime.rules(),
+                ),
+                state.process_assets.audio_catalog(),
+                &mut state.audio.sfx_player,
+                sounds,
+            );
+        }
+        return;
+    }
+    let left_sw_rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    let handled_left_sw = pressed
+        && handle_left_sw_bar_pointer(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &mut state.match_state,
+            left_sw_rules_source,
+            &state.shell_rules,
+            &state.process_assets,
+            &state.strings,
+            &mut state.audio.sfx_player,
+            &state.settings,
+            button,
+            pressed,
+        );
+    if !handled_left_sw {
+        match crate::app::input::chrome_input::mouse_button(state, button, pressed) {
+            ChromeRoute::Tactical => {
+                // On pointer release, chrome/minimap captures already ran above;
+                // swallow non-drag releases over the left bar while letting
+                // active tactical/minimap drags release cleanly.
+                let swallow_left_sw_release = !pressed
+                    && !state.platform.capture.map_picture()
+                    && !state.platform.capture.running()
+                    && state.settings.effective_left_sw_bar()
+                    && state
+                        .match_state
+                        .match_presentation
+                        .sidebar_projection
+                        .view()
+                        .is_some()
+                    && state.match_state.input.captured_cursor().is_none()
+                    && !state.match_state.input.minimap_press_active()
+                    && state
+                        .match_state
+                        .match_presentation
+                        .left_sw_bar
+                        .contains_point(
+                            state.match_state.input.cursor_x,
+                            state.match_state.input.cursor_y,
+                        );
+                if swallow_left_sw_release {
+                    return;
+                }
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                tactical_mouse(
+                    &state.platform,
+                    &state.config,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &state.dialogs,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.strings,
+                    &mut sounds,
+                    &state.settings,
+                    button,
+                    btn_state,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+            }
+            ChromeRoute::Minimap => {
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                minimap_mouse(
+                    &state.platform,
+                    &state.config,
+                    &mut state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    &state.dialogs,
+                    &mut state.match_state,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.strings,
+                    &mut sounds,
+                    &state.settings,
+                    button,
+                    btn_state,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        crate::app::shell_rules::RulesSource::of(
+                            state.frontend.shell_route,
+                            &state.frontend.screen,
+                        ),
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
+            }
+            // Consumed (chrome/cameo/control button) → handled by the chrome.
+            // NotConsumed → the click hit no live control; nothing to do (every
+            // in-game surface is on the chrome).
+            ChromeRoute::Consumed | ChromeRoute::NotConsumed => {}
+        }
+    }
+    let rules_source = crate::app::shell_rules::RulesSource::of(
+        state.frontend.shell_route,
+        &state.frontend.screen,
+    );
+    crate::app::presentation::sidebar_render::refresh_sidebar_projection(
+        &state.platform,
+        &state.renderer,
+        &state.diag,
+        &state.frontend,
+        &mut state.match_state,
+        rules_source,
+        &state.shell_rules,
+        &state.process_assets,
+        &state.strings,
+        &mut state.audio,
+        &state.settings,
+    );
+}
+
+#[cfg(all(test, tests_app_input_d_z))]
+mod tests {
+    use super::should_clear_held_scroll_keys_on_pause;
+
+    #[test]
+    fn clear_held_scroll_keys_on_pause_switch_honors_default_no_and_npatch() {
+        use crate::rules::{ini_parser::IniFile, ruleset::RuleSet};
+
+        assert!(
+            should_clear_held_scroll_keys_on_pause(None),
+            "no active rules defaults to clearing held scroll keys on pause"
+        );
+        let default_rules = RuleSet::from_ini(&IniFile::from_str("[General]\n")).unwrap();
+        assert!(should_clear_held_scroll_keys_on_pause(Some(&default_rules)));
+
+        let mut stock_rules = RuleSet::from_ini(&IniFile::from_str(
+            "[General]\nClearHeldScrollKeysOnPause=no\n",
+        ))
+        .unwrap();
+        assert!(!should_clear_held_scroll_keys_on_pause(Some(&stock_rules)));
+
+        stock_rules.set_npatch_fixes_for_test(true);
+        assert!(should_clear_held_scroll_keys_on_pause(Some(&stock_rules)));
+    }
+}

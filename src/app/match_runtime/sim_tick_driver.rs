@@ -2719,17 +2719,19 @@ fn finish_simulation_frame(
                         state.frontend.shell_route,
                         &state.frontend.screen,
                     );
-                    crate::app::input::messages::post_hud_message(
+                    let mut ctx = state.match_state.message_ctx(
                         &state.platform,
                         &state.renderer,
                         &state.diag,
                         &state.frontend,
-                        &mut state.match_state,
                         rules_source,
                         &state.shell_rules,
+                        &state.settings,
+                    );
+                    crate::app::input::messages::post_hud_message(
+                        &mut ctx,
                         &state.strings,
                         &mut sounds,
-                        &state.settings,
                         message,
                     );
                     play_ui_sounds(
@@ -3199,7 +3201,7 @@ fn finish_simulation_frame(
                         presentation
                             .sidebar_gadget_state
                             .close_command_bar_at_local_defeat();
-                        presentation.chat.local_player_defeated();
+                        state.match_state.messages.chat_mut().local_player_defeated();
                     }
                     state
                         .match_state
@@ -3368,17 +3370,19 @@ fn finish_simulation_frame(
                 state.frontend.shell_route,
                 &state.frontend.screen,
             );
-            crate::app::input::messages::post_hud_message(
+            let mut ctx = state.match_state.message_ctx(
                 &state.platform,
                 &state.renderer,
                 &state.diag,
                 &state.frontend,
-                &mut state.match_state,
                 rules_source,
                 &state.shell_rules,
+                &state.settings,
+            );
+            crate::app::input::messages::post_hud_message(
+                &mut ctx,
                 &state.strings,
                 &mut sounds,
-                &state.settings,
                 message,
             );
             play_ui_sounds(
@@ -3638,15 +3642,17 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
             }
             TriggerEffect::LocalizedMessage { csf_label } => {
                 let mut sounds = UiSounds::default();
-                crate::app::input::messages::post_trigger_message(
+                let mut ctx = state.match_state.message_ctx_match_rules(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
-                    &mut state.match_state,
+                    &state.settings,
+                );
+                crate::app::input::messages::post_trigger_message(
+                    &mut ctx,
                     &state.strings,
                     &mut sounds,
-                    &state.settings,
                     csf_label,
                 );
                 play_ui_sounds(
@@ -3671,17 +3677,18 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::input::messages::post_chat_line(
+                let mut ctx = state.match_state.message_ctx(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
-                    &mut state.match_state,
                     rules_source,
                     &state.shell_rules,
-                    &state.strings,
-                    &mut sounds,
                     &state.settings,
+                );
+                crate::app::input::messages::post_chat_line(
+                    &mut ctx,
+                    &mut sounds,
                     &name,
                     &text,
                     [1.0, 0.4, 0.4],
@@ -3707,17 +3714,18 @@ pub(crate) fn apply_trigger_effects(state: &mut AppState, effects: &[TriggerEffe
                     state.frontend.shell_route,
                     &state.frontend.screen,
                 );
-                crate::app::input::messages::post_chat_line(
+                let mut ctx = state.match_state.message_ctx(
                     &state.platform,
                     &state.renderer,
                     &state.diag,
                     &state.frontend,
-                    &mut state.match_state,
                     rules_source,
                     &state.shell_rules,
-                    &state.strings,
-                    &mut sounds,
                     &state.settings,
+                );
+                crate::app::input::messages::post_chat_line(
+                    &mut ctx,
+                    &mut sounds,
                     &name,
                     text,
                     [1.0, 0.8, 0.4],

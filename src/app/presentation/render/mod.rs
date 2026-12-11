@@ -1212,13 +1212,33 @@ fn upload_to_gpu(
     // Android posts its one-shot touch-to-chat line first.
     #[cfg(target_os = "android")]
     if state.frontend.screen == crate::ui::game_screen::GameScreen::InGame {
-        crate::app::input::messages::maybe_post_chat_hint(state);
+        let session_mode = state.match_state.session_mode();
+        let settings_dir = state
+            .config
+            .game_config()
+            .map(|config| config.paths.settings_dir().to_path_buf());
+        let mut ctx = state.match_state.message_ctx_match_rules(
+            &state.platform,
+            &state.renderer,
+            &state.diag,
+            &state.frontend,
+            &state.settings,
+        );
+        crate::app::input::messages::maybe_post_chat_hint(
+            &mut ctx,
+            session_mode,
+            settings_dir.as_deref(),
+        );
     }
     let mut sounds = UiSounds::default();
+    let wall_ms = state
+        .match_state
+        .match_diagnostics
+        .presentation_now_ms(&state.diag, &state.match_state.sim_runtime) as u32;
     crate::app::input::messages::advance_messages(
-        &state.diag,
-        &state.frontend,
-        &mut state.match_state,
+        &mut state.match_state.messages,
+        &state.frontend.screen,
+        wall_ms,
         &mut sounds,
     );
     play_ui_sounds(
@@ -1234,14 +1254,21 @@ fn upload_to_gpu(
         &mut state.audio.sfx_player,
         sounds,
     );
-    let mut message_hud = std::mem::take(&mut state.match_state.match_presentation.message_hud);
-    let (mut message_fill, mut message_text) = crate::app::input::messages::build_message_instances(
-        &state.platform.ime,
-        &state.renderer.bit_font,
-        &state.frontend.screen,
-        &state.match_state,
-        &mut message_hud,
+    let show_messages = crate::app::presentation::field_parts::shows(
+        &state.match_state.match_presentation,
+        crate::ui::field_layout::FieldPart::Messages,
     );
+    let mut message_hud = std::mem::take(&mut state.match_state.match_presentation.message_hud);
+    let (mut message_fill, mut message_text) =
+        crate::app::presentation::messages_render::build_message_instances(
+            &state.platform.ime,
+            &state.renderer.bit_font,
+            &state.frontend.screen,
+            state.match_state.messages.list(),
+            show_messages,
+            [state.match_state.input.camera_x, state.match_state.input.camera_y],
+            &mut message_hud,
+        );
     state.match_state.match_presentation.message_hud = message_hud;
     let verdict = crate::app::presentation::outcome_banner::visible_verdict(&state.match_state);
     let mut banner_huds =

@@ -197,18 +197,16 @@ fn execute_type_select_tap(
         .input
         .type_select
         .finish_tap(outcome, across_map);
-    crate::app::input::messages::post_type_select_feedback(
+    let mut ctx = match_state.message_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
         rules_source,
         shell_rules,
-        strings,
         settings,
-        outcome.csf_key(),
     );
+    crate::app::input::messages::post_type_select_feedback(&mut ctx, strings, outcome.csf_key());
     // Native marks the tactical display dirty here but does not start action
     // lines. The visible-window event loop already requests a redraw from
     // `about_to_wait`, so the tap needs no duplicate redraw request.
@@ -1099,7 +1097,7 @@ fn dispatch_retail_hotkey(
                 mode,
                 &mut match_state.session,
                 &match_state.sim_runtime,
-                &match_state.match_presentation.chat,
+                match_state.messages.chat(),
                 process_assets,
                 audio,
                 n as u8 + 1,
@@ -1374,19 +1372,16 @@ fn dispatch_retail_hotkey(
             // needs and change nothing.
             if !crate::render::hd_art::pack_available() {
                 let mut sounds = UiSounds::default();
-                crate::app::input::messages::post_hd_art(
+                let mut ctx = match_state.message_ctx(
                     platform,
                     renderer,
                     diag,
                     frontend,
-                    match_state,
                     rules_source,
                     shell_rules,
-                    strings,
-                    &mut sounds,
                     settings,
-                    None,
                 );
+                crate::app::input::messages::post_hd_art(&mut ctx, &mut sounds, None);
                 play_ui_sounds(
                     crate::app::shell_rules::active_rules(
                         rules_source,
@@ -1403,19 +1398,16 @@ fn dispatch_retail_hotkey(
             settings.show_hd_art(on);
             crate::app::persistence::options::persist_options_profile(config, settings);
             let mut sounds = UiSounds::default();
-            crate::app::input::messages::post_hd_art(
+            let mut ctx = match_state.message_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                &mut sounds,
                 settings,
-                Some(on),
             );
+            crate::app::input::messages::post_hd_art(&mut ctx, &mut sounds, Some(on));
             play_ui_sounds(
                 crate::app::shell_rules::active_rules(
                     rules_source,
@@ -1748,17 +1740,19 @@ pub(super) fn press_super_weapon_slot(
         {
             push_local_eva(&mut match_state.match_audio, &cue);
         }
-        crate::app::input::messages::post_ares_superweapon_refusal(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
+            settings,
+        );
+        crate::app::input::messages::post_ares_superweapon_refusal(
+            &mut ctx,
             strings,
             sounds,
-            settings,
             section,
             refusal,
         );

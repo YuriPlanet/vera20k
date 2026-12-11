@@ -5,7 +5,7 @@ use super::*;
 use crate::app::frontend::shell_art::ShellArt;
 use crate::app::input::entity_pick::ScreenPickSource;
 use crate::app::input::hotkeys::{HotkeyCommand, HotkeyResolution};
-use crate::app::input::{commands, dispatch, keyboard};
+use crate::app::input::{commands, dispatch};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::strings::Strings;
 use crate::app::ui_sound::{UiSounds, play_ui_sounds};
@@ -3491,9 +3491,9 @@ fn ground_order_with_mouse_timed(
 }
 
 fn left_click_timed(state: &mut AppState) -> crate::app::match_diagnostics::ObservationTime {
-    dispatch::handle_mouse_input(state, MouseButton::Left, ElementState::Pressed);
+    crate::app::input_driver::handle_mouse_input(state, MouseButton::Left, ElementState::Pressed);
     let at = crate::app::match_diagnostics::ObservationTime::now();
-    dispatch::handle_mouse_input(state, MouseButton::Left, ElementState::Released);
+    crate::app::input_driver::handle_mouse_input(state, MouseButton::Left, ElementState::Released);
     at
 }
 
@@ -4126,9 +4126,9 @@ fn planning_rally_with_mouse(state: &mut AppState, id: u64, cell: (u16, u16)) ->
         input.hotkey_bindings.first_key(HotkeyCommand::PlanningMode)
     );
     let key_edge = |state: &mut AppState, edge| {
-        keyboard::in_game_key_edge(
+        crate::app::input_driver::in_game_key_edge(
             state,
-            keyboard::InGameKeyEdge {
+            crate::app::types::InGameKeyEdge {
                 physical: KeyCode::KeyZ,
                 logical: &key,
                 unmodified: &key,
@@ -4146,14 +4146,14 @@ fn planning_rally_with_mouse(state: &mut AppState, id: u64, cell: (u16, u16)) ->
     // Take ordinary capture first, then enter PlanMgr6379C0 through the real
     // binding. Its drag cancellation leaves capture for LeftUp4ABF7F's Click
     // fallback, which dispatches this direct Building ARCHIVE while held.
-    dispatch::handle_mouse_input(state, MouseButton::Left, ElementState::Pressed);
+    crate::app::input_driver::handle_mouse_input(state, MouseButton::Left, ElementState::Pressed);
     key_edge(state, ElementState::Pressed);
     ensure!(
         state.match_state.input.planning.active(),
         "real Planning key press did not enter Planning"
     );
     let before = rally_eva_requests(&state.match_state.match_audio);
-    dispatch::handle_mouse_input(state, MouseButton::Left, ElementState::Released);
+    crate::app::input_driver::handle_mouse_input(state, MouseButton::Left, ElementState::Released);
     ensure!(
         state.match_state.input.planning.active(),
         "Planning was inactive at the rally mouse release/EVA observation"
@@ -4262,7 +4262,7 @@ fn select_entity(state: &mut AppState, id: u64) -> Result<()> {
         // Point first: a right-click over the last E1 cameo is production input.
         point_at_entity(state, id)?;
         for edge in [ElementState::Pressed, ElementState::Released] {
-            dispatch::handle_mouse_input(state, MouseButton::Right, edge);
+            crate::app::input_driver::handle_mouse_input(state, MouseButton::Right, edge);
         }
         let rules = crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(

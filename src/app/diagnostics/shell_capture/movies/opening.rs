@@ -3,7 +3,7 @@
 //! actions after opening unlock; they do not claim those objectives were played.
 
 use super::*;
-use crate::app::input::{camera, hotkeys, keyboard};
+use crate::app::input::{camera, hotkeys};
 use crate::app::match_runtime::sim_host::SimWrite;
 use crate::app::match_runtime::sim_tick::ExactStepReceipt;
 use winit::event::{ElementState, MouseButton};
@@ -315,7 +315,7 @@ impl OpeningCapture {
                     | OpeningTarget::RadarRestored
                     | OpeningTarget::TriggerTrace { .. }
             ) {
-                crate::app::input::dispatch::handle_mouse_input(
+                crate::app::input_driver::handle_mouse_input(
                     state,
                     MouseButton::Left,
                     ElementState::Pressed,
@@ -1438,7 +1438,7 @@ fn opening_observation(
             })
         })
         .collect::<Vec<_>>();
-    let messages = match_state.match_presentation.message_list.messages().iter()
+    let messages = match_state.messages.list().messages().iter()
         .map(|message| json!({"text": message.text, "rgb": message.rgb, "deadline_ms": message.deadline_ms}))
         .collect::<Vec<_>>();
     Ok(json!({
@@ -1480,9 +1480,9 @@ fn probe_arrow_edge(state: &mut AppState, locked: bool) -> Result<Value> {
         return Ok(json!({"locked": locked, "custom_binding": true}));
     };
     for edge_state in [ElementState::Pressed, ElementState::Released] {
-        keyboard::in_game_key_edge(
+        crate::app::input_driver::in_game_key_edge(
             state,
-            keyboard::InGameKeyEdge {
+            crate::app::types::InGameKeyEdge {
                 physical: KeyCode::ArrowRight,
                 logical: &key,
                 unmodified: &key,
@@ -1512,7 +1512,7 @@ fn probe_arrow_edge(state: &mut AppState, locked: bool) -> Result<Value> {
 /// tactical message. The native per-frame consumer692F30 reads live buttons
 /// through54F5C0->53EC90; fast_scroll.json update_cases pins its priority.
 fn probe_locked_mouse_edges(state: &mut AppState) -> Result<Value> {
-    use crate::app::input::dispatch::handle_mouse_input;
+    use crate::app::input_driver::handle_mouse_input;
     ensure!(
         state.match_state.input.tactical_mouse.left_held(),
         "authored lock discarded the pre-lock physical left press"
@@ -1554,7 +1554,8 @@ fn probe_locked_mouse_edges(state: &mut AppState) -> Result<Value> {
 /// Whether an ordinary right drag over the battlefield requests a pan, that
 /// is, whether the mouse reaches the tactical view.
 fn probe_right_drag_pans(state: &mut AppState) -> bool {
-    use crate::app::input::dispatch::{handle_cursor_moved_in_game, handle_mouse_input};
+    use crate::app::input::dispatch::handle_cursor_moved_in_game;
+    use crate::app::input_driver::handle_mouse_input;
     let cursor = (
         state.match_state.input.cursor_x,
         state.match_state.input.cursor_y,
@@ -1588,7 +1589,8 @@ fn probe_right_drag_pans(state: &mut AppState) -> bool {
 }
 
 fn probe_unlocked_mouse_edges(state: &mut AppState) -> Result<Value> {
-    use crate::app::input::dispatch::{handle_cursor_moved_in_game, handle_mouse_input};
+    use crate::app::input::dispatch::handle_cursor_moved_in_game;
+    use crate::app::input_driver::handle_mouse_input;
     ensure!(
         state.match_state.input.tactical_mouse.left_held(),
         "physical left press did not survive until authored unlock"

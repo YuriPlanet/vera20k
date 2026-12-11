@@ -195,7 +195,7 @@ pub(crate) fn start(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
@@ -217,17 +217,18 @@ pub(crate) fn start(
         .match_presentation
         .dialog_ui
         .push_modal(EDIT_DIALOG);
-    crate::app::input::messages::post_layout_edit(
+    let mut ctx = match_state.message_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
         rules_source,
         shell_rules,
-        strings,
-        sounds,
         settings,
+    );
+    crate::app::input::messages::post_layout_edit(
+        &mut ctx,
+        sounds,
         crate::app::input::messages::LayoutEditLine::On,
     );
 }
@@ -310,17 +311,18 @@ fn finish(
         );
     }
     let mut sounds = UiSounds::default();
-    crate::app::input::messages::post_layout_edit(
+    let mut ctx = match_state.message_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
         rules_source,
         shell_rules,
-        strings,
-        &mut sounds,
         settings,
+    );
+    crate::app::input::messages::post_layout_edit(
+        &mut ctx,
+        &mut sounds,
         if save {
             crate::app::input::messages::LayoutEditLine::Saved
         } else {

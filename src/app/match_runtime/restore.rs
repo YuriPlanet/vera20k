@@ -242,26 +242,22 @@ pub(crate) fn commit_prepared_load(
         &state.settings,
     )
     .0 as i32;
-    let message_list = &mut state.match_state.match_presentation.message_list;
-    *message_list = crate::ui::messages::MessageList::scenario();
-    message_list.set_width(tactical_w);
+    state.match_state.messages.reset_for_restore(tactical_w);
     let mut sounds = UiSounds::default();
     let rules_source = crate::app::shell_rules::RulesSource::of(
         state.frontend.shell_route,
         &state.frontend.screen,
     );
-    crate::app::input::messages::post_art_problems(
+    let mut ctx = state.match_state.message_ctx(
         &state.platform,
         &state.renderer,
         &state.diag,
         &state.frontend,
-        &mut state.match_state,
         rules_source,
         &state.shell_rules,
-        &state.strings,
-        &mut sounds,
         &state.settings,
     );
+    crate::app::input::messages::post_art_problems(&mut ctx, &mut sounds);
     play_ui_sounds(
         crate::app::shell_rules::active_rules(
             crate::app::shell_rules::RulesSource::of(

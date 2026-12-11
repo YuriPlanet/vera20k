@@ -231,7 +231,7 @@ pub(crate) fn toggle_formation_lock(
     match_state: &mut MatchState,
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
-    strings: &Strings,
+    _strings: &Strings,
     sounds: &mut UiSounds,
     settings: &RetailOptionsProfile,
 ) {
@@ -263,20 +263,16 @@ pub(crate) fn toggle_formation_lock(
     } else {
         return;
     };
-    crate::app::input::messages::post_formation_lock(
+    let mut ctx = match_state.message_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
         rules_source,
         shell_rules,
-        strings,
-        sounds,
         settings,
-        locked,
-        units.len(),
     );
+    crate::app::input::messages::post_formation_lock(&mut ctx, sounds, locked, units.len());
 }
 
 /// VERA formation lock: each receiver's own cell for a plain move click on

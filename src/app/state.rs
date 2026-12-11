@@ -175,11 +175,7 @@ pub(crate) fn set_cursor_from_window(
     x: f32,
     y: f32,
 ) {
-    input.set_cursor_from_window(
-        (x, y),
-        renderer.tactical_zoom(screen),
-        platform.confines_pointer(),
-    );
+    input.set_cursor_from_window_in_screen(platform, renderer, screen, x, y);
 }
 
 /// Move the stored cursor into the space the current screen reads it in,
@@ -190,7 +186,7 @@ pub(crate) fn sync_cursor_space(
     screen: &crate::ui::game_screen::GameScreen,
     input: &mut crate::app::input::state::MatchInputState,
 ) {
-    input.sync_cursor_space(renderer.tactical_zoom(screen));
+    input.sync_cursor_space_in_screen(renderer, screen);
 }
 
 /// The main menu at rest, where a box may ask or tell the player

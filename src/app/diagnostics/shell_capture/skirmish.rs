@@ -3162,9 +3162,9 @@ pub(super) fn press_diplomacy_tab(state: &mut AppState) -> Result<()> {
         winit::event::ElementState::Released,
     ] {
         let paused_at_event = state.match_state.paused();
-        crate::app::input::keyboard::in_game_key_edge(
+        crate::app::input_driver::in_game_key_edge(
             state,
-            crate::app::input::keyboard::InGameKeyEdge {
+            crate::app::types::InGameKeyEdge {
                 physical: winit::keyboard::KeyCode::Tab,
                 logical: &tab,
                 unmodified: &tab,

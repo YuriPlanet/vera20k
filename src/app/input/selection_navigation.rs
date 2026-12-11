@@ -337,18 +337,16 @@ pub(super) fn execute_combatant_selection(
         .input
         .type_select
         .finish_combatant_selection(outcome, result.across_map);
-    crate::app::input::messages::post_type_select_feedback(
+    let mut ctx = match_state.message_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
         rules_source,
         shell_rules,
-        strings,
         settings,
-        outcome.csf_key(),
     );
+    crate::app::input::messages::post_type_select_feedback(&mut ctx, strings, outcome.csf_key());
     super::apply_selection_action_line_policy(
         match_state,
         super::SelectionActionLinePolicy::Preserve,
@@ -662,17 +660,16 @@ pub(super) fn execute_category_navigation(
         &strings.text("MSG:NoUnitsSel"),
         &strings.text("MSG:UnitsWorth"),
     );
-    crate::app::input::messages::post_selection_navigation_text(
+    let mut ctx = match_state.message_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
         rules_source,
         shell_rules,
         settings,
-        &text,
     );
+    crate::app::input::messages::post_selection_navigation_text(&mut ctx, &text);
     let input = &mut match_state.input;
     input
         .category_navigation

@@ -84,6 +84,7 @@ mod hidden_run;
 mod in_game;
 mod initialize;
 pub(crate) mod input;
+pub(crate) mod input_driver;
 
 /// Android's hardware pointing-device bridge (the JNI entry point in the
 /// `vera20k-android` cdylib).

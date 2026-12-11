@@ -707,18 +707,16 @@ pub(super) fn finish_order(
             }
         }
         if !accepted {
-            super::super::messages::post_command_backpressure(
+            let mut ctx = match_state.message_ctx(
                 platform,
                 renderer,
                 diag,
                 frontend,
-                match_state,
                 rules_source,
                 shell_rules,
-                strings,
-                sounds,
                 settings,
             );
+            super::super::messages::post_command_backpressure(&mut ctx, sounds);
         }
         accepted
     };

@@ -1014,7 +1014,37 @@ pub(crate) fn apply(effects: LocalEffects, state: &mut AppState) {
                 }
             }
             LocalEffect::Message { text, rgb } => {
-                crate::app::input::messages::post_module_message(state, &text, rgb);
+                let mut sounds = UiSounds::default();
+                let rules_source = crate::app::shell_rules::RulesSource::of(
+                    state.frontend.shell_route,
+                    &state.frontend.screen,
+                );
+                let mut ctx = state.match_state.message_ctx(
+                    &state.platform,
+                    &state.renderer,
+                    &state.diag,
+                    &state.frontend,
+                    rules_source,
+                    &state.shell_rules,
+                    &state.settings,
+                );
+                crate::app::input::messages::post_module_message(
+                    &mut ctx,
+                    &state.strings,
+                    &mut sounds,
+                    &text,
+                    rgb,
+                );
+                play_ui_sounds(
+                    crate::app::shell_rules::active_rules(
+                        rules_source,
+                        &state.shell_rules,
+                        state.match_state.sim_runtime.rules(),
+                    ),
+                    state.process_assets.audio_catalog(),
+                    &mut state.audio.sfx_player,
+                    sounds,
+                );
             }
             LocalEffect::BeginPlacement { tab } => {
                 let mut sounds = UiSounds::default();

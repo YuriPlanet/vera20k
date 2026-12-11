@@ -386,18 +386,16 @@ pub(crate) fn refuse(
     if !match_state.input.planning.admit_refusal() {
         return;
     }
-    crate::app::input::messages::post_planning_message(
+    let mut ctx = match_state.message_ctx(
         platform,
         renderer,
         diag,
         frontend,
-        match_state,
         rules_source,
         shell_rules,
-        strings,
         settings,
-        csf_key,
     );
+    crate::app::input::messages::post_planning_message(&mut ctx, strings, csf_key);
     let sound =
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
             .and_then(|rules| Some(rules.sound_name(rules.general.scold_sound.as_deref()?)));
@@ -427,18 +425,16 @@ pub(crate) fn refuse_clicked_event(
     };
     let (posts, scolds) = match_state.input.planning.clicked_event_refusal(calls);
     if posts {
-        crate::app::input::messages::post_planning_message(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
             settings,
-            csf_key,
         );
+        crate::app::input::messages::post_planning_message(&mut ctx, strings, csf_key);
     }
     let sound =
         crate::app::shell_rules::active_rules(rules_source, shell_rules, match_state.sim_runtime.rules())
@@ -555,18 +551,16 @@ fn post_help(
     csf_key: Option<&str>,
 ) {
     if let Some(csf_key) = csf_key {
-        crate::app::input::messages::post_planning_message(
+        let mut ctx = match_state.message_ctx(
             platform,
             renderer,
             diag,
             frontend,
-            match_state,
             rules_source,
             shell_rules,
-            strings,
             settings,
-            csf_key,
         );
+        crate::app::input::messages::post_planning_message(&mut ctx, strings, csf_key);
     }
 }
 

@@ -315,12 +315,6 @@ pub(crate) struct MatchPresentationState {
     /// Shared tooltip service (study S1) — the model is clock-injected; only
     /// `input::tooltips` reads the wall clock.
     pub(crate) tooltips: crate::ui::tooltips::TooltipService,
-    /// In-game chat/system message surface (study §3.1) — re-anchored to the
-    /// tactical viewport per frame by `input::messages`.
-    pub(crate) message_list: crate::ui::messages::MessageList,
-    /// The in-battle chat target and chat mask, beside the list whose edit
-    /// line they route.
-    pub(crate) chat: crate::app::input::chat::ChatState,
     /// The client's `BeaconManagerClass` (`0x0089C3B0`): placed and received
     /// multiplayer beacons, outside the world hash and saved games.
     pub(crate) beacons: crate::app::match_runtime::beacons::BeaconManager,

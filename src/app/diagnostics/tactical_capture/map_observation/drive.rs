@@ -726,7 +726,7 @@ impl TacticalCaptureSession {
                         &state.diag,
                         &mut state.match_state,
                     );
-                    crate::app::input::dispatch::handle_mouse_input(state, mouse_button, edge);
+                    crate::app::input_driver::handle_mouse_input(state, mouse_button, edge);
                 };
                 let modifier_keys = literal_modifiers(scheduled.gesture.modifiers())?;
                 literal_modifier_edges(
