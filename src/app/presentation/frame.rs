@@ -37,6 +37,9 @@ pub(crate) struct Capture<'a> {
     /// The local player drawing reads the frame for, by name and id.
     pub(crate) observer: Option<&'a str>,
     pub(crate) observer_id: Option<InternedId>,
+    /// `Simulation::effective_fog_of_war` for `observer_id`, hoisted once per
+    /// frame capture.
+    pub(crate) observer_fog_of_war: bool,
     /// The object types the local sidebar asks
     /// ([`crate::app::sidebar_projection::SidebarTypes`]).
     pub(crate) sidebar_types: &'a crate::app::sidebar_projection::SidebarTypes,
@@ -713,6 +716,10 @@ pub struct Seen {
     pub(crate) disguised_to_observer: bool,
     /// `GameEntity::disguise_hides_house_from` the local player.
     pub(crate) disguise_hides_house: bool,
+    /// Whether VERA's translucent fog conceals this object from the local
+    /// player, captured against live building foundations so rendering beside
+    /// a presentation copy never reads the detached entity store.
+    pub(crate) translucent_fog_concealed: bool,
 }
 
 impl Seen {
@@ -755,11 +762,21 @@ impl Seen {
                 sim.interner(),
             )
         };
+        let translucent_fog_concealed = !observer.owner_is_allied
+            && at.observer_id.is_some_and(|viewer| {
+                crate::app::match_runtime::tactical_queries::translucent_fog_conceals_hostile_entity(
+                    sim,
+                    viewer,
+                    entity,
+                    at.observer_fog_of_war,
+                )
+            });
         Self {
             observer,
             visual_character,
             disguised_to_observer: at.observer_id.is_some_and(disguised_to),
             disguise_hides_house: at.observer_id.is_some_and(hides_house),
+            translucent_fog_concealed,
         }
     }
 }
@@ -1589,12 +1606,15 @@ impl PresentationFrame {
         let sim = &runtime.simulation;
         let observer_id = sim.session().current_house();
         let observer = observer_id.map(|id| sim.interner().resolve(id));
+        let observer_fog_of_war =
+            observer_id.is_some_and(|viewer| sim.effective_fog_of_war(Some(viewer)));
         let at = Capture {
             runtime,
             sim,
             binary_frame: sim.session().binary_frame(),
             observer,
             observer_id,
+            observer_fog_of_war,
             sidebar_types,
             status_rows,
             local_looks,
