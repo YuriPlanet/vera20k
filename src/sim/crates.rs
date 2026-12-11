@@ -383,6 +383,7 @@ fn place_one_random_crate(
     let Some(frame) = crate_random_frame(playfield_bounds, playfield_size_height) else {
         return Ok(OneCrateResult::HardRejected);
     };
+    let mut sample_playfield = rules.phobos();
     for _ in 0..MAX_PLACEMENT_ATTEMPTS {
         // Phobos' `MapClass_PlaceRandomCrate_Sampling @ 0x56BD8B` replaces the
         // stock `MapRect` draw with a diamond draw over `MapClass::VisibleRect`
@@ -391,17 +392,21 @@ fn place_one_random_crate(
         // the stock `MapRect` square until one lies inside `IsCellInPlayfield`,
         // removing the border bias the stock draw plus snap produces; stock
         // play keeps the stock draw.
-        let drawn = if rules.phobos() {
-            draw_playfield_candidate(
+        let drawn = if sample_playfield {
+            if let Some(cell) = draw_playfield_candidate(
                 &mut *rng,
                 frame,
                 playfield_bounds,
                 playfield_size_height,
                 map.resolved_terrain.as_ref(),
-            )
-            // A playfield too small to hit keeps the stock draw rather than
-            // failing a placement the stock placer could still make.
-            .unwrap_or_else(|| draw_crate_candidate(&mut *rng, frame))
+            ) {
+                cell
+            } else {
+                // Stop retrying the playfield rejection search once a malformed
+                // or tiny playfield misses, so outer attempts stay bounded.
+                sample_playfield = false;
+                draw_crate_candidate(&mut *rng, frame)
+            }
         } else {
             draw_crate_candidate(&mut *rng, frame)
         };
@@ -704,13 +709,13 @@ fn crate_random_frame(
 /// (none exist in a valid map) stops the tick rather than looping forever.
 const PLAYFIELD_DRAWS: u32 = 4096;
 
-/// `MapClass_PlaceRandomCrate_Sampling @ 0x56BD8B`, headless: draw uniformly
-/// over the scenario's playfield cells. The stock `MapRect` square also covers
-/// cells outside `IsCellInPlayfield`, and the later `NearByLocation` pulls them
-/// back to the border, so the stock sampler overweights the edge. Rejection
-/// over that same square gives every playfield cell the same chance. `None`
-/// when the playfield is absent or too small to hit in [`PLAYFIELD_DRAWS`]; the
-/// caller then keeps the stock draw.
+/// `MapClass_PlaceRandomCrate_Sampling @ 0x56BD8B`: draw uniformly over the
+/// scenario's playfield cells (`[Map] LocalSize=`). The stock `MapRect` square
+/// also covers cells outside `IsCellInPlayfield`, and the later `NearByLocation`
+/// pulls them back to the border, so the stock sampler overweights the edge.
+/// Rejection over that same square gives every playfield cell the same chance.
+/// `None` when the playfield is absent, empty, or too small to hit in
+/// [`PLAYFIELD_DRAWS`]; the caller then falls back to the stock draw.
 fn draw_playfield_candidate(
     rng: &mut crate::sim::rng::SimRng,
     frame: CrateRandomFrame,
@@ -718,8 +723,11 @@ fn draw_playfield_candidate(
     playfield_size_height: Option<i32>,
     terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
 ) -> Option<(i32, i32)> {
-    playfield_bounds?;
+    let bounds = playfield_bounds?;
     playfield_size_height?;
+    if bounds.off_104 <= 0 || bounds.off_108 < 0 {
+        return None;
+    }
     for _ in 0..PLAYFIELD_DRAWS {
         let (x, y) = draw_crate_candidate(rng, frame);
         // A Size diamond reaches past the `[Map] Size` grid edges; those
@@ -1581,10 +1589,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// Phobos' sampler is unconditional while Phobos plays. With no client
-    /// view, the headless stand-in is the playfield: rejection over the stock
-    /// square gives every playfield cell the same chance, instead of the
-    /// border bias the stock draw plus snap produces.
+    /// Phobos' sampler is unconditional while Phobos plays: rejection over the
+    /// stock `MapRect` square against `IsCellInPlayfield` gives every playfield
+    /// cell the same chance, instead of the border bias the stock draw plus
+    /// snap produces.
     #[test]
     fn phobos_crates_sample_the_playfield_uniformly() {
         let size = i32::from(MAP);
