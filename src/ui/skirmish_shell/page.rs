@@ -1065,7 +1065,7 @@ mod tests {
             let Some(Value::Rect(popup)) = prop(Prop::PopupRect) else {
                 panic!("missing AI popup layout");
             };
-            assert!(popup.w >= 4 * face.w, "{w}×{h}: {face:?} {popup:?}");
+            assert!(popup.w >= 200 && popup.w > face.w, "{w}×{h}: {face:?} {popup:?}");
             assert_eq!(
                 prop(Prop::Items),
                 Some(Value::Items(
@@ -1076,6 +1076,11 @@ mod tests {
                         .collect()
                 )),
             );
+            let node = controller.gui().find_id(root, id.into()).unwrap();
+            controller.gui_mut().open_popup(node, 0).unwrap();
+            let open = controller.gui().combo_drop_down(node).unwrap().popup;
+            assert_eq!(open.rect, popup);
+            assert_eq!(open.row_at(popup.x + popup.w - 5, popup.y + 3), Some(0));
         }
     }
 

@@ -251,7 +251,7 @@ impl MatchStartBlueprint {
         Ok(())
     }
 
-    pub(super) fn launch_descriptor(
+    pub(crate) fn launch_descriptor(
         &self,
         map_file: &str,
         vera_commander_slots: &[u8],

@@ -485,7 +485,7 @@ fn computer_rows_start_with_the_default_ai_and_keep_their_own() {
     let mut loaded = page(AiProfile::Vera);
     saved.apply(&mut loaded, &maps);
     assert_eq!(SkirmishSavedSetup::capture(&loaded, &maps), saved);
-    let seated = |state| {
+    let seated = |state: &SkirmishShellState| {
         let session = pack_launch_session_without_start_validation(state, &maps, &modes).unwrap();
         [1, 2, 3].map(|slot| session.computer_ai(slot))
     };

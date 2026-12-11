@@ -1368,6 +1368,7 @@ impl MultiplayerShellRuntime {
         let mut resolved = session.clone();
         resolved.humans = assigned.humans;
         resolved.opponents = assigned.opponents;
+        resolved.ai_player_count = assigned.ai_player_count;
         resolved.use_live_house_rows();
         self.validate_network_countries(&resolved)?;
 
@@ -3182,7 +3183,19 @@ WOLTaunts=junk
             MultiplayerSetupSnapshot::from_global_defaults(defaults(), SetupProfile::Skirmish);
         let mut start_runtime = runtime(snapshot.clone(), 0x1234);
         let mut back_runtime = runtime(snapshot, 0x1234);
-        let session = random_session();
+        let mut session = random_session();
+        session.set_computer_ai(1, crate::rules::vera_ai::AiProfile::OriginalFixed);
+        session.opponents.push(SkirmishAiSlot {
+            raw_slot_index: 2,
+            ..session.opponents[0].clone()
+        });
+        session
+            .set_bot_seats(vec![crate::skirmish_launch::BotSeat {
+                raw_slot_index: 2,
+                file: "demo.wasm".into(),
+                sha256: "ab".repeat(32),
+            }])
+            .unwrap();
         let shell = SkirmishShellState::default();
 
         let start_copy = start_runtime
@@ -3193,6 +3206,9 @@ WOLTaunts=junk
             .expect("Back shell resolution");
 
         assert_eq!(start_copy, back_copy);
+        assert_eq!(start_copy.computer_ai, session.computer_ai);
+        assert_eq!(start_copy.bot_seats(), session.bot_seats());
+        assert_eq!(start_copy.ai_player_count, 2);
         assert_eq!(start_runtime.snapshot(), back_runtime.snapshot());
         assert_eq!(
             start_runtime.scenario_rng_state(),
