@@ -72,7 +72,7 @@ pub mod cheats;
 pub mod cloak_disguise;
 pub use vera20k_sim_world::sim::command;
 pub use vera20k_sim_world::sim::command_queue;
-pub mod components;
+pub use vera20k_sim_world::sim::components;
 pub mod control_authority;
 pub(crate) mod conversion_health;
 pub mod crates; // scenario-start crate placement (Post_Map_Init step 3)

@@ -192,23 +192,9 @@ impl AnimWorldCoord {
     }
 }
 
-/// `AnimClass` constructor `drawFlags` for a combat explosion.
-///
-/// gamemd-derived: `BulletClass::DetonateAtCoord` pushes the literal `0x2600`
-/// at `0x00469C82`, and identically at `0x0046A2E5`. The individual bits are
-/// UNCHECKED — only the `| 0x2000` that `AnimClass::DrawIt @ 0x0042304B` adds
-/// before `CC_Draw_Shape`, and the `AnimClass::SaveExtras` round trip, were
-/// read — so the word is carried verbatim, exactly as every other producer in
-/// this engine carries it.
-pub const COMBAT_EXPLOSION_DRAW_FLAGS: u32 = 0x2600;
-
-/// `AnimClass` constructor `zAdjust` for a combat explosion.
-///
-/// gamemd-derived: the argument at `0x00469C81` is the return of
-/// `0x0048ACE0`, whose whole body is `MOV EAX,0xFFFFFFF1; RET 0xC`
-/// (`disassemble_bytes 0x0048ACE0`) — it takes the impact `CoordStruct` by
-/// value and ignores it, always yielding `-15`.
-pub const COMBAT_EXPLOSION_Z_ADJUST: i32 = -15;
+pub use vera20k_sim_world::sim::anim_class::{
+    COMBAT_EXPLOSION_DRAW_FLAGS, COMBAT_EXPLOSION_Z_ADJUST,
+};
 
 /// The native level height. `AnimClass` coordinates are ordinary world
 /// `CoordStruct` leptons, so a producer that places an anim by height level

@@ -3706,28 +3706,28 @@ fn mutable_handouts_and_setters_are_owner_operations() {
             "Horizontal_Step's height target (0x004CF3F6, 0x004CF4B6, 0x004CF4CF)",
         ),
         (
-            "sim/movement/hover.rs",
+            "sim/movement/hover_state.rs",
             "set_head",
             "Hover's path head, stored by ProcessMovement when it accepts a tunnel exit (0x005150EE)",
         ),
         (
-            "sim/movement/teleport_movement.rs",
+            "sim/movement/teleport_state.rs",
             "set_pending_state",
             "Techno+280, published by the reinforcement (0x0065F29F)",
         ),
         (
-            "sim/movement/teleport_movement.rs",
+            "sim/movement/teleport_state.rs",
             "set_state",
             "teleport +0x38, stored by the Process's warp states and TimerCheck \
              (0x007197CC..0x00719BF0)",
         ),
         (
-            "sim/movement/teleport_movement.rs",
+            "sim/movement/teleport_state.rs",
             "set_destination",
             "Techno+0x288, moved by the Process's blocked-landing search",
         ),
         (
-            "sim/movement/teleport_movement.rs",
+            "sim/movement/teleport_state.rs",
             "set_warping_in",
             "Techno+0x271, cleared by TimerCheck's expiry and state 7",
         ),

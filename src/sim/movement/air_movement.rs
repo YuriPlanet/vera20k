@@ -13,81 +13,13 @@ use crate::sim::components::DriveCoord;
 use crate::util::fixed_math::SimFixed;
 use crate::util::native_x87::{NativeF64Bits, X87Chop53 as X};
 
-/// Fly interface+84 /4CFE20 reads TYPE Speed, not Foot's adjusted speed.
-/// FILD signed type speed, FMUL retained binary64, then ftol's low EAX.
-/// Motion pays this old current before the late target writer and ramp.
-pub(crate) fn current_fly_speed(type_speed: i32, fraction: NativeF64Bits) -> i32 {
-    X::ftol_i32_low_masked(X::mul(
-        X::load_i32(type_speed),
-        X::load_f64(fraction).expect("constructor-owned Fly speed is finite"),
-    ))
-}
-
-/// The 0.05 current speed of Process's creep (`0x004CE2D1`) and of
-/// Horizontal_Step's landing test (`0x007E8AE8`).
-pub(crate) const MIN_CREEP_SPEED: NativeF64Bits = NativeF64Bits::from_bits(0x3fa9_9999_9999_999a);
+pub use vera20k_sim_world::sim::movement::state::{
+    FlySlowFacts, FlySpeedFacts, MIN_CREEP_SPEED, current_fly_speed, fly_may_slow,
+};
 
 /// `TechnoTypeClass` constructor `SlowdownDistance` (`0x00710BB2`), for a
 /// mover without a resolved type.
 const DEFAULT_SLOWDOWN_DISTANCE: i32 = 500;
-
-/// What `0x004D0180` reads to decide whether a Fly slows for its destination.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct FlySlowFacts {
-    /// The owner is an Aircraft: only an Aircraft has the IFlyControl
-    /// subobject (`+0x6C0`, found through QueryInterface `0x00414290`) and a
-    /// FlyBy type.
-    pub aircraft: bool,
-    /// IFlyControl `+0x20` (`0x0041B860`): the release latch, Aircraft `+0x6D2`.
-    pub locked: bool,
-    /// AircraftType `FlyBy=` (`+0xE0B`).
-    pub fly_by: bool,
-    /// IFlyControl `+0x18` Is_Strafe (`0x0041B7F0`) or `+0x1C` Is_Fighter
-    /// (`0x0041B840`).
-    pub strafe_or_fighter: bool,
-    /// Techno Ammo (`+0x2FC`), signed.
-    pub ammo: i32,
-}
-
-/// Fly `0x004D0180`: no while an aircraft's release latch holds; yes while
-/// landing or out of cruise mode (`+0x5C`); otherwise no for a FlyBy, yes for
-/// an aircraft that neither strafes nor fights, and for the rest (strafers,
-/// fighters, non-aircraft owners) only at Ammo 0. Horizontal_Step's arrival
-/// arm reads the same gate (`0x004CF4DC`).
-pub(crate) fn fly_may_slow(landing: bool, cruise: bool, facts: &FlySlowFacts) -> bool {
-    if facts.aircraft && facts.locked {
-        return false;
-    }
-    if landing || !cruise {
-        return true;
-    }
-    if facts.aircraft && facts.fly_by {
-        return false;
-    }
-    if facts.aircraft && !facts.strafe_or_fighter {
-        return true;
-    }
-    facts.ammo == 0
-}
-
-/// Everything Process's target-speed writer reads besides the Fly state.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct FlySpeedFacts {
-    /// Owner Health (`+0x6C`).
-    pub health: i32,
-    /// Owner GetHeight after the vertical step; read only while taking off.
-    pub height: i32,
-    /// The `0x004CDDD3` local: XY leptons from the owner to the retained
-    /// destination after this frame's paid step.
-    pub distance: i32,
-    pub slow: FlySlowFacts,
-    /// TechnoType `HunterSeeker=` (`+0xD27`).
-    pub hunter_seeker: bool,
-    /// Techno Target (`+0x2B4`) is set.
-    pub target: bool,
-    /// TechnoType `SlowdownDistance=` (`+0x2F8`).
-    pub slowdown_distance: i32,
-}
 
 /// The facts [`FlyRuntime::write_target_speed`] reads from a live mover. Ammo is
 /// represented on Aircraft only; no stock non-aircraft owner flies. Native reads

@@ -114,11 +114,11 @@ fn shared_null_destination_matches_original_gate_and_timer_boundaries() {
             "{input}"
         );
         assert_eq!(head.unwrap_or(ZERO), coord(&row["head"]), "{input}");
-        let path = &e.navigation.path_runtime;
+        let path = e.navigation.path_runtime();
         for (key, actual) in [
             ("nav", json!(e.navigation.nav_com().is_some())),
             ("aux", json!(e.navigation.nav_com_aux().is_some())),
-            ("path", json!(e.navigation.path_replay.directions())),
+            ("path", json!(e.navigation.path_replay().directions())),
             ("blocked", json!(path.path_blocked())),
             ("retries", json!(path.retries_left())),
             (
@@ -228,13 +228,13 @@ fn actor(input: &Value) -> GameEntity {
         NavTargetRef::cell(11, 10);
         input["nav_queue"].as_u64().unwrap_or(0) as usize
     ]);
-    e.navigation.path_replay = {
+    e.navigation.set_path_replay_for_test({
         let mut value = FootPathQueue::default();
         value.set_directions_for_test(vec![2, 3, 4, 5]);
         value.set_reference_cell_for_test(Some((9, 8)));
         value
-    };
-    let path_runtime = &mut e.navigation.path_runtime;
+    });
+    let path_runtime = e.navigation.path_runtime_mut();
     path_runtime.set_movement_timer_for_test(CdTimer::started(50, 5));
     path_runtime.set_blocked_timer_for_test(CdTimer::started(40, 6));
     path_runtime.set_path_blocked_for_test(true);
@@ -320,7 +320,7 @@ fn compare(e: &GameEntity, row: &Value) {
             "{row}"
         );
     }
-    let p = &e.navigation.path_runtime;
+    let p = e.navigation.path_runtime();
     let nav = e.navigation.nav_com().map(|n| match n {
         NavTargetRef::Cell { rx, ry } => [rx, ry],
         _ => panic!("cell fixture"),
@@ -332,7 +332,7 @@ fn compare(e: &GameEntity, row: &Value) {
             "path",
             json!(
                 e.navigation
-                    .path_replay
+                    .path_replay()
                     .directions()
                     .iter()
                     .map(|&v| { if v == u8::MAX { -1 } else { i32::from(v) } })
@@ -341,7 +341,7 @@ fn compare(e: &GameEntity, row: &Value) {
         ),
         (
             "reference",
-            json!(e.navigation.path_replay.reference_cell()),
+            json!(e.navigation.path_replay().reference_cell()),
         ),
         (
             "movement_timer",
@@ -516,7 +516,7 @@ fn repeated_move_orders_sample_live_native_speed() {
                 NavTargetRef::Cell { rx, ry } => [rx, ry],
                 _ => panic!("cell fixture"),
             });
-            let path = &entity.navigation.path_runtime;
+            let path = entity.navigation.path_runtime();
             assert_eq!(
                 json!({
                     "rank_bits": format!("{:08x}", entity.veterancy.raw().bits()),
@@ -624,7 +624,7 @@ fn command_move_matches_native_action_line_destination_inputs() {
             NavTargetRef::Cell { rx, ry } => [rx, ry],
             _ => panic!("cell fixture"),
         });
-        let path = &entity.navigation.path_runtime;
+        let path = entity.navigation.path_runtime();
         assert_eq!(
             json!({
                 "source": [source.x, source.y, source.z],
@@ -904,7 +904,7 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
         actor
             .navigation
             .set_nav_com_aux_for_test(Some(NavTargetRef::Object { id: 3 }));
-        actor.navigation.path_replay = {
+        actor.navigation.set_path_replay_for_test({
             let mut value = FootPathQueue::default();
             value.set_directions_for_test(
                 before["path"]
@@ -919,8 +919,8 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
                 before["reference_cell"][1].as_u64().unwrap() as i16,
             )));
             value
-        };
-        let runtime = &mut actor.navigation.path_runtime;
+        });
+        let runtime = actor.navigation.path_runtime_mut();
         runtime.set_movement_timer_for_test(CdTimer::from_raw(
             before["movement_timer_words"][0].as_i64().unwrap() as i32,
             before["movement_timer_words"][2].as_i64().unwrap() as i32,
@@ -1076,7 +1076,7 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
             assert_eq!(
                 actor
                     .navigation
-                    .path_replay
+                    .path_replay()
                     .directions()
                     .iter()
                     .map(|&v| if v == u8::MAX { -1 } else { i32::from(v) })
@@ -1085,7 +1085,7 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
                 "{input}"
             );
             assert_eq!(
-                json!(actor.navigation.path_replay.reference_cell()),
+                json!(actor.navigation.path_replay().reference_cell()),
                 after["reference_cell"],
                 "{input}"
             );
@@ -1097,7 +1097,7 @@ fn noncell_foot_destinations_match_original_anytown_class_calls() {
             if family == "E1" {
                 assert_eq!(actor.navigation.nav_queue(), queue, "{input}");
             }
-            let runtime = &actor.navigation.path_runtime;
+            let runtime = actor.navigation.path_runtime();
             // Native timer auxiliary words copy stack residue. Only their
             // native-significant start and duration are represented in Rust.
             for (key, timer) in [

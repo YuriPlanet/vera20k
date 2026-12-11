@@ -7,27 +7,6 @@ use crate::sim::terrain_object::TerrainObjectStore;
 
 pub use vera20k_sim_world::sim::combat::TargetKind;
 
-impl From<crate::sim::components::NavTargetRef> for TargetKind {
-    /// A NavCom (`Foot+0x5A4`) as a target: its cell, or the object it names.
-    fn from(target: crate::sim::components::NavTargetRef) -> Self {
-        use crate::sim::components::NavTargetRef;
-        match target {
-            NavTargetRef::Cell { rx, ry } => Self::Cell(rx, ry),
-            NavTargetRef::Object { id } => Self::Entity(id),
-        }
-    }
-}
-
-impl From<TargetKind> for crate::sim::components::NavTargetRef {
-    /// A target as a destination (a Target handed to `Assign_Destination`).
-    fn from(target: TargetKind) -> Self {
-        match target {
-            TargetKind::Entity(id) => Self::Object { id },
-            TargetKind::Cell(rx, ry) => Self::cell(rx, ry),
-        }
-    }
-}
-
 /// Techno FireAt passes the actual Object pointer to CreateBullet.
 /// Terrain reaches its existing Terrain receiver at impact.
 pub(crate) fn target_projectile_target(

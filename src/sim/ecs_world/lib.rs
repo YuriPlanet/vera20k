@@ -50,11 +50,23 @@ pub mod sim {
     #[cfg(any(test, feature = "test-support"))]
     pub mod bridge_hierarchy_fixture;
     pub mod building_construction;
+    pub mod cell_kernel_math;
     pub mod cell_neighbors_state;
     pub mod command;
     pub mod command_queue;
+    pub mod components;
     pub mod flashing_state;
+    pub mod limpet_state;
     pub mod selection;
+
+    pub mod anim_class {
+        pub mod runtime_state;
+
+        pub use runtime_state::{
+            AnimDisplayState, AnimDrawRuntime, AnimRemap, AnimRuntime, COMBAT_EXPLOSION_DRAW_FLAGS,
+            COMBAT_EXPLOSION_Z_ADJUST,
+        };
+    }
 
     pub mod combat {
         pub mod burst;
@@ -124,11 +136,52 @@ pub mod sim {
     }
 
     pub mod movement {
+        pub mod drive_state;
         pub mod facing_class;
+        pub mod fly_height;
         pub mod group_destination;
+        pub mod hover_state;
         pub mod infantry_entry;
+        pub mod jumpjet_state;
+        pub use jumpjet_state::jumpjet_flight;
+        pub mod locomotion {
+            pub mod piggyback;
+
+            pub use piggyback::{BeginOutcome, LocomotorRuntimePayload, StashedLocomotor};
+        }
+        pub mod locomotor;
         pub mod locomotor_ready;
+        pub mod movement_bridge;
+        pub mod nav_state;
+        pub mod position;
+        pub mod rocket_movement;
+        pub mod slope_state;
+        pub mod state;
+        pub mod teleport_state;
         pub mod track_fresh_dispatch;
+        pub mod track_state;
+        pub mod tunnel_movement;
+
+        pub use drive_state::{
+            DriveLocomotionRuntime, DriveRuntime, ShipLocomotionRuntime, ShipRuntime,
+            TrackStateMutation,
+        };
+        pub use facing_class::FacingClass;
+        pub use hover_state::HoverRuntime;
+        pub use jumpjet_state::{JumpjetOrderHost, JumpjetRuntime, MoveToOutcome, StopOutcome};
+        pub use movement_bridge::{OnBridge, RuntimeBridgeTransitionState};
+        pub use nav_state::NavigationState;
+        pub use position::Position;
+        pub use slope_state::{SLOPE_TRANSITION_FRAMES, SlopeRenderPhase, SlopeTransitionState};
+        pub use state::{
+            DestinationTiming, FlySlowFacts, FlySpeedFacts, InfantrySpot,
+            LowBridgeTubeMovementState, MIN_CREEP_SPEED, OccupationEnable, ScatterFlags,
+            SetterForceReassign, coord_cell, current_fly_speed, fly_may_slow,
+        };
+        pub use teleport_state::{
+            ChronoWarp, ChronoWarpDelay, TeleportPhase, TeleportRuntime, TeleportState,
+        };
+        pub use track_state::{TrackFamily, TrackInvocation, TrackProgress, invocation_budget};
     }
 
     pub mod production {

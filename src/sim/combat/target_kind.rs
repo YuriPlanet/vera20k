@@ -59,3 +59,22 @@ impl TargetKind {
         )
     }
 }
+
+impl From<crate::sim::components::NavTargetRef> for TargetKind {
+    fn from(target: crate::sim::components::NavTargetRef) -> Self {
+        use crate::sim::components::NavTargetRef;
+        match target {
+            NavTargetRef::Cell { rx, ry } => Self::Cell(rx, ry),
+            NavTargetRef::Object { id } => Self::Entity(id),
+        }
+    }
+}
+
+impl From<TargetKind> for crate::sim::components::NavTargetRef {
+    fn from(target: TargetKind) -> Self {
+        match target {
+            TargetKind::Entity(id) => Self::Object { id },
+            TargetKind::Cell(rx, ry) => Self::cell(rx, ry),
+        }
+    }
+}

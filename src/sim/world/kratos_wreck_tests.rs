@@ -72,7 +72,10 @@ fn order_move(sim: &mut Simulation, id: u64) {
     let terrain = sim.map.resolved_terrain.as_ref().expect("arena terrain");
     let entity = sim.substrate.entities.get_mut(id).expect("entity");
     crate::sim::movement::navcom::set_destination_internal_cell(entity, (16, 10), Some(terrain), 0);
-    crate::sim::movement::DestinationTiming::new(0, 60).accept(entity);
+    crate::sim::movement::movement_commands::accept_destination_timing(
+        crate::sim::movement::DestinationTiming::new(0, 60),
+        entity,
+    );
 }
 
 /// Run `count` movement visits with the arena's flat path grid installed.
