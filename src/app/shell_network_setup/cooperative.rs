@@ -319,69 +319,6 @@ fn select_scenario(
     Ok(())
 }
 
-/// Choose Map's list in Cooperative (`+0x4C`): one `"%d. %s"` row per
-/// campaign whose reserve's map is among `records` (the mode's valid
-/// scenarios), with that record as the row's data, then the saved
-/// campaign's `TXT_COOP_USE_SAVE` row when coopsave.ini holds the pair's
-/// section and its next map is among them. A game-type click
-/// (`0x005E6C14..0x005E6C9B`) first rebuilds the reserves (`+0x0C` true,
-/// `+0x10`). None when `mode_id` is not Cooperative or no setup is open.
-pub(crate) fn chooser_rows(
-    frontend: &mut FrontendState,
-    maps: &Maps,
-    session: &MatchSession,
-    strings: &Strings,
-    mode_id: i32,
-    records: &[usize],
-    clicked: bool,
-) -> Option<Vec<(usize, String)>> {
-    if !is_cooperative(maps.modes(), mode_id)
-        || !setup_open(frontend.network_setup_protocol.as_ref())
-    {
-        return None;
-    }
-    let inputs = SlotInputs::read(frontend, maps, session);
-    let files: Vec<(usize, String)> = records
-        .iter()
-        .filter_map(|&index| {
-            let record = maps.catalog().records().get(index)?;
-            Some((index, record.file_name.clone()))
-        })
-        .collect();
-    let files: Vec<(usize, &str)> = files
-        .iter()
-        .map(|(index, file)| (*index, file.as_str()))
-        .collect();
-    let save = frontend.multiplayer_shell_runtime.cooperative_save();
-    let rows = {
-        let parts = frontend.multiplayer_shell_runtime.cooperative_parts();
-        if clicked {
-            parts.progress.rebuild_reserves(parts.registry, parts.rng);
-        }
-        inputs.with(|_, nodes| {
-            parts
-                .progress
-                .chooser_rows(parts.registry, parts.rng, nodes, &files, save.as_ref())
-        })
-    };
-    Some(
-        rows.into_iter()
-            .map(|row| {
-                let Some(campaign) = row.campaign else {
-                    return (row.record, saved_row_label(strings));
-                };
-                let key = frontend
-                    .multiplayer_shell_runtime
-                    .cooperative_campaign_name(campaign)
-                    .unwrap_or_default()
-                    .to_owned();
-                let name = strings.label(&key, &key);
-                (row.record, format!("{}. {}", campaign + 1, name))
-            })
-            .collect(),
-    )
-}
-
 fn saved_row_label(strings: &Strings) -> String {
     strings.label("TXT_COOP_USE_SAVE", "TXT_COOP_USE_SAVE")
 }

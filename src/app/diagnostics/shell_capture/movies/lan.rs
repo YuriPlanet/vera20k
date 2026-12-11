@@ -2701,16 +2701,24 @@ impl LanCapture {
                     self.phase = LanPhase::ModernRandomMap(0);
                 } else {
                     state.match_state.input.set_cursor_position(720., 556.);
+                    let setup_open = crate::app::shell_network_setup::setup_dialog_open(
+                        state.frontend.network_setup_protocol.as_ref(),
+                    );
                     let mut sounds = UiSounds::default();
-                    let (pressed, step) = App::handle_choose_map_modal_mouse_down(
+                    let (pressed, leave) = crate::app::shell_skirmish::handle_choose_map_modal_mouse_down(
                         &state.platform,
                         &state.config,
                         &state.renderer,
                         &state.shell_art,
-                        &mut state.frontend,
+                        &state.frontend.chrome,
+                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.frontend.skirmish_aux,
+                        &mut state.frontend.multiplayer_shell_runtime,
                         &mut state.dialogs,
                         &mut state.maps,
-                        &state.match_state,
+                        &state.match_state.input,
+                        &state.match_state.session,
+                        setup_open,
                         &state.strings,
                         &mut sounds,
                     );
@@ -2724,19 +2732,27 @@ impl LanCapture {
                         &mut state.audio.sfx_player,
                         sounds,
                     );
-                    if let Some(step) = step {
-                        App::apply_step(state, step);
+                    if let Some(leave) = leave {
+                        App::apply_choose_map_leave(state, leave);
                     }
                     ensure!(pressed, "chooser Cancel press rejected");
+                    let setup_open = crate::app::shell_network_setup::setup_dialog_open(
+                        state.frontend.network_setup_protocol.as_ref(),
+                    );
                     let mut sounds = UiSounds::default();
-                    let step = App::handle_choose_map_modal_mouse_up(
+                    let leave = crate::app::shell_skirmish::handle_choose_map_modal_mouse_up(
                         &state.platform,
                         &state.config,
                         &state.renderer,
-                        &mut state.frontend,
+                        &state.frontend.chrome,
+                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.frontend.skirmish_aux,
+                        &mut state.frontend.multiplayer_shell_runtime,
                         &mut state.dialogs,
                         &mut state.maps,
-                        &state.match_state,
+                        &state.match_state.input,
+                        &state.match_state.session,
+                        setup_open,
                         &state.strings,
                         &mut sounds,
                     );
@@ -2750,8 +2766,8 @@ impl LanCapture {
                         &mut state.audio.sfx_player,
                         sounds,
                     );
-                    if let Some(step) = step {
-                        App::apply_step(state, step);
+                    if let Some(leave) = leave {
+                        App::apply_choose_map_leave(state, leave);
                     }
                     self.phase = LanPhase::ChooserReturn;
                 }
@@ -4556,16 +4572,24 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
     state.match_state.input.set_cursor_position(point.0 as f32, point.1 as f32);
     App::handle_skirmish_shell_mouse_move(state);
     if chooser {
+        let setup_open = crate::app::shell_network_setup::setup_dialog_open(
+            state.frontend.network_setup_protocol.as_ref(),
+        );
         let mut sounds = UiSounds::default();
-        let (_, step) = App::handle_choose_map_modal_mouse_down(
+        let (_, leave) = crate::app::shell_skirmish::handle_choose_map_modal_mouse_down(
             &state.platform,
             &state.config,
             &state.renderer,
             &state.shell_art,
-            &mut state.frontend,
+            &state.frontend.chrome,
+            &mut state.frontend.skirmish_shell_state,
+            &mut state.frontend.skirmish_aux,
+            &mut state.frontend.multiplayer_shell_runtime,
             &mut state.dialogs,
             &mut state.maps,
-            &state.match_state,
+            &state.match_state.input,
+            &state.match_state.session,
+            setup_open,
             &state.strings,
             &mut sounds,
         );
@@ -4579,18 +4603,26 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &mut state.audio.sfx_player,
             sounds,
         );
-        if let Some(step) = step {
-            App::apply_step(state, step);
+        if let Some(leave) = leave {
+            App::apply_choose_map_leave(state, leave);
         }
+        let setup_open = crate::app::shell_network_setup::setup_dialog_open(
+            state.frontend.network_setup_protocol.as_ref(),
+        );
         let mut sounds = UiSounds::default();
-        let step = App::handle_choose_map_modal_mouse_up(
+        let leave = crate::app::shell_skirmish::handle_choose_map_modal_mouse_up(
             &state.platform,
             &state.config,
             &state.renderer,
-            &mut state.frontend,
+            &state.frontend.chrome,
+            &mut state.frontend.skirmish_shell_state,
+            &mut state.frontend.skirmish_aux,
+            &mut state.frontend.multiplayer_shell_runtime,
             &mut state.dialogs,
             &mut state.maps,
-            &state.match_state,
+            &state.match_state.input,
+            &state.match_state.session,
+            setup_open,
             &state.strings,
             &mut sounds,
         );
@@ -4604,29 +4636,37 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &mut state.audio.sfx_player,
             sounds,
         );
-        if let Some(step) = step {
-            App::apply_step(state, step);
+        if let Some(leave) = leave {
+            App::apply_choose_map_leave(state, leave);
         }
     } else {
         let mut sounds = UiSounds::default();
-        App::handle_random_map_setup_mouse_down(
+        crate::app::shell_random_map::handle_random_map_setup_mouse_down(
             &state.platform.window,
             &state.renderer,
             &state.shell_art,
-            &mut state.frontend,
+            &state.frontend.chrome,
+            &mut state.frontend.skirmish_shell_state,
+            &mut state.frontend.skirmish_aux,
             &mut state.dialogs,
-            &state.match_state,
+            &state.match_state.input,
             &mut sounds,
         );
-        let steps = App::handle_random_map_setup_mouse_up(
+        let leave = crate::app::shell_random_map::handle_random_map_setup_mouse_up(
             &mut state.platform,
             &state.config,
             &state.renderer,
             &mut state.shell_art,
-            &mut state.frontend,
+            &state.frontend.chrome,
+            &mut state.frontend.skirmish_shell_state,
+            &mut state.frontend.skirmish_aux,
+            &mut state.frontend.multiplayer_shell_runtime,
+            state.frontend.scores.coop_score_page_mut(),
             &mut state.dialogs,
             &mut state.maps,
-            &mut state.match_state,
+            &state.match_state.input,
+            &state.match_state.session,
+            &mut state.match_state.sim_runtime,
             &mut state.process_assets,
             &state.strings,
             &state.random,
@@ -4642,8 +4682,8 @@ fn random_map_click(state: &mut AppState, point: (i32, i32), chooser: bool) {
             &mut state.audio.sfx_player,
             sounds,
         );
-        for step in steps {
-            App::apply_step(state, step);
+        if let Some(leave) = leave {
+            App::apply_random_map_leave(state, leave);
         }
     }
 }

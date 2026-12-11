@@ -229,7 +229,7 @@ impl App {
         ) {
             return;
         }
-        if !Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings) {
+        if !super::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings) {
             return;
         }
         match_state

@@ -923,7 +923,7 @@ impl App {
             dialogs,
         );
         // The message boxes paint from the skirmish chrome atlas.
-        let _ = Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
+        let _ = super::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         read_wol_settings(frontend, settings);
         let now_ms = crate::app::match_runtime::frame_pacer::wall_clock_ms();
         let lobby_music = frontend.wol_preferences.lobby_music != 0;

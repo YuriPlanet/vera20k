@@ -638,7 +638,7 @@ impl App {
             // started: the menu's pages draw with it
             // (`native_in_game_shell_active`), so it is back before anything
             // in this frame reads the open state.
-            Self::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
+            super::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         }
         if was_open != will_be_open {
             let locked = match_state.is_input_locked();

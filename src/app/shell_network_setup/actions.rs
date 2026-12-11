@@ -1533,13 +1533,21 @@ pub(crate) fn open_choose_map(
             .iter()
             .position(|record| record.file_name.eq_ignore_ascii_case(file))
     });
-    App::open_choose_map_modal(
+    let setup_open = frontend
+        .network_setup_protocol
+        .as_ref()
+        .is_some_and(|p| !p.quick_match);
+    crate::app::shell_skirmish::open_choose_map_modal(
         config,
         renderer,
-        frontend,
+        &frontend.chrome,
+        &mut frontend.skirmish_shell_state,
+        &mut frontend.multiplayer_shell_runtime,
         dialogs,
         maps,
-        match_state,
+        &match_state.session,
+        match_state.session_mode(),
+        setup_open,
         process_assets,
         strings,
         mode_id,

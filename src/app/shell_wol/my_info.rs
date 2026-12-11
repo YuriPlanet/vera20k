@@ -146,7 +146,7 @@ pub(super) fn open(
         colors,
     };
     super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
-    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
+    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     dialogs.reset_to(DIALOG);
     let Some(root) = sync(dialogs, renderer) else {
         return;

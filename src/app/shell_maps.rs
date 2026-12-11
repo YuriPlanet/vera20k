@@ -9,9 +9,10 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 
 use crate::app::frontend::shell_art::ShellArt;
+use crate::app::frontend::shell_chrome::ShellChromeOwner;
 use crate::app::frontend::skirmish_session::MultiplayerShellRuntime;
-use crate::app::frontend::state::FrontendState;
 use crate::app::maps::{CatalogRemap, Maps};
+use crate::app::match_runtime::session::SessionMode;
 use crate::app::shell_route::ShellRoute;
 use crate::ui::coop_score_shell::CoopScorePage;
 use crate::ui::game_screen::GameScreen;
@@ -21,29 +22,31 @@ use crate::ui::skirmish_shell::{
 use crate::util::time::Instant;
 
 /// Starts the library's reads once the player is online, then takes the
-/// catalog and a finished download. An external launch (`external_launch`)
+/// catalog and a finished download. An external launch (`online == false`)
 /// reads no library.
 pub(crate) fn poll(
     platform: &crate::app::PlatformState,
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
+    chrome: &ShellChromeOwner,
+    skirmish_shell: &mut SkirmishShellState,
+    runtime: &mut MultiplayerShellRuntime,
+    coop_score_page: Option<&mut CoopScorePage>,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
-    external_launch: bool,
+    online: bool,
 ) -> Option<Instant> {
-    let online = in_online_play(frontend) && !external_launch;
     let news = maps.poll_library(config, process_assets.manager(), online);
     if news.stars_moved {
-        save_favorites(config, frontend, maps);
+        save_favorites(config, skirmish_shell, maps);
     }
     if news.refresh {
-        refresh_choose_map(platform, renderer, frontend, maps);
+        refresh_choose_map(platform, renderer, chrome, skirmish_shell, maps);
     }
     // A download belongs to Choose Map's box: it stops when the chooser
     // goes, however it went.
-    if frontend.skirmish_shell_state.choose_map_modal().is_none() {
+    if skirmish_shell.choose_map_modal().is_none() {
         maps.cancel_download();
     }
     if let Some((sha256, result)) = maps.take_finished_download() {
@@ -52,7 +55,10 @@ pub(crate) fn poll(
             config,
             renderer,
             shell_art,
-            frontend,
+            chrome,
+            skirmish_shell,
+            runtime,
+            coop_score_page,
             maps,
             process_assets,
             sha256,
@@ -78,11 +84,11 @@ pub(crate) fn menus_draw_pictures(screen: &GameScreen) -> bool {
 pub(crate) fn poll_pictures(
     platform: &crate::app::PlatformState,
     shell_art: &mut ShellArt,
-    frontend: &FrontendState,
+    screen: &GameScreen,
     maps: &mut Maps,
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
 ) -> Option<Instant> {
-    let menus_shown = menus_draw_pictures(frontend.chrome.screen());
+    let menus_shown = menus_draw_pictures(screen);
     let (next, drawn) = maps.poll_pictures(platform, settings, menus_shown);
     if drawn {
         shell_art.map_picture_drawn();
@@ -95,16 +101,17 @@ pub(crate) fn poll_pictures(
 fn refresh_choose_map(
     platform: &crate::app::PlatformState,
     renderer: &crate::app::renderer_state::RendererState,
-    frontend: &mut FrontendState,
+    chrome: &ShellChromeOwner,
+    skirmish_shell: &mut SkirmishShellState,
     maps: &Maps,
 ) {
     let layout = crate::app::frontend::shell_layout::choose_map_layout(
         renderer,
-        frontend.chrome.screen(),
-        frontend.chrome.shell_route(),
-        &frontend.skirmish_shell_state,
+        chrome.screen(),
+        chrome.shell_route(),
+        skirmish_shell,
     );
-    if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
+    if let Some(modal) = skirmish_shell.choose_map_modal_mut() {
         modal.set_online_categories(maps.library().folders());
         modal.refresh(maps.modes(), maps.catalog().records(), &layout);
     }
@@ -116,47 +123,43 @@ fn refresh_choose_map(
 #[cfg(feature = "verax")]
 pub(crate) fn append_online_records(
     config: &crate::app::config::Config,
-    frontend: &mut FrontendState,
+    skirmish_shell: &mut SkirmishShellState,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
 ) {
     if maps.append_online_records(config, process_assets.manager()) {
-        save_favorites(config, frontend, maps);
+        save_favorites(config, skirmish_shell, maps);
     }
 }
 
 /// Whether this Choose Map shows the Online Maps row: online game rooms
 /// only, which are network setup routes of a Westwood Online session, in a
 /// build that can read the library.
-pub(crate) fn listed_in_choose_map(
-    frontend: &FrontendState,
-    match_state: &crate::app::match_runtime::state::MatchState,
-) -> bool {
+pub(crate) fn listed_in_choose_map(shell_route: ShellRoute, session_mode: SessionMode) -> bool {
     crate::app::worker::THREADS
-        && frontend.chrome.shell_route() == ShellRoute::NetworkSetup
-        && match_state.session_mode() == crate::app::match_runtime::session::SessionMode::Wol
-}
-
-/// Whether the player is in VERA20k Online: its pages, lobby or a room.
-fn in_online_play(frontend: &FrontendState) -> bool {
-    frontend.wol.is_some()
+        && shell_route == ShellRoute::NetworkSetup
+        && session_mode == SessionMode::Wol
 }
 
 /// Star or unstar a map, and keep the stars for later runs. The library
 /// owns the stars; an open Choose Map gets a fresh copy.
 pub(crate) fn set_favorite(
     config: &crate::app::config::Config,
-    frontend: &mut FrontendState,
+    skirmish_shell: &mut SkirmishShellState,
     maps: &mut Maps,
     key: String,
     starred: bool,
 ) {
     maps.set_favorite(key, starred);
-    save_favorites(config, frontend, maps);
+    save_favorites(config, skirmish_shell, maps);
 }
 
-fn save_favorites(config: &crate::app::config::Config, frontend: &mut FrontendState, maps: &Maps) {
-    if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
+fn save_favorites(
+    config: &crate::app::config::Config,
+    skirmish_shell: &mut SkirmishShellState,
+    maps: &Maps,
+) {
+    if let Some(modal) = skirmish_shell.choose_map_modal_mut() {
         modal.favorites = maps.library().favorites().clone();
     }
     maps.library().save_favorites(config);
@@ -166,7 +169,7 @@ fn save_favorites(config: &crate::app::config::Config, frontend: &mut FrontendSt
 /// already saved.
 pub(crate) fn prompt_download(
     platform: &crate::app::PlatformState,
-    frontend: &mut FrontendState,
+    skirmish_shell: &mut SkirmishShellState,
     maps: &Maps,
     selection: ChooseMapSelection,
 ) -> bool {
@@ -176,29 +179,34 @@ pub(crate) fn prompt_download(
     if !online {
         return false;
     }
-    set_prompt(platform, frontend, selection, ChooseMapPromptKind::Download);
+    set_prompt(
+        platform,
+        skirmish_shell,
+        selection,
+        ChooseMapPromptKind::Download,
+    );
     true
 }
 
 /// Download in the box: fetch the map while the box waits.
 pub(crate) fn start_download(
     platform: &crate::app::PlatformState,
-    frontend: &mut FrontendState,
+    skirmish_shell: &mut SkirmishShellState,
     maps: &mut Maps,
     selection: ChooseMapSelection,
 ) {
     if let Some(kind) = maps.start_download(selection.record_index) {
-        set_prompt(platform, frontend, selection, kind);
+        set_prompt(platform, skirmish_shell, selection, kind);
     }
 }
 
 fn set_prompt(
     platform: &crate::app::PlatformState,
-    frontend: &mut FrontendState,
+    skirmish_shell: &mut SkirmishShellState,
     selection: ChooseMapSelection,
     kind: ChooseMapPromptKind,
 ) {
-    if let Some(modal) = frontend.skirmish_shell_state.choose_map_modal_mut() {
+    if let Some(modal) = skirmish_shell.choose_map_modal_mut() {
         modal.message_box = Some(ChooseMapPrompt { selection, kind });
     }
     platform.window.request_redraw();
@@ -211,15 +219,17 @@ fn finish_download(
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
+    chrome: &ShellChromeOwner,
+    skirmish_shell: &mut SkirmishShellState,
+    runtime: &mut MultiplayerShellRuntime,
+    coop_score_page: Option<&mut CoopScorePage>,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
     sha256: String,
     result: Result<Vec<u8>>,
 ) {
     // The box this download belongs to, unless the player closed it.
-    let Some(prompt) = frontend
-        .skirmish_shell_state
+    let Some(prompt) = skirmish_shell
         .choose_map_modal()
         .as_ref()
         .and_then(|modal| modal.message_box)
@@ -237,7 +247,10 @@ fn finish_download(
                 config,
                 renderer,
                 shell_art,
-                frontend,
+                chrome,
+                skirmish_shell,
+                runtime,
+                coop_score_page,
                 maps,
                 process_assets,
                 &sha256,
@@ -256,7 +269,7 @@ fn finish_download(
             kind
         }
     };
-    set_prompt(platform, frontend, selection, kind);
+    set_prompt(platform, skirmish_shell, selection, kind);
 }
 
 /// Select the actual kept file, including an existing copy with a different name.
@@ -265,7 +278,10 @@ fn keep_download(
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
+    chrome: &ShellChromeOwner,
+    skirmish_shell: &mut SkirmishShellState,
+    runtime: &mut MultiplayerShellRuntime,
+    coop_score_page: Option<&mut CoopScorePage>,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
     sha256: &str,
@@ -282,7 +298,10 @@ fn keep_download(
         config,
         renderer,
         shell_art,
-        frontend,
+        chrome,
+        skirmish_shell,
+        runtime,
+        coop_score_page,
         maps,
         process_assets,
         &file_name,
@@ -301,7 +320,10 @@ pub(crate) fn keep_map(
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
+    chrome: &ShellChromeOwner,
+    skirmish_shell: &mut SkirmishShellState,
+    runtime: &mut MultiplayerShellRuntime,
+    coop_score_page: Option<&mut CoopScorePage>,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
     host_file: &str,
@@ -312,7 +334,10 @@ pub(crate) fn keep_map(
         config,
         renderer,
         shell_art,
-        frontend,
+        chrome,
+        skirmish_shell,
+        runtime,
+        coop_score_page,
         maps,
         process_assets,
         host_file,
@@ -326,7 +351,10 @@ fn keep_and_list(
     config: &crate::app::config::Config,
     renderer: &crate::app::renderer_state::RendererState,
     shell_art: &mut ShellArt,
-    frontend: &mut FrontendState,
+    chrome: &ShellChromeOwner,
+    skirmish_shell: &mut SkirmishShellState,
+    runtime: &mut MultiplayerShellRuntime,
+    coop_score_page: Option<&mut CoopScorePage>,
     maps: &mut Maps,
     process_assets: &crate::app::process_assets::ProcessAssets,
     host_file: &str,
@@ -350,8 +378,7 @@ fn keep_and_list(
     )?;
     // The box asking for these bytes, by the rows as they were.
     let prompted = kept.online.is_some_and(|index| {
-        frontend
-            .skirmish_shell_state
+        skirmish_shell
             .choose_map_modal()
             .as_ref()
             .and_then(|modal| modal.message_box)
@@ -364,12 +391,7 @@ fn keep_and_list(
             })
     });
     if let Some(remap) = kept.remap {
-        remap_catalog_rows(
-            remap,
-            &mut frontend.multiplayer_shell_runtime,
-            frontend.scores.coop_score_page_mut(),
-            &mut frontend.skirmish_shell_state,
-        );
+        remap_catalog_rows(remap, runtime, coop_score_page, skirmish_shell);
     }
     if kept.online.is_some() {
         // The same slot now has local briefing/preview data, or subsequent
@@ -377,13 +399,12 @@ fn keep_and_list(
         shell_art.clear_map_preview();
     }
     if kept.stars_moved {
-        save_favorites(config, frontend, maps);
+        save_favorites(config, skirmish_shell, maps);
     }
     // A room transfer can supply the bytes while the player is confirming
     // the download or waiting for it. Both prompts can now use the local row.
     if prompted
-        && let Some(prompt) = frontend
-            .skirmish_shell_state
+        && let Some(prompt) = skirmish_shell
             .choose_map_modal_mut()
             .and_then(|modal| modal.message_box.as_mut())
     {
@@ -391,7 +412,7 @@ fn keep_and_list(
         prompt.selection.record_index = Some(kept.index);
         maps.cancel_download();
     }
-    refresh_choose_map(platform, renderer, frontend, maps);
+    refresh_choose_map(platform, renderer, chrome, skirmish_shell, maps);
     Ok((kept.path, kept.index))
 }
 

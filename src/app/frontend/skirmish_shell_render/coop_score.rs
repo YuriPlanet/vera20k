@@ -58,7 +58,7 @@ pub(crate) fn render_coop_score<R>(
 ) -> anyhow::Result<bool> {
     // The match dropped this art when it started; nothing before BC6 need
     // have built it again.
-    if !crate::app::App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings)
+    if !crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings)
     {
         return Ok(false);
     }

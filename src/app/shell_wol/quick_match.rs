@@ -607,7 +607,7 @@ fn open_dialog(
         help: None,
     }));
     frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::Wol);
-    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
+    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     super::leaf::open_art(frontend, shell_layout, process_assets, renderer, DIALOG);
     dialogs.reset_to(DIALOG);
 }

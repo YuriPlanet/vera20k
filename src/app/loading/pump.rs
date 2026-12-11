@@ -3450,7 +3450,7 @@ pub(crate) fn present_saved_game_loading(
     settings: &crate::app::persistence::options_profile::RetailOptionsProfile,
     saved_games: &mut crate::app::saved_games_page::SavedGamesPage,
 ) -> anyhow::Result<bool> {
-    if !crate::app::App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings)
+    if !crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings)
     {
         anyhow::bail!("Saved-game loading dialog has no shell chrome");
     }

@@ -1100,24 +1100,34 @@ impl SkirmishCapture {
             .back;
             Self::set_pointer(&mut state.match_state.input, centre(back));
             let mut sounds = UiSounds::default();
-            App::saved_seed_browser_pointer(
+            crate::app::shell_saved_seeds::saved_seed_browser_pointer(
                 state.config.game_config(),
                 &state.renderer,
-                &mut state.frontend,
+                &state.frontend.chrome,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.skirmish_aux,
+                &mut state.frontend.multiplayer_shell_runtime,
                 &state.maps,
-                &mut state.match_state,
+                &state.match_state.input,
+                &state.match_state.session,
+                &mut state.match_state.sim_runtime,
                 &mut state.process_assets,
                 &state.strings,
                 &mut state.random,
                 &mut sounds,
                 Some(true),
             );
-            App::saved_seed_browser_pointer(
+            crate::app::shell_saved_seeds::saved_seed_browser_pointer(
                 state.config.game_config(),
                 &state.renderer,
-                &mut state.frontend,
+                &state.frontend.chrome,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.skirmish_aux,
+                &mut state.frontend.multiplayer_shell_runtime,
                 &state.maps,
-                &mut state.match_state,
+                &state.match_state.input,
+                &state.match_state.session,
+                &mut state.match_state.sim_runtime,
                 &mut state.process_assets,
                 &state.strings,
                 &mut state.random,
@@ -1173,24 +1183,32 @@ impl SkirmishCapture {
             Self::set_pointer(&mut state.match_state.input, point);
             App::handle_skirmish_shell_mouse_move(state);
             let mut sounds = UiSounds::default();
-            App::handle_random_map_setup_mouse_down(
+            crate::app::shell_random_map::handle_random_map_setup_mouse_down(
                 &state.platform.window,
                 &state.renderer,
                 &state.shell_art,
-                &mut state.frontend,
+                &state.frontend.chrome,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.skirmish_aux,
                 &mut state.dialogs,
-                &state.match_state,
+                &state.match_state.input,
                 &mut sounds,
             );
-            let steps = App::handle_random_map_setup_mouse_up(
+            let leave = crate::app::shell_random_map::handle_random_map_setup_mouse_up(
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
                 &mut state.shell_art,
-                &mut state.frontend,
+                &state.frontend.chrome,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.skirmish_aux,
+                &mut state.frontend.multiplayer_shell_runtime,
+                state.frontend.scores.coop_score_page_mut(),
                 &mut state.dialogs,
                 &mut state.maps,
-                &mut state.match_state,
+                &state.match_state.input,
+                &state.match_state.session,
+                &mut state.match_state.sim_runtime,
                 &mut state.process_assets,
                 &state.strings,
                 &state.random,
@@ -1209,8 +1227,8 @@ impl SkirmishCapture {
                 &mut state.audio.sfx_player,
                 sounds,
             );
-            for step in steps {
-                App::apply_step(state, step);
+            if let Some(leave) = leave {
+                App::apply_random_map_leave(state, leave);
             }
             Self::set_pointer(&mut state.match_state.input, self.rest_point());
             self.route
@@ -1262,24 +1280,32 @@ impl SkirmishCapture {
             Self::set_pointer(&mut state.match_state.input, point);
             App::handle_skirmish_shell_mouse_move(state);
             let mut sounds = UiSounds::default();
-            App::handle_random_map_setup_mouse_down(
+            crate::app::shell_random_map::handle_random_map_setup_mouse_down(
                 &state.platform.window,
                 &state.renderer,
                 &state.shell_art,
-                &mut state.frontend,
+                &state.frontend.chrome,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.skirmish_aux,
                 &mut state.dialogs,
-                &state.match_state,
+                &state.match_state.input,
                 &mut sounds,
             );
-            let steps = App::handle_random_map_setup_mouse_up(
+            let leave = crate::app::shell_random_map::handle_random_map_setup_mouse_up(
                 &mut state.platform,
                 &state.config,
                 &state.renderer,
                 &mut state.shell_art,
-                &mut state.frontend,
+                &state.frontend.chrome,
+                &mut state.frontend.skirmish_shell_state,
+                &mut state.frontend.skirmish_aux,
+                &mut state.frontend.multiplayer_shell_runtime,
+                state.frontend.scores.coop_score_page_mut(),
                 &mut state.dialogs,
                 &mut state.maps,
-                &mut state.match_state,
+                &state.match_state.input,
+                &state.match_state.session,
+                &mut state.match_state.sim_runtime,
                 &mut state.process_assets,
                 &state.strings,
                 &state.random,
@@ -1298,8 +1324,8 @@ impl SkirmishCapture {
                 &mut state.audio.sfx_player,
                 sounds,
             );
-            for step in steps {
-                App::apply_step(state, step);
+            if let Some(leave) = leave {
+                App::apply_random_map_leave(state, leave);
             }
             Self::set_pointer(&mut state.match_state.input, self.rest_point());
             self.route
@@ -1718,8 +1744,7 @@ impl SkirmishCapture {
                 {
                     self.open_game_options(state, frame)?;
                 } else if self.selected_scene.is_some() && self.slide_out_tick.is_some() {
-                    let step = App::handle_skirmish_back(&mut state.frontend, &state.maps);
-                    App::apply_step(state, step);
+                    App::handle_skirmish_back(state);
                     ensure!(
                         state.frontend.shell_exit.is_some(),
                         "Skirmish Back did not start its teardown slide"
@@ -1759,17 +1784,21 @@ impl SkirmishCapture {
                     // again.
                     state.match_state.input.set_cursor_position(START_GAME_POINT.0 as f32, START_GAME_POINT.1 as f32);
                     App::handle_skirmish_shell_mouse_move(state);
-                    let step = App::start_game_from_shell(
+                    let session = crate::app::shell_skirmish::start_game_from_shell(
                         &state.platform.window,
-                        &mut state.frontend,
+                        &mut state.frontend.skirmish_shell_state,
+                        &mut state.frontend.multiplayer_shell_runtime,
                         &mut state.dialogs,
                         &state.maps,
                         &state.shell_rules,
                         &state.strings,
                         &state.settings,
                     );
-                    if let Some(step) = step {
-                        App::apply_step(state, step);
+                    if let Some(session) = session {
+                        App::apply_skirmish_leave(
+                            state,
+                            crate::app::shell_skirmish::SkirmishLeave::Start(session),
+                        );
                     }
                     Self::set_pointer(&mut state.match_state.input, self.rest_point());
                     ensure!(
@@ -1790,21 +1819,9 @@ impl SkirmishCapture {
                 {
                     self.add_second_ai(state, frame)?;
                 } else if self.selected_scene.is_some() && self.chooser.is_some() {
-                    App::leave_shell_dialog(
+                    App::apply_skirmish_leave(
                         state,
-                        crate::app::frontend::shell_transition::ShellSlideKind::Skirmish,
-                        |state| {
-                            App::open_choose_map_from_skirmish(
-                                &state.config,
-                                &state.renderer,
-                                &mut state.frontend,
-                                &mut state.dialogs,
-                                &mut state.maps,
-                                &state.match_state,
-                                &mut state.process_assets,
-                                &state.strings,
-                            )
-                        },
+                        crate::app::shell_skirmish::SkirmishLeave::ChooseMap,
                     );
                     ensure!(
                         state.frontend.shell_exit.is_some(),
@@ -1884,12 +1901,9 @@ impl SkirmishCapture {
                         self.phase = Phase::RandomMap;
                     }
                     Some(ChooserTarget::Return) if Self::chooser_settled(&state.frontend) => {
-                        App::leave_shell_dialog(
+                        App::apply_choose_map_leave(
                             state,
-                            crate::app::frontend::shell_transition::ShellSlideKind::ChooseMap,
-                            |state| {
-                                App::close_choose_map_modal(&mut state.frontend, &mut state.dialogs)
-                            },
+                            crate::app::shell_skirmish::ChooseMapLeave::Cancel,
                         );
                         ensure!(
                             state.frontend.shell_exit.is_some(),
@@ -1936,24 +1950,32 @@ impl SkirmishCapture {
                         );
                         App::handle_skirmish_shell_mouse_move(state);
                         let mut sounds = UiSounds::default();
-                        App::handle_random_map_setup_mouse_down(
+                        crate::app::shell_random_map::handle_random_map_setup_mouse_down(
                             &state.platform.window,
                             &state.renderer,
                             &state.shell_art,
-                            &mut state.frontend,
+                            &state.frontend.chrome,
+                            &mut state.frontend.skirmish_shell_state,
+                            &mut state.frontend.skirmish_aux,
                             &mut state.dialogs,
-                            &state.match_state,
+                            &state.match_state.input,
                             &mut sounds,
                         );
-                        let steps = App::handle_random_map_setup_mouse_up(
+                        let leave = crate::app::shell_random_map::handle_random_map_setup_mouse_up(
                             &mut state.platform,
                             &state.config,
                             &state.renderer,
                             &mut state.shell_art,
-                            &mut state.frontend,
+                            &state.frontend.chrome,
+                            &mut state.frontend.skirmish_shell_state,
+                            &mut state.frontend.skirmish_aux,
+                            &mut state.frontend.multiplayer_shell_runtime,
+                            state.frontend.scores.coop_score_page_mut(),
                             &mut state.dialogs,
                             &mut state.maps,
-                            &mut state.match_state,
+                            &state.match_state.input,
+                            &state.match_state.session,
+                            &mut state.match_state.sim_runtime,
                             &mut state.process_assets,
                             &state.strings,
                             &state.random,
@@ -1972,8 +1994,8 @@ impl SkirmishCapture {
                             &mut state.audio.sfx_player,
                             sounds,
                         );
-                        for step in steps {
-                            App::apply_step(state, step);
+                        if let Some(leave) = leave {
+                            App::apply_random_map_leave(state, leave);
                         }
                         ensure!(
                             state
@@ -2009,24 +2031,32 @@ impl SkirmishCapture {
                         Self::set_pointer(&mut state.match_state.input, RANDOM_MAP_CANCEL_POINT);
                         App::handle_skirmish_shell_mouse_move(state);
                         let mut sounds = UiSounds::default();
-                        App::handle_random_map_setup_mouse_down(
+                        crate::app::shell_random_map::handle_random_map_setup_mouse_down(
                             &state.platform.window,
                             &state.renderer,
                             &state.shell_art,
-                            &mut state.frontend,
+                            &state.frontend.chrome,
+                            &mut state.frontend.skirmish_shell_state,
+                            &mut state.frontend.skirmish_aux,
                             &mut state.dialogs,
-                            &state.match_state,
+                            &state.match_state.input,
                             &mut sounds,
                         );
-                        let steps = App::handle_random_map_setup_mouse_up(
+                        let leave = crate::app::shell_random_map::handle_random_map_setup_mouse_up(
                             &mut state.platform,
                             &state.config,
                             &state.renderer,
                             &mut state.shell_art,
-                            &mut state.frontend,
+                            &state.frontend.chrome,
+                            &mut state.frontend.skirmish_shell_state,
+                            &mut state.frontend.skirmish_aux,
+                            &mut state.frontend.multiplayer_shell_runtime,
+                            state.frontend.scores.coop_score_page_mut(),
                             &mut state.dialogs,
                             &mut state.maps,
-                            &mut state.match_state,
+                            &state.match_state.input,
+                            &state.match_state.session,
+                            &mut state.match_state.sim_runtime,
                             &mut state.process_assets,
                             &state.strings,
                             &state.random,
@@ -2045,8 +2075,8 @@ impl SkirmishCapture {
                             &mut state.audio.sfx_player,
                             sounds,
                         );
-                        for step in steps {
-                            App::apply_step(state, step);
+                        if let Some(leave) = leave {
+                            App::apply_random_map_leave(state, leave);
                         }
                         Self::set_pointer(&mut state.match_state.input, self.rest_point());
                         ensure!(
@@ -3111,16 +3141,24 @@ mod tests {
 /// applies it.
 pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
     state.match_state.input.set_cursor_position(point.0 as f32, point.1 as f32);
+    let setup_open = crate::app::shell_network_setup::setup_dialog_open(
+        state.frontend.network_setup_protocol.as_ref(),
+    );
     let mut sounds = UiSounds::default();
-    let (_, step) = App::handle_choose_map_modal_mouse_down(
+    let (_, leave) = crate::app::shell_skirmish::handle_choose_map_modal_mouse_down(
         &state.platform,
         &state.config,
         &state.renderer,
         &state.shell_art,
-        &mut state.frontend,
+        &state.frontend.chrome,
+        &mut state.frontend.skirmish_shell_state,
+        &mut state.frontend.skirmish_aux,
+        &mut state.frontend.multiplayer_shell_runtime,
         &mut state.dialogs,
         &mut state.maps,
-        &state.match_state,
+        &state.match_state.input,
+        &state.match_state.session,
+        setup_open,
         &state.strings,
         &mut sounds,
     );
@@ -3137,18 +3175,26 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
         &mut state.audio.sfx_player,
         sounds,
     );
-    if let Some(step) = step {
-        App::apply_step(state, step);
+    if let Some(leave) = leave {
+        App::apply_choose_map_leave(state, leave);
     }
+    let setup_open = crate::app::shell_network_setup::setup_dialog_open(
+        state.frontend.network_setup_protocol.as_ref(),
+    );
     let mut sounds = UiSounds::default();
-    let step = App::handle_choose_map_modal_mouse_up(
+    let leave = crate::app::shell_skirmish::handle_choose_map_modal_mouse_up(
         &state.platform,
         &state.config,
         &state.renderer,
-        &mut state.frontend,
+        &state.frontend.chrome,
+        &mut state.frontend.skirmish_shell_state,
+        &mut state.frontend.skirmish_aux,
+        &mut state.frontend.multiplayer_shell_runtime,
         &mut state.dialogs,
         &mut state.maps,
-        &state.match_state,
+        &state.match_state.input,
+        &state.match_state.session,
+        setup_open,
         &state.strings,
         &mut sounds,
     );
@@ -3165,8 +3211,8 @@ pub(super) fn click_chooser(state: &mut AppState, point: (i32, i32)) {
         &mut state.audio.sfx_player,
         sounds,
     );
-    if let Some(step) = step {
-        App::apply_step(state, step);
+    if let Some(leave) = leave {
+        App::apply_choose_map_leave(state, leave);
     }
 }
 

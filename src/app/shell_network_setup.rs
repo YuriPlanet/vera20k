@@ -9,9 +9,7 @@ pub(crate) use vera20k_app_match::app::shell_network_setup::agreement;
 pub(crate) mod bans;
 pub(crate) mod campaign_room;
 mod cooperative;
-pub(crate) use cooperative::{
-    chooser_rows as cooperative_chooser_rows, resume as resume_cooperative,
-};
+pub(crate) use cooperative::resume as resume_cooperative;
 pub(crate) mod maps;
 #[cfg(all(test, tests_app))]
 mod network_build;
@@ -495,6 +493,11 @@ impl NetworkSetupProtocol {
 /// The admitted setup is a WOL Quick Match game channel's, with no dialog.
 pub(crate) fn quick_match(protocol: Option<&NetworkSetupProtocol>) -> bool {
     protocol.is_some_and(|protocol| protocol.quick_match)
+}
+
+/// A network setup dialog is open (Quick Match setups have no dialog).
+pub(crate) fn setup_dialog_open(protocol: Option<&NetworkSetupProtocol>) -> bool {
+    protocol.is_some_and(|protocol| !protocol.quick_match)
 }
 
 /// Android: Start Game's verify dialog `0x130` is up.

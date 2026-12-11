@@ -1518,15 +1518,7 @@ impl App {
         encoder: &mut wgpu::CommandEncoder,
         destination: &wgpu::Texture,
     ) -> Result<()> {
-        let (changed, step) = Self::poll_random_map_generation(
-            &mut state.frontend,
-            &mut state.match_state.sim_runtime,
-            &mut state.process_assets,
-            &state.random,
-        );
-        if let Some(step) = step {
-            Self::apply_step(state, step);
-        }
+        let changed = Self::poll_random_map_generation(state);
         if changed || state.frontend.skirmish_aux.random_map_generation().is_some() {
             state.platform.window.request_redraw();
         }
@@ -2457,7 +2449,7 @@ impl App {
                 &state.match_state.sim_runtime,
             )
         {
-            Self::ensure_skirmish_shell_chrome(
+            super::shell_skirmish::ensure_skirmish_shell_chrome(
                 &state.renderer,
                 &mut state.shell_art,
                 &state.process_assets,

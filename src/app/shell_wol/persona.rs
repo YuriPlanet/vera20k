@@ -329,7 +329,7 @@ pub(super) fn open_add_buddy_query(
         opponent: opponent.to_owned(),
     }));
     frontend.chrome.set_shell_route(crate::app::shell_route::ShellRoute::Wol);
-    let _ = App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
+    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, options_profile);
     dialogs.reset_to(ADD_BUDDY_DIALOG);
     let question = add_buddy_text(frontend.wol.as_ref(), strings).unwrap_or_default();
     if let Some(root) = sync(frontend, dialogs, renderer) {

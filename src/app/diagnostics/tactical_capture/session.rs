@@ -223,10 +223,14 @@ impl TacticalCaptureSession {
                 modal.begin_generate();
                 state.frontend.skirmish_shell_state.set_random_map_setup_modal(Some(modal));
                 ensure!(
-                    crate::app::App::start_random_map_generation(
-                        &mut state.frontend,
+                    crate::app::shell_random_map::start_random_map_generation(
+                        &state.frontend.chrome,
+                        &state.frontend.skirmish_shell_state,
+                        &mut state.frontend.skirmish_aux,
+                        &mut state.frontend.multiplayer_shell_runtime,
                         &state.maps,
-                        &mut state.match_state,
+                        &state.match_state.session,
+                        &mut state.match_state.sim_runtime,
                         &mut state.process_assets,
                         &state.random,
                         &options,
@@ -414,15 +418,7 @@ impl TacticalCaptureSession {
         }
 
         if self.preparing_random_map {
-            let (_, step) = crate::app::App::poll_random_map_generation(
-                &mut state.frontend,
-                &mut state.match_state.sim_runtime,
-                &mut state.process_assets,
-                &state.random,
-            );
-            if let Some(step) = step {
-                crate::app::App::apply_step(state, step);
-            }
+            let _ = crate::app::App::poll_random_map_generation(state);
             if state.frontend.skirmish_aux.random_map_generation().is_some() {
                 return Ok(());
             }
@@ -438,18 +434,7 @@ impl TacticalCaptureSession {
                 ),
                 "random-map setup did not produce an accepted candidate"
             );
-            crate::app::App::accept_random_map_setup(
-                &state.platform,
-                &state.config,
-                &state.renderer,
-                &mut state.shell_art,
-                &mut state.frontend,
-                &mut state.dialogs,
-                &state.shell_layout,
-                &mut state.maps,
-                &mut state.match_state,
-                &state.process_assets,
-            );
+            crate::app::App::accept_random_map_setup(state);
             self.preparing_random_map = false;
             self.begin_accepted_loading(state)?;
             self.failure_stage = "loading".to_owned();

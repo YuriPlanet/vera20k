@@ -187,7 +187,7 @@ fn apply_box(
         // built) now, before another shell screen can paint.
         C::YrOriginalStyle => {
             let _ =
-                App::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
+                crate::app::shell_skirmish::ensure_skirmish_shell_chrome(renderer, shell_art, process_assets, settings);
         }
         C::MouseWheelZoom if !on && !crate::app::input::camera::player_zooms(settings) => {
             crate::app::input::camera::reset_view_distance(

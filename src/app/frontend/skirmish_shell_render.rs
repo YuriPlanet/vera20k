@@ -560,7 +560,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     {
         let controller = &mut *dialogs;
         if let Some(prompt_box) = prompt_box.as_ref() {
-            crate::app::App::raise_choose_map_prompt(controller, prompt_box.dialog);
+            crate::app::shell_skirmish::raise_choose_map_prompt(controller, prompt_box.dialog);
         }
         for (open, parts) in [
             (validation.as_ref(), validation_parts.as_ref()),
@@ -743,7 +743,7 @@ pub(crate) fn render_skirmish_shell_to_target(
     // an open list goes over every dialog text.
     let page_root = parent_showing
         .then(|| {
-            crate::app::App::sync_skirmish_page(
+            crate::app::shell_skirmish::sync_skirmish_page(
                 renderer,
                 chrome.screen(),
                 skirmish_shell_state,

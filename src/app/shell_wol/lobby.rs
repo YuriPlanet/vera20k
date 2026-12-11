@@ -1371,7 +1371,7 @@ pub(crate) fn open(state: &mut AppState, postmatch: bool) {
         now,
         !visit.legacy_ui,
     ));
-    let _ = App::ensure_skirmish_shell_chrome(
+    let _ = crate::app::shell_skirmish::ensure_skirmish_shell_chrome(
         &state.renderer,
         &mut state.shell_art,
         &state.process_assets,

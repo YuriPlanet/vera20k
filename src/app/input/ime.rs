@@ -247,19 +247,34 @@ fn edit_target<R>(
         ),
         (
             ImeTarget::ChooseMapSearch,
-            crate::app::App::choose_map_search_ime_rect(
-                platform,
-                renderer,
-                shell_art,
-                frontend,
-                movie_player,
-                movies,
-                match_state,
-                rules,
-                settings,
-                saved_games,
-                exit,
-            ),
+            {
+                let on_choose_map_screen = matches!(
+                    crate::app::input::precedence::input_layer(
+                        platform,
+                        renderer,
+                        shell_art,
+                        frontend,
+                        movie_player,
+                        movies,
+                        match_state,
+                        rules,
+                        settings,
+                        saved_games,
+                        exit,
+                    ),
+                    crate::app::input::precedence::InputLayer::Screen(
+                        crate::app::input::precedence::ScreenPage::NetworkSetup
+                            | crate::app::input::precedence::ScreenPage::Skirmish
+                    )
+                );
+                crate::app::shell_skirmish::choose_map_search_ime_rect(
+                    platform,
+                    renderer,
+                    &frontend.chrome,
+                    &frontend.skirmish_shell_state,
+                    on_choose_map_screen,
+                )
+            },
         ),
     ]
     .into_iter()
@@ -597,10 +612,10 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
             // The page's own key path takes a physical code; a soft keyboard's
             // text goes through its text argument with Enter as the code.
             let code = code.unwrap_or(winit::keyboard::KeyCode::Enter);
-            crate::app::App::handle_skirmish_shell_key_input(
+            crate::app::shell_skirmish::handle_skirmish_shell_key_input(
                 &state.platform,
                 &state.renderer.bit_font,
-                &mut state.frontend,
+                &mut state.frontend.skirmish_shell_state,
                 &mut state.dialogs,
                 code,
                 text,
@@ -609,13 +624,16 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
         GuiScreen::Setups => {
             if state.frontend.skirmish_shell_state.setups_browser().is_some() {
                 let mut sounds = crate::app::ui_sound::UiSounds::default();
-                crate::app::App::handle_skirmish_setups_key(
+                crate::app::shell_skirmish_setups::handle_skirmish_setups_key(
                     &state.platform.window,
                     &state.renderer,
                     &mut state.shell_art,
-                    &mut state.frontend,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.skirmish_aux,
+                    &mut state.frontend.multiplayer_shell_runtime,
                     &state.maps,
-                    &state.match_state,
+                    &state.match_state.input,
                     &state.strings,
                     &mut sounds,
                     code,
@@ -636,12 +654,16 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                 );
             } else {
                 let mut sounds = crate::app::ui_sound::UiSounds::default();
-                crate::app::App::handle_saved_seed_browser_key(
+                crate::app::shell_saved_seeds::handle_saved_seed_browser_key(
                     state.config.game_config(),
                     &state.renderer,
-                    &mut state.frontend,
+                    &state.frontend.chrome,
+                    &mut state.frontend.skirmish_shell_state,
+                    &mut state.frontend.skirmish_aux,
+                    &mut state.frontend.multiplayer_shell_runtime,
                     &state.maps,
-                    &mut state.match_state,
+                    &state.match_state.session,
+                    &mut state.match_state.sim_runtime,
                     &mut state.process_assets,
                     &state.strings,
                     &mut state.random,
@@ -678,20 +700,33 @@ fn gui_key(state: &mut AppState, code: Option<winit::keyboard::KeyCode>, text: O
                         &state.shell_rules,
                         state.match_state.sim_runtime.rules(),
                     );
-                    crate::app::App::choose_map_search_text(
+                    let on_choose_map_screen = matches!(
+                        crate::app::input::precedence::input_layer(
+                            &state.platform,
+                            &state.renderer,
+                            &state.shell_art,
+                            &state.frontend,
+                            &state.movie_player,
+                            &state.movies,
+                            &state.match_state,
+                            rules,
+                            &state.settings,
+                            &state.saved_games,
+                            &state.exit,
+                        ),
+                        crate::app::input::precedence::InputLayer::Screen(
+                            crate::app::input::precedence::ScreenPage::NetworkSetup
+                                | crate::app::input::precedence::ScreenPage::Skirmish
+                        )
+                    );
+                    crate::app::shell_skirmish::choose_map_search_text(
                         &state.platform,
                         &state.renderer,
-                        &state.shell_art,
-                        &mut state.frontend,
+                        &state.frontend.chrome,
+                        &mut state.frontend.skirmish_shell_state,
                         &mut state.dialogs,
                         &state.maps,
-                        &state.movie_player,
-                        &state.movies,
-                        &state.match_state,
-                        rules,
-                        &state.settings,
-                        &state.saved_games,
-                        &state.exit,
+                        on_choose_map_screen,
                         text,
                     );
                 }
@@ -924,20 +959,33 @@ fn commit(state: &mut AppState, text: &str) {
                 &state.shell_rules,
                 state.match_state.sim_runtime.rules(),
             );
-            crate::app::App::choose_map_search_text(
+            let on_choose_map_screen = matches!(
+                crate::app::input::precedence::input_layer(
+                    &state.platform,
+                    &state.renderer,
+                    &state.shell_art,
+                    &state.frontend,
+                    &state.movie_player,
+                    &state.movies,
+                    &state.match_state,
+                    rules,
+                    &state.settings,
+                    &state.saved_games,
+                    &state.exit,
+                ),
+                crate::app::input::precedence::InputLayer::Screen(
+                    crate::app::input::precedence::ScreenPage::NetworkSetup
+                        | crate::app::input::precedence::ScreenPage::Skirmish
+                )
+            );
+            crate::app::shell_skirmish::choose_map_search_text(
                 &state.platform,
                 &state.renderer,
-                &state.shell_art,
-                &mut state.frontend,
+                &state.frontend.chrome,
+                &mut state.frontend.skirmish_shell_state,
                 &mut state.dialogs,
                 &state.maps,
-                &state.movie_player,
-                &state.movies,
-                &state.match_state,
-                rules,
-                &state.settings,
-                &state.saved_games,
-                &state.exit,
+                on_choose_map_screen,
                 text,
             );
         }

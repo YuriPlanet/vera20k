@@ -742,7 +742,7 @@ pub(crate) fn family_art_ready(
     options_profile: &RetailOptionsProfile,
 ) -> bool {
     shell_art.main_menu_chrome().is_some()
-        && crate::app::App::ensure_skirmish_shell_chrome(
+        && crate::app::shell_skirmish::ensure_skirmish_shell_chrome(
             renderer,
             shell_art,
             process_assets,
