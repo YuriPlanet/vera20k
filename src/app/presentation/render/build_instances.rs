@@ -2142,6 +2142,8 @@ pub(super) fn build_sidebar_instances(
             )
         })
         .unwrap_or_default();
+    // Phobos' column is screen-fixed: its pieces add back the world camera the
+    // UI shader subtracts, rounded as the shader's camera is.
     let sw_sidebar = crate::app::presentation::sw_sidebar_build::build(
         renderer,
         match_state.as_view(),
@@ -2150,6 +2152,10 @@ pub(super) fn build_sidebar_instances(
         view.is_some(),
         status_labels,
         ready_tint,
+        [
+            match_state.input.camera_x().round(),
+            match_state.input.camera_y().round(),
+        ],
     );
     // The column's text, at the window's pixels wherever it is drawn.
     let frame_raster = renderer.bit_font.set_raster(

@@ -1781,15 +1781,14 @@ fn upload_to_gpu(
         &sidebar.left_sw_bar.badge_text,
         ui_camera,
     );
-    {
-        pool.upload("sw_sidebar_chrome", &sidebar.sw_sidebar_chrome);
-        pool.upload("sw_sidebar_cameo", &sidebar.sw_sidebar_cameo);
-        pool.upload("sw_sidebar_darken", &sidebar.sw_sidebar_darken);
-        pool.upload("sw_sidebar_gclock", &sidebar.sw_sidebar_gclock);
-        pool.upload("sw_sidebar_hover", &sidebar.sw_sidebar_hover);
-        pool.upload("sw_sidebar_overlay", &sidebar.sw_sidebar_overlay);
-        pool.upload("sw_sidebar_text", &sidebar.sw_sidebar_text);
-    }
+    // Phobos SuperWeaponSidebar: screen-fixed, its positions carry the camera.
+    pool.upload_following("sw_sidebar_chrome", &sidebar.sw_sidebar_chrome, ui_camera);
+    pool.upload_following("sw_sidebar_cameo", &sidebar.sw_sidebar_cameo, ui_camera);
+    pool.upload_following("sw_sidebar_darken", &sidebar.sw_sidebar_darken, ui_camera);
+    pool.upload_following("sw_sidebar_gclock", &sidebar.sw_sidebar_gclock, ui_camera);
+    pool.upload_following("sw_sidebar_hover", &sidebar.sw_sidebar_hover, ui_camera);
+    pool.upload_following("sw_sidebar_overlay", &sidebar.sw_sidebar_overlay, ui_camera);
+    pool.upload_following("sw_sidebar_text", &sidebar.sw_sidebar_text, ui_camera);
     // VERA `PerFactoryQueues=yes`: the bottom production bar, screen-fixed.
     let bar = &sidebar.per_factory;
     pool.upload_following("per_factory_fill", &bar.fill, ui_camera);
