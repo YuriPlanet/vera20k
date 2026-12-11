@@ -1445,8 +1445,8 @@ pub(super) fn build_ui_instances(
         cursor,
     );
     let drag = match &match_state.match_presentation.selection_overlay {
-        Some(o) => o.build_drag_rect(
-            &match_state.input.selection_state,
+        Some(o) => o.build_drag_rect_from(
+            match_state.input.selection_state.drag_rect(),
             match_state.input.camera_x,
             match_state.input.camera_y,
         ),

@@ -781,7 +781,7 @@ impl SkirmishCapture {
             &state.platform, &mut state.renderer, &state.frontend, &mut state.match_state,
             rules_source, &state.shell_rules, &state.settings, MouseButton::Right, true,
         );
-        ensure!(state.match_state.input.tactical_mouse.captured, "right pan did not start");
+        ensure!(state.match_state.input.tactical_mouse.is_captured(), "right pan did not start");
         for (down, rect) in arrows {
             let rect = sidebar_frame.rect_to_frame(rect);
             state.match_state.input.cursor_x = rect.x + rect.w / 2.0;
@@ -817,7 +817,7 @@ impl SkirmishCapture {
                 }
                 if release == MouseButton::Right {
                     let mouse = &mut state.match_state.input.tactical_mouse;
-                    ensure!(!mouse.captured && !mouse.right_held(), "replay camera kept a released pan");
+                    ensure!(!mouse.is_captured() && !mouse.right_held(), "replay camera kept a released pan");
                     mouse.record_viewer_button(MouseButton::Left, false);
                 }
                 let view = current_sidebar_view(&state.match_state.match_presentation)

@@ -2029,7 +2029,7 @@ impl App {
         state.renderer.gpu.timer().begin_frame(&mut encoder);
         state.renderer.window_ui.begin_frame();
         #[cfg(not(all(feature = "wasm", target_arch = "wasm32", target_os = "unknown")))]
-        if state.match_state.input.retail_screenshot_requested {
+        if state.match_state.input.retail_screenshot_requested() {
             state
                 .renderer
                 .retail_screenshot_frame_cache
@@ -3198,8 +3198,7 @@ impl App {
         } else {
             None
         };
-        let screenshot_requested =
-            std::mem::take(&mut state.match_state.input.retail_screenshot_requested);
+        let screenshot_requested = state.match_state.input.take_retail_screenshot_request();
         // Browser capture reads the visible canvas, not the native retained
         // PCX composition (which requires a synchronous GPU map and std::fs).
         let retail_screenshot_current_frame = screenshot_requested

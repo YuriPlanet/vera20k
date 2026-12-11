@@ -261,8 +261,8 @@ pub(crate) fn execute_combatant_selection(
             screen_order,
             &map_entity_creation_order(sim.entities()),
             &selected,
-            !ctx.input.hotkey_modifiers.shift_key(),
-            ctx.input.type_select.across_map,
+            !ctx.input.hotkey_modifiers().shift_key(),
+            ctx.input.type_select.across_map(),
         )
     };
     super::apply_selection_mutation(
@@ -527,6 +527,7 @@ pub(crate) fn execute_category_navigation(
             ctx.input.selection_order_pending,
         );
         let rules = &runtime.resources.rules;
+        let clear = !ctx.input.hotkey_modifiers().shift_key();
         category_selection(
             &runtime.simulation,
             rules,
@@ -535,7 +536,7 @@ pub(crate) fn execute_category_navigation(
             kind,
             screen_order,
             current,
-            !ctx.input.hotkey_modifiers.shift_key(),
+            clear,
         )
     };
     let Some(result) = result else {
@@ -677,7 +678,9 @@ mod tests {
         input
             .type_select
             .finish_category_navigation(CategoryNavigationKind::Veterancy, true);
-        input.type_select.across_map = native["across_map"].as_bool().unwrap();
+        input
+            .type_select
+            .set_across_map_for_test(native["across_map"].as_bool().unwrap());
         input.type_select.press(
             winit::keyboard::KeyCode::KeyT,
             std::time::Instant::now(),
@@ -685,7 +688,7 @@ mod tests {
         );
         input.selection_order = outgoing;
         input.selection_order_pending = true;
-        input.cursor_coordinates = true;
+        input.toggle_cursor_coordinates();
 
         // ClearScene6853D8..685408 destroys outgoing objects; each destructor
         // dispatches7258D0 ->733160. The executed third expiry supplies the
@@ -708,12 +711,12 @@ mod tests {
                 .type_select
                 .category_navigation_continues(CategoryNavigationKind::Veterancy)
         );
-        assert_eq!(input.type_select.across_map, expired["across_map"]);
+        assert_eq!(input.type_select.across_map(), expired["across_map"]);
         assert!(input.type_select.held());
         assert!(input.type_select.owns_key(winit::keyboard::KeyCode::KeyT));
         assert!(input.selection_order.is_empty());
         assert!(!input.selection_order_pending);
-        assert!(input.cursor_coordinates);
+        assert!(input.cursor_coordinates_enabled());
 
         // A reused stable ID in the incoming selection cannot resurrect an
         // outgoing navigation candidate. The next Y advances only its retained
@@ -791,7 +794,7 @@ mod tests {
             input
                 .type_select
                 .finish_category_navigation(CategoryNavigationKind::Veterancy, true);
-            input.type_select.across_map = true;
+            input.type_select.set_across_map_for_test(true);
             input.selection_order = vec![20];
             // Deselect and its normal app reconciliation have no expiry fact.
             sim.entity_mut_for_test(20)

@@ -124,7 +124,7 @@ fn a_fresh_match_does_not_reuse_the_frontend_motion_anchor() {
 #[test]
 fn capture_only_source_input_keeps_the_rendered_transition_fallback() {
     let mut input = input();
-    input.cursor_zoom = Some(ZoomGeometry::new(1600, 1200, 200, FrameShape::Window));
+    input.sync_cursor_space(Some(ZoomGeometry::new(1600, 1200, 200, FrameShape::Window)));
     input.cursor_x = 200.0;
     input.cursor_y = 150.0;
     input.sync_cursor_space(None);

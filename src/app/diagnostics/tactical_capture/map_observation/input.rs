@@ -223,7 +223,7 @@ impl MapLocalInputObservation {
         Self {
             camera_top_left: [input.camera_x, input.camera_y],
             camera_zoom: input.zoom_level,
-            follow_target: input.follow_target,
+            follow_target: input.follow_target(),
             repair_mode: gadgets.repair_mode_on,
             sell_mode: gadgets.sell_mode_on,
             targeting: input.targeting_mode.as_ref().map(|mode| {
@@ -243,7 +243,7 @@ impl MapLocalInputObservation {
                 sim.interner(),
             )),
             main_rng_cursor: [main_rng.index_a, main_rng.index_b],
-            selection_voice_enabled: input.selection_voice_enabled,
+            selection_voice_enabled: input.selection_voice_enabled(),
             selection_voice_requests: match_state
                 .match_audio
                 .sound_events
@@ -879,7 +879,7 @@ impl MapKeyboardGestureReceipt {
         let resolution = state.match_state.input.hotkey_bindings.resolve_event(
             &logical,
             location,
-            state.match_state.input.hotkey_modifiers,
+            state.match_state.input.hotkey_modifiers(),
         );
         if key_edge.is_some() {
             ensure!(
@@ -917,11 +917,11 @@ impl MapKeyboardGestureReceipt {
                 key_edge == Some(MapKeyEdge::Repeat),
             );
         }
-        let press_held = state.match_state.input.keys_held.contains(&physical);
+        let press_held = state.match_state.input.is_key_held(physical);
         if key_edge.is_none() || key_edge == Some(MapKeyEdge::Released) {
             edge(state, ElementState::Released, false);
         }
-        let release_cleared = !state.match_state.input.keys_held.contains(&physical);
+        let release_cleared = !state.match_state.input.is_key_held(physical);
         literal_modifier_edges(
             &mut state.platform,
             &mut state.match_state.input,
@@ -932,7 +932,7 @@ impl MapKeyboardGestureReceipt {
             (key_edge == Some(MapKeyEdge::Released) || press_held)
                 && (matches!(key_edge, Some(MapKeyEdge::Pressed | MapKeyEdge::Repeat))
                     || release_cleared)
-                && state.match_state.input.hotkey_modifiers.is_empty(),
+                && state.match_state.input.hotkey_modifiers().is_empty(),
             "key gesture did not traverse ordinary held-key edges"
         );
         ensure!(

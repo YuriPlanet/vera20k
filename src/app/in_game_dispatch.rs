@@ -218,8 +218,7 @@ pub(crate) fn tactical_mouse(
                     }
                 {
                     // As BandBox_LeftUp ends the attack-move mode (`0x00731CF0`).
-                    match_state.input.queued_order_mode = OrderMode::Move;
-                    match_state.input.touch_force_fire = false;
+                    match_state.input.reset_order_latches();
                     return;
                 }
                 band_box_left_up(
@@ -338,7 +337,7 @@ fn begin_formation_line(
         match_state.input.cursor_y,
     );
     // Shift held as well: the drag is a block's front row.
-    let block = match_state.input.hotkey_modifiers.shift_key();
+    let block = match_state.input.hotkey_modifiers().shift_key();
     match_state
         .input
         .formation_line
@@ -379,8 +378,7 @@ pub(crate) fn band_box_left_up(
         settings,
         click,
     );
-    match_state.input.queued_order_mode = OrderMode::Move;
-    match_state.input.touch_force_fire = false;
+    match_state.input.reset_order_latches();
 }
 
 fn left_up_branches(
@@ -883,7 +881,7 @@ fn tactical_left_up(
             && !shift
             && !is_ctrl_held(&match_state.input)
             && !is_alt_held(&match_state.input)
-            && match_state.input.queued_order_mode == OrderMode::Move;
+            && match_state.input.queued_order_mode() == OrderMode::Move;
         let window_point = renderer
             .tactical_zoom(&frontend.screen)
             .map_or((sx, sy), |zoom| zoom.source_to_window(sx, sy));
@@ -957,7 +955,7 @@ fn tactical_left_up(
         );
         let map_order = map_entity_creation_order(sim.entities());
         let held_type_select = type_select_held;
-        let scope_order = if match_state.input.type_select.across_map {
+        let scope_order = if match_state.input.type_select.across_map() {
             map_order.as_slice()
         } else {
             screen_order.as_slice()
@@ -1177,8 +1175,7 @@ fn tactical_left_up(
                     ORDINARY_SELECTION_VOICE_POLICY,
                 );
             } else {
-                let prior = match_state.input.selection_voice_enabled;
-                match_state.input.selection_voice_enabled = false;
+                let prior = match_state.input.set_selection_voice_enabled(false);
                 let mut ctx = match_state.selection_ctx(
                     platform,
                     renderer,
@@ -1194,7 +1191,7 @@ fn tactical_left_up(
                     mutation,
                     HELD_TYPE_SELECT_VOICE_POLICY,
                 );
-                match_state.input.selection_voice_enabled = prior;
+                match_state.input.set_selection_voice_enabled(prior);
             }
         } else {
             let mut ctx = match_state.selection_ctx(
@@ -1379,8 +1376,7 @@ fn handle_tactical_right_click(
                 true,
             );
         }
-        match_state.input.queued_order_mode = OrderMode::Move;
-        match_state.input.touch_force_fire = false;
+        match_state.input.reset_order_latches();
     } else {
         let mut ctx = match_state.selection_ctx(
             platform,
@@ -1449,7 +1445,7 @@ pub(crate) fn minimap_mouse(
         ))]
         (MouseButton::Left, true)
             if crate::touch_hud::active()
-                && match_state.input.cursor_from_touch
+                && match_state.input.cursor_from_touch()
                 && match_state.input.touch_mapper.drag_active() =>
         {
             if crate::app::input::radar::begin_order_press(

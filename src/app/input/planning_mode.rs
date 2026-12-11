@@ -6,7 +6,7 @@ use crate::app::input::commands::CommandBus;
 use crate::app::input::dispatch::{SelectionCtx, selected_in_order};
 use crate::app::input::hotkeys::{HotkeyCommand, HotkeyResolution};
 use crate::app::input::messages::MessageCtx;
-use crate::app::input::state::MatchInputState;
+use crate::app::input::state::{BandBoxState, MatchInputState};
 use crate::app::match_audio::MatchAudioState;
 use crate::app::match_runtime::sim_host::{SimHost, SimWrite};
 use crate::app::persistence::options_profile::RetailOptionsProfile;
@@ -16,7 +16,6 @@ use crate::app::ui_sound::UiSounds;
 use crate::audio::events::{GameSoundEvent, SoundEventQueue};
 use crate::rules::ruleset::RuleSet;
 use crate::sim::command::CommandEnvelope;
-use crate::sim::selection::SelectionState;
 use crate::sim::world::{
     ClientWorld, PlanningAppendMessage, PlanningPressRefusal, PlanningSelectionCheck,
 };
@@ -100,7 +99,7 @@ impl PlanningInputState {
         active: bool,
         sim: Option<ClientWorld<'_>>,
         rules: Option<&RuleSet>,
-        selection: &mut SelectionState,
+        selection: &mut BandBoxState,
         sounds: &mut SoundEventQueue,
     ) -> Option<CommandEnvelope> {
         // Command536750 ->731A50 rejects entry after Session+300 is set.
@@ -1415,7 +1414,7 @@ mod tests {
             let mut input = PlanningInputState::default();
             input.restore_active(case["initial"]["active"].as_bool().unwrap());
             input.node_deleted(0, case["initial"]["highlight"].as_u64());
-            let mut selection = SelectionState::new();
+            let mut selection = BandBoxState::new();
             let mut sounds = SoundEventQueue::new();
             assert_eq!(case["rng_before"], case["rng_after"]);
             assert_eq!(case["rng_requests"], serde_json::json!([]));

@@ -182,7 +182,7 @@ pub(crate) fn queue_guard_for_selected(
         &mut runtime.simulation,
         &runtime.resources.rules,
         &selected,
-        input.selection_voice_enabled,
+        input.selection_voice_enabled(),
     ) {
         match_audio.sound_events.push(event);
     }

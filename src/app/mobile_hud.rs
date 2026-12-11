@@ -476,21 +476,20 @@ fn apply(
                 let input = &mut state.match_state.input;
                 let armed = match mode {
                     OrderLock::AttackMove => {
-                        input.queued_order_mode == crate::app::types::OrderMode::AttackMove
+                        input.queued_order_mode() == crate::app::types::OrderMode::AttackMove
                     }
-                    OrderLock::ForceFire => input.touch_force_fire,
+                    OrderLock::ForceFire => input.touch_force_fire(),
                 };
                 // A press on the armed button disarms it, locked or not.
                 let disarm = !lock && (armed || hud(|hud| hud.lock == Some(mode)));
                 hud(|hud| hud.lock = (lock && !disarm).then_some(mode));
-                input.queued_order_mode = crate::app::types::OrderMode::Move;
-                input.touch_force_fire = false;
+                input.reset_order_latches();
                 if !disarm {
                     match mode {
                         OrderLock::AttackMove => {
-                            input.queued_order_mode = crate::app::types::OrderMode::AttackMove;
+                            input.set_queued_order_mode(crate::app::types::OrderMode::AttackMove);
                         }
-                        OrderLock::ForceFire => input.touch_force_fire = true,
+                        OrderLock::ForceFire => input.set_touch_force_fire(true),
                     }
                 }
                 return None;
@@ -503,7 +502,7 @@ fn apply(
                 _ => None,
             };
             if let Some(bar) = bar {
-                state.match_state.input.touch_force_fire = false;
+                state.match_state.input.set_touch_force_fire(false);
                 return Some(HudDispatch::CommandBar(bar));
             } else if order == "scatter" {
                 return Some(HudDispatch::Hotkey(HotkeyCommand::ScatterObject));
@@ -528,8 +527,7 @@ fn apply(
         Command::Deselect => {
             hud(|hud| hud.lock = None);
             let input = &mut state.match_state.input;
-            input.queued_order_mode = crate::app::types::OrderMode::Move;
-            input.touch_force_fire = false;
+            input.reset_order_latches();
             let mut sounds = UiSounds::default();
             let rules_source = crate::app::shell_rules::RulesSource::of(
                 state.frontend.shell_route,
@@ -924,9 +922,9 @@ fn keep_modes(state: &mut AppState) {
     let input = &mut state.match_state.input;
     match hud(|hud| hud.lock) {
         Some(OrderLock::AttackMove) => {
-            input.queued_order_mode = crate::app::types::OrderMode::AttackMove;
+            input.set_queued_order_mode(crate::app::types::OrderMode::AttackMove);
         }
-        Some(OrderLock::ForceFire) => input.touch_force_fire = true,
+        Some(OrderLock::ForceFire) => input.set_touch_force_fire(true),
         None => {}
     }
     let aiming = input.targeting_mode.is_some();
@@ -1565,8 +1563,8 @@ fn snapshot(state: &mut AppState) -> Value {
         "menu": presentation.in_game_menu.is_open(),
         "aim": aim,
         "orderLock": lock,
-        "attackMove": input.queued_order_mode == crate::app::types::OrderMode::AttackMove,
-        "forceFire": input.touch_force_fire,
+        "attackMove": input.queued_order_mode() == crate::app::types::OrderMode::AttackMove,
+        "forceFire": input.touch_force_fire(),
         "repair": presentation.sidebar_gadget_state.repair_mode_on,
         "sell": presentation.sidebar_gadget_state.sell_mode_on,
     });

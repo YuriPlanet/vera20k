@@ -66,8 +66,8 @@ pub struct TypeSelectInputState {
     pressed_at: Option<Instant>,
     physical_key: Option<KeyCode>,
     selection_mode: SelectionNavigationMode,
-    pub across_map: bool,
-    pub last_outcome: Option<TypeSelectOutcome>,
+    across_map: bool,
+    last_outcome: Option<TypeSelectOutcome>,
 }
 
 /// Shared native B0FE54 mode; ordinary selection clears it (731D00).
@@ -101,6 +101,19 @@ impl CategoryNavigationKind {
 impl TypeSelectInputState {
     pub fn held(&self) -> bool {
         self.pressed_at.is_some()
+    }
+
+    pub fn across_map(&self) -> bool {
+        self.across_map
+    }
+
+    pub fn last_outcome(&self) -> Option<TypeSelectOutcome> {
+        self.last_outcome
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_across_map_for_test(&mut self, across_map: bool) {
+        self.across_map = across_map;
     }
 
     pub fn owns_key(&self, physical_key: KeyCode) -> bool {

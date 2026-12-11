@@ -140,7 +140,7 @@ pub(crate) fn left_click_can_issue_orders(
     options_profile: &RetailOptionsProfile,
 ) -> bool {
     !options_profile.right_click_orders()
-        || input.queued_order_mode == OrderMode::AttackMove
+        || input.queued_order_mode() == OrderMode::AttackMove
         || is_ctrl_held(input)
         || is_alt_held(input)
 }

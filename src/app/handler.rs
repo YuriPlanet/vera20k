@@ -48,7 +48,7 @@ fn release_held_key(input: &mut MatchInputState, event: &KeyEvent) {
     if !event.state.is_pressed()
         && let PhysicalKey::Code(code) = event.physical_key
     {
-        input.keys_held.remove(&code);
+        input.release_held_key(code);
     }
 }
 
@@ -187,7 +187,7 @@ impl App {
         match_state.input.tactical_mouse.reset_on_focus_loss();
         match_state.input.selection_state.cancel_drag();
         // VERA right-click orders: a double-click cannot span a focus change.
-        match_state.input.last_selection_click = None;
+        match_state.input.clear_selection_click_chain();
         // VERA formation line: a line being drawn goes with the band box.
         match_state.input.formation_line.cancel();
         match_state.input.cancel_minimap_press();
@@ -1044,7 +1044,7 @@ impl App {
                 event.state,
                 event.repeat,
             );
-            match_state.input.keys_held.remove(&code);
+            match_state.input.release_held_key(code);
             return true;
         }
         // VERA's every-screen keys, as the Keyboard page's VERA section
@@ -2983,7 +2983,7 @@ impl ApplicationHandler for App {
                     scale,
                 );
                 // The pointer is the finger's until a real mouse moves again.
-                state.match_state.input.cursor_from_touch = true;
+                state.match_state.input.set_cursor_from_touch(true);
                 #[cfg(target_os = "android")]
                 {
                     let right = output.events.iter().flatten().any(|event| {
@@ -3140,8 +3140,8 @@ impl ApplicationHandler for App {
                         let pressed = event.state.is_pressed();
                         // The modules' hotkeys read Shift/Ctrl/Alt from the
                         // key edges, as a player's keys do below.
-                        state.platform.modifiers.record_key_event(
-                            &mut state.match_state.input.hotkey_modifiers,
+                        state.match_state.input.record_modifier_key_event(
+                            &mut state.platform.modifiers,
                             event.physical_key,
                             &event.logical_key,
                             event.state,
@@ -3189,9 +3189,9 @@ impl ApplicationHandler for App {
                                 | KeyCode::ArrowDown
                         ) {
                             if pressed {
-                                state.match_state.input.keys_held.insert(code);
+                                state.match_state.input.press_held_key(code);
                             } else {
-                                state.match_state.input.keys_held.remove(&code);
+                                state.match_state.input.release_held_key(code);
                             }
                         } else if pressed && !event.repeat && in_game {
                             // A key the viewer does not use goes to the
@@ -3203,7 +3203,7 @@ impl ApplicationHandler for App {
                                 &unmodified,
                                 event.location,
                             );
-                            let modifiers = state.match_state.input.hotkey_modifiers;
+                            let modifiers = state.match_state.input.hotkey_modifiers();
                             crate::app::ui_modules::key_unused(
                                 state,
                                 key,
@@ -3540,8 +3540,8 @@ impl ApplicationHandler for App {
         // cards that consume command input. A release there must not stay held
         // after returning to the shell or entering another match.
         if let WindowEvent::KeyboardInput { event, .. } = &event {
-            state.platform.modifiers.record_key_event(
-                &mut state.match_state.input.hotkey_modifiers,
+            state.match_state.input.record_modifier_key_event(
+                &mut state.platform.modifiers,
                 event.physical_key,
                 &event.logical_key,
                 event.state,
@@ -3850,7 +3850,7 @@ impl ApplicationHandler for App {
                 // band again. A touch's synthetic move carries the parked
                 // cursor instead and keeps the inhibit up.
                 if !from_touch {
-                    state.match_state.input.cursor_from_touch = false;
+                    state.match_state.input.set_cursor_from_touch(false);
                 }
                 crate::app::state::set_cursor_from_window(
                     &state.platform,

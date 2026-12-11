@@ -124,7 +124,7 @@ pub(crate) fn on_mouse_move(
     }
     let (x, y) = match_state.input.cursor_px();
     let in_game = frontend.screen == GameScreen::InGame;
-    if in_game && match_state.input.cursor_coordinates {
+    if in_game && match_state.input.cursor_coordinates_enabled() {
         // Native724200 resolves the current region/text at the mouse move,
         // including ordinary sidebar tips while the coordinate toggle is on.
         sync_in_game_regions(
@@ -526,14 +526,14 @@ fn tactical_tip_text(
         return String::new();
     };
     // Actual Mouse vtable7E1964+68 ->693060 runs before CursorCheat too.
-    if input.tactical_mouse.captured
+    if input.tactical_mouse.is_captured()
         || view.session().input_locked()
         || input.pending_camera_scroll.blocks_tactical_tooltip()
     {
         return String::new();
     }
     // CursorCheat returns coordinates before reaching the entity picker.
-    if input.cursor_coordinates {
+    if input.cursor_coordinates_enabled() {
         return tactical_tip_at_cursor(config, match_state, rules, strings, view);
     }
     match_state.match_presentation.tactical_tip_cache.resolve(
@@ -596,7 +596,7 @@ fn tactical_tip_at_cursor(
         source,
         strings.table(),
         world,
-        input.cursor_coordinates,
+        input.cursor_coordinates_enabled(),
         frame.as_deref(),
     )
 }
@@ -617,7 +617,7 @@ pub(crate) fn answer_kept_tactical_tip(
         && !match_state.paused()
         && frontend.keyboard_dialog.is_none()
         && input.cursor_visibility.is_visible()
-        && !input.cursor_coordinates
+        && !input.cursor_coordinates_enabled()
         && tips.may_read_text(
             ID_TACTICAL_TIP,
             tactical_tip_rect(

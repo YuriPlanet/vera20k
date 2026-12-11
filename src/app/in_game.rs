@@ -1,6 +1,6 @@
 //! Match-session focus, modal, return, quit and scenario-exit control.
 
-use super::{App, AppState, GameScreen, Instant, ModifiersState};
+use super::{App, AppState, GameScreen, Instant};
 use crate::app::PlatformState;
 use crate::app::audio_runtime::AppAudioRuntime;
 use crate::app::diagnostics::state::DiagnosticsState;
@@ -369,10 +369,10 @@ impl App {
         if active {
             platform.clear_attention();
         }
-        match_state.input.keys_held.clear();
+        match_state.input.clear_held_keys();
         // VERA formation line: its held key's release may never arrive.
         match_state.input.formation_line.clear_key();
-        match_state.input.hotkey_modifiers = ModifiersState::empty();
+        match_state.input.clear_hotkey_modifiers();
         platform.modifiers.release_all();
         match_state.input.type_select.clear_held();
         let (input, mut bus, match_audio, _) = match_state.planning_ctx(

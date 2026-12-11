@@ -173,6 +173,58 @@ impl PreparedSavedLocalView {
     }
 }
 
+/// Closed client owner for the battlefield band-box drag state, keeping
+/// `crate::sim::selection::SelectionState` behind private fields on
+/// `MatchInputState`.
+#[derive(Debug, Default)]
+pub(crate) struct BandBoxState {
+    inner: crate::sim::selection::SelectionState,
+}
+
+impl BandBoxState {
+    pub(crate) fn new() -> Self {
+        Self {
+            inner: crate::sim::selection::SelectionState::new(),
+        }
+    }
+
+    pub(crate) fn begin_drag(&mut self, x: f32, y: f32) {
+        self.inner.begin_drag(x, y);
+    }
+
+    pub(crate) fn update_drag(&mut self, x: f32, y: f32) {
+        self.inner.update_drag(x, y);
+    }
+
+    pub(crate) fn update_drag_clamped(&mut self, live_x: f32, live_y: f32, clamped: (f32, f32)) {
+        self.inner.update_drag(live_x, live_y);
+        if self.inner.is_band_box_active() {
+            self.inner.drag_current = Some(clamped);
+        }
+    }
+
+    pub(crate) fn end_drag(&mut self, x: f32, y: f32) -> crate::sim::selection::SelectAction {
+        self.inner.end_drag(x, y)
+    }
+
+    pub(crate) fn cancel_drag(&mut self) {
+        self.inner.cancel_drag();
+    }
+
+    pub(crate) fn is_band_box_active(&self) -> bool {
+        self.inner.is_band_box_active()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_dragging(&self) -> bool {
+        self.inner.is_dragging()
+    }
+
+    pub(crate) fn drag_rect(&self) -> Option<(f32, f32, f32, f32)> {
+        self.inner.drag_rect()
+    }
+}
+
 pub(crate) struct MatchInputState {
     /// Presentation display depth; ScenarioSession owns the gameplay lock.
     pub(crate) cursor_visibility: crate::app::input::cursor::CursorVisibility,
@@ -190,9 +242,8 @@ pub(crate) struct MatchInputState {
     /// (`sim_host::home_answer`): both walk the live objects, which a draw
     /// beside a lent tick may not read. Cells: the asking draws hold the app
     /// state through `&`.
-    pub(crate) cursor_targets_seen: std::cell::RefCell<crate::app::input::cursor::CursorTargets>,
-    pub(crate) cursor_feedback_seen:
-        std::cell::RefCell<Option<crate::app::types::CursorFeedbackKind>>,
+    cursor_targets_seen: std::cell::RefCell<crate::app::input::cursor::CursorTargets>,
+    cursor_feedback_seen: std::cell::RefCell<Option<crate::app::types::CursorFeedbackKind>>,
     pub(crate) camera_x: f32,
     pub(crate) camera_y: f32,
     /// Camera-owned requests awaiting Tactical__AI's next single commit.
@@ -222,12 +273,12 @@ pub(crate) struct MatchInputState {
     pub(crate) cursor_y: f32,
     /// The match zoom `cursor_x`/`cursor_y` are in; `None` is window pixels.
     /// [`MatchInputState::sync_cursor_space`] keeps it matching the current screen.
-    pub(crate) cursor_zoom: Option<crate::ui::main_menu_dialogs::options::ZoomGeometry>,
+    cursor_zoom: Option<crate::ui::main_menu_dialogs::options::ZoomGeometry>,
     /// Last physical window event, used only to measure confined cursor motion.
     /// The source cursor above remains authoritative; this anchor is neither
     /// saved nor simulation state and is discarded when pointer focus changes.
     last_cursor_window: Option<(f32, f32)>,
-    pub(crate) keys_held: HashSet<KeyCode>,
+    keys_held: HashSet<KeyCode>,
     /// Whether the last window event found the match paused, and the keys
     /// released since then: a pause admits no held-key change, so its end
     /// applies them ([`Self::track_pause`]).
@@ -235,7 +286,7 @@ pub(crate) struct MatchInputState {
     released_while_paused: HashSet<KeyCode>,
     pub(crate) camera_scroll_keys: super::hotkeys::CameraScrollKeys,
     pub(crate) hotkey_bindings: crate::app::input::hotkeys::HotkeyBindings,
-    pub(crate) hotkey_modifiers: ModifiersState,
+    hotkey_modifiers: ModifiersState,
     /// Local AllToCheer730F30 admission scalar84555C. The simulation owns
     /// queued events; this frame only throttles their local input producer.
     last_cheer_frame: i32,
@@ -257,9 +308,9 @@ pub(crate) struct MatchInputState {
     pub(crate) category_navigation:
         crate::app::input::dispatch::selection_navigation::CategoryNavigation,
     /// Original CursorCheat toggle A8F7D8, consumed by tactical tooltips.
-    pub(crate) cursor_coordinates: bool,
+    cursor_coordinates: bool,
     /// One-shot Shift+S request, consumed at the next render submission.
-    pub(crate) retail_screenshot_requested: bool,
+    retail_screenshot_requested: bool,
     /// Button owning the pending radar press. VERA right-click controls use
     /// Right; retail input uses Left. Other button edges cannot steal it.
     minimap_press_button: Option<MouseButton>,
@@ -271,14 +322,14 @@ pub(crate) struct MatchInputState {
     pub(crate) touch_mapper: crate::app::input::touch::TouchMouseMapper,
     /// The browser touch HUD's force-fire button: the next order is given as
     /// with Ctrl held (`dispatch::is_ctrl_held`). Never set elsewhere.
-    pub(crate) touch_force_fire: bool,
+    touch_force_fire: bool,
     /// The cursor position came from a touch, not a hardware pointer. VERA
     /// internal: edge auto-scroll needs a pointer that can leave the band, and
     /// a lifted finger leaves the synthetic cursor parked. The next real
     /// `CursorMoved` clears it.
-    pub(crate) cursor_from_touch: bool,
+    cursor_from_touch: bool,
     /// Selection drag state — tracks mouse drag for box-select.
-    pub(crate) selection_state: crate::sim::selection::SelectionState,
+    pub(crate) selection_state: BandBoxState,
     /// Player-side `g_CurrentObjects` order. Selection commands update this
     /// immediately; the post-sim reconciliation removes lifecycle departures.
     pub(crate) selection_order: Vec<u64>,
@@ -289,24 +340,24 @@ pub(crate) struct MatchInputState {
     pub(crate) selection_committed: Option<crate::app::input::dispatch::CommittedSelection>,
     /// Existing selection paths speak by default; held TypeSelect batches
     /// temporarily suppress and restore this latch.
-    pub(crate) selection_voice_enabled: bool,
+    selection_voice_enabled: bool,
     /// Pending order mode for the next right-click command.
-    pub(crate) queued_order_mode: crate::app::types::OrderMode,
+    queued_order_mode: crate::app::types::OrderMode,
     /// Slot and wall-clock instant of the last plain control-group recall, for
     /// the 800 ms double-tap that centres the camera. Wall clock, never sim
     /// state: the original stamps `timeGetTime()` here and only a recall writes
     /// it — assigning with Ctrl+digit never does.
-    pub(crate) last_control_group_press: Option<(usize, crate::util::time::Instant)>,
+    last_control_group_press: Option<(usize, crate::util::time::Instant)>,
     /// VERA right-click orders: the last ordinary tactical selection click,
     /// for the modern-RTS double-click select-same-type-on-screen shortcut.
     /// Wall clock, never sim state; the host's double-click time and rectangle
     /// decide the pair. Only an admitted selection click writes it.
-    pub(crate) last_selection_click: Option<(vera20k_gui::UiMs, i32, i32)>,
+    last_selection_click: Option<(vera20k_gui::UiMs, i32, i32)>,
     /// Types the local player builds endlessly (Ctrl + left click on a cameo).
     pub(crate) build_repeat: crate::app::input::build_repeat::BuildRepeat,
     /// The object the camera is following, i.e. `DisplayClass +0x11A0` behind
     /// its valid byte `+0x119C`. `None` is the cleared pair.
-    pub(crate) follow_target: Option<u64>,
+    follow_target: Option<u64>,
     /// Mutually-exclusive cursor-on-tactical-map targeting mode (building
     /// placement OR superweapon). Right-click clears; Options preserves it. Arming one
     /// kind clears the other.
@@ -695,7 +746,7 @@ impl MatchInputState {
     /// writes only its own cursor, which the caller asks first. Otherwise
     /// nothing writes one and the last cursor stays.
     pub(crate) fn captured_cursor(&self) -> Option<Option<crate::app::types::CursorFeedbackKind>> {
-        if !self.tactical_mouse.captured {
+        if !self.tactical_mouse.is_captured() {
             return None;
         }
         Some(if self.selection_state.is_band_box_active() {
@@ -703,6 +754,172 @@ impl MatchInputState {
         } else {
             self.shown_cursor
         })
+    }
+
+    pub(crate) fn answer_cursor_targets(
+        &self,
+        sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+        compute: impl FnOnce() -> crate::app::input::cursor::CursorTargets,
+    ) -> crate::app::input::cursor::CursorTargets {
+        crate::app::match_runtime::sim_host::home_answer(
+            sim_runtime,
+            &self.cursor_targets_seen,
+            compute,
+        )
+    }
+
+    pub(crate) fn answer_cursor_feedback(
+        &self,
+        sim_runtime: &crate::app::match_runtime::sim_host::SimHost,
+        compute: impl FnOnce() -> Option<crate::app::types::CursorFeedbackKind>,
+    ) -> Option<crate::app::types::CursorFeedbackKind> {
+        crate::app::match_runtime::sim_host::home_answer(
+            sim_runtime,
+            &self.cursor_feedback_seen,
+            compute,
+        )
+    }
+
+    pub(crate) fn cursor_coordinates_enabled(&self) -> bool {
+        self.cursor_coordinates
+    }
+
+    pub(crate) fn toggle_cursor_coordinates(&mut self) {
+        self.cursor_coordinates = !self.cursor_coordinates;
+    }
+
+    pub(crate) fn retail_screenshot_requested(&self) -> bool {
+        self.retail_screenshot_requested
+    }
+
+    pub(crate) fn request_retail_screenshot(&mut self) {
+        self.retail_screenshot_requested = true;
+    }
+
+    pub(crate) fn take_retail_screenshot_request(&mut self) -> bool {
+        std::mem::take(&mut self.retail_screenshot_requested)
+    }
+
+    pub(crate) fn cursor_from_touch(&self) -> bool {
+        self.cursor_from_touch
+    }
+
+    pub(crate) fn set_cursor_from_touch(&mut self, from_touch: bool) {
+        self.cursor_from_touch = from_touch;
+    }
+
+    pub(crate) fn clear_selection_click_chain(&mut self) {
+        self.last_selection_click = None;
+    }
+
+    pub(crate) fn last_control_group_press(&self) -> Option<(usize, crate::util::time::Instant)> {
+        self.last_control_group_press
+    }
+
+    pub(crate) fn record_control_group_press(
+        &mut self,
+        press: Option<(usize, crate::util::time::Instant)>,
+    ) {
+        self.last_control_group_press = press;
+    }
+
+    pub(crate) fn selection_voice_enabled(&self) -> bool {
+        self.selection_voice_enabled
+    }
+
+    pub(crate) fn set_selection_voice_enabled(&mut self, enabled: bool) -> bool {
+        std::mem::replace(&mut self.selection_voice_enabled, enabled)
+    }
+
+    pub(crate) fn touch_force_fire(&self) -> bool {
+        self.touch_force_fire
+    }
+
+    pub(crate) fn set_touch_force_fire(&mut self, armed: bool) {
+        self.touch_force_fire = armed;
+    }
+
+    pub(crate) fn queued_order_mode(&self) -> crate::app::types::OrderMode {
+        self.queued_order_mode
+    }
+
+    pub(crate) fn set_queued_order_mode(&mut self, mode: crate::app::types::OrderMode) {
+        self.queued_order_mode = mode;
+    }
+
+    /// Clear transient order latches (`OrderMode::AttackMove`, touch force-fire)
+    /// at the end of a battlefield click or order dispatch.
+    pub(crate) fn reset_order_latches(&mut self) {
+        self.queued_order_mode = crate::app::types::OrderMode::Move;
+        self.touch_force_fire = false;
+    }
+
+    pub(crate) fn hotkey_modifiers(&self) -> ModifiersState {
+        self.hotkey_modifiers
+    }
+
+    pub(crate) fn clear_hotkey_modifiers(&mut self) {
+        self.hotkey_modifiers = ModifiersState::empty();
+    }
+
+    pub(crate) fn record_modifier_key(
+        &mut self,
+        tracker: &mut crate::app::state::platform::KeyboardModifiers,
+        code: KeyCode,
+        logical: Option<&winit::keyboard::Key>,
+        pressed: bool,
+        paused: bool,
+    ) {
+        tracker.record_key(&mut self.hotkey_modifiers, code, logical, pressed, paused);
+    }
+
+    pub(crate) fn record_modifier_key_event(
+        &mut self,
+        tracker: &mut crate::app::state::platform::KeyboardModifiers,
+        physical: winit::keyboard::PhysicalKey,
+        logical: &winit::keyboard::Key,
+        state: winit::event::ElementState,
+        paused: bool,
+    ) {
+        tracker.record_key_event(&mut self.hotkey_modifiers, physical, logical, state, paused);
+    }
+
+    pub(crate) fn is_key_held(&self, key: KeyCode) -> bool {
+        self.keys_held.contains(&key)
+    }
+
+    pub(crate) fn only_planning_keys_held(&self) -> bool {
+        self.keys_held
+            .iter()
+            .all(|key| self.planning.owns_key(*key))
+    }
+
+    pub(crate) fn is_camera_scroll_key_held(&self, arrow: KeyCode) -> bool {
+        self.camera_scroll_keys.held(&self.keys_held, arrow)
+    }
+
+    pub(crate) fn press_held_key(&mut self, key: KeyCode) {
+        self.keys_held.insert(key);
+    }
+
+    pub(crate) fn release_held_key(&mut self, key: KeyCode) {
+        self.keys_held.remove(&key);
+    }
+
+    pub(crate) fn clear_held_keys(&mut self) {
+        self.keys_held.clear();
+    }
+
+    pub(crate) fn follow_target(&self) -> Option<u64> {
+        self.follow_target
+    }
+
+    pub(crate) fn set_follow_target(&mut self, target: Option<u64>) {
+        self.follow_target = target;
+    }
+
+    pub(crate) fn clear_follow_target(&mut self) {
+        self.follow_target = None;
     }
 
     /// Construct the match input owner with the ordinary startup defaults.
@@ -718,7 +935,7 @@ impl MatchInputState {
             touch_mapper: crate::app::input::touch::TouchMouseMapper::new(),
             touch_force_fire: false,
             cursor_from_touch: false,
-            selection_state: crate::sim::selection::SelectionState::new(),
+            selection_state: BandBoxState::new(),
             selection_order: Vec::new(),
             selection_order_pending: false,
             selection_committed: None,

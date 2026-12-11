@@ -3881,7 +3881,7 @@ fn selected_stop_with_keyboard_timed(
         state.match_state.input.hotkey_bindings.resolve_event(
             &key,
             KeyLocation::Standard,
-            state.match_state.input.hotkey_modifiers
+            state.match_state.input.hotkey_modifiers()
         ) == HotkeyResolution::Command(HotkeyCommand::StopObject),
         "loaded S key is not the Stop binding"
     );
@@ -3897,7 +3897,7 @@ pub(super) fn combatants_with_keyboard(state: &mut AppState) -> Result<()> {
         state.match_state.input.hotkey_bindings.resolve_event(
             &key,
             KeyLocation::Standard,
-            state.match_state.input.hotkey_modifiers
+            state.match_state.input.hotkey_modifiers()
         ) == HotkeyResolution::Command(HotkeyCommand::CombatantSelect),
         "loaded P key is not the CombatantSelect binding"
     );
@@ -3986,14 +3986,14 @@ pub(super) fn selected_move_with_mouse(
 fn force_fire_with_mouse(state: &mut AppState, gi: u64, target: u64) -> Result<()> {
     select_entity(state, gi)?;
     ensure!(
-        state.match_state.input.hotkey_modifiers.is_empty(),
+        state.match_state.input.hotkey_modifiers().is_empty(),
         "force-fire began with held modifiers"
     );
     // The ordinary window handler and literal-key capture both enter this
     // physical-key owner; no direct modifier-view assignment belongs here.
     let modifier_edge = |state: &mut AppState, pressed| {
-        state.platform.modifiers.record_key(
-            &mut state.match_state.input.hotkey_modifiers,
+        state.match_state.input.record_modifier_key(
+            &mut state.platform.modifiers,
             KeyCode::ControlLeft,
             None,
             pressed,
@@ -4002,13 +4002,13 @@ fn force_fire_with_mouse(state: &mut AppState, gi: u64, target: u64) -> Result<(
     };
     modifier_edge(state, true);
     ensure!(
-        state.match_state.input.hotkey_modifiers.control_key(),
+        state.match_state.input.hotkey_modifiers().control_key(),
         "Control press was not retained"
     );
     let clicked = click_entity(state, target);
     modifier_edge(state, false);
     ensure!(
-        state.match_state.input.hotkey_modifiers.is_empty(),
+        state.match_state.input.hotkey_modifiers().is_empty(),
         "Control release stayed held"
     );
     clicked
@@ -4028,7 +4028,7 @@ fn repair_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
             input.hotkey_bindings.resolve_event(
                 &key,
                 KeyLocation::Standard,
-                input.hotkey_modifiers
+                input.hotkey_modifiers()
             ) == HotkeyResolution::Command(HotkeyCommand::ToggleRepair),
             "loaded K does not resolve Repair; current binding={:?}",
             input.hotkey_bindings.first_key(HotkeyCommand::ToggleRepair)
@@ -4075,7 +4075,7 @@ fn sell_mode_key(state: &mut AppState, enabled: bool) -> Result<()> {
             input.hotkey_bindings.resolve_event(
                 &key,
                 KeyLocation::Standard,
-                input.hotkey_modifiers
+                input.hotkey_modifiers()
             ) == HotkeyResolution::Command(HotkeyCommand::ToggleSell),
             "loaded L does not resolve Sell; current binding={:?}",
             input.hotkey_bindings.first_key(HotkeyCommand::ToggleSell)
@@ -4138,7 +4138,7 @@ fn planning_rally_with_mouse(state: &mut AppState, id: u64, cell: (u16, u16)) ->
     ensure!(
         input
             .hotkey_bindings
-            .resolve_event(&key, KeyLocation::Standard, input.hotkey_modifiers)
+            .resolve_event(&key, KeyLocation::Standard, input.hotkey_modifiers())
             == HotkeyResolution::Command(HotkeyCommand::PlanningMode),
         "loaded Z binding does not resolve PlanningMode; current binding={:?}",
         input.hotkey_bindings.first_key(HotkeyCommand::PlanningMode)

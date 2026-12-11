@@ -106,7 +106,7 @@ pub(crate) fn queue_formation_line(
     sounds: &mut UiSounds,
     path: &crate::app::input::formation_line::FormationPath,
 ) -> bool {
-    let order_mode = input.queued_order_mode;
+    let order_mode = input.queued_order_mode();
     let Some(owner) = preferred_local_owner(bus.sim_runtime) else {
         return false;
     };

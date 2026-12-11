@@ -1489,7 +1489,7 @@ fn probe_arrow_edge(state: &mut AppState, locked: bool) -> Result<Value> {
     let resolution = state.match_state.input.hotkey_bindings.resolve_event(
         &key,
         KeyLocation::Standard,
-        state.match_state.input.hotkey_modifiers,
+        state.match_state.input.hotkey_modifiers(),
     );
     let Some(scroll_key) = hotkeys::fallback_scroll_key(resolution) else {
         return Ok(json!({"locked": locked, "custom_binding": true}));
@@ -1510,13 +1510,13 @@ fn probe_arrow_edge(state: &mut AppState, locked: bool) -> Result<Value> {
         );
         if edge_state.is_pressed() {
             ensure!(
-                state.match_state.input.keys_held.contains(&scroll_key) == !locked,
+                state.match_state.input.is_key_held(scroll_key) == !locked,
                 "ordinary arrow press admission differs from the Scenario lock"
             );
         }
     }
     ensure!(
-        !state.match_state.input.keys_held.contains(&scroll_key),
+        !state.match_state.input.is_key_held(scroll_key),
         "ordinary arrow release retained its scroll latch"
     );
     Ok(json!({"locked": locked, "press_admitted": !locked,
@@ -1533,7 +1533,7 @@ fn probe_locked_mouse_edges(state: &mut AppState) -> Result<Value> {
         "authored lock discarded the pre-lock physical left press"
     );
     ensure!(
-        !state.match_state.input.tactical_mouse.captured
+        !state.match_state.input.tactical_mouse.is_captured()
             && !state.match_state.input.selection_state.is_band_box_active(),
         "authored lock retained the pre-lock tactical gesture"
     );
@@ -1545,13 +1545,13 @@ fn probe_locked_mouse_edges(state: &mut AppState) -> Result<Value> {
     handle_mouse_input(state, MouseButton::Left, ElementState::Pressed);
     ensure!(
         state.match_state.input.tactical_mouse.left_held()
-            && !state.match_state.input.tactical_mouse.captured,
+            && !state.match_state.input.tactical_mouse.is_captured(),
         "locked left press must update physical state without taking capture"
     );
     handle_mouse_input(state, MouseButton::Right, ElementState::Pressed);
     ensure!(
         state.match_state.input.tactical_mouse.right_held()
-            && !state.match_state.input.tactical_mouse.captured,
+            && !state.match_state.input.tactical_mouse.is_captured(),
         "locked right press must update physical state without taking capture"
     );
     handle_mouse_input(state, MouseButton::Right, ElementState::Released);
@@ -1673,7 +1673,7 @@ fn probe_unlocked_mouse_edges(state: &mut AppState) -> Result<Value> {
     );
     handle_mouse_input(state, MouseButton::Right, ElementState::Released);
     ensure!(
-        !state.match_state.input.tactical_mouse.captured
+        !state.match_state.input.tactical_mouse.is_captured()
             && !state.match_state.input.tactical_mouse.left_held()
             && !state.match_state.input.tactical_mouse.right_held(),
         "pointer regression probe retained a physical button or capture"

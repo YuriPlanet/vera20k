@@ -112,14 +112,10 @@ impl CursorTargets {
         rules: Option<&crate::rules::ruleset::RuleSet>,
         hover: impl FnOnce() -> Option<HoverObject>,
     ) -> Self {
-        crate::app::match_runtime::sim_host::home_answer(
-            sim_runtime,
-            &input.cursor_targets_seen,
-            || Self {
-                selected: crate::app::input::dispatch::selected_in_order(input, sim_runtime, rules),
-                hover: hover(),
-            },
-        )
+        input.answer_cursor_targets(sim_runtime, || Self {
+            selected: crate::app::input::dispatch::selected_in_order(input, sim_runtime, rules),
+            hover: hover(),
+        })
     }
 }
 
@@ -158,26 +154,22 @@ pub(crate) fn current_cursor_feedback_kind(
     settings: &RetailOptionsProfile,
     targets: &CursorTargets,
 ) -> Option<CursorFeedbackKind> {
-    crate::app::match_runtime::sim_host::home_answer(
-        sim_runtime,
-        &input.cursor_feedback_seen,
-        || {
-            find_cursor_feedback_kind(
-                platform,
-                config,
-                renderer,
-                screen,
-                input,
-                sim_runtime,
-                sandbox_full_visibility,
-                facts,
-                rules,
-                overlay_registry,
-                settings,
-                targets,
-            )
-        },
-    )
+    input.answer_cursor_feedback(sim_runtime, || {
+        find_cursor_feedback_kind(
+            platform,
+            config,
+            renderer,
+            screen,
+            input,
+            sim_runtime,
+            sandbox_full_visibility,
+            facts,
+            rules,
+            overlay_registry,
+            settings,
+            targets,
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments, reason = "disjoint narrow borrows for cursor feedback")]
@@ -589,7 +581,7 @@ impl<'a> ActionQuery<'a> {
             modifier,
             force_move_key,
             force_fire_key: crate::app::input::dispatch::is_ctrl_held(input),
-            order_mode: input.queued_order_mode,
+            order_mode: input.queued_order_mode(),
             planning: input.planning.active(),
             mouse_over,
             full_visibility: sandbox_full_visibility,

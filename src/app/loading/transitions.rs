@@ -1006,7 +1006,7 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .clear_for_new_scenario();
     state.match_state.input.cancel_minimap_press();
     state.match_state.input.tactical_mouse.reset_for_new_view();
-    state.match_state.input.keys_held.clear();
+    state.match_state.input.clear_held_keys();
     state.match_state.input.cursor_x = tactical_x as f32 + tactical_width as f32 * 0.5;
     state.match_state.input.cursor_y = tactical_y as f32 + tactical_height as f32 * 0.5;
     state.platform.frame_pacer.reset_for_new_world();
@@ -1014,7 +1014,10 @@ pub(crate) fn apply_map_load_result(state: &mut AppState, result: init::MapLoadR
         .match_state
         .network_quality
         .reset(state.platform.frame_pacer.total_render_deferrals());
-    state.match_state.input.queued_order_mode = render::OrderMode::Move;
+    state
+        .match_state
+        .input
+        .set_queued_order_mode(render::OrderMode::Move);
     state.match_state.match_audio.reset_for_new_match();
     state.match_state.sandbox_full_visibility = result.scenario.sandbox_full_visibility;
     // The match's client modules, now that the world, its rules modules and

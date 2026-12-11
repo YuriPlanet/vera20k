@@ -238,7 +238,7 @@ fn boundary_mode(boundary: &serde_json::Value) -> TypeSelectInputState {
         4 => input.finish_category_navigation(CategoryNavigationKind::Veterancy, true),
         mode => panic!("unexpected original selection mode {mode}"),
     }
-    input.across_map = boundary["across_map"].as_bool().unwrap();
+    input.set_across_map_for_test(boundary["across_map"].as_bool().unwrap());
     input
 }
 
@@ -262,7 +262,7 @@ fn veterancy_navigation_keeps_shared_snapshot_without_pointer_expiry() {
     input
         .type_select
         .finish_category_navigation(CategoryNavigationKind::Health, true);
-    input.type_select.across_map = true;
+    input.type_select.set_across_map_for_test(true);
     sim.entity_mut_for_test(20)
         .unwrap()
         .lifecycle
@@ -277,7 +277,7 @@ fn veterancy_navigation_keeps_shared_snapshot_without_pointer_expiry() {
 
     assert_eq!(input.category_navigation.candidates, [20, 40, 50]);
     assert_eq!(input.type_select.selection_scope_view().0, "health");
-    assert!(input.type_select.across_map);
+    assert!(input.type_select.across_map());
 }
 
 fn native_last_category(value: &serde_json::Value) -> Option<u8> {
@@ -314,12 +314,12 @@ fn assert_navigation_boundary(
         "{label}: ledger"
     );
     assert_eq!(
-        input.follow_target,
+        input.follow_target(),
         serde_json::from_value::<Option<u64>>(native["follow"].clone()).unwrap(),
         "{label}: Follow target"
     );
     assert_eq!(
-        input.follow_target.is_some(),
+        input.follow_target().is_some(),
         native["follow_enabled"].as_bool().unwrap(),
         "{label}: Follow validity"
     );
@@ -329,7 +329,7 @@ fn assert_navigation_boundary(
         "{label}: shared navigation mode"
     );
     assert_eq!(
-        input.type_select.across_map,
+        input.type_select.across_map(),
         native["across_map"].as_bool().unwrap(),
         "{label}: independent map byte"
     );
@@ -430,7 +430,7 @@ fn apply_history_selection(
         sim,
         Some(rules),
         std::mem::take(&mut input.selection_order),
-        input.follow_target,
+        input.follow_target(),
         step["before"]["placement"].as_bool().unwrap(),
         false,
         mutation,
@@ -455,7 +455,7 @@ fn apply_history_selection(
         input.type_select.note_successful_selection_mutation(false);
     }
     input.selection_order = effects.ordered;
-    input.follow_target = effects.follow_target;
+    input.set_follow_target(effects.follow_target);
     let (requests, draws) = trace_draws(|| {
         effects.successful_adds.iter().filter_map(|&id| {
             sim.selection_voice_request(rules, id, voice_enabled).map(|sound| {
@@ -572,7 +572,7 @@ fn replay_category_history(
     let mut input = crate::app::input::state::MatchInputState::new(Default::default());
     input.type_select = boundary_mode(before);
     input.selection_order = history.selected.clone();
-    input.follow_target = serde_json::from_value(before["follow"].clone()).unwrap();
+    input.set_follow_target(serde_json::from_value(before["follow"].clone()).unwrap());
     // These are supplied native inputs, including the deliberately forged
     // mode-with-category-minus-one and duplicate-pointer boundary controls.
     input.category_navigation = CategoryNavigation {
@@ -758,7 +758,7 @@ fn replay_category_history(
                     &map,
                     &input.selection_order,
                     step["key_word"].as_u64().unwrap() & 0x100 == 0,
-                    input.type_select.across_map,
+                    input.type_select.across_map(),
                 );
                 accepted_voice_requests = apply_history_selection(
                     &mut sim,
@@ -895,7 +895,7 @@ fn replay_category_history(
                 // an explicit original interleave boundary, not a Rust TypeSelect
                 // claim; subsequent Y snapshots are derived by the actual owner.
                 input.selection_order = boundary_ids(step);
-                input.follow_target = serde_json::from_value(step["follow"].clone()).unwrap();
+                input.set_follow_target(serde_json::from_value(step["follow"].clone()).unwrap());
                 input.type_select = boundary_mode(step);
                 for actor in &history.inputs.actors {
                     sim.entity_mut_for_test(actor.id)
@@ -1174,7 +1174,7 @@ fn combatant_native_cleanup_boundaries_reconcile_without_resetting_map_scope() {
                 "{label}: Deselect/expiry retain mode1"
             );
             assert_eq!(
-                input.type_select.across_map,
+                input.type_select.across_map(),
                 cleanup["across_map"].as_bool().unwrap(),
                 "{label}: cleanup retains map scope"
             );
@@ -1187,7 +1187,7 @@ fn combatant_native_cleanup_boundaries_reconcile_without_resetting_map_scope() {
                 &native_map,
                 &input.selection_order,
                 true,
-                input.type_select.across_map,
+                input.type_select.across_map(),
             );
             let effects = resolve_selection_mutation(
                 &sim,
@@ -1280,7 +1280,7 @@ fn combatant_pending_transport_uses_selection_queue_and_keeps_native_cleanup_sco
             if queued_selection { vec![20] } else { vec![] }
         );
         assert_eq!(input.type_select.selection_scope_view().0, "combatant");
-        assert!(input.type_select.across_map);
+        assert!(input.type_select.across_map());
         assert_eq!(
             sim.pending_command_snapshot().len(),
             1,
@@ -1299,7 +1299,7 @@ fn combatant_pending_transport_uses_selection_queue_and_keeps_native_cleanup_sco
         assert!(!input.selection_order_pending);
         assert!(input.selection_order.is_empty());
         assert_eq!(input.type_select.selection_scope_view().0, "combatant");
-        assert!(input.type_select.across_map);
+        assert!(input.type_select.across_map());
     }
 }
 
@@ -1370,7 +1370,7 @@ fn combatant_histories_match_native_membership_scope_follow_and_voice_continuati
                         "{label}: direct Deselect retains mode1"
                     );
                     assert_eq!(
-                        input.across_map,
+                        input.across_map(),
                         step["across_map"].as_bool().unwrap(),
                         "{label}: direct Deselect retains map latch"
                     );
@@ -1413,7 +1413,7 @@ fn combatant_histories_match_native_membership_scope_follow_and_voice_continuati
                 &history.map_order,
                 &ordered,
                 step["key_word"].as_u64().unwrap() & 0x100 == 0,
-                input.across_map,
+                input.across_map(),
             );
             let effects = resolve_selection_mutation(
                 &sim,
@@ -1633,7 +1633,7 @@ fn combatant_shared_mode_health_retains_native_map_latch() {
                 history.id
             );
             assert_eq!(
-                input.across_map,
+                input.across_map(),
                 step["across_map"].as_bool().unwrap(),
                 "{}: Health retains the shared map latch",
                 history.id
@@ -2034,7 +2034,7 @@ fn execute_histories_match_selection_follow_modes_placement_and_camera() {
         // 731D00 writes mode B0FE54 and submode B0FE58 but keeps scope B0FE64.
         let mut type_select = TypeSelectInputState::default();
         type_select.finish_category_navigation(CategoryNavigationKind::Health, true);
-        type_select.across_map = true;
+        type_select.set_across_map_for_test(true);
         assert_eq!(row.directions.len(), row.steps.len());
         for (index, (requested, expected)) in row.directions.iter().zip(&row.steps).enumerate() {
             assert_eq!(requested, &expected.direction);
@@ -2125,7 +2125,7 @@ fn execute_histories_match_selection_follow_modes_placement_and_camera() {
             // The fixture's `selection_across_map` is the B0FE58 submode, not
             // the scope byte; Select leaves B0FE64 as it was.
             assert!(
-                type_select.across_map,
+                type_select.across_map(),
                 "{} step {index}: selection scope",
                 row.id
             );

@@ -537,7 +537,7 @@ impl TacticalCaptureSession {
                     &state.renderer,
                     &state.frontend.screen,
                     &state.match_state.input
-                ) && state.match_state.input.hotkey_modifiers.is_empty()
+                ) && state.match_state.input.hotkey_modifiers().is_empty()
                     && !state.match_state.input.selection_state.is_band_box_active(),
                 "gesture requires idle ordinary input without modifiers or an active band box"
             );
@@ -811,13 +811,13 @@ impl TacticalCaptureSession {
                         } else {
                             command_bar.as_ref().map(|(_, handle)| *handle)
                         };
-                        expected.is_some() && routed == expected && !mouse.captured
+                        expected.is_some() && routed == expected && !mouse.is_captured()
                     } else if scheduled.gesture.is_minimap() {
-                        state.match_state.input.minimap_press_active() && !mouse.captured
+                        state.match_state.input.minimap_press_active() && !mouse.is_captured()
                     } else {
                         // A plain click lands on the battlefield, or on a
                         // button the side's layout added.
-                        mouse.captured
+                        mouse.is_captured()
                             || routed.is_some_and(|node| {
                                 crate::app::input::chrome_input::is_layout_button(
                                     &state.match_state.match_presentation,
@@ -927,7 +927,7 @@ impl TacticalCaptureSession {
                 &state.renderer,
                 &state.frontend.screen,
                 &state.match_state.input,
-            ) && state.match_state.input.hotkey_modifiers.is_empty()
+            ) && state.match_state.input.hotkey_modifiers().is_empty()
                 && !state.match_state.input.selection_state.is_band_box_active()
                 && [
                     state.match_state.input.cursor_x,

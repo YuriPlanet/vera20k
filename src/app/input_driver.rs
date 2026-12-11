@@ -159,7 +159,7 @@ pub(crate) fn chat_key_edge(state: &mut AppState, edge: &InGameKeyEdge<'_>) -> b
         .frontend
         .multiplayer_shell_runtime
         .scroll_text(session_mode);
-    let modifiers = state.match_state.input.hotkey_modifiers;
+    let modifiers = state.match_state.input.hotkey_modifiers();
     let skirmish_available = skirmish_input_available(&state.match_state);
     let skirmish_cheats_enabled = state.settings.skirmish_cheats();
     let skirmish_spawn_armed = state.match_state.input.skirmish_spawn.is_some();
@@ -823,7 +823,7 @@ pub(crate) fn in_game_key_edge(
         .camera_scroll_keys
         .release(edge.physical)
     {
-        state.match_state.input.keys_held.remove(&edge.physical);
+        state.match_state.input.release_held_key(edge.physical);
     }
     // The Formation Line key comes up whoever owns the edge, as above; so
     // does the ferry's waypoint key.
@@ -863,17 +863,17 @@ pub(crate) fn in_game_key_edge(
         state.match_state.sim_runtime.rules(),
     )) && !edge.state.is_pressed()
     {
-        state.match_state.input.keys_held.remove(&edge.physical);
+        state.match_state.input.release_held_key(edge.physical);
         if let Some(scroll_key) = hotkeys::physical_scroll_key(edge.physical) {
-            state.match_state.input.keys_held.remove(&scroll_key);
+            state.match_state.input.release_held_key(scroll_key);
         }
     }
     // Native chat owns its edit keys before game-local chords or hotkeys.
     if chat_key_edge(state, &edge) {
         if !edge.state.is_pressed() {
-            state.match_state.input.keys_held.remove(&edge.physical);
+            state.match_state.input.release_held_key(edge.physical);
             if let Some(scroll_key) = hotkeys::physical_scroll_key(edge.physical) {
-                state.match_state.input.keys_held.remove(&scroll_key);
+                state.match_state.input.release_held_key(scroll_key);
             }
         }
         return;
@@ -900,7 +900,7 @@ pub(crate) fn in_game_key_edge(
     let mut resolution = state.match_state.input.hotkey_bindings.resolve_event(
         binding_key,
         edge.location,
-        state.match_state.input.hotkey_modifiers,
+        state.match_state.input.hotkey_modifiers(),
     );
     // EncodeAndEnqueue54F200 admits Escape while A8ED9C is set and refuses
     // other buffered keys. ProcessCommand55DF80 then falls back to Options
@@ -1045,7 +1045,7 @@ pub(crate) fn in_game_key_edge(
         && !paused_at_event
         && resolution == hotkeys::HotkeyResolution::Unhandled
     {
-        let modifiers = state.match_state.input.hotkey_modifiers;
+        let modifiers = state.match_state.input.hotkey_modifiers();
         crate::app::ui_modules::key_unused(state, binding_key, edge.location, modifiers);
     }
     // Paused capture changes no held-key state, even on the closing Escape.
@@ -1061,21 +1061,21 @@ pub(crate) fn in_game_key_edge(
                 .input
                 .camera_scroll_keys
                 .press(edge.physical, scroll_key);
-            state.match_state.input.keys_held.insert(edge.physical);
+            state.match_state.input.press_held_key(edge.physical);
         } else if let Some(scroll_key) = hotkeys::fallback_scroll_key(resolution)
             && !locked
         {
-            state.match_state.input.keys_held.insert(scroll_key);
+            state.match_state.input.press_held_key(scroll_key);
         } else if hotkeys::physical_scroll_key(edge.physical).is_none() {
-            state.match_state.input.keys_held.insert(edge.physical);
+            state.match_state.input.press_held_key(edge.physical);
         }
     } else {
         // Release clears an admitted scroll flag even after a binding/NumLock change.
-        state.match_state.input.keys_held.remove(&edge.physical);
+        state.match_state.input.release_held_key(edge.physical);
         if let Some(scroll_key) = hotkeys::fallback_scroll_key(resolution)
             .or_else(|| hotkeys::physical_scroll_key(edge.physical))
         {
-            state.match_state.input.keys_held.remove(&scroll_key);
+            state.match_state.input.release_held_key(scroll_key);
         }
     }
 }
@@ -1739,7 +1739,7 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     ))]
     if state.match_state.input.minimap_press_button() == Some(MouseButton::Left)
         && crate::touch_hud::active()
-        && state.match_state.input.cursor_from_touch
+        && state.match_state.input.cursor_from_touch()
         && !state.match_state.is_input_locked()
     {
         state.match_state.input.note_minimap_drag();
@@ -1793,13 +1793,11 @@ pub(crate) fn handle_cursor_moved_in_game(state: &mut AppState) {
     // only replaced on the release, and only when the box caught something.
     // The threshold is measured from the live mouse point. Once active, the
     // rendered/stored endpoint is restricted to the tactical surface.
-    state.match_state.input.selection_state.update_drag(
+    state.match_state.input.selection_state.update_drag_clamped(
         state.match_state.input.cursor_x,
         state.match_state.input.cursor_y,
+        clamped_endpoint,
     );
-    if state.match_state.input.selection_state.is_band_box_active() {
-        state.match_state.input.selection_state.drag_current = Some(clamped_endpoint);
-    }
 }
 
 /// After a draw, put what it settled on at the pointer: the shape it offered,

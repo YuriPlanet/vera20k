@@ -95,17 +95,17 @@ mod tests {
             input.selection_state.begin_drag(10.0, 20.0);
             input.selection_state.update_drag(40.0, 50.0);
             assert!(input.tactical_mouse.begin_left_press());
-            input.tactical_mouse.right_threshold_crossed = true;
+            input.tactical_mouse.set_right_threshold_crossed_for_test(true);
             input.selection_order = vec![11, 12];
-            input.follow_target = Some(12);
+            input.set_follow_target(Some(12));
             input.camera_x = 30.0;
             input.camera_y = 60.0;
-            input.keys_held.insert(KeyCode::ArrowLeft);
-            input.keys_held.insert(KeyCode::KeyT);
+            input.press_held_key(KeyCode::ArrowLeft);
+            input.press_held_key(KeyCode::KeyT);
             input
                 .type_select
                 .press(KeyCode::KeyT, std::time::Instant::now(), false);
-            input.queued_order_mode = OrderMode::AttackMove;
+            input.set_queued_order_mode(OrderMode::AttackMove);
 
             super::lock_input(&mut input, true, false);
 
@@ -113,17 +113,17 @@ mod tests {
             assert!(input.building_placement_preview.is_some());
             assert!(!input.minimap_press_active());
             assert!(!input.selection_state.is_dragging());
-            assert!(!input.tactical_mouse.captured);
+            assert!(!input.tactical_mouse.is_captured());
             assert!(input.tactical_mouse.left_held());
-            assert!(input.tactical_mouse.right_threshold_crossed);
+            assert!(input.tactical_mouse.right_threshold_crossed());
             assert_eq!(input.selection_order, [11, 12]);
-            assert_eq!(input.follow_target, Some(12));
+            assert_eq!(input.follow_target(), Some(12));
             assert_eq!((input.camera_x, input.camera_y), (30.0, 60.0));
-            assert!(input.keys_held.contains(&KeyCode::ArrowLeft));
-            assert!(input.keys_held.contains(&KeyCode::KeyT));
+            assert!(input.is_key_held(KeyCode::ArrowLeft));
+            assert!(input.is_key_held(KeyCode::KeyT));
             // TypeSelect's latch 0x00B0FE65 survives the lock.
             assert!(input.type_select.held());
-            assert_eq!(input.queued_order_mode, OrderMode::Move);
+            assert_eq!(input.queued_order_mode(), OrderMode::Move);
         }
     }
 
@@ -172,7 +172,7 @@ mod tests {
 
             assert!(!input.minimap_press_active());
             assert!(!input.selection_state.is_dragging());
-            assert!(!input.tactical_mouse.captured);
+            assert!(!input.tactical_mouse.is_captured());
             assert!(
                 input.tactical_mouse.left_held(),
                 "physical button state survives — the OS still holds it",

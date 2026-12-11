@@ -165,7 +165,7 @@ pub(crate) fn execute_type_select_tap(
                 match_state.sim_runtime.rules(),
             ),
             Some(sim.interner()),
-            match_state.input.type_select.across_map,
+            match_state.input.type_select.across_map(),
             sim.playfield_bounds().is_some(),
         )
     };
@@ -378,7 +378,7 @@ fn handle_hotkey_pressed_inner(
         ) => {}
         HotkeyResolution::Unhandled => {
             #[cfg(feature = "dev-overlays")]
-            if KeyModifiers::from_modifiers_state(match_state.input.hotkey_modifiers).dev_chord() {
+            if KeyModifiers::from_modifiers_state(match_state.input.hotkey_modifiers()).dev_chord() {
                 handle_dev_hotkey_pressed(
                     platform,
                     config,
@@ -559,7 +559,7 @@ pub(crate) fn dispatch_retail_hotkey(
         }
         HotkeyCommand::CursorCheat => {
             // 537EF0: flag only; the next mouse move refreshes the tooltip.
-            match_state.input.cursor_coordinates = !match_state.input.cursor_coordinates;
+            match_state.input.toggle_cursor_coordinates();
         }
         HotkeyCommand::StopObject => {
             let (input, match_audio, mut bus) = match_state.input_command_bus(
@@ -771,7 +771,7 @@ pub(crate) fn dispatch_retail_hotkey(
             }
         }
         HotkeyCommand::ScreenCapture => {
-            match_state.input.retail_screenshot_requested = true;
+            match_state.input.request_retail_screenshot();
             platform.window.request_redraw();
         }
         HotkeyCommand::View(slot) => {
@@ -1546,7 +1546,7 @@ pub(crate) fn dispatch_command_bar(
         }
         4 => HotkeyCommand::DeployObject,
         5 => {
-            match_state.input.queued_order_mode = OrderMode::AttackMove;
+            match_state.input.set_queued_order_mode(OrderMode::AttackMove);
             return;
         }
         6 => HotkeyCommand::GuardObject,
@@ -1740,11 +1740,11 @@ fn handle_dev_hotkey_pressed(
         // Interim order-mode arms until the stock click modifiers
         // (Ctrl+Shift+click attack move, beacon key) are implemented.
         KeyCode::KeyA => {
-            match_state.input.queued_order_mode = OrderMode::AttackMove;
+            match_state.input.set_queued_order_mode(OrderMode::AttackMove);
             log::info!("Order mode armed: AttackMove");
         }
         KeyCode::KeyB => {
-            match_state.input.queued_order_mode = OrderMode::Move;
+            match_state.input.set_queued_order_mode(OrderMode::Move);
         }
         KeyCode::KeyL => {
             crate::app::input::dispatch::toggle_debug_overlay(

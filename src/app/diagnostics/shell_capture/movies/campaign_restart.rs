@@ -1000,8 +1000,8 @@ impl RestartCapture {
                         // Hold Alt through the modifier-key owner, as a player's
                         // key edge does; `paused` leaves gameplay's admission
                         // snapshot as it was.
-                        state.platform.modifiers.record_key(
-                            &mut state.match_state.input.hotkey_modifiers,
+                        state.match_state.input.record_modifier_key(
+                            &mut state.platform.modifiers,
                             winit::keyboard::KeyCode::AltLeft,
                             None,
                             true,
@@ -1021,8 +1021,8 @@ impl RestartCapture {
                                 );
                             }
                         }
-                        state.platform.modifiers.record_key(
-                            &mut state.match_state.input.hotkey_modifiers,
+                        state.match_state.input.record_modifier_key(
+                            &mut state.platform.modifiers,
                             winit::keyboard::KeyCode::AltLeft,
                             None,
                             false,

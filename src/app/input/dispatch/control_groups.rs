@@ -282,7 +282,7 @@ pub(crate) fn handle_control_group_command(
         );
         let last_press = ctx
             .input
-            .last_control_group_press
+            .last_control_group_press()
             .map(|(slot, at)| (slot, at.elapsed()));
         let action = match press {
             GroupPress::Fixed(action) => action,
@@ -361,8 +361,10 @@ pub(crate) fn handle_control_group_command(
         GroupPressAction::Recall => {
             // A recall on an empty group still clears the selection: the
             // deselect-all runs before the select loop, unconditionally.
-            ctx.input.last_control_group_press =
-                Some((group_idx, crate::util::time::Instant::now()));
+            ctx.input.record_control_group_press(Some((
+                group_idx,
+                crate::util::time::Instant::now(),
+            )));
             if let Some(selection) = selection {
                 queue_team_selection(ctx, sounds, selection);
             }

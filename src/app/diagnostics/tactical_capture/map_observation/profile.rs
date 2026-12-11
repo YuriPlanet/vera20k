@@ -338,9 +338,7 @@ pub(super) fn literal_modifier_edges(
     pressed: bool,
 ) {
     let mut edge = |code| {
-        platform
-            .modifiers
-            .record_key(&mut input.hotkey_modifiers, code, None, pressed, false);
+        input.record_modifier_key(&mut platform.modifiers, code, None, pressed, false);
     };
     if pressed {
         codes.iter().copied().for_each(&mut edge);

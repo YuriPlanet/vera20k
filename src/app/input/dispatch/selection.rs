@@ -79,12 +79,12 @@ impl KeyModifiers {
 }
 
 pub(crate) fn is_shift_held(input: &MatchInputState) -> bool {
-    input.hotkey_modifiers.shift_key()
+    input.hotkey_modifiers().shift_key()
 }
 
 pub(crate) fn is_ctrl_held(input: &MatchInputState) -> bool {
     // The browser touch HUD's force-fire button holds it for one order.
-    input.hotkey_modifiers.control_key() || input.touch_force_fire
+    input.hotkey_modifiers().control_key() || input.touch_force_fire()
 }
 
 /// Return `true` if either Alt key is currently held.
@@ -92,7 +92,7 @@ pub(crate) fn is_ctrl_held(input: &MatchInputState) -> bool {
 /// Used in order resolution to detect Alt+Ctrl = attack-move (NOT force-fire),
 /// matching gamemd's `What_Action_OnCell` Alt-overrides-Ctrl rule.
 pub(crate) fn is_alt_held(input: &MatchInputState) -> bool {
-    input.hotkey_modifiers.alt_key()
+    input.hotkey_modifiers().alt_key()
 }
 
 /// [`selected_stable_ids_in_order`] of the match's world and ledger. That walks
@@ -429,7 +429,7 @@ pub(crate) fn apply_selection_mutation(
             sim,
             rules,
             current,
-            ctx.input.follow_target,
+            ctx.input.follow_target(),
             ctx.input.armed_building_type().is_some(),
             ctx.input.planning.active(),
             &mutation,
@@ -444,7 +444,7 @@ pub(crate) fn apply_selection_mutation(
         native_selection_mode_reset,
         unselected_all,
     } = effects;
-    ctx.input.follow_target = follow_target;
+    ctx.input.set_follow_target(follow_target);
     // Phobos "Flashing Technos on selecting": the client switch gates the
     // `[AudioVisual] SelectionFlashDuration` the sim's flash owner reads.
     // ObjectClass_Select flashes each newly selected Techno the current player
@@ -473,7 +473,7 @@ pub(crate) fn apply_selection_mutation(
     }
     for id in selection_voice_recipients(
         voice_policy,
-        ctx.input.selection_voice_enabled,
+        ctx.input.selection_voice_enabled(),
         &successful_adds,
         first_select_adds,
         first_attempt_added,
@@ -481,7 +481,7 @@ pub(crate) fn apply_selection_mutation(
         emit_selection_voice(
             ctx.bus.sim_runtime,
             ctx.match_audio,
-            ctx.input.selection_voice_enabled,
+            ctx.input.selection_voice_enabled(),
             *id,
         );
     }

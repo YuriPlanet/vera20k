@@ -320,7 +320,7 @@ fn queue_context_order(
     // Ares' Ivan rung reads the force-fire key the same way
     // ([`super::ares_ivan_grinds`]).
     let force_fire_key = is_ctrl_held(input);
-    let order_mode = input.queued_order_mode;
+    let order_mode = input.queued_order_mode();
     let Some(owner) = preferred_local_owner(bus.sim_runtime) else {
         return false;
     };

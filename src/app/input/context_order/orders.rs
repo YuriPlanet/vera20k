@@ -556,7 +556,7 @@ fn emit_entity_order_voice(
                 &mut runtime.simulation,
                 &runtime.resources.rules,
                 speaker_id,
-                input.selection_voice_enabled,
+                input.selection_voice_enabled(),
             )
         {
             match_audio.sound_events.push(event);
@@ -570,7 +570,7 @@ fn emit_entity_order_voice(
                     &mut runtime.simulation,
                     &runtime.resources.rules,
                     speaker_id,
-                    input.selection_voice_enabled,
+                    input.selection_voice_enabled(),
                 )
         {
             match_audio.sound_events.push(event);
@@ -585,7 +585,7 @@ fn emit_entity_order_voice(
         speaker_id,
         voice_field,
         target,
-        input.selection_voice_enabled,
+        input.selection_voice_enabled(),
     ) else {
         return;
     };

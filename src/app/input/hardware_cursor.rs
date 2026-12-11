@@ -47,7 +47,7 @@ pub(crate) fn takes_cursor(
 ) -> bool {
     let cursor = &platform.hardware_cursor;
     let takes = cursor.can_use_plane()
-        && !input.cursor_from_touch
+        && !input.cursor_from_touch()
         && input.pointer_in_window().is_none_or(|pointer| {
             pointer_is_on_cursor(
                 pointer,

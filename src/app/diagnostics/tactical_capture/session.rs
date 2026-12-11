@@ -1279,11 +1279,7 @@ impl TacticalCaptureSession {
             && !overlays.shows(DebugOverlay::Heightmap)
             && match_state.input.targeting_mode.is_none()
             && match_state.input.building_placement_preview.is_none()
-            && match_state
-                .input
-                .keys_held
-                .iter()
-                .all(|key| match_state.input.planning.owns_key(*key))
+            && match_state.input.only_planning_keys_held()
             && !match_state.input.minimap_press_active()
             && !match_state
                 .match_presentation

@@ -783,13 +783,10 @@ pub(crate) fn camera_input_idle(
     screen: &GameScreen,
     input: &MatchInputState,
 ) -> bool {
-    input
-        .keys_held
-        .iter()
-        .all(|key| input.planning.owns_key(*key))
+    input.only_planning_keys_held()
         && input.pending_camera_scroll.is_idle()
         && !input.minimap_press_active()
-        && !input.tactical_mouse.captured
+        && !input.tactical_mouse.is_captured()
         && !input.tactical_mouse.left_held
         && !input.tactical_mouse.right_held
         && !input.tactical_mouse.right_pan_engaged
@@ -1117,16 +1114,16 @@ const RIGHT_DRAG_EDGE_BOOST: i32 = 4;
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct TacticalMouseState {
     /// A tactical mouse button holds the capture.
-    pub(crate) captured: bool,
+    captured: bool,
     /// Left button physically down.
     left_held: bool,
     /// Right button physically down.
     right_held: bool,
     /// Right-press anchor in render-target pixels.
-    pub(crate) right_anchor: (f32, f32),
+    right_anchor: (f32, f32),
     /// The right drag has passed the system drag threshold. Once set, the
     /// release no longer runs the cancel/deselect ladder.
-    pub(crate) right_threshold_crossed: bool,
+    right_threshold_crossed: bool,
     /// The right drag owns the camera (the band box did not win the race).
     right_pan_engaged: bool,
 }
@@ -1167,6 +1164,20 @@ impl TacticalMouseState {
 
     pub(crate) fn right_held(&self) -> bool {
         self.right_held
+    }
+
+    pub(crate) fn is_captured(&self) -> bool {
+        self.captured
+    }
+
+    #[cfg(test)]
+    pub(crate) fn right_threshold_crossed(&self) -> bool {
+        self.right_threshold_crossed
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_right_threshold_crossed_for_test(&mut self, crossed: bool) {
+        self.right_threshold_crossed = crossed;
     }
 
     /// A new view resets tactical capture, not the physical buttons retained
@@ -1494,9 +1505,7 @@ pub(crate) fn queue_keyboard_scroll(
     if owed == 0.0 || scroll_input_locked(world) {
         return;
     }
-    let held = |arrow| {
-        !messages_editing && input.camera_scroll_keys.held(&input.keys_held, arrow)
-    };
+    let held = |arrow| !messages_editing && input.is_camera_scroll_key_held(arrow);
     // In window pixels: the steps owed at one step's distance.
     let key_distance = keyboard_scroll_distance(input, world) * owed;
     let mut movement = (0.0, 0.0);
@@ -1533,7 +1542,7 @@ pub(crate) fn take_scroll_steps(
     game_frame: bool,
 ) -> ScrollSteps {
     let view_held = frames_running
-        && (input.follow_target.is_some() || input.pending_camera_scroll.focus_running());
+        && (input.follow_target().is_some() || input.pending_camera_scroll.focus_running());
     let now_us = input.edge_scroll.clock_us();
     input
         .edge_scroll
@@ -1707,7 +1716,7 @@ fn mouse_scroll_step(
     // the capture, so the map is frozen for the whole of a band-box or
     // right-drag gesture. The minimap-drag inhibit is VERA-internal: gamemd's
     // minimap re-centres only on press, while this flag owns the gesture here.
-    if !input.tactical_mouse.captured
+    if !input.tactical_mouse.is_captured()
         && !input.minimap_press_active()
         && !touch_owns_pointer(input)
     {
@@ -2579,7 +2588,7 @@ pub(crate) fn apply_home_camera(
         settings,
         crate::app::match_runtime::sim_tick::FoundationCentre::Cursor,
     );
-    input.follow_target = None;
+    input.clear_follow_target();
     // A complete redraw (`0x00731832`): the move keeps the Z seed.
     renderer.native_z_seed.complete_redraw();
 }
@@ -2636,7 +2645,7 @@ pub(crate) fn toggle_follow_target(
     rules_source: crate::app::shell_rules::RulesSource,
     shell_rules: &crate::app::shell_rules::ShellRules,
 ) {
-    let already_following = input.follow_target.is_some();
+    let already_following = input.follow_target().is_some();
     let first_selected = crate::app::input::dispatch::selected_stable_ids_in_order(
         sim_runtime.runtime().map(|rt| &rt.simulation),
         crate::app::shell_rules::active_rules(rules_source, shell_rules, sim_runtime.rules()),
@@ -2645,10 +2654,10 @@ pub(crate) fn toggle_follow_target(
     )
     .first()
     .copied();
-    input.follow_target = match first_selected {
+    input.set_follow_target(match first_selected {
         Some(id) if !already_following => Some(id),
         _ => None,
-    };
+    });
 }
 
 /// Drive the follow camera for this tick.
@@ -2677,11 +2686,11 @@ pub(crate) fn update_follow_camera(
     settings: &RetailOptionsProfile,
     outputs: &[crate::sim::world::LifecycleOutput],
 ) {
-    let Some(id) = input.follow_target else {
+    let Some(id) = input.follow_target() else {
         return;
     };
     if outputs.contains(&crate::sim::world::LifecycleOutput::FollowReleased { stable_id: id }) {
-        input.follow_target = None;
+        input.clear_follow_target();
         return;
     }
     let coord = world
@@ -2697,7 +2706,7 @@ pub(crate) fn update_follow_camera(
                 .map(|entity| entity_lepton_coord(sim, entity))
         });
     let Some((x, y, z)) = coord else {
-        input.follow_target = None;
+        input.clear_follow_target();
         return;
     };
     center_camera_on_lepton_point(platform, renderer, screen, input, world, settings, x, y, z);
@@ -3147,7 +3156,7 @@ fn blocked_mask_to_scroll_dir(mask: u8) -> Option<ScrollDir> {
 /// and a touch pan holds no button, so it cannot hold the tactical capture that
 /// freezes the band for native's right-drag pan.
 pub(crate) fn touch_owns_pointer(input: &crate::app::input::state::MatchInputState) -> bool {
-    input.cursor_from_touch || input.touch_mapper.pan_active()
+    input.cursor_from_touch() || input.touch_mapper.pan_active()
 }
 
 /// Active edge intent plus whether the tactical clamp removes all requested
