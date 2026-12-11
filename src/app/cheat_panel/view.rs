@@ -17,7 +17,7 @@ use crate::render::text_engine::Fit;
 
 use super::{
     CheatPanelData, CheatPanelState, CheatPanelTheme, CheatTab, CheatToggle, HitTarget,
-    PanelButton, PanelLayout, PanelRect, SPAWN_VISIBLE_ROWS, TextFieldId,
+    PanelButton, PanelLayout, PanelRect, SPAWN_VISIBLE_ROWS, SUPER_VISIBLE_ROWS, TextFieldId,
 };
 
 pub(crate) const SOLID_POOL_KEY: &str = "cheat_panel_solid";
@@ -645,6 +645,7 @@ fn build_view(
     match state.tab {
         CheatTab::General => draw_general_tab(view, state, layout, font, &pal),
         CheatTab::Combat => draw_combat_tab(view, state, layout, font, &pal),
+        CheatTab::Superweapons => draw_superweapons_tab(view, state, layout, font, &pal),
         CheatTab::Spawn => draw_spawn_tab(view, state, layout, font, &pal),
     }
 
@@ -908,6 +909,269 @@ fn draw_combat_tab(
         CheatToggle::Invincible,
         state,
         pal,
+    );
+}
+
+fn draw_superweapons_tab(
+    view: &mut CheatPanelView,
+    state: &CheatPanelData,
+    layout: &PanelLayout,
+    font: &BitFont,
+    pal: &ConsolePalette,
+) {
+    let s = layout.scale;
+    view.group_box(
+        font,
+        layout.super_controls_group,
+        layout.super_controls_header,
+        "SUPERWEAPON CONTROLS",
+        pal,
+    );
+    draw_toggle_card(
+        view,
+        font,
+        layout.super_instant_toggle,
+        CheatToggle::InstantSuperweapons,
+        state,
+        pal,
+    );
+    draw_button(
+        view,
+        font,
+        layout.super_charge_all_btn,
+        "Charge",
+        HitTarget::Button(PanelButton::SuperweaponsReady),
+        state,
+        pal,
+        ButtonTone::Normal,
+    );
+    draw_button(
+        view,
+        font,
+        layout.super_grant_all_btn,
+        "Grant All",
+        HitTarget::Button(PanelButton::SuperGrantAll),
+        state,
+        pal,
+        ButtonTone::Primary,
+    );
+    draw_button(
+        view,
+        font,
+        layout.super_clear_btn,
+        "Clear",
+        HitTarget::Button(PanelButton::SuperClearGranted),
+        state,
+        pal,
+        ButtonTone::Danger,
+    );
+
+    // Search input + Clear button.
+    draw_text_field(
+        view,
+        font,
+        layout.super_search_field,
+        &state.super_search,
+        "Search superweapons (e.g. Nuke, Storm, Chrono)...",
+        TextFieldId::SuperSearch,
+        state,
+        pal,
+    );
+    draw_button(
+        view,
+        font,
+        layout.super_search_clear_btn,
+        "Clear",
+        HitTarget::Button(PanelButton::SuperSearchClear),
+        state,
+        pal,
+        ButtonTone::Normal,
+    );
+
+    // Sunken CRT Arsenal list + interactive RA2 scrollbar.
+    view.sunken_crt(layout.super_list_box, None, pal);
+    let total = state.filtered_super_indices.len();
+    if total == 0 {
+        let empty_msg = if state.super_catalog.is_empty() {
+            "No launchable superweapons in active rules"
+        } else {
+            "No matching superweapons"
+        };
+        view.text_at(
+            font,
+            layout.super_list_box.inset(10.0 * s, 8.0 * s),
+            empty_msg,
+            TEXT_MUTED,
+            false,
+        );
+    } else {
+        for (slot, &row_rect) in layout.super_rows.iter().enumerate() {
+            let idx = state.super_scroll + slot;
+            let Some(&catalog_idx) = state.filtered_super_indices.get(idx) else {
+                break;
+            };
+            let entry = &state.super_catalog[catalog_idx];
+            let selected = state
+                .selected_super_id
+                .as_deref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(&entry.id));
+            let hovered = state.hovered == Some(HitTarget::Button(PanelButton::SuperRow(slot)));
+            if selected {
+                view.fill(row_rect, pal.row_selected);
+                view.fill(
+                    PanelRect::new(row_rect.x, row_rect.y, 3.0 * s, row_rect.h),
+                    RA2_YELLOW,
+                );
+            } else if hovered {
+                view.fill(row_rect, pal.row_hover);
+            }
+
+            let status = state.super_status(&entry.id);
+            let trainer_granted = status.is_some_and(|st| st.trainer_granted);
+            let pill_w = 54.0 * s;
+            let pill_h = (row_rect.h - 6.0 * s).max(14.0 * s);
+            let pill = PanelRect::new(
+                row_rect.right() - pill_w - 5.0 * s,
+                row_rect.y + (row_rect.h - pill_h) * 0.5,
+                pill_w,
+                pill_h,
+            );
+            let badge_w = if trainer_granted { 26.0 * s } else { 0.0 };
+            let label_rect = PanelRect::new(
+                row_rect.x + 8.0 * s,
+                row_rect.y,
+                (pill.x - row_rect.x - badge_w - 14.0 * s).max(20.0),
+                row_rect.h,
+            );
+            view.text_at(
+                font,
+                label_rect,
+                &entry.display_name,
+                if selected { RA2_YELLOW } else { TEXT_BRIGHT },
+                false,
+            );
+            if trainer_granted {
+                let badge_rect = PanelRect::new(
+                    pill.x - badge_w - 4.0 * s,
+                    row_rect.y,
+                    badge_w,
+                    row_rect.h,
+                );
+                view.text_at(font, badge_rect, "[+]", RA2_GOLD, true);
+            }
+
+            match status {
+                Some(st) if st.active && st.suspended => {
+                    view.fill(pill, BANNER_BG);
+                    view.outline(pill, BANNER_TRIM, 1.0);
+                    view.text_at(font, pill, "HELD", BANNER_TRIM, true);
+                }
+                Some(st) if st.active && st.ready => {
+                    view.fill(pill, PRIMARY_BG);
+                    view.outline(pill, LED_ON, 1.0);
+                    view.text_at(font, pill, "READY", LED_ON, true);
+                }
+                Some(st) if st.active => {
+                    view.fill(pill, LED_OFF_BG);
+                    view.outline(pill, pal.bevel_lo, 1.0);
+                    let pct = format!("{}%", st.progress_pct);
+                    view.text_at(font, pill, &pct, RA2_GOLD, true);
+                }
+                _ => {
+                    view.text_at(font, pill, "--", TEXT_MUTED, true);
+                }
+            }
+        }
+    }
+
+    // RA2 scrollbar: ^ button, sunken track + metallic thumb, v button.
+    draw_button(
+        view,
+        font,
+        layout.super_scroll_up_btn,
+        "^",
+        HitTarget::Button(PanelButton::SuperScrollUp),
+        state,
+        pal,
+        ButtonTone::Normal,
+    );
+    draw_button(
+        view,
+        font,
+        layout.super_scroll_down_btn,
+        "v",
+        HitTarget::Button(PanelButton::SuperScrollDown),
+        state,
+        pal,
+        ButtonTone::Normal,
+    );
+    view.sunken_crt(layout.super_scroll_track, None, pal);
+    if total > SUPER_VISIBLE_ROWS {
+        let track = layout.super_scroll_track.inset(s, s);
+        let frac = (SUPER_VISIBLE_ROWS as f32 / total as f32).clamp(0.14, 1.0);
+        let thumb_h = (track.h * frac).max(16.0 * s).min(track.h);
+        let max_scroll = total.saturating_sub(SUPER_VISIBLE_ROWS).max(1);
+        let scroll_frac = (state.super_scroll as f32 / max_scroll as f32).clamp(0.0, 1.0);
+        let thumb_y = track.y + (track.h - thumb_h) * scroll_frac;
+        let thumb = PanelRect::new(track.x, thumb_y, track.w, thumb_h);
+        let thumb_active = state.hovered == Some(HitTarget::Button(PanelButton::SuperScrollTrack))
+            || state.pressed == Some(HitTarget::Button(PanelButton::SuperScrollTrack));
+        view.bevel_plate(
+            thumb,
+            if thumb_active { pal.btn_hover } else { pal.btn_bg },
+            Some(pal.btn_sheen),
+            pal.bevel_hi,
+            pal.bevel_lo,
+            false,
+        );
+    }
+
+    // Bottom launch action bar: FIRE, + SIDEBAR, REMOVE.
+    let selected_entry = state.resolved_super_entry();
+    let selected_status = selected_entry.and_then(|e| state.super_status(&e.id));
+    let fire_label = match selected_entry {
+        Some(entry) => format!("FIRE: {}", entry.display_name),
+        None => "FIRE".to_owned(),
+    };
+    let grant_label = match selected_status {
+        Some(st) if st.active && st.ready && !st.suspended => "ON SIDEBAR",
+        Some(st) if st.active => "READY NOW",
+        _ => "+ SIDEBAR",
+    };
+    let revoke_tone = if selected_status.is_some_and(|st| st.trainer_granted) {
+        ButtonTone::Danger
+    } else {
+        ButtonTone::Normal
+    };
+    draw_button(
+        view,
+        font,
+        layout.super_fire_btn,
+        &fire_label,
+        HitTarget::Button(PanelButton::SuperFireSelected),
+        state,
+        pal,
+        ButtonTone::Primary,
+    );
+    draw_button(
+        view,
+        font,
+        layout.super_grant_btn,
+        grant_label,
+        HitTarget::Button(PanelButton::SuperGrantSelected),
+        state,
+        pal,
+        ButtonTone::Normal,
+    );
+    draw_button(
+        view,
+        font,
+        layout.super_revoke_btn,
+        "REMOVE",
+        HitTarget::Button(PanelButton::SuperRevokeSelected),
+        state,
+        pal,
+        revoke_tone,
     );
 }
 

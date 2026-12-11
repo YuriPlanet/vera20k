@@ -336,6 +336,15 @@ impl MatchPresentationState {
         self.colors.house_color_map()
     }
 
+    pub fn house_colors_and_gadgets_mut(
+        &mut self,
+    ) -> (
+        &HouseColorMap,
+        &mut crate::ui::sidebar::gadget_flash::SidebarGadgetState,
+    ) {
+        (self.colors.house_color_map(), self.sidebar.gadgets_mut())
+    }
+
     pub fn in_game_options(
         &self,
     ) -> &crate::ui::shell::in_game_options_state::InGameOptionsState {
