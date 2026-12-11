@@ -24,6 +24,7 @@ match reach the same answer from the same rules, mode and map
 - [Team-member considered-as types](phobos-team-member-considered-as.md)
 - [Power plant enhancers](phobos-power-plant-enhancer.md)
 - [The image swap](phobos-art-image-swap.md) (`[General] ArtImageSwap`)
+- [Damaged speed](phobos-damaged-speed.md) (`[General]`/`[TechnoType] DamagedSpeed`)
 - [Airstrike flare](phobos-airstrike-flare.md)
 - [Airstrike target eligibility](phobos-airstrike-targets.md)
 - [Alternate fire FLH](phobos-alternate-flh.md)

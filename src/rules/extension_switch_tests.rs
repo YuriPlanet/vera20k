@@ -421,6 +421,48 @@ fn the_phobos_switch_keeps_art_image_swap_from_leaking_through() {
     );
 }
 
+/// `DamagedSpeed` is read during the rules pass, before the projection that
+/// decides `RuleSet::phobos`. An Off setting or `[General] Phobos=no` must keep
+/// its per-type and global values out of the movement chain.
+#[test]
+fn the_phobos_switch_keeps_damaged_speed_from_leaking_through() {
+    fn rules(source: &str, setting: PhobosSetting) -> RuleSet {
+        let processed = RulesLayerStack::new(IniFile::from_str(source))
+            .with_phobos_setting(setting)
+            .process_with_fixed_art(&IniFile::from_str(""))
+            .unwrap();
+        RuleSet::from_processed_rules(&processed).unwrap()
+    }
+
+    let source = |master: &str| {
+        format!(
+            "[General]\n{master}DamagedSpeed=0.4\n\
+             [VehicleTypes]\n0=MTNK\n\
+             [MTNK]\nName=Medium Tank\nStrength=100\nSpeed=6\nDamagedSpeed=0.3\n"
+        )
+    };
+    for (source, setting) in [
+        (source("Phobos=no\n"), PhobosSetting::Auto),
+        (source(""), PhobosSetting::Off),
+    ] {
+        let rules = rules(&source, setting);
+        assert!(!rules.phobos());
+        assert_eq!(
+            rules.damaged_speed_for(rules.object("MTNK").unwrap()),
+            crate::rules::phobos_damaged_speed::DEFAULT_DAMAGED_SPEED,
+            "a key without the switch must not change the damaged multiplier"
+        );
+    }
+
+    let on = rules(&source(""), PhobosSetting::On);
+    assert!(on.phobos());
+    assert_eq!(
+        on.damaged_speed_for(on.object("MTNK").unwrap()).bits(),
+        f64::from(0.3_f32).to_bits(),
+        "On still applies the type's value"
+    );
+}
+
 /// A semantic `Locomotor=` alias is a Phobos input value: it turns the
 /// extension on under Auto, and the type keeps the kind it names. A braced
 /// CLSID is stock, so it turns nothing on and keeps its alias flag false.

@@ -149,6 +149,7 @@ mod phobos_infantry_deploy_tests;
 #[path = "phobos_prone_speed_tests.rs"]
 mod phobos_prone_speed_tests;
 pub mod phobos_airburst;
+pub mod phobos_damaged_speed;
 pub mod phobos_fly_wobble;
 pub mod phobos_globals;
 pub mod phobos_pause_menu;

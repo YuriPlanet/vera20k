@@ -400,6 +400,19 @@ impl ObjectType {
                 None
             },
             speed: section.read_techno_speed("Speed", 0),
+            // Phobos `UnitTypeExt::DamagedSpeed` (`Nullable<double>`): the
+            // Drive/Ship damaged-mover multiplier. It lives on UnitTypeExt, so
+            // only a `[VehicleTypes]` section carries it; a key repeated on
+            // another family is not a Phobos input and cannot switch Phobos on.
+            damaged_speed: if category == ObjectCategory::Vehicle {
+                phobos_read(|| {
+                    section
+                        .read_phobos_nullable_double("DamagedSpeed", None)
+                        .map(crate::rules::phobos_damaged_speed::clamp_damaged_speed)
+                })
+            } else {
+                None
+            },
             // TechnoTypeClass ctor/read contract: raw signed ints, with no
             // clamp or conversion. A zero WalkRate is invalid content natively
             // (the live consumer executes IDIV without a zero guard).
