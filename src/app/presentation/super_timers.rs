@@ -243,8 +243,25 @@ pub(crate) fn place_line(
     )
 }
 
-/// A Super's timer blink (`+0x40`, `+0x48`). The app keeps it, by owner and
-/// type, because it runs on the wall clock.
+/// Which timer line a [`TimerBlink`] belongs to. Super and team lines use the
+/// native `+0x40`/`+0x48` blink; Scenario and blackout lines use the VERA
+/// extension described at [`countdown_timer_blink`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum TimerBlinkKey {
+    /// A Super or grouped team line, by its owner and type. A team line keeps
+    /// place 0, so regrouping never clears its blink.
+    Super {
+        owner: InternedId,
+        sw_type: InternedId,
+    },
+    /// The Scenario timer line.
+    Scenario,
+    /// One house's blackout line.
+    Blackout(InternedId),
+}
+
+/// A timer line's blink (`+0x40`, `+0x48`). The app keeps it, by line, because
+/// it runs on the wall clock.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct TimerBlink {
     /// `+0x40`: the time prints in the blink colour.
@@ -260,22 +277,49 @@ impl TimerBlink {
     /// The Super's blink. A new grant, which a new list place shows, clears
     /// it (`+0x40`, Grant `0x006CB580`); the deadline stays.
     fn of<'a>(blinks: &'a mut TimerBlinks, view: &SuperTimerView) -> &'a mut TimerBlink {
-        Self::of_key(blinks, view.owner(), view.sw_type(), view.place())
+        Self::of_key(
+            blinks,
+            TimerBlinkKey::Super {
+                owner: view.owner(),
+                sw_type: view.sw_type(),
+            },
+            view.place(),
+        )
     }
 
     /// The blink of a grouped team line, by its first house and type. It has
     /// no grant place, so it keeps place 0 and a regrouping never clears it.
     fn of_team<'a>(blinks: &'a mut TimerBlinks, row: &TeamSuperRow) -> &'a mut TimerBlink {
-        Self::of_key(blinks, row.representative, row.sw_type, 0)
+        Self::of_key(
+            blinks,
+            TimerBlinkKey::Super {
+                owner: row.representative,
+                sw_type: row.sw_type,
+            },
+            0,
+        )
+    }
+
+    /// The blink of the Scenario timer line.
+    fn of_scenario(blinks: &mut TimerBlinks) -> &mut TimerBlink {
+        blinks
+            .entry(TimerBlinkKey::Scenario)
+            .or_insert_with(TimerBlink::default)
+    }
+
+    /// The blink of one house's blackout line.
+    fn of_blackout<'a>(blinks: &'a mut TimerBlinks, house: InternedId) -> &'a mut TimerBlink {
+        blinks
+            .entry(TimerBlinkKey::Blackout(house))
+            .or_insert_with(TimerBlink::default)
     }
 
     fn of_key<'a>(
         blinks: &'a mut TimerBlinks,
-        owner: InternedId,
-        sw_type: InternedId,
+        key: TimerBlinkKey,
         place: u32,
     ) -> &'a mut TimerBlink {
-        let blink = blinks.entry((owner, sw_type)).or_insert(TimerBlink {
+        let blink = blinks.entry(key).or_insert(TimerBlink {
             place,
             ..TimerBlink::default()
         });
@@ -289,7 +333,8 @@ impl TimerBlink {
     /// `0x006D4C75..0x006D4CDF`: a Super's line with no seconds left steps
     /// the blink; once its deadline is reached the state flips and the next
     /// deadline is a second on. Returns whether the time prints in the blink
-    /// colour.
+    /// colour. The Scenario and blackout lines reach it through
+    /// [`Self::step_countdown`] on their last second.
     fn step(&mut self, seconds: i32, now_ms: u64) -> bool {
         if seconds != 0 {
             return false;
@@ -300,10 +345,49 @@ impl TimerBlink {
         }
         self.on
     }
+
+    /// The Scenario and blackout lines' run-down: while seconds remain, the
+    /// last second starts with the blink off and its deadline at zero, so the
+    /// first `00:00` draw flips it on. At zero it then follows [`Self::step`].
+    fn step_countdown(&mut self, seconds: i32, now_ms: u64) -> bool {
+        if seconds != 0 {
+            self.on = false;
+            self.deadline_ms = 0;
+            return false;
+        }
+        self.step(seconds, now_ms)
+    }
 }
 
-/// The Supers' timer blinks, by owner and type.
-pub(crate) type TimerBlinks = HashMap<(InternedId, InternedId), TimerBlink>;
+/// The timer lines' blinks, by line.
+pub(crate) type TimerBlinks = HashMap<TimerBlinkKey, TimerBlink>;
+
+/// VERA extension: the Scenario and blackout lines blink too when Phobos plays
+/// and its timer colour differs from the native third entry. Phobos's own
+/// `PrintTimerOnTactical_BlinkColor` hook (`0x006D4CD9`) only replaces the
+/// colour where gamemd already blinks, and gamemd passes no blink state for
+/// those two lines. Stock data and the native third entry therefore leave both
+/// lines static, exactly as gamemd draws them.
+fn countdown_timer_blink(rules: &RuleSet, blink_rgb: [u8; 3]) -> bool {
+    rules.phobos() && blink_rgb != house_text_rgb(&rules.color_schemes, BLINK_SCHEME)
+}
+
+/// The blink owner of one line, when it may blink this frame. `countdown`
+/// enables the Scenario and blackout extension; Super and team lines always
+/// use their native blink.
+fn blink_for_line<'a>(
+    line: &TimerLine,
+    blinks: &'a mut TimerBlinks,
+    countdown: bool,
+) -> Option<&'a mut TimerBlink> {
+    match line.source {
+        TimerSource::Super(view) => Some(TimerBlink::of(blinks, &view)),
+        TimerSource::Team(row) => Some(TimerBlink::of_team(blinks, &row)),
+        TimerSource::Scenario if countdown => Some(TimerBlink::of_scenario(blinks)),
+        TimerSource::Blackout(house) if countdown => Some(TimerBlink::of_blackout(blinks, house)),
+        TimerSource::Scenario | TimerSource::Blackout(_) => None,
+    }
+}
 
 /// VERA presentation extension, on with `[VERA] CompactSuperTimers=`
 /// (Options). No timer, grant, visibility or command state belongs here: this
@@ -742,6 +826,7 @@ pub(crate) fn update_super_timers(
         })
         .collect();
     let blink_rgb = blink_rgb(rules);
+    let countdown_blink = countdown_timer_blink(rules, blink_rgb);
     let now_ms = crate::app::input::tooltips::now_ms(diag, match_state.as_view());
     // The dock stacks up from the bottom right of its box, the battlefield
     // in the original interface, and works in the box's own pixels.
@@ -809,14 +894,18 @@ pub(crate) fn update_super_timers(
     let mut shown = Vec::with_capacity(2 * lines.len());
     let mut next_flip_ms: Option<u64> = None;
     for (index, (line, label, rgb)) in lines.iter().enumerate() {
-        let blink = match line.source {
-            TimerSource::Super(view) => Some(TimerBlink::of(blinks, &view)),
-            TimerSource::Team(row) => Some(TimerBlink::of_team(blinks, &row)),
-            TimerSource::Scenario | TimerSource::Blackout(_) => None,
-        };
+        let blink = blink_for_line(line, blinks, countdown_blink);
+        let countdown = matches!(
+            line.source,
+            TimerSource::Scenario | TimerSource::Blackout(_)
+        );
         let blinking = match blink {
             Some(blink) => {
-                let on = blink.step(line.seconds, now_ms);
+                let on = if countdown {
+                    blink.step_countdown(line.seconds, now_ms)
+                } else {
+                    blink.step(line.seconds, now_ms)
+                };
                 if line.seconds == 0 {
                     next_flip_ms = Some(
                         next_flip_ms.map_or(blink.deadline_ms, |next| next.min(blink.deadline_ms)),
@@ -940,8 +1029,9 @@ fn draw_timer_frame(
     )
 }
 
-/// Whether a 0 s Super line's blink flips on the next timer draw
-/// (`0x006D4C75..0x006D4CDF`): its deadline has passed on the same clock.
+/// Whether any 0 s timer line's blink flips on the next timer draw
+/// (`0x006D4C75..0x006D4CDF`): its deadline has passed on the same clock. The
+/// Scenario and blackout lines join once their countdown extension blinks.
 pub fn blink_due(diag: &DiagnosticsState, match_state: PresentationMatch<'_>) -> bool {
     match_state
         .match_presentation
