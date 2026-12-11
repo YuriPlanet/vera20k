@@ -151,14 +151,16 @@ fn sync_sim_and_drain(
     let desired_context = session_context(screen, facts, panel_admitted, extra_debug_active);
 
     // Record whether the armed superweapon cursor belonged to a trainer grant
-    // before context revocation unwinds `granted_supers`.
+    // (including a paired PostClick stage like Chrono Warp) before context
+    // revocation unwinds `granted_supers`.
     let armed_trainer_super = input
         .targeting_mode()
         .and_then(TargetingMode::as_super_weapon)
         .is_some_and(|section| {
-            sim_runtime
-                .runtime()
-                .is_some_and(|rt| rt.simulation.trainer_has_granted_superweapon(section))
+            sim_runtime.runtime().is_some_and(|rt| {
+                rt.simulation
+                    .trainer_has_granted_or_paired_superweapon(&rt.resources.rules, section)
+            })
         });
 
     // Check read-only before mutating so steady frames never bump
@@ -168,6 +170,16 @@ fn sync_sim_and_drain(
         current != desired_context && current != DebugSessionContext::Replay
     });
     if needs_context_write && let Some(runtime) = sim_runtime.write_sim(SimWrite::Debug) {
+        if runtime.simulation.debug_session_context() == DebugSessionContext::Offline
+            && desired_context != DebugSessionContext::Offline
+        {
+            // Immediately revoke building-less trainer superweapons while
+            // `&runtime.resources.rules` is in scope so disabling cheats in
+            // the paused Options menu clears them right away.
+            let _ = runtime
+                .simulation
+                .trainer_clear_granted_superweapons(&runtime.resources.rules);
+        }
         runtime.simulation.set_debug_session_context(desired_context);
     }
 
@@ -315,6 +327,12 @@ pub(crate) fn service(
             input
                 .targeting_mode()
                 .and_then(TargetingMode::as_super_weapon)
+                .filter(|section| {
+                    panel.is_open()
+                        || rt
+                            .simulation
+                            .trainer_has_granted_or_paired_superweapon(&rt.resources.rules, section)
+                })
                 .map(|section| {
                     let label =
                         resolve_superweapon_label_by_id(&rt.resources.rules, strings, section);
@@ -416,7 +434,6 @@ fn build_superweapon_statuses(
     rules: &crate::rules::ruleset::RuleSet,
     owner: crate::sim::intern::InternedId,
 ) -> Vec<SuperweaponStatusEntry> {
-    let granted = sim.trainer_granted_superweapons();
     superweapon_views_for_owner(sim, rules, &owner)
         .into_iter()
         .map(|view| {
@@ -432,7 +449,7 @@ fn build_superweapon_statuses(
                 ready,
                 suspended: !view.is_online,
                 progress_pct,
-                trainer_granted: granted.contains(&view.type_id),
+                trainer_granted: sim.trainer_has_granted_superweapon_id(view.type_id),
             }
         })
         .collect()
@@ -974,13 +991,21 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 .trainer_revoke_superweapon(&sw_id, &rt.resources.rules)
             {
                 Ok(true) => {
-                    let still_active = is_local_superweapon_active(&rt.simulation, &sw_id);
+                    let still_active =
+                        is_local_superweapon_active(&rt.simulation, &rt.resources.rules, &sw_id);
                     if !still_active
                         && ctx
                             .input
                             .targeting_mode()
                             .and_then(TargetingMode::as_super_weapon)
-                            .is_some_and(|armed| armed.eq_ignore_ascii_case(&sw_id))
+                            .is_some_and(|armed| {
+                                armed_matches_or_pairs_with(
+                                    &rt.simulation,
+                                    &rt.resources.rules,
+                                    armed,
+                                    &sw_id,
+                                )
+                            })
                     {
                         ctx.input.clear_targeting_mode();
                         ctx.input.armed_super_weapon_building_mut().clear();
@@ -1053,7 +1078,11 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                         .targeting_mode()
                         .and_then(TargetingMode::as_super_weapon)
                         .map(str::to_owned)
-                        && !is_local_superweapon_active(&rt.simulation, &armed)
+                        && !is_local_superweapon_active(
+                            &rt.simulation,
+                            &rt.resources.rules,
+                            &armed,
+                        )
                     {
                         ctx.input.clear_targeting_mode();
                         ctx.input.armed_super_weapon_building_mut().clear();
@@ -1180,7 +1209,7 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
                 .targeting_mode()
                 .and_then(TargetingMode::as_super_weapon)
                 .map(str::to_owned)
-                && !is_local_superweapon_active(&rt.simulation, &armed)
+                && !is_local_superweapon_active(&rt.simulation, &rt.resources.rules, &armed)
             {
                 ctx.input.clear_targeting_mode();
                 ctx.input.armed_super_weapon_building_mut().clear();
@@ -1191,17 +1220,50 @@ fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
     }
 }
 
-fn is_local_superweapon_active(sim: &crate::sim::world::Simulation, sw_id: &str) -> bool {
+fn is_local_superweapon_active(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    sw_id: &str,
+) -> bool {
     let Some(owner) = sim.session().current_house() else {
         return false;
     };
-    let Some(type_id) = sim.interner().get(sw_id) else {
-        return false;
+    let target_id = if let Some(sw) = rules.super_weapon(sw_id)
+        && sw.post_click
+    {
+        let Some(pre_id) = sim.paired_pre_click_superweapon(rules, owner, sw) else {
+            return false;
+        };
+        pre_id
+    } else {
+        let Some(type_id) = sim.interner().get(sw_id) else {
+            return false;
+        };
+        type_id
     };
     sim.super_weapons()
         .get(&owner)
-        .and_then(|weapons| weapons.get(&type_id))
+        .and_then(|weapons| weapons.get(&target_id))
         .is_some_and(|instance| instance.is_active())
+}
+
+fn armed_matches_or_pairs_with(
+    sim: &crate::sim::world::Simulation,
+    rules: &crate::rules::ruleset::RuleSet,
+    armed: &str,
+    sw_id: &str,
+) -> bool {
+    if armed.eq_ignore_ascii_case(sw_id) {
+        return true;
+    }
+    let Some(owner) = sim.session().current_house() else {
+        return false;
+    };
+    let Some(armed_sw) = rules.super_weapon(armed) else {
+        return false;
+    };
+    sim.paired_pre_click_superweapon(rules, owner, armed_sw)
+        .is_some_and(|pre_id| sim.interner().resolve(pre_id).eq_ignore_ascii_case(sw_id))
 }
 
 fn summarize_flags(flags: CheatFlags) -> String {
@@ -1988,5 +2050,296 @@ RechargeTime=1
             false,
         ));
         assert!(input.targeting_mode().is_none());
+        // Building-less Nuke deactivated immediately on AllowCheats-off without waiting for a tick.
+        let sim_ref = &host.runtime().unwrap().simulation;
+        let nuke_id = sim_ref.interner().get("NukeSpecial").unwrap();
+        assert!(
+            !sim_ref
+                .super_weapons()
+                .get(&owner)
+                .unwrap()
+                .get(&nuke_id)
+                .unwrap()
+                .is_active()
+        );
+    }
+
+    #[test]
+    fn chronowarp_stage2_revoke_clears_trainer_and_preserves_building_owned_warp() {
+        use crate::rules::ini_parser::IniFile;
+        use crate::rules::ruleset::RuleSet;
+        use crate::sim::house_state::HouseState;
+        use crate::sim::runtime::SimRuntime;
+        use crate::sim::world::Simulation;
+
+        let rules = RuleSet::from_ini(&IniFile::from_str(
+            "\
+[SuperWeaponTypes]
+0=NukeSpecial
+1=IronCurtainSpecial
+2=LightningStormSpecial
+3=ChronoSphereSpecial
+4=ChronoWarpSpecial
+5=InstantSpecial
+[BuildingTypes]
+0=GACSPH
+[NukeSpecial]
+Name=Nuclear Missile
+Type=MultiMissile
+Action=Nuke
+RechargeTime=5
+[IronCurtainSpecial]
+Name=Iron Curtain
+Type=IronCurtain
+Action=IronCurtain
+RechargeTime=5
+[LightningStormSpecial]
+Name=Lightning Storm
+Type=LightningStorm
+Action=LightningStorm
+RechargeTime=5
+[ChronoSphereSpecial]
+Name=Chronosphere
+Type=ChronoSphere
+Action=ChronoSphere
+PreClick=yes
+RechargeTime=5
+[ChronoWarpSpecial]
+Name=Chrono Warp
+Type=ChronoWarp
+Action=ChronoWarp
+PostClick=yes
+PreDependent=ChronoSphere
+RechargeTime=1
+[InstantSpecial]
+Name=Instant Power
+Type=PsychicReveal
+Action=None
+RechargeTime=1
+[GACSPH]
+Name=Chronosphere
+Strength=1000
+SuperWeapon=ChronoSphereSpecial
+",
+        ))
+        .unwrap();
+        let mut sim = Simulation::new();
+        let owner = sim.intern("Allies");
+        sim.register_house(HouseState::new(owner, 0, None, true, 5_000, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        let runtime = SimRuntime {
+            simulation: sim,
+            resources: std::sync::Arc::new(crate::sim::runtime::SimResources {
+                rules,
+                ..crate::sim::runtime::SimResources::empty()
+            }),
+        };
+        let mut host = SimHost::default();
+        host.install(Some(runtime));
+
+        let mut diag = MatchDiagnosticsState::default();
+        let mut input = MatchInputState::new(Default::default());
+        let mut gadgets = SidebarGadgetState::default();
+        let strings = Strings::new(None);
+        let mut vis = false;
+        let mut panel = CheatPanelState::new();
+        let mut profile = RetailOptionsProfile::default();
+        profile.tick_box(
+            crate::ui::main_menu_dialogs::options::LauncherCheckboxId::AllowCheats,
+            true,
+        );
+        let base = base_facts();
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+        ));
+
+        // 1. Trainer grants ChronoSphere, stage 2 arms ChronoWarpSpecial, then Revoke
+        // on ChronoSphereSpecial clears ChronoWarpSpecial immediately.
+        handle_input_action(
+            &host,
+            &mut input,
+            &mut panel,
+            CheatPanelAction::GrantSuperweapon {
+                sw_id: "ChronoSphereSpecial".to_owned(),
+            },
+        );
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+        ));
+        input.arm_super_weapon("ChronoWarpSpecial");
+        handle_input_action(
+            &host,
+            &mut input,
+            &mut panel,
+            CheatPanelAction::RevokeSuperweapon {
+                sw_id: "ChronoSphereSpecial".to_owned(),
+            },
+        );
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+        ));
+        assert!(
+            input.targeting_mode().is_none(),
+            "revoking trainer ChronoSphere must also disarm paired ChronoWarpSpecial"
+        );
+
+        // 2. Clearing an unrelated trainer Nuke while aiming a building-owned
+        // ChronoWarpSpecial must NOT clear the legitimate ChronoWarpSpecial cursor.
+        {
+            let rt = host.write_sim(SimWrite::Debug).unwrap();
+            let csph_type = rt.simulation.intern("GACSPH");
+            let mut bld = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+                1,
+                10,
+                10,
+                0,
+                0,
+                owner,
+                crate::sim::combat::Health::new(1000),
+                csph_type,
+                crate::map::entities::EntityCategory::Structure,
+                0,
+                1,
+                false,
+            );
+            bld.lifecycle.set_in_limbo_for_test(false);
+            rt.simulation.entities_mut_for_test().insert(bld);
+            rt.simulation.append_house_base_building_for_test(1);
+            let sphere_id = rt.simulation.intern("ChronoSphereSpecial");
+            let _ = rt
+                .simulation
+                .trainer_grant_superweapon("ChronoSphereSpecial", false, &rt.resources.rules);
+            let _ = rt
+                .simulation
+                .trainer_revoke_superweapon("ChronoSphereSpecial", &rt.resources.rules);
+            assert!(
+                rt.simulation
+                    .super_weapons()
+                    .get(&owner)
+                    .unwrap()
+                    .get(&sphere_id)
+                    .unwrap()
+                    .is_active(),
+                "building-owned ChronoSphere stays active"
+            );
+        }
+        handle_input_action(
+            &host,
+            &mut input,
+            &mut panel,
+            CheatPanelAction::GrantSuperweapon {
+                sw_id: "NukeSpecial".to_owned(),
+            },
+        );
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+        ));
+        input.arm_super_weapon("ChronoWarpSpecial");
+        handle_input_action(
+            &host,
+            &mut input,
+            &mut panel,
+            CheatPanelAction::ClearGrantedSuperweapons,
+        );
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+        ));
+        assert_eq!(
+            input
+                .targeting_mode()
+                .and_then(TargetingMode::as_super_weapon),
+            Some("ChronoWarpSpecial"),
+            "clearing unrelated trainer Nuke must preserve building-backed ChronoWarpSpecial"
+        );
+
+        // 3. Action=None superweapon launches immediately without arming a targeting cursor.
+        handle_input_action(
+            &host,
+            &mut input,
+            &mut panel,
+            CheatPanelAction::FireSuperweapon {
+                sw_id: "InstantSpecial".to_owned(),
+            },
+        );
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut gadgets,
+            &mut vis,
+            false,
+            &mut panel,
+            &strings,
+            &profile,
+            false,
+            false,
+        ));
+        assert!(
+            input.targeting_mode().is_none(),
+            "Action=None superweapon must launch immediately instead of arming a cursor"
+        );
     }
 }

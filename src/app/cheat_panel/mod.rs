@@ -195,7 +195,7 @@ impl CheatToggle {
             Self::TechBoost => "Max Tech Level",
             Self::RevealMap => "Reveal Map",
             Self::Invincible => "Godmode",
-            Self::InstantSuperweapons => "Instant SW Recharge",
+            Self::InstantSuperweapons => "Instant Recharge",
         }
     }
 
@@ -2662,6 +2662,39 @@ pub(crate) fn build_superweapon_catalog(
             search_haystack,
         });
     }
+    // Disambiguate entries that share an identical localized display name
+    // (such as retail ParaDropSpecial and AmerParaDropSpecial both using
+    // "Paradrop") by appending a concise tag derived from their rules ID.
+    let mut name_counts: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    for entry in &entries {
+        *name_counts
+            .entry(entry.display_name.to_ascii_lowercase())
+            .or_insert(0) += 1;
+    }
+    for entry in &mut entries {
+        if name_counts
+            .get(&entry.display_name.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(0)
+            > 1
+        {
+            let short = entry
+                .id
+                .strip_suffix("Special")
+                .or_else(|| entry.id.strip_suffix("special"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or(entry.id.as_str());
+            if !short.eq_ignore_ascii_case(&entry.display_name) {
+                entry.display_name = format!("{} ({short})", entry.display_name);
+                entry.search_haystack = format!(
+                    "{} {}",
+                    entry.id.to_ascii_lowercase(),
+                    entry.display_name.to_ascii_lowercase()
+                );
+            }
+        }
+    }
     entries
 }
 
@@ -3665,5 +3698,82 @@ RechargeTime=1
                 sw_id: "ChronoSphereSpecial".to_owned(),
             })
         );
+
+        // Search Clear button restores full superweapon list.
+        let clear_search = state.layout().super_search_clear_btn;
+        state.pointer_button(
+            clear_search.x + 4.0,
+            clear_search.y + 4.0,
+            MouseButton::Left,
+            true,
+        );
+        state.pointer_button(
+            clear_search.x + 4.0,
+            clear_search.y + 4.0,
+            MouseButton::Left,
+            false,
+        );
+        assert!(state.data.super_search.is_empty());
+        assert_eq!(state.data.filtered_super_indices.len(), 7);
+
+        // Dragging the Superweapons scrollbar track scrolls without dragging the panel.
+        let track = state.layout().super_scroll_track;
+        state.pointer_button(
+            track.x + track.w * 0.5,
+            track.y + track.h * 0.9,
+            MouseButton::Left,
+            true,
+        );
+        assert!(state.is_dragging());
+        assert!(state.data.dragging.is_none());
+        assert_eq!(state.data.super_scroll, 1);
+        state.pointer_button(
+            track.x + track.w * 0.5,
+            track.y + track.h * 0.9,
+            MouseButton::Left,
+            false,
+        );
+        assert!(!state.is_dragging());
+
+        // Rendering the Superweapons tab with mixed READY/charging/HELD/inactive rows succeeds.
+        let mut snap = state.snapshot().clone();
+        snap.superweapons = vec![
+            SuperweaponStatusEntry {
+                id: "NukeSpecial".to_owned(),
+                active: true,
+                ready: true,
+                suspended: false,
+                progress_pct: 100,
+                trainer_granted: true,
+            },
+            SuperweaponStatusEntry {
+                id: "IronCurtainSpecial".to_owned(),
+                active: true,
+                ready: false,
+                suspended: false,
+                progress_pct: 42,
+                trainer_granted: false,
+            },
+            SuperweaponStatusEntry {
+                id: "LightningStormSpecial".to_owned(),
+                active: true,
+                ready: false,
+                suspended: true,
+                progress_pct: 80,
+                trainer_granted: false,
+            },
+        ];
+        state.sync_snapshot(snap);
+        let font = crate::render::bit_font::tests::make_vector_test_font();
+        assert!(view::rebuild_for_test(&mut state, &font));
+        assert!(!view::rebuild_for_test(&mut state, &font));
+
+        // reset_for_new_match clears all superweapon search, scroll, selection, and catalog state.
+        state.data.super_search = "nuke".to_owned();
+        state.reset_for_new_match();
+        assert!(state.data.super_search.is_empty());
+        assert_eq!(state.data.super_scroll, 0);
+        assert!(state.data.selected_super_id.is_none());
+        assert!(state.data.super_catalog.is_empty());
     }
 }

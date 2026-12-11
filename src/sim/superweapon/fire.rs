@@ -204,14 +204,32 @@ impl Simulation {
         // Optional extension preflight precedes paired-Super writes, effects,
         // defense alerts and charge consumption. Stock-only commands retain
         // their native behavior, including native refused-click side effects.
-        if (ares || cfg!(feature = "phobos"))
-            && !crate::sim::cheats::trainer_allows_superweapon(
-                &self.session,
-                &self.debug_tools,
+        let trainer_allowed = crate::sim::cheats::trainer_allows_superweapon(
+            &self.session,
+            &self.debug_tools,
+            &self.houses,
+            owner,
+            sw_type_id,
+        ) || (sw.post_click
+            && super::paired_pre_click_source(
+                &self.interner,
                 &self.houses,
+                &self.super_weapons,
+                rules,
                 owner,
-                sw_type_id,
+                sw,
             )
+            .is_some_and(|pre_id| {
+                crate::sim::cheats::trainer_allows_superweapon(
+                    &self.session,
+                    &self.debug_tools,
+                    &self.houses,
+                    owner,
+                    pre_id,
+                )
+            }));
+        if (ares || cfg!(feature = "phobos"))
+            && !trainer_allowed
             && !super::super_weapon_available(
                 &self.substrate.entities,
                 &self.interner,

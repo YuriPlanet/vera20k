@@ -698,6 +698,11 @@ impl SuperWeaponInstance {
         self.one_time
     }
 
+    /// Whether building loss or low power can revoke/suspend this superweapon.
+    pub fn can_lose(&self) -> bool {
+        self.can_lose
+    }
+
     pub fn charge_start_tick(&self) -> i32 {
         self.charge_start_tick
     }
@@ -1293,8 +1298,9 @@ impl SuperWeaponInstance {
 
     /// Whether the trainer's instant-recharge switch needs to top off this
     /// active instance on the current tick (avoids rewriting steady ready timers
-    /// or interfering with an active two-stage pre-click selection).
-    pub(crate) fn needs_debug_instant_charge(&self, sw: &SuperWeaponType) -> bool {
+    /// or interfering with an active two-stage pre-click selection or active
+    /// charge-drain duration).
+    pub(crate) fn needs_debug_instant_charge(&self, sw: &SuperWeaponType, frame: u32) -> bool {
         if !self.is_active || self.is_suspended || sw.post_click {
             return false;
         }
@@ -1302,19 +1308,27 @@ impl SuperWeaponInstance {
             return false;
         }
         if sw.use_charge_drain {
-            self.charge_drain_state == 0
+            match self.charge_drain_state {
+                ..=0 => true,
+                1 => !self.is_ready || self.charge_timer().remaining(frame as i32) > 0,
+                _ => false,
+            }
         } else {
             !self.is_ready || self.charge_start_tick == -1
         }
     }
 
     /// Force an active superweapon ready immediately for the offline trainer,
-    /// lifting any power/manual hold without firing EVA announcements.
+    /// lifting any power/manual hold without firing EVA announcements or
+    /// corrupting an actively draining `UseChargeDrain` instance.
     pub(crate) fn debug_ready_now(&mut self, sw: &SuperWeaponType, frame: u32) {
         if !self.is_active {
             return;
         }
         self.is_suspended = false;
+        if sw.use_charge_drain && self.charge_drain_state == 2 {
+            return;
+        }
         self.set_charged(sw, frame);
     }
 
@@ -1325,11 +1339,12 @@ impl SuperWeaponInstance {
         self.can_lose = false;
     }
 
-    /// Restore ordinary building/power ownership rules after revoking a trainer
-    /// grant so a subsequent reconciliation drops building-less entries.
-    pub(crate) fn clear_trainer_grant_flags(&mut self) {
-        self.one_time = false;
-        self.can_lose = true;
+    /// Restore pre-trainer ownership flags (`can_lose`, `one_time`) when
+    /// revoking or unwinding a trainer grant so building-backed and campaign
+    /// trigger-granted superweapons retain their original rules.
+    pub(crate) fn restore_trainer_grant_flags(&mut self, can_lose: bool, one_time: bool) {
+        self.can_lose = can_lose;
+        self.one_time = one_time;
     }
 
     /// SetPercentage6CC1E0, called by Execute1296E430D. The actual f32 0.01
@@ -3899,6 +3914,105 @@ pub fn trigger_grant_super(
     true
 }
 
+/// Snapshot of an instance's pre-trainer grant state returned by
+/// [`grant_super_for_trainer`] so revoking or resetting restores campaign
+/// trigger-granted and building-owned superweapons cleanly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TrainerSuperGrantReceipt {
+    pub prev_active: bool,
+    pub prev_can_lose: bool,
+    pub prev_one_time: bool,
+    /// True when the trainer created a new grant or altered ownership flags;
+    /// false when `FIRE` only topped off an already-active unheld superweapon.
+    pub modified_ownership: bool,
+}
+
+/// Resolve the paired `PreClick` source type for a `PostClick` superweapon
+/// (e.g., `ChronoWarpSpecial` -> `ChronoSphereSpecial`, or a paid two-stage
+/// destination -> its source).
+pub fn paired_pre_click_source(
+    interner: &StringInterner,
+    houses: &Houses,
+    super_weapons: &SuperWeapons,
+    rules: &RuleSet,
+    owner: InternedId,
+    post_sw: &SuperWeaponType,
+) -> Option<InternedId> {
+    if !post_sw.post_click {
+        return None;
+    }
+    if let Some(ticket) = super_weapons.paid_selection(owner)
+        && interner
+            .get(&post_sw.id)
+            .is_some_and(|post_id| ticket.destination == post_id)
+    {
+        return Some(ticket.source);
+    }
+    let source_name = if rules.ares_form() && post_sw.kind.has_ares_handler() {
+        ares_post_click_source(houses, rules, owner).map(|(name, _)| name)
+    } else {
+        pre_dependent(rules, post_sw).map(|(name, _)| name)
+    }?;
+    interner.get(source_name)
+}
+
+impl Simulation {
+    /// Resolve the paired `PreClick` source type for a `PostClick` superweapon
+    /// (e.g., `ChronoWarpSpecial` -> `ChronoSphereSpecial`).
+    pub fn paired_pre_click_superweapon(
+        &self,
+        rules: &RuleSet,
+        owner: InternedId,
+        post_sw: &SuperWeaponType,
+    ) -> Option<InternedId> {
+        paired_pre_click_source(
+            &self.interner,
+            &self.houses,
+            &self.super_weapons,
+            rules,
+            owner,
+            post_sw,
+        )
+    }
+}
+
+fn paired_post_click_destinations(
+    interner: &StringInterner,
+    rules: &RuleSet,
+    pre_id: InternedId,
+    pre_sw: &SuperWeaponType,
+) -> Vec<InternedId> {
+    if !pre_sw.pre_click {
+        return Vec::new();
+    }
+    let mut destinations = Vec::new();
+    if let Some(paid_dest) = two_stage::destination_for_source(interner, rules, pre_id, pre_sw) {
+        destinations.push(paid_dest);
+    }
+    if pre_sw.kind == crate::rules::superweapon_type::SuperWeaponKind::ChronoSphere
+        && let Some(warp_name) = chronosphere::ares_chrono_warp_for(rules, pre_sw)
+        && let Some(warp_id) = interner.get(warp_name)
+        && !destinations.contains(&warp_id)
+    {
+        destinations.push(warp_id);
+    }
+    for name in &rules.super_weapon_order {
+        let Some(dest_sw) = rules.super_weapon(name) else {
+            continue;
+        };
+        if !dest_sw.post_click {
+            continue;
+        }
+        if pre_dependent(rules, dest_sw).is_some_and(|(src_name, _)| src_name == pre_sw.id)
+            && let Some(dest_id) = interner.get(name)
+            && !destinations.contains(&dest_id)
+        {
+            destinations.push(dest_id);
+        }
+    }
+    destinations
+}
+
 /// Offline trainer helper: grant (or upgrade) `type_id` for `owner` and charge
 /// it to 100% Ready immediately without emitting `SuperWeaponStatusChanged`
 /// (which would cancel a newly armed targeting cursor).
@@ -3912,15 +4026,19 @@ pub(crate) fn grant_super_for_trainer(
     owner: InternedId,
     type_id: InternedId,
     one_time: bool,
-) -> bool {
-    let Some(sw) = rules.super_weapon(interner.resolve(type_id)) else {
-        return false;
-    };
+) -> Option<TrainerSuperGrantReceipt> {
+    let sw = rules.super_weapon(interner.resolve(type_id))?;
     let frame = session.binary_frame();
-    let already_active = super_weapons
-        .ensure_house_instance(owner, type_id, frame as i32)
-        .is_active();
-    if !already_active {
+    let (prev_active, prev_can_lose, prev_one_time, prev_suspended) = {
+        let inst = super_weapons.ensure_house_instance(owner, type_id, frame as i32);
+        (
+            inst.is_active(),
+            inst.can_lose(),
+            inst.is_one_time(),
+            inst.is_suspended(),
+        )
+    };
+    if !prev_active {
         grant_super(
             interner,
             session,
@@ -3934,22 +4052,32 @@ pub(crate) fn grant_super_for_trainer(
             false,
         );
     }
+    let upgrade_permanent = (!prev_active && !one_time)
+        || (prev_active && (!one_time || prev_suspended));
     if let Some(instance) = super_weapons.instance_mut(&owner, &type_id) {
-        if !one_time || instance.is_suspended() {
+        if upgrade_permanent {
             instance.set_trainer_permanent();
         }
         instance.debug_ready_now(sw, frame);
     }
     houses.request_house_tech_tree_recheck(owner);
-    true
+    Some(TrainerSuperGrantReceipt {
+        prev_active,
+        prev_can_lose,
+        prev_one_time,
+        modified_ownership: !prev_active || upgrade_permanent,
+    })
 }
 
 /// Offline trainer helper: undo a trainer grant on `type_id` for `owner`.
-/// Keeps the superweapon active if a live building currently provides it (and
-/// scenario rules allow it), otherwise deactivates it immediately and notifies
-/// the local selection handler to drop any armed cursor for that type.
+/// Restores pre-trainer ownership flags, preserves campaign trigger-granted
+/// superweapons and building-backed superweapons, and otherwise deactivates
+/// immediately (releasing any active two-stage placement animation and notifying
+/// the selection handler for both the superweapon and any paired `PostClick`
+/// destination).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn revoke_super_for_trainer(
-    entities: &EntityStore,
+    substrate: &mut ObjectSubstrate,
     interner: &StringInterner,
     session: &ScenarioSession,
     sounds: &mut FrameChannel<SimSoundEvent>,
@@ -3958,13 +4086,16 @@ pub(crate) fn revoke_super_for_trainer(
     rules: &RuleSet,
     owner: InternedId,
     type_id: InternedId,
+    prev_active: bool,
+    prev_can_lose: bool,
+    prev_one_time: bool,
 ) -> bool {
     let Some(sw) = rules.super_weapon(interner.resolve(type_id)) else {
         return false;
     };
     let allowed = session.game_options().super_weapons || !sw.disableable_from_shell;
     let providers = provider_supers(
-        entities,
+        &substrate.entities,
         interner,
         session,
         houses,
@@ -3973,16 +4104,29 @@ pub(crate) fn revoke_super_for_trainer(
         owner,
     );
     let has_provider = allowed && providers.provided.contains(&type_id);
+    let had_scripted_grant = prev_active && (!prev_can_lose || prev_one_time);
+    let keep_active = has_provider || had_scripted_grant;
     let Some(instance) = super_weapons.instance_mut(&owner, &type_id) else {
         return false;
     };
-    instance.clear_trainer_grant_flags();
-    let deactivated = if instance.is_active() && !has_provider {
-        instance.deactivate();
+    let restored_can_lose = if prev_active { prev_can_lose } else { true };
+    let restored_one_time = if prev_active { prev_one_time } else { false };
+    instance.restore_trainer_grant_flags(restored_can_lose, restored_one_time);
+    let deactivated = if instance.is_active() && !keep_active {
+        Simulation::release_super_anim(substrate, super_weapons, owner, type_id);
+        if let Some(instance) = super_weapons.instance_mut(&owner, &type_id) {
+            instance.deactivate();
+        }
         sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
             owner,
             sw_type: type_id,
         });
+        for dest_id in paired_post_click_destinations(interner, rules, type_id, sw) {
+            sounds.emit(SimSoundEvent::SuperWeaponStatusChanged {
+                owner,
+                sw_type: dest_id,
+            });
+        }
         true
     } else {
         false

@@ -635,6 +635,7 @@ pub struct CheatReport {
     pub tech_all: bool,
     pub tech_boost: bool,
     pub build_anywhere: bool,
+    pub instant_superweapons: bool,
     pub owner: Option<String>,
     pub power_forced: bool,
 }
@@ -985,6 +986,7 @@ impl Simulation {
                             tech_all: flags.tech_all,
                             tech_boost: flags.tech_boost,
                             build_anywhere: flags.build_anywhere,
+                            instant_superweapons: flags.instant_superweapons,
                             owner: trainer_owner(&self.debug_tools)
                                 .map(|owner| bounded_name(self.interner.resolve(owner))),
                             power_forced: trainer_power_forced(
