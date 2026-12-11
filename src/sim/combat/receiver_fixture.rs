@@ -18,7 +18,7 @@ thread_local! {
 
 /// Observe the shared area's actual caller inputs without replacing receivers,
 /// return values, RNG or world state. Each thread retains only its own trace.
-pub(crate) fn trace_area_visits<T>(run: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) {
+pub fn trace_area_visits<T>(run: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) {
     AREA_VISIT_TRACE.with_borrow_mut(|trace| {
         assert!(trace.is_none(), "nested area damage traces");
         *trace = Some(Vec::new());

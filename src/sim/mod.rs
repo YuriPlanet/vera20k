@@ -29,6 +29,8 @@ pub mod ammo;
 pub mod anim_class;
 #[cfg(any(test, feature = "test-support"))]
 pub mod arena_fixture;
+#[cfg(any(test, feature = "test-support"))]
+pub mod bridge_hierarchy_fixture;
 pub(crate) mod ares_degrade; // Ares low-power degrading (DamageDelay 100247A0)
 pub(crate) mod ares_firestorm; // Ares firestorm walls (UpdateFirewall 10013280)
 pub(crate) mod ares_garrison; // Ares urban combat and raidable garrisons
@@ -78,8 +80,6 @@ pub(crate) mod crew_survival; // building SpawnSurvivors and vehicle crew escape
 pub mod debug_event_log;
 pub mod economy; // per-house wallet/storage/statistics value-type (production+economy substrate)
 pub mod entity_store;
-#[cfg(all(test, tests_sim_c_g))]
-mod estimated_health_tests;
 pub(crate) mod factory_owners;
 pub(crate) mod flashing;
 pub mod frame_profile;
@@ -131,8 +131,6 @@ pub mod radio; // RadioMessage / RadioResponse / RadioPayload
 //     special locomotors, drive tracks, turret rotation ---
 pub mod movement;
 pub use vera20k_sim_pathfinding::sim::pathfinding; // A* search, zone connectivity, terrain speed, path smoothing
-#[cfg(all(test, any(tests_sim_pathfinding_sim, tests_sim_world_a_b)))]
-mod pathfinding_sim_tests;
 pub mod projectile; // serialized BulletClass-style flight state and detonation handoff
 pub mod psychic_detection;
 pub mod wave; // serialized WaveClass-style display registrations and lifetime
@@ -152,8 +150,6 @@ pub mod vision;
 // --- Animation, building overlays, bridge state ---
 pub mod animation;
 pub use vera20k_sim_bridge::sim::{bridge_specs, bridge_state, overlay_grid};
-#[cfg(all(test, tests_sim_bridge_sim))]
-mod bridge_sim_tests;
 
 // --- Infantry deploy-fire state machine ---
 pub mod deploy;
@@ -227,8 +223,6 @@ pub(crate) use ext_state as ext_modules;
 
 // --- AI, replay, selection, debug ---
 pub mod ai_build_need;
-#[cfg(all(test, tests_sim_a_b))]
-mod ai_buildable_parent_tests;
 #[cfg(any(test, feature = "test-support"))] // the team scripts' tests above
 pub mod ai_team_oracle_fixture;
 pub mod ai_unit_choice;
@@ -237,16 +231,12 @@ pub mod commander_bridge;
 pub mod drivers;
 pub(crate) mod naval_base_placement;
 pub mod replay;
-#[cfg(all(test, tests_sim_p_s))]
-mod replay_determinism_tests;
 pub mod runtime;
 pub mod selection;
 pub mod skirmish_cheats;
 
 // --- Snapshot serialization (mid-match save/load) ---
 pub mod snapshot;
-#[cfg(all(test, tests_sim_p_s))]
-mod stable_identity_tests;
 
 // --- Particle systems (visual + damage particle effects: smoke, gas, fire) ---
 pub mod particles;
@@ -262,24 +252,5 @@ pub mod particles;
 ))]
 #[path = "deploy_tests.rs"]
 mod deploy_tests;
-// Ares 3.0 Misc/Bugfixes.cpp gameplay fixes through their owners.
-#[cfg(all(test, tests_sim_a_b))]
-mod ares_bugfixes_tests;
-// Ares 3.0 Misc/Bugfixes.Buffer.cpp list reads.
-#[cfg(all(test, tests_sim_a_b))]
-mod ares_bugfixes_buffer_tests;
-// Ares 3.0 AnimTypeExt damage.
-#[cfg(all(test, tests_sim_a_b))]
-mod ares_anim_type_tests;
-// Tests that drive whole retail scenarios through `headless_scenario`.
-#[cfg(all(
-    test,
-    any(
-        tests_sim_headless_retail,
-        tests_sim_headless_movement,
-        tests_sim_headless_world
-    )
-))]
-mod scenario_tests;
 
 pub(crate) mod airstrike;

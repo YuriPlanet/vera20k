@@ -104,7 +104,7 @@ pub(super) fn fixture(
     let target = sim
         .spawn_object("SHED", "Russians", target_cell.0, target_cell.1, 0, rules)
         .unwrap();
-    sim.session.set_binary_frame_for_test(FRAME);
+    sim.test_parts_mut().session.set_binary_frame_for_test(FRAME);
     (sim, building, target)
 }
 
@@ -125,7 +125,7 @@ pub(super) fn mission_of(name: &str) -> MissionId {
 /// The row's mission (+0xAC) and status (+0xBC), with the oracle's start
 /// frame, timer and a clear `+0x6DD`.
 fn set_mission(sim: &mut Simulation, id: u64, mission: MissionId, status: u32) {
-    let entity = sim.substrate.entities.get_mut(id).unwrap();
+    let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
     entity.mission.apply_test_fixture(MissionTestFixture {
         current: mission,
         suspended: MissionId::NONE,
@@ -140,7 +140,7 @@ fn set_mission(sim: &mut Simulation, id: u64, mission: MissionId, status: u32) {
 }
 
 pub(super) fn aim_at(sim: &mut Simulation, id: u64, target: u64) {
-    sim.substrate
+    sim.test_parts_mut().substrate
         .entities
         .get_mut(id)
         .unwrap()
@@ -149,7 +149,7 @@ pub(super) fn aim_at(sim: &mut Simulation, id: u64, target: u64) {
 }
 
 fn ready_latch(sim: &Simulation, id: u64) -> u8 {
-    sim.substrate
+    sim.test_parts().substrate
         .entities
         .get(id)
         .unwrap()
@@ -193,11 +193,11 @@ fn set_target_matches_the_original() {
             0,
         );
         if kind == "PDEF" {
-            let owner = sim.interner.intern("Americans");
+            let owner = sim.test_parts_mut().interner.intern("Americans");
             let mut power_state = crate::sim::power_system::PowerState::default();
             power_state.set_total_drain_for_test(100);
             power_state.set_is_low_power_for_test(true);
-            sim.power_states
+            sim.test_parts_mut().power_states
                 .map_mut_for_test()
                 .insert(owner, power_state);
         }
@@ -210,7 +210,7 @@ fn set_target_matches_the_original() {
         )
         .unwrap();
         assert_eq!(
-            sim.substrate
+            sim.test_parts().substrate
                 .entities
                 .get(building)
                 .unwrap()
@@ -221,20 +221,20 @@ fn set_target_matches_the_original() {
         );
         assert_eq!(
             building_admits_target(
-                &sim.substrate.occupancy,
-                &sim.substrate.entities,
-                &sim.bombs,
-                &sim.substrate.voxel_anims,
-                &sim.interner,
-                &sim.terrain_objects,
-                &sim.session,
-                &sim.fog,
-                &sim.house_alliances,
-                &sim.active_wave_links,
-                &sim.houses,
-                sim.map.resolved_terrain.as_ref(),
-                sim.map.overlay_grid.as_ref(),
-                &sim.power_states,
+                &sim.test_parts().substrate.occupancy,
+                &sim.test_parts().substrate.entities,
+                &sim.test_parts().bombs,
+                &sim.test_parts().substrate.voxel_anims,
+                &sim.test_parts().interner,
+                &sim.test_parts().terrain_objects,
+                &sim.test_parts().session,
+                &sim.test_parts().fog,
+                &sim.test_parts().house_alliances,
+                &sim.test_parts().active_wave_links,
+                &sim.test_parts().houses,
+                sim.test_parts().map.resolved_terrain.as_ref(),
+                sim.test_parts().map.overlay_grid.as_ref(),
+                &sim.test_parts().power_states,
                 building,
                 requested,
                 &rules
@@ -266,7 +266,7 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
         let building = sim.spawn_object_limbo_at_height("DEF", "Americans", 7, 7, 0, 0, &rules)
         .unwrap();
         let before = sim
-            .substrate
+            .test_parts().substrate
             .entities
             .get(building)
             .unwrap()
@@ -280,37 +280,37 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
             if bypass {
                 sim.with_buildup_bypass(|sim| {
                     let buildup_bypass = sim.buildup_bypass_for_test();
-                    building_enter_idle_mode(
-                        &sim.substrate.occupancy,
-                        &mut sim.substrate.entities,
-            &sim.substrate.miners,
-                        &sim.interner,
-                        sim.object_placement_scope.depth(),
+                    { let __tp = sim.test_parts_mut(); building_enter_idle_mode(
+                        &*__tp.substrate.occupancy,
+                        __tp.substrate.entities,
+            &*__tp.substrate.miners,
+                        &*__tp.interner,
+                        __tp.object_placement_scope.depth(),
                         buildup_bypass,
-                        &sim.houses,
-                        sim.map.resolved_terrain.as_ref(),
-                        sim.session.binary_frame(),
+                        &*__tp.houses,
+                        __tp.map.resolved_terrain.as_ref(),
+                        __tp.session.binary_frame(),
                         building,
                         initial,
                         &rules,
-                    )
+                    ) }
                 })
             } else {
                 let buildup_bypass = sim.buildup_bypass_for_test();
-                building_enter_idle_mode(
-                    &sim.substrate.occupancy,
-                    &mut sim.substrate.entities,
-            &sim.substrate.miners,
-                    &sim.interner,
-                    sim.object_placement_scope.depth(),
+                { let __tp = sim.test_parts_mut(); building_enter_idle_mode(
+                    &*__tp.substrate.occupancy,
+                    __tp.substrate.entities,
+            &*__tp.substrate.miners,
+                    &*__tp.interner,
+                    __tp.object_placement_scope.depth(),
                     buildup_bypass,
-                    &sim.houses,
-                    sim.map.resolved_terrain.as_ref(),
-                    sim.session.binary_frame(),
+                    &*__tp.houses,
+                    __tp.map.resolved_terrain.as_ref(),
+                    __tp.session.binary_frame(),
                     building,
                     initial,
                     &rules,
-                )
+                ) }
             }
         };
         let returned = if input["scenario_init"] == 1 {
@@ -320,7 +320,7 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
         };
         assert!(!returned, "{name}");
         let int = |key: &str| i32::try_from(row[key].as_i64().unwrap()).unwrap();
-        let entity = sim.substrate.entities.get(building).unwrap();
+        let entity = sim.test_parts().substrate.entities.get(building).unwrap();
         assert_eq!(entity.building_body_state(), Some(int("bstate")), "{name}");
         assert_eq!(
             entity.queued_building_body_state(),
@@ -354,19 +354,19 @@ fn enter_idle_mode_matches_the_unlimbo_rows() {
     }
 
     let (mut sim, building, _) = fixture(&rules, "DEF", (15, 5));
-    let entity = sim.substrate.entities.get(building).unwrap();
+    let entity = sim.test_parts().substrate.entities.get(building).unwrap();
     assert_eq!(entity.mission.current(), MissionId::NONE);
     assert_eq!(entity.mission.queued(), mission_of("guard"));
     assert_eq!(entity.building_body_state(), Some(1));
     assert_eq!(ready_latch(&sim, building), 1);
-    let session = &mut sim.session;
+    let session = &mut sim.test_parts_mut().session;
     session.set_binary_frame_for_test(session.binary_frame() + 1);
     object_ai_visit(&mut sim, building, &rules);
-    let entity = sim.substrate.entities.get(building).unwrap();
+    let entity = sim.test_parts().substrate.entities.get(building).unwrap();
     assert_eq!(entity.mission.current(), mission_of("guard"));
     assert_eq!(entity.mission.queued(), MissionId::NONE);
     let timer = entity.mission.dispatch_timer();
-    assert_eq!(timer.start_frame(), sim.session.binary_frame() as i32);
+    assert_eq!(timer.start_frame(), sim.test_parts().session.binary_frame() as i32);
     assert!((14..=16).contains(&timer.delay()), "Guard's AARate delay");
 }
 
@@ -381,28 +381,28 @@ fn the_update_tail_drops_a_target_out_of_range() {
     let rules = rules(".016", 20);
     let (mut sim, building, target) = fixture(&rules, "DEF", (15, 5));
     aim_at(&mut sim, building, target);
-    range_drop(
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        &sim.bombs,
-        &mut sim.substrate.call_follow_ups,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.fog,
-        &sim.house_alliances,
-        &sim.active_wave_links,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.power_states,
+    { let __tp = sim.test_parts_mut(); range_drop(
+        &*__tp.substrate.occupancy,
+        &*__tp.substrate.entities,
+        &*__tp.bombs,
+        __tp.substrate.call_follow_ups,
+        &*__tp.substrate.voxel_anims,
+        &*__tp.interner,
+        &*__tp.terrain_objects,
+        &*__tp.session,
+        &*__tp.fog,
+        &*__tp.house_alliances,
+        &*__tp.active_wave_links,
+        &*__tp.houses,
+        __tp.map.resolved_terrain.as_ref(),
+        __tp.map.overlay_grid.as_ref(),
+        &*__tp.power_states,
         building,
         &rules,
-    );
+    ) };
     sim.apply_call_follow_ups_for_test(&rules);
     assert!(
-        sim.substrate
+        sim.test_parts().substrate
             .entities
             .get(building)
             .unwrap()
@@ -413,28 +413,28 @@ fn the_update_tail_drops_a_target_out_of_range() {
 
     let (mut sim, building, target) = fixture(&rules, "DEF", (8, 5));
     aim_at(&mut sim, building, target);
-    range_drop(
-        &sim.substrate.occupancy,
-        &sim.substrate.entities,
-        &sim.bombs,
-        &mut sim.substrate.call_follow_ups,
-        &sim.substrate.voxel_anims,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.fog,
-        &sim.house_alliances,
-        &sim.active_wave_links,
-        &sim.houses,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.overlay_grid.as_ref(),
-        &sim.power_states,
+    { let __tp = sim.test_parts_mut(); range_drop(
+        &*__tp.substrate.occupancy,
+        &*__tp.substrate.entities,
+        &*__tp.bombs,
+        __tp.substrate.call_follow_ups,
+        &*__tp.substrate.voxel_anims,
+        &*__tp.interner,
+        &*__tp.terrain_objects,
+        &*__tp.session,
+        &*__tp.fog,
+        &*__tp.house_alliances,
+        &*__tp.active_wave_links,
+        &*__tp.houses,
+        __tp.map.resolved_terrain.as_ref(),
+        __tp.map.overlay_grid.as_ref(),
+        &*__tp.power_states,
         building,
         &rules,
-    );
+    ) };
     sim.apply_call_follow_ups_for_test(&rules);
     assert!(
-        sim.substrate
+        sim.test_parts().substrate
             .entities
             .get(building)
             .unwrap()
@@ -486,7 +486,7 @@ fn building_dispatch_cadence_matches_the_original() {
         let target = sim
             .spawn_object("SHED", "Russians", 8, 5, 0, &rules)
             .unwrap();
-        let owner = sim.interner.intern("Americans");
+        let owner = sim.test_parts_mut().interner.intern("Americans");
         let events: BTreeMap<u64, Event> = input["events"]
             .as_array()
             .unwrap()
@@ -501,10 +501,10 @@ fn building_dispatch_cadence_matches_the_original() {
                 (event[0].as_u64().unwrap(), kind)
             })
             .collect();
-        sim.scenario_rng = SimRng::new(1);
+        *sim.test_parts_mut().scenario_rng = SimRng::new(1);
         // The object pass of the frame `advance_tick` commits as `start + k`
         // runs at `base + k`, the frame its timers record.
-        let start = sim.session.binary_frame();
+        let start = sim.test_parts().session.binary_frame();
         let base = i64::from(start) - 1;
         let mut guard_draws = 0;
         // A timer an unpinned Guard delay wrote: its start, and the frame it
@@ -552,19 +552,19 @@ fn building_dispatch_cadence_matches_the_original() {
             if matches!(events.get(&(k + 1)), Some(Event::Order)) {
                 commands.push(CommandEnvelope::new(
                     owner,
-                    sim.session.tick() + 1,
+                    sim.test_parts().session.tick() + 1,
                     Command::Attack {
                         attacker_id: building,
                         target_id: target,
                     },
                 ));
             }
-            sim.fire_events.clear_for_test();
+            sim.test_parts_mut().fire_events.clear_for_test();
             sim.advance_tick(&commands, Some(&rules), None, None, 67);
-            assert_eq!(u64::from(sim.session.binary_frame() - start), k, "{name}");
+            assert_eq!(u64::from(sim.test_parts().session.binary_frame() - start), k, "{name}");
 
             let at = format!("{name} frame {k}");
-            let entity = sim.substrate.entities.get(building).unwrap();
+            let entity = sim.test_parts().substrate.entities.get(building).unwrap();
             assert_eq!(
                 entity.mission.current(),
                 mission_of(frame["mission"].as_str().unwrap()),
@@ -603,12 +603,12 @@ fn building_dispatch_cadence_matches_the_original() {
                 assert_eq!(rust_timer, oracle_timer, "{at} timer");
             }
             let shot = sim
-                .fire_events
+                .test_parts().fire_events
                 .iter()
                 .any(|event| event.attacker_id == building);
             if shot {
                 let rof = input["rof"].as_i64().unwrap() as i32;
-                sim.substrate
+                sim.test_parts_mut().substrate
                     .entities
                     .get_mut(building)
                     .unwrap()
@@ -737,8 +737,8 @@ fn retail_dustbowl_scenario() -> crate::headless_scenario::HeadlessScenario {
         simulation: sim, ..
     } = &mut scenario.runtime;
     for (name, side) in [("Americans", 0), ("Russians", 1)] {
-        let house = sim.interner.intern(name);
-        sim.houses.get_or_register_for_test(house, || {
+        let house = sim.test_parts_mut().interner.intern(name);
+        sim.test_parts_mut().houses.get_or_register_for_test(house, || {
             let mut state =
                 crate::sim::house_state::HouseState::new(house, side, None, true, 10_000, 10);
             state.initialize_scenario_name(name);
@@ -770,7 +770,7 @@ pub(super) fn retail_dustbowl_defence(
         .flat_map(|y| (40..100_u16).map(move |x| (x, y)))
         .find_map(|(x, y)| {
             let grid = sim.path_grid()?;
-            let terrain = sim.map.resolved_terrain.as_ref()?;
+            let terrain = sim.test_parts().map.resolved_terrain.as_ref()?;
             let level = terrain.cell(x, y)?.level;
             let open = (x - west..=x + 20).all(|cx| {
                 (y - 1..=y + 1).all(|cy| {
@@ -785,7 +785,7 @@ pub(super) fn retail_dustbowl_defence(
                     terrain.cell(cx, cy).is_some_and(|cell| cell.level == level)
                         && grid.cell(cx, cy).is_some_and(|cell| cell.ground_walkable)
                         && sim
-                            .map
+                            .test_parts().map
                             .overlay_grid
                             .as_ref()
                             .is_some_and(|grid| grid.cell(cx, cy).overlay_id.is_none())
@@ -870,7 +870,7 @@ pub(super) fn retail_distance(
     a: u64,
     b: u64,
 ) -> i32 {
-    let entities = &scenario.sim().substrate.entities;
+    let entities = &scenario.sim().test_parts().substrate.entities;
     let [a, b] = [a, b].map(|id| {
         let coord = crate::sim::movement::ground_pose::position_world_coord(
             &entities.get(id).expect("object lives").position,
@@ -894,10 +894,10 @@ fn retail_dustbowl_tesla_coil_charges_before_each_shot() {
         retail_dustbowl_defence("TESLA", "Russians", "Americans", "AMCV", 2);
     let slots = |scenario: &crate::headless_scenario::HeadlessScenario| {
         let sim = scenario.sim();
-        let entity = sim.substrate.entities.get(coil).unwrap();
+        let entity = sim.test_parts().substrate.entities.get(coil).unwrap();
         let name = |slot: usize| {
             entity.building_art.anim_slots()[slot].map(|anim| {
-                sim.interner
+                sim.test_parts().interner
                     .resolve(sim.anim(anim).unwrap().type_id())
                     .to_string()
             })
@@ -905,7 +905,7 @@ fn retail_dustbowl_tesla_coil_charges_before_each_shot() {
         (name(3), name(10))
     };
     let armed = |scenario: &crate::headless_scenario::HeadlessScenario| {
-        let entity = scenario.sim().substrate.entities.get(coil).unwrap();
+        let entity = scenario.sim().test_parts().substrate.entities.get(coil).unwrap();
         entity.building.pending_building_fire.pending().is_some()
     };
     // The coil's drain reaches its House at Added_To_Game (`0x00502B48` ->
@@ -985,7 +985,7 @@ fn retail_dustbowl_ore_cell_spawn_admission_matches_native_gates() {
     } = &mut scenario.runtime;
     let rules = &resources.rules;
     let ore = sim
-        .map
+        .test_parts().map
         .overlay_grid
         .as_ref()
         .expect("retail load resolves overlays");
@@ -1012,7 +1012,7 @@ fn retail_dustbowl_ore_cell_spawn_admission_matches_native_gates() {
     let engineer = sim
         .spawn_object_with_map_overlays("E2", "Americans", 69, 40, 0, rules)
         .expect("ore admits infantry through the live overlay table");
-    let placed = sim.substrate.entities.get(engineer).unwrap();
+    let placed = sim.test_parts().substrate.entities.get(engineer).unwrap();
     assert_eq!((placed.position.rx(), placed.position.ry()), (69, 40));
     assert!(
         sim.spawn_object_with_map_overlays("SMCV", "Russians", 69, 41, 0, rules)
@@ -1044,38 +1044,38 @@ fn turret_building_opens_slot_9_and_holds_the_frame_of_its_heading() {
     };
     // North is bucket 0, east bucket 8: table entries 28 and 20.
     assert_eq!(held(&sim), (28, 0));
-    let frame = sim.session.binary_frame();
-    sim.substrate
+    let frame = sim.test_parts().session.binary_frame();
+    sim.test_parts_mut().substrate
         .entities
         .get_mut(id)
         .unwrap()
         .body_facing
         .snap(0x4000, frame);
-    update_animation(
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &mut sim.interner,
-        &sim.building_upgrade_art_names,
-        &mut sim.terrain_objects,
-        &sim.ore_growth_config,
-        &mut sim.ore_growth_state,
-        &sim.session,
-        &mut sim.scenario_rng,
-        &mut sim.native_unique_ids,
-        &mut sim.fog,
-        &mut sim.lifecycle_test_events,
-        &mut sim.sound_events,
-        &mut sim.projectiles,
-        &mut sim.waves,
-        &sim.houses,
-        &mut sim.expiry_listeners,
-        &mut sim.map,
-        &mut sim.dirty_cells,
-        &sim.power_states,
-        &sim.super_weapons,
-        &mut sim.alpha_shapes,
+    { let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_owners_mut(); update_animation(
+        __h_0_object_placement_scope_depth,
+        __tp.substrate,
+        __tp.interner,
+        &*__tp.building_upgrade_art_names,
+        __tp.terrain_objects,
+        &*__tp.ore_growth_config,
+        __tp.ore_growth_state,
+        &*__tp.session,
+        __tp.scenario_rng,
+        __tp.native_unique_ids,
+        __tp.fog,
+        __tp.lifecycle_test_events,
+        __tp.sound_events,
+        __tp.projectiles,
+        __tp.waves,
+        &*__tp.houses,
+        __tp.expiry_listeners,
+        __tp.map,
+        __tp.dirty_cells,
+        &*__tp.power_states,
+        &*__tp.super_weapons,
+        __tp.alpha_shapes,
         id,
         &rules,
-    );
+    ) };
     assert_eq!(held(&sim), (20, 0));
 }

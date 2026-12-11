@@ -16,11 +16,11 @@ fn retail_inactive_high_record_restamp_inventory() {
             .unwrap_or_else(|error| panic!("load {map_name}: {error}"));
         let sim = scenario.sim();
         let terrain = sim
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .expect("live resolved terrain");
-        let state = sim.map.bridge_state.as_ref().expect("live bridge state");
+        let state = sim.test_parts().map.bridge_state.as_ref().expect("live bridge state");
         let records = state.endpoint_records();
         let mut assets = crate::assets::asset_manager::AssetManager::new(
             &retail,
@@ -33,14 +33,14 @@ fn retail_inactive_high_record_restamp_inventory() {
             .into_iter()
             .map(|set| set.map(|index| theater.lookup.bounds()[usize::from(index)].start))
             .collect();
-        let source_cells: BTreeSet<_> = sim.terrain_objects.cell_index().keys().copied().collect();
+        let source_cells: BTreeSet<_> = sim.test_parts().terrain_objects.cell_index().keys().copied().collect();
         let objects = crate::sim::tiberium::TiberiumPlacementObjectContext::new(
             sim.entities(),
             sim.occupancy(),
-            &sim.substrate.raw_cell_occupation,
+            &sim.test_parts().substrate.raw_cell_occupation,
             &scenario.runtime.resources.rules,
-            &sim.interner,
-            sim.terrain_objects.cell_index(),
+            &sim.test_parts().interner,
+            sim.test_parts().terrain_objects.cell_index(),
         );
         let admission = crate::sim::tiberium::NewTiberiumAdmission::runtime(terrain, objects);
         let inactive: Vec<_> = records
@@ -88,13 +88,13 @@ fn retail_inactive_high_record_restamp_inventory() {
                 "outside_playfield": c.outside_playfield, "allows_tiberium": c.allows_tiberium,
                 "base_build_blocked": c.base_build_blocked,
                 "resolved_tiberium_admission": crate::sim::tiberium::resolved_cell_accepts_tiberium(c),
-                "overlay_id": sim.map.overlay_grid.as_ref().and_then(|g| g.cell(coord.0, coord.1).overlay_id),
+                "overlay_id": sim.test_parts().map.overlay_grid.as_ref().and_then(|g| g.cell(coord.0, coord.1).overlay_id),
                 // All terrain cells conservatively form the source exclusion set;
                 // an admitted empty witness is also admitted with the narrower spawner set.
-                "live_new_tiberium_admission": sim.map.overlay_grid.as_ref().is_some_and(|g|
+                "live_new_tiberium_admission": sim.test_parts().map.overlay_grid.as_ref().is_some_and(|g|
                     crate::sim::tiberium::admit_new_tiberium_target(g, &source_cells, admission, coord).is_some()),
                 "techno_occupants": sim.occupancy().get(coord.0, coord.1).map_or(0, |o| o.len()),
-                "terrain_object": sim.terrain_objects.cell_index().contains_key(&coord),
+                "terrain_object": sim.test_parts().terrain_objects.cell_index().contains_key(&coord),
                 "ground_walkable": sim.path_grid().and_then(|g| g.cell(coord.0, coord.1)).map(|c| c.ground_walkable),
             }))})
         }).collect();

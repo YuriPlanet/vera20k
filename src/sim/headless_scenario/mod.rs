@@ -1335,8 +1335,10 @@ pub mod driverless {
     use std::path::Path;
 
     use super::NoPlugins;
-    pub use super::{HeadlessScenario, SIM_TICK_MS, battle_session};
-    pub(crate) use super::{CampaignStageCheck, RetailHarrierDockScene, bridge_test_evidence};
+    pub use super::{
+        CampaignStageCheck, HeadlessScenario, RetailHarrierDockScene, SIM_TICK_MS, battle_session,
+        bridge_test_evidence,
+    };
     use crate::skirmish_launch::SkirmishLaunchSession;
 
     pub fn load(
@@ -1356,7 +1358,7 @@ pub mod driverless {
         super::load_session(&NoPlugins, retail_dir, map_file_name, seed, session)
     }
 
-    pub(crate) fn load_with_launch(
+    pub fn load_with_launch(
         retail_dir: &Path,
         map_file_name: &str,
         seed: u32,
@@ -1365,7 +1367,7 @@ pub mod driverless {
         super::load_with_launch(&NoPlugins, retail_dir, map_file_name, seed, launch)
     }
 
-    pub(crate) fn load_with_launch_and_ini(
+    pub fn load_with_launch_and_ini(
         retail_dir: &Path,
         map_file_name: &str,
         seed: u32,
@@ -1388,7 +1390,7 @@ pub mod driverless {
         )
     }
 
-    pub(crate) fn load_replay_start(
+    pub fn load_replay_start(
         retail_dir: &Path,
         map: &str,
         startup: &crate::sim::replay::ReplayStartup,
@@ -1396,7 +1398,7 @@ pub mod driverless {
         super::load_replay_start(&NoPlugins, retail_dir, map, startup)
     }
 
-    pub(crate) fn load_campaign_stage(
+    pub fn load_campaign_stage(
         retail_dir: &Path,
         map_file_name: &str,
         seed: u32,
@@ -1417,7 +1419,7 @@ pub mod driverless {
         )
     }
 
-    pub(crate) fn check_campaign_stage(
+    pub fn check_campaign_stage(
         retail_dir: &Path,
         manifest_path: &Path,
         stage_id: &str,
@@ -1426,7 +1428,7 @@ pub mod driverless {
         super::check_campaign_stage(&NoPlugins, retail_dir, manifest_path, stage_id, frames)
     }
 
-    pub(crate) fn verify_replay(
+    pub fn verify_replay(
         retail_dir: &Path,
         replay: &crate::sim::replay::ReplayLog,
         map_beside: Option<&str>,
@@ -1434,14 +1436,14 @@ pub mod driverless {
         super::verify_replay(&NoPlugins, retail_dir, replay, map_beside)
     }
 
-    pub(crate) fn retail_harrier_dock_scene_on_map(
+    pub fn retail_harrier_dock_scene_on_map(
         retail: &Path,
         map: &str,
     ) -> Result<RetailHarrierDockScene, String> {
         super::retail_harrier_dock_scene_on_map(&NoPlugins, retail, map)
     }
 
-    pub(crate) fn load_with_registered_scenario_assets(
+    pub fn load_with_registered_scenario_assets(
         retail_dir: &Path,
         map_file_name: &str,
         seed: u32,

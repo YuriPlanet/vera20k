@@ -2336,7 +2336,7 @@ fn find_path_nearby_cell(
 /// No RNG, timer, destination or detach effect belongs to this function.
 /// A caller asking repeatedly for one Foot within one House threat passes
 /// a `memo` that answers the threat-weighted precheck's repeated searches.
-pub(crate) fn estimate_zone_cost(
+pub fn estimate_zone_cost(
     playfield_bounds: Option<PlayfieldBounds>,
     entities: &EntityStore,
     interner: &StringInterner,

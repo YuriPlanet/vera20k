@@ -1671,7 +1671,7 @@ impl ReplayRunner {
     /// explicitly supplied resources. Production replay execution goes
     /// through `run_runtime`, whose resources are bound in the `SimRuntime`.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn run_fixture(
+    pub fn run_fixture(
         sim: &mut Simulation,
         replay: &ReplayLog,
         rules: Option<&RuleSet>,

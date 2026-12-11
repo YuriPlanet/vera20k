@@ -492,7 +492,7 @@ impl Simulation {
     /// active-caller census. Commence is a fieldwise no-op on an empty queue,
     /// so the Ready read is skipped there (pure, result unused). Readiness is
     /// [`ready_to_commence_answer`].
-    pub(crate) fn mission_host_promote(&mut self, receiver: u64, now: u32, rules: &RuleSet) {
+    pub fn mission_host_promote(&mut self, receiver: u64, now: u32, rules: &RuleSet) {
         mission_host_promote(
             &self.substrate.occupancy,
             &mut self.substrate.entities,

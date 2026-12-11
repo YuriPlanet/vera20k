@@ -23,7 +23,7 @@ pub(crate) fn sites(
     scenario: &crate::headless_scenario::HeadlessScenario,
 ) -> Vec<((u16, u16), (u16, u16))> {
     let sim = scenario.sim();
-    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
     let navigation = sim.path_grid().unwrap();
     let in_playfield = |x: u16, y: u16| {
         (i32::from(x) - 3..=i32::from(x) + 13).all(|x| {
@@ -56,7 +56,7 @@ pub(crate) fn sites(
             && navigation
                 .cell(x, y)
                 .is_some_and(|cell| cell.ground_walkable)
-            && sim.substrate.occupancy.get(x, y).is_none()
+            && sim.test_parts().substrate.occupancy.get(x, y).is_none()
     };
     terrain
         .cells()
@@ -87,10 +87,10 @@ fn retail_v3_strike_flies_its_rocket_into_the_target() {
         let candidates = sites(&scenario);
         let owner = scenario
             .sim()
-            .session
+            .test_parts().session
             .current_house()
             .expect("launch house");
-        let owner_name = scenario.sim().interner.resolve(owner).to_owned();
+        let owner_name = scenario.sim().test_parts().interner.resolve(owner).to_owned();
         let runtime = &mut scenario.runtime;
         let rules = &runtime.resources.rules;
         let (tilt_frames, altitude) = (
@@ -114,9 +114,9 @@ fn retail_v3_strike_flies_its_rocket_into_the_target() {
             })
             .expect("Hills admits a V3 and a tank on open level ground");
         sim.resolve_type_handles(rules);
-        let strength = sim.substrate.entities.get(target).unwrap().health.current();
+        let strength = sim.test_parts_mut().substrate.entities.get(target).unwrap().health.current();
         let missile = sim
-            .substrate
+            .test_parts().substrate
             .entities
             .get(v3)
             .and_then(|e| e.spawn_manager())
@@ -135,7 +135,7 @@ fn retail_v3_strike_flies_its_rocket_into_the_target() {
             let commands = if frame == order_frame {
                 vec![CommandEnvelope::new(
                     owner,
-                    runtime.simulation.session.tick() + 1,
+                    runtime.simulation.test_parts().session.tick() + 1,
                     Command::Attack {
                         attacker_id: v3,
                         target_id: target,
@@ -150,12 +150,12 @@ fn retail_v3_strike_flies_its_rocket_into_the_target() {
             let sim = &runtime.simulation;
             for (&id, anim) in sim.anims() {
                 if seen_anims.insert(id) {
-                    anim_names.insert(sim.interner.resolve(anim.type_id()).to_owned());
+                    anim_names.insert(sim.test_parts().interner.resolve(anim.type_id()).to_owned());
                 }
             }
             // Detonate's UnInit leaves the frame's pending-delete flush.
             let Some(entity) = sim
-                .substrate
+                .test_parts().substrate
                 .entities
                 .get(missile)
                 .filter(|entity| entity.is_object_alive())
@@ -202,7 +202,7 @@ fn retail_v3_strike_flies_its_rocket_into_the_target() {
         let impact = impact.expect("the missile flew");
         let health = runtime
             .simulation
-            .substrate
+            .test_parts().substrate
             .entities
             .get(target)
             .map_or(0, |e| e.health.current());
@@ -295,7 +295,7 @@ fn retail_v3_strike_flies_its_rocket_into_the_target() {
             !crate::sim::cell_rect::cell_is_in_playfield_height_aware(
                 (i32::from(*rx), i32::from(*ry)),
                 sim.playfield_bounds(),
-                sim.map.resolved_terrain.as_ref(),
+                sim.test_parts().map.resolved_terrain.as_ref(),
             ),
             "the edge cell lies past the playfield: {moves:?}"
         );
@@ -328,7 +328,7 @@ fn naval_sites(
     distance: u16,
 ) -> Vec<((u16, u16), (u16, u16))> {
     let sim = scenario.sim();
-    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
     let navigation = sim.path_grid().unwrap();
     let in_playfield = |x: i32, y: i32| {
         crate::sim::world::sim_map_services::map_cell_in_bounds(
@@ -351,7 +351,7 @@ fn naval_sites(
                             && !cell.bridge_facts.has_structural_bridge()
                     })
             })
-        }) && sim.substrate.occupancy.get(x, y).is_none()
+        }) && sim.test_parts().substrate.occupancy.get(x, y).is_none()
     };
     let open_ground = |x: u16, y: u16| {
         (-3..=3).all(|d| in_playfield(i32::from(x) + d, i32::from(y) + d))
@@ -363,7 +363,7 @@ fn naval_sites(
             && navigation
                 .cell(x, y)
                 .is_some_and(|cell| cell.ground_walkable)
-            && sim.substrate.occupancy.get(x, y).is_none()
+            && sim.test_parts().substrate.occupancy.get(x, y).is_none()
     };
     terrain
         .cells()
@@ -404,10 +404,10 @@ fn retail_dreadnought_volleys_land_on_the_target_and_regenerate() {
     let candidates = naval_sites(&scenario, 15);
     let owner = scenario
         .sim()
-        .session
+        .test_parts().session
         .current_house()
         .expect("launch house");
-    let owner_name = scenario.sim().interner.resolve(owner).to_owned();
+    let owner_name = scenario.sim().test_parts().interner.resolve(owner).to_owned();
     let runtime = &mut scenario.runtime;
     let rules = &runtime.resources.rules;
     let regen_rate = rules.object("DRED").expect("[DRED]").spawn_regen_rate as u64;
@@ -426,8 +426,8 @@ fn retail_dreadnought_volleys_land_on_the_target_and_regenerate() {
         })
         .expect("Lost Lake admits a Dreadnought on open water and an MCV ashore");
     sim.resolve_type_handles(rules);
-    let strength = sim.substrate.entities.get(target).unwrap().health.current();
-    let dred_start = position_world_coord(&sim.substrate.entities.get(dred).unwrap().position);
+    let strength = sim.test_parts_mut().substrate.entities.get(target).unwrap().health.current();
+    let dred_start = position_world_coord(&sim.test_parts_mut().substrate.entities.get(dred).unwrap().position);
     // (launch frame, slot, missile), and each missile's detonation frame
     // and last location.
     let mut launches = Vec::new();
@@ -438,7 +438,7 @@ fn retail_dreadnought_volleys_land_on_the_target_and_regenerate() {
         let commands = if frame == 0 {
             vec![CommandEnvelope::new(
                 owner,
-                runtime.simulation.session.tick() + 1,
+                runtime.simulation.test_parts().session.tick() + 1,
                 Command::Attack {
                     attacker_id: dred,
                     target_id: target,
@@ -452,7 +452,7 @@ fn retail_dreadnought_volleys_land_on_the_target_and_regenerate() {
             .expect("advance production frame");
         let sim = &runtime.simulation;
         let slots = sim
-            .substrate
+            .test_parts().substrate
             .entities
             .get(dred)
             .and_then(|e| e.spawn_manager())
@@ -464,7 +464,7 @@ fn retail_dreadnought_volleys_land_on_the_target_and_regenerate() {
             .filter_map(|(slot, s)| Some((slot, s.spawn()?)))
         {
             let out = sim
-                .substrate
+                .test_parts().substrate
                 .entities
                 .get(missile)
                 .is_some_and(|e| !e.lifecycle.in_limbo());
@@ -475,7 +475,7 @@ fn retail_dreadnought_volleys_land_on_the_target_and_regenerate() {
         }
         for (&missile, last) in flying.iter_mut() {
             match sim
-                .substrate
+                .test_parts().substrate
                 .entities
                 .get(missile)
                 .filter(|e| e.is_object_alive())
@@ -488,7 +488,7 @@ fn retail_dreadnought_volleys_land_on_the_target_and_regenerate() {
         }
         flying.retain(|missile, _| !landed.contains_key(missile));
         let health = sim
-            .substrate
+            .test_parts().substrate
             .entities
             .get(target)
             .filter(|e| e.is_object_alive())
@@ -501,7 +501,7 @@ fn retail_dreadnought_volleys_land_on_the_target_and_regenerate() {
         }
     }
     let sim = &runtime.simulation;
-    let dred_end = position_world_coord(&sim.substrate.entities.get(dred).unwrap().position);
+    let dred_end = position_world_coord(&sim.test_parts().substrate.entities.get(dred).unwrap().position);
     println!(
         "DRED at {dred_cell:?}, SMCV at {target_cell:?}: launches {launches:?}, \
          landings {landed:?}, target health {health_log:?}, DRED moved {}",
@@ -568,8 +568,8 @@ fn retail_carrier_hornets_strike_reload_and_launch_again() {
     let mut scenario = crate::headless_scenario::load(&retail, "Lostlake.mmx", 0x0B21_D6E5)
         .expect("load retail Lost Lake through the production loader");
     let candidates = naval_sites(&scenario, 12);
-    let owner = scenario.sim().session.current_house().expect("order house");
-    let owner_name = scenario.sim().interner.resolve(owner).to_owned();
+    let owner = scenario.sim().test_parts().session.current_house().expect("order house");
+    let owner_name = scenario.sim().test_parts().interner.resolve(owner).to_owned();
     let runtime = &mut scenario.runtime;
     let rules = &runtime.resources.rules;
     let sim = &mut runtime.simulation;
@@ -587,7 +587,7 @@ fn retail_carrier_hornets_strike_reload_and_launch_again() {
         })
         .expect("Lost Lake admits a Carrier on open water and an MCV ashore");
     sim.resolve_type_handles(rules);
-    let strength = sim.substrate.entities.get(target).unwrap().health.current();
+    let strength = sim.test_parts_mut().substrate.entities.get(target).unwrap().health.current();
     // Each slot's states in order, and each bomb's Hornet and the speed
     // and heading it was first seen with.
     let mut states: Vec<Vec<SpawnSlotState>> = Vec::new();
@@ -603,7 +603,7 @@ fn retail_carrier_hornets_strike_reload_and_launch_again() {
         let commands = if frame == 0 {
             vec![CommandEnvelope::new(
                 owner,
-                runtime.simulation.session.tick() + 1,
+                runtime.simulation.test_parts().session.tick() + 1,
                 Command::Attack {
                     attacker_id: carrier,
                     target_id: target,
@@ -617,7 +617,7 @@ fn retail_carrier_hornets_strike_reload_and_launch_again() {
             .expect("advance production frame");
         let sim = &runtime.simulation;
         let slots = sim
-            .substrate
+            .test_parts().substrate
             .entities
             .get(carrier)
             .and_then(|e| e.spawn_manager())
@@ -634,7 +634,7 @@ fn retail_carrier_hornets_strike_reload_and_launch_again() {
             i32::from(target_cell.0) * 256 + 128,
             i32::from(target_cell.1) * 256 + 128,
         ];
-        for (&id, bomb) in sim.projectiles.iter() {
+        for (&id, bomb) in sim.test_parts().projectiles.iter() {
             if hornets.contains(&bomb.source_id()) && !bombs.contains_key(&id) {
                 let [x, y, z] = bomb.velocity().native().map(|v| f64::from_bits(v.bits()));
                 let toward = [goal[0] - bomb.position().x, goal[1] - bomb.position().y];
@@ -651,7 +651,7 @@ fn retail_carrier_hornets_strike_reload_and_launch_again() {
     }
     let sim = &runtime.simulation;
     let health = sim
-        .substrate
+        .test_parts().substrate
         .entities
         .get(target)
         .filter(|e| e.is_object_alive())
@@ -728,24 +728,24 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
             .expect("load retail Hills with a computer opponent");
     let owner = scenario
         .sim()
-        .session
+        .test_parts().session
         .current_house()
         .expect("launch house");
-    let owner_name = scenario.sim().interner.resolve(owner).to_owned();
+    let owner_name = scenario.sim().test_parts().interner.resolve(owner).to_owned();
     let enemy = scenario
         .sim()
-        .houses
+        .test_parts().houses
         .iter()
         .find(|(name, house)| **name != owner && !house.multiplay_passive())
         .map(|(name, _)| *name)
         .expect("the computer house");
-    let enemy_name = scenario.sim().interner.resolve(enemy).to_owned();
+    let enemy_name = scenario.sim().test_parts().interner.resolve(enemy).to_owned();
     // The computer deploys its MCV in the first frames, and its new
     // Construction Yard sends every ground Techno it owns to its base
     // (`UnitClass::Deploy` -> `HouseClass::MoveGroundForcesToBase` at
     // `0x00739926`), so the launcher arrives after it.
     let has_yard = |scenario: &crate::headless_scenario::HeadlessScenario| {
-        scenario.sim().substrate.entities.values().any(|entity| {
+        scenario.sim().test_parts().substrate.entities.values().any(|entity| {
             entity.owner() == enemy
                 && entity.category() == crate::map::entities::EntityCategory::Structure
         })
@@ -810,18 +810,18 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
         &mut crate::sim::world::FrameEffects::default(),
     )
     .expect("the V3 takes the tank as its target");
-    let now = sim.session.binary_frame();
+    let now = sim.test_parts_mut().session.binary_frame();
     let attack =
         crate::sim::mission::MissionId::from_known(crate::sim::mission::MissionType::Attack);
-    sim.substrate
+    sim.substrate_mut_for_test()
         .mission_assign_exact(v3, attack, now)
         .expect("the V3 takes Attack");
-    let _ = sim.substrate.mission_commence_exact(v3, now);
-    let strength = sim.substrate.entities.get(target).unwrap().health.current();
+    let _ = sim.substrate_mut_for_test().mission_commence_exact(v3, now);
+    let strength = sim.test_parts_mut().substrate.entities.get(target).unwrap().health.current();
     let target_z =
-        position_world_coord(&sim.substrate.entities.get(target).unwrap().position).z;
+        position_world_coord(&sim.test_parts_mut().substrate.entities.get(target).unwrap().position).z;
     let missile = sim
-        .substrate
+        .test_parts().substrate
         .entities
         .get(v3)
         .and_then(|e| e.spawn_manager())
@@ -847,21 +847,21 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
             .filter(|(id, _)| !seen_anims.contains(*id))
             .map(|(_, anim)| {
                 (
-                    sim.interner.resolve(anim.type_id()).to_ascii_uppercase(),
+                    sim.test_parts().interner.resolve(anim.type_id()).to_ascii_uppercase(),
                     anim.world_coord(),
                 )
             })
             .collect();
         seen_anims.extend(sim.anims().map(|(&id, _)| id));
         let slot = sim
-            .substrate
+            .test_parts().substrate
             .entities
             .get(v3)
             .and_then(|e| e.spawn_manager())
             .map(|m| m.slots()[0].clone())
             .expect("the V3's slot");
         assert_eq!(
-            sim.substrate.entities.get(target).unwrap().health.current(),
+            sim.test_parts().substrate.entities.get(target).unwrap().health.current(),
             strength,
             "the rocket never reaches the target"
         );
@@ -876,7 +876,7 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
             continue;
         }
         let Some(entity) = sim
-            .substrate
+            .test_parts().substrate
             .entities
             .get(missile)
             .filter(|entity| entity.is_object_alive())
@@ -887,7 +887,7 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
         };
         last_location = Some(position_world_coord(&entity.position));
         let targeted = flak.iter().any(|&id| {
-            sim.substrate.entities.get(id).is_some_and(|flak| {
+            sim.test_parts().substrate.entities.get(id).is_some_and(|flak| {
                 flak.attack_target.target()
                     == Some(crate::sim::combat::TargetKind::Entity(missile))
             })
@@ -911,7 +911,7 @@ fn retail_flak_tracks_shoot_down_a_v3_rocket_in_flight() {
             );
             assert!(
                 flak.iter().all(|&id| sim
-                    .substrate
+                    .test_parts().substrate
                     .entities
                     .get(id)
                     .is_none_or(|flak| flak.attack_target.target().is_none())),

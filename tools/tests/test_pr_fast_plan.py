@@ -481,21 +481,21 @@ class TestPrFastPlan(unittest.TestCase):
                 {
                     'vera20k-sim-pathfinding': ('sim-pathfinding',),
                     'vera20k-sim-bridge': ('sim-bridge',),
-                    'vera20k-sim': ('sim-bridge-sim', 'sim-pathfinding-sim'),
+                    'vera20k-sim-scenario-tests': ('sim-bridge-sim', 'sim-pathfinding-sim'),
                 },
             ),
             (
                 'src/sim/overlay_grid.rs',
                 {
                     'vera20k-sim-bridge': ('sim-bridge',),
-                    'vera20k-sim': ('sim-bridge-sim',),
+                    'vera20k-sim-scenario-tests': ('sim-bridge-sim',),
                 },
             ),
             (
                 'src/sim/bridge_state/mod.rs',
                 {
                     'vera20k-sim-bridge': ('sim-bridge',),
-                    'vera20k-sim': ('sim-bridge-sim',),
+                    'vera20k-sim-scenario-tests': ('sim-bridge-sim',),
                 },
             ),
             ('src/sim/base_plan_generation.rs', {'vera20k-sim': ('sim-a-b',)}),
@@ -506,7 +506,7 @@ class TestPrFastPlan(unittest.TestCase):
             ('src/headless_scenario/ext_module_tests/ext_modules_bot_tests.rs',
              {'vera20k-headless': ('sim-ext-modules',)}),
             ('src/sim/headless_scenario/mod.rs', {'vera20k-sim': ('scenario',)}),
-            ('src/sim/scenario_tests/world/ice_tests.rs', {'vera20k-sim': ('sim-headless-world',)}),
+            ('src/sim/scenario_tests/world/ice_tests.rs', {'vera20k-sim-scenario-tests': ('sim-headless-world',)}),
         )
         for path, expected in cases:
             with self.subTest(path=path):

@@ -99,7 +99,7 @@ pub(crate) use spawn::effect_anim_constructor;
 pub(crate) use spawn::pick_random_anim_type;
 pub(crate) use spawn::refresh_animated_tiberium_after_load;
 pub(crate) use spawn::scalar_delete_load_terrain_anims;
-pub(crate) use spawn::spawn_anim_at_world;
+pub use spawn::spawn_anim_at_world;
 pub(crate) use spawn::spawn_anim_at_world_with_constructor;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use spawn::spawn_anim_object;

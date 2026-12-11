@@ -191,18 +191,18 @@ fn gsi_04_06_simulation_detects_class_only_change_with_identical_pathgrid() {
     let terrain = terrain_from_zone_classes(1, 1, &[zone_class::GROUND], &[0]);
     let path_grid = PathGrid::from_resolved_terrain(&terrain);
     let mut sim = crate::sim::world::Simulation::new();
-    sim.map.resolved_terrain = Some(terrain);
-    rebuild_zone_grid(
-        sim.playfield_bounds(),
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.bridge_state.as_ref(),
-        sim.map.overlay_grid.as_ref(),
+    *sim.test_parts_mut().map.resolved_terrain = Some(terrain);
+    { let __h_0_playfield_bounds = sim.playfield_bounds(); let __tp = sim.test_parts_mut(); rebuild_zone_grid(
+        __h_0_playfield_bounds,
+        __tp.map.zone_grid,
+        __tp.map.path_grid,
+        __tp.map.resolved_terrain.as_ref(),
+        __tp.map.bridge_state.as_ref(),
+        __tp.map.overlay_grid.as_ref(),
         &path_grid,
-    );
+    ) };
     assert_ne!(
-        sim.map
+        sim.test_parts().map
             .zone_grid
             .as_ref()
             .unwrap()
@@ -212,23 +212,23 @@ fn gsi_04_06_simulation_detects_class_only_change_with_identical_pathgrid() {
         ZONE_INVALID
     );
 
-    sim.map
+    sim.test_parts_mut().map
         .resolved_terrain
         .as_mut()
         .unwrap()
         .cells_mut_for_test()[0]
         .zone_type = zone_class::CRUSHABLE;
-    rebuild_zone_grid(
-        sim.playfield_bounds(),
-        &mut sim.map.zone_grid,
-        &mut sim.map.path_grid,
-        sim.map.resolved_terrain.as_ref(),
-        sim.map.bridge_state.as_ref(),
-        sim.map.overlay_grid.as_ref(),
+    { let __h_0_playfield_bounds = sim.playfield_bounds(); let __tp = sim.test_parts_mut(); rebuild_zone_grid(
+        __h_0_playfield_bounds,
+        __tp.map.zone_grid,
+        __tp.map.path_grid,
+        __tp.map.resolved_terrain.as_ref(),
+        __tp.map.bridge_state.as_ref(),
+        __tp.map.overlay_grid.as_ref(),
         &path_grid,
-    );
+    ) };
 
-    let zones = sim.map.zone_grid.as_ref().unwrap();
+    let zones = sim.test_parts().map.zone_grid.as_ref().unwrap();
     assert_eq!(
         zones
             .map_for(MovementZone::Normal)

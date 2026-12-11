@@ -183,7 +183,7 @@ impl Position {
     /// PathGrid take the cell's level and slope from it. Otherwise (mapless
     /// fixtures) every lookup would be the Dummy cell, whose constructor ground is
     /// flat level 0. An unsupported slope leaves Z unchanged.
-    pub(crate) fn set_height(
+    pub fn set_height(
         &mut self,
         on_bridge: bool,
         height: i32,

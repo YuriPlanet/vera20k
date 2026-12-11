@@ -359,13 +359,13 @@ impl Simulation {
                 bridge_state_changed: false,
             };
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let observed_direct = match &visit {
             crate::sim::combat::world_fire::FireVisit::Direct { id, .. } => Some(*id),
             crate::sim::combat::world_fire::FireVisit::Building { id, .. } => Some(*id),
             _ => None,
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(id) = observed_direct {
             crate::sim::combat::receiver_fixture::observe_fire_visit(self, id, "entry");
         }
@@ -418,7 +418,7 @@ impl Simulation {
             fire_events,
         )
         .commit(self, rules, frame_effects);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(id) = observed_direct {
             crate::sim::combat::receiver_fixture::observe_fire_visit(self, id, "return");
         }

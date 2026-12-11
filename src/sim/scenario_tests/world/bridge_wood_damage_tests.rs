@@ -21,12 +21,12 @@ fn export(scene: &HeadlessScenario, phase: &str) {
     };
     let sim = scene.sim();
     let result = json!({
-        "phase":phase, "frame":sim.session.binary_frame(),
-        "navigation":navigation_snapshot(sim.map.zone_grid.as_ref(), sim.map.resolved_terrain.as_ref(), sim.map.bridge_state.as_ref(), sim.map.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, points()),
+        "phase":phase, "frame":sim.test_parts().session.binary_frame(),
+        "navigation":navigation_snapshot(sim.test_parts().map.zone_grid.as_ref(), sim.test_parts().map.resolved_terrain.as_ref(), sim.test_parts().map.bridge_state.as_ref(), sim.test_parts().map.overlay_grid.as_ref(), sim.test_parts().session.binary_frame(), sim.test_parts().session.tick(), phase, points()),
         "entities":sim.entities().values().filter(|e|
             (111..=120).contains(&e.position.rx()) && (51..=67).contains(&e.position.ry())
         ).map(|e| json!({"type":sim.resolve(e.type_ref()),"entity":e})).collect::<Vec<_>>(),
-        "rng":{"main":sim.main_rng,"scenario":sim.scenario_rng,"mapgen":sim.mapgen_rng},
+        "rng":{"main":sim.test_parts().main_rng,"scenario":sim.test_parts().scenario_rng,"mapgen":sim.test_parts().mapgen_rng},
     });
     let path = std::path::PathBuf::from(root).with_extension(format!("{phase}.json"));
     serde_json::to_writer_pretty(std::fs::File::create(path).unwrap(), &result).unwrap();
@@ -34,7 +34,7 @@ fn export(scene: &HeadlessScenario, phase: &str) {
 
 fn assert_ground_surface(scene: &HeadlessScenario, collapsed: bool) {
     let sim = scene.sim();
-    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
     for y in 58..=60 {
         for x in 114..=116 {
             let cell = terrain.cell(x, y).unwrap();
@@ -48,7 +48,7 @@ fn assert_ground_surface(scene: &HeadlessScenario, collapsed: bool) {
             assert_eq!(cell.bridge_facts.raw_flags, 0);
             assert!(!cell.bridge_facts.has_structural_bridge());
             assert!(
-                !sim.map.path_grid.as_ref().unwrap().is_walkable_on_layer(
+                !sim.test_parts().map.path_grid.as_ref().unwrap().is_walkable_on_layer(
                     x,
                     y,
                     crate::sim::movement::locomotor::MovementLayer::Bridge
@@ -69,7 +69,7 @@ fn assert_ground_surface(scene: &HeadlessScenario, collapsed: bool) {
 #[ignore = "requires physical Shrapnel and retail SNOW assets"]
 fn retail_wood_damage_repair_and_restore_publish_navigation() {
     let mut scene = load_shrapnel();
-    let pristine = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
+    let pristine = scene.sim().test_parts().map.resolved_terrain.as_ref().unwrap().clone();
     export(&scene, "loaded");
     repair_shrapnel_wood(&mut scene);
     assert_ground_surface(&scene, false);
@@ -94,7 +94,7 @@ fn retail_wood_damage_repair_and_restore_publish_navigation() {
             );
             let actual = scene
                 .sim()
-                .map
+                .test_parts().map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -111,7 +111,7 @@ fn retail_wood_damage_repair_and_restore_publish_navigation() {
             assert_eq!(
                 scene
                     .sim()
-                    .map
+                    .test_parts().map
                     .overlay_grid
                     .as_ref()
                     .unwrap()
@@ -179,7 +179,7 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
     repair_shrapnel_wood(&mut scene);
     export(&scene, "attack_healthy");
     let runtime = &mut scene.runtime;
-    let owner = runtime.simulation.session.current_house().unwrap();
+    let owner = runtime.simulation.test_parts().session.current_house().unwrap();
     let owner_name = runtime.simulation.resolve(owner).to_owned();
     let tank = runtime
         .simulation
@@ -196,7 +196,7 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
     export(&scene, "attack_before_command");
     let command = CommandEnvelope::new(
         owner,
-        scene.sim().session.tick() + 1,
+        scene.sim().test_parts().session.tick() + 1,
         Command::ForceAttackCell {
             attacker_id: tank,
             target_rx: 115,
@@ -215,7 +215,7 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
     export(&scene, "attack_command_applied");
     let mut prior = scene
         .sim()
-        .map
+        .test_parts().map
         .overlay_grid
         .as_ref()
         .unwrap()
@@ -225,7 +225,7 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
     let mut transitions = Vec::new();
     let mut collapsed = false;
     for _ in 0..18_000 {
-        let logic_frame = scene.sim().session.binary_frame();
+        let logic_frame = scene.sim().test_parts().session.binary_frame();
         let output = scene
             .runtime
             .advance_frame(
@@ -242,11 +242,11 @@ fn retail_wood_force_fire_collapses_then_engineer_rebuilds() {
         {
             shots.push(json!({"completed_logic_frame":logic_frame,"shot":format!("{shot:?}"),
                 "actor":scene.sim().entities().get(tank),
-                "rng":{"main":scene.sim().main_rng,"scenario":scene.sim().scenario_rng,"mapgen":scene.sim().mapgen_rng}}));
+                "rng":{"main":scene.sim().test_parts().main_rng,"scenario":scene.sim().test_parts().scenario_rng,"mapgen":scene.sim().test_parts().mapgen_rng}}));
         }
         let overlay = scene
             .sim()
-            .map
+            .test_parts().map
             .overlay_grid
             .as_ref()
             .unwrap()

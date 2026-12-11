@@ -14,7 +14,7 @@ use crate::sim::world::sim_state_access::retain_process_state_for_load;
 use crate::sim::world::techno_ai::batch_target_scans;
 use serde_json::{Value, json};
 
-pub(crate) fn navigation_snapshot(
+pub fn navigation_snapshot(
     zone_grid: Option<&ZoneGrid>,
     resolved_terrain: Option<&crate::map::resolved_terrain::ResolvedTerrainGrid>,
     bridge_state: Option<&BridgeRuntimeState>,
@@ -105,7 +105,7 @@ pub(crate) fn navigation_snapshot(
     })
 }
 
-pub(crate) fn restored_retail(
+pub fn restored_retail(
     scenario: &HeadlessScenario,
     pristine: &crate::map::resolved_terrain::ResolvedTerrainGrid,
     bytes: &[u8],
@@ -158,7 +158,7 @@ pub(crate) fn restored_retail(
     restored
 }
 
-pub(crate) fn save_scene(scene: &HeadlessScenario, name: &str) -> Vec<u8> {
+pub fn save_scene(scene: &HeadlessScenario, name: &str) -> Vec<u8> {
     crate::sim::snapshot::GameSnapshot::save_validated(
         scene.sim(),
         scene.map.ini.content_hash(),
@@ -396,19 +396,19 @@ pub fn visit_starting_mtnk_concrete_attack(
     );
 }
 
-pub(crate) fn load_anytown_concrete() -> HeadlessScenario {
+pub fn load_anytown_concrete() -> HeadlessScenario {
     let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
     let map = std::env::var("VERA20K_ANYTOWN_MAP").unwrap_or_else(|_| "XMP03T4.MAP".to_owned());
     super::driverless::load(&retail, &map, 0).unwrap()
 }
 
-pub(crate) fn load_anytown_concrete_from_path(path: &std::path::Path) -> HeadlessScenario {
+pub fn load_anytown_concrete_from_path(path: &std::path::Path) -> HeadlessScenario {
     let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
     let map = path.to_string_lossy();
     super::driverless::load(&retail, &map, 0).unwrap()
 }
 
-pub(crate) fn retail_anytown_map_bytes() -> Vec<u8> {
+pub fn retail_anytown_map_bytes() -> Vec<u8> {
     use crate::assets::asset_manager::{AssetManager, MediaArchiveMode};
 
     let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
@@ -426,17 +426,17 @@ pub(crate) fn retail_anytown_map_bytes() -> Vec<u8> {
         .unwrap()
 }
 
-pub(crate) fn load_shrapnel() -> HeadlessScenario {
+pub fn load_shrapnel() -> HeadlessScenario {
     let retail = std::path::PathBuf::from(std::env::var_os("RA2_DIR").unwrap());
     let map = std::env::var("VERA20K_SHRAPNEL_MAP").unwrap_or_else(|_| "XShrapnel.MAP".to_owned());
     super::driverless::load(&retail, &map, 0x0B21_D6E5).unwrap()
 }
 
-pub(crate) fn damage_anytown_concrete(scene: &mut HeadlessScenario) -> bool {
+pub fn damage_anytown_concrete(scene: &mut HeadlessScenario) -> bool {
     damage_bridge(scene, (87, 54), 416, 1501, "AP")
 }
 
-pub(crate) fn damage_shrapnel_wood(scene: &mut HeadlessScenario) -> bool {
+pub fn damage_shrapnel_wood(scene: &mut HeadlessScenario) -> bool {
     damage_bridge(scene, (115, 59), 208, 1501, "AP")
 }
 
@@ -632,7 +632,7 @@ pub fn visit_anytown_concrete_stages_with_repair_orders(
     visit("repaired", &mut scene);
 }
 
-pub(crate) fn repair_anytown_concrete(scene: &mut HeadlessScenario) {
+pub fn repair_anytown_concrete(scene: &mut HeadlessScenario) {
     repair_anytown_concrete_with_orders(scene, &mut ordinary_repair_orders);
 }
 
@@ -649,7 +649,7 @@ fn repair_anytown_concrete_with_orders(
     assert_repaired_ground_row(scene, 86..=88, 54, 214..=217);
 }
 
-pub(crate) fn repair_shrapnel_wood(scene: &mut HeadlessScenario) {
+pub fn repair_shrapnel_wood(scene: &mut HeadlessScenario) {
     repair_shrapnel_wood_with_orders(scene, &mut ordinary_repair_orders);
 }
 
@@ -826,7 +826,7 @@ fn assert_repaired_ground_row(
     }
 }
 
-pub(crate) fn assert_navigation_fields_equal(actual: &Value, expected: &Value, phase: &str) {
+pub fn assert_navigation_fields_equal(actual: &Value, expected: &Value, phase: &str) {
     let mismatched: Vec<_> = expected
         .as_object()
         .unwrap()
@@ -839,7 +839,7 @@ pub(crate) fn assert_navigation_fields_equal(actual: &Value, expected: &Value, p
     );
 }
 
-pub(crate) fn rebuilt_graphs(sim: &Simulation) -> Value {
+pub fn rebuilt_graphs(sim: &Simulation) -> Value {
     navigation_snapshot(
         sim.map.zone_grid.as_ref(),
         sim.map.resolved_terrain.as_ref(),
@@ -853,7 +853,7 @@ pub(crate) fn rebuilt_graphs(sim: &Simulation) -> Value {
         .take()
 }
 
-pub(crate) fn navigation_authority(
+pub fn navigation_authority(
     sim: &Simulation,
     points: impl IntoIterator<Item = (u16, u16)>,
 ) -> Value {

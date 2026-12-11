@@ -6,7 +6,7 @@ use crate::map::cell_index::NativeCellIdentity as Cell;
 use crate::map::resolved_terrain::NativeCellQuery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum InfantryEntryClass {
+pub enum InfantryEntryClass {
     Clear,
     SoftOther,
     Obstructed6,

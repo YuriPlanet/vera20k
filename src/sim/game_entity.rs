@@ -3931,6 +3931,13 @@ impl GameEntity {
     ) {
         self.flight_attitude.approach(distance, slowdown, angle);
     }
+
+    pub fn install_infantry_for_test(
+        &mut self,
+        infantry: Option<crate::sim::infantry::InfantryRuntime>,
+    ) {
+        self.infantry = infantry;
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -3939,8 +3946,53 @@ impl BuildingPart {
         self.pending_c4_detonation
     }
 
+    pub fn building_powered_center_for_test(&self) -> crate::sim::powered_unit::PoweredCenter {
+        self.building_powered_center
+    }
+
     /// A closed gate, as a gate building's construction leaves it.
     pub fn install_gate_for_test(&mut self) {
         self.building_gate = Some(Default::default());
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Seldom {
+    pub fn drop_credit_for_test(&self) -> &crate::sim::locomotor_lift::DropCredit {
+        &self.drop_credit
+    }
+
+    pub fn drop_credit_mut_for_test(&mut self) -> &mut crate::sim::locomotor_lift::DropCredit {
+        &mut self.drop_credit
+    }
+
+    pub fn sight_refresh_timers_for_test(&self) -> &crate::sim::vision::SightRefreshTimers {
+        &self.sight_refresh_timers
+    }
+
+    pub fn sight_refresh_timers_mut_for_test(
+        &mut self,
+    ) -> &mut crate::sim::vision::SightRefreshTimers {
+        &mut self.sight_refresh_timers
+    }
+
+    pub fn ai_sell_repair_for_test(&self) -> &crate::sim::production::AiSellRepair {
+        &self.ai_sell_repair
+    }
+
+    pub fn weapon_burst_for_test(&self) -> &crate::sim::combat::burst::WeaponBurst {
+        &self.weapon_burst
+    }
+
+    pub fn weapon_burst_mut_for_test(&mut self) -> &mut crate::sim::combat::burst::WeaponBurst {
+        &mut self.weapon_burst
+    }
+
+    pub fn sight_for_test(&self) -> &crate::sim::vision::SightFacts {
+        &self.sight
+    }
+
+    pub fn sight_mut_for_test(&mut self) -> &mut crate::sim::vision::SightFacts {
+        &mut self.sight
     }
 }

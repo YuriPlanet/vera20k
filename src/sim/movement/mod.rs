@@ -190,8 +190,8 @@ pub(crate) use foot_approach::owns_foot_approach;
 pub use foot_coordinate::foot_current_coordinate;
 pub use foot_coordinate::foot_navigation_coordinate;
 pub(crate) use foot_coordinate::foot_should_be_on_bridge;
-#[cfg(test)]
-pub(crate) use foot_path::estimate_zone_cost;
+#[cfg(any(test, feature = "test-support"))]
+pub use foot_path::estimate_zone_cost;
 pub(crate) use foot_path::estimate_zone_cost_in_query;
 #[cfg(test)]
 pub(crate) use foot_path::find_path_goal_for_answer;

@@ -222,9 +222,9 @@ pub(super) fn compute_pre_move_batch_with_slots(
     let serial_scan = serial_passive_scan();
     let counted_recover = super::steady_ai::counted_recover();
     let target_check = super::steady_ai::planned_target_check();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let observe_fire_visit = crate::sim::combat::receiver_fixture::is_observing_fire_visit();
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let observe_fire_visit = false;
     #[cfg(test)]
     let approach_oracle_active = crate::sim::movement::approach_oracle_seam::has_approach_returns();

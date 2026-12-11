@@ -19,11 +19,11 @@ fn retail_arena() -> Option<(Simulation, RuleSet, PathGrid)> {
     let mut sim = Simulation::new();
     let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
     let owner = sim.intern("Americans");
-    sim.houses
+    sim.test_parts_mut().houses
         .register(crate::sim::house_state::HouseState::new(
             owner, 0, None, true, 0, 10,
         ));
-    sim.session.set_current_house_for_test(Some(owner));
+    sim.test_parts_mut().session.set_current_house_for_test(Some(owner));
     Some((sim, rules, grid))
 }
 
@@ -36,8 +36,8 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
     };
     let mut sim = crate::sim::arena_fixture::rival_arena_with_size(&rules, 17, 128);
     let owner = sim.intern("Americans");
-    sim.session.set_current_house_for_test(Some(owner));
-    sim.session
+    sim.test_parts_mut().session.set_current_house_for_test(Some(owner));
+    sim.test_parts_mut().session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
     sim.set_playfield_bounds_for_test(Some(crate::sim::cell_rect::PlayfieldBounds {
         base: 64,
@@ -52,14 +52,14 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
         sim.spawn_object(kind, house, cell.0, cell.1, 0, &rules)
             .expect("stock power plants keep both skirmish houses alive");
     }
-    let grid = sim.map.path_grid.clone();
+    let grid = sim.test_parts_mut().map.path_grid.clone();
     sim.advance_tick(&[], Some(&rules), grid.as_deref(), None, 33);
     let plane = sim
         .spawn_object("ORCA", "Americans", 50, 64, 0, &rules)
         .expect("a stock Harrier on open ground");
     let mut commands = vec![CommandEnvelope::new(
         owner,
-        sim.session.tick(),
+        sim.test_parts().session.tick(),
         Command::Move {
             entity_id: plane,
             target_rx: 100,
@@ -72,20 +72,20 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
     let mut repaired_ground_edge = false;
     for _ in 0..1200 {
         let entity = sim.entities().get(plane).expect("the Harrier stays alive");
-        let timer = entity.seldom.sight_refresh_timers.timer(owner);
+        let timer = entity.seldom.sight_refresh_timers_for_test().timer(owner);
         let height = crate::sim::movement::air_movement::current_fly_height(
             entity,
-            sim.map.resolved_terrain.as_ref(),
+            sim.test_parts().map.resolved_terrain.as_ref(),
         );
         let before_ground = {
-            let view = &sim.fog.by_owner_mut_for_test()[&owner];
+            let view = &sim.test_parts_mut().fog.by_owner_mut_for_test()[&owner];
             (0..128u16)
                 .flat_map(|y| {
                     (0..128u16).map(move |x| view.map_cell_edge_cache_for_test((x, y)).0[0])
                 })
                 .collect::<Vec<_>>()
         };
-        let grid = sim.map.path_grid.clone();
+        let grid = sim.test_parts_mut().map.path_grid.clone();
         let ((), trace) = trace_reveal_calls(|| {
             sim.advance_tick(&commands, Some(&rules), grid.as_deref(), None, 33);
         });
@@ -95,14 +95,14 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
             .get(plane)
             .unwrap()
             .seldom
-            .sight_refresh_timers
+            .sight_refresh_timers_for_test()
             .timer(owner)
             == timer
         {
             continue;
         }
         assert!(height > 0, "the periodic high-flight refresh ran");
-        let radius = sim.fog.source_sight(plane, owner).unwrap().radius;
+        let radius = sim.test_parts_mut().fog.source_sight(plane, owner).unwrap().radius;
         assert_eq!(radius, 8, "stock Harrier sight at this flight level");
         let inner = if previous_height == height { 5 } else { 0 };
         previous_height = height;
@@ -133,7 +133,7 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
                 .get(plane)
                 .unwrap()
                 .seldom
-                .sight_refresh_timers
+                .sight_refresh_timers_for_test()
                 .clone();
             let bytes =
                 crate::sim::snapshot::GameSnapshot::save(&sim, 0, 0, "foot-flight-height", 0);
@@ -146,8 +146,8 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
                     .get(plane)
                     .unwrap()
                     .seldom
-                    .sight_refresh_timers,
-                retained
+                    .sight_refresh_timers_for_test(),
+                &retained
             );
             saved_at_cruise = true;
         } else if saved_at_cruise && inner == 5 {
@@ -164,8 +164,8 @@ fn retail_harrier_flight_refreshes_sight_edges_and_retains_height_across_save() 
 
 /// The cell source `id`'s own sight was last revealed around.
 fn sight_origin(sim: &Simulation, id: u64) -> (u16, u16) {
-    let owner = sim.substrate.entities.get(id).unwrap().owner();
-    let admission = &sim.fog.sight_admissions_for_test()[&(id, owner)];
+    let owner = sim.test_parts().substrate.entities.get(id).unwrap().owner();
+    let admission = &sim.test_parts().fog.sight_admissions_for_test()[&(id, owner)];
     (admission.origin.0, admission.origin.1)
 }
 
@@ -181,10 +181,10 @@ fn a_movers_sight_moves_at_each_cell_arrival() {
         let id = sim
             .spawn_object(kind, "Americans", 10, 10, 0, &rules)
             .unwrap();
-        let owner = sim.substrate.entities.get(id).unwrap().owner();
+        let owner = sim.test_parts_mut().substrate.entities.get(id).unwrap().owner();
         let order = CommandEnvelope::new(
             owner,
-            sim.session.tick() + 1,
+            sim.test_parts().session.tick() + 1,
             Command::Move {
                 entity_id: id,
                 target_rx: 13,
@@ -196,14 +196,14 @@ fn a_movers_sight_moves_at_each_cell_arrival() {
         let mut trailed = false;
         for _ in 0..400 {
             let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
-            let entity = sim.substrate.entities.get(id).unwrap();
+            let entity = sim.test_parts().substrate.entities.get(id).unwrap();
             let origin = sight_origin(&sim, id);
             trailed |= origin != (entity.position.rx(), entity.position.ry());
             if origins.last() != Some(&origin) {
                 origins.push(origin);
             }
         }
-        let entity = sim.substrate.entities.get(id).unwrap();
+        let entity = sim.test_parts().substrate.entities.get(id).unwrap();
         assert_eq!(
             (entity.position.rx(), entity.position.ry()),
             (13, 10),
@@ -231,21 +231,21 @@ fn exact_zero_sight_gate_differs_from_empty_walk_and_override() {
     .unwrap();
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-    sim.fog = vision::FogState::new(32, 32);
+    *sim.test_parts_mut().fog = vision::FogState::new(32, 32);
     let owner = sim.intern("Americans");
-    sim.houses
+    sim.test_parts_mut().houses
         .register(crate::sim::house_state::HouseState::new(
             owner, 0, None, true, 0, 10,
         ));
     let zero = sim
         .spawn_object("ZERO", "Americans", 16, 16, 0, &rules)
         .unwrap();
-    assert!(!sim.fog.sight_is_latched(zero, owner));
-    assert!(!sim.fog.is_cell_revealed(owner, 16, 16));
+    assert!(!sim.test_parts_mut().fog.sight_is_latched(zero, owner));
+    assert!(!sim.test_parts_mut().fog.is_cell_revealed(owner, 16, 16));
     let negative = sim
         .spawn_object("NEGATIVE", "Americans", 24, 24, 0, &rules)
         .unwrap();
-    let admission = &sim.fog.sight_admissions_for_test()[&(negative, owner)];
+    let admission = &sim.test_parts().fog.sight_admissions_for_test()[&(negative, owner)];
     assert!(admission.latched);
     assert_eq!(admission.radius, -1);
     assert!(admission.cells.is_empty());
@@ -255,40 +255,40 @@ fn exact_zero_sight_gate_differs_from_empty_walk_and_override() {
         3,
         &mut crate::sim::world::FrameEffects::default(),
     );
-    assert!(sim.fog.sight_is_latched(zero, owner));
+    assert!(sim.test_parts().fog.sight_is_latched(zero, owner));
     assert_eq!(
-        sim.fog.sight_admissions_for_test()[&(zero, owner)].radius,
+        sim.test_parts().fog.sight_admissions_for_test()[&(zero, owner)].radius,
         3
     );
-    assert!(sim.fog.is_cell_revealed(owner, 16, 16));
-    let held = sim.fog.sight_admissions_for_test()[&(zero, owner)].clone();
+    assert!(sim.test_parts().fog.is_cell_revealed(owner, 16, 16));
+    let held = sim.test_parts().fog.sight_admissions_for_test()[&(zero, owner)].clone();
     let config = sight_reveal_config(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
-        &sim.houses,
+        &sim.test_parts().houses,
         &rules,
     );
-    refresh_sight_sources(
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &mut sim.substrate.discovery_follow_ups,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &sim.house_alliances,
-        &mut sim.houses,
-        &mut sim.reveal_viewers,
-        &sim.map.path_grid,
-        sim.map.resolved_terrain.as_ref(),
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+    { let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_mut(); refresh_sight_sources(
+        __h_0_object_placement_scope_depth,
+        &*__tp.substrate.occupancy,
+        __tp.substrate.entities,
+        __tp.substrate.discovery_follow_ups,
+        &*__tp.interner,
+        &*__tp.session,
+        __tp.fog,
+        &*__tp.house_alliances,
+        __tp.houses,
+        __tp.reveal_viewers,
+        &*__tp.map.path_grid,
+        __tp.map.resolved_terrain.as_ref(),
+        __tp.dirty_cells,
+        __tp.power_states,
+        &*__tp.trigger_runtime,
         &config,
         &rules,
-    );
+    ) };
     assert_eq!(
-        sim.fog.sight_admissions_for_test()[&(zero, owner)],
+        sim.test_parts().fog.sight_admissions_for_test()[&(zero, owner)],
         held,
         "rawSight0 override remains active across projection frames"
     );
@@ -385,15 +385,15 @@ fn assert_retail_goldst_initial_amcv(sim: &Simulation) -> (u64, Vec<(u16, u16)>)
     let history = &corpus["histories"][0];
     assert_eq!(history["name"], "initial_amcv");
     assert_eq!(
-        sim.session.tick(),
+        sim.test_parts().session.tick(),
         0,
         "no Logic frame supplies initial knowledge"
     );
-    assert!(sim.session.game_options().shroud);
-    assert!(!sim.session.game_options().fog_of_war);
-    let owner = sim.session.current_house().expect("normal local player");
-    assert_eq!(sim.interner.resolve(owner), "VERA-OBSERVER");
-    let amcv = sim.interner.get("AMCV").expect("retail AMCV type");
+    assert!(sim.test_parts().session.game_options().shroud);
+    assert!(!sim.test_parts().session.game_options().fog_of_war);
+    let owner = sim.test_parts().session.current_house().expect("normal local player");
+    assert_eq!(sim.test_parts().interner.resolve(owner), "VERA-OBSERVER");
+    let amcv = sim.test_parts().interner.get("AMCV").expect("retail AMCV type");
     let sources: Vec<_> = sim
         .entities()
         .iter_sorted()
@@ -415,11 +415,11 @@ fn assert_retail_goldst_initial_amcv(sim: &Simulation) -> (u64, Vec<(u16, u16)>)
     );
     let location = crate::sim::movement::ground_pose::object_location(
         source,
-        sim.map.resolved_terrain.as_ref(),
+        sim.test_parts().map.resolved_terrain.as_ref(),
     );
     let expected = &history["source_states"]["cache_and_rng"]["after_unlimbo"];
     assert_eq!(json!([location.x, location.y, location.z]), expected["xyz"]);
-    let cache = &sim.fog.sight_admissions_for_test()[&(id, owner)];
+    let cache = &sim.test_parts().fog.sight_admissions_for_test()[&(id, owner)];
     assert_eq!(
         u64::from(cache.latched),
         expected["latch"].as_u64().unwrap()
@@ -438,7 +438,7 @@ fn assert_retail_goldst_initial_amcv(sim: &Simulation) -> (u64, Vec<(u16, u16)>)
         i64::from(cache.origin.2),
         expected["xyz"][2].as_i64().unwrap()
     );
-    let view = &sim.fog.by_owner()[&owner];
+    let view = &sim.test_parts().fog.by_owner()[&owner];
     let rows = history["before_draw_cells"].as_array().unwrap();
     assert_eq!(rows.len(), 8);
     let mut witnesses = Vec::with_capacity(rows.len());
@@ -448,7 +448,7 @@ fn assert_retail_goldst_initial_amcv(sim: &Simulation) -> (u64, Vec<(u16, u16)>)
             row["cell"][1].as_u64().unwrap() as u16,
         );
         witnesses.push(cell);
-        let index = usize::from(cell.1) * usize::from(sim.fog.width()) + usize::from(cell.0);
+        let index = usize::from(cell.1) * usize::from(sim.test_parts().fog.width()) + usize::from(cell.0);
         let state = view.shroud_knowledge_raw()[index];
         let (frames, flags) = view.map_cell_edge_cache_for_test(cell);
         assert_eq!(json!(frames), row["cache"], "edge cache at {cell:?}");
@@ -485,7 +485,7 @@ fn assert_retail_goldst_initial_amcv(sim: &Simulation) -> (u64, Vec<(u16, u16)>)
         );
         assert_eq!(
             u64::from(
-                sim.map
+                sim.test_parts().map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
@@ -558,12 +558,12 @@ fn retail_goldst_amcv_sight_follows_arrivals_then_survives_stop() {
         assert!(!source.lifecycle.in_limbo());
         assert!(source.in_playfield());
         assert_eq!(source.owner(), owner);
-        let admission = sim.fog.sight_admissions_for_test()[&(id, owner)].clone();
+        let admission = sim.test_parts().fog.sight_admissions_for_test()[&(id, owner)].clone();
         assert!(admission.latched);
         assert_eq!(admission.owner, owner);
         assert!(!admission.cells.is_empty());
         let local_sources: Vec<_> = sim
-            .fog
+            .test_parts().fog
             .sight_admissions_for_test()
             .iter()
             .filter(|&(&(_, viewer), admission)| viewer == owner && admission.latched)
@@ -571,13 +571,13 @@ fn retail_goldst_amcv_sight_follows_arrivals_then_survives_stop() {
             .collect();
         assert_eq!(local_sources, [id], "one ordinary local sustained source");
         assert!(
-            sim.fog
+            sim.test_parts().fog
                 .alternate_sight_admissions_for_test()
                 .keys()
                 .all(|&(_, viewer)| viewer != owner),
             "this control has no alternate local sight source"
         );
-        let view = &sim.fog.by_owner()[&owner];
+        let view = &sim.test_parts().fog.by_owner()[&owner];
         // The normal frame already validates the whole derived source
         // index. Keep this integration observation on named Cell controls.
         let cells = selected
@@ -585,13 +585,13 @@ fn retail_goldst_amcv_sight_follows_arrivals_then_survives_stop() {
             .copied()
             .map(|cell| {
                 let index =
-                    usize::from(cell.1) * usize::from(sim.fog.width()) + usize::from(cell.0);
+                    usize::from(cell.1) * usize::from(sim.test_parts().fog.width()) + usize::from(cell.0);
                 let state = view.shroud_knowledge_raw()[index];
                 assert_eq!(
                     state.local_sources(),
                     u32::from(admission.cells.contains(&cell)),
                     "tick{}: retained source index at{cell:?}",
-                    sim.session.tick(),
+                    sim.test_parts().session.tick(),
                 );
                 assert_eq!(state.allied_sources(), 0, "no allied source at{cell:?}");
                 if state.local_sources() == 1 {
@@ -618,8 +618,8 @@ fn retail_goldst_amcv_sight_follows_arrivals_then_survives_stop() {
             .collect();
         let loco = source.locomotor.as_ref().expect("retail AMCV Drive");
         Observation {
-            tick: sim.session.tick(),
-            xyz: object_location(source, sim.map.resolved_terrain.as_ref()),
+            tick: sim.test_parts().session.tick(),
+            xyz: object_location(source, sim.test_parts().map.resolved_terrain.as_ref()),
             physical_cell: (source.position.rx(), source.position.ry()),
             admission,
             head: loco.track_head(TrackFamily::Drive),
@@ -631,8 +631,8 @@ fn retail_goldst_amcv_sight_follows_arrivals_then_survives_stop() {
     }
 
     let (mut scene, id, mut selected) = retail_goldst_scenario_checked_after_unlimbo();
-    let owner = scene.sim().session.current_house().unwrap();
-    let cache = &scene.sim().fog.sight_admissions_for_test()[&(id, owner)];
+    let owner = scene.sim().test_parts().session.current_house().unwrap();
+    let cache = &scene.sim().test_parts().fog.sight_admissions_for_test()[&(id, owner)];
     let left = *cache.cells.iter().min().unwrap();
     let right = *cache.cells.iter().max().unwrap();
     // Probe two departure/entry fringes around the loaded footprint. These
@@ -657,7 +657,7 @@ fn retail_goldst_amcv_sight_follows_arrivals_then_survives_stop() {
     let z = initial.xyz.z;
     let order = CommandEnvelope::new(
         owner,
-        scene.sim().session.tick() + 1,
+        scene.sim().test_parts().session.tick() + 1,
         Command::Move {
             entity_id: id,
             target_rx: 111,
@@ -928,14 +928,14 @@ fn retail_goldst_amcv_sight_follows_arrivals_then_survives_stop() {
     );
     let stop = CommandEnvelope::new(
         owner,
-        scene.sim().session.tick() + 1,
+        scene.sim().test_parts().session.tick() + 1,
         Command::Stop { entity_id: id },
     );
-    let until_boundary = (120 - scene.sim().session.binary_frame() % 120) % 120;
+    let until_boundary = (120 - scene.sim().test_parts().session.binary_frame() % 120) % 120;
     let idle_frames = (until_boundary + 2).max(8);
     let mut crossed_boundary = false;
     for idle in 0..idle_frames {
-        let binary_frame = scene.sim().session.binary_frame();
+        let binary_frame = scene.sim().test_parts().session.binary_frame();
         crossed_boundary |= binary_frame % 120 == 0;
         let commands = if idle == 0 {
             std::slice::from_ref(&stop)
@@ -1005,8 +1005,8 @@ fn retail_goldst_uncached_reveal_border_matches_native_admission_and_transport()
         let runtime = &mut scenario.runtime;
         let rules = &runtime.resources.rules;
         let sim = &mut runtime.simulation;
-        let local = sim.session.current_house().unwrap();
-        let amcv = sim.interner.get("AMCV").unwrap();
+        let local = sim.test_parts().session.current_house().unwrap();
+        let amcv = sim.test_parts().interner.get("AMCV").unwrap();
         let id = sim
             .entities()
             .iter_sorted()
@@ -1015,14 +1015,14 @@ fn retail_goldst_uncached_reveal_border_matches_native_admission_and_transport()
             })
             .unwrap();
         let foreign = sim
-            .houses
+            .test_parts().houses
             .order()
             .iter()
             .copied()
             .find(|owner| *owner != local)
             .unwrap();
         let cache_value = |sim: &Simulation| {
-            let cache = &sim.fog.sight_admissions_for_test()[&(id, local)];
+            let cache = &sim.test_parts().fog.sight_admissions_for_test()[&(id, local)];
             let xyz = DriveCoord::cell(cache.origin.0, cache.origin.1, cache.origin.2);
             json!({"latch": u8::from(cache.latched), "xyz": [xyz.x, xyz.y, xyz.z], "radius": cache.radius})
         };
@@ -1044,7 +1044,7 @@ fn retail_goldst_uncached_reveal_border_matches_native_admission_and_transport()
         assert_eq!(input["entry"], "0070ADC0");
         assert_eq!(input["args"], json!([0, 0]));
         let xyz = input["source_xyz"].as_array().unwrap();
-        let entity = sim.substrate.entities.get_mut(id).unwrap();
+        let entity = sim.test_parts_mut().substrate.entities.get_mut(id).unwrap();
         entity.position.put_location(DriveCoord {
             x: i32::try_from(xyz[0].as_i64().unwrap()).unwrap(),
             y: i32::try_from(xyz[1].as_i64().unwrap()).unwrap(),
@@ -1052,7 +1052,7 @@ fn retail_goldst_uncached_reveal_border_matches_native_admission_and_transport()
         });
         entity
             .seldom
-            .sight
+            .sight_mut_for_test()
             .stamp_type_sight(i32::try_from(input["type_sight"].as_i64().unwrap()).unwrap());
         // Declared native owner-field control, kept consistent with the store
         // column. This does not pretend to execute the ChangeOwner mechanism.
@@ -1061,10 +1061,11 @@ fn retail_goldst_uncached_reveal_border_matches_native_admission_and_transport()
             "supplied_nonallied_house" => foreign,
             other => panic!("unexpected native House boundary {other}"),
         };
-        sim.substrate.entities.change_owner(id, supplied_owner);
+        sim.test_parts_mut().substrate.entities.change_owner(id, supplied_owner);
         if let Some(level) = input["registered_level_byte"].as_u64() {
             let level = u8::try_from(level).unwrap();
-            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+            let tp = sim.test_parts_mut();
+            let terrain = tp.map.resolved_terrain.as_mut().unwrap();
             // Native overrides registered Cells only. The allocation-aware
             // iterator is also the existing PathGrid reader's authority.
             let coords: Vec<_> = terrain.iter().map(|cell| (cell.rx, cell.ry)).collect();
@@ -1073,44 +1074,44 @@ fn retail_goldst_uncached_reveal_border_matches_native_admission_and_transport()
             }
             // Derive the LOS cache through its actual existing terrain reader.
             // Full Rust map vs sparse native crop is bounded to these receivers.
-            sim.map.path_grid = Some(std::sync::Arc::new(
+            *tp.map.path_grid = Some(std::sync::Arc::new(
                 PathGrid::from_resolved_terrain_with_bridges(
                     terrain,
-                    sim.map.overlay_grid.as_ref(),
+                    tp.map.overlay_grid.as_ref(),
                 ),
             ));
         }
-        let before_view = serde_json::to_value(&sim.fog.by_owner()[&local]).unwrap();
+        let before_view = serde_json::to_value(&sim.test_parts().fog.by_owner()[&local]).unwrap();
         let before_rng = (
-            sim.scenario_rng.native_state_hex(),
-            sim.main_rng.native_state_hex(),
-            sim.mapgen_rng.native_state_hex(),
+            sim.test_parts().scenario_rng.native_state_hex(),
+            sim.test_parts().main_rng.native_state_hex(),
+            sim.test_parts().mapgen_rng.native_state_hex(),
         );
         let ((), trace) = trace_reveal_calls(|| {
-            reveal_uncached_object_sight(
-                sim.playfield_bounds(),
-                sim.playfield_size_height(),
-                sim.object_placement_scope_depth(),
-                &sim.substrate.occupancy,
-                &mut sim.substrate.entities,
-                &mut sim.substrate.discovery_follow_ups,
-                &sim.interner,
-                &sim.session,
-                &mut sim.fog,
-                &sim.house_alliances,
-                &mut sim.houses,
-                &mut sim.reveal_viewers,
-                &sim.map.path_grid,
-                &sim.map.resolved_terrain,
-                &mut sim.dirty_cells,
-                &mut sim.power_states,
-                &sim.trigger_runtime,
+            { let __h_0_playfield_bounds = sim.playfield_bounds(); let __h_0_playfield_size_height = sim.playfield_size_height(); let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_mut(); reveal_uncached_object_sight(
+                __h_0_playfield_bounds,
+                __h_0_playfield_size_height,
+                __h_0_object_placement_scope_depth,
+                &*__tp.substrate.occupancy,
+                __tp.substrate.entities,
+                __tp.substrate.discovery_follow_ups,
+                &*__tp.interner,
+                &*__tp.session,
+                __tp.fog,
+                &*__tp.house_alliances,
+                __tp.houses,
+                __tp.reveal_viewers,
+                &*__tp.map.path_grid,
+                &*__tp.map.resolved_terrain,
+                __tp.dirty_cells,
+                __tp.power_states,
+                &*__tp.trigger_runtime,
                 id,
                 false,
                 false,
                 None,
                 UninitContext::new(rules),
-            );
+            ) };
         });
         assert_eq!(
             trace.map_calls,
@@ -1159,9 +1160,9 @@ fn retail_goldst_uncached_reveal_border_matches_native_admission_and_transport()
         assert_eq!(case["rng_unchanged"], true);
         assert_eq!(
             (
-                sim.scenario_rng.native_state_hex(),
-                sim.main_rng.native_state_hex(),
-                sim.mapgen_rng.native_state_hex()
+                sim.test_parts().scenario_rng.native_state_hex(),
+                sim.test_parts().main_rng.native_state_hex(),
+                sim.test_parts().mapgen_rng.native_state_hex()
             ),
             before_rng,
             "no RNG {name}"
@@ -1183,7 +1184,7 @@ fn retail_goldst_uncached_reveal_border_matches_native_admission_and_transport()
                     .is_empty()
             );
             assert_eq!(
-                serde_json::to_value(&sim.fog.by_owner()[&local]).unwrap(),
+                serde_json::to_value(&sim.test_parts().fog.by_owner()[&local]).unwrap(),
                 before_view,
                 "native rejected call has no current-player cache/knowledge effect {name}"
             );
@@ -1244,7 +1245,7 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
         let mut scenario = retail_goldst_initial_scenario();
         let rules = &scenario.runtime.resources.rules;
         let sim = &mut scenario.runtime.simulation;
-        let viewer = sim.session.current_house().unwrap();
+        let viewer = sim.test_parts().session.current_house().unwrap();
         let coord = |v: &Value| (v[0].as_i64().unwrap() as u16, v[1].as_i64().unwrap() as u16);
         let row = |v: &Value| {
             json!({
@@ -1252,7 +1253,7 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
                 "gap":v[4], "alt":v[5], "flags":v[6], "cache":[v[7],v[8]],
             })
         };
-        let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+        let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
         let cells: Vec<_> = terrain
             .native_cell_iterator(103)
             .map(|cell| ((cell.rx, cell.ry), cell.level))
@@ -1325,15 +1326,15 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
         }
         let topology = json!({
             "allocated_cells": expected.values().collect::<Vec<_>>(),
-            "dimensions": [sim.fog.width(),sim.fog.height()],
+            "dimensions": [sim.test_parts().fog.width(),sim.test_parts().fog.height()],
             // Existing executed receiver fixture supplies the unexamined Dummy.
             "dummy_prior": vision::discovery_corpus()["cache_controls"]["topology"]["dummy_prior"],
         });
         let (fog, _) = vision::native_map_cell_fixture(&topology, viewer);
-        sim.fog = fog;
+        *sim.test_parts_mut().fog = fog;
         let actual_xyz = {
             let cells = crate::map::resolved_terrain::NativeCellQuery::canonical(
-                sim.map.resolved_terrain.as_ref().unwrap(),
+                sim.test_parts().map.resolved_terrain.as_ref().unwrap(),
             );
             let p = coord(&native["inputs"]["physical_fire_cell"]["coords"]);
             crate::sim::cell_kernel::native_cell_own_coords(
@@ -1354,20 +1355,20 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
         let config = sight_reveal_config(
             sim.playfield_bounds(),
             sim.playfield_size_height(),
-            &sim.houses,
+            &sim.test_parts().houses,
             rules,
         );
         let heights = sight_height_grid(
-            &sim.fog,
-            &sim.map.path_grid,
-            sim.map.resolved_terrain.as_ref(),
+            &sim.test_parts().fog,
+            &sim.test_parts().map.path_grid,
+            sim.test_parts().map.resolved_terrain.as_ref(),
             &config,
         );
         let mut context = UninitContext::new(rules);
         let rng = (
-            sim.scenario_rng.native_state_hex(),
-            sim.main_rng.native_state_hex(),
-            sim.mapgen_rng.native_state_hex(),
+            sim.test_parts().scenario_rng.native_state_hex(),
+            sim.test_parts().main_rng.native_state_hex(),
+            sim.test_parts().mapgen_rng.native_state_hex(),
         );
         if indexed {
             // Establish the derived index through its production owner. All native
@@ -1378,10 +1379,10 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
             assert!(trace.notifications.is_empty());
             for state in expected.values() {
                 vision::assert_native_cell_history(
-                    &sim.fog,
+                    &sim.test_parts().fog,
                     viewer,
                     state,
-                    sim.map.resolved_terrain.as_ref().unwrap(),
+                    sim.test_parts().map.resolved_terrain.as_ref().unwrap(),
                     false,
                 );
             }
@@ -1397,29 +1398,29 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
             }
             for state in expected.values() {
                 vision::assert_native_cell_history(
-                    &sim.fog,
+                    &sim.test_parts().fog,
                     viewer,
                     state,
-                    sim.map.resolved_terrain.as_ref().unwrap(),
+                    sim.test_parts().map.resolved_terrain.as_ref().unwrap(),
                     false,
                 );
             }
         };
         for phase in ["cold_fire", "warm_repeat"] {
-            let (local, trace) = trace_reveal_calls(|| {
+            let (local, trace) = { let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_mut(); trace_reveal_calls(|| {
                 reveal_area(
-                    sim.object_placement_scope_depth(),
-                    &sim.substrate.occupancy,
-                    &mut sim.substrate.entities,
-                    &mut sim.substrate.discovery_follow_ups,
-                    &sim.interner,
-                    &sim.session,
-                    &mut sim.fog,
-                    &mut sim.houses,
-                    sim.map.resolved_terrain.as_ref(),
-                    &mut sim.dirty_cells,
-                    &mut sim.power_states,
-                    &sim.trigger_runtime,
+                    __h_0_object_placement_scope_depth,
+                    &*__tp.substrate.occupancy,
+                    __tp.substrate.entities,
+                    __tp.substrate.discovery_follow_ups,
+                    &*__tp.interner,
+                    &*__tp.session,
+                    __tp.fog,
+                    __tp.houses,
+                    __tp.map.resolved_terrain.as_ref(),
+                    __tp.dirty_cells,
+                    __tp.power_states,
+                    &*__tp.trigger_runtime,
                     &[viewer],
                     (origin.0, origin.1),
                     origin.2,
@@ -1431,7 +1432,7 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
                     vision::MapRevealProjection::Fire,
                     Some(viewer),
                 )
-            });
+            }) };
             let leaf: Vec<_> = native["leaf_receivers"]
                 .as_array()
                 .unwrap()
@@ -1446,16 +1447,16 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
             );
             compare_stage(sim);
             for (border_origin, radius) in [(local.unwrap(), 6), (origin, 4)] {
-                let (_, trace) = trace_reveal_calls(|| {
+                let (_, trace) = { let __tp = sim.test_parts_mut(); trace_reveal_calls(|| {
                     Simulation::refresh_sight_border(
-                        &mut sim.fog,
-                        &sim.map.resolved_terrain,
+                        __tp.fog,
+                        &*__tp.map.resolved_terrain,
                         viewer,
                         border_origin,
                         radius,
                         context.reborrow(),
                     )
-                });
+                }) };
                 let border = native["borders"]
                     .as_array()
                     .unwrap()
@@ -1481,7 +1482,7 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
             }
         }
         for frame in [119, 120, 240] {
-            sim.session.set_binary_frame_for_test(frame);
+            sim.test_parts_mut().session.set_binary_frame_for_test(frame);
             let (_, trace) =
                 trace_reveal_calls(|| sim.tick_pending_shroud_conceal(context.reborrow()));
             if frame == 120 {
@@ -1522,9 +1523,9 @@ fn retail_goldst_cold_fire_borders_and_conceal_notifications_match_native() {
         assert_eq!(
             rng,
             (
-                sim.scenario_rng.native_state_hex(),
-                sim.main_rng.native_state_hex(),
-                sim.mapgen_rng.native_state_hex()
+                sim.test_parts().scenario_rng.native_state_hex(),
+                sim.test_parts().main_rng.native_state_hex(),
+                sim.test_parts().mapgen_rng.native_state_hex()
             )
         );
         assert_eq!(native["rng"]["before"], native["rng"]["after"]);
@@ -1548,17 +1549,17 @@ fn an_infantry_corpse_keeps_its_sight_until_its_uninit() {
     rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(&art));
     let mut sim = Simulation::new();
     crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
-    sim.fog = vision::FogState::new(32, 32);
+    *sim.test_parts_mut().fog = vision::FogState::new(32, 32);
     let owner = sim.intern("Americans");
-    sim.houses
+    sim.test_parts_mut().houses
         .register(crate::sim::house_state::HouseState::new(
             owner, 0, None, true, 0, 10,
         ));
     let id = sim
         .spawn_object("E1", "Americans", 16, 16, 0, &rules)
         .unwrap();
-    assert!(sim.fog.sight_is_latched(id, owner));
-    sim.substrate
+    assert!(sim.test_parts().fog.sight_is_latched(id, owner));
+    sim.test_parts_mut().substrate
         .entities
         .get_mut(id)
         .unwrap()
@@ -1567,13 +1568,13 @@ fn an_infantry_corpse_keeps_its_sight_until_its_uninit() {
     sim.begin_infantry_death_sequence(id, crate::sim::world::InfantryDeathSequence::Die1, &rules);
     let mut visits = 0;
     while sim
-        .substrate
+        .test_parts().substrate
         .entities
         .get(id)
         .is_some_and(|corpse| corpse.lifecycle.object_alive())
     {
         assert!(
-            sim.fog.sight_is_latched(id, owner),
+            sim.test_parts().fog.sight_is_latched(id, owner),
             "visit {visits}: the corpse holds its sight"
         );
         sim.advance_tick(&[], Some(&rules), None, None, 100);
@@ -1581,14 +1582,14 @@ fn an_infantry_corpse_keeps_its_sight_until_its_uninit() {
         assert!(visits < 10, "the three-frame Die1 ends");
     }
     assert!(visits > 1, "the corpse took visits");
-    assert!(!sim.fog.sight_is_latched(id, owner));
+    assert!(!sim.test_parts().fog.sight_is_latched(id, owner));
 }
 
 /// A computer House added to the arena's House array.
 fn add_computer_house(sim: &mut Simulation, name: &str) -> crate::sim::intern::InternedId {
     let id = sim.intern(name);
-    let side = sim.houses.order().len() as u8;
-    sim.houses
+    let side = sim.test_parts().houses.order().len() as u8;
+    sim.test_parts_mut().houses
         .register(crate::sim::house_state::HouseState::new(
             id, side, None, false, 0, 10,
         ));
@@ -1605,26 +1606,26 @@ fn a_reveal_before_navigation_publication_tests_the_cell_heights() {
     let Some((mut sim, rules, _)) = retail_arena() else {
         return;
     };
-    sim.fog = vision::FogState::new(32, 32);
+    *sim.test_parts_mut().fog = vision::FogState::new(32, 32);
     let owner = sim.intern("Americans");
     let id = sim
         .spawn_object("MTNK", "Americans", 12, 16, 0, &rules)
         .unwrap();
-    let flat = sim.fog.sight_admission(id, owner).unwrap().cells.clone();
+    let flat = sim.test_parts_mut().fog.sight_admission(id, owner).unwrap().cells.clone();
     sim.techno_limbo_with_rules(id, &rules);
     // A cliff east of the tank, read with the map, before navigation is
     // published.
-    let terrain = sim.map.resolved_terrain.as_mut().unwrap();
+    let terrain = sim.test_parts_mut().map.resolved_terrain.as_mut().unwrap();
     for y in 0..32 {
         terrain.cell_mut_for_test(15, y).unwrap().level = 8;
     }
-    sim.map.path_grid = None;
+    *sim.test_parts_mut().map.path_grid = None;
     sim.reveal_entity_with_context(id, UninitContext::new(&rules));
-    assert!(!sim.substrate.entities.get(id).unwrap().lifecycle.in_limbo());
-    let early = sim.fog.sight_admission(id, owner).unwrap().cells.clone();
+    assert!(!sim.test_parts_mut().substrate.entities.get(id).unwrap().lifecycle.in_limbo());
+    let early = sim.test_parts_mut().fog.sight_admission(id, owner).unwrap().cells.clone();
     assert_ne!(early, flat, "the cliff hides cells before publication");
-    let grid = PathGrid::from_resolved_terrain(sim.map.resolved_terrain.as_ref().unwrap());
-    install_fixture_path_grid(&mut sim.map.path_grid, Some(&grid));
+    let grid = PathGrid::from_resolved_terrain(sim.test_parts_mut().map.resolved_terrain.as_ref().unwrap());
+    install_fixture_path_grid(&mut sim.test_parts_mut().map.path_grid, Some(&grid));
     sim.refresh_object_sight(
         id,
         &rules,
@@ -1632,7 +1633,7 @@ fn a_reveal_before_navigation_publication_tests_the_cell_heights() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     assert_eq!(
-        sim.fog.sight_admission(id, owner).unwrap().cells,
+        sim.test_parts_mut().fog.sight_admission(id, owner).unwrap().cells,
         early,
         "the same cells after publication"
     );
@@ -1640,31 +1641,31 @@ fn a_reveal_before_navigation_publication_tests_the_cell_heights() {
     let config = sight_reveal_config(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
-        &sim.houses,
+        &sim.test_parts().houses,
         &rules,
     );
-    refresh_sight_sources(
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &mut sim.substrate.discovery_follow_ups,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &sim.house_alliances,
-        &mut sim.houses,
-        &mut sim.reveal_viewers,
-        &sim.map.path_grid,
-        sim.map.resolved_terrain.as_ref(),
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+    { let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_mut(); refresh_sight_sources(
+        __h_0_object_placement_scope_depth,
+        &*__tp.substrate.occupancy,
+        __tp.substrate.entities,
+        __tp.substrate.discovery_follow_ups,
+        &*__tp.interner,
+        &*__tp.session,
+        __tp.fog,
+        &*__tp.house_alliances,
+        __tp.houses,
+        __tp.reveal_viewers,
+        &*__tp.map.path_grid,
+        __tp.map.resolved_terrain.as_ref(),
+        __tp.dirty_cells,
+        __tp.power_states,
+        &*__tp.trigger_runtime,
         &config,
         &rules,
-    );
+    ) };
     for y in 0..32 {
         for x in 0..32 {
-            assert!(!sim.fog.is_cell_visible(owner, x, y), "({x}, {y})");
+            assert!(!sim.test_parts().fog.is_cell_visible(owner, x, y), "({x}, {y})");
         }
     }
 }
@@ -1678,20 +1679,20 @@ fn an_owner_change_moves_the_sight_to_the_new_owner_within_the_call() {
     let Some((mut sim, rules, _)) = retail_arena() else {
         return;
     };
-    sim.fog = vision::FogState::new(32, 32);
+    *sim.test_parts_mut().fog = vision::FogState::new(32, 32);
     let americans = sim.intern("Americans");
     let russians = add_computer_house(&mut sim, "Russians");
     let id = sim
         .spawn_object("MTNK", "Americans", 16, 16, 0, &rules)
         .unwrap();
-    assert!(sim.fog.sight_is_latched(id, americans));
+    assert!(sim.test_parts().fog.sight_is_latched(id, americans));
     sim.change_owner_with_rules(id, russians, &rules, None, &mut FrameEffects::default());
-    assert!(!sim.fog.sight_is_latched(id, americans), "0x0070172F");
-    assert!(!sim.fog.is_cell_visible(americans, 16, 16));
+    assert!(!sim.test_parts().fog.sight_is_latched(id, americans), "0x0070172F");
+    assert!(!sim.test_parts().fog.is_cell_visible(americans, 16, 16));
     // 0x0070187B's UpdateReveal passes the computer owner to RevealArea,
     // whose gate opens no map for it: it is no client.
-    assert!(!sim.fog.sight_is_latched(id, russians));
-    assert!(!sim.fog.by_owner().contains_key(&russians));
+    assert!(!sim.test_parts().fog.sight_is_latched(id, russians));
+    assert!(!sim.test_parts().fog.by_owner().contains_key(&russians));
 }
 
 /// MakeAlly and MakeEnemy bracket their ally-bit write with the map
@@ -1709,7 +1710,7 @@ fn an_alliance_moves_the_allys_building_sight_within_the_call() {
     let Some((mut sim, rules, _)) = retail_arena() else {
         return;
     };
-    sim.fog = vision::FogState::new(32, 32);
+    *sim.test_parts_mut().fog = vision::FogState::new(32, 32);
     let americans = sim.intern("Americans");
     let russians = add_computer_house(&mut sim, "Russians");
     // Can_Ally refuses an alliance that leaves no live enemy.
@@ -1728,97 +1729,97 @@ fn an_alliance_moves_the_allys_building_sight_within_the_call() {
         &mut crate::sim::world::FrameEffects::default(),
     );
     let tank_source = sim
-        .fog
+        .test_parts().fog
         .source_sight(tank, americans)
         .expect("the American logical client ran UpdateReveal before its map gate");
     assert_eq!(tank_source.radius, 7);
     assert!(
-        !sim.fog.by_owner().contains_key(&russians),
+        !sim.test_parts().fog.by_owner().contains_key(&russians),
         "a computer house has no map (0x00567AB0..0x00567B12)"
     );
-    assert!(!sim.fog.sight_is_latched(standing, americans));
+    assert!(!sim.test_parts().fog.sight_is_latched(standing, americans));
     let american_source = sim
-        .fog
+        .test_parts().fog
         .source_sight(standing, americans)
         .expect("the American logical client ran UpdateReveal before its map gate");
     assert!(american_source.latched);
-    assert!(sim.fog.sight_admission(standing, americans).is_none());
+    assert!(sim.test_parts().fog.sight_admission(standing, americans).is_none());
     let owner_origin = american_source.origin;
 
-    make_ally(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.object_placement_scope,
-        &mut sim.fog,
-        &mut sim.house_alliances,
-        &mut sim.sound_events,
-        &sim.projectiles,
-        &*sim.team_script_vm,
-        &mut sim.houses,
-        &mut sim.reveal_viewers,
-        &sim.map,
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+    { let __h_0_playfield_bounds = sim.playfield_bounds(); let __h_0_playfield_size_height = sim.playfield_size_height(); let __tp = sim.test_parts_owners_mut(); make_ally(
+        __h_0_playfield_bounds,
+        __h_0_playfield_size_height,
+        __tp.substrate,
+        &*__tp.interner,
+        &*__tp.terrain_objects,
+        &*__tp.session,
+        &*__tp.object_placement_scope,
+        __tp.fog,
+        __tp.house_alliances,
+        __tp.sound_events,
+        &*__tp.projectiles,
+        &*__tp.team_script_vm,
+        __tp.houses,
+        __tp.reveal_viewers,
+        &*__tp.map,
+        __tp.dirty_cells,
+        __tp.power_states,
+        &*__tp.trigger_runtime,
         russians,
         americans,
         &rules,
         None,
         &mut FrameEffects::default(),
         false,
-    );
+    ) };
     sim.apply_call_follow_ups_for_test(&rules);
     assert_eq!(
-        sim.fog.source_sight(standing, americans),
+        sim.test_parts().fog.source_sight(standing, americans),
         Some(american_source),
         "MakeAlly cannot reopen a source already latched for that client"
     );
     assert!(
-        sim.fog.sight_admission(standing, americans).is_none(),
+        sim.test_parts().fog.sight_admission(standing, americans).is_none(),
         "UpdateReveal @0x0070AF50 returns at +0x250 before RevealArea"
     );
     assert!(
-        !sim.fog
+        !sim.test_parts().fog
             .is_cell_visible(americans, owner_origin.0, owner_origin.1)
     );
     // The re-admission gives a computer House's non-Building only its gap
     // callback (`0x004ADE2D..0x004ADEBF`).
-    assert!(!sim.fog.sight_is_latched(tank, americans));
+    assert!(!sim.test_parts().fog.sight_is_latched(tank, americans));
     let config = sight_reveal_config(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
-        &sim.houses,
+        &sim.test_parts().houses,
         &rules,
     );
-    refresh_sight_sources(
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &mut sim.substrate.discovery_follow_ups,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &sim.house_alliances,
-        &mut sim.houses,
-        &mut sim.reveal_viewers,
-        &sim.map.path_grid,
-        sim.map.resolved_terrain.as_ref(),
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+    { let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_mut(); refresh_sight_sources(
+        __h_0_object_placement_scope_depth,
+        &*__tp.substrate.occupancy,
+        __tp.substrate.entities,
+        __tp.substrate.discovery_follow_ups,
+        &*__tp.interner,
+        &*__tp.session,
+        __tp.fog,
+        &*__tp.house_alliances,
+        __tp.houses,
+        __tp.reveal_viewers,
+        &*__tp.map.path_grid,
+        __tp.map.resolved_terrain.as_ref(),
+        __tp.dirty_cells,
+        __tp.power_states,
+        &*__tp.trigger_runtime,
         &config,
         &rules,
-    );
+    ) };
     assert!(
-        !sim.fog.sight_is_latched(tank, americans),
+        !sim.test_parts().fog.sight_is_latched(tank, americans),
         "the frame pass reveals nothing"
     );
     assert_eq!(
-        sim.fog.source_sight(tank, americans),
+        sim.test_parts().fog.source_sight(tank, americans),
         Some(tank_source),
         "the frame pass keeps the last reveal's source"
     );
@@ -1829,37 +1830,37 @@ fn an_alliance_moves_the_allys_building_sight_within_the_call() {
     let plant = sim
         .spawn_object("NAPOWR", "Russians", 22, 22, 0, &rules)
         .unwrap();
-    let origin = sim.fog.sight_admission(plant, americans).unwrap().origin;
-    assert!(sim.fog.sight_is_latched(plant, americans));
-    assert!(sim.fog.is_cell_visible(americans, origin.0, origin.1));
+    let origin = sim.test_parts_mut().fog.sight_admission(plant, americans).unwrap().origin;
+    assert!(sim.test_parts().fog.sight_is_latched(plant, americans));
+    assert!(sim.test_parts().fog.is_cell_visible(americans, origin.0, origin.1));
 
     let ((), release_trace) = trace_reveal_calls(|| {
-        make_enemy(
-            sim.playfield_bounds(),
-            sim.playfield_size_height(),
-            sim.object_placement_scope_depth(),
-            &mut sim.substrate,
-            &sim.interner,
-            &sim.session,
-            &mut sim.fog,
-            &mut sim.house_alliances,
-            &mut sim.sound_events,
-            &sim.projectiles,
-            &*sim.team_script_vm,
-            &mut sim.houses,
-            &mut sim.reveal_viewers,
-            &sim.map.path_grid,
-            &sim.map.resolved_terrain,
-            &sim.map.shared_cell_dummy,
-            &mut sim.dirty_cells,
-            &mut sim.power_states,
-            &sim.trigger_runtime,
+        { let __h_0_playfield_bounds = sim.playfield_bounds(); let __h_0_playfield_size_height = sim.playfield_size_height(); let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); make_enemy(
+            __h_0_playfield_bounds,
+            __h_0_playfield_size_height,
+            __h_0_object_placement_scope_depth,
+            __tp.substrate,
+            &*__tp.interner,
+            &*__tp.session,
+            __tp.fog,
+            __tp.house_alliances,
+            __tp.sound_events,
+            &*__tp.projectiles,
+            &*__tp.team_script_vm,
+            __tp.houses,
+            __tp.reveal_viewers,
+            &*__tp_map.path_grid,
+            &*__tp_map.resolved_terrain,
+            &*__tp_map.shared_cell_dummy,
+            __tp.dirty_cells,
+            __tp.power_states,
+            &*__tp.trigger_runtime,
             russians,
             americans,
             &rules,
             &mut FrameEffects::default(),
             false,
-        );
+        ) };
     });
     assert!(
         release_trace
@@ -1868,46 +1869,46 @@ fn an_alliance_moves_the_allys_building_sight_within_the_call() {
             .any(|cells| cells.contains(&(owner_origin.0, owner_origin.1))),
         "the latched American source releases its cached area even without an American contribution receipt"
     );
-    assert!(!sim.fog.source_sight_is_latched(standing, americans));
+    assert!(!sim.test_parts().fog.source_sight_is_latched(standing, americans));
     assert!(
-        !sim.fog.sight_is_latched(plant, americans),
+        !sim.test_parts().fog.sight_is_latched(plant, americans),
         "0x004F9FD8's release precedes the bit write"
     );
-    assert!(!sim.fog.is_cell_visible(americans, origin.0, origin.1));
+    assert!(!sim.test_parts().fog.is_cell_visible(americans, origin.0, origin.1));
 
-    make_ally(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.object_placement_scope,
-        &mut sim.fog,
-        &mut sim.house_alliances,
-        &mut sim.sound_events,
-        &sim.projectiles,
-        &*sim.team_script_vm,
-        &mut sim.houses,
-        &mut sim.reveal_viewers,
-        &sim.map,
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+    { let __h_0_playfield_bounds = sim.playfield_bounds(); let __h_0_playfield_size_height = sim.playfield_size_height(); let __tp = sim.test_parts_owners_mut(); make_ally(
+        __h_0_playfield_bounds,
+        __h_0_playfield_size_height,
+        __tp.substrate,
+        &*__tp.interner,
+        &*__tp.terrain_objects,
+        &*__tp.session,
+        &*__tp.object_placement_scope,
+        __tp.fog,
+        __tp.house_alliances,
+        __tp.sound_events,
+        &*__tp.projectiles,
+        &*__tp.team_script_vm,
+        __tp.houses,
+        __tp.reveal_viewers,
+        &*__tp.map,
+        __tp.dirty_cells,
+        __tp.power_states,
+        &*__tp.trigger_runtime,
         russians,
         americans,
         &rules,
         None,
         &mut FrameEffects::default(),
         false,
-    );
+    ) };
     sim.apply_call_follow_ups_for_test(&rules);
     assert!(
-        sim.fog.sight_is_latched(plant, americans),
+        sim.test_parts().fog.sight_is_latched(plant, americans),
         "0x004ADDE4 passes UpdateReveal's latch test"
     );
-    assert!(sim.fog.is_cell_visible(americans, origin.0, origin.1));
-    assert!(!sim.fog.sight_is_latched(tank, americans));
+    assert!(sim.test_parts().fog.is_cell_visible(americans, origin.0, origin.1));
+    assert!(!sim.test_parts().fog.sight_is_latched(tank, americans));
 }
 
 /// The map release at a mobile's next arrival still passes through
@@ -1924,49 +1925,49 @@ fn an_ex_ally_keeps_a_mobile_footprint_after_its_next_cell_arrival() {
     let mut sim = Simulation::new();
     let grid = crate::sim::arena_fixture::flat_arena(&mut sim, &rules);
     let americans = sim.intern("Americans");
-    sim.houses
+    sim.test_parts_mut().houses
         .register(crate::sim::house_state::HouseState::new(
             americans, 0, None, true, 0, 10,
         ));
-    sim.session
+    sim.test_parts_mut().session
         .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Skirmish);
-    sim.session.set_current_house_for_test(Some(americans));
-    sim.fog = vision::FogState::new(32, 32);
+    sim.test_parts_mut().session.set_current_house_for_test(Some(americans));
+    *sim.test_parts_mut().fog = vision::FogState::new(32, 32);
     let russians = add_computer_house(&mut sim, "Russians");
     add_computer_house(&mut sim, "Confederation");
 
     let tank = sim
         .spawn_object("MTNK", "Russians", 10, 10, 0, &rules)
         .unwrap();
-    make_ally(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.terrain_objects,
-        &sim.session,
-        &sim.object_placement_scope,
-        &mut sim.fog,
-        &mut sim.house_alliances,
-        &mut sim.sound_events,
-        &sim.projectiles,
-        &*sim.team_script_vm,
-        &mut sim.houses,
-        &mut sim.reveal_viewers,
-        &sim.map,
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+    { let __h_0_playfield_bounds = sim.playfield_bounds(); let __h_0_playfield_size_height = sim.playfield_size_height(); let __tp = sim.test_parts_owners_mut(); make_ally(
+        __h_0_playfield_bounds,
+        __h_0_playfield_size_height,
+        __tp.substrate,
+        &*__tp.interner,
+        &*__tp.terrain_objects,
+        &*__tp.session,
+        &*__tp.object_placement_scope,
+        __tp.fog,
+        __tp.house_alliances,
+        __tp.sound_events,
+        &*__tp.projectiles,
+        &*__tp.team_script_vm,
+        __tp.houses,
+        __tp.reveal_viewers,
+        &*__tp.map,
+        __tp.dirty_cells,
+        __tp.power_states,
+        &*__tp.trigger_runtime,
         russians,
         americans,
         &rules,
         None,
         &mut FrameEffects::default(),
         false,
-    );
+    ) };
     sim.apply_call_follow_ups_for_test(&rules);
     let arrive = |sim: &mut Simulation| {
-        let entity = sim.substrate.entities.get_mut(tank).unwrap();
+        let entity = sim.test_parts_mut().substrate.entities.get_mut(tank).unwrap();
         entity
             .position
             .set_rx_for_test(entity.position.rx().saturating_add(1));
@@ -1982,90 +1983,90 @@ fn an_ex_ally_keeps_a_mobile_footprint_after_its_next_cell_arrival() {
     let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
     arrive(&mut sim);
     let old_sight = sim
-        .fog
+        .test_parts().fog
         .sight_admission(tank, americans)
         .expect("the allied mobile's arrival reveals to the human map")
         .clone();
     let old_cell = (old_sight.origin.0, old_sight.origin.1);
-    assert!(sim.fog.source_sight_is_latched(tank, americans));
-    assert!(sim.fog.is_cell_visible(americans, old_cell.0, old_cell.1));
+    assert!(sim.test_parts().fog.source_sight_is_latched(tank, americans));
+    assert!(sim.test_parts().fog.is_cell_visible(americans, old_cell.0, old_cell.1));
 
-    make_enemy(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &mut sim.substrate,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &mut sim.house_alliances,
-        &mut sim.sound_events,
-        &sim.projectiles,
-        &*sim.team_script_vm,
-        &mut sim.houses,
-        &mut sim.reveal_viewers,
-        &sim.map.path_grid,
-        &sim.map.resolved_terrain,
-        &sim.map.shared_cell_dummy,
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+    { let __h_0_playfield_bounds = sim.playfield_bounds(); let __h_0_playfield_size_height = sim.playfield_size_height(); let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_owners_mut(); let __tp_map = __tp.map.test_parts_mut(); make_enemy(
+        __h_0_playfield_bounds,
+        __h_0_playfield_size_height,
+        __h_0_object_placement_scope_depth,
+        __tp.substrate,
+        &*__tp.interner,
+        &*__tp.session,
+        __tp.fog,
+        __tp.house_alliances,
+        __tp.sound_events,
+        &*__tp.projectiles,
+        &*__tp.team_script_vm,
+        __tp.houses,
+        __tp.reveal_viewers,
+        &*__tp_map.path_grid,
+        &*__tp_map.resolved_terrain,
+        &*__tp_map.shared_cell_dummy,
+        __tp.dirty_cells,
+        __tp.power_states,
+        &*__tp.trigger_runtime,
         russians,
         americans,
         &rules,
         &mut FrameEffects::default(),
         false,
-    );
+    ) };
     assert!(
-        sim.fog.is_cell_visible(americans, old_cell.0, old_cell.1),
+        sim.test_parts().fog.is_cell_visible(americans, old_cell.0, old_cell.1),
         "MakeEnemy's mobile arm leaves the prior map footprint"
     );
-    assert!(sim.fog.source_sight_is_latched(tank, americans));
+    assert!(sim.test_parts_mut().fog.source_sight_is_latched(tank, americans));
 
-    let owner_plane = &sim.fog.by_owner()[&americans];
+    let owner_plane = &sim.test_parts().fog.by_owner()[&americans];
     let old_index =
-        usize::from(old_cell.1) * usize::from(sim.fog.width()) + usize::from(old_cell.0);
+        usize::from(old_cell.1) * usize::from(sim.test_parts().fog.width()) + usize::from(old_cell.0);
     let old_allied_sources = owner_plane.shroud_knowledge_raw()[old_index].allied_sources();
     assert!(old_allied_sources > 0);
 
     arrive(&mut sim);
-    assert!(sim.fog.source_sight_is_latched(tank, americans));
+    assert!(sim.test_parts().fog.source_sight_is_latched(tank, americans));
     assert!(
-        sim.fog.sight_admission(tank, americans).is_none(),
+        sim.test_parts().fog.sight_admission(tank, americans).is_none(),
         "the rejected release retires its contribution index while the next UpdateReveal still latches"
     );
     assert!(
-        sim.fog.is_cell_visible(americans, old_cell.0, old_cell.1),
+        sim.test_parts().fog.is_cell_visible(americans, old_cell.0, old_cell.1),
         "native ReReveal's rejected former-ally area walk leaves old sight counted"
     );
     let config = sight_reveal_config(
         sim.playfield_bounds(),
         sim.playfield_size_height(),
-        &sim.houses,
+        &sim.test_parts().houses,
         &rules,
     );
-    refresh_sight_sources(
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &mut sim.substrate.discovery_follow_ups,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &sim.house_alliances,
-        &mut sim.houses,
-        &mut sim.reveal_viewers,
-        &sim.map.path_grid,
-        sim.map.resolved_terrain.as_ref(),
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+    { let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_mut(); refresh_sight_sources(
+        __h_0_object_placement_scope_depth,
+        &*__tp.substrate.occupancy,
+        __tp.substrate.entities,
+        __tp.substrate.discovery_follow_ups,
+        &*__tp.interner,
+        &*__tp.session,
+        __tp.fog,
+        &*__tp.house_alliances,
+        __tp.houses,
+        __tp.reveal_viewers,
+        &*__tp.map.path_grid,
+        __tp.map.resolved_terrain.as_ref(),
+        __tp.dirty_cells,
+        __tp.power_states,
+        &*__tp.trigger_runtime,
         &config,
         &rules,
-    );
-    assert!(sim.fog.is_cell_visible(americans, old_cell.0, old_cell.1));
+    ) };
+    assert!(sim.test_parts_mut().fog.is_cell_visible(americans, old_cell.0, old_cell.1));
     assert_eq!(
-        sim.fog.by_owner()[&americans].shroud_knowledge_raw()[old_index].allied_sources(),
+        sim.test_parts_mut().fog.by_owner()[&americans].shroud_knowledge_raw()[old_index].allied_sources(),
         old_allied_sources,
         "the abandoned map contribution survives frame rebuilds without another source count"
     );
@@ -2079,43 +2080,43 @@ fn a_tank_promoted_into_the_playfield_reveals_at_its_next_arrival() {
     let Some((mut sim, rules, grid)) = retail_arena() else {
         return;
     };
-    sim.fog = vision::FogState::new(32, 32);
+    *sim.test_parts_mut().fog = vision::FogState::new(32, 32);
     let owner = sim.intern("Americans");
     let id = sim
         .spawn_object("MTNK", "Americans", 10, 10, 0, &rules)
         .unwrap();
     // Fixture: a tank Unlimboed off the playfield, whose stored byte refused
     // its Unlimbo reveal.
-    release_object_sight_with_context(
-        sim.playfield_bounds(),
-        sim.playfield_size_height(),
-        sim.object_placement_scope_depth(),
-        &sim.substrate.occupancy,
-        &mut sim.substrate.entities,
-        &mut sim.substrate.discovery_follow_ups,
-        &sim.interner,
-        &sim.session,
-        &mut sim.fog,
-        &sim.house_alliances,
-        &mut sim.houses,
-        &sim.reveal_viewers,
-        &sim.map.path_grid,
-        sim.map.resolved_terrain.as_ref(),
-        &mut sim.dirty_cells,
-        &mut sim.power_states,
-        &sim.trigger_runtime,
+    { let __h_0_playfield_bounds = sim.playfield_bounds(); let __h_0_playfield_size_height = sim.playfield_size_height(); let __h_0_object_placement_scope_depth = sim.object_placement_scope_depth(); let __tp = sim.test_parts_mut(); release_object_sight_with_context(
+        __h_0_playfield_bounds,
+        __h_0_playfield_size_height,
+        __h_0_object_placement_scope_depth,
+        &*__tp.substrate.occupancy,
+        __tp.substrate.entities,
+        __tp.substrate.discovery_follow_ups,
+        &*__tp.interner,
+        &*__tp.session,
+        __tp.fog,
+        &*__tp.house_alliances,
+        __tp.houses,
+        &*__tp.reveal_viewers,
+        &*__tp.map.path_grid,
+        __tp.map.resolved_terrain.as_ref(),
+        __tp.dirty_cells,
+        __tp.power_states,
+        &*__tp.trigger_runtime,
         id,
         UninitContext::new(&rules),
-    );
-    sim.fog.forget_sight_source(id);
-    sim.substrate
+    ) };
+    sim.test_parts_mut().fog.forget_sight_source(id);
+    sim.test_parts_mut().substrate
         .entities
         .get_mut(id)
         .unwrap()
         .set_in_playfield(false);
     let order = CommandEnvelope::new(
         owner,
-        sim.session.tick() + 1,
+        sim.test_parts().session.tick() + 1,
         Command::Move {
             entity_id: id,
             target_rx: 13,
@@ -2126,11 +2127,11 @@ fn a_tank_promoted_into_the_playfield_reveals_at_its_next_arrival() {
     let (mut promoted_at, mut sight_at) = (None, None);
     for _ in 0..400 {
         let _ = sim.advance_tick(&[], Some(&rules), Some(&grid), None, 67);
-        let entity = sim.substrate.entities.get(id).unwrap();
+        let entity = sim.test_parts().substrate.entities.get(id).unwrap();
         if entity.in_playfield() && promoted_at.is_none() {
             promoted_at = Some((entity.position.rx(), entity.position.ry()));
         }
-        if sim.fog.sight_is_latched(id, owner) {
+        if sim.test_parts().fog.sight_is_latched(id, owner) {
             sight_at = Some(sight_origin(&sim, id));
             break;
         }

@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 fn export_scene(scene: &HeadlessScenario, phase: &str) {
     let sim = scene.sim();
-    let terrain = sim.map.resolved_terrain.as_ref().unwrap();
+    let terrain = sim.test_parts().map.resolved_terrain.as_ref().unwrap();
     let cells: Vec<Value> = (51..=67)
         .flat_map(|y| (111..=120).map(move |x| (x, y)))
         .filter_map(|(x, y)| {
@@ -40,17 +40,17 @@ fn export_scene(scene: &HeadlessScenario, phase: &str) {
         .map(|e| json!({"type":sim.resolve(e.type_ref()), "entity":e}))
         .collect();
     let result = json!({
-        "phase":phase, "frame":sim.session.binary_frame(),
+        "phase":phase, "frame":sim.test_parts().session.binary_frame(),
         "map_hash":format!("{:016x}",scene.map.ini.content_hash()),
         "rules_hash":format!("{:016x}",scene.runtime.resources.rules.simulation_config_hash()),
         "theater":scene.map.header.theater,
         "native_size":[scene.map.header.width,scene.map.header.height],
         "local_size":[scene.map.header.local_left,scene.map.header.local_top,scene.map.header.local_width,scene.map.header.local_height],
         "navigation":super::super::bridge_test_evidence::navigation_snapshot(
-            sim.map.zone_grid.as_ref(), sim.map.resolved_terrain.as_ref(), sim.map.bridge_state.as_ref(), sim.map.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, (51..=67).flat_map(|y| (111..=120).map(move |x| (x,y))),
+            sim.test_parts().map.zone_grid.as_ref(), sim.test_parts().map.resolved_terrain.as_ref(), sim.test_parts().map.bridge_state.as_ref(), sim.test_parts().map.overlay_grid.as_ref(), sim.test_parts().session.binary_frame(), sim.test_parts().session.tick(), phase, (51..=67).flat_map(|y| (111..=120).map(move |x| (x,y))),
         ),
         "cells":cells,"entities":entities,
-        "rng":{"main":sim.main_rng,"scenario":sim.scenario_rng,"mapgen":sim.mapgen_rng},
+        "rng":{"main":sim.test_parts().main_rng,"scenario":sim.test_parts().scenario_rng,"mapgen":sim.test_parts().mapgen_rng},
     });
     if let Some(root) = std::env::var_os("VERA20K_LOW_BRIDGE_EXPORT") {
         let path = std::path::PathBuf::from(root).with_extension(format!("{phase}.json"));
@@ -58,7 +58,7 @@ fn export_scene(scene: &HeadlessScenario, phase: &str) {
     }
     eprintln!(
         "SHRAPNEL_BOUNDARY {phase} frame{}",
-        sim.session.binary_frame()
+        sim.test_parts().session.binary_frame()
     );
 }
 
@@ -66,12 +66,12 @@ fn export_scene(scene: &HeadlessScenario, phase: &str) {
 #[ignore = "requires the physical Shrapnel map and retail SNOW theater assets"]
 fn retail_shrapnel_engineer_repairs_authored_water_gap() {
     let mut scene = loaded_shrapnel();
-    let pristine = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
+    let pristine = scene.sim().test_parts().map.resolved_terrain.as_ref().unwrap().clone();
     export_scene(&scene, "loaded");
     for x in 114..=116 {
         let cell = scene
             .sim()
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -80,7 +80,7 @@ fn retail_shrapnel_engineer_repairs_authored_water_gap() {
         assert_eq!(
             scene
                 .sim()
-                .map
+                .test_parts().map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -102,7 +102,7 @@ fn retail_shrapnel_engineer_repairs_authored_water_gap() {
                 .then_some(entity.stable_id())
         })
         .unwrap();
-    let owner = runtime.simulation.session.current_house().unwrap();
+    let owner = runtime.simulation.test_parts().session.current_house().unwrap();
     let owner_name = runtime.simulation.resolve(owner).to_owned();
     let engineer = runtime
         .simulation
@@ -117,7 +117,7 @@ fn retail_shrapnel_engineer_repairs_authored_water_gap() {
         .expect("ordinary Engineer placement on the hut's bank");
     let command = CommandEnvelope::new(
         owner,
-        runtime.simulation.session.tick() + 1,
+        runtime.simulation.test_parts().session.tick() + 1,
         Command::CaptureBuilding {
             engineer_id: engineer,
             target_building_id: hut,
@@ -156,7 +156,7 @@ fn retail_shrapnel_engineer_repairs_authored_water_gap() {
     for x in 114..=116 {
         let cell = scene
             .sim()
-            .map
+            .test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -165,7 +165,7 @@ fn retail_shrapnel_engineer_repairs_authored_water_gap() {
         assert!(
             scene
                 .sim()
-                .map
+                .test_parts().map
                 .overlay_grid
                 .as_ref()
                 .unwrap()
@@ -207,7 +207,7 @@ fn retail_shrapnel_engineer_repairs_authored_water_gap() {
         for x in 114..=116 {
             let cell = scene
                 .sim()
-                .map
+                .test_parts().map
                 .resolved_terrain
                 .as_ref()
                 .unwrap()
@@ -222,7 +222,7 @@ fn retail_shrapnel_engineer_repairs_authored_water_gap() {
 
 fn cross_repaired_road(scene: &mut HeadlessScenario) {
     let runtime = &mut scene.runtime;
-    let owner = runtime.simulation.session.current_house().unwrap();
+    let owner = runtime.simulation.test_parts().session.current_house().unwrap();
     let owner_name = runtime.simulation.resolve(owner).to_owned();
     let fv = runtime
         .simulation
@@ -238,7 +238,7 @@ fn cross_repaired_road(scene: &mut HeadlessScenario) {
         .expect("ordinary FV on the north road");
     let command = CommandEnvelope::new(
         owner,
-        runtime.simulation.session.tick() + 1,
+        runtime.simulation.test_parts().session.tick() + 1,
         Command::Move {
             entity_id: fv,
             target_rx: 115,
@@ -271,8 +271,8 @@ fn cross_repaired_road(scene: &mut HeadlessScenario) {
             assert_eq!(actor.position.exact_z_leptons(), Some(208));
             assert!(
                 cell_objects(
-                    &runtime.simulation.substrate.occupancy,
-                    &runtime.simulation.terrain_objects,
+                    &runtime.simulation.test_parts().substrate.occupancy,
+                    &runtime.simulation.test_parts().terrain_objects,
                     (115, 63),
                     MovementLayer::Ground
                 )
@@ -334,9 +334,9 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
         .unwrap() as i32;
 
     let mut scene = loaded_shrapnel();
-    let pristine = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
+    let pristine = scene.sim().test_parts().map.resolved_terrain.as_ref().unwrap().clone();
     let runtime = &mut scene.runtime;
-    let owner = runtime.simulation.session.current_house().unwrap();
+    let owner = runtime.simulation.test_parts().session.current_house().unwrap();
     let owner_name = runtime.simulation.resolve(owner).to_owned();
     let hut = runtime
         .simulation
@@ -386,7 +386,7 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
         Some(object),
         object.speed,
         runtime.resources.rules.general.veteran_speed,
-        crate::sim::movement::owner_speed_bonus(&runtime.simulation.houses, actor, Some(object)),
+        crate::sim::movement::owner_speed_bonus(&runtime.simulation.test_parts().houses, actor, Some(object)),
     );
     assert_eq!(
         i64::from(crate::sim::movement::owner_current_speed_from_fraction(
@@ -414,12 +414,12 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
         readers["path_delay_bits"].as_str().unwrap()
     );
     let ships = |sim: &crate::sim::world::Simulation| {
-        sim.houses[&owner]
+        sim.test_parts().houses[&owner]
             .tracking()
             .active_count(crate::map::entities::EntityCategory::Unit, ship_type)
     };
     let other_ships = ships(&runtime.simulation) - 1;
-    let initial_losses = runtime.simulation.houses[&owner].stats().units_lost();
+    let initial_losses = runtime.simulation.test_parts().houses[&owner].stats().units_lost();
     let ship_delay: usize = std::env::var("VERA20K_LOW_NAVAL_DELAY")
         .ok()
         .map(|value| value.parse().unwrap())
@@ -431,7 +431,7 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
     let mut retained_track = None;
     let mut saw_last_live_height = false;
     for frame in 0..150 {
-        let visit_frame = scene.sim().session.binary_frame();
+        let visit_frame = scene.sim().test_parts().session.binary_frame();
         if frame == ship_delay {
             // The native interval begins at Unit741970 after command
             // dispatch. Match its explicit inputs at our ordinary order edge;
@@ -478,7 +478,7 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
             None
         };
         let envelope = command
-            .map(|command| CommandEnvelope::new(owner, scene.sim().session.tick() + 1, command));
+            .map(|command| CommandEnvelope::new(owner, scene.sim().test_parts().session.tick() + 1, command));
         let before = scene.sim().entities().get(ship).map(|e| {
             json!({
                 "position":e.position,"ship":e.locomotor.as_ref().and_then(|l| l.selected_ship_runtime()).and_then(|r| r.retained()).cloned(),"lifecycle":e.lifecycle,
@@ -504,9 +504,9 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
         let actor = scene.sim().entities().get(ship);
         let engineer_present = scene.sim().entities().get(engineer).is_some();
         trace.push(json!({
-            "frame":frame,"binary_frame":scene.sim().session.binary_frame(),
+            "frame":frame,"binary_frame":scene.sim().test_parts().session.binary_frame(),
             "before":before,"after":actor,"engineer_present":engineer_present,
-            "owner_losses":scene.sim().houses[&owner].stats().units_lost(),
+            "owner_losses":scene.sim().test_parts().houses[&owner].stats().units_lost(),
             "lifecycle":format!("{lifetime:?}"),
             "fire_sources":output.fire_events.iter().map(|event|event.attacker_id).collect::<Vec<_>>(),
         }));
@@ -707,7 +707,7 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
     assert_retained_naval_ship(scene.sim(), ship, &native["after_damage"], initial_losses);
     assert_retained_naval_ship(&second, ship, &native["after_damage"], initial_losses);
     assert_eq!(
-        scene.sim().scenario_rng.logical_state(),
+        scene.sim().test_parts().scenario_rng.logical_state(),
         crate::sim::rng::SimRng::new(0).logical_state()
     );
     for frame in 0..120 {
@@ -736,12 +736,12 @@ fn retail_shrapnel_repair_reaches_moving_water_neighbor() {
         );
         assert_eq!(
             scene.sim().rng_state(),
-            rng_state(&second.scenario_rng, &second.main_rng, &second.mapgen_rng),
+            rng_state(&second.test_parts().scenario_rng, &second.test_parts().main_rng, &second.test_parts().mapgen_rng),
             "restored frame{frame}"
         );
         assert_eq!(
-            scene.sim().houses[&owner].stats(),
-            second.houses[&owner].stats()
+            scene.sim().test_parts().houses[&owner].stats(),
+            second.test_parts().houses[&owner].stats()
         );
         if scene.sim().entities().contains(ship) {
             assert_retained_naval_ship(scene.sim(), ship, &native["after_damage"], initial_losses);
@@ -798,7 +798,7 @@ fn assert_retained_naval_ship(
         native["display_count"].as_u64().unwrap() as usize
     );
     assert_eq!(
-        sim.substrate.pending_delete.contains_object(&id),
+        sim.test_parts().substrate.pending_delete.contains_object(&id),
         native["deferred_is_self"].as_bool().unwrap()
     );
     let coord = crate::sim::movement::ground_pose::position_world_coord(&actor.position);
@@ -817,11 +817,11 @@ fn assert_retained_naval_ship(
     assert!(loco.destination().is_none());
     assert_eq!(native["destination"], json!([0, 0, 0]));
     assert_eq!(
-        sim.houses[&actor.owner()].stats().units_lost() - initial_losses,
+        sim.test_parts().houses[&actor.owner()].stats().units_lost() - initial_losses,
         native["owner_losses"].as_u64().unwrap() as u32
     );
     assert_eq!(
-        sim.map
+        sim.test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -839,8 +839,8 @@ fn assert_no_naval_cell_member(sim: &crate::sim::world::Simulation, id: u64) {
     for x in 113..=117 {
         assert!(
             !cell_objects(
-                &sim.substrate.occupancy,
-                &sim.terrain_objects,
+                &sim.test_parts().substrate.occupancy,
+                &sim.test_parts().terrain_objects,
                 (x, 59),
                 MovementLayer::Ground
             )
@@ -873,10 +873,10 @@ fn assert_naval_cleanup(
     assert!(sim.display_layers().layer_of(id).is_none());
     assert_eq!(native["layer"], -1);
     assert_eq!(
-        sim.houses[&owner].stats().units_lost() - initial_losses,
+        sim.test_parts().houses[&owner].stats().units_lost() - initial_losses,
         native["owner_losses"].as_u64().unwrap() as u32
     );
     assert!(!sim.entities().contains(id));
-    assert!(!sim.substrate.pending_delete.contains_object(&id));
+    assert!(!sim.test_parts().substrate.pending_delete.contains_object(&id));
     assert_no_naval_cell_member(sim, id);
 }

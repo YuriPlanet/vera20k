@@ -18,14 +18,14 @@ fn export(scene: &HeadlessScenario, phase: &str) {
     };
     let sim = scene.sim();
     let result = json!({
-        "phase": phase, "frame": sim.session.binary_frame(),
+        "phase": phase, "frame": sim.test_parts().session.binary_frame(),
         "navigation": crate::sim::scenario_tests::world::bridge_test_evidence::navigation_snapshot(
-            sim.map.zone_grid.as_ref(), sim.map.resolved_terrain.as_ref(), sim.map.bridge_state.as_ref(), sim.map.overlay_grid.as_ref(), sim.session.binary_frame(), sim.session.tick(), phase, (49..=59).flat_map(|y| (84..=90).map(move |x| (x,y))),
+            sim.test_parts().map.zone_grid.as_ref(), sim.test_parts().map.resolved_terrain.as_ref(), sim.test_parts().map.bridge_state.as_ref(), sim.test_parts().map.overlay_grid.as_ref(), sim.test_parts().session.binary_frame(), sim.test_parts().session.tick(), phase, (49..=59).flat_map(|y| (84..=90).map(move |x| (x,y))),
         ),
         "entities": sim.entities().values().filter(|e|
             (84..=90).contains(&e.position.rx()) && (49..=59).contains(&e.position.ry())
         ).map(|e| json!({"type":sim.resolve(e.type_ref()),"entity":e})).collect::<Vec<_>>(),
-        "rng": {"main":sim.main_rng,"scenario":sim.scenario_rng,"mapgen":sim.mapgen_rng},
+        "rng": {"main":sim.test_parts().main_rng,"scenario":sim.test_parts().scenario_rng,"mapgen":sim.test_parts().mapgen_rng},
     });
     let path = std::path::PathBuf::from(root).with_extension(format!("{phase}.json"));
     serde_json::to_writer_pretty(std::fs::File::create(path).unwrap(), &result).unwrap();
@@ -46,7 +46,7 @@ fn retail_starting_mtnk_attack_publishes_concrete_damage_collapse_and_target_cle
 #[ignore = "requires unmodified physical Anytown and retail TEMPERATE assets"]
 fn retail_concrete_damage_repair_and_restore_publish_navigation() {
     let mut scene = loaded();
-    let pristine = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
+    let pristine = scene.sim().test_parts().map.resolved_terrain.as_ref().unwrap().clone();
     let mut saved = Vec::new();
     export(&scene, "loaded");
     for (phase, collapsed) in [("damaged", false), ("collapsed", true)] {
@@ -126,7 +126,7 @@ fn retail_concrete_hut_damage_matches_native_both_huts_and_three_states() {
     ))
     .unwrap();
     let mut scene = loaded();
-    let pristine = scene.sim().map.resolved_terrain.as_ref().unwrap().clone();
+    let pristine = scene.sim().test_parts().map.resolved_terrain.as_ref().unwrap().clone();
     let initial = save_scene(&scene, "healthy concrete hut comparison");
     for case in native["cases"].as_array().unwrap() {
         scene.runtime.simulation = restored_retail(&scene, &pristine, &initial);
@@ -156,13 +156,13 @@ fn retail_concrete_hut_damage_matches_native_both_huts_and_three_states() {
         let expected = &case["result"];
         // Import the original streams at the declared immediate caller
         // boundary. This does not claim native whole-Scenario startup parity.
-        sim.main_rng = serde_json::from_value(expected["rng_before"]["main"].clone()).unwrap();
-        sim.scenario_rng =
+        *sim.test_parts_mut().main_rng = serde_json::from_value(expected["rng_before"]["main"].clone()).unwrap();
+        *sim.test_parts_mut().scenario_rng =
             serde_json::from_value(expected["rng_before"]["scenario"].clone()).unwrap();
-        sim.mapgen_rng = serde_json::from_value(expected["rng_before"]["mapgen"].clone()).unwrap();
-        sim.session.set_binary_frame_for_test(1000);
+        *sim.test_parts_mut().mapgen_rng = serde_json::from_value(expected["rng_before"]["mapgen"].clone()).unwrap();
+        sim.test_parts_mut().session.set_binary_frame_for_test(1000);
         let before_anims: std::collections::BTreeSet<_> =
-            sim.substrate.anims.iter().map(|(id, _)| *id).collect();
+            sim.test_parts().substrate.anims.iter().map(|(id, _)| *id).collect();
         let hut = (
             case["hut"][0].as_u64().unwrap() as u16,
             case["hut"][1].as_u64().unwrap() as u16,
@@ -174,7 +174,7 @@ fn retail_concrete_hut_damage_matches_native_both_huts_and_three_states() {
             &mut crate::sim::world::FrameEffects::default(),
         ));
         assert_eq!(
-            json!({"main":sim.main_rng,"scenario":sim.scenario_rng,"mapgen":sim.mapgen_rng}),
+            json!({"main":sim.test_parts().main_rng,"scenario":sim.test_parts().scenario_rng,"mapgen":sim.test_parts().mapgen_rng}),
             expected["rng_after"],
             "hut{hut:?} state{}",
             case["starting_stage"]
@@ -183,13 +183,13 @@ fn retail_concrete_hut_damage_matches_native_both_huts_and_three_states() {
             .flat_map(|y| (86..=88).map(move |x| (x, y)))
             .map(|(x, y)| {
                 let c = sim
-                    .map
+                    .test_parts().map
                     .resolved_terrain
                     .as_ref()
                     .unwrap()
                     .cell(x, y)
                     .unwrap();
-                let live = sim.map.overlay_grid.as_ref().unwrap().cell(x, y);
+                let live = sim.test_parts().map.overlay_grid.as_ref().unwrap().cell(x, y);
                 json!({"coord":[x,y],"overlay":live.overlay_id,
                     "land":c.land_type,"level":c.level,"slope":c.slope_type,
                     "zone_type":c.zone_type,"tile":c.final_tile_index,"subtile":c.final_sub_tile,
@@ -203,7 +203,7 @@ fn retail_concrete_hut_damage_matches_native_both_huts_and_three_states() {
             case["starting_stage"]
         );
         let actual_anims: Vec<_> = sim
-            .substrate
+            .test_parts().substrate
             .anims
             .iter()
             .filter(|(id, _)| !before_anims.contains(id))
@@ -235,7 +235,7 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
     let runtime = &mut scene.runtime;
     let sim = &mut runtime.simulation;
     let rules = &runtime.resources.rules;
-    let owner = sim.session.current_house().unwrap();
+    let owner = sim.test_parts().session.current_house().unwrap();
     let owner_name = sim.resolve(owner).to_owned();
     let tank = sim
         .spawn_object_with_overlay_registry(
@@ -248,7 +248,7 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
             runtime.resources.rules.overlay_registry(),
         )
         .expect("native fixture Road resident");
-    let entity = sim.substrate.entities.get_mut(tank).unwrap();
+    let entity = sim.test_parts_mut().substrate.entities.get_mut(tank).unwrap();
     assert_eq!(entity.health.current(), 300);
     // Supplied retained head matches native north_head_center. Normal spawn
     // owns placement/type/locomotor; this fixture does not claim path production.
@@ -276,11 +276,11 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
         !crate::sim::world::bridge_orchestrator::apply_bridge_damage_events(sim, rules, &[event])
     );
     assert_eq!(
-        sim.substrate.entities.get(tank).unwrap().health.current(),
+        sim.test_parts().substrate.entities.get(tank).unwrap().health.current(),
         300
     );
     assert_eq!(
-        sim.map
+        sim.test_parts().map
             .overlay_grid
             .as_ref()
             .unwrap()
@@ -292,7 +292,7 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
         crate::sim::world::bridge_orchestrator::apply_bridge_damage_events(sim, rules, &[event])
     );
     assert_eq!(
-        sim.map
+        sim.test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -302,7 +302,7 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
         LandType::Water.as_index()
     );
     assert_eq!(
-        sim.map
+        sim.test_parts().map
             .resolved_terrain
             .as_ref()
             .unwrap()
@@ -314,7 +314,7 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
     // Original487A10 checks the active Drive Is_At_Coord even though the
     // object's current cell stays Road. Actual native MTNK receiver then dies.
     assert!(
-        !sim.substrate
+        !sim.test_parts().substrate
             .entities
             .get(tank)
             .is_some_and(|e| e.is_alive()),
@@ -325,7 +325,7 @@ fn retail_concrete_collapse_rechecks_an_incoming_drive_head() {
 fn force_fire_scene() -> (HeadlessScenario, u64, String) {
     let mut scene = loaded();
     let runtime = &mut scene.runtime;
-    let owner = runtime.simulation.session.current_house().unwrap();
+    let owner = runtime.simulation.test_parts().session.current_house().unwrap();
     let owner_name = runtime.simulation.resolve(owner).to_owned();
     let tank = runtime
         .simulation
@@ -342,7 +342,7 @@ fn force_fire_scene() -> (HeadlessScenario, u64, String) {
     export(&scene, "attack_before_command");
     let command = CommandEnvelope::new(
         owner,
-        scene.sim().session.tick() + 1,
+        scene.sim().test_parts().session.tick() + 1,
         Command::ForceAttackCell {
             attacker_id: tank,
             target_rx: 87,
@@ -394,7 +394,7 @@ fn retail_force_fire_emits_native_muzzle_from_real_command() {
         (shot.fire_coord.x, shot.fire_coord.y, shot.fire_coord.z),
         (22400, 13077, 516)
     );
-    assert_eq!(scene.sim().session.binary_frame(), 2);
+    assert_eq!(scene.sim().test_parts().session.binary_frame(), 2);
     assert_eq!(
         scene.sim().entities().mission_ai_counter(tank).unwrap(),
         1
@@ -402,8 +402,8 @@ fn retail_force_fire_emits_native_muzzle_from_real_command() {
     export(&scene, "attack_first_tick");
     let mut following = Vec::new();
     for _ in 0..10 {
-        let frame = scene.sim().session.binary_frame();
-        let before = json!({"main":scene.sim().main_rng,"scenario":scene.sim().scenario_rng,"mapgen":scene.sim().mapgen_rng});
+        let frame = scene.sim().test_parts().session.binary_frame();
+        let before = json!({"main":scene.sim().test_parts().main_rng,"scenario":scene.sim().test_parts().scenario_rng,"mapgen":scene.sim().test_parts().mapgen_rng});
         let (_, draws) = crate::sim::rng::trace_draws(|| {
             scene
                 .runtime
@@ -411,7 +411,7 @@ fn retail_force_fire_emits_native_muzzle_from_real_command() {
                 .unwrap()
         });
         following.push(json!({"completed_logic_frame":frame,"rng_before":before,
-            "draws":draws,"rng_after":{"main":scene.sim().main_rng,"scenario":scene.sim().scenario_rng,"mapgen":scene.sim().mapgen_rng}}));
+            "draws":draws,"rng_after":{"main":scene.sim().test_parts().main_rng,"scenario":scene.sim().test_parts().scenario_rng,"mapgen":scene.sim().test_parts().mapgen_rng}}));
     }
     if let Some(root) = std::env::var_os("VERA20K_ANYTOWN_EXPORT") {
         let path = std::path::PathBuf::from(root).with_extension("attack_first_impact_draws.json");
@@ -432,7 +432,7 @@ fn retail_force_fire_collapses_concrete_then_engineer_rebuilds_it() {
     // allows the fixed loaded-world stream to reach both admitted hits; the
     // isolated MTNK native packet has a different global caller history.
     for _ in 0..18_000 {
-        let logic_frame = scene.sim().session.binary_frame();
+        let logic_frame = scene.sim().test_parts().session.binary_frame();
         let output = scene
             .runtime
             .advance_frame(
@@ -450,12 +450,12 @@ fn retail_force_fire_collapses_concrete_then_engineer_rebuilds_it() {
             shots.push(json!({"completed_logic_frame": logic_frame,
                 "shot": format!("{shot:?}"),
                 "actor": scene.sim().entities().get(tank),
-                "rng": {"main":scene.sim().main_rng,"scenario":scene.sim().scenario_rng,"mapgen":scene.sim().mapgen_rng},
+                "rng": {"main":scene.sim().test_parts().main_rng,"scenario":scene.sim().test_parts().scenario_rng,"mapgen":scene.sim().test_parts().mapgen_rng},
             }));
         }
         let overlay = scene
             .sim()
-            .map
+            .test_parts().map
             .overlay_grid
             .as_ref()
             .unwrap()
