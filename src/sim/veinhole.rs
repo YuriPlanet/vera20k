@@ -1601,6 +1601,55 @@ mod tests {
     }
 
     #[test]
+    fn finishing_destructor_releases_another_holes_claim_in_the_5x5_box() {
+        let (mut sim, rules, registry) = world();
+        for center in [(8, 8), (12, 8)] {
+            sim.map.overlay_grid.as_mut().unwrap().place_overlay(
+                center.0,
+                center.1,
+                VEINHOLE_OVERLAY_ID,
+                0,
+            );
+        }
+        construct_monsters(&mut sim, &rules, &registry, false);
+        let ids = sim.terrain_objects.veinhole_ids();
+        assert_eq!(ids.len(), 2, "two veinhole monsters");
+        let dying = ids[0];
+        let neighbour = ids[1];
+        let cell = (8, 9);
+        sim.map.overlay_grid.as_mut().unwrap().place_overlay(
+            cell.0,
+            cell.1,
+            VEINS_OVERLAY_ID,
+            0x20,
+        );
+        assert!(sim.terrain_objects.claim_veinhole_cell(cell, neighbour));
+        let mut runtime = sim
+            .terrain_objects
+            .take_veinhole_runtime(dying)
+            .expect("dying monster");
+        runtime.begin_death();
+        sim.terrain_objects.put_veinhole_runtime(dying, runtime);
+
+        tick(&mut sim, &rules, &registry);
+
+        assert_eq!(
+            sim.terrain_objects.veinhole_at(cell),
+            None,
+            "the destructor's 5x5 pass clears and releases the neighbour's claim"
+        );
+        assert_eq!(
+            sim.map
+                .overlay_grid
+                .as_ref()
+                .unwrap()
+                .cell(cell.0, cell.1)
+                .overlay_id,
+            None
+        );
+    }
+
+    #[test]
     fn veinhole_rules_read_ts_keys_and_immunity() {
         let rules = test_rules();
         assert_eq!(rules.general.veinhole_growth_rate, 300);
