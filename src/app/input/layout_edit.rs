@@ -213,6 +213,7 @@ pub(crate) fn start(
     // takes the pointer over the chrome.
     match_state.input.cancel_tactical_drag();
     crate::app::input::chrome_input::cancel(&mut match_state.match_presentation);
+    match_state.cheat_panel_mut().cancel_gesture();
     match_state
         .match_presentation
         .dialog_ui

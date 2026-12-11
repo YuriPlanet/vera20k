@@ -106,6 +106,10 @@ pub struct DebugToolsState {
 }
 
 impl Simulation {
+    pub fn debug_session_context(&self) -> DebugSessionContext {
+        self.debug_tools.context
+    }
+
     /// Trusted runtime admission. Changing context drops all transient controls
     /// and hooks; repeating it does no work. It does not make a modified match
     /// suitable for deterministic recording again.
@@ -165,9 +169,10 @@ pub fn trainer_modified(debug_tools: &DebugTools) -> bool {
 
 fn debug_local_owner(session: &ScenarioSession, houses: &Houses) -> Option<InternedId> {
     session.current_house().filter(|owner| {
-        houses.get(owner).is_some_and(|house| {
-            !house.is_defeated() && house.is_controlled_by_human(session.rule_policy())
-        })
+        !session.is_observer_house(*owner)
+            && houses.get(owner).is_some_and(|house| {
+                !house.is_defeated() && house.is_controlled_by_human(session.rule_policy())
+            })
     })
 }
 
@@ -176,7 +181,9 @@ fn trainer_write_owner(
     debug_tools: &DebugTools,
     houses: &Houses,
 ) -> Result<InternedId, DebugToolsError> {
-    if debug_tools.context != DebugSessionContext::Offline {
+    if debug_tools.context != DebugSessionContext::Offline
+        || session.execution_topology().is_lockstep()
+    {
         return Err(DebugToolsError::Unavailable);
     }
     debug_local_owner(session, houses).ok_or(DebugToolsError::NoLocalHouse)
@@ -205,6 +212,9 @@ pub fn trainer_unavailable_reason(
         DebugSessionContext::Disabled => Some("No offline debug session is active"),
         DebugSessionContext::Network => Some("Trainer is disabled in network sessions"),
         DebugSessionContext::Replay => Some("Trainer is disabled during replay"),
+        DebugSessionContext::Offline if session.execution_topology().is_lockstep() => {
+            Some("Trainer is disabled in network sessions")
+        }
         DebugSessionContext::Offline if debug_local_owner(session, houses).is_none() => {
             Some("No living local human house")
         }
@@ -296,7 +306,7 @@ impl Simulation {
             let room = MAX_MONEY_TARGET.saturating_sub(current).max(0);
             amount.min(room)
         } else {
-            let floor = (-current).min(0);
+            let floor = current.saturating_neg().min(0);
             amount.max(floor)
         };
         if delta != 0 {
@@ -931,6 +941,7 @@ mod tests {
         assert_eq!(sim.trainer_add_credits(50_000), Ok(MAX_MONEY_TARGET));
 
         sim.set_debug_session_context(DebugSessionContext::Network);
+        assert_eq!(sim.debug_session_context(), DebugSessionContext::Network);
         assert_eq!(
             sim.trainer_add_credits(1_000),
             Err(DebugToolsError::Unavailable)
@@ -939,5 +950,68 @@ mod tests {
             sim.trainer_set_credits(1_000),
             Err(DebugToolsError::Unavailable)
         );
+    }
+
+    #[test]
+    fn observer_house_is_rejected_even_in_offline_context() {
+        let (mut sim, owner) = offline();
+        sim.session.install_multiplayer_house_identity(
+            crate::skirmish_modes::MpModeClass::Battle,
+            vec![owner],
+        );
+        assert!(!sim.trainer_available());
+        assert_eq!(
+            sim.set_cheat_flags(CheatFlags {
+                reveal_map: true,
+                ..Default::default()
+            }),
+            Err(DebugToolsError::NoLocalHouse)
+        );
+        assert_eq!(
+            sim.trainer_add_credits(1_000),
+            Err(DebugToolsError::NoLocalHouse)
+        );
+        assert_eq!(
+            sim.trainer_set_credits(1_000),
+            Err(DebugToolsError::NoLocalHouse)
+        );
+        let rules = crate::rules::ruleset::RuleSet::empty_for_test();
+        assert_eq!(
+            sim.trainer_spawn_units("E1", 1, None, rules),
+            Err("VERA:CheatUnavailable")
+        );
+    }
+
+    #[test]
+    fn lockstep_topology_is_rejected_even_in_offline_context() {
+        let (mut sim, _owner) = offline();
+        sim.session
+            .set_game_mode(crate::sim::scenario_session::ScenarioGameMode::Lan);
+        assert!(!sim.trainer_available());
+        assert_eq!(
+            trainer_unavailable_reason(&sim.session, &sim.debug_tools, &sim.houses),
+            Some("Trainer is disabled in network sessions")
+        );
+        assert_eq!(
+            sim.set_cheat_flags(CheatFlags {
+                instant_build: true,
+                ..Default::default()
+            }),
+            Err(DebugToolsError::Unavailable)
+        );
+    }
+
+    #[test]
+    fn trainer_add_credits_negative_from_i32_min_does_not_overflow() {
+        let (mut sim, owner) = offline();
+        let current = sim.houses[&owner].economy().credits();
+        sim.houses
+            .get_mut(&owner)
+            .unwrap()
+            .economy_mut()
+            .add_credits(i32::MIN.wrapping_sub(current));
+        assert_eq!(sim.houses[&owner].economy().credits(), i32::MIN);
+        assert_eq!(sim.trainer_add_credits(-100), Ok(i32::MIN));
+        assert_eq!(sim.trainer_add_credits(100), Ok(i32::MIN + 100));
     }
 }

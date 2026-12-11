@@ -308,6 +308,7 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
         if !pressed {
             state.match_state.input.cancel_tactical_drag();
             crate::app::input::chrome_input::cancel(&mut state.match_state.match_presentation);
+            state.match_state.cheat_panel_mut().cancel_gesture();
         }
         match state.match_state.match_presentation.in_game_menu {
             crate::ui::pause_menu::InGameMenuState::SavedGame(_) => {
@@ -349,20 +350,26 @@ fn handle_mouse_input_inner(state: &mut AppState, button: MouseButton, btn_state
     // ScrollHandleMouse6930A0 refuses ordinary pointer messages while the
     // Scenario input lock is active; capture cancellation already ran in46.
     if crate::app::input::campaign_input::is_locked(&state.match_state) {
+        state.match_state.cheat_panel_mut().cancel_gesture();
         return;
     }
     // Offline floating Cheat Panel sits above the battlefield and sidebar:
     // clicks inside it (or on its collapsed chip) never leak into gameplay.
     let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
-    if crate::app::cheat_panel_runtime::pointer_button(
-        &state.renderer,
-        &state.frontend.screen,
-        state.match_state.cheat_apply_context(),
-        menu_open,
-        button,
-        pressed,
-    ) {
-        return;
+    {
+        let (sim_runtime, input, panel) = state.match_state.cheat_input_parts_mut();
+        if crate::app::cheat_panel_runtime::pointer_button(
+            &state.renderer,
+            &state.frontend.screen,
+            sim_runtime,
+            input,
+            panel,
+            menu_open,
+            button,
+            pressed,
+        ) {
+            return;
+        }
     }
     // Client module nodes lie over the match: a press on a clickable one, a
     // press that dismisses one, or a map click a module captures never

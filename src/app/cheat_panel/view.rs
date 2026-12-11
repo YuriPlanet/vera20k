@@ -14,8 +14,8 @@ use crate::render::retained_hud::{Rest, RetainedHud};
 use crate::render::text_engine::Fit;
 
 use super::{
-    CheatPanelState, CheatTab, CheatToggle, HitTarget, PanelButton, PanelLayout, PanelRect,
-    SPAWN_VISIBLE_ROWS, TextFieldId,
+    CheatPanelData, CheatPanelState, CheatTab, CheatToggle, HitTarget, PanelButton, PanelLayout,
+    PanelRect, SPAWN_VISIBLE_ROWS, TextFieldId,
 };
 
 pub(crate) const SOLID_POOL_KEY: &str = "cheat_panel_solid";
@@ -66,11 +66,44 @@ const TEXT_GOLD: Rgba = Rgba(244, 204, 96, 255);
 const TEXT_GREEN: Rgba = Rgba(122, 232, 144, 255);
 const TEXT_AMBER: Rgba = Rgba(255, 214, 102, 255);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ViewCacheKey {
+    revision: u64,
+    viewport: [i32; 4],
+    frame_bounds: [i32; 4],
+    scale_bits: u32,
+    uses_noto: bool,
+    fetched_fonts: usize,
+    catalog_revision: u64,
+}
+
+impl ViewCacheKey {
+    fn of(data: &CheatPanelData, font: &BitFont) -> Self {
+        let round_rect = |r: PanelRect| {
+            [
+                r.x.round() as i32,
+                r.y.round() as i32,
+                r.w.round() as i32,
+                r.h.round() as i32,
+            ]
+        };
+        Self {
+            revision: data.revision,
+            viewport: round_rect(data.snapshot.viewport),
+            frame_bounds: round_rect(data.snapshot.frame_bounds),
+            scale_bits: data.snapshot.scale.to_bits(),
+            uses_noto: font.uses_noto(),
+            fetched_fonts: crate::render::text_engine::fetched_fonts(),
+            catalog_revision: crate::i18n::catalog_revision(),
+        }
+    }
+}
+
 pub(crate) struct CheatPanelView {
     nodes: RetainedHud,
     scale: f32,
-    built_revision: Option<u64>,
-    built_viewport: Option<[i32; 4]>,
+    built_key: Option<ViewCacheKey>,
+    built_atlas: std::sync::Weak<()>,
     solid_instances: Vec<SpriteInstance>,
     text_instances: Vec<SpriteInstance>,
 }
@@ -86,16 +119,16 @@ impl CheatPanelView {
         Self {
             nodes: RetainedHud::new(Layer::Field, Origin::Host, MAX_NODES, 2, Rest::Hide),
             scale: 1.0,
-            built_revision: None,
-            built_viewport: None,
+            built_key: None,
+            built_atlas: std::sync::Weak::new(),
             solid_instances: Vec::new(),
             text_instances: Vec::new(),
         }
     }
 
     pub(crate) fn clear_cache(&mut self) {
-        self.built_revision = None;
-        self.built_viewport = None;
+        self.built_key = None;
+        self.built_atlas = std::sync::Weak::new();
         self.solid_instances.clear();
         self.text_instances.clear();
     }
@@ -180,9 +213,49 @@ impl CheatPanelView {
     }
 }
 
-/// Rebuild the Cheat Panel sprite instances when its state or viewport changed,
-/// and upload them into `pool` for the window pass. Returns `true` when there
-/// are instances ready to draw this frame.
+fn rebuild_if_needed(state: &mut CheatPanelState, font: &BitFont) -> bool {
+    let data = &state.data;
+    let view = &mut state.view;
+    let key = ViewCacheKey::of(data, font);
+    let atlas_epoch = font.atlas_epoch();
+    let same_atlas = view.built_atlas.strong_count() > 0
+        && std::sync::Weak::ptr_eq(&view.built_atlas, &atlas_epoch);
+    if view.built_key == Some(key) && same_atlas {
+        return false;
+    }
+    let layout = data.layout();
+    build_view(view, data, &layout, font);
+    let mut solids = std::mem::take(&mut view.solid_instances);
+    let mut texts = std::mem::take(&mut view.text_instances);
+    solids.clear();
+    texts.clear();
+    let paint = view.finish_paint(font);
+    for (material, range) in paint.runs() {
+        let slice = &paint.instances()[range.start as usize..range.end as usize];
+        match material {
+            Material::Solid => solids.extend_from_slice(slice),
+            Material::Glyphs => texts.extend_from_slice(slice),
+            _ => {}
+        }
+    }
+    view.solid_instances = solids;
+    view.text_instances = texts;
+    view.built_key = Some(key);
+    view.built_atlas = atlas_epoch;
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn rebuild_for_test(state: &mut CheatPanelState, font: &BitFont) -> bool {
+    if !state.admitted() {
+        return false;
+    }
+    rebuild_if_needed(state, font)
+}
+
+/// Rebuild the Cheat Panel sprite instances when its state, viewport, or glyph
+/// atlas changed, and upload them into `pool` for the window pass. Returns
+/// `true` when there are instances ready to draw this frame.
 pub(crate) fn upload_panel(
     state: &mut CheatPanelState,
     gpu: &GpuContext,
@@ -192,35 +265,7 @@ pub(crate) fn upload_panel(
     if !state.admitted() {
         return false;
     }
-    let vp_key = [
-        state.snapshot.viewport.x.round() as i32,
-        state.snapshot.viewport.y.round() as i32,
-        state.snapshot.viewport.w.round() as i32,
-        state.snapshot.viewport.h.round() as i32,
-    ];
-    let needs_rebuild = state.view.built_revision != Some(state.revision)
-        || state.view.built_viewport != Some(vp_key);
-    if needs_rebuild {
-        let layout = state.layout();
-        let mut view = std::mem::take(&mut state.view);
-        build_view(&mut view, state, &layout, font);
-        let paint = view.finish_paint(font);
-        let mut solids = Vec::new();
-        let mut texts = Vec::new();
-        for (material, range) in paint.runs() {
-            let slice = &paint.instances()[range.start as usize..range.end as usize];
-            match material {
-                Material::Solid => solids.extend_from_slice(slice),
-                Material::Glyphs => texts.extend_from_slice(slice),
-                _ => {}
-            }
-        }
-        view.solid_instances = solids;
-        view.text_instances = texts;
-        view.built_revision = Some(state.revision);
-        view.built_viewport = Some(vp_key);
-        state.view = view;
-    }
+    rebuild_if_needed(state, font);
     pool.upload(gpu, SOLID_POOL_KEY, &state.view.solid_instances);
     pool.upload(gpu, TEXT_POOL_KEY, &state.view.text_instances);
     !state.view.solid_instances.is_empty() || !state.view.text_instances.is_empty()
@@ -228,7 +273,7 @@ pub(crate) fn upload_panel(
 
 fn build_view(
     view: &mut CheatPanelView,
-    state: &CheatPanelState,
+    state: &CheatPanelData,
     layout: &PanelLayout,
     font: &BitFont,
 ) {
@@ -399,7 +444,7 @@ fn build_view(
 
 fn draw_general_tab(
     view: &mut CheatPanelView,
-    state: &CheatPanelState,
+    state: &CheatPanelData,
     layout: &PanelLayout,
     font: &BitFont,
 ) {
@@ -457,7 +502,7 @@ fn draw_general_tab(
 
 fn draw_combat_tab(
     view: &mut CheatPanelView,
-    state: &CheatPanelState,
+    state: &CheatPanelData,
     layout: &PanelLayout,
     font: &BitFont,
 ) {
@@ -576,7 +621,7 @@ fn draw_combat_tab(
 
 fn draw_spawn_tab(
     view: &mut CheatPanelView,
-    state: &CheatPanelState,
+    state: &CheatPanelData,
     layout: &PanelLayout,
     font: &BitFont,
 ) {
@@ -733,7 +778,7 @@ fn draw_button(
     rect: PanelRect,
     label: &str,
     target: HitTarget,
-    state: &CheatPanelState,
+    state: &CheatPanelData,
     tone: ButtonTone,
 ) {
     let hovered = state.hovered == Some(target);
@@ -779,7 +824,7 @@ fn draw_toggle(
     font: &BitFont,
     rect: PanelRect,
     toggle: CheatToggle,
-    state: &CheatPanelState,
+    state: &CheatPanelData,
     s: f32,
 ) {
     let target = HitTarget::Toggle(toggle);
@@ -830,7 +875,7 @@ fn draw_text_field(
     value: &str,
     placeholder: &str,
     id: TextFieldId,
-    state: &CheatPanelState,
+    state: &CheatPanelData,
 ) {
     let s = view.scale;
     let focused = state.focused_field == Some(id);

@@ -4,9 +4,12 @@
 //!
 //! Strictly offline-only: active only in `SessionMode::Skirmish` or
 //! `SessionMode::Campaign` when `[VERA] SkirmishCheats=` ("Allow cheat codes")
-//! is enabled, never during network sessions (LAN/WOL), replays, or observer
-//! watching. Lives at `Layer::Input` and takes explicit sub-owners so it never
-//! reaches up to `AppState` or `MatchState`.
+//! is enabled, never during network sessions (LAN/WOL), live network
+//! transports, replays, or observer watching. Lives at `Layer::Input` and takes
+//! explicit sub-owners so it never reaches up to `AppState` or `MatchState`.
+//!
+//! Single owner of [`DebugSessionContext`] and `sandbox_full_visibility`
+//! updates across both default release builds and `debug-tools` builds.
 
 use winit::event::MouseButton;
 use winit::keyboard::Key;
@@ -24,29 +27,35 @@ use crate::app::state::PlatformState;
 use crate::app::strings::Strings;
 use crate::i18n::{tr, tr_fill};
 use crate::map::entities::EntityCategory;
-use crate::sim::cheats::{CheatFlags, DebugSessionContext, TrainerAction};
+use crate::sim::cheats::{
+    CheatFlags, DebugSessionContext, MAX_DAMAGE_SCALE, MAX_MONEY_TARGET, TrainerAction,
+};
 use crate::sim::skirmish_cheats::{CheatEffect, skirmish_spawn_type};
 use crate::ui::game_screen::GameScreen;
+use crate::ui::shell::geom::RectPx;
 
 /// Facts checked to decide whether offline cheats are admitted in this match.
 #[derive(Clone, Copy)]
 pub(crate) struct AdmissionFacts {
     pub session_mode: SessionMode,
+    pub live_network_active: bool,
     pub replay_playback: bool,
     pub watching_active: bool,
     pub frame_stopped: bool,
     pub scenario_exiting: bool,
 }
 
-/// Mutable match sub-owners that applying a cheat panel action touches.
-pub(crate) struct CheatApplyContext<'a> {
-    pub sim_runtime: &'a mut SimHost,
-    pub match_diagnostics: &'a mut MatchDiagnosticsState,
-    pub input: &'a mut MatchInputState,
-    pub sandbox_full_visibility: &'a mut bool,
-    pub watching_whole_map: bool,
-    pub frame_stopped: bool,
-    pub panel: &'a mut CheatPanelState,
+/// Mutable match sub-owners used while draining queued cheat actions inside
+/// [`service`] once the simulation runtime is home.
+struct CheatApplyContext<'a> {
+    sim_runtime: &'a mut SimHost,
+    match_diagnostics: &'a mut MatchDiagnosticsState,
+    input: &'a mut MatchInputState,
+    sandbox_full_visibility: &'a mut bool,
+    watching_whole_map: bool,
+    spectator_map_view: bool,
+    frame_stopped: bool,
+    panel: &'a mut CheatPanelState,
 }
 
 /// Whether the floating Cheat Panel is allowed in this match right now.
@@ -61,25 +70,121 @@ pub(crate) fn admitted(
             facts.session_mode,
             SessionMode::Skirmish | SessionMode::Campaign
         )
+        && !facts.live_network_active
         && !facts.replay_playback
         && !facts.watching_active
         && !facts.frame_stopped
         && !facts.scenario_exiting
 }
 
-fn session_context(mode: SessionMode, active: bool) -> DebugSessionContext {
-    if !active {
-        return DebugSessionContext::Disabled;
+/// Authoritative [`DebugSessionContext`] for the installed simulation, owned
+/// solely by this module (used by both the offline Cheat Panel and
+/// `debug-tools` telemetry).
+pub(crate) fn session_context(
+    screen: &GameScreen,
+    facts: AdmissionFacts,
+    panel_admitted: bool,
+    extra_debug_active: bool,
+) -> DebugSessionContext {
+    if facts.replay_playback {
+        return DebugSessionContext::Replay;
     }
-    match mode {
-        SessionMode::Campaign | SessionMode::Skirmish => DebugSessionContext::Offline,
-        SessionMode::Lan | SessionMode::Wol | SessionMode::Other => DebugSessionContext::Network,
+    if facts.live_network_active
+        || matches!(
+            facts.session_mode,
+            SessionMode::Lan | SessionMode::Wol | SessionMode::Other
+        )
+    {
+        return DebugSessionContext::Network;
+    }
+    let offline_allowed = panel_admitted
+        || (extra_debug_active
+            && *screen == GameScreen::InGame
+            && !facts.scenario_exiting
+            && !facts.frame_stopped
+            && !facts.watching_active);
+    if offline_allowed
+        && matches!(
+            facts.session_mode,
+            SessionMode::Skirmish | SessionMode::Campaign
+        )
+    {
+        DebugSessionContext::Offline
+    } else {
+        DebugSessionContext::Disabled
     }
 }
 
-/// Synchronize simulation trainer admission, visibility, unit catalog, and HUD
-/// snapshot once per frame (outside tick admission, so the panel responds even
-/// while paused).
+#[allow(clippy::too_many_arguments)]
+fn sync_sim_and_drain(
+    screen: &GameScreen,
+    facts: AdmissionFacts,
+    sim_runtime: &mut SimHost,
+    match_diagnostics: &mut MatchDiagnosticsState,
+    input: &mut MatchInputState,
+    sandbox_full_visibility: &mut bool,
+    watching_whole_map: bool,
+    panel: &mut CheatPanelState,
+    settings: &RetailOptionsProfile,
+    extra_debug_active: bool,
+    spectator_map_view: bool,
+) -> bool {
+    if sim_runtime.is_lent() || sim_runtime.has_pending_job_result() {
+        return false;
+    }
+    let panel_admitted = admitted(screen, facts, settings);
+    let desired_context = session_context(screen, facts, panel_admitted, extra_debug_active);
+
+    // Check read-only before mutating so steady frames never bump
+    // `SimHost::world_generation()` or invalidate `PresentationFrameCache`.
+    let needs_context_write = sim_runtime.runtime().is_some_and(|rt| {
+        let current = rt.simulation.debug_session_context();
+        current != desired_context && current != DebugSessionContext::Replay
+    });
+    if needs_context_write && let Some(runtime) = sim_runtime.write_sim(SimWrite::Debug) {
+        runtime.simulation.set_debug_session_context(desired_context);
+    }
+
+    let trainer_ready = sim_runtime
+        .runtime()
+        .is_some_and(|rt| rt.simulation.trainer_available());
+    let show_panel = panel_admitted && trainer_ready;
+    panel.set_admitted(show_panel);
+
+    if show_panel && panel.has_pending_actions() {
+        let queued = panel.take_pending_actions();
+        let mut ctx = CheatApplyContext {
+            sim_runtime,
+            match_diagnostics,
+            input,
+            sandbox_full_visibility,
+            watching_whole_map,
+            spectator_map_view,
+            frame_stopped: facts.frame_stopped,
+            panel,
+        };
+        for action in queued {
+            apply_action(&mut ctx, action);
+        }
+    }
+
+    if let Some(rt) = sim_runtime.runtime()
+        && !spectator_map_view
+    {
+        let reveal = rt.simulation.debug_reveal_map();
+        *sandbox_full_visibility = reveal || watching_whole_map;
+    }
+    show_panel
+}
+
+/// Synchronize simulation trainer admission, queued Cheat Panel writes,
+/// visibility, unit catalog, and HUD snapshot once per frame.
+///
+/// Runs outside tick admission so snapshots and visibility stay current even
+/// while paused; interactive panel input still respects the match's pause,
+/// campaign-lock, and menu gates. Never calls `SimHost::write_sim` on steady
+/// frames where neither the session context nor queued actions changed, so
+/// `world_generation` and `PresentationFrameCache` remain untouched.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn service(
     platform: &PlatformState,
@@ -88,7 +193,8 @@ pub(crate) fn service(
     tactical_viewport: (u32, u32, u32, u32),
     facts: AdmissionFacts,
     sim_runtime: &mut SimHost,
-    input: &MatchInputState,
+    match_diagnostics: &mut MatchDiagnosticsState,
+    input: &mut MatchInputState,
     sandbox_full_visibility: &mut bool,
     watching_whole_map: bool,
     panel: &mut CheatPanelState,
@@ -97,49 +203,50 @@ pub(crate) fn service(
     extra_debug_active: bool,
     spectator_map_view: bool,
 ) {
-    if sim_runtime.is_lent() || sim_runtime.has_pending_job_result() {
+    if !sync_sim_and_drain(
+        screen,
+        facts,
+        sim_runtime,
+        match_diagnostics,
+        input,
+        sandbox_full_visibility,
+        watching_whole_map,
+        panel,
+        settings,
+        extra_debug_active,
+        spectator_map_view,
+    ) {
         return;
     }
-    let panel_admitted = admitted(screen, facts, settings);
-    let sim_active =
-        panel_admitted || (extra_debug_active && *screen == GameScreen::InGame && !facts.scenario_exiting);
-    let context = session_context(facts.session_mode, sim_active);
-
-    let trainer_ready = if let Some(runtime) = sim_runtime.write_sim(SimWrite::Debug) {
-        runtime.simulation.set_debug_session_context(context);
-        runtime.simulation.trainer_available()
-    } else {
-        false
-    };
-
-    let show_panel = panel_admitted && trainer_ready;
-    panel.set_admitted(show_panel);
-
     let Some(rt) = sim_runtime.runtime() else {
         return;
     };
-    if !spectator_map_view {
-        let reveal = rt.simulation.debug_reveal_map();
-        *sandbox_full_visibility = reveal || watching_whole_map;
-    }
-    if !show_panel {
-        return;
-    }
 
+    let window_size = [
+        renderer.gpu.config().width as f32,
+        renderer.gpu.config().height as f32,
+    ];
     let (vx, vy, vw, vh) = tactical_viewport;
-    let (zoom_scale, origin) = renderer
-        .tactical_zoom(screen)
-        .map_or((1.0, (0, 0)), |zoom| (zoom.scale(), zoom.origin));
+    let (zoom_scale, origin, frame_size) = renderer.tactical_zoom(screen).map_or(
+        (
+            1.0,
+            (0, 0),
+            (renderer.gpu.config().width, renderer.gpu.config().height),
+        ),
+        |zoom| (zoom.scale(), zoom.origin, zoom.frame_size()),
+    );
     let viewport = PanelRect::new(
         origin.0 as f32 + vx as f32 * zoom_scale,
         origin.1 as f32 + vy as f32 * zoom_scale,
         vw as f32 * zoom_scale,
         vh as f32 * zoom_scale,
     );
-    let window_size = [
-        renderer.gpu.config().width as f32,
-        renderer.gpu.config().height as f32,
-    ];
+    let frame_bounds = PanelRect::new(
+        origin.0 as f32,
+        origin.1 as f32,
+        (frame_size.0 as f32).min((window_size[0] - origin.0 as f32).max(0.0)),
+        (frame_size.1 as f32).min((window_size[1] - origin.1 as f32).max(0.0)),
+    );
     let scale = zoom_scale
         .max(platform.window.scale_factor() as f32)
         .clamp(1.0, 2.0);
@@ -156,7 +263,7 @@ pub(crate) fn service(
     let flags = rt.simulation.cheat_flags();
     let credits = current_owner
         .and_then(|owner| rt.simulation.houses().get(&owner))
-        .map_or(0, |house| house.economy().available_money());
+        .map_or(0, |house| house.economy().credits());
     let selected_units = current_owner.map_or(0, |owner| {
         rt.simulation
             .entities()
@@ -182,6 +289,7 @@ pub(crate) fn service(
         selected_units,
         active_spawn_prompt,
         viewport,
+        frame_bounds,
         window_size,
         scale,
     });
@@ -210,6 +318,27 @@ pub(crate) fn pointer_over_panel(
     panel.contains_point(wx, wy)
 }
 
+/// Focused text box bounds in window pixels for OS/Android IME positioning.
+pub(crate) fn ime_edit_rect(
+    screen: &GameScreen,
+    panel: &CheatPanelState,
+    menu_open: bool,
+    paused: bool,
+    campaign_locked: bool,
+) -> Option<RectPx> {
+    if *screen != GameScreen::InGame || menu_open || paused || campaign_locked {
+        return None;
+    }
+    let rect = panel.focused_field_rect()?;
+    Some(RectPx::new(
+        rect.x.round() as i32,
+        rect.y.round() as i32,
+        rect.w.round().max(1.0) as i32,
+        rect.h.round().max(1.0) as i32,
+    ))
+}
+
+/// Returns `true` only while actively dragging the Cheat Panel title bar.
 pub(crate) fn pointer_moved(
     renderer: &RendererState,
     screen: &GameScreen,
@@ -227,18 +356,20 @@ pub(crate) fn pointer_moved(
 pub(crate) fn pointer_button(
     renderer: &RendererState,
     screen: &GameScreen,
-    mut ctx: CheatApplyContext<'_>,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    panel: &mut CheatPanelState,
     menu_open: bool,
     button: MouseButton,
     pressed: bool,
 ) -> bool {
-    if !ctx.panel.admitted() || menu_open {
+    if !panel.admitted() || menu_open {
         return false;
     }
-    let (wx, wy) = window_cursor(renderer, screen, ctx.input);
-    let (consumed, action) = ctx.panel.pointer_button(wx, wy, button, pressed);
+    let (wx, wy) = window_cursor(renderer, screen, input);
+    let (consumed, action) = panel.pointer_button(wx, wy, button, pressed);
     if let Some(action) = action {
-        apply_action(&mut ctx, action);
+        handle_input_action(sim_runtime, input, panel, action);
     }
     consumed
 }
@@ -266,27 +397,22 @@ pub(crate) fn key_escape(panel: &mut CheatPanelState, menu_open: bool) -> bool {
 }
 
 pub(crate) fn key_press_while_typing(
-    mut ctx: CheatApplyContext<'_>,
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    panel: &mut CheatPanelState,
     menu_open: bool,
     logical: &Key,
     text: Option<&str>,
     ctrl_or_meta: bool,
 ) -> bool {
-    if !ctx.panel.is_typing() || menu_open {
-        return false;
-    }
-    let (consumed, action) = ctx.panel.key_press(logical, text, ctrl_or_meta);
-    if let Some(action) = action {
-        apply_action(&mut ctx, action);
-    }
-    consumed
-}
-
-pub(crate) fn ime_commit(panel: &mut CheatPanelState, menu_open: bool, text: &str) -> bool {
     if !panel.is_typing() || menu_open {
         return false;
     }
-    panel.insert_text(text)
+    let (consumed, action) = panel.key_press(logical, text, ctrl_or_meta);
+    if let Some(action) = action {
+        handle_input_action(sim_runtime, input, panel, action);
+    }
+    consumed
 }
 
 pub(crate) fn toggle_open(
@@ -302,10 +428,46 @@ pub(crate) fn toggle_open(
     true
 }
 
+/// Apply pure UI/input actions immediately from winit callbacks, and queue
+/// simulation-mutating actions onto `panel` so [`service`] drains them only
+/// once `SimHost` is home (never blocking a lent threaded tick or racing
+/// replay-segment closure).
+fn handle_input_action(
+    sim_runtime: &SimHost,
+    input: &mut MatchInputState,
+    panel: &mut CheatPanelState,
+    action: CheatPanelAction,
+) {
+    match action {
+        CheatPanelAction::ArmMapSpawn { type_id, count } => {
+            let valid_id = sim_runtime
+                .rules()
+                .and_then(|rules| skirmish_spawn_type(rules, &type_id, count).ok())
+                .map(|obj| obj.id.clone());
+            let Some(resolved) = valid_id else {
+                panel.set_status(tr("VERA:CheatUnit"));
+                return;
+            };
+            input.cancel_tactical_drag();
+            input.skirmish_spawn = Some(SpawnOrder::new(resolved.clone(), count));
+            panel.set_status(format!("Click map to place {count}x {resolved}"));
+        }
+        CheatPanelAction::CancelMapSpawn => {
+            if input.skirmish_spawn.take().is_some() {
+                input.tactical_mouse.release();
+                panel.set_status(tr("VERA:CheatSpawnCancelled"));
+            }
+        }
+        sim_mutating => {
+            panel.queue_action(sim_mutating);
+        }
+    }
+}
+
 fn close_unmodified_recording(ctx: &mut CheatApplyContext<'_>) {
     if ctx
         .sim_runtime
-        .runtime()
+        .home_runtime()
         .is_some_and(|runtime| !runtime.simulation.trainer_modified())
     {
         sim_tick::close_home_replay_segment_for_new_timeline(
@@ -316,27 +478,47 @@ fn close_unmodified_recording(ctx: &mut CheatApplyContext<'_>) {
     }
 }
 
-pub(crate) fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
+fn apply_flags(ctx: &mut CheatApplyContext<'_>, mutate: impl FnOnce(&mut CheatFlags)) {
+    close_unmodified_recording(ctx);
+    let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
+        return;
+    };
+    let mut flags = rt.simulation.cheat_flags();
+    mutate(&mut flags);
+    if let Err(err) = rt.simulation.set_cheat_flags(flags) {
+        ctx.panel.set_status(format!("Denied: {err}"));
+        return;
+    }
+    rt.simulation.apply_debug_tools(&rt.resources.rules);
+    let applied = rt.simulation.cheat_flags();
+    let reveal = rt.simulation.debug_reveal_map();
+    if !ctx.spectator_map_view {
+        *ctx.sandbox_full_visibility = reveal || ctx.watching_whole_map;
+    }
+    let mut next_snap = ctx.panel.snapshot().clone();
+    next_snap.flags = applied;
+    ctx.panel.sync_snapshot(next_snap);
+    ctx.panel.set_status(summarize_flags(applied));
+}
+
+fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAction) {
     if !ctx.panel.admitted() {
         return;
     }
     match action {
-        CheatPanelAction::SetFlags(flags) => {
-            close_unmodified_recording(ctx);
-            let Some(rt) = ctx.sim_runtime.write_sim(SimWrite::Debug) else {
-                return;
-            };
-            if let Err(err) = rt.simulation.set_cheat_flags(flags) {
-                ctx.panel.set_status(format!("Denied: {err}"));
-                return;
-            }
-            rt.simulation.apply_debug_tools(&rt.resources.rules);
-            let reveal = rt.simulation.debug_reveal_map();
-            let mut next_snap = ctx.panel.snapshot().clone();
-            next_snap.flags = rt.simulation.cheat_flags();
-            *ctx.sandbox_full_visibility = reveal || ctx.watching_whole_map;
-            ctx.panel.sync_snapshot(next_snap);
-            ctx.panel.set_status(summarize_flags(flags));
+        CheatPanelAction::ToggleFlag {
+            toggle,
+            money_target,
+        } => {
+            apply_flags(ctx, |flags| toggle.flip(flags, money_target));
+        }
+        CheatPanelAction::SetDamageScale(scale) => {
+            let clamped = scale.clamp(1, MAX_DAMAGE_SCALE);
+            apply_flags(ctx, |flags| flags.damage_scale = clamped);
+        }
+        CheatPanelAction::SetMoneyTarget(target) => {
+            let clamped = target.clamp(0, MAX_MONEY_TARGET);
+            apply_flags(ctx, |flags| flags.money_target = clamped);
         }
         CheatPanelAction::Action(trainer_action) => {
             close_unmodified_recording(ctx);
@@ -382,6 +564,11 @@ pub(crate) fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAc
             };
             match rt.simulation.trainer_set_credits(target) {
                 Ok(balance) => {
+                    let mut flags = rt.simulation.cheat_flags();
+                    if flags.infinite_money {
+                        flags.money_target = balance.clamp(0, MAX_MONEY_TARGET);
+                        let _ = rt.simulation.set_cheat_flags(flags);
+                    }
                     ctx.panel.set_status(format!("Credits set to {balance}"));
                 }
                 Err(err) => {
@@ -392,8 +579,8 @@ pub(crate) fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAc
         CheatPanelAction::ArmMapSpawn { type_id, count } => {
             let valid_id = ctx
                 .sim_runtime
-                .runtime()
-                .and_then(|rt| skirmish_spawn_type(&rt.resources.rules, &type_id, count).ok())
+                .rules()
+                .and_then(|rules| skirmish_spawn_type(rules, &type_id, count).ok())
                 .map(|obj| obj.id.clone());
             let Some(resolved) = valid_id else {
                 ctx.panel.set_status(tr("VERA:CheatUnit"));
@@ -426,7 +613,9 @@ pub(crate) fn apply_action(ctx: &mut CheatApplyContext<'_>, action: CheatPanelAc
             };
             let _ = rt.simulation.set_cheat_flags(CheatFlags::default());
             rt.simulation.apply_debug_tools(&rt.resources.rules);
-            *ctx.sandbox_full_visibility = ctx.watching_whole_map;
+            if !ctx.spectator_map_view {
+                *ctx.sandbox_full_visibility = ctx.watching_whole_map;
+            }
             ctx.input.skirmish_spawn = None;
             ctx.panel.set_status("All cheat toggles reset to Off");
         }
@@ -494,28 +683,106 @@ pub(crate) fn format_spawn_result(result: Result<CheatEffect, &'static str>) -> 
 mod tests {
     use super::*;
 
-    #[test]
-    fn session_context_admits_only_offline_skirmish_and_campaign() {
-        for mode in [SessionMode::Skirmish, SessionMode::Campaign] {
-            assert_eq!(session_context(mode, true), DebugSessionContext::Offline);
-            assert_eq!(session_context(mode, false), DebugSessionContext::Disabled);
-        }
-        for mode in [SessionMode::Lan, SessionMode::Wol, SessionMode::Other] {
-            assert_eq!(session_context(mode, true), DebugSessionContext::Network);
-            assert_eq!(session_context(mode, false), DebugSessionContext::Disabled);
-        }
-    }
-
-    #[test]
-    fn admitted_rejects_network_replay_watching_and_disabled_setting() {
-        let mut profile = RetailOptionsProfile::default();
-        let base = AdmissionFacts {
+    fn base_facts() -> AdmissionFacts {
+        AdmissionFacts {
             session_mode: SessionMode::Skirmish,
+            live_network_active: false,
             replay_playback: false,
             watching_active: false,
             frame_stopped: false,
             scenario_exiting: false,
-        };
+        }
+    }
+
+    #[test]
+    fn session_context_admits_only_offline_skirmish_and_campaign() {
+        let base = base_facts();
+        for mode in [SessionMode::Skirmish, SessionMode::Campaign] {
+            let facts = AdmissionFacts {
+                session_mode: mode,
+                ..base
+            };
+            assert_eq!(
+                session_context(&GameScreen::InGame, facts, true, false),
+                DebugSessionContext::Offline
+            );
+            assert_eq!(
+                session_context(&GameScreen::InGame, facts, false, true),
+                DebugSessionContext::Offline
+            );
+            assert_eq!(
+                session_context(&GameScreen::InGame, facts, false, false),
+                DebugSessionContext::Disabled
+            );
+            assert_eq!(
+                session_context(
+                    &GameScreen::InGame,
+                    AdmissionFacts {
+                        frame_stopped: true,
+                        ..facts
+                    },
+                    false,
+                    true,
+                ),
+                DebugSessionContext::Disabled
+            );
+            assert_eq!(
+                session_context(
+                    &GameScreen::InGame,
+                    AdmissionFacts {
+                        watching_active: true,
+                        ..facts
+                    },
+                    false,
+                    true,
+                ),
+                DebugSessionContext::Disabled
+            );
+            assert_eq!(
+                session_context(
+                    &GameScreen::InGame,
+                    AdmissionFacts {
+                        live_network_active: true,
+                        ..facts
+                    },
+                    true,
+                    true,
+                ),
+                DebugSessionContext::Network
+            );
+            assert_eq!(
+                session_context(
+                    &GameScreen::InGame,
+                    AdmissionFacts {
+                        replay_playback: true,
+                        ..facts
+                    },
+                    true,
+                    true,
+                ),
+                DebugSessionContext::Replay
+            );
+        }
+        for mode in [SessionMode::Lan, SessionMode::Wol, SessionMode::Other] {
+            let facts = AdmissionFacts {
+                session_mode: mode,
+                ..base
+            };
+            assert_eq!(
+                session_context(&GameScreen::InGame, facts, true, true),
+                DebugSessionContext::Network
+            );
+            assert_eq!(
+                session_context(&GameScreen::InGame, facts, false, false),
+                DebugSessionContext::Network
+            );
+        }
+    }
+
+    #[test]
+    fn admitted_rejects_network_live_transport_replay_watching_and_disabled_setting() {
+        let mut profile = RetailOptionsProfile::default();
+        let base = base_facts();
         assert!(!admitted(&GameScreen::InGame, base, &profile));
         profile.tick_box(
             crate::ui::main_menu_dialogs::options::LauncherCheckboxId::AllowCheats,
@@ -543,6 +810,14 @@ mod tests {
         assert!(!admitted(
             &GameScreen::InGame,
             AdmissionFacts {
+                live_network_active: true,
+                ..base
+            },
+            &profile
+        ));
+        assert!(!admitted(
+            &GameScreen::InGame,
+            AdmissionFacts {
                 replay_playback: true,
                 ..base
             },
@@ -557,5 +832,174 @@ mod tests {
             &profile
         ));
         assert!(!admitted(&GameScreen::MainMenu, base, &profile));
+    }
+
+    fn test_host_with_human_house() -> (SimHost, crate::sim::intern::InternedId) {
+        use crate::sim::house_state::HouseState;
+        use crate::sim::runtime::SimRuntime;
+        use crate::sim::world::Simulation;
+        let mut sim = Simulation::new();
+        let owner = sim.intern("Allies");
+        sim.register_house(HouseState::new(owner, 0, None, true, 5_000, 10));
+        sim.session_mut_for_test()
+            .set_current_house_for_test(Some(owner));
+        let mut host = SimHost::default();
+        host.install(Some(SimRuntime::from_simulation(sim)));
+        (host, owner)
+    }
+
+    #[test]
+    fn steady_frames_never_bump_world_generation_and_queued_actions_drain_cleanly() {
+        use crate::app::cheat_panel::CheatToggle;
+        let (mut host, owner) = test_host_with_human_house();
+        let mut diag = MatchDiagnosticsState::default();
+        let mut input = MatchInputState::new(Default::default());
+        let mut vis = false;
+        let mut panel = CheatPanelState::new();
+        let mut profile = RetailOptionsProfile::default();
+        let base = base_facts();
+
+        // 1. Cheats disabled: zero world_generation bumps across repeated frames.
+        let gen0 = host.world_generation();
+        for _ in 0..3 {
+            assert!(!sync_sim_and_drain(
+                &GameScreen::InGame,
+                base,
+                &mut host,
+                &mut diag,
+                &mut input,
+                &mut vis,
+                false,
+                &mut panel,
+                &profile,
+                false,
+                false,
+            ));
+        }
+        assert_eq!(host.world_generation(), gen0);
+
+        // 2. LAN session transitions once (Disabled -> Network), then zero bumps.
+        let lan = AdmissionFacts {
+            session_mode: SessionMode::Lan,
+            ..base
+        };
+        assert!(!sync_sim_and_drain(
+            &GameScreen::InGame,
+            lan,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut vis,
+            false,
+            &mut panel,
+            &profile,
+            false,
+            false,
+        ));
+        let gen_lan = host.world_generation();
+        for _ in 0..3 {
+            assert!(!sync_sim_and_drain(
+                &GameScreen::InGame,
+                lan,
+                &mut host,
+                &mut diag,
+                &mut input,
+                &mut vis,
+                false,
+                &mut panel,
+                &profile,
+                false,
+                false,
+            ));
+        }
+        assert_eq!(host.world_generation(), gen_lan);
+
+        // 3. Offline cheats enabled transitions once (Network -> Offline), then zero bumps.
+        profile.tick_box(
+            crate::ui::main_menu_dialogs::options::LauncherCheckboxId::AllowCheats,
+            true,
+        );
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut vis,
+            false,
+            &mut panel,
+            &profile,
+            false,
+            false,
+        ));
+        let gen_offline = host.world_generation();
+        for _ in 0..3 {
+            assert!(sync_sim_and_drain(
+                &GameScreen::InGame,
+                base,
+                &mut host,
+                &mut diag,
+                &mut input,
+                &mut vis,
+                false,
+                &mut panel,
+                &profile,
+                false,
+                false,
+            ));
+        }
+        assert_eq!(host.world_generation(), gen_offline);
+
+        // 4. Queued actions (including ToggleFlag + SetCredits(0) while InfiniteMoney is on)
+        // drain in order and update money_target so the next tick does not snap credits back.
+        handle_input_action(
+            &host,
+            &mut input,
+            &mut panel,
+            CheatPanelAction::ToggleFlag {
+                toggle: CheatToggle::InfiniteMoney,
+                money_target: 50_000,
+            },
+        );
+        handle_input_action(&host, &mut input, &mut panel, CheatPanelAction::SetCredits(0));
+        assert!(panel.has_pending_actions());
+        assert!(sync_sim_and_drain(
+            &GameScreen::InGame,
+            base,
+            &mut host,
+            &mut diag,
+            &mut input,
+            &mut vis,
+            false,
+            &mut panel,
+            &profile,
+            false,
+            false,
+        ));
+        assert!(!panel.has_pending_actions());
+        let rt = host.write_sim(SimWrite::Debug).unwrap();
+        assert!(rt.simulation.cheat_flags().infinite_money);
+        assert_eq!(rt.simulation.cheat_flags().money_target, 0);
+        assert_eq!(rt.simulation.houses()[&owner].economy().credits(), 0);
+        rt.simulation.apply_debug_tools(&rt.resources.rules);
+        assert_eq!(rt.simulation.houses()[&owner].economy().credits(), 0);
+    }
+
+    #[test]
+    fn ime_edit_rect_tracks_typing_and_blocks_pause_menu_or_lock() {
+        let mut panel = CheatPanelState::new();
+        panel.set_admitted(true);
+        panel.set_open(true);
+        assert!(ime_edit_rect(&GameScreen::InGame, &panel, false, false, false).is_none());
+
+        let mf = panel.layout().money_field;
+        panel.pointer_button(mf.x + 4.0, mf.y + 4.0, MouseButton::Left, true);
+        panel.pointer_button(mf.x + 4.0, mf.y + 4.0, MouseButton::Left, false);
+
+        assert!(ime_edit_rect(&GameScreen::InGame, &panel, false, false, false).is_some());
+        assert!(ime_edit_rect(&GameScreen::MainMenu, &panel, false, false, false).is_none());
+        assert!(ime_edit_rect(&GameScreen::InGame, &panel, true, false, false).is_none());
+        assert!(ime_edit_rect(&GameScreen::InGame, &panel, false, true, false).is_none());
+        assert!(ime_edit_rect(&GameScreen::InGame, &panel, false, false, true).is_none());
     }
 }

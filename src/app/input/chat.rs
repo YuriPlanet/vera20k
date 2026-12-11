@@ -993,6 +993,9 @@ fn skirmish_command(state: &mut AppState, line: &str) -> Result<String, &'static
     match parse_skirmish_command(line)? {
         SkirmishCommand::Help => Ok(crate::i18n::tr("VERA:CheatHelp")),
         SkirmishCommand::TogglePanel => {
+            if !state.match_state.cheat_panel().admitted() {
+                return Err("VERA:CheatUnavailable");
+            }
             if state.match_state.cheat_panel_mut().toggle_open() {
                 Ok("Cheat Panel opened.".to_owned())
             } else {
@@ -1149,6 +1152,22 @@ pub(crate) fn skirmish_spawn_mouse(
     true
 }
 
+fn campaign_cheat_spawn_available(
+    match_state: &MatchState,
+    settings: &RetailOptionsProfile,
+) -> bool {
+    match_state.session_mode() == SessionMode::Campaign
+        && settings.skirmish_cheats()
+        && !match_state.match_diagnostics.is_replay_playback()
+        && match_state.live_network.is_none()
+        && !match_state.frame_stopped
+        && !match_state.paused()
+        && !crate::app::input::campaign_input::is_locked(match_state)
+        && !crate::app::App::house_outcome_wait_pending(&match_state.sim_runtime)
+        && match_state.scenario_exit.is_none()
+        && match_state.scenario_outcome.is_none()
+}
+
 fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
     use crate::app::match_runtime::sim_tick;
     // Preserve the point in the displayed camera before joining an outstanding tick.
@@ -1165,15 +1184,13 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
     // replay-recorded SkirmishCheat path.
     let is_campaign = state.match_state.session_mode() == SessionMode::Campaign;
     if is_campaign {
-        if !state.settings.skirmish_cheats()
-            || state.match_state.match_diagnostics.is_replay_playback()
-            || state.match_state.frame_stopped
-            || state.match_state.paused()
-            || crate::app::input::campaign_input::is_locked(&state.match_state)
-        {
+        if !campaign_cheat_spawn_available(&state.match_state, &state.settings) {
             return Err("VERA:CheatUnavailable");
         }
         crate::app::match_runtime::sim_tick_driver::finish_threaded_frame(state);
+        if !campaign_cheat_spawn_available(&state.match_state, &state.settings) {
+            return Err("VERA:CheatUnavailable");
+        }
     } else {
         ready_skirmish_cheats(state)?;
     }
@@ -1194,6 +1211,18 @@ fn place_skirmish_spawn(state: &mut AppState) -> Result<String, &'static str> {
     if is_campaign {
         let type_id = order.type_id.clone();
         let count = order.count;
+        if state
+            .match_state
+            .sim_runtime
+            .home_runtime()
+            .is_some_and(|rt| !rt.simulation.trainer_modified())
+        {
+            sim_tick::close_home_replay_segment_for_new_timeline(
+                &state.match_state.sim_runtime,
+                &mut state.match_state.match_diagnostics,
+                state.match_state.frame_stopped,
+            );
+        }
         let Some(rt) = state
             .match_state
             .sim_runtime

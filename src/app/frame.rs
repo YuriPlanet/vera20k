@@ -550,7 +550,7 @@ impl App {
             let spectator_map_view = state.diag.map_view.is_active();
             #[cfg(not(feature = "telemetry-dashboard"))]
             let spectator_map_view = false;
-            let (sim_runtime, input, sandbox_full_visibility, panel) =
+            let (sim_runtime, match_diagnostics, input, sandbox_full_visibility, panel) =
                 state.match_state.cheat_service_parts_mut();
             crate::app::cheat_panel_runtime::service(
                 &state.platform,
@@ -559,6 +559,7 @@ impl App {
                 tactical_viewport,
                 facts,
                 sim_runtime,
+                match_diagnostics,
                 input,
                 sandbox_full_visibility,
                 watching_whole_map,

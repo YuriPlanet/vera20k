@@ -106,8 +106,16 @@ pub(crate) fn in_game_key_edge(
         }
     }
     // Floating offline Cheat Panel text inputs own keys while focused so
-    // typing numbers or unit IDs never triggers gameplay hotkeys.
-    if state.match_state.cheat_panel().is_typing() {
+    // typing numbers or unit IDs never triggers gameplay hotkeys, while
+    // respecting the match's pause/lock/menu gates and still allowing the
+    // CheatPanel toggle chord (Ctrl+Alt+C) to close the panel immediately.
+    let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+    let locked_at_event = crate::app::input::campaign_input::is_locked(&state.match_state);
+    if state.match_state.cheat_panel().is_typing()
+        && !paused_at_event
+        && !locked_at_event
+        && !menu_open
+    {
         if !edge.state.is_pressed() {
             state.match_state.input.keys_held.remove(&edge.physical);
             if let Some(scroll_key) = hotkeys::physical_scroll_key(edge.physical) {
@@ -115,11 +123,32 @@ pub(crate) fn in_game_key_edge(
             }
             return;
         }
+        let binding_key =
+            hotkeys::binding_logical_key(edge.logical, edge.unmodified, edge.location);
+        if state.match_state.input.hotkey_bindings.resolve_event(
+            binding_key,
+            edge.location,
+            state.match_state.input.hotkey_modifiers,
+        ) == hotkeys::HotkeyResolution::Command(hotkeys::HotkeyCommand::CheatPanel)
+        {
+            if !edge.repeat {
+                let facts = state.match_state.cheat_admission_facts();
+                crate::app::cheat_panel_runtime::toggle_open(
+                    &state.frontend.screen,
+                    facts,
+                    state.match_state.cheat_panel_mut(),
+                    &state.settings,
+                );
+            }
+            return;
+        }
         let ctrl_or_meta = state.match_state.input.hotkey_modifiers.control_key()
             || state.match_state.input.hotkey_modifiers.super_key();
-        let menu_open = state.match_state.match_presentation.in_game_menu.is_open();
+        let (sim_runtime, input, panel) = state.match_state.cheat_input_parts_mut();
         if crate::app::cheat_panel_runtime::key_press_while_typing(
-            state.match_state.cheat_apply_context(),
+            sim_runtime,
+            input,
+            panel,
             menu_open,
             edge.logical,
             edge.text,

@@ -238,18 +238,17 @@ pub(crate) fn draw_battlefield(
     if match_state.cheat_panel().admitted()
         && !match_state.match_presentation.in_game_menu.is_open()
     {
-        let window_scissor = full_window_scissor(renderer);
         layer(
             &mut pass,
             white,
             crate::app::cheat_panel::view::SOLID_POOL_KEY,
-            window_scissor,
+            frame,
         );
         layer(
             &mut pass,
             Some(atlas),
             crate::app::cheat_panel::view::TEXT_POOL_KEY,
-            window_scissor,
+            frame,
         );
     }
     if let (Some(texture), Some((buffer, count))) = (

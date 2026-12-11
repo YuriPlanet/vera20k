@@ -20,7 +20,8 @@ use crate::sim::skirmish_cheats::MAX_SPAWN_COUNT;
 pub(crate) const SPAWN_VISIBLE_ROWS: usize = 7;
 
 const PANEL_LOGICAL_W: f32 = 348.0;
-const PANEL_LOGICAL_H: f32 = 374.0;
+const PANEL_LOGICAL_H: f32 = 358.0;
+const BANNER_EXTRA_H: f32 = 28.0;
 const CHIP_LOGICAL_W: f32 = 90.0;
 const CHIP_LOGICAL_H: f32 = 22.0;
 
@@ -241,8 +242,11 @@ pub(crate) struct CheatPanelSnapshot {
     pub selected_units: usize,
     pub active_spawn_prompt: Option<String>,
     /// Tactical battlefield area in window pixels (used to anchor the collapsed
-    /// `[CHEATS]` chip next to the sidebar and clamp panel dragging).
+    /// `[CHEATS]` chip next to the sidebar and default panel placement).
     pub viewport: PanelRect,
+    /// Scaled battle-frame bounds in window pixels (used to scale and clamp the
+    /// panel clear of zoomed letterbox bars).
+    pub frame_bounds: PanelRect,
     /// Full window bounds in window pixels.
     pub window_size: [f32; 2],
     /// Window pixels per logical panel pixel.
@@ -257,6 +261,7 @@ impl Default for CheatPanelSnapshot {
             selected_units: 0,
             active_spawn_prompt: None,
             viewport: PanelRect::new(0.0, 0.0, 800.0, 600.0),
+            frame_bounds: PanelRect::new(0.0, 0.0, 800.0, 600.0),
             window_size: [800.0, 600.0],
             scale: 1.0,
         }
@@ -265,7 +270,9 @@ impl Default for CheatPanelSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CheatPanelAction {
-    SetFlags(CheatFlags),
+    ToggleFlag { toggle: CheatToggle, money_target: i32 },
+    SetDamageScale(u16),
+    SetMoneyTarget(i32),
     Action(TrainerAction),
     AddCredits(i32),
     SetCredits(i32),
@@ -325,28 +332,34 @@ pub(crate) struct PanelLayout {
 }
 
 pub(crate) struct CheatPanelState {
-    admitted: bool,
-    open: bool,
-    tab: CheatTab,
+    data: CheatPanelData,
+    view: view::CheatPanelView,
+}
+
+pub(super) struct CheatPanelData {
+    pub(super) admitted: bool,
+    pub(super) open: bool,
+    pub(super) tab: CheatTab,
     pos_override: Option<[f32; 2]>,
     dragging: Option<[f32; 2]>,
-    focused_field: Option<TextFieldId>,
-    hovered: Option<HitTarget>,
-    pressed: Option<HitTarget>,
-    money_input: String,
-    damage_input: String,
-    spawn_search: String,
-    spawn_count_input: String,
-    spawn_filter: SpawnFilter,
-    spawn_scroll: usize,
-    selected_spawn_id: Option<String>,
-    catalog: Vec<SpawnCatalogEntry>,
+    pub(super) focused_field: Option<TextFieldId>,
+    pub(super) hovered: Option<HitTarget>,
+    pub(super) pressed: Option<HitTarget>,
+    consumed_buttons: u8,
+    pub(super) money_input: String,
+    pub(super) damage_input: String,
+    pub(super) spawn_search: String,
+    pub(super) spawn_count_input: String,
+    pub(super) spawn_filter: SpawnFilter,
+    pub(super) spawn_scroll: usize,
+    pub(super) selected_spawn_id: Option<String>,
+    pub(super) catalog: Vec<SpawnCatalogEntry>,
     catalog_rules_hash: Option<u64>,
-    filtered_indices: Vec<usize>,
-    snapshot: CheatPanelSnapshot,
-    status_message: String,
-    revision: u64,
-    view: view::CheatPanelView,
+    pub(super) filtered_indices: Vec<usize>,
+    pub(super) snapshot: CheatPanelSnapshot,
+    pub(super) status_message: String,
+    pub(super) revision: u64,
+    pending_actions: Vec<CheatPanelAction>,
 }
 
 impl Default for CheatPanelState {
@@ -355,8 +368,162 @@ impl Default for CheatPanelState {
     }
 }
 
+fn button_bit(button: MouseButton) -> u8 {
+    match button {
+        MouseButton::Left => 1 << 0,
+        MouseButton::Right => 1 << 1,
+        MouseButton::Middle => 1 << 2,
+        MouseButton::Back => 1 << 3,
+        MouseButton::Forward => 1 << 4,
+        MouseButton::Other(_) => 1 << 5,
+    }
+}
+
 impl CheatPanelState {
     pub(crate) fn new() -> Self {
+        Self {
+            data: CheatPanelData::new(),
+            view: view::CheatPanelView::new(),
+        }
+    }
+
+    pub(crate) fn admitted(&self) -> bool {
+        self.data.admitted
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.data.is_open()
+    }
+
+    pub(crate) fn is_typing(&self) -> bool {
+        self.data.is_typing()
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.data.revision()
+    }
+
+    pub(crate) fn queue_action(&mut self, action: CheatPanelAction) {
+        self.data.pending_actions.push(action);
+        self.data.touch();
+    }
+
+    pub(crate) fn has_pending_actions(&self) -> bool {
+        !self.data.pending_actions.is_empty()
+    }
+
+    pub(crate) fn take_pending_actions(&mut self) -> Vec<CheatPanelAction> {
+        std::mem::take(&mut self.data.pending_actions)
+    }
+
+    pub(crate) fn reset_for_new_match(&mut self) {
+        self.data.reset_for_new_match();
+        self.view.clear_cache();
+    }
+
+    pub(crate) fn set_admitted(&mut self, admitted: bool) {
+        if self.data.set_admitted(admitted) {
+            self.view.clear_cache();
+        }
+    }
+
+    pub(crate) fn set_open(&mut self, open: bool) {
+        self.data.set_open(open);
+    }
+
+    pub(crate) fn toggle_open(&mut self) -> bool {
+        self.data.toggle_open()
+    }
+
+    pub(crate) fn cancel_gesture(&mut self) {
+        self.data.cancel_gesture();
+    }
+
+    pub(crate) fn set_status(&mut self, message: impl Into<String>) {
+        self.data.set_status(message);
+    }
+
+    pub(crate) fn snapshot(&self) -> &CheatPanelSnapshot {
+        &self.data.snapshot
+    }
+
+    pub(crate) fn sync_snapshot(&mut self, snapshot: CheatPanelSnapshot) {
+        self.data.sync_snapshot(snapshot);
+    }
+
+    pub(crate) fn needs_catalog(&self, rules_hash: u64) -> bool {
+        self.data.needs_catalog(rules_hash)
+    }
+
+    pub(crate) fn install_catalog(&mut self, catalog: Vec<SpawnCatalogEntry>, rules_hash: u64) {
+        self.data.install_catalog(catalog, rules_hash);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ensure_catalog(&mut self, rules: &RuleSet, csf: Option<&CsfFile>) {
+        self.data.ensure_catalog(rules, csf);
+    }
+
+    pub(crate) fn layout(&self) -> PanelLayout {
+        self.data.layout()
+    }
+
+    pub(crate) fn contains_point(&self, px: f32, py: f32) -> bool {
+        self.data.contains_point(px, py)
+    }
+
+    pub(crate) fn focused_field_rect(&self) -> Option<PanelRect> {
+        self.data.focused_field_rect()
+    }
+
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(crate) fn focused_field_ime_state(&self) -> Option<(&str, usize, bool)> {
+        self.data.focused_field_ime_state()
+    }
+
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(crate) fn backspace_focused(&mut self) {
+        self.data.backspace_focused();
+    }
+
+    pub(crate) fn pointer_moved(&mut self, px: f32, py: f32) -> bool {
+        self.data.pointer_moved(px, py)
+    }
+
+    pub(crate) fn pointer_button(
+        &mut self,
+        px: f32,
+        py: f32,
+        button: MouseButton,
+        pressed: bool,
+    ) -> (bool, Option<CheatPanelAction>) {
+        self.data.pointer_button(px, py, button, pressed)
+    }
+
+    pub(crate) fn mouse_wheel(&mut self, px: f32, py: f32, lines: f32) -> bool {
+        self.data.mouse_wheel(px, py, lines)
+    }
+
+    pub(crate) fn key_escape(&mut self) -> bool {
+        self.data.key_escape()
+    }
+
+    pub(crate) fn key_press(
+        &mut self,
+        logical: &Key,
+        text: Option<&str>,
+        ctrl_or_meta: bool,
+    ) -> (bool, Option<CheatPanelAction>) {
+        self.data.key_press(logical, text, ctrl_or_meta)
+    }
+
+    pub(crate) fn insert_text(&mut self, text: &str) -> bool {
+        self.data.insert_text(text)
+    }
+}
+
+impl CheatPanelData {
+    fn new() -> Self {
         Self {
             admitted: false,
             open: false,
@@ -366,6 +533,7 @@ impl CheatPanelState {
             focused_field: None,
             hovered: None,
             pressed: None,
+            consumed_buttons: 0,
             money_input: "10000".to_owned(),
             damage_input: "1".to_owned(),
             spawn_search: String::new(),
@@ -379,23 +547,19 @@ impl CheatPanelState {
             snapshot: CheatPanelSnapshot::default(),
             status_message: "Ctrl+Alt+C to toggle".to_owned(),
             revision: 1,
-            view: view::CheatPanelView::new(),
+            pending_actions: Vec::new(),
         }
     }
 
-    pub(crate) fn admitted(&self) -> bool {
-        self.admitted
-    }
-
-    pub(crate) fn is_open(&self) -> bool {
+    fn is_open(&self) -> bool {
         self.admitted && self.open
     }
 
-    pub(crate) fn is_typing(&self) -> bool {
+    fn is_typing(&self) -> bool {
         self.is_open() && self.focused_field.is_some()
     }
 
-    pub(crate) fn revision(&self) -> u64 {
+    fn revision(&self) -> u64 {
         if self.admitted { self.revision } else { 0 }
     }
 
@@ -403,57 +567,89 @@ impl CheatPanelState {
         self.revision = self.revision.wrapping_add(1).max(1);
     }
 
-    pub(crate) fn reset_for_new_match(&mut self) {
+    fn blur_focused_field(&mut self) -> bool {
+        let Some(prev) = self.focused_field.take() else {
+            return false;
+        };
+        if prev == TextFieldId::DamageScale {
+            self.damage_input = self.snapshot.flags.damage_scale.max(1).to_string();
+        }
+        true
+    }
+
+    fn cancel_gesture(&mut self) {
+        let changed = self.dragging.take().is_some()
+            | self.pressed.take().is_some()
+            | (self.consumed_buttons != 0)
+            | self.blur_focused_field();
+        self.consumed_buttons = 0;
+        if changed {
+            self.touch();
+        }
+    }
+
+    fn reset_for_new_match(&mut self) {
         self.admitted = false;
         self.open = false;
+        self.tab = CheatTab::General;
         self.dragging = None;
         self.focused_field = None;
         self.hovered = None;
         self.pressed = None;
+        self.consumed_buttons = 0;
+        self.money_input = "10000".to_owned();
+        self.damage_input = "1".to_owned();
+        self.spawn_search.clear();
+        self.spawn_count_input = "10".to_owned();
+        self.spawn_filter = SpawnFilter::All;
         self.spawn_scroll = 0;
         self.catalog.clear();
         self.catalog_rules_hash = None;
         self.filtered_indices.clear();
         self.selected_spawn_id = None;
+        self.pending_actions.clear();
         self.snapshot = CheatPanelSnapshot::default();
         self.status_message = "Ctrl+Alt+C to toggle".to_owned();
-        self.view.clear_cache();
         self.touch();
     }
 
-    pub(crate) fn set_admitted(&mut self, admitted: bool) {
+    fn set_admitted(&mut self, admitted: bool) -> bool {
         if self.admitted == admitted {
-            return;
+            return false;
         }
         self.admitted = admitted;
-        if !admitted {
+        let cleared = !admitted;
+        if cleared {
             self.open = false;
             self.dragging = None;
-            self.focused_field = None;
+            self.blur_focused_field();
             self.hovered = None;
             self.pressed = None;
-            self.view.clear_cache();
+            self.consumed_buttons = 0;
+            self.pending_actions.clear();
         }
         self.touch();
+        cleared
     }
 
-    pub(crate) fn set_open(&mut self, open: bool) {
+    fn set_open(&mut self, open: bool) {
         if !self.admitted {
             return;
         }
         if self.open != open {
             self.open = open;
             if !open {
-                self.focused_field = None;
+                self.blur_focused_field();
                 self.dragging = None;
                 self.pressed = None;
                 self.hovered = None;
+                self.consumed_buttons = 0;
             }
             self.touch();
         }
     }
 
-    pub(crate) fn toggle_open(&mut self) -> bool {
+    fn toggle_open(&mut self) -> bool {
         if !self.admitted {
             return false;
         }
@@ -462,7 +658,7 @@ impl CheatPanelState {
         next
     }
 
-    pub(crate) fn set_status(&mut self, message: impl Into<String>) {
+    fn set_status(&mut self, message: impl Into<String>) {
         let message = message.into();
         if self.status_message != message {
             self.status_message = message;
@@ -470,11 +666,7 @@ impl CheatPanelState {
         }
     }
 
-    pub(crate) fn snapshot(&self) -> &CheatPanelSnapshot {
-        &self.snapshot
-    }
-
-    pub(crate) fn sync_snapshot(&mut self, snapshot: CheatPanelSnapshot) {
+    fn sync_snapshot(&mut self, snapshot: CheatPanelSnapshot) {
         let damage_changed = self.snapshot.flags.damage_scale != snapshot.flags.damage_scale;
         if self.snapshot != snapshot {
             self.snapshot = snapshot;
@@ -485,11 +677,11 @@ impl CheatPanelState {
         }
     }
 
-    pub(crate) fn needs_catalog(&self, rules_hash: u64) -> bool {
+    fn needs_catalog(&self, rules_hash: u64) -> bool {
         self.catalog_rules_hash != Some(rules_hash) || self.catalog.is_empty()
     }
 
-    pub(crate) fn install_catalog(&mut self, catalog: Vec<SpawnCatalogEntry>, rules_hash: u64) {
+    fn install_catalog(&mut self, catalog: Vec<SpawnCatalogEntry>, rules_hash: u64) {
         self.catalog = catalog;
         self.catalog_rules_hash = Some(rules_hash);
         self.rebuild_filtered_spawn();
@@ -497,7 +689,7 @@ impl CheatPanelState {
     }
 
     #[cfg(test)]
-    pub(crate) fn ensure_catalog(&mut self, rules: &RuleSet, csf: Option<&CsfFile>) {
+    fn ensure_catalog(&mut self, rules: &RuleSet, csf: Option<&CsfFile>) {
         let hash = rules.simulation_config_hash();
         if !self.needs_catalog(hash) {
             return;
@@ -505,7 +697,7 @@ impl CheatPanelState {
         self.install_catalog(build_spawn_catalog(rules, csf), hash);
     }
 
-    pub(crate) fn active_toggle_count(&self) -> usize {
+    pub(super) fn active_toggle_count(&self) -> usize {
         let f = self.snapshot.flags;
         usize::from(f.infinite_money)
             + usize::from(f.infinite_power)
@@ -518,7 +710,7 @@ impl CheatPanelState {
             + usize::from(f.build_anywhere)
     }
 
-    pub(crate) fn parsed_money_amount(&self) -> i32 {
+    fn parsed_money_add(&self) -> i32 {
         self.money_input
             .trim()
             .parse::<i32>()
@@ -528,7 +720,17 @@ impl CheatPanelState {
             .clamp(1, MAX_MONEY_TARGET)
     }
 
-    pub(crate) fn parsed_damage_scale(&self) -> u16 {
+    fn parsed_money_set(&self) -> i32 {
+        self.money_input
+            .trim()
+            .parse::<i32>()
+            .ok()
+            .filter(|&v| v >= 0)
+            .unwrap_or(10_000)
+            .clamp(0, MAX_MONEY_TARGET)
+    }
+
+    fn parsed_damage_scale(&self) -> u16 {
         self.damage_input
             .trim()
             .parse::<u16>()
@@ -536,7 +738,7 @@ impl CheatPanelState {
             .clamp(1, MAX_DAMAGE_SCALE)
     }
 
-    pub(crate) fn parsed_spawn_count(&self) -> u16 {
+    pub(super) fn parsed_spawn_count(&self) -> u16 {
         self.spawn_count_input
             .trim()
             .parse::<u16>()
@@ -544,7 +746,7 @@ impl CheatPanelState {
             .clamp(1, MAX_SPAWN_COUNT)
     }
 
-    pub(crate) fn resolved_spawn_id(&self) -> Option<&str> {
+    pub(super) fn resolved_spawn_id(&self) -> Option<&str> {
         let typed = self.spawn_search.trim();
         if !typed.is_empty()
             && let Some(exact) = self
@@ -600,36 +802,58 @@ impl CheatPanelState {
         }
     }
 
-    pub(crate) fn layout(&self) -> PanelLayout {
-        let s = self.snapshot.scale.clamp(1.0, 2.25);
+    pub(super) fn layout(&self) -> PanelLayout {
         let vp = self.snapshot.viewport;
         let win_w = self.snapshot.window_size[0].max(vp.right()).max(320.0);
         let win_h = self.snapshot.window_size[1].max(vp.bottom()).max(240.0);
+        let bounds = if self.snapshot.frame_bounds.w > 0.0 && self.snapshot.frame_bounds.h > 0.0 {
+            self.snapshot.frame_bounds
+        } else {
+            PanelRect::new(0.0, 0.0, win_w, win_h)
+        };
+        let logical_h = PANEL_LOGICAL_H
+            + if self.snapshot.active_spawn_prompt.is_some() {
+                BANNER_EXTRA_H
+            } else {
+                0.0
+            };
+        let margin = 8.0;
+        let avail_w = (bounds.w - 2.0 * margin).max(180.0);
+        let avail_h = (bounds.h - 2.0 * margin).max(180.0);
+        let requested_s = self.snapshot.scale.clamp(0.75, 2.25);
+        let max_fit_s = (avail_w / PANEL_LOGICAL_W).min(avail_h / logical_h);
+        let s = requested_s.min(max_fit_s).max(0.5);
 
         let chip_w = CHIP_LOGICAL_W * s;
         let chip_h = CHIP_LOGICAL_H * s;
-        let chip_x = (vp.right() - chip_w - 8.0 * s).clamp(4.0 * s, (win_w - chip_w - 4.0 * s).max(4.0 * s));
-        let chip_y = (vp.y + 6.0 * s).clamp(4.0 * s, (win_h - chip_h - 4.0 * s).max(4.0 * s));
+        let chip_min_x = bounds.x + 4.0;
+        let chip_max_x = (bounds.right() - chip_w - 4.0).max(chip_min_x);
+        let chip_min_y = bounds.y + 4.0;
+        let chip_max_y = (bounds.bottom() - chip_h - 4.0).max(chip_min_y);
+        let chip_x = (vp.right() - chip_w - 8.0 * s).clamp(chip_min_x, chip_max_x);
+        let chip_y = (vp.y + 6.0 * s).clamp(chip_min_y, chip_max_y);
         let collapsed_chip = PanelRect::new(chip_x, chip_y, chip_w, chip_h);
+        let banner_h = 22.0 * s;
+        let banner_right = (chip_x + chip_w).min(bounds.right() - 4.0);
+        let banner_left = (chip_x - 240.0 * s).max(bounds.x + 4.0);
         let collapsed_banner = PanelRect::new(
-            (chip_x - 240.0 * s).max(4.0 * s),
-            chip_y + chip_h + 4.0 * s,
-            (chip_x + chip_w - (chip_x - 240.0 * s).max(4.0 * s)).max(120.0 * s),
-            22.0 * s,
+            banner_left,
+            (chip_y + chip_h + 4.0 * s).min((bounds.bottom() - banner_h - 4.0).max(bounds.y + 4.0)),
+            (banner_right - banner_left).max(120.0 * s).min((bounds.w - 8.0).max(40.0)),
+            banner_h,
         );
 
-        let extra_banner_h = if self.snapshot.active_spawn_prompt.is_some() {
-            28.0 * s
-        } else {
-            0.0
-        };
-        let panel_w = (PANEL_LOGICAL_W * s).min((win_w - 16.0 * s).max(240.0));
-        let panel_h = (PANEL_LOGICAL_H * s + extra_banner_h).min((win_h - 16.0 * s).max(220.0));
-        let default_x = (vp.right() - panel_w - 10.0 * s).max(8.0 * s);
-        let default_y = vp.y + 10.0 * s;
+        let panel_w = PANEL_LOGICAL_W * s;
+        let panel_h = logical_h * s;
+        let min_x = bounds.x + 4.0;
+        let max_x = (bounds.right() - panel_w - 4.0).max(min_x);
+        let min_y = bounds.y + 4.0;
+        let max_y = (bounds.bottom() - panel_h - 4.0).max(min_y);
+        let default_x = (vp.right() - panel_w - 10.0 * s).clamp(min_x, max_x);
+        let default_y = (vp.y + 10.0 * s).clamp(min_y, max_y);
         let [raw_x, raw_y] = self.pos_override.unwrap_or([default_x, default_y]);
-        let panel_x = raw_x.clamp(4.0, (win_w - panel_w - 4.0).max(4.0));
-        let panel_y = raw_y.clamp(4.0, (win_h - panel_h - 4.0).max(4.0));
+        let panel_x = raw_x.clamp(min_x, max_x);
+        let panel_y = raw_y.clamp(min_y, max_y);
         let panel = PanelRect::new(panel_x, panel_y, panel_w, panel_h);
 
         let pad = 10.0 * s;
@@ -840,7 +1064,7 @@ impl CheatPanelState {
     }
 
     /// Whether window-pixel point `(px, py)` lies on the visible chip or panel.
-    pub(crate) fn contains_point(&self, px: f32, py: f32) -> bool {
+    fn contains_point(&self, px: f32, py: f32) -> bool {
         if !self.admitted {
             return false;
         }
@@ -852,7 +1076,54 @@ impl CheatPanelState {
         }
     }
 
-    pub(crate) fn hit_test(&self, px: f32, py: f32) -> Option<HitTarget> {
+    fn focused_field_rect(&self) -> Option<PanelRect> {
+        if !self.is_typing() {
+            return None;
+        }
+        let layout = self.layout();
+        match self.focused_field? {
+            TextFieldId::MoneyAmount => (self.tab == CheatTab::General).then_some(layout.money_field),
+            TextFieldId::DamageScale => (self.tab == CheatTab::Combat).then_some(layout.damage_field),
+            TextFieldId::SpawnSearch => {
+                (self.tab == CheatTab::Spawn).then_some(layout.spawn_search_field)
+            }
+            TextFieldId::SpawnCount => {
+                (self.tab == CheatTab::Spawn).then_some(layout.spawn_count_field)
+            }
+        }
+    }
+
+    fn focused_field_ime_state(&self) -> Option<(&str, usize, bool)> {
+        if !self.is_typing() {
+            return None;
+        }
+        let field = self.focused_field?;
+        let text = match field {
+            TextFieldId::MoneyAmount => self.money_input.as_str(),
+            TextFieldId::DamageScale => self.damage_input.as_str(),
+            TextFieldId::SpawnSearch => self.spawn_search.as_str(),
+            TextFieldId::SpawnCount => self.spawn_count_input.as_str(),
+        };
+        let numeric = matches!(
+            field,
+            TextFieldId::MoneyAmount | TextFieldId::DamageScale | TextFieldId::SpawnCount
+        );
+        Some((text, text.chars().count(), numeric))
+    }
+
+    fn backspace_focused(&mut self) {
+        let Some(field) = self.focused_field else {
+            return;
+        };
+        if self.field_mut(field).pop().is_some() {
+            if field == TextFieldId::SpawnSearch {
+                self.rebuild_filtered_spawn();
+            }
+            self.touch();
+        }
+    }
+
+    fn hit_test(&self, px: f32, py: f32) -> Option<HitTarget> {
         if !self.admitted {
             return None;
         }
@@ -968,9 +1239,10 @@ impl CheatPanelState {
         None
     }
 
-    /// Update hover state and title-bar dragging. Returns `true` when the panel
-    /// owns the pointer (hovering or actively dragging).
-    pub(crate) fn pointer_moved(&mut self, px: f32, py: f32) -> bool {
+    /// Update hover state and title-bar dragging. Returns `true` only while
+    /// actively dragging the panel so hovering never freezes an ongoing
+    /// battlefield selection drag or right-drag camera pan.
+    fn pointer_moved(&mut self, px: f32, py: f32) -> bool {
         if !self.admitted {
             return false;
         }
@@ -987,12 +1259,12 @@ impl CheatPanelState {
             self.hovered = next_hover;
             self.touch();
         }
-        self.contains_point(px, py)
+        false
     }
 
     /// Handle a pointer button press/release at window pixel `(px, py)`.
     /// Returns `(consumed, Option<CheatPanelAction>)`.
-    pub(crate) fn pointer_button(
+    fn pointer_button(
         &mut self,
         px: f32,
         py: f32,
@@ -1002,54 +1274,71 @@ impl CheatPanelState {
         if !self.admitted {
             return (false, None);
         }
-        if button != MouseButton::Left {
-            if pressed && self.focused_field.is_some() && !self.contains_point(px, py) {
-                self.focused_field = None;
-                self.touch();
-            }
-            return (self.contains_point(px, py), None);
-        }
+        let bit = button_bit(button);
         if pressed {
-            let hit = self.hit_test(px, py);
             let inside = self.contains_point(px, py);
             if !inside {
-                if self.focused_field.is_some() {
-                    self.focused_field = None;
+                self.consumed_buttons &= !bit;
+                if self.blur_focused_field() {
                     self.touch();
                 }
-                self.pressed = None;
+                if button == MouseButton::Left {
+                    self.pressed = None;
+                }
                 return (false, None);
             }
+            self.consumed_buttons |= bit;
+            if button != MouseButton::Left {
+                if self.blur_focused_field() {
+                    self.touch();
+                }
+                return (true, None);
+            }
+            let hit = self.hit_test(px, py);
             self.hovered = hit;
             self.pressed = hit;
             match hit {
                 Some(HitTarget::TitleBar) => {
                     let panel = self.layout().panel;
                     self.dragging = Some([px - panel.x, py - panel.y]);
-                    self.focused_field = None;
+                    self.blur_focused_field();
                 }
                 Some(HitTarget::TextField(field)) => {
-                    self.focused_field = Some(field);
+                    if self.focused_field != Some(field) {
+                        self.blur_focused_field();
+                        self.focused_field = Some(field);
+                    }
                 }
                 _ => {
-                    self.focused_field = None;
+                    self.blur_focused_field();
                 }
             }
             self.touch();
             return (true, None);
         }
 
-        // Left release.
+        // Release: consume iff this button press originated on the panel.
+        let owned = (self.consumed_buttons & bit) != 0;
+        self.consumed_buttons &= !bit;
+        if button != MouseButton::Left {
+            return (owned, None);
+        }
         let was_dragging = self.dragging.take().is_some();
         let started = self.pressed.take();
         let hit = self.hit_test(px, py);
-        self.hovered = hit;
+        if self.hovered != hit {
+            self.hovered = hit;
+            self.touch();
+        }
+        if !owned && !was_dragging && started.is_none() {
+            return (false, None);
+        }
         if was_dragging {
             self.touch();
             return (true, None);
         }
         let Some(target) = started else {
-            return (self.contains_point(px, py), None);
+            return (true, None);
         };
         let action = if Some(target) == hit {
             self.activate(target)
@@ -1061,7 +1350,7 @@ impl CheatPanelState {
     }
 
     /// Scroll the Spawn tab's unit list when the pointer is over the panel.
-    pub(crate) fn mouse_wheel(&mut self, px: f32, py: f32, lines: f32) -> bool {
+    fn mouse_wheel(&mut self, px: f32, py: f32, lines: f32) -> bool {
         if !self.is_open() {
             return false;
         }
@@ -1086,11 +1375,11 @@ impl CheatPanelState {
 
     /// Handle Escape while the panel is open: unfocuses an active text box
     /// first, otherwise closes the panel.
-    pub(crate) fn key_escape(&mut self) -> bool {
+    fn key_escape(&mut self) -> bool {
         if !self.is_open() {
             return false;
         }
-        if self.focused_field.take().is_some() {
+        if self.blur_focused_field() {
             self.touch();
             return true;
         }
@@ -1100,7 +1389,7 @@ impl CheatPanelState {
 
     /// Handle a key press while a text field in the panel is focused.
     /// Returns `(consumed, Option<CheatPanelAction>)`.
-    pub(crate) fn key_press(
+    fn key_press(
         &mut self,
         logical: &Key,
         text: Option<&str>,
@@ -1114,12 +1403,16 @@ impl CheatPanelState {
         };
         match logical {
             Key::Named(NamedKey::Escape) => {
-                self.focused_field = None;
+                self.blur_focused_field();
                 self.touch();
                 (true, None)
             }
             Key::Named(NamedKey::Tab) => {
-                self.focused_field = Some(next_field(self.tab, field));
+                let next = next_field(self.tab, field);
+                if next != field {
+                    self.blur_focused_field();
+                    self.focused_field = Some(next);
+                }
                 self.touch();
                 (true, None)
             }
@@ -1162,7 +1455,7 @@ impl CheatPanelState {
     }
 
     /// Insert committed IME or keyboard text into the focused field.
-    pub(crate) fn insert_text(&mut self, text: &str) -> bool {
+    fn insert_text(&mut self, text: &str) -> bool {
         let Some(field) = self.focused_field else {
             return false;
         };
@@ -1211,22 +1504,21 @@ impl CheatPanelState {
     fn submit_field(&mut self, field: TextFieldId) -> Option<CheatPanelAction> {
         match field {
             TextFieldId::MoneyAmount => {
-                let amount = self.parsed_money_amount();
-                self.money_input = amount.to_string();
                 if self.snapshot.flags.infinite_money {
-                    let mut flags = self.snapshot.flags;
-                    flags.money_target = amount;
-                    Some(CheatPanelAction::SetFlags(flags))
+                    let amount = self.parsed_money_set();
+                    self.money_input = amount.to_string();
+                    Some(CheatPanelAction::SetMoneyTarget(amount))
                 } else {
+                    let amount = self.parsed_money_add();
+                    self.money_input = amount.to_string();
                     Some(CheatPanelAction::AddCredits(amount))
                 }
             }
             TextFieldId::DamageScale => {
                 let scale = self.parsed_damage_scale();
+                self.snapshot.flags.damage_scale = scale;
                 self.damage_input = scale.to_string();
-                let mut flags = self.snapshot.flags;
-                flags.damage_scale = scale;
-                Some(CheatPanelAction::SetFlags(flags))
+                Some(CheatPanelAction::SetDamageScale(scale))
             }
             TextFieldId::SpawnSearch | TextFieldId::SpawnCount => {
                 let count = self.parsed_spawn_count();
@@ -1252,48 +1544,43 @@ impl CheatPanelState {
             HitTarget::Tab(tab) => {
                 if self.tab != tab {
                     self.tab = tab;
-                    self.focused_field = None;
+                    self.blur_focused_field();
                 }
                 None
             }
-            HitTarget::Toggle(toggle) => {
-                let mut flags = self.snapshot.flags;
-                let money_target = self.parsed_money_amount();
-                toggle.flip(&mut flags, money_target);
-                Some(CheatPanelAction::SetFlags(flags))
-            }
+            HitTarget::Toggle(toggle) => Some(CheatPanelAction::ToggleFlag {
+                toggle,
+                money_target: self.parsed_money_add(),
+            }),
             HitTarget::Button(button) => match button {
                 PanelButton::MoneyAdd => {
-                    let amount = self.parsed_money_amount();
+                    let amount = self.parsed_money_add();
                     self.money_input = amount.to_string();
                     Some(CheatPanelAction::AddCredits(amount))
                 }
                 PanelButton::MoneySet => {
-                    let amount = self.parsed_money_amount();
+                    let amount = self.parsed_money_set();
                     self.money_input = amount.to_string();
                     Some(CheatPanelAction::SetCredits(amount))
                 }
                 PanelButton::MoneyQuick50k => Some(CheatPanelAction::AddCredits(50_000)),
                 PanelButton::DamageMinus => {
                     let next = self.snapshot.flags.damage_scale.max(1).saturating_sub(1).max(1);
+                    self.snapshot.flags.damage_scale = next;
                     self.damage_input = next.to_string();
-                    let mut flags = self.snapshot.flags;
-                    flags.damage_scale = next;
-                    Some(CheatPanelAction::SetFlags(flags))
+                    Some(CheatPanelAction::SetDamageScale(next))
                 }
                 PanelButton::DamagePlus => {
                     let next = (self.snapshot.flags.damage_scale.max(1) + 1).min(MAX_DAMAGE_SCALE);
+                    self.snapshot.flags.damage_scale = next;
                     self.damage_input = next.to_string();
-                    let mut flags = self.snapshot.flags;
-                    flags.damage_scale = next;
-                    Some(CheatPanelAction::SetFlags(flags))
+                    Some(CheatPanelAction::SetDamageScale(next))
                 }
                 PanelButton::DamagePreset(scale) => {
                     let clamped = scale.clamp(1, MAX_DAMAGE_SCALE);
+                    self.snapshot.flags.damage_scale = clamped;
                     self.damage_input = clamped.to_string();
-                    let mut flags = self.snapshot.flags;
-                    flags.damage_scale = clamped;
-                    Some(CheatPanelAction::SetFlags(flags))
+                    Some(CheatPanelAction::SetDamageScale(clamped))
                 }
                 PanelButton::HealAll => Some(CheatPanelAction::Action(TrainerAction::HealAll)),
                 PanelButton::VeteranAll => Some(CheatPanelAction::Action(TrainerAction::VeteranAll)),
@@ -1486,10 +1773,10 @@ Strength=150
         let mf = layout.money_field;
         state.pointer_button(mf.x + 4.0, mf.y + 4.0, MouseButton::Left, true);
         state.pointer_button(mf.x + 4.0, mf.y + 4.0, MouseButton::Left, false);
-        assert_eq!(state.focused_field, Some(TextFieldId::MoneyAmount));
+        assert_eq!(state.data.focused_field, Some(TextFieldId::MoneyAmount));
         state.key_press(&Key::Named(NamedKey::Delete), None, false);
         state.insert_text("25a000");
-        assert_eq!(state.money_input, "25000");
+        assert_eq!(state.data.money_input, "25000");
         let (consumed, action) = state.key_press(&Key::Named(NamedKey::Enter), None, false);
         assert!(consumed);
         assert_eq!(action, Some(CheatPanelAction::AddCredits(25_000)));
@@ -1507,22 +1794,22 @@ Strength=150
         assert!(consumed);
         assert_eq!(
             action,
-            Some(CheatPanelAction::SetFlags(CheatFlags {
-                instant_build: true,
-                ..Default::default()
-            }))
+            Some(CheatPanelAction::ToggleFlag {
+                toggle: CheatToggle::InstantBuild,
+                money_target: 25_000,
+            })
         );
     }
 
     #[test]
     fn spawn_tab_filters_by_category_and_search_and_arms_map_spawn() {
         let mut state = open_state();
-        assert_eq!(state.catalog.len(), 4);
+        assert_eq!(state.data.catalog.len(), 4);
         // Switch to Spawn tab.
         let spawn_tab = state.layout().tabs[2].1;
         state.pointer_button(spawn_tab.x + 5.0, spawn_tab.y + 5.0, MouseButton::Left, true);
         state.pointer_button(spawn_tab.x + 5.0, spawn_tab.y + 5.0, MouseButton::Left, false);
-        assert_eq!(state.tab, CheatTab::Spawn);
+        assert_eq!(state.data.tab, CheatTab::Spawn);
 
         // Filter to Ship.
         let ship_btn = state
@@ -1534,8 +1821,8 @@ Strength=150
             .1;
         state.pointer_button(ship_btn.x + 4.0, ship_btn.y + 4.0, MouseButton::Left, true);
         state.pointer_button(ship_btn.x + 4.0, ship_btn.y + 4.0, MouseButton::Left, false);
-        assert_eq!(state.filtered_indices.len(), 1);
-        assert_eq!(state.resolved_spawn_id(), Some("SUB"));
+        assert_eq!(state.data.filtered_indices.len(), 1);
+        assert_eq!(state.data.resolved_spawn_id(), Some("SUB"));
 
         // Switch back to All, search "grizz", click Spawn At Base.
         let all_btn = state.layout().spawn_filters[0].1;
@@ -1545,7 +1832,7 @@ Strength=150
         state.pointer_button(sf.x + 4.0, sf.y + 4.0, MouseButton::Left, true);
         state.pointer_button(sf.x + 4.0, sf.y + 4.0, MouseButton::Left, false);
         state.insert_text("grizz");
-        assert_eq!(state.resolved_spawn_id(), Some("MTNK"));
+        assert_eq!(state.data.resolved_spawn_id(), Some("MTNK"));
 
         let base_btn = state.layout().spawn_at_base_btn;
         state.pointer_button(base_btn.x + 4.0, base_btn.y + 4.0, MouseButton::Left, true);
@@ -1564,10 +1851,10 @@ Strength=150
     #[test]
     fn escape_unfocuses_text_field_before_closing_panel() {
         let mut state = open_state();
-        state.focused_field = Some(TextFieldId::MoneyAmount);
+        state.data.focused_field = Some(TextFieldId::MoneyAmount);
         assert!(state.key_escape());
         assert!(state.is_open());
-        assert!(state.focused_field.is_none());
+        assert!(state.data.focused_field.is_none());
         assert!(state.key_escape());
         assert!(!state.is_open());
     }
@@ -1582,5 +1869,264 @@ Strength=150
             (false, None)
         );
         assert!(!state.key_escape());
+    }
+
+    #[test]
+    fn layout_never_overlaps_across_resolutions_scales_and_letterbox() {
+        let cases = [
+            // (window, frame_bounds, viewport, scale)
+            (
+                [640.0, 480.0],
+                PanelRect::new(0.0, 0.0, 640.0, 480.0),
+                PanelRect::new(0.0, 0.0, 472.0, 480.0),
+                1.0,
+            ),
+            (
+                [1280.0, 720.0],
+                PanelRect::new(0.0, 0.0, 1280.0, 720.0),
+                PanelRect::new(0.0, 0.0, 960.0, 720.0),
+                2.0,
+            ),
+            (
+                [1920.0, 1080.0],
+                PanelRect::new(0.0, 0.0, 1920.0, 1080.0),
+                PanelRect::new(0.0, 0.0, 1600.0, 1080.0),
+                1.5,
+            ),
+            (
+                [1920.0, 1080.0],
+                PanelRect::new(240.0, 40.0, 1440.0, 1000.0),
+                PanelRect::new(240.0, 40.0, 1200.0, 1000.0),
+                2.0,
+            ),
+        ];
+        for (window_size, frame_bounds, viewport, scale) in cases {
+            for prompt in [None, Some("Click battlefield to place 10x MTNK".to_owned())] {
+                let mut state = open_state();
+                state.sync_snapshot(CheatPanelSnapshot {
+                    active_spawn_prompt: prompt.clone(),
+                    viewport,
+                    frame_bounds,
+                    window_size,
+                    scale,
+                    ..Default::default()
+                });
+                // Dragged out of bounds must still clamp inside `frame_bounds`.
+                for override_pos in [None, Some([0.0, 0.0]), Some([window_size[0], window_size[1]])]
+                {
+                    state.data.pos_override = override_pos;
+                    let l = state.layout();
+                    assert!(
+                        l.panel.x >= frame_bounds.x
+                            && l.panel.y >= frame_bounds.y
+                            && l.panel.right() <= frame_bounds.right() + 0.01
+                            && l.panel.bottom() <= frame_bounds.bottom() + 0.01,
+                        "panel {:?} escaped frame {:?}",
+                        l.panel,
+                        frame_bounds
+                    );
+                    assert!(
+                        l.collapsed_chip.x >= frame_bounds.x
+                            && l.collapsed_chip.y >= frame_bounds.y
+                            && l.collapsed_chip.right() <= frame_bounds.right() + 0.01
+                            && l.collapsed_chip.bottom() <= frame_bounds.bottom() + 0.01,
+                        "chip {:?} escaped frame {:?}",
+                        l.collapsed_chip,
+                        frame_bounds
+                    );
+                    let bottom_limit = if prompt.is_some() {
+                        assert!(
+                            l.spawn_banner.bottom() <= l.footer.y + 0.01,
+                            "banner {:?} overlaps footer {:?}",
+                            l.spawn_banner,
+                            l.footer
+                        );
+                        l.spawn_banner.y
+                    } else {
+                        l.footer.y
+                    };
+                    assert!(
+                        l.general_toggles[6].1.bottom() <= bottom_limit + 0.01,
+                        "general toggles overlap bottom bar"
+                    );
+                    assert!(
+                        l.reveal_once_btn.bottom() <= bottom_limit + 0.01,
+                        "combat actions overlap bottom bar"
+                    );
+                    assert!(
+                        l.spawn_click_map_btn.bottom() <= bottom_limit + 0.01,
+                        "spawn buttons {:?} overlap bottom limit {}",
+                        l.spawn_click_map_btn,
+                        bottom_limit
+                    );
+                    assert!(l.money_50k_btn.right() <= l.panel.right() + 0.01);
+                    assert!(l.damage_presets[3].1.right() <= l.panel.right() + 0.01);
+                    assert!(l.spawn_count_presets[4].1.right() <= l.panel.right() + 0.01);
+                    assert!(l.spawn_at_base_btn.right() <= l.panel.right() + 0.01);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn view_invalidates_on_atlas_generation_and_noto_change() {
+        let mut state = open_state();
+        let mut font_a = crate::render::bit_font::tests::make_vector_test_font();
+        assert!(view::rebuild_for_test(&mut state, &font_a));
+        assert!(!view::rebuild_for_test(&mut state, &font_a));
+
+        font_a.set_noto(true);
+        assert!(view::rebuild_for_test(&mut state, &font_a));
+        assert!(!view::rebuild_for_test(&mut state, &font_a));
+
+        // A freshly constructed BitFont (as after graphics recovery / atlas reset)
+        // carries a distinct atlas epoch and forces a rebuild.
+        let mut font_b = crate::render::bit_font::tests::make_vector_test_font();
+        font_b.set_noto(true);
+        assert!(!std::sync::Weak::ptr_eq(
+            &font_a.atlas_epoch(),
+            &font_b.atlas_epoch()
+        ));
+        assert!(view::rebuild_for_test(&mut state, &font_b));
+        assert!(!view::rebuild_for_test(&mut state, &font_b));
+    }
+
+    #[test]
+    fn pointer_capture_preserves_external_drags_and_consumes_panel_owned_releases() {
+        let mut state = open_state();
+        let l = state.layout();
+        let inside_x = l.panel.x + 2.0;
+        let inside_y = l.panel.y + l.panel.h * 0.5;
+        let outside_x = l.panel.x - 40.0;
+        let outside_y = l.panel.y + 40.0;
+
+        // Hovering over the panel does NOT hijack pointer motion (only title drag does).
+        assert!(!state.pointer_moved(inside_x, inside_y));
+
+        // Releasing an external battlefield left or right drag over the panel
+        // is NOT consumed so the battlefield can finish the drag/pan.
+        assert_eq!(
+            state.pointer_button(inside_x, inside_y, MouseButton::Left, false),
+            (false, None)
+        );
+        assert_eq!(
+            state.pointer_button(inside_x, inside_y, MouseButton::Right, false),
+            (false, None)
+        );
+
+        // Pressing empty panel interior consumes both press and outside release.
+        assert_eq!(
+            state.pointer_button(inside_x, inside_y, MouseButton::Left, true),
+            (true, None)
+        );
+        assert_eq!(
+            state.pointer_button(outside_x, outside_y, MouseButton::Left, false),
+            (true, None)
+        );
+
+        // Pressing right button inside panel consumes outside release too.
+        assert_eq!(
+            state.pointer_button(inside_x, inside_y, MouseButton::Right, true),
+            (true, None)
+        );
+        assert_eq!(
+            state.pointer_button(outside_x, outside_y, MouseButton::Right, false),
+            (true, None)
+        );
+
+        // Title-bar drag owns pointer_moved until release or cancel_gesture.
+        let tb = l.title_bar;
+        assert_eq!(
+            state.pointer_button(tb.x + 12.0, tb.y + 10.0, MouseButton::Left, true),
+            (true, None)
+        );
+        assert!(state.pointer_moved(tb.x + 24.0, tb.y + 20.0));
+        state.cancel_gesture();
+        assert!(!state.pointer_moved(tb.x + 30.0, tb.y + 20.0));
+        assert_eq!(
+            state.pointer_button(tb.x + 30.0, tb.y + 20.0, MouseButton::Left, false),
+            (false, None)
+        );
+    }
+
+    #[test]
+    fn money_set_zero_damage_blur_and_reset_for_new_match() {
+        let mut state = open_state();
+        let l = state.layout();
+        // Type "0" in MoneyAmount and click Set -> emits SetCredits(0).
+        let mf = l.money_field;
+        state.pointer_button(mf.x + 4.0, mf.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(mf.x + 4.0, mf.y + 4.0, MouseButton::Left, false);
+        state.key_press(&Key::Named(NamedKey::Delete), None, false);
+        state.insert_text("0");
+        let set_btn = l.money_set_btn;
+        state.pointer_button(set_btn.x + 4.0, set_btn.y + 4.0, MouseButton::Left, true);
+        let (consumed, action) =
+            state.pointer_button(set_btn.x + 4.0, set_btn.y + 4.0, MouseButton::Left, false);
+        assert!(consumed);
+        assert_eq!(action, Some(CheatPanelAction::SetCredits(0)));
+        assert_eq!(state.data.money_input, "0");
+
+        // Switch to Combat, type "99" in DamageScale, blur without Enter -> reverts to "1".
+        let combat_tab = l.tabs[1].1;
+        state.pointer_button(combat_tab.x + 4.0, combat_tab.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(combat_tab.x + 4.0, combat_tab.y + 4.0, MouseButton::Left, false);
+        let df = state.layout().damage_field;
+        state.pointer_button(df.x + 4.0, df.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(df.x + 4.0, df.y + 4.0, MouseButton::Left, false);
+        state.key_press(&Key::Named(NamedKey::Delete), None, false);
+        state.insert_text("99");
+        assert_eq!(state.data.damage_input, "99");
+        assert!(state.key_escape());
+        assert_eq!(state.data.damage_input, "1");
+
+        // Submit "5" with Enter -> emits SetDamageScale(5) and persists after blur.
+        state.pointer_button(df.x + 4.0, df.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(df.x + 4.0, df.y + 4.0, MouseButton::Left, false);
+        state.key_press(&Key::Named(NamedKey::Delete), None, false);
+        state.insert_text("5");
+        let (_, action) = state.key_press(&Key::Named(NamedKey::Enter), None, false);
+        assert_eq!(action, Some(CheatPanelAction::SetDamageScale(5)));
+        state.cancel_gesture();
+        assert_eq!(state.data.damage_input, "5");
+
+        // reset_for_new_match clears all user inputs, queued actions, and filters.
+        state.queue_action(CheatPanelAction::ResetAll);
+        state.data.spawn_search = "ZEP".to_owned();
+        state.data.spawn_count_input = "50".to_owned();
+        state.data.spawn_filter = SpawnFilter::Aircraft;
+        state.reset_for_new_match();
+        assert_eq!(state.data.money_input, "10000");
+        assert_eq!(state.data.damage_input, "1");
+        assert_eq!(state.data.spawn_search, "");
+        assert_eq!(state.data.spawn_count_input, "10");
+        assert_eq!(state.data.spawn_filter, SpawnFilter::All);
+        assert!(!state.has_pending_actions());
+    }
+
+    #[test]
+    fn focused_field_rect_and_ime_state_track_active_tab_and_field() {
+        let mut state = open_state();
+        assert!(state.focused_field_rect().is_none());
+        assert!(state.focused_field_ime_state().is_none());
+
+        let mf = state.layout().money_field;
+        state.pointer_button(mf.x + 4.0, mf.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(mf.x + 4.0, mf.y + 4.0, MouseButton::Left, false);
+        assert_eq!(state.focused_field_rect(), Some(mf));
+        assert_eq!(state.focused_field_ime_state(), Some(("10000", 5, true)));
+        state.backspace_focused();
+        assert_eq!(state.focused_field_ime_state(), Some(("1000", 4, true)));
+
+        let spawn_tab = state.layout().tabs[2].1;
+        state.pointer_button(spawn_tab.x + 4.0, spawn_tab.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(spawn_tab.x + 4.0, spawn_tab.y + 4.0, MouseButton::Left, false);
+        assert!(state.focused_field_rect().is_none());
+        let sf = state.layout().spawn_search_field;
+        state.pointer_button(sf.x + 4.0, sf.y + 4.0, MouseButton::Left, true);
+        state.pointer_button(sf.x + 4.0, sf.y + 4.0, MouseButton::Left, false);
+        state.insert_text("MTNK");
+        assert_eq!(state.focused_field_rect(), Some(sf));
+        assert_eq!(state.focused_field_ime_state(), Some(("MTNK", 4, false)));
     }
 }

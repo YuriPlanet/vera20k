@@ -140,40 +140,38 @@ impl MatchState {
         &mut self,
     ) -> (
         &mut super::sim_host::SimHost,
-        &crate::app::input::state::MatchInputState,
+        &mut crate::app::match_diagnostics::MatchDiagnosticsState,
+        &mut crate::app::input::state::MatchInputState,
         &mut bool,
         &mut crate::app::cheat_panel::CheatPanelState,
     ) {
         (
             &mut self.sim_runtime,
-            &self.input,
+            &mut self.match_diagnostics,
+            &mut self.input,
             &mut self.sandbox_full_visibility,
             &mut self.cheat_panel,
         )
     }
 
+    pub(crate) fn cheat_input_parts_mut(
+        &mut self,
+    ) -> (
+        &super::sim_host::SimHost,
+        &mut crate::app::input::state::MatchInputState,
+        &mut crate::app::cheat_panel::CheatPanelState,
+    ) {
+        (&self.sim_runtime, &mut self.input, &mut self.cheat_panel)
+    }
+
     pub(crate) fn cheat_admission_facts(&self) -> crate::app::cheat_panel_runtime::AdmissionFacts {
         crate::app::cheat_panel_runtime::AdmissionFacts {
             session_mode: self.session_mode(),
+            live_network_active: self.live_network.is_some(),
             replay_playback: self.match_diagnostics.is_replay_playback(),
             watching_active: crate::app::match_runtime::watching::active(self),
             frame_stopped: self.frame_stopped,
             scenario_exiting: self.scenario_exit.is_some() || self.scenario_outcome.is_some(),
-        }
-    }
-
-    pub(crate) fn cheat_apply_context(
-        &mut self,
-    ) -> crate::app::cheat_panel_runtime::CheatApplyContext<'_> {
-        let watching_whole_map = crate::app::match_runtime::watching::whole_map(self);
-        crate::app::cheat_panel_runtime::CheatApplyContext {
-            sim_runtime: &mut self.sim_runtime,
-            match_diagnostics: &mut self.match_diagnostics,
-            input: &mut self.input,
-            sandbox_full_visibility: &mut self.sandbox_full_visibility,
-            watching_whole_map,
-            frame_stopped: self.frame_stopped,
-            panel: &mut self.cheat_panel,
         }
     }
     /// Shared ScenarioPause684060 audio hold, independent of menu/debug pause.

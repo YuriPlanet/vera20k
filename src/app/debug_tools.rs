@@ -23,45 +23,36 @@ pub(crate) fn reset_session(
     }
 }
 
-fn context(
-    mode: crate::app::match_runtime::session::SessionMode,
-    active: bool,
-) -> crate::sim::cheats::DebugSessionContext {
-    use crate::app::match_runtime::session::SessionMode;
-    use crate::sim::cheats::DebugSessionContext;
-    if !active {
-        return DebugSessionContext::Disabled;
-    }
-    match mode {
-        SessionMode::Campaign | SessionMode::Skirmish => DebugSessionContext::Offline,
-        SessionMode::Lan | SessionMode::Wol | SessionMode::Other => DebugSessionContext::Network,
-    }
-}
-
-/// Runs outside tick admission so a paused game can answer a control request.
+/// Runs outside tick admission so a paused game can answer a telemetry control
+/// request. `DebugSessionContext` and steady-frame `sandbox_full_visibility`
+/// are owned solely by `app::cheat_panel_runtime::service` (which runs right
+/// before this). Steady idle frames perform zero `write_sim` calls.
 pub(crate) fn service(state: &mut crate::app::AppState) {
     if state.match_state.sim_runtime.is_lent()
         || state.match_state.sim_runtime.has_pending_job_result()
     {
         return;
     }
-    let active = (state.diag.telemetry_active() || state.settings.skirmish_cheats())
-        && state.frontend.screen == crate::ui::game_screen::GameScreen::InGame
-        && state.match_state.scenario_exit.is_none()
-        && state.match_state.scenario_outcome.is_none();
-    let context = context(state.match_state.session_mode(), active);
-    let allowed = if let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Debug) {
-        runtime.simulation.set_debug_session_context(context);
-        let logging = runtime.simulation.debug_event_logging();
-        runtime.simulation.set_debug_event_logging(logging);
-        runtime.simulation.trainer_available()
-    } else {
-        false
-    };
+    let (trainer_ready, event_logging) = state.match_state.sim_runtime.runtime().map_or(
+        (false, false),
+        |runtime| {
+            (
+                runtime.simulation.trainer_available(),
+                runtime.simulation.debug_event_logging(),
+            )
+        },
+    );
+    if event_logging && let Some(runtime) = state.match_state.sim_runtime.write_sim(SimWrite::Debug)
+    {
+        runtime.simulation.set_debug_event_logging(true);
+    }
+    // Expose HTTP telemetry debug controls only when telemetry itself is active
+    // (never merely because `SkirmishCheats` is ticked for the in-game panel).
+    let telemetry_allowed = state.diag.telemetry_active() && trainer_ready;
     let epoch = state.diag.debug_session.epoch();
     let commands = if let Some(server) = state.diag.telemetry_server.as_ref() {
-        server.set_debug_session((allowed && epoch != 0).then_some(epoch));
-        if allowed {
+        server.set_debug_session((telemetry_allowed && epoch != 0).then_some(epoch));
+        if telemetry_allowed {
             server.drain_debug_commands(epoch)
         } else {
             Vec::new()
@@ -74,27 +65,6 @@ pub(crate) fn service(state: &mut crate::app::AppState) {
     }
     if state.match_state.match_diagnostics.take_toggle_reveal() {
         toggle_reveal(state);
-    }
-    if let Some(reveal) = state
-        .match_state
-        .sim_runtime
-        .runtime()
-        .map(|runtime| runtime.simulation.debug_reveal_map())
-    {
-        // A watcher on the observer's sidebar keeps the whole map whatever
-        // the trainer says. A subscribed whole-map viewer lifts the shroud for
-        // its own picture (`telemetry_map_view::start`), and this frame runs
-        // after that setup: writing the trainer value here would put the
-        // shroud back and publish a black picture. Leave the flag alone while
-        // the viewer is active.
-        #[cfg(feature = "telemetry-dashboard")]
-        let spectator = state.diag.map_view.is_active();
-        #[cfg(not(feature = "telemetry-dashboard"))]
-        let spectator = false;
-        if !spectator {
-            state.match_state.sandbox_full_visibility =
-                reveal || crate::app::match_runtime::watching::whole_map(&state.match_state);
-        }
     }
 }
 
@@ -134,8 +104,14 @@ fn set_flags(state: &mut crate::app::AppState, flags: CheatFlags) {
         .simulation
         .apply_debug_tools(&runtime.resources.rules);
     let reveal = runtime.simulation.debug_reveal_map();
-    state.match_state.sandbox_full_visibility =
-        reveal || crate::app::match_runtime::watching::whole_map(&state.match_state);
+    #[cfg(feature = "telemetry-dashboard")]
+    let spectator = state.diag.map_view.is_active();
+    #[cfg(not(feature = "telemetry-dashboard"))]
+    let spectator = false;
+    if !spectator {
+        state.match_state.sandbox_full_visibility =
+            reveal || crate::app::match_runtime::watching::whole_map(&state.match_state);
+    }
 }
 
 pub(crate) fn toggle_reveal(state: &mut crate::app::AppState) {
@@ -210,18 +186,43 @@ fn apply(state: &mut crate::app::AppState, command: DebugCommand) {
 
 #[cfg(all(test, tests_app))]
 mod tests {
-    use super::*;
-
     #[test]
     fn only_known_offline_modes_admit_tools() {
+        use crate::app::cheat_panel_runtime::{AdmissionFacts, session_context};
         use crate::app::match_runtime::session::SessionMode;
         use crate::sim::cheats::DebugSessionContext;
+        use crate::ui::game_screen::GameScreen;
+        let base = AdmissionFacts {
+            session_mode: SessionMode::Skirmish,
+            live_network_active: false,
+            replay_playback: false,
+            watching_active: false,
+            frame_stopped: false,
+            scenario_exiting: false,
+        };
         for mode in [SessionMode::Campaign, SessionMode::Skirmish] {
-            assert_eq!(context(mode, true), DebugSessionContext::Offline);
-            assert_eq!(context(mode, false), DebugSessionContext::Disabled);
+            let facts = AdmissionFacts {
+                session_mode: mode,
+                ..base
+            };
+            assert_eq!(
+                session_context(&GameScreen::InGame, facts, false, true),
+                DebugSessionContext::Offline
+            );
+            assert_eq!(
+                session_context(&GameScreen::InGame, facts, false, false),
+                DebugSessionContext::Disabled
+            );
         }
         for mode in [SessionMode::Lan, SessionMode::Wol, SessionMode::Other] {
-            assert_eq!(context(mode, true), DebugSessionContext::Network);
+            let facts = AdmissionFacts {
+                session_mode: mode,
+                ..base
+            };
+            assert_eq!(
+                session_context(&GameScreen::InGame, facts, false, true),
+                DebugSessionContext::Network
+            );
         }
     }
 }
