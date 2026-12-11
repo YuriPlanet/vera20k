@@ -565,25 +565,25 @@
     },
     "en/phobos-alternate-flh.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, FLH transforms and fire_coord tests checked; residuals list the AlternateFLH6+ and Phobos-off sixth-port gaps",
-      "hash": "a6070740ea9c7833d5d76cc12c972715b691427a64d1cba8afb95b29f004b688",
-      "updated": "2026-12-10T20:36:48Z",
+      "note": "AI review: Phobos AlternateFLH loop and its append on every type read, GetFLH hook, FLH transforms and fire_coord tests checked; no residual",
+      "hash": "6c750ac78afa1f26e19997d320ec33ec08257708c447223df5456ff6444f127b",
+      "updated": "2026-12-10T23:17:00Z",
       "ai": true,
       "human": false
     },
     "de/phobos-alternate-flh.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, FLH transforms and fire_coord tests checked; residuals list the AlternateFLH6+ and Phobos-off sixth-port gaps",
-      "hash": "3e4a3313461ab5f58892b06ebf9a526ad2b9580516ff1d051be45df1576f02e4",
-      "updated": "2026-12-10T20:36:48Z",
+      "note": "AI review: Phobos AlternateFLH loop and its append on every type read, GetFLH hook, FLH transforms and fire_coord tests checked; no residual",
+      "hash": "88d3ab6c81ff82609c083030cc1d94806af1713fdecd725ac4b773a1320460a9",
+      "updated": "2026-12-10T23:17:00Z",
       "ai": true,
       "human": false
     },
     "zh-CN/phobos-alternate-flh.md": {
       "status": "ok",
-      "note": "AI review: Phobos hooks, FLH transforms and fire_coord tests checked; residuals list the AlternateFLH6+ and Phobos-off sixth-port gaps",
-      "hash": "dd26bdbab224246b02d9b119fbbe2d554364cebebda4f6636e6c0c6174e33b2c",
-      "updated": "2026-12-10T20:36:48Z",
+      "note": "AI review: Phobos AlternateFLH loop and its append on every type read, GetFLH hook, FLH transforms and fire_coord tests checked; no residual",
+      "hash": "82c74c2a7b9698dd34268e319bb3496f597bdbab8ea2a6d255b6e217093e563a",
+      "updated": "2026-12-10T23:17:00Z",
       "ai": true,
       "human": false
     },

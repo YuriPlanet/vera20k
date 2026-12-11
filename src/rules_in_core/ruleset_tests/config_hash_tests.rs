@@ -892,6 +892,107 @@ fn simulation_config_hash_covers_phobos_sixth_port_and_multi_turret() {
     }
 }
 
+/// Phobos' `AlternateFLHs` join the identity where an open-topped type's
+/// riders would fire from a port that the stock five and `AlternateFLH5` do
+/// not give: one after `AlternateFLH5`, a later rules pass that reads the
+/// type again and appends its ports, or one of the first five that only
+/// Phobos' parser reads. Only riders fire from them.
+#[test]
+fn simulation_config_hash_covers_open_topped_phobos_alternate_flhs() {
+    let make = |phobos: &str, open_topped: &str, art: &str, read_again: bool| {
+        let mut layers =
+            crate::rules::native_processing::RulesLayerStack::new(IniFile::from_str(&format!(
+                "[General]\nPhobos={phobos}\n[VehicleTypes]\n0=UNIT\n\
+                 [UNIT]\nTurret=yes\nOpenTopped={open_topped}\n"
+            )));
+        if read_again {
+            layers.push(
+                crate::rules::native_processing::RulesLayerKind::GameMode,
+                IniFile::from_str("[UNIT]\nTurret=yes\n"),
+            );
+        }
+        let art = IniFile::from_str(&format!("[UNIT]\n{art}\n"));
+        RuleSet::from_processed_rules(&layers.process_with_fixed_art(&art).unwrap()).unwrap()
+    };
+    let base = make("yes", "yes", "", false);
+    let identity = |mut rules: RuleSet| {
+        rules.source_ini_hash = base.source_ini_hash;
+        rules.simulation_config_hash()
+    };
+    let sixth = identity(make("yes", "yes", "AlternateFLH5=100,20,30\n", false));
+    let seventh = identity(make(
+        "yes",
+        "yes",
+        "AlternateFLH5=100,20,30\nAlternateFLH6=1,2,3\n",
+        false,
+    ));
+    let moved = identity(make(
+        "yes",
+        "yes",
+        "AlternateFLH5=100,20,30\nAlternateFLH6=1,2,4\n",
+        false,
+    ));
+    assert_ne!(
+        sixth, seventh,
+        "a port after the sixth is part of the identity"
+    );
+    assert_ne!(seventh, moved, "and so is its coordinate");
+    assert_eq!(
+        identity(make("yes", "yes", "AlternateFLH6=1,2,3\n", false)),
+        base.simulation_config_hash(),
+        "AlternateFLH6 without AlternateFLH5 is never read"
+    );
+    assert_ne!(
+        identity(make("yes", "yes", "", true)),
+        base.simulation_config_hash(),
+        "a game mode that reads an open-topped type again appends its ports"
+    );
+    // `$20,1Ah,0` is Phobos' number syntax, which the stock reader rejects:
+    // under Phobos the second rider fires from it, with Phobos off from the
+    // Weapon[0] default either way.
+    let parsed = "AlternateFLH1=$20,1Ah,0\n";
+    assert_ne!(
+        identity(make("yes", "yes", parsed, false)),
+        base.simulation_config_hash(),
+        "a stock port only Phobos' parser reads is part of the Phobos identity"
+    );
+    assert_eq!(
+        identity(make("no", "yes", parsed, false)),
+        identity(make("no", "yes", "", false)),
+        "with Phobos off the stock reader's default stands"
+    );
+    // No rider fires from a closed type's ports, nor from Phobos' with the
+    // extension off.
+    for (phobos, open_topped) in [("yes", "no"), ("no", "yes")] {
+        assert_eq!(
+            identity(make(phobos, open_topped, "AlternateFLH0=1,2,3\n", true)),
+            identity(make(phobos, open_topped, "AlternateFLH0=1,2,3\n", false)),
+            "Phobos={phobos} OpenTopped={open_topped}"
+        );
+    }
+}
+
+/// With Phobos off the ports after the stock five are unused, so they stay
+/// out of the config identity.
+#[test]
+fn simulation_config_hash_ignores_later_alternate_flh_ports_with_phobos_off() {
+    let make = |art: &str| {
+        let ini = IniFile::from_str(
+            "[General]\nPhobos=no\n[VehicleTypes]\n0=UNIT\n[UNIT]\nTurret=yes\nOpenTopped=yes\n",
+        );
+        let art = IniFile::from_str(&format!("[UNIT]\n{art}\n"));
+        RuleSet::from_ini_with_fixed_art_for_test(&ini, &art).unwrap()
+    };
+    let base = make("");
+    let mut ports = make("AlternateFLH5=100,20,30\nAlternateFLH6=1,2,3\n");
+    assert!(!ports.phobos());
+    ports.source_ini_hash = base.source_ini_hash;
+    assert_eq!(
+        base.simulation_config_hash(),
+        ports.simulation_config_hash()
+    );
+}
+
 #[test]
 fn simulation_config_hash_covers_canonical_smudge_anim_dimensions() {
     let ini = IniFile::from_str("[InfantryTypes]\n[VehicleTypes]\n");

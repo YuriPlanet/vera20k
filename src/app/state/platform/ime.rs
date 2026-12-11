@@ -11,6 +11,7 @@ pub const COMPOSITION_RGB: [u8; 3] = [0x9F, 0x9F, 0x00];
 /// An edit that takes IME input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImeTarget {
+    CheatPanel,
     InGameChat,
     #[cfg(not(target_os = "android"))]
     WolLobbyEdit,

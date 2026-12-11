@@ -124,6 +124,7 @@ pub(crate) fn reset_scenario_exit_runtime(
     // client modules or their nodes (`ui_modules::install` builds the
     // incoming one's).
     crate::app::ui_modules::drop_modules(match_state);
+    match_state.cheat_panel_mut().reset_for_new_match();
     if let Some(report) = crate::app::lan_service::return_transport(
         &match_state.sim_runtime,
         &mut match_state.live_network,

@@ -150,7 +150,9 @@ pub(crate) fn still_frame<R>(
                     rules,
                     settings,
                 ) && input.software_cursor_step_due())
-                || crate::app::presentation::super_timers::blink_due(diag, match_state);
+                || crate::app::presentation::super_timers::blink_due(diag, match_state)
+                || match_state.cheat_panel().has_pending_actions()
+                || match_state.cheat_panel().is_dragging();
             (!moving).then(|| StillFrame::Battlefield {
                 revision,
                 composite: presentation.tactical_composite.ticks(),
@@ -165,6 +167,7 @@ pub(crate) fn still_frame<R>(
                 modules: match_state.ui_modules.as_ref().map(|ui| {
                     crate::app::ui_modules::paint::layers_key(presentation.dialog_ui.gui(), ui)
                 }),
+                cheat_panel: match_state.cheat_panel().revision(),
                 panel_due,
                 fonts,
             })
