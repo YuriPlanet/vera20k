@@ -267,7 +267,7 @@ export interface LauncherLobbyFilterState {
 export interface LauncherQmState {
   searching: boolean;
   elapsed: number;
-  pool: number;
+  pool: number | null;
   country: string;
   colorIdx: number;
   poolIndex: number;
@@ -649,7 +649,7 @@ export function createInitialLauncherState(): LauncherState {
     qm: {
       searching: false,
       elapsed: 0,
-      pool: 7,
+      pool: null,
       country: 'America',
       colorIdx: 2,
       poolIndex: 0,
