@@ -677,24 +677,26 @@ fn clear_overlay(
 /// mature veins and extend the frontier from each new cell. The native
 /// `GrowthCount <= Max-40 && VeinCount <= Max-100` gate is retained.
 fn grow(
+    sim: &mut Simulation,
     runtime: &mut VeinholeRuntime,
-    grid: &mut OverlayGrid,
-    terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
     registry: &OverlayTypeRegistry,
-    store: &mut TerrainObjectStore,
     stable_id: u64,
-    rng: &mut crate::sim::rng::SimRng,
+    rules: &RuleSet,
     max_growth: i32,
     frame: u32,
     changed_cells: &mut Vec<(u16, u16)>,
-    trigger_cells: &mut Vec<(u16, u16)>,
 ) {
     let max_growth = max_growth.max(0) as usize;
-    let mature = runtime
-        .owned
-        .iter()
-        .filter(|&&cell| is_mature_vein(grid, cell))
-        .count();
+    let mature = {
+        let Some(grid) = sim.map.overlay_grid.as_ref() else {
+            return;
+        };
+        runtime
+            .owned
+            .iter()
+            .filter(|&&cell| is_mature_vein(grid, cell))
+            .count()
+    };
     // Native's two subtractions happen in signed arithmetic: a limit below
     // 100 makes `VeinCount <= Max - 100` false even with no mature cells.
     if max_growth < 100
@@ -703,43 +705,78 @@ fn grow(
     {
         return;
     }
-    let count = rng.next_raw_abs_modulo(5) + 1;
+    let count = sim.scenario_rng.next_raw_abs_modulo(5) + 1;
     let mut processed = 0;
     while processed < count {
         processed += 1;
         let Some(cell) = runtime.pop_min() else {
             break;
         };
-        if store
+        if sim
+            .terrain_objects
             .veinhole_at(cell)
             .is_some_and(|owner| owner != stable_id)
         {
             continue;
         }
-        let overlay = grid.cell(cell.0, cell.1);
+        let Some(mut overlay) = sim
+            .map
+            .overlay_grid
+            .as_ref()
+            .map(|grid| grid.cell(cell.0, cell.1))
+        else {
+            return;
+        };
         if overlay.overlay_data < FIRST_SOLID_VEIN {
-            let Some(terrain_ref) = terrain.as_ref() else {
-                break;
+            let can_place = {
+                let (Some(grid), Some(terrain_ref)) = (
+                    sim.map.overlay_grid.as_ref(),
+                    sim.map.resolved_terrain.as_ref(),
+                ) else {
+                    break;
+                };
+                can_place_veins(grid, registry, terrain_ref, cell)
             };
-            if !can_place_veins(grid, registry, terrain_ref, cell) {
+            if !can_place {
                 continue;
             }
-            let placed = place_veins(grid, terrain, registry, rng, cell);
-            if placed.contains(&cell)
-                && terrain
-                    .as_ref()
-                    .and_then(|terrain| terrain.cell(cell.0, cell.1))
-                    .is_some_and(|data| data.slope_type == 0)
-            {
-                trigger_cells.push(cell);
+            let placed = {
+                let grid = sim
+                    .map
+                    .overlay_grid
+                    .as_mut()
+                    .expect("overlay grid checked above");
+                place_veins(
+                    grid,
+                    &mut sim.map.resolved_terrain,
+                    registry,
+                    &mut sim.scenario_rng,
+                    cell,
+                )
+            };
+            let flat = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .and_then(|terrain| terrain.cell(cell.0, cell.1))
+                .is_some_and(|data| data.slope_type == 0);
+            if placed.contains(&cell) && flat {
+                // `Place_Veins` calls `Trigger_Veins` before the next growth
+                // cell, so the attack animation is created in that order.
+                trigger_veins_at(sim, rules, cell);
             }
             changed_cells.extend(placed);
+            overlay = sim
+                .map
+                .overlay_grid
+                .as_ref()
+                .expect("overlay grid checked above")
+                .cell(cell.0, cell.1);
         }
-        let overlay = grid.cell(cell.0, cell.1);
         if overlay.overlay_id != Some(VEINS_OVERLAY_ID) {
             continue;
         }
-        if !store.claim_veinhole_cell(cell, stable_id) {
+        if !sim.terrain_objects.claim_veinhole_cell(cell, stable_id) {
             continue;
         }
         runtime.owned.insert(cell);
@@ -753,13 +790,14 @@ fn grow(
             if runtime.owned.contains(&next) {
                 continue;
             }
-            if store
+            if sim
+                .terrain_objects
                 .veinhole_at(next)
                 .is_some_and(|owner| owner != stable_id)
             {
                 continue;
             }
-            let Some(terrain_ref) = terrain.as_ref() else {
+            let Some(terrain_ref) = sim.map.resolved_terrain.as_ref() else {
                 break;
             };
             let Some(cell_level) = terrain_ref.cell(cell.0, cell.1).map(|data| data.level) else {
@@ -771,13 +809,16 @@ fn grow(
             if i32::from(next_level).abs_diff(i32::from(cell_level)) >= 2 {
                 continue;
             }
+            let Some(grid) = sim.map.overlay_grid.as_ref() else {
+                return;
+            };
             if !can_place_veins(grid, registry, terrain_ref, next) {
                 continue;
             }
             if runtime.has_seen(next) {
                 continue;
             }
-            let score = frame / 50 + rng.next_raw_abs_modulo(50) + 1;
+            let score = frame / 50 + sim.scenario_rng.next_raw_abs_modulo(50) + 1;
             runtime.queue(next, score);
         }
     }
@@ -799,16 +840,19 @@ fn shrink_score(cell: (u16, u16), center: (u16, u16)) -> u32 {
 /// box is passed through `Place_Veins`, and the shrinking queue is seeded
 /// with the mature cells this monster owns.
 fn destroy_monster(
+    sim: &mut Simulation,
     runtime: &mut VeinholeRuntime,
-    grid: &mut OverlayGrid,
-    terrain: &mut Option<crate::map::resolved_terrain::ResolvedTerrainGrid>,
     registry: &OverlayTypeRegistry,
-    rng: &mut crate::sim::rng::SimRng,
+    rules: &RuleSet,
     changed_cells: &mut Vec<(u16, u16)>,
-    trigger_cells: &mut Vec<(u16, u16)>,
 ) {
     let center = runtime.center();
-    let Some(center_overlay) = grid.cell(center.0, center.1).overlay_id else {
+    let Some(center_overlay) = sim
+        .map
+        .overlay_grid
+        .as_ref()
+        .and_then(|grid| grid.cell(center.0, center.1).overlay_id)
+    else {
         return;
     };
     if !registry
@@ -818,10 +862,13 @@ fn destroy_monster(
         return;
     }
     // Native writes VEINS with data 0 at the centre before the 5x5 pass.
-    if terrain.is_none() {
+    if sim.map.resolved_terrain.is_none() {
         return;
     }
-    replace_vein(grid, terrain, registry, center, 0);
+    {
+        let grid = sim.map.overlay_grid.as_mut().expect("checked above");
+        replace_vein(grid, &mut sim.map.resolved_terrain, registry, center, 0);
+    }
     changed_cells.push(center);
     // Native runs all eight `Adjacent_Cell` directions: even facings
     // (cardinal N/E/S/W) become young `VEINS` cells at data 0, odd facings
@@ -834,10 +881,13 @@ fn destroy_monster(
             continue;
         }
         let cell = (x as u16, y as u16);
-        if direction % 2 == 0 {
-            replace_vein(grid, terrain, registry, cell, 0);
-        } else {
-            clear_overlay(grid, terrain, registry, cell);
+        {
+            let grid = sim.map.overlay_grid.as_mut().expect("checked above");
+            if direction % 2 == 0 {
+                replace_vein(grid, &mut sim.map.resolved_terrain, registry, cell, 0);
+            } else {
+                clear_overlay(grid, &mut sim.map.resolved_terrain, registry, cell);
+            }
         }
         changed_cells.push(cell);
     }
@@ -849,14 +899,25 @@ fn destroy_monster(
                 continue;
             }
             let cell = (x as u16, y as u16);
-            let placed = place_veins(grid, terrain, registry, rng, cell);
-            if placed.contains(&cell)
-                && terrain
-                    .as_ref()
-                    .and_then(|terrain| terrain.cell(cell.0, cell.1))
-                    .is_some_and(|data| data.slope_type == 0)
-            {
-                trigger_cells.push(cell);
+            let placed = {
+                let grid = sim.map.overlay_grid.as_mut().expect("checked above");
+                place_veins(
+                    grid,
+                    &mut sim.map.resolved_terrain,
+                    registry,
+                    &mut sim.scenario_rng,
+                    cell,
+                )
+            };
+            let flat = sim
+                .map
+                .resolved_terrain
+                .as_ref()
+                .and_then(|terrain| terrain.cell(cell.0, cell.1))
+                .is_some_and(|data| data.slope_type == 0);
+            if placed.contains(&cell) && flat {
+                // Each native `Place_Veins` triggers before the next cell.
+                trigger_veins_at(sim, rules, cell);
             }
             changed_cells.extend(placed);
         }
@@ -866,12 +927,17 @@ fn destroy_monster(
     // discarded.
     runtime.growth_queue.clear();
     runtime.seen_cells.clear();
-    let mature: Vec<_> = runtime
-        .owned
-        .iter()
-        .copied()
-        .filter(|&cell| is_mature_vein(grid, cell))
-        .collect();
+    let mature: Vec<_> = {
+        let Some(grid) = sim.map.overlay_grid.as_ref() else {
+            return;
+        };
+        runtime
+            .owned
+            .iter()
+            .copied()
+            .filter(|&cell| is_mature_vein(grid, cell))
+            .collect()
+    };
     for cell in mature {
         let score = shrink_score(cell, center);
         runtime.push_node(cell, score);
@@ -934,6 +1000,9 @@ fn shrink(
 
 /// Advance every monster once per logic frame. The timer decrements before
 /// the native `GrowthTimer == 0` branch, matching the stock AI's frame order.
+/// Native `Update_All` walks `VeinholeMonsters` from its last entry to the
+/// first; construction allocates ids in map order, so reverse id order keeps
+/// that sequence.
 pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayTypeRegistry) {
     let ids = sim.terrain_objects.veinhole_ids();
     if ids.is_empty() {
@@ -942,8 +1011,7 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
     let growth_enabled = sim.session.vein_growth_enabled();
     let frame = sim.session.binary_frame();
     let mut changed_cells = Vec::new();
-    let mut trigger_cells = Vec::new();
-    for stable_id in ids {
+    for stable_id in ids.into_iter().rev() {
         let Some(mut runtime) = sim.terrain_objects.take_veinhole_runtime(stable_id) else {
             continue;
         };
@@ -956,17 +1024,7 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
             })
         });
         if runtime.dead && center_is_monster {
-            if let Some(grid) = sim.map.overlay_grid.as_mut() {
-                destroy_monster(
-                    &mut runtime,
-                    grid,
-                    &mut sim.map.resolved_terrain,
-                    registry,
-                    &mut sim.scenario_rng,
-                    &mut changed_cells,
-                    &mut trigger_cells,
-                );
-            }
+            destroy_monster(sim, &mut runtime, registry, rules, &mut changed_cells);
         }
         if runtime.growth_timer > 0 {
             runtime.growth_timer -= 1;
@@ -974,21 +1032,16 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
         if runtime.growth_timer == 0 {
             if !runtime.dead {
                 if growth_enabled {
-                    if let Some(grid) = sim.map.overlay_grid.as_mut() {
-                        grow(
-                            &mut runtime,
-                            grid,
-                            &mut sim.map.resolved_terrain,
-                            registry,
-                            &mut sim.terrain_objects,
-                            stable_id,
-                            &mut sim.scenario_rng,
-                            rules.general.max_veinhole_growth,
-                            frame,
-                            &mut changed_cells,
-                            &mut trigger_cells,
-                        );
-                    }
+                    grow(
+                        sim,
+                        &mut runtime,
+                        registry,
+                        stable_id,
+                        rules,
+                        rules.general.max_veinhole_growth,
+                        frame,
+                        &mut changed_cells,
+                    );
                 }
                 runtime.growth_timer = rules.general.veinhole_growth_rate.max(0)
                     + sim
@@ -1075,11 +1128,6 @@ pub(crate) fn tick(sim: &mut Simulation, rules: &RuleSet, registry: &OverlayType
             changed_cells.push(center);
             sim.terrain_objects.remove_veinhole(stable_id);
         }
-    }
-    trigger_cells.sort_unstable();
-    trigger_cells.dedup();
-    for cell in trigger_cells {
-        trigger_veins_at(sim, rules, cell);
     }
     if !changed_cells.is_empty() {
         sim.dirty_cells.mark_radar(changed_cells);
@@ -1359,7 +1407,7 @@ mod tests {
     const VEINHOLE: (u16, u16) = (8, 8);
 
     fn test_rules() -> RuleSet {
-        RuleSet::from_ini(&IniFile::from_str(
+        let mut text = String::from(
             "[General]\n\
              VeinholeGrowthRate=300\n\
              VeinholeShrinkRate=100\n\
@@ -1373,14 +1421,20 @@ mod tests {
              [AircraftTypes]\n\
              [BuildingTypes]\n\
              [TerrainTypes]\n0=VEINTREE\n\
+             [Animations]\n0=VEINATAC\n\
              [Warheads]\n0=VeinholeWH\n1=NormalWH\n\
              [TESTUNIT]\nStrength=100\nArmor=heavy\nImmuneToVeins=yes\n\
              [PLAIN]\nStrength=100\nArmor=heavy\n\
              [VEINTREE]\nIsVeinhole=true\nStrength=10\nArmor=None\nLegalTarget=true\n\
              [VeinholeWH]\nVeinhole=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
-             [NormalWH]\nWood=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n",
-        ))
-        .expect("veinhole rules")
+             [NormalWH]\nWood=yes\nVerses=100%,100%,100%,100%,100%,100%,100%,100%,100%,100%,100%\n\
+             [OverlayTypes]\n",
+        );
+        for index in 0..=VEINHOLE_OVERLAY_ID {
+            text.push_str(&format!("{index}=OV{index}\n"));
+        }
+        text.push_str("[OV126]\nIsVeins=yes\n[OV167]\nIsVeinholeMonster=yes\n");
+        RuleSet::from_ini(&IniFile::from_str(&text)).expect("veinhole rules")
     }
 
     fn test_registry() -> OverlayTypeRegistry {
@@ -1451,6 +1505,99 @@ mod tests {
             .veinhole_ids()
             .first()
             .expect("one monster")
+    }
+
+    #[test]
+    fn unlimbo_triggers_vein_attack_on_a_mature_cell() {
+        let (mut sim, mut rules, _) = world();
+        rules.install_art_data(crate::rules::art_data::ArtRegistry::from_ini(
+            &IniFile::from_str("[VEINATAC]\nIsVeins=yes\nRate=100\nLoopCount=-1\n"),
+        ));
+        let owner = sim.interner.intern("Americans");
+        let type_ref = sim.interner.intern("PLAIN");
+        let mut entity = crate::sim::game_entity::GameEntity::new_at_frame_zero_for_test(
+            1,
+            VEINHOLE.0,
+            VEINHOLE.1,
+            0,
+            0,
+            owner,
+            crate::sim::combat::Health::new(100),
+            type_ref,
+            crate::map::entities::EntityCategory::Unit,
+            0,
+            5,
+            false,
+        );
+        entity.set_category_for_test(crate::map::entities::EntityCategory::Unit);
+        sim.substrate.entities.insert(entity);
+        sim.map.overlay_grid.as_mut().unwrap().place_overlay(
+            VEINHOLE.0,
+            VEINHOLE.1,
+            VEINS_OVERLAY_ID,
+            FIRST_SOLID_VEIN,
+        );
+
+        let outcome = sim.try_reveal_entity_with_context(
+            1,
+            crate::sim::world::lifecycle::RevealRequest {
+                position: crate::sim::world::lifecycle::RevealPosition::new(
+                    VEINHOLE.0,
+                    VEINHOLE.1,
+                    0,
+                    None,
+                    crate::util::fixed_math::SimFixed::from_num(128),
+                    crate::util::fixed_math::SimFixed::from_num(128),
+                ),
+                placement: crate::sim::world::lifecycle::PlacementEvidence::MarkSucceeded,
+                logic_eligible: true,
+            },
+            crate::sim::world::lifecycle::UninitContext::new(&rules),
+        );
+
+        assert!(
+            matches!(
+                outcome,
+                crate::sim::world::lifecycle::RevealOutcome::Revealed { .. }
+            ),
+            "unlimbo outcome: {outcome:?}"
+        );
+        assert_eq!(
+            sim.substrate.anims.iter().count(),
+            1,
+            "ObjectClass::Unlimbo must trigger the mature cell once"
+        );
+    }
+
+    #[test]
+    fn monsters_update_in_native_reverse_order() {
+        let (mut sim, rules, registry) = world();
+        let centers = [(5, 8), (9, 8)];
+        for center in centers {
+            sim.map.overlay_grid.as_mut().unwrap().place_overlay(
+                center.0,
+                center.1,
+                VEINHOLE_OVERLAY_ID,
+                0,
+            );
+        }
+        construct_monsters(&mut sim, &rules, &registry, false);
+        let ids = sim.terrain_objects.veinhole_ids();
+        assert_eq!(ids.len(), 2, "two veinhole monsters");
+        let contested = (7, 8);
+        for (&id, &center) in ids.iter().zip(centers.iter()) {
+            let mut runtime = VeinholeRuntime::new(center, 0);
+            runtime.queue(contested, 0);
+            sim.terrain_objects.put_veinhole_runtime(id, runtime);
+        }
+
+        tick(&mut sim, &rules, &registry);
+
+        assert_eq!(
+            sim.terrain_objects.veinhole_at(contested),
+            ids.iter().copied().max(),
+            "Update_All walks the monster array backwards, so the last-created hole claims first"
+        );
     }
 
     #[test]
@@ -1621,11 +1768,10 @@ mod tests {
 
     #[test]
     fn growth_checks_seen_cells_and_the_native_limits_before_its_rolls() {
-        let (mut sim, _rules, registry) = world();
+        let (mut sim, rules, registry) = world();
         let stable_id = sim.substrate.allocate_stable_id();
-        let mut terrain = sim.map.resolved_terrain.take();
         {
-            let terrain = terrain.as_mut().unwrap();
+            let terrain = sim.map.resolved_terrain.as_mut().unwrap();
             for cell in [(4, 5), (6, 5), (5, 6)] {
                 terrain.cell_mut_for_test(cell.0, cell.1).unwrap().land_type = LandType::Rock as u8;
             }
@@ -1648,19 +1794,15 @@ mod tests {
         expected.next_raw_abs_modulo(5); // Grow's `count` roll
         let expected_next = expected.next_raw_abs_modulo(50);
         let mut changed = Vec::new();
-        let mut triggers = Vec::new();
         grow(
+            &mut sim,
             &mut runtime,
-            sim.map.overlay_grid.as_mut().unwrap(),
-            &mut terrain,
             &registry,
-            &mut sim.terrain_objects,
             stable_id,
-            &mut sim.scenario_rng,
+            &rules,
             2000,
             0,
             &mut changed,
-            &mut triggers,
         );
         assert_eq!(
             sim.scenario_rng.next_raw_abs_modulo(50),
@@ -1676,17 +1818,14 @@ mod tests {
         let mut untouched = sim.scenario_rng.clone();
         let untouched_next = untouched.next_raw_abs_modulo(50);
         grow(
+            &mut sim,
             &mut tiny,
-            sim.map.overlay_grid.as_mut().unwrap(),
-            &mut terrain,
             &registry,
-            &mut sim.terrain_objects,
             stable_id,
-            &mut sim.scenario_rng,
+            &rules,
             50,
             0,
             &mut changed,
-            &mut triggers,
         );
         assert_eq!(
             sim.scenario_rng.next_raw_abs_modulo(50),

@@ -73,11 +73,12 @@ When the queue is exhausted the remaining patch and the centre are cleared.
 
 `[AudioVisual] VeinAttack=` names an animation that must also be listed under
 `[Animations]` and carry `IsVeins=yes`. It is spawned on a mature, flat vein
-cell with a grounded occupier when movement arrives there and when
-`Place_Veins` finishes painting; every eligible occupier gets its own
-animation. Its own AI damages every occupier with `GetHeight() <= 5` on even
-frames. `ImmuneToVeins=yes` or the `VEIN_PROOF` veteran/elite ability skips
-that occupier.
+cell with a grounded occupier when an object is unlimboed onto it
+(`ObjectClass::Unlimbo` walks the occupy list), when movement arrives there,
+and when each `Place_Veins` finishes painting (immediately, not at tick end);
+every eligible occupier gets its own animation. Its own AI damages every
+occupier with `GetHeight() <= 5` on even frames. `ImmuneToVeins=yes` or the
+`VEIN_PROOF` veteran/elite ability skips that occupier.
 
 The growth pass starts from authored `IsVeins=yes` cells within the monster's
 5x5 box, claims the connected patch, and thickens young cells or expands into
@@ -103,5 +104,8 @@ the same path a fresh map uses.
 Residual: the shrink queue orders by squared distance, which preserves native
 farthest-first order for map-sized deltas; `IsAnimAttached` is inferred from a
 live `IsVeins` animation on the cell, which is more conservative than native's
-single byte when several animations are attached.
+single byte when several animations are attached. The monster's mouth still
+draws frame 0: the native `Control.Graphic_Logic` IDLE/ALERT/ATTACKING/DYING
+stage machine and its `GasCloudM1` puff are not ported, so only that animation
+differs, not growth, damage or selection.
 

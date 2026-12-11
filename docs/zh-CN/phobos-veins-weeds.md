@@ -36,10 +36,10 @@ Phobos 把《尤里的复仇》里休眠的《泰伯利亚之日》藤蔓代码�
 
 `[CombatDamage] VeinholeWarhead=` 加 `[Warhead] Veinhole=yes` 是唯一能伤害藤蔓怪本体的伤害；没有 `Veinhole=yes` 的战争头会被忽略，无论 `Wood=` 或 `Immune=` 如何设置。生命归零时 `Destroy_Monster` 先把中心及 5×5 范围变成普通 `VEINS` 藤蔓块，再用本体拥有的成熟格建立收缩队列。此后停止生长，每个收缩步骤降低一个生长阶段；仍与成熟藤蔓相邻的格子回落到年轻的连接帧，孤立格则移除覆盖物。队列耗尽后清除剩余藤蔓和中心。
 
-`[AudioVisual] VeinAttack=` 指定攻击动画，该动画还必须列在 `[Animations]` 下并带 `IsVeins=yes`。成熟、平坦的藤蔓格上有地面占用者时生成该动画；移动到达该格、以及 `Place_Veins` 铺完新藤蔓时都会检查，每个合格占用者各生成一个动画。动画自身的 AI 在偶数帧伤害所有 `GetHeight() <= 5` 的占用者。`ImmuneToVeins=yes` 或 `VEIN_PROOF` 老兵/精英能力会让占用者免疫。
+`[AudioVisual] VeinAttack=` 指定攻击动画，该动画还必须列在 `[Animations]` 下并带 `IsVeins=yes`。成熟、平坦的藤蔓格上有地面占用者时生成该动画；对象 Unlimbo 到该格（`ObjectClass::Unlimbo` 遍历占用列表）、移动到达该格、以及每次 `Place_Veins` 铺完时都会检查（每次铺完立即触发，不等 tick 末尾），每个合格占用者各生成一个动画。动画自身的 AI 在偶数帧伤害所有 `GetHeight() <= 5` 的占用者。`ImmuneToVeins=yes` 或 `VEIN_PROOF` 老兵/精英能力会让占用者免疫。
 
 生长从藤蔓怪 5×5 范围内已有的 `IsVeins=yes` 格开始，先认领连通的藤蔓块，再让年轻格变厚或向满足 `Can_Place_Veins` 的相邻格扩张。每个新成熟格都会重算四方向 `Get_Vein_Frame` 掩码，并给相邻格铺上年轻的连接帧，所以藤蔓块在画面上能接合起来。平坦格写 `0x30..0x32` 的成熟数据；四个标准方向坡（`Ramp <= 4`）写 `2*Ramp + Random&1 + 0x33`，且不从坡格继续铺四邻。只放 `VEINHOLE` 覆盖物，或只有成熟格而没有年轻格可加厚的地图没有生长起点。原版 YR 的 `[OverlayTypes]` 中 `VEINS` 一项被注释，所以原版地图保持惰性；Mod 需要恢复三个固定索引（126 `VEINS`、167 `VEINHOLE`、178 `VEINHOLEDUMMY`）。126 没有 `IsVeins=yes` 时，VERA 不会碰该覆盖物，也不会创建藤蔓怪运行时。
 
 绘制与选择：藤蔓怪读取固定的 `VEINHOLE.<theater>` SHP（`DisplayClass_ReadIni_LoadVeinholeArt @ 0x4AD097`），以格心抬高 49 像素绘制；即使不在任何格子的占用链表里，也会以 `drawpoint.Y + 49`（抵消绘制抬高的格锚点）作为独立锚点参与点选（`VeinholeMonsterClass::Add_To_Selectables @ 0x6D4656`）。旧存档只有 `VEINHOLE` 覆盖物、没有运行时实例时，读档会按新地图的同一路径补建藤蔓怪。
 
-残留：收缩队列用平方距离排序，在地图尺寸内与 native 的浮点距离保持同样的“最远优先”顺序；`IsAnimAttached` 由“该格仍有活跃 `IsVeins` 动画”推断，多个动画同时附着时比 native 的单字节标志更保守。
+残留：收缩队列用平方距离排序，在地图尺寸内与 native 的浮点距离保持同样的“最远优先”顺序；`IsAnimAttached` 由“该格仍有活跃 `IsVeins` 动画”推断，多个动画同时附着时比 native 的单字节标志更保守。藤蔓怪的嘴部仍固定画第 0 帧：native `Control.Graphic_Logic` 的 IDLE/ALERT/ATTACKING/DYING 状态机与 `GasCloudM1` 喷气尚未移植，只影响外观，不影响生长、伤害或点选。
