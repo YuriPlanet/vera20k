@@ -18,10 +18,10 @@ MissingCameo=XXICON.SHP       ; 文件名，含 .shp 或 .pcx 扩展名
 | 名称 | 路径 |
 | --- | --- |
 | 不是 `XXICON.SHP`、且含 `.shp` | 该文件加载时，配置的 SHP 替换已加载的 `XXICON.SHP` 句柄（`Replace_XXICON_With_New`：`0x715A4D`、`0x716D13`、`0x6CEE31`、`0x6CE8AA`） |
-| 含 `.pcx` | 该 PCX 加载后，`StripClass_Draw_DrawMissing`（`0x6A99F3`）把它贴到原版 `XXICON.SHP` 之上的 60x48 格里 |
+| 含 `.pcx` | 在原版句柄的绘制调用内，`StripClass_Draw_DrawMissing`（`0x6A99F3`）把 PCX 贴进 60x48 格，并在该 PCX 加载成功时跳过 SHP 绘制 |
 | 其他任何内容，或无法加载的文件 | 原版 `XXICON.SHP` |
 
-PCX 分支是画在原版句柄之上的，因此需要 `XXICON.SHP` 能加载；若不能，该类型什么都不画。名字里同时带两种扩展名时，先走 `.shp` 分支，再走 `.pcx` 分支。
+PCX 分支只在原版 `XXICON.SHP` 句柄已加载时运行；PCX 加载成功时钩子直接返回，不再绘制 SHP。没有可加载的原版句柄时，该类型什么都不画。名字里同时带两种扩展名时，先走 `.shp` 分支，再走 `.pcx` 分支。
 
 该键对科技对象建造图标与 SuperWeaponType 图标都生效；Phobos 对两者的 `ReadINI`/`Load` 都下了钩子。本身有建造图标美术的类型不受影响。
 

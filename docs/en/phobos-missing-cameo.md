@@ -18,12 +18,13 @@ stock file. Phobos's two hooks then decide by the lowercased name:
 | Name | Path |
 | --- | --- |
 | not `XXICON.SHP`, containing `.shp` | the configured SHP replaces the loaded `XXICON.SHP` handle when that file loads (`Replace_XXICON_With_New`: `0x715A4D`, `0x716D13`, `0x6CEE31`, `0x6CE8AA`) |
-| containing `.pcx` | over the stock `XXICON.SHP`, `StripClass_Draw_DrawMissing` (`0x6A99F3`) blits the PCX into the 60x48 cell when that PCX loads |
+| containing `.pcx` | inside the stock handle's draw call, `StripClass_Draw_DrawMissing` (`0x6A99F3`) blits the PCX into the 60x48 cell and skips the SHP draw when that PCX loads |
 | anything else, or a file that does not load | the stock `XXICON.SHP` |
 
-The PCX arm draws over the stock handle, so it needs `XXICON.SHP` to load;
-without it the type draws nothing. A name carrying both extensions tries the
-`.shp` arm first, then the `.pcx` arm.
+The PCX arm runs only when the stock `XXICON.SHP` handle loaded; when the PCX
+loads, the hook returns before drawing the SHP. Without a loaded stock handle
+the type draws nothing. A name carrying both extensions tries the `.shp` arm
+first, then the `.pcx` arm.
 
 The key applies to TechnoType cameos and to SuperWeaponType icons; Phobos hooks
 both `ReadINI`/`Load` pairs. A type that does have its own cameo art is not

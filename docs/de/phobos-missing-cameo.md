@@ -27,12 +27,13 @@ anhand des kleingeschriebenen Namens:
 | Name | Pfad |
 | --- | --- |
 | nicht `XXICON.SHP`, enthält `.shp` | Das konfigurierte SHP ersetzt das geladene `XXICON.SHP`-Handle, wenn diese Datei geladen wird (`Replace_XXICON_With_New`: `0x715A4D`, `0x716D13`, `0x6CEE31`, `0x6CE8AA`) |
-| enthält `.pcx` | über den Retail `XXICON.SHP` blittet `StripClass_Draw_DrawMissing` (`0x6A99F3`) den PCX in die 60x48-Zelle, wenn dieser PCX geladen wird |
+| enthält `.pcx` | Im Draw-Aufruf des Retail-Handles blittet `StripClass_Draw_DrawMissing` (`0x6A99F3`) den PCX in die 60x48-Zelle und überspringt das SHP-Zeichnen, wenn dieser PCX geladen wird |
 | irgendetwas anderes oder eine Datei, die nicht geladen wird | der Retail `XXICON.SHP` |
 
-Der PCX-Zweig wird über das Retail-Handle gezeichnet und benötigt daher ein
-ladbares `XXICON.SHP`; ohne es zeichnet der Typ nichts. Ein Name mit beiden
-Endungen versucht zuerst den `.shp`-Zweig und dann den `.pcx`-Zweig.
+Der PCX-Zweig läuft nur, wenn das Retail-`XXICON.SHP`-Handle geladen wurde;
+wenn der PCX geladen wird, kehrt der Haken vor dem SHP-Zeichnen zurück. Ohne
+geladenes Retail-Handle zeichnet der Typ nichts. Ein Name mit beiden Endungen
+versucht zuerst den `.shp`-Zweig und dann den `.pcx`-Zweig.
 
 Der Schlüssel gilt für TechnoType-Cameos und SuperWeaponType-Symbole; Phobos
 hakt beide `ReadINI`/`Load`-Paare. Ein Typ mit eigener Cameo-Grafik ist nicht

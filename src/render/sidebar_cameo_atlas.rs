@@ -841,9 +841,10 @@ fn render_labelled_shape(
 /// `Replace_XXICON_With_New` (`0x715A4D` and `0x716D13` for TechnoTypes,
 /// `0x6CE8AA` and `0x6CEE31` for SuperWeaponTypes) loads a lowercased name
 /// other than `xxicon.shp` that contains `.shp` instead of the stock file.
-/// Over the stock handle, `StripClass_Draw_DrawMissing` (`0x6A99F3`) blits a
-/// name containing `.pcx` into the 60x48 cell. Otherwise, or when the
-/// configured file does not load, the stock `XXICON.SHP` draws.
+/// Inside the stock handle's draw call, `StripClass_Draw_DrawMissing`
+/// (`0x6A99F3`) blits a name containing `.pcx` into the 60x48 cell and returns
+/// before the SHP draw, so that arm needs a loaded `XXICON.SHP` handle.
+/// Otherwise, or when the configured file does not load, the stock draws.
 fn render_missing_cameo(
     key: &str,
     name: &str,
@@ -858,14 +859,19 @@ fn render_missing_cameo(
         log::debug!("Sidebar cameo {key} fell back to {name}");
         return Some(cameo);
     }
-    ui_art_candidates(asset_manager, XXICON).next()?;
+    // The PCX arm runs inside the stock handle's draw call: a missing or
+    // unreadable `XXICON.SHP` means the draw hook never runs. Render the stock
+    // handle once so its loaded-or-not answer, not just the file's presence,
+    // decides whether the PCX arm can play.
+    let stock = render_named_cameo(key, XXICON, asset_manager, palette, None);
     if lower.contains(".pcx")
+        && stock.is_some()
         && let Some(cameo) = render_pcx_cameo(key, name, asset_manager, None)
     {
         log::debug!("Sidebar cameo {key} fell back to {name}");
         return Some(cameo);
     }
-    let cameo = render_named_cameo(key, XXICON, asset_manager, palette, None)?;
+    let cameo = stock?;
     log::debug!("Sidebar cameo {key} fell back to {XXICON}");
     Some(cameo)
 }
@@ -1287,6 +1293,40 @@ mod tests {
         assert!(!disabled.phobos());
         let cameo = super::render_cameo("TEST", &assets, &disabled, &palette).unwrap();
         assert_eq!([cameo.width, cameo.height], [60, 48]);
+    }
+
+    /// The `.pcx` arm runs inside the stock cameo's draw call, so it needs
+    /// `XXICON.SHP` to decode; a present but unreadable file draws nothing
+    /// rather than the configured PCX.
+    #[test]
+    fn missing_cameo_pcx_requires_the_stock_handle_to_load() {
+        use crate::{
+            assets::asset_manager::AssetManager,
+            assets::pal_file::Palette,
+            map::source::test_support::TestDirectory,
+            rules::{art_data::ArtRegistry, ini_parser::IniFile, ruleset::RuleSet},
+        };
+        let dir = TestDirectory::new("cameo-missing-pcx-broken-stock");
+        write_small_shp(&dir, "body.shp");
+        write_pcx(&dir, "missing.pcx", [20, 40, 60]);
+        dir.write("xxicon.shp", &[0; 4]);
+        let assets = AssetManager::from_loose_root_for_test(dir.path());
+        let palette = Palette::from_rgb(|_| [1, 2, 3]);
+        let art = IniFile::from_str("[BODY]\n");
+        let mut rules = RuleSet::from_ini_with_fixed_art_for_test(
+            &IniFile::from_str(
+                "[AudioVisual]\nMissingCameo=MISSING.PCX\n\
+                 [BuildingTypes]\n0=TEST\n[TEST]\nImage=BODY\n",
+            ),
+            &art,
+        )
+        .unwrap();
+        rules.install_art_data(ArtRegistry::from_ini(&art));
+        assert!(rules.phobos());
+        assert!(
+            super::render_cameo("TEST", &assets, &rules, &palette).is_none(),
+            "the PCX must not replace an unreadable stock cameo"
+        );
     }
 
     /// A `.pcx` name is blitted over the stock cell instead of replacing the
